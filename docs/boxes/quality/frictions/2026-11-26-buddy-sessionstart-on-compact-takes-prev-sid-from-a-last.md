@@ -1,0 +1,31 @@
+---
+kind: entry
+status: inbox
+title: buddy SessionStart on compact takes prev_sid from a last-writer pointer, so it names a peer session although the session id does not change on compact
+tags:
+- buddy
+- compaction
+- session-id
+created: 2026-11-26
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-11-26 inbox created codescout:9e5f6732-9d0f-44f4-b520-802d438dc2c4'
+session: 9e5f6732-9d0f-44f4-b520-802d438dc2c4
+severity: med
+status_since: 2026-11-26
+tool: SessionStart:compact hook
+---
+
+**What happened:** On compact the session id is unchanged: all 2,894 rows of session e3d5a776 carry that sid before and after the boundary. The buddy hook still reports `from=<prev>` with another sid (4d587796), a concurrent peer session. `.buddy/.session-start-trace.log` shows the same shape: a compact line with `sid=4d587796 prev=71d13fb6`, again a peer.
+
+**Cause (by code reading, claude-plugins/buddy/scripts/hook_helpers.py handle_session_start, about lines 334-350):** prev_sid comes from the env `BUDDY_PREV_SID`, which hook_entry.py reads from `.buddy/.current_session_id` before it overwrites it. That file is last-writer across all sessions of the repository.
+
+**Effects:**
+- Observed: the `from=` marker and the `parent_sid` field of `.buddy/<sid>/state.json` hold a peer sid (state.json of e3d5a776 says parent 4d587796).
+- By code reading, not observed: when prev_sid differs from the incoming sid, the hook copies `active_specialists` from the PEER's state.json into this session and builds the dismissal list from it.
+- Measured: a ledger looked up by prev_sid matches Claude Code's invoked_skills in only 19 of 30 events; the current sid's ledger matches in 35 of 36.
+
+**Fix direction:** on source=compact use the event's own session_id as the previous session.
+
+**Worth keeping:** the recon skill already warns that `.current_session_id` is last-writer and can name a peer; the SessionStart handler does not follow that rule.
