@@ -326,7 +326,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
                 kept.truncate(limit);
                 return Ok(kept);
             }
-            k = k.saturating_mul(2).max(1).min(VEC0_K_MAX);
+            k = k.saturating_mul(2).clamp(1, VEC0_K_MAX);
         }
     }
 
