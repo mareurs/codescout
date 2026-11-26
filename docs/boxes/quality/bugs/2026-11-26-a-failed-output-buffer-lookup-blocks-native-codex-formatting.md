@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A failed output-buffer lookup blocks native Codex formatting across profiles
 anchors:
 - src/tools/provenance_fence_context.rs#scope_root sha256:ca98980b1641909a8b68eb3a1144dcdb7f17f9c271ae1644920f0f66db78d04c
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> landed codescout:anonymous'
+- '2026-11-26 landed -> fixed codescout:anonymous'
 severity: medium
 status_since: 2026-11-26
 ---
@@ -49,3 +52,14 @@ None. Live counterfactuals used disposable checkouts and profiles, including the
 ## Resume
 
 Cover a missing buffer in the same profile and in a second profile using the same coordinator, with a genuine shell launch as a refusal control. Verify the formatter edits the Rust file after the early error and preserves it when shell effects remain unknown.
+
+## Fix provenance
+
+- **SHA:** `11715c0a7491382783b839d3e35ded4df7473c6b` (`experiments`)
+- **patch-id:** `f3111ff4369376af38488fa8c2d3f00f04440876`
+
+## Closed
+
+The MCP server now marks uncertainty before an unverified child can start and returns typed result metadata when a completed run_command never reached a child spawn. Native history uses the journaled metadata to preserve formatter proof. The server still marks before Git telemetry that can run a configured hook. Existing uncertainty markers remain in place.
+
+Verified with the Rust wire regression and the native history suite. A live replay with the experimental Codex producer reproduced the original missing-buffer response, then formatted the file; a fresh profile sharing the same coordination directory formatted too. A control that actually ran a shell kept the uncertainty marker, refused formatting, and preserved the unformatted bytes.

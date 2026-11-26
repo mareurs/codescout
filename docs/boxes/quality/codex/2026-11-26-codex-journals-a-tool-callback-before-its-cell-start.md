@@ -19,7 +19,7 @@ Owner: Codex experimental native execution provenance producer. Verified with Co
 ## Reproduction
 
 1. Start a real `codex exec` thread. Use Code Mode to activate the project, read the Codescout guide and project memory, locate a symbol, read its file, then write deliberately unformatted Rust via `edit_file`.
-2. Cold-resume that thread in a second Codex process and invoke foreground `codescout fmt-mine --check-and-apply` through `run_command` with explicit `effect: write`. The disposable profile explicitly allows `memory`; each of the six pre-formatter MCP calls completes without an item error.
+2. Cold-resume that thread in a second Codex process and invoke foreground `./bundled/fmt-mine.sh` through `run_command` with explicit `effect: write`. The disposable profile explicitly allows `memory`; each of the six pre-formatter MCP calls completes without an item error.
 3. Read the producer journals in sequence order. In the approved reproduction, `mcp__codescoutsymbols` has its `cell_callback` at record 52 and the matching `cell_start` at 53 in the resume epoch. A separate reproduction also recorded a `get_guide` callback ahead of its start.
 
 Codescout reports `native execution checkpoint refused: unsupported or late cell callback`, exits 1, and preserves the exact unformatted input bytes. The format refusal reproduces after all pre-formatter MCP operations succeed, so generic tool approval is independent of this issue. Basic single-process MCP discovery followed by an edit and formatting passed in separate live controls.
