@@ -109,7 +109,11 @@ KNOWN_CODE_SCOUT_NAMES = frozenset("""
 def _decode_call(payload: dict, cwd: Path | None):
     name = payload.get("name")
     namespace = payload.get("namespace")
-    if namespace not in (None, "functions"):
+    if namespace == "mcp__codescout" and payload.get("type") == "function_call":
+        if not isinstance(name, str) or name not in KNOWN_CODE_SCOUT_NAMES:
+            return None, "unsupported Codex MCP tool; write effects are not recoverable"
+        name = "mcp__codescout__" + name
+    elif namespace not in (None, "functions"):
         return None, "unsupported Codex tool namespace"
     if payload.get("type") == "custom_tool_call":
         raw = payload.get("input")
@@ -184,6 +188,17 @@ def _native_mcp_operation(payload, timestamp, sid, thread, agent, is_child, cwd)
                    native_workspace=inp.get("workspace") if isinstance(inp.get("workspace"),str) and Path(inp["workspace"]).is_absolute() else None)
     return op, ""
 
+def _same_json_value(left, right):
+    """Compare decoded JSON without equating booleans with numbers."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_json_value(value, right[key]) for key, value in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_json_value(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def read_codex_history(path: Path) -> HistoryBatch:
     rows, gaps, operations, native_operations = [], [], [], []
     try:
@@ -246,7 +261,7 @@ def read_codex_history(path: Path) -> HistoryBatch:
         boundary = fork_boundary
     principal = principal_key("codex", sid)
     agent = thread if is_child else None
-    calls, results = [], {}
+    calls, direct_mcp_calls, results = [], [], {}
     for number, row in rows:
         locator = f"{path}:{number}"
         ordinal = row.get("ordinal")
@@ -301,7 +316,13 @@ def read_codex_history(path: Path) -> HistoryBatch:
             decoded, reason = _decode_call(payload, cwd)
             if reason:
                 gaps.append(CoverageGap(locator, reason, cwd))
-            if decoded is not None:
+            if decoded is None:
+                continue
+            if payload.get("namespace") == "mcp__codescout":
+                metadata = payload.get("internal_chat_message_metadata_passthrough")
+                turn = metadata.get("turn_id") if isinstance(metadata, dict) else None
+                direct_mcp_calls.append((locator, call, turn, decoded))
+            else:
                 timestamp = row.get("timestamp") if isinstance(row.get("timestamp"), str) else None
                 calls.append((call, timestamp, decoded))
         elif item_type not in ("message", "reasoning", "agent_message", "additional_tools"):
@@ -330,6 +351,25 @@ def read_codex_history(path: Path) -> HistoryBatch:
         if previous is None:
             seen[op.source_id] = op
             operations.append(op)
-        elif previous != op:
+        elif previous != op or not _same_json_value(previous.input, op.input):
             gaps.append(CoverageGap(op.source_id, "conflicting native Codex MCP replay", op.cwd))
+    # A direct namespaced response item announces the same call as the native MCP
+    # completion. Only the completion describes what actually ran and its result.
+    native_by_call = {op.call_id: op for op in native_operations}
+    for locator, call, turn, (name, inp, call_cwd, _, _) in direct_mcp_calls:
+        native = native_by_call.get(call)
+        outputs = results.get(call, [])
+        if native is None:
+            reason = "missing native Codex MCP completion"
+        elif (native.name != name or native.cwd != call_cwd
+              or (turn is not None and turn != native.native_turn_id)
+              or not _same_json_value(native.input, inp)):
+            reason = "conflicting namespaced Codex MCP call"
+        elif native.outcome == "missing-result":
+            reason = "missing native Codex MCP result"
+        elif outputs and any(not _same_json_value(out, outputs[0]) for out in outputs[1:]):
+            reason = "conflicting Codex result replay"
+        else:
+            continue
+        gaps.append(CoverageGap(locator, reason, call_cwd))
     return HistoryBatch(operations, gaps)

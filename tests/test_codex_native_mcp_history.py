@@ -127,6 +127,128 @@ def test_recovered_inner_call_does_not_clear_opaque_wrapper_coverage(tmp_path):
     assert len(batch.operations) == 1
     assert batch.operations[0].principal == "codex:root-1"
     assert any("wrapper" in gap.reason for gap in batch.gaps)
+def namespaced_response(ordinal, call, tool, arguments, *, namespace="mcp__codescout", turn="turn-1"):
+    return {
+        "type": "response_item",
+        "ordinal": ordinal,
+        "timestamp": "2026-10-11T15:42:31Z",
+        "payload": {
+            "type": "function_call",
+            "call_id": call,
+            "namespace": namespace,
+            "name": tool,
+            "arguments": json.dumps(arguments),
+            "internal_chat_message_metadata_passthrough": {"turn_id": turn},
+        },
+    }
+
+
+def namespaced_output(ordinal, call, text='{"status":"ok"}'):
+    return {
+        "type": "response_item",
+        "ordinal": ordinal,
+        "payload": {
+            "type": "function_call_output",
+            "call_id": call,
+            "output": [{"type": "input_text", "text": text}],
+        },
+    }
+
+
+def test_direct_namespaced_mcp_writer_is_mine_before_and_after_resume(checkout):
+    root, env = checkout
+    history = Path(json.loads(env["FILE_PROVENANCE_CODEX_ROOTS_JSON"])[0]) / "root-1.jsonl"
+    history.parent.mkdir(parents=True, exist_ok=True)
+    write_args = {"path": "own.rs", "old_string": "before", "new_string": "after"}
+    rows = [
+        meta(root, cli_version="0.172.0"),
+        namespaced_response(9, "write", "edit_file", write_args),
+        mcp_item(root, call="write", tool="edit_file", arguments=write_args),
+        namespaced_output(11, "write"),
+    ]
+
+    def assert_ownership():
+        history.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        batch = codex.read_codex_history(history)
+        assert not batch.gaps
+        writes = [op for op in batch.operations if op.call_id == "write"]
+        assert len(writes) == 1
+        assert writes[0].native_thread_id == "root-1"
+        assert writes[0].raw_input is None
+        result = invoke(root, env | {"CODEX_SESSION_ID": "root-1"}, "own.rs")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert verdicts(result) == {"own.rs": "MINE"}
+
+    assert_ownership()
+    read_args = {"command": "pwd", "effect": "read"}
+    completion = mcp_item(root, call="resume-read", ordinal=15, tool="run_command", arguments=read_args)
+    completion["payload"]["turn_id"] = "turn-2"
+    rows.extend([
+        {"type": "turn_context", "ordinal": 13, "payload": {"cwd": str(root)}},
+        namespaced_response(14, "resume-read", "run_command", read_args, turn="turn-2"),
+        completion,
+        namespaced_output(16, "resume-read"),
+    ])
+    assert_ownership()
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("missing-completion", "missing native Codex MCP completion"),
+    ("missing-result", "missing native Codex MCP result"),
+    ("different-arguments", "conflicting namespaced Codex MCP call"),
+    ("different-argument-kind", "conflicting namespaced Codex MCP call"),
+    ("malformed-arguments", "malformed Codex function arguments"),
+    ("different-tool", "conflicting namespaced Codex MCP call"),
+    ("different-cwd", "conflicting namespaced Codex MCP call"),
+    ("different-turn", "conflicting namespaced Codex MCP call"),
+    ("different-id", "missing native Codex MCP completion"),
+    ("conflicting-output", "conflicting Codex result replay"),
+    ("conflicting-native-arguments", "conflicting native Codex MCP replay"),
+    ("foreign-namespace", "unsupported Codex tool namespace"),
+    ("unknown-tool", "unsupported Codex MCP tool"),
+])
+def test_direct_namespaced_mcp_keeps_gaps_for_unsupported_or_unmatched_evidence(tmp_path, case, reason):
+    args = {"path": "own.rs", "content": "fn own() {}"}
+    response = namespaced_response(9, "exec-write-1", "create_file", args)
+    completion = mcp_item(tmp_path)
+    output = namespaced_output(11, "exec-write-1")
+    rows = [meta(tmp_path), response, completion, output]
+    if case == "missing-completion":
+        rows.remove(completion)
+    elif case == "missing-result":
+        completion["payload"]["item"]["result"] = None
+    elif case == "different-arguments":
+        completion["payload"]["item"]["arguments"]["path"] = "peer.rs"
+    elif case == "different-argument-kind":
+        response["payload"]["arguments"] = json.dumps({**args, "overwrite": True})
+        completion["payload"]["item"]["arguments"]["overwrite"] = 1
+    elif case == "malformed-arguments":
+        response["payload"]["arguments"] = "{"
+    elif case == "different-tool":
+        completion["payload"]["item"]["tool"] = "edit_file"
+    elif case == "different-cwd":
+        rows.insert(2, {"type": "turn_context", "ordinal": 9, "payload": {"cwd": str(tmp_path / "elsewhere")}})
+    elif case == "different-turn":
+        completion["payload"]["turn_id"] = "turn-elsewhere"
+    elif case == "different-id":
+        completion["payload"]["item"]["id"] = "other"
+    elif case == "conflicting-output":
+        rows.append(namespaced_output(12, "exec-write-1", '{"status":"different"}'))
+    elif case == "conflicting-native-arguments":
+        response["payload"]["arguments"] = json.dumps({**args, "overwrite": 1})
+        completion["payload"]["item"]["arguments"]["overwrite"] = True
+        rows.append(mcp_item(tmp_path, ordinal=12, arguments={**args, "overwrite": 1}))
+    elif case == "foreign-namespace":
+        response["payload"]["namespace"] = "mcp__other"
+    elif case == "unknown-tool":
+        response["payload"]["name"] = "future_writer"
+
+    batch = read(tmp_path, rows)
+    assert any(reason in gap.reason for gap in batch.gaps)
+    assert len(batch.operations) == (0 if case == "missing-completion" else 1)
+
+
+
 def native_writes(root, env, owner, names, *, opaque=False):
     path = Path(json.loads(env["FILE_PROVENANCE_CODEX_ROOTS_JSON"])[0]) / (owner + ".jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
