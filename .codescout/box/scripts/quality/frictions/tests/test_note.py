@@ -410,6 +410,18 @@ def test_a_missing_title_or_tool_is_refused_and_nothing_is_created(world, monkey
     assert world.creates == []
 
 
+def test_severity_medium_is_read_as_med_and_the_answer_says_so(world, monkeypatch, capsys):
+    # The bugs box spells it `medium`; this collection spells it `med`. Refusing the word the agent
+    # carried over costs a second call, so the verb reads it and names what it understood.
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--severity": "Medium"}))
+    assert code == 0, out
+    assert world.creates[0]["extra"]["severity"] == "med"
+    lines = out.splitlines()
+    assert lines[0] == "2026-11-21-a-friction"
+    assert "understood: severity `Medium` as `med`" in lines
+
+
+
 def test_an_unknown_kind_or_severity_is_refused(world, monkeypatch, capsys):
     code, out = run(world, monkeypatch, capsys, base_argv(**{"--kind": "made-up"}))
     assert (code, out.startswith(REFUSAL)) == (2, True)

@@ -279,6 +279,11 @@ def read_fields(args):
     out["body"] = body
     out["kind"] = data.get("kind", "other")
     out["severity"] = data.get("severity", "low")
+    out["understood"] = []
+    if isinstance(out["severity"], str) and out["severity"].strip().lower() == "medium":
+        # The bugs box spells it `medium`. Read it, and say what was understood.
+        out["understood"].append(f"understood: severity `{out['severity']}` as `med`")
+        out["severity"] = "med"
     if out["kind"] not in KINDS:
         raise Refusal(f"`kind` must be one of: {', '.join(KINDS)}")
     if out["severity"] not in SEVERITIES:
@@ -480,6 +485,8 @@ def file_note(argv):
 
     print(key)
     print(evidence_line)
+    for line in fields["understood"]:
+        print(line)
     for line in tag_lines(fields["tags"], known_tags(root)):
         print(line)
     if found:
