@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: open
+status: landed
 title: a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such failed once in the lean lane of the gate and passes alone
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
-status_since: 2026-11-23
+- '2026-11-26 open -> landed codescout:anonymous'
+status_since: 2026-11-26
 unverified: that the walk of /proc took more than 400 ms in the failing gate runs; the 1 ms experiment shows the message shape and not the load; 2 of 4 full gate runs failed on it
 ---
 
@@ -26,8 +27,15 @@ unverified: that the walk of /proc took more than 400 ms in the failing gate run
 
 **Controlled reproduction (2026-11-26):** A live child inherited a shared flock from its exited parent. In three trials where the target row followed the first 8,192 bytes already read from `/proc/locks`, releasing unrelated locks before the rest of that read omitted the held row in all three trials. A fresh global read and the child's `fdinfo` still named the original parent in each trial. Three setup trials placed the target before the read boundary and were outside this comparison. The historical gate run lacks a kernel lock transcript.
 
-**Candidate fix:** `4cc8ac2b5bcbf81c03e2eb611db8168e6d8cbec1` (patch-id `8870040bef9948feab57a79857d98f2e487449d9`) on `fix/provenance-holder-fdinfo-20261126` reads `fdinfo` from matching open descriptors when the global listing has no owner. The fallback is bounded and deduplicates owner records.
+**Fix:** The fallback reads `fdinfo` from matching open descriptors when the global listing has no owner. The descriptor scan has a time limit and deduplicates owner records.
 
-**Tests added:** The existing live inherited-flock test now forces an empty global observation and requires the exact exited parent PID. It failed on that assertion before the fallback. All 18 fence tests and all 20 isolated stress iterations passed with the fallback.
+**Tests:** The regression requires the exact exited parent PID once across two real inherited descriptors. Removing deduplication passed the original tests and failed the revised test when it reported the parent twice. Substituting the child's PID failed the original regression. The live assertion accepts an explicit scan cutoff when neither child was observed. The 18 fence tests and 20 stress iterations passed. The full integration gate passed.
 
-**Resume:** Count the next gate runs: if the test stays green in about 10 full runs, close this entry as `mitigated` (the cut can still hide the child) or `fixed`, with `codescout box bugs provenance`. If the walk of `/proc` took more than 400 ms in a failing run, say so here. Earlier text: read the code that names the lock holder (`Fence::try_acquire` and the scan it calls) and decide whether the child can be missed while it starts. Then run the test in a loop under load, for example `cargo nextest run --stress-count` or four copies at once, to get a failure to read.
+**Resume:** Verify a refusal from an installed build with an inherited descriptor and an empty global owner result. A partially populated global result uses the existing lookup. If descriptor scanning reaches its deadline before finding an owner, the message currently lacks an owner-specific cutoff marker.
+
+## Fix provenance
+
+- **SHA:** `e1f9691ceccfc9fcc1d5245029d33166a89a42e2` (`experiments`)
+- **patch-id:** `8870040bef9948feab57a79857d98f2e487449d9`
+- **SHA:** `ab06352b2f55cfacf946a04752e230ce935e6d72` (`experiments`)
+- **patch-id:** `91c7d462aac7db0e468098eefccf433654f2f632`
