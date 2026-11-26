@@ -10,7 +10,8 @@ class CertifiedExecution:
 _WRAPPERS = {"exec", "wait", "functions.exec", "functions.wait"}
 
 def certify_execution(prefix, history_rows):
-    _transitions(prefix.events, prefix.call_id)
+    timeline = tuple((epoch, event) for epoch, events in prefix.execution_epochs() for event in events)
+    _transitions((prefix.events[0], *(event for _, event in timeline)), prefix.call_id)
     identity = prefix.identity
     _require(identity["root"] == identity["thread"], "child lineage is not certified")
     metas = [row.get("payload") for _, row in history_rows if row.get("type") == "session_meta"]
@@ -30,8 +31,8 @@ def certify_execution(prefix, history_rows):
                       and row["payload"]["item"].get("type") == "ContextCompaction")
                      for _, row in history_rows), "compacted lineage is not certified")
     receipts, dispatches, outcomes, mcp, raw_results = {}, set(), {}, {}, {}
-    cells, callbacks, closed, runtime_calls = {}, {}, {}, {}
-    for event in prefix.events[1:]:
+    cells, callbacks, closed, runtime_calls, receipt_epochs = {}, {}, {}, {}, {}
+    for epoch, event in timeline:
         kind, data = event["kind"], event["data"]
         call = data.get("call_id")
         _require(kind not in {"incomplete", "lineage"}, "native epoch is incomplete or has unsupported lineage")
@@ -41,11 +42,14 @@ def certify_execution(prefix, history_rows):
             _require(isinstance(data.get("source"), dict) and isinstance(data.get("cwd"), str),
                      "native source/cwd is missing")
             receipts[call] = data
+            receipt_epochs[call] = epoch
             source = data["source"]
             if source.get("kind") == "code_mode":
-                key = (source.get("cell_id"), source.get("runtime_id"))
-                _require(all(isinstance(v,str) and v for v in key) and key not in runtime_calls,
-                         "runtime call identity was reused")
+                cell, runtime = source.get("cell_id"), source.get("runtime_id")
+                _require(all(isinstance(v,str) and v for v in (cell, runtime)),
+                         "runtime call identity is incomplete")
+                key = ((epoch, cell), runtime)
+                _require(key not in runtime_calls, "runtime call identity was reused")
                 runtime_calls[key] = call
             else:
                 _require(source.get("kind") == "direct", "native source is unsupported")
@@ -64,24 +68,28 @@ def certify_execution(prefix, history_rows):
                      "MCP result is missing, reordered or replayed")
             raw_results[call] = data["result"]
         elif kind == "cell_start":
-            cell = data.get("cell_id")
-            _require(isinstance(cell,str) and cell and cell not in cells and call not in cells.values(),
+            local_cell = data.get("cell_id")
+            _require(isinstance(local_cell, str) and local_cell, "cell identity is missing")
+            cell = (epoch, local_cell)
+            _require(call in receipts and receipt_epochs[call] == epoch
+                     and cell not in cells and call not in cells.values(),
                      "cell or wrapper binding was reused")
             cells[cell] = call
         elif kind == "cell_callback":
-            cell, runtime, seq = data.get("cell_id"), data.get("runtime_id"), data.get("sequence")
+            cell = (epoch, data.get("cell_id"))
+            runtime, seq = data.get("runtime_id"), data.get("sequence")
             _require(cell in cells and cell not in closed and isinstance(runtime,str) and runtime
                      and type(seq) is int and seq > 0, "unsupported or late cell callback")
             slots = callbacks.setdefault(cell,{})
             _require(seq not in slots and runtime not in slots.values(), "cell callback identity was reused")
             slots[seq] = runtime
         elif kind == "cell_closed":
-            cell, seq = data.get("cell_id"), data.get("final_sequence")
+            cell, seq = (epoch, data.get("cell_id")), data.get("final_sequence")
             _require(cell in cells and cell not in closed and type(seq) is int and seq >= 0,
                      "cell close is unsupported or replayed")
             closed[cell] = seq
         elif kind == "cell_retired":
-            _require(data.get("cell_id") in cells, "unknown cell retired")
+            _require((epoch, data.get("cell_id")) in cells, "unknown cell retired")
         elif kind not in {"checkpoint", "cancelled_after_dispatch"}:
             _require(False, "unsupported execution event")
     current = receipts.get(prefix.call_id)
@@ -94,7 +102,7 @@ def certify_execution(prefix, history_rows):
              all(key not in args or args[key] is False for key in ("run_in_background","interactive")),
              "only the exact foreground formatter may remain pending")
     source = current["source"]
-    active_cell = source.get("cell_id") if source.get("kind") == "code_mode" else None
+    active_cell = (receipt_epochs[prefix.call_id], source["cell_id"]) if source.get("kind") == "code_mode" else None
     _require(active_cell is None or active_cell in cells, "formatter cell is not bound")
     for cell, wrapper in cells.items():
         _require(wrapper in receipts and receipts[wrapper].get("scope") == "wrapper"

@@ -97,6 +97,84 @@ class HistoryCheckpointTests(unittest.TestCase):
         foreign.write_bytes(self.history.read_bytes())
         batch=read_codex_history(foreign)
         self.assertEqual(apply_checkpoint(foreign,batch,self.env,self.root),batch)
+
+    def prepare_cold_resume(self, seal=True):
+        previous_history = self.history.read_bytes()
+        identity = dict(
+            schema=1, root="root", thread="root", epoch="prior", history=str(self.history),
+            history_bytes=len(previous_history), history_sha256=hashlib.sha256(previous_history).hexdigest(),
+        )
+        events = [
+            ("header", identity),
+            *self.events[1:10],
+            ("cell_closed", {"cell_id": "cell", "final_sequence": 1}),
+            ("outcome", {"call_id": "wrapper", "outcome": "completed"}),
+        ]
+        if seal:
+            events.append(("epoch_closed", {}))
+        previous = "0" * 64
+        lines = []
+        for seq, (kind, data) in enumerate(events):
+            body = json.dumps(dict(seq=seq, previous=previous, kind=kind, data=data))
+            previous = hashlib.sha256(body.encode()).hexdigest()
+            lines.append(json.dumps(dict(body=body, sha256=previous)))
+        prior = Path(str(self.history) + ".provenance-prior.journal")
+        prior.write_text("\n".join(lines) + "\n")
+        digest = hashlib.sha256(prior.read_bytes()).hexdigest()
+
+        with self.history.open("a") as stream:
+            stream.write(json.dumps({"type": "response_item", "payload": {
+                "type": "function_call", "name": "exec", "call_id": "resumed-wrapper", "arguments": "{}",
+            }}) + "\n")
+        self.events = [
+            self.events[0],
+            ("prior_epochs", {"journals": {"prior": digest}}),
+            *((kind, dict(data, call_id="resumed-wrapper")) for kind, data in self.events[1:4]),
+            ("cell_callback", dict(self.events[10][1], sequence=1)),
+            *self.events[11:],
+        ]
+        self.write_journal()
+        return prior
+
+    def test_cold_resume_recovers_the_same_cell_id_in_two_verified_epochs(self):
+        import fcntl
+        self.prepare_cold_resume()
+        fcntl.flock(self.fence.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertEqual(len(read_codex_history(self.history).gaps), 2)
+        batch = self.apply()
+        self.assertEqual(batch.gaps, [])
+        self.assertEqual([(op.input, op.principal) for op in batch.operations],
+                         [({"path": "a.rs"}, "codex:root")])
+
+    def test_cold_resume_does_not_use_an_unsealed_epoch(self):
+        import fcntl
+        self.prepare_cold_resume(seal=False)
+        fcntl.flock(self.fence.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        batch = self.apply()
+        self.assertEqual(batch.operations, [])
+        self.assertEqual(sum("opaque Codex" in gap.reason or "orchestration wrapper" in gap.reason
+                             for gap in batch.gaps), 2)
+        self.assertTrue(any("prior journal is not sealed" in gap.reason for gap in batch.gaps))
+
+    def test_cold_resume_checks_the_bound_digest_before_using_prior_events(self):
+        import fcntl
+        prior = self.prepare_cold_resume()
+        with prior.open("ab") as stream:
+            stream.write(b"\n")
+        fcntl.flock(self.fence.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        batch = self.apply()
+        self.assertEqual(batch.operations, [])
+        self.assertTrue(any("prior journal digest differs" in gap.reason for gap in batch.gaps))
+
+    def test_cold_resume_refuses_an_aliased_prior_epoch(self):
+        import fcntl
+        prior = self.prepare_cold_resume()
+        os.link(prior, self.root / "unexpected-alias")
+        fcntl.flock(self.fence.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        batch = self.apply()
+        self.assertEqual(batch.operations, [])
+        self.assertTrue(any("prior journal permissions or linkage differ" in gap.reason for gap in batch.gaps))
+
     def test_real_scanner_consumes_live_proof_but_does_not_cache_clearance(self):
         import fcntl
         script=Path(__file__).resolve().parents[1]/"bundled/file-provenance.py"
