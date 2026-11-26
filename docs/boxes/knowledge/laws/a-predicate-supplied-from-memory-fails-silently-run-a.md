@@ -3,11 +3,12 @@ kind: entry
 status: in-force
 title: 'A predicate supplied from memory fails silently: run a positive control'
 anchors:
-- docs/boxes/runtime/probes/readme.md sha256:7b704fcbdddccfef737d4943077155b3749b49e7c778f102916e0003a980408e
+- docs/boxes/runtime/probes/readme.md sha256:9e366348c0b9ff069a372e997ad9428c88395abcb1870eacc1bc52ec344db37e
 created: 2026-11-26
 entry_kind: law
 log:
 - '2026-11-26 in-force created codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
+- '2026-11-26 in-force confirmed codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
 revisit_by: 2027-02-25
 status_since: 2026-11-26
 ---
@@ -23,3 +24,7 @@ newest on a machine whose newest was 17 seconds old. **The third returned no zer
 all** — a complete, well-formatted, entirely wrong answer — which is why [[a-truncated-read-is-a-floor-never-a-count-and-a-zero-is]] does
 not reach it. Before believing a result, make the instrument find or rank one case
 whose answer you already know. (`reconnaissance-patterns:R-104`, widened.)
+
+## Reaffirmed
+
+2026-11-26: The file it is anchored at changed in the move of the probes to boxes; the rule itself is unchanged.

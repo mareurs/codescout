@@ -3,11 +3,12 @@ kind: entry
 status: in-force
 title: A confident wrong answer is often a real measurement of an adjacent proposition
 anchors:
-- docs/boxes/runtime/probes/readme.md sha256:7b704fcbdddccfef737d4943077155b3749b49e7c778f102916e0003a980408e
+- docs/boxes/runtime/probes/readme.md sha256:9e366348c0b9ff069a372e997ad9428c88395abcb1870eacc1bc52ec344db37e
 created: 2026-11-26
 entry_kind: law
 log:
 - '2026-11-26 in-force created codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
+- '2026-11-26 in-force confirmed codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
 revisit_by: 2027-02-25
 status_since: 2026-11-26
 ---
@@ -36,3 +37,7 @@ perfectly, at a moment that had passed. `stat` either side of a long command, so
 the source of truth. Duplicating its examples would let the two drift, which is the
 failure these laws exist to prevent. Deliberately the only law of this set without its
 incident inline; do not "fix" that by pasting them in.
+
+## Reaffirmed
+
+2026-11-26: The file it is anchored at changed in the move of the probes to boxes; the rule itself is unchanged.
