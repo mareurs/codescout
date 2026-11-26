@@ -32,7 +32,7 @@ snapshot_anchor: '| id | class | slug | promotes to |'
 
 ## What this ledger is for
 
-`docs/issues/` answers *what is broken*. `docs/trackers/open-issue-work-queue.md` (`BL-N`)
+`docs/issues/` answers *what is broken*. The box `open-issue-work-queue` (`BL-N`: `codescout box open-issue-work-queue`)
 answers *what to pick up next*. Neither answers **what these bugs have in common** — and that
 is the question an architectural problem is visible in.
 

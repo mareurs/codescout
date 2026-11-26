@@ -38,7 +38,10 @@ LEDGERS = {
     "provenance-subsystem": dict(artifact="e12cd7e0060ed9b8", file="docs/trackers/provenance-subsystem.md",
                                  home="knowledge", kind="item", kind_from="type", status_from="status", empty="open"),
     "open-issue-work-queue": dict(artifact="9a892c2a5976e296", file="docs/trackers/open-issue-work-queue.md",
-                                  home="runtime", kind="task", status_from="status", empty="open"),
+                                  home="runtime", kind="task", status_from="status", empty="open",
+                                  dead={"BL-16": ["403e3fad0356f171"], "BL-38": ["88129ecc9c4c87a2"],
+                                        "BL-65": ["d4b61746950b86b7"], "BL-75": ["e311751dbff4bb9d"],
+                                        "BL-77": ["2459a3965d98170b"]}),
 }
 for name, L in LEDGERS.items():
     L.setdefault("dead", {})
