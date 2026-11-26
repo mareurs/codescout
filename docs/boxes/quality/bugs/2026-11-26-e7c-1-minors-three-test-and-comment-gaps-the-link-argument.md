@@ -20,7 +20,7 @@ status_since: 2026-11-26
 3. `write_guard_tests.rs:255-262`: "changes nothing" checks `docs/plan.md` and `docs/new.md` only, not the catalog or `.codescout/`. That is enough for R1 because the guard runs first, but it is less than the doc comment claims.
 4. `link`: its rel-label refusal names the resolved source path, so it runs after the opt-in guard. An agent that passes a bad rel label on a checkout that has not opted in is told to opt in first, then meets the label refusal on the repeat call: one extra turn. Moving the check ahead of the guard changes its text and its order against the shared-source refusal, so the fix wave left it.
 5. The by-key rowless refusal still ends "or pass its 16-hex id", which leads to `rowless_refusal`. `ROWS_STOPPED_REMEDY` ("edit the files directly") does nothing for `gather` and `graft`: they are read-set or file actions of E7c-2.
-6. `claude-plugins` `codescout-companion/skills/reconnaissance/SKILL.md` lines 88 and 104 carry a claim about the rollback switch and old write arms that the gate removal made false. Reported, not edited: another repository.
+6. `claude-plugins` `codescout-companion/skills/reconnaissance/SKILL.md` line 88 says a recon-box write in a linked worktree without `--project <main>` "is refused", and line 104 tells the agent to commit the printed paths with `git -C <main>`. Rule R5 deleted the box worktree refusal: a box write runs in a linked worktree that has opted in, and its files are in the worktree. Both claims are now wrong there. Reported, not edited: another repository.
 
 **Reproduction:** read the cited lines on `experiments` at `41e15ca02`.
 
