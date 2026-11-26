@@ -1,11 +1,14 @@
 ---
 kind: entry
-status: open
-title: A native search miss hook shifts Claude Code routing but not Codex in a controlled pilot
+status: partial
+title: Native search miss hook pilot in Codex and Claude Code
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: audit
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> partial codescout:anonymous'
+- '2026-11-26 edited:title codescout:anonymous'
 status_since: 2026-11-26
 ---
 
@@ -35,3 +38,7 @@ Both Claude Code treatments returned `src/tools/run_command/observe.rs` at rank 
 **Confidence:** Low on production reach and performance. The initial miss was forced, the scenario was shared by all eight runs, and the existing production hook stack was outside this controlled test. Both earlier free-choice Codex controls began with exit-0 shell searches, so a strict no-match hook would not have triggered after either opening search. The same one-byte `Cargo.lock` difference as the prior worktree appeared during the pilot and was left as observed; the compared navigation uses the pinned Rust sources. Local traces and scripts are in `/tmp/codescout-context-pilot.et6sPXEL`.
 
 **Outcome:** Partial. Both clients delivered the advisory. Claude Code changed its immediate tool choice in both pairs. Codex did not follow it in either treatment. The mean navigation-call count was unchanged in each CLI. Keep the result as controlled evidence for placement and expose no new default advisory from this pilot.
+
+## Closed
+
+The hook reached both clients. The immediate switch to semantic search replicated in Claude Code. Codex continued in shell after both notices. Navigation-call means were unchanged in both clients.
