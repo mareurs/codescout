@@ -779,21 +779,21 @@ fn file_grain_ctx(
     file_grain_ctx_with(root, rows, false)
 }
 
-/// [`file_grain_ctx`] with the rollback switch set (`with_derived_writes_off`): an opted-in
-/// checkout's old-catalog rows are then still kept (E6b-R18), so doctor runs its catalog-row
-/// checks there (R20).
-fn file_grain_ctx_writes_off(
+/// [`file_grain_ctx`] for a checkout that keeps its old-catalog rows (E6b-R18): the checkout
+/// sits in an umbrella whose other member has no git repository (`rows_kept_umbrella`), so
+/// doctor runs its catalog-row checks there (R20).
+fn file_grain_ctx_rows_kept(
     root: &std::path::Path,
     rows: &[crate::librarian::catalog::artifact::ArtifactRow],
 ) -> ToolContext {
     file_grain_ctx_with(root, rows, true)
 }
 
-/// [`file_grain_ctx`], with the rollback switch set when `writes_off`.
+/// [`file_grain_ctx`], in an umbrella that keeps its rows when `rows_kept`.
 fn file_grain_ctx_with(
     root: &std::path::Path,
     rows: &[crate::librarian::catalog::artifact::ArtifactRow],
-    writes_off: bool,
+    rows_kept: bool,
 ) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
     for row in rows {
@@ -808,8 +808,12 @@ fn file_grain_ctx_with(
             crate::librarian::tools::testfixture::plain(root),
         ))
         .with_derived_reads();
-    if writes_off {
-        builder.with_derived_writes_off().build()
+    if rows_kept {
+        builder
+            .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
+                root,
+            ))
+            .build()
     } else {
         builder.build()
     }
@@ -1033,7 +1037,7 @@ const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 27] = [
 /// old catalog: direct evidence that checks 1-24 ran, not only that their keys were seeded),
 /// and the fixture's unterminated fence, a file-grain row of the old catalog, is reported.
 /// Its premise is a checkout whose old-catalog rows are kept: an opted-in checkout's caller
-/// runs with writes off (E6b-R20); otherwise the catalog-row checks are `not_run` there.
+/// runs with its rows kept (E6b-R20); otherwise the catalog-row checks are `not_run` there.
 fn assert_the_catalog_checks_ran(report: &Value) {
     let by_check = report["summary"]["by_check"].as_object().unwrap();
     for check in CATALOG_AND_NO_CATALOG_CHECKS {
@@ -1103,7 +1107,7 @@ fn not_run_of(report: &Value) -> Vec<(String, String, String)> {
 /// `reason_part` and names no absolute path; neither is then a key of `by_check`, whose
 /// zero means "ran and found nothing" (E4d-R10, R14). `not_run` holds exactly these two, so
 /// its premise is a checkout whose old-catalog rows are kept: an opted-in checkout's caller
-/// runs with writes off (E6b-R20).
+/// runs with its rows kept (E6b-R20).
 fn assert_the_key_checks_did_not_run(
     report: &Value,
     root: &std::path::Path,
@@ -1129,7 +1133,7 @@ fn assert_the_key_checks_did_not_run(
 /// R14: an opted-in repository whose derived index will not open (bytes that are not a
 /// database at the catalog path) still gets its report: checks 1-24 and 45-47 run against the
 /// old catalog, and the key checks are named in `summary.not_run` with the refusal and the
-/// checkout they did not cover. Run with writes off (the rollback switch), so the checkout's
+/// checkout they did not cover. Run on a checkout that keeps its rows, so its
 /// old-catalog rows are kept and its catalog-row checks run (E6b-R20).
 // mutation: pass the refusal on (`?`) instead of recording it.
 #[tokio::test]
@@ -1138,7 +1142,7 @@ async fn doctor_runs_catalog_checks_and_reports_not_run_when_the_index_will_not_
 
     let (_tmp, root, rows) = failure_fixture(true, true);
     break_derived_index(&root);
-    let ctx = file_grain_ctx_writes_off(&root, &rows);
+    let ctx = file_grain_ctx_rows_kept(&root, &rows);
 
     let report = call(&ctx, json!({}))
         .await
@@ -1149,8 +1153,8 @@ async fn doctor_runs_catalog_checks_and_reports_not_run_when_the_index_will_not_
 }
 
 /// R14 with an index a newer build wrote (`user_version` above this build's schema): the
-/// report exists and says the key checks did not run, and why. Run with writes off, as the
-/// broken-index test above.
+/// report exists and says the key checks did not run, and why. Run on a checkout that keeps its
+/// rows, as the broken-index test above.
 #[tokio::test]
 async fn doctor_reports_not_run_when_the_derived_index_schema_is_newer() {
     use crate::librarian::derived::guard::CATALOG_NAMES;
@@ -1166,7 +1170,7 @@ async fn doctor_reports_not_run_when_the_derived_index_schema_is_newer() {
         .unwrap()
         .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
         .unwrap();
-    let ctx = file_grain_ctx_writes_off(&root, &rows);
+    let ctx = file_grain_ctx_rows_kept(&root, &rows);
 
     let report = call(&ctx, json!({}))
         .await
@@ -1238,7 +1242,7 @@ async fn doctor_gives_a_report_when_git_cannot_open_a_repository_that_has_not_op
 #[tokio::test]
 async fn not_run_is_an_empty_list_on_a_derived_run_and_absent_on_the_old_path() {
     let (_tmp, root, rows) = file_grain_fixture(true);
-    let derived = call(&file_grain_ctx_writes_off(&root, &rows), json!({}))
+    let derived = call(&file_grain_ctx_rows_kept(&root, &rows), json!({}))
         .await
         .unwrap();
     assert_eq!(
@@ -1351,13 +1355,14 @@ async fn a_checkout_whose_rows_are_not_maintained_lists_the_eleven_row_checks_as
     }
 }
 
-/// E6b-R20 with the rollback switch set: the same checkout keeps its rows, so the catalog-row
-/// checks run again (the gone row is `missing_file`) and nothing is `not_run`.
-// mutation: ask `old_rows_maintained` without the switch (always stopped once opted in).
+/// E6b-R20 on a checkout that keeps its rows: the same checkout, in an umbrella whose other member
+/// has no git repository, so the catalog-row checks run again (the gone row is `missing_file`)
+/// and nothing is `not_run`.
+// mutation: make `old_rows_maintained` answer `false` for a member with no git repository.
 #[tokio::test]
-async fn the_rollback_switch_runs_the_row_checks_again() {
+async fn a_checkout_that_keeps_its_rows_runs_the_row_checks_again() {
     let (_tmp, root, rows) = failure_fixture(true, true);
-    let report = call(&file_grain_ctx_writes_off(&root, &rows), json!({}))
+    let report = call(&file_grain_ctx_rows_kept(&root, &rows), json!({}))
         .await
         .unwrap();
 

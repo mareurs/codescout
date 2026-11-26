@@ -15,20 +15,18 @@ use crate::librarian::derived::guard::opted_in;
 /// rows are not maintained (E6b-R20), and `reindex` for the old phase it skips there (R11).
 pub(crate) const ROWS_NOT_MAINTAINED: &str = "this checkout's old-catalog rows are not kept: every checkout of its umbrellas reads its derived index";
 
-/// Whether the old catalog's rows of the checkout at `git_root` are still kept: `false` exactly when
-/// the context reads the derived index (`ctx.derived` is `DerivedSource::Checkout`), the rollback
-/// switch is not set, the checkout has opted in, and every member of every umbrella of
-/// `ctx.workspace.umbrellas` that contains the checkout (a member at or above it, or inside it) has
-/// a git root that has opted in. A context that does not read the derived index keeps rows: its
-/// writes and `reindex` take the old arm, which makes them (Global Constraint 1, ruling T14-W1). A
-/// linked worktree uses its main checkout's umbrellas. A checkout
-/// in no umbrella needs only its own opt-in. An opt-in git cannot read, and a member with no git
-/// repository, keep the rows maintained.
+/// Whether the old catalog's rows of the checkout at `git_root` are still kept: `false` exactly
+/// when the context reads the derived index (`ctx.derived` is `DerivedSource::Checkout`), the
+/// checkout has opted in, and every member of every umbrella of `ctx.workspace.umbrellas` that
+/// contains the checkout (a member at or above it, or inside it) has a git root that has opted
+/// in. A context that does not read the derived index keeps rows. A linked worktree uses its main
+/// checkout's umbrellas. A checkout in no umbrella needs only its own opt-in. An opt-in git cannot
+/// read, and a member with no git repository, keep the rows maintained.
 ///
 /// Unlike `scope::derived_members`, which reads the session's first umbrella only and refuses when
 /// an opt-in cannot be read, this reads every umbrella and never refuses. Takes no catalog lock.
 pub(crate) fn old_rows_maintained(ctx: &ToolContext, git_root: &Path) -> bool {
-    if ctx.derived != super::DerivedSource::Checkout || ctx.derived_writes_off {
+    if ctx.derived != super::DerivedSource::Checkout {
         return true;
     }
     if !matches!(opted_in(git_root), Ok(true)) {
@@ -100,17 +98,13 @@ mod tests {
         }
     }
 
-    /// The session in `project`, reading derived, with `umbrellas`; `off` sets the rollback switch.
-    fn session(project: CurrentProject, umbrellas: Vec<Umbrella>, off: bool) -> ToolContext {
-        let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    /// The session in `project`, reading derived, with `umbrellas`.
+    fn session(project: CurrentProject, umbrellas: Vec<Umbrella>) -> ToolContext {
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_umbrellas(umbrellas)
             .with_current_project(Arc::new(project))
-            .with_derived_reads();
-        if off {
-            builder.with_derived_writes_off().build()
-        } else {
-            builder.build()
-        }
+            .with_derived_reads()
+            .build()
     }
 
     /// Make git unable to open the repository at `root`, as an unreadable opt-in.
@@ -126,39 +120,18 @@ mod tests {
     fn a_solo_opted_in_checkout_is_not_maintained() {
         let (_tmp, base) = base();
         let root = repo(&base, "a", true);
-        assert!(!old_rows_maintained(
-            &session(plain(&root), vec![], false),
-            &root
-        ));
+        assert!(!old_rows_maintained(&session(plain(&root), vec![]), &root));
     }
 
     #[test]
     fn a_checkout_that_has_not_opted_in_is_maintained() {
         let (_tmp, base) = base();
         let root = repo(&base, "a", false);
-        assert!(old_rows_maintained(
-            &session(plain(&root), vec![], false),
-            &root
-        ));
-    }
-
-    #[test]
-    fn the_rollback_switch_keeps_rows_maintained() {
-        let (_tmp, base) = base();
-        let root = repo(&base, "a", true);
-        assert!(old_rows_maintained(
-            &session(plain(&root), vec![], true),
-            &root
-        ));
-        assert!(
-            !old_rows_maintained(&session(plain(&root), vec![], false), &root),
-            "only the switch differs"
-        );
+        assert!(old_rows_maintained(&session(plain(&root), vec![]), &root));
     }
 
     /// Ruling T14-W1 (Global Constraint 1): a context that does not read the derived index keeps
-    /// rows, on an opted-in solo checkout with writes on too: its writes and `reindex` take the old
-    /// arm, which makes them.
+    /// rows, on an opted-in solo checkout too.
     // mutation: drop the `ctx.derived != DerivedSource::Checkout` guard of `old_rows_maintained`.
     #[test]
     fn a_context_that_does_not_read_the_derived_index_is_maintained() {
@@ -171,10 +144,9 @@ mod tests {
             absent.derived,
             crate::librarian::tools::DerivedSource::Absent
         );
-        assert!(!absent.derived_writes_off, "precondition: writes on");
         assert!(old_rows_maintained(&absent, &root));
         assert!(
-            !old_rows_maintained(&session(plain(&root), vec![], false), &root),
+            !old_rows_maintained(&session(plain(&root), vec![]), &root),
             "only the derived source differs"
         );
     }
@@ -198,13 +170,10 @@ mod tests {
             ..plain(&a)
         };
         let both = vec![umbrella("first", &[&a, &b]), umbrella("second", &[&a, &c])];
-        assert!(old_rows_maintained(
-            &session(project.clone(), both, false),
-            &a
-        ));
+        assert!(old_rows_maintained(&session(project.clone(), both), &a));
         let first_only = vec![umbrella("first", &[&a, &b])];
         assert!(
-            !old_rows_maintained(&session(project, first_only, false), &a),
+            !old_rows_maintained(&session(project, first_only), &a),
             "without the mixed umbrella the rows stop"
         );
     }
@@ -214,7 +183,7 @@ mod tests {
         let (_tmp, base) = base();
         let a = repo(&base, "a", true);
         let b = repo(&base, "b", true);
-        let ctx = session(plain(&a), vec![umbrella("u", &[&a, &b])], false);
+        let ctx = session(plain(&a), vec![umbrella("u", &[&a, &b])]);
         assert!(!old_rows_maintained(&ctx, &a));
     }
 
@@ -223,7 +192,7 @@ mod tests {
         let (_tmp, base) = base();
         let a = repo(&base, "a", true);
         let b = repo(&base, "b", true);
-        let ctx = session(plain(&a), vec![umbrella("u", &[&a, &b])], false);
+        let ctx = session(plain(&a), vec![umbrella("u", &[&a, &b])]);
         assert!(!old_rows_maintained(&ctx, &a), "precondition");
         break_git(&b);
         assert!(
@@ -233,7 +202,7 @@ mod tests {
 
         // The checkout's own opt-in, unreadable, keeps its rows too.
         let solo = repo(&base, "solo", true);
-        let ctx = session(plain(&solo), vec![], false);
+        let ctx = session(plain(&solo), vec![]);
         assert!(!old_rows_maintained(&ctx, &solo), "precondition");
         break_git(&solo);
         assert!(old_rows_maintained(&ctx, &solo));
@@ -245,7 +214,7 @@ mod tests {
         let a = repo(&base, "a", true);
         let bare = base.join("no-git");
         std::fs::create_dir_all(&bare).unwrap();
-        let ctx = session(plain(&a), vec![umbrella("u", &[&a, &bare])], false);
+        let ctx = session(plain(&a), vec![umbrella("u", &[&a, &bare])]);
         assert!(old_rows_maintained(&ctx, &a));
     }
 
@@ -287,14 +256,9 @@ mod tests {
         let mixed = session(
             project.clone(),
             vec![umbrella("u", &[&main, &plain_sibling])],
-            false,
         );
         assert!(old_rows_maintained(&mixed, &project.git_root));
-        let full = session(
-            project.clone(),
-            vec![umbrella("u", &[&main, &opted])],
-            false,
-        );
+        let full = session(project.clone(), vec![umbrella("u", &[&main, &opted])]);
         assert!(!old_rows_maintained(&full, &project.git_root));
     }
 }

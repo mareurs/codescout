@@ -375,9 +375,8 @@ pub(crate) async fn box_supersede_tracked(
             })?;
     // From here on a write was made.
     // The derived path of an opted-in checkout names the file by `rel_path` and leaves out `id`
-    // and `abs_path` where the key addresses it (E4c-2); the anchors are written by the key on a
-    // door whose write gate is open (the id the answer gives a keyless document), else by the old
-    // catalog's id.
+    // and `abs_path` where the key addresses it (E4c-2); the anchors are written by the key (or the
+    // id the answer gives a keyless document), else by the old catalog's id.
     let abs = super::boxes::created_path(root, &created);
     let new_rel = rel_of(root, &abs);
     written.new = Some((box_key.to_string(), new_rel.clone()));

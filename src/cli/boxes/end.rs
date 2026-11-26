@@ -8,9 +8,7 @@
 //! not parse, a file that cannot be read and a second readme each refuse it, and the refusal names
 //! the file. An empty stream ends. A ledger has no end, a stream that has ended already is said so,
 //! a box of several collections needs the collection named (`codescout box <box>/<collection>
-//! end`), and a linked worktree is refused where the write gate is closed
-//! ([`worktree_write_refusal`]); on a checkout whose gate is open the worktree's own readme is
-//! written.
+//! end`), and a linked worktree writes the worktree's own readme.
 //!
 //! A `fixed` or `mitigated` bug entry that declares no fix pair refuses too: an ended stream is
 //! out of the doctor sweep that asks for the pair (`refuse_unanchored_archive`), so `end` asks the
@@ -39,7 +37,7 @@ use serde_json::json;
 
 use super::names::{is_root_ledger, scripts_dir, state_dir};
 use super::record::commit_line;
-use super::write::{context_of, project_flag, refused, worktree_write_refusal, Refusal};
+use super::write::{context_of, project_flag, refused, Refusal};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::address::Address;
@@ -220,13 +218,9 @@ fn parse(args: &[String]) -> Result<(), Refusal> {
     }
 }
 
-/// `codescout box <target> end` in the checkout `root`: refuse a linked worktree where the write
-/// cannot run there ([`worktree_write_refusal`]) and an argument, take the project write lock and
-/// end the stream as of today ([`end_in`]).
+/// `codescout box <target> end` in the checkout `root`: refuse an argument, take the project write
+/// lock and end the stream as of today ([`end_in`]).
 pub async fn end(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    if let Some(r) = worktree_write_refusal(root, key, "end") {
-        return Ok(refused(json, &r));
-    }
     if let Err(r) = parse(args) {
         return Ok(refused(json, &r));
     }
@@ -843,37 +837,6 @@ mod tests {
         assert!(
             project.reason.contains("--project is not a flag of `end`"),
             "{project:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn end_in_a_linked_worktree_is_refused() {
-        let r = Repo::new();
-        stream(&r, "s", "");
-        entry(&r, "s", "2026-11-17-one", "done");
-        git(r.path(), &["add", "-A"]);
-        git(r.path(), &["commit", "-q", "-m", "first"]);
-        let wt = r.path().join("wt");
-        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
-        let before = std::fs::read_to_string(wt.join("docs/boxes/s/s/readme.md")).unwrap();
-        let out = end(&wt, "s", &[], false).await.unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
-        assert!(
-            out.stdout
-                .contains(&format!("linked worktree of the main checkout {main}:")),
-            "{out:?}"
-        );
-        assert!(
-            out.stdout
-                .contains(&format!("codescout box --project {main} s end …")),
-            "{out:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(wt.join("docs/boxes/s/s/readme.md")).unwrap(),
-            before,
-            "nothing written"
         );
     }
 

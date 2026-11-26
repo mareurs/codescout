@@ -12,10 +12,9 @@
 //! routes). The dispatcher runs a write in the async path of `run`
 //! (`src/cli/boxes/mod.rs`); each verb
 //! takes the project write lock once for every door call of the verb. A root inside a linked git
-//! worktree ([`linked_worktree`]) writes where the write gate is open (the checkout has opted in to
-//! the derived index and the rollback switch is not set), in the worktree's own files, and a
-//! batched box records in the worktree's own state folder; otherwise the verb refuses before it
-//! opens anything ([`worktree_write_refusal`]).
+//! worktree ([`linked_worktree`]) writes in the worktree's own files, and a batched box records in
+//! the worktree's own state folder; the `doc` write underneath refuses a checkout that has not
+//! opted in to the derived index.
 //!
 //! `now <entry>`, `edit <entry>` and `close <entry> <status>` change an entry that exists. The entry
 //! is named as `show` names it ([`resolve`]: a key, a fragment of a key or of the title; a tie is
@@ -76,8 +75,7 @@ use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
-    file_entry_in, linked_worktree, AddContext, DocDoor, LinkedWorktree, LiveDuplicate,
-    NearDuplicate, NewBoxEntry,
+    file_entry_in, linked_worktree, AddContext, DocDoor, LiveDuplicate, NearDuplicate, NewBoxEntry,
 };
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
@@ -632,85 +630,6 @@ pub(super) fn unknown_box(root: &Path, key: &str) -> Option<Refusal> {
     }
 }
 
-/// The refusal of a box write whose checkout is a linked worktree, naming the main checkout.
-pub(super) fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
-    let slash = crate::util::fs::to_forward_slash;
-    let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
-    Refusal {
-        reason: format!(
-            "`codescout box {key} {verb}` writes a box entry, and the checkout {checkout} is a linked \
-             worktree of the main checkout {main}: an entry written from a worktree is not \
-             reachable from the next call, so box writes are refused here"
-        ),
-        hint: Some(format!(
-            "run it in the main checkout: codescout box --project {main} {key} {verb} …; list, show \
-             and `find <text>` read this worktree's box folder"
-        )),
-    }
-}
-/// A refusal as the text of one `NOT DONE`: the reason, then the hint on the next line.
-pub(super) fn refusal_text(r: Refusal) -> String {
-    match r.hint {
-        Some(hint) => format!("{}\n{hint}", r.reason),
-        None => r.reason,
-    }
-}
-
-/// The refusal of a box write at `root` that cannot run there, or `None` when it can (E6a-R7): a
-/// root that is no linked worktree writes as always; a linked worktree writes where the write gate
-/// is open, whatever the box's `commit` mode, and is refused naming the main checkout
-/// ([`worktree_refusal`]) otherwise. The gate is read without opening the context, so a refusal
-/// never opens one ([`write_gate_is_open`]).
-///
-/// An unbatched `commit: new-entries` add made in a worktree commits on the worktree's own branch:
-/// its commit step runs git in the verb's root (`commit_new_entries`). A batched box records its
-/// writes in that worktree's own state folder (`<root>/.codescout/box/state/batched/`), and a flush in
-/// the worktree commits them on its branch.
-pub(super) fn worktree_write_refusal(root: &Path, key: &str, verb: &str) -> Option<Refusal> {
-    worktree_write_refusal_with(
-        root,
-        key,
-        verb,
-        crate::librarian::derived_writes_off_in_env(),
-    )
-}
-
-/// [`worktree_write_refusal`] with the rollback switch (`writes_off`) given, so a test sets it
-/// without touching the environment.
-pub(super) fn worktree_write_refusal_with(
-    root: &Path,
-    key: &str,
-    verb: &str,
-    writes_off: bool,
-) -> Option<Refusal> {
-    let wt = linked_worktree(root)?;
-    if write_gate_is_open(&wt, writes_off) {
-        return None;
-    }
-    Some(worktree_refusal(key, verb, &wt))
-}
-
-/// The write gate of [`derived_writes_open`](crate::librarian::tools::derived_writes_open) for a
-/// command-line call in the linked worktree `wt`, decided before the context exists: the rollback
-/// switch is not set (`writes_off`) and the checkout has opted in to the derived index
-/// ([`opted_in`](crate::librarian::derived::guard::opted_in), the test `derived_checkout` makes). A
-/// checkout whose opt-in cannot be read has not shown one: the gate is closed, as it is for a write
-/// on the context.
-fn write_gate_is_open(wt: &LinkedWorktree, writes_off: bool) -> bool {
-    if writes_off {
-        return false;
-    }
-    match crate::librarian::derived::guard::opted_in(&wt.checkout) {
-        Ok(opted_in) => opted_in,
-        Err(e) => {
-            tracing::warn!(
-                "a box write in a worktree is refused: the opt-in could not be read: {e:#}"
-            );
-            false
-        }
-    }
-}
-
 /// The context of `cli::open_ctx` for the project at `root`.
 pub(super) async fn context_of(root: &Path) -> Result<crate::librarian::tools::ToolContext> {
     let opts = crate::cli::CommonOpts {
@@ -768,10 +687,9 @@ fn pending_answer_with(
     Outcome { code: 0, stdout }
 }
 
-/// `codescout box <key> add <args>` in the checkout `root`, through the librarian door: refuse a
-/// linked worktree where the write cannot run there ([`worktree_write_refusal`]), read the input,
-/// open the context of `cli::open_ctx`, take the project write lock once for every door call, and
-/// file the entry ([`file`]). What the commit step did goes to
+/// `codescout box <key> add <args>` in the checkout `root`, through the librarian door: read the
+/// input, open the context of `cli::open_ctx`, take the project write lock once for every door
+/// call, and file the entry ([`file`]). What the commit step did goes to
 /// stderr; `reason` gets the words of a failed commit step for the usage row (a refusal's reason is
 /// on the first line of the answer).
 pub async fn add(
@@ -783,9 +701,6 @@ pub async fn add(
     reason: &mut String,
     rec: &Recorder,
 ) -> Result<Outcome> {
-    if let Some(r) = worktree_write_refusal(root, key, "add") {
-        return Ok(refused(json, &r));
-    }
     // A box of several collections files by the kind, so the input is read before the box is
     // known; any other target is checked first, so a wrong key is said before the input is read.
     let aimed = super::names::aim(root, key);
@@ -1649,8 +1564,7 @@ fn reason_of_args(a: &DecisionArgs, stdin: &mut dyn Read) -> Result<Option<Strin
 }
 
 /// `codescout box <key> supersede <old>... [--title T] [--text body -] [--anchor TARGET]... [JSON]`
-/// in the checkout `root`: refuse a linked worktree where the write cannot run there
-/// ([`worktree_write_refusal`]), read the input, open the context, take the project write lock
+/// in the checkout `root`: read the input, open the context, take the project write lock
 /// once for every door call and run [`supersede_through`]. The last parameter
 /// is the one of [`add`], which a failed commit step fills; `supersede` commits nothing.
 pub async fn supersede(
@@ -1662,9 +1576,6 @@ pub async fn supersede(
     _reason: &mut String,
     rec: &Recorder,
 ) -> Result<Outcome> {
-    if let Some(r) = worktree_write_refusal(root, key, "supersede") {
-        return Ok(refused(json, &r));
-    }
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
@@ -2007,9 +1918,8 @@ async fn supersede_through(
 }
 
 /// `codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]` in the checkout
-/// `root`: refuse a linked worktree where the write cannot run there ([`worktree_write_refusal`]),
-/// read the input, open the context, take the project write lock once for every door call and run
-/// [`reaffirm_through`].
+/// `root`: read the input, open the context, take the project write lock once for every door call
+/// and run [`reaffirm_through`].
 pub async fn reaffirm(
     root: &Path,
     key: &str,
@@ -2019,9 +1929,6 @@ pub async fn reaffirm(
     _reason: &mut String,
     rec: &Recorder,
 ) -> Result<Outcome> {
-    if let Some(r) = worktree_write_refusal(root, key, "reaffirm") {
-        return Ok(refused(json, &r));
-    }
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
@@ -3615,46 +3522,6 @@ mod tests {
         let create = create_call(&door);
         assert_eq!(create["status"], "blocked", "{create}");
         assert!(create["extra"]["revisit_by"].is_null(), "{create}");
-    }
-
-    #[tokio::test]
-    async fn add_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
-        let r = box_k(&["finding"], false);
-        committed(&r);
-        let wt = r.path().join("wt");
-        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
-        let mut reason = String::new();
-        let out = add(
-            &wt,
-            "k",
-            &strings(&["--title", "T", "--text", "body", "-"]),
-            false,
-            &mut "b\n".as_bytes(),
-            &mut reason,
-            &Recorder::none(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
-        assert!(
-            out.stdout
-                .contains(&format!("linked worktree of the main checkout {main}:")),
-            "{out:?}"
-        );
-        assert!(
-            out.stdout
-                .contains(&format!("codescout box --project {main} k add")),
-            "the remedy names the main checkout: {out:?}"
-        );
-        let entries = std::fs::read_dir(wt.join("docs/boxes/k/k"))
-            .unwrap()
-            .count();
-        assert_eq!(
-            entries, 1,
-            "only the readme: nothing was written in the worktree"
-        );
     }
 
     #[tokio::test]
@@ -5425,11 +5292,10 @@ mod tests {
     }
 
     /// On an opted-in checkout `doc(create)` answers with `key` and `rel_path` only (E4c-2): the
-    /// anchors of `add --kind decision --anchor` are written by the old catalog's id of the new
-    /// file, which `created_old_id` derives from its path.
+    /// anchors of `add --kind decision --anchor` are written by the key of the new file.
     // mutation: take the id for `set_anchors` from `created["id"]` only (it is empty).
     #[tokio::test]
-    async fn add_with_an_anchor_on_an_opted_in_checkout_writes_the_anchors_by_the_old_id() {
+    async fn add_with_an_anchor_on_an_opted_in_checkout_writes_the_anchors_by_the_key() {
         let r = decision_box();
         committed(&r);
         let door = ScriptedDoor {
@@ -5455,9 +5321,8 @@ mod tests {
         let anchors = door.inner.anchors();
         assert_eq!(anchors.len(), 1, "{anchors:?}");
         assert_eq!(
-            anchors[0].0,
-            crate::librarian::ids::artifact_id_from_abs(&file),
-            "the anchors go to the new file's old id: {anchors:?}"
+            anchors[0].0, key,
+            "the anchors go to the key of the new file: {anchors:?}"
         );
         assert_eq!(anchors[0].1.len(), 1, "{anchors:?}");
     }
@@ -5709,7 +5574,7 @@ mod tests {
 
     /// On an opted-in checkout `doc(create)` answers with `key` and `rel_path` only (E4c-2):
     /// `supersede` still names the new decision's path in its commit line, labels the old one
-    /// with its key, and writes the anchors by the new file's old id.
+    /// with its key, and writes the anchors by the new file's key.
     // mutation: read the new path from `created["abs_path"]` only (the commit line loses it), or
     // the anchors' id from `created["id"]` only (it is empty).
     #[tokio::test]
@@ -5754,11 +5619,7 @@ mod tests {
         );
         let anchors = door.inner.anchors();
         assert_eq!(anchors.len(), 1, "{anchors:?}");
-        assert_eq!(
-            anchors[0].0,
-            crate::librarian::ids::artifact_id_from_abs(&door.inner.root.join(&new_rel)),
-            "{anchors:?}"
-        );
+        assert_eq!(anchors[0].0, new_key, "{anchors:?}");
         assert!(file_text(&r, &old_rel).contains(&format!("**Superseded by:** [[{new_key}]]")));
     }
 
@@ -7172,57 +7033,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn supersede_and_reaffirm_in_a_linked_worktree_are_refused_naming_the_main_checkout() {
-        let r = decision_box();
-        decision_entry(&r, "2026-11-01-keep-a", "Keep a", "", "We keep a.\n");
-        committed(&r);
-        let wt = r.path().join("wt");
-        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
-        let mut reason = String::new();
-
-        let out = supersede(
-            &wt,
-            "k",
-            &strings(&["2026-11-01-keep-a", "--title", "T"]),
-            false,
-            &mut "".as_bytes(),
-            &mut reason,
-            &Recorder::none(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(
-            out.stdout
-                .starts_with("NOT DONE — `codescout box k supersede` writes a box entry"),
-            "{out:?}"
-        );
-        assert!(
-            out.stdout.contains(&format!("main checkout {main}")),
-            "{out:?}"
-        );
-
-        let out = reaffirm(
-            &wt,
-            "k",
-            &strings(&["2026-11-01-keep-a"]),
-            false,
-            &mut "".as_bytes(),
-            &mut reason,
-            &Recorder::none(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(
-            out.stdout
-                .starts_with("NOT DONE — `codescout box k reaffirm` writes a box entry"),
-            "{out:?}"
-        );
-    }
-
     // ---- box writes from a linked worktree (E6a-R7) -----------------------------------------------
 
     const PICK_A: &str = "docs/boxes/k/k/2026-11-01-pick-a.md";
@@ -7261,24 +7071,10 @@ mod tests {
         }
     }
 
-    /// The `NOT DONE` text of a box write refused in the linked worktree `wt` of `main`, for the
-    /// verb `verb` of the box `k`, as the refusal words it today.
-    fn worktree_refusal_output(wt: &Path, main: &Path, verb: &str) -> String {
-        let slash = crate::util::fs::to_forward_slash;
-        let (wt, main) = (slash(wt), slash(main));
-        format!(
-            "NOT DONE — `codescout box k {verb}` writes a box entry, and the checkout {wt} is a linked \
-             worktree of the main checkout {main}: an entry written from a worktree is not \
-             reachable from the next call, so box writes are refused here\n\
-             run it in the main checkout: codescout box --project {main} k {verb} …; list, show \
-             and `find <text>` read this worktree's box folder\n"
-        )
-    }
-
-    /// E6a-R7: with the write gate open `now` in a linked worktree changes the worktree's entry, the
+    /// E6a-R7: `now` in a linked worktree of an opted-in checkout changes the worktree's entry, the
     /// main checkout's files stay as they were, and a list there shows the entry.
-    // mutation: leave `worktree_write_refusal` refusing every linked worktree (the verb then stops
-    // before the door); or let the door name the entry by the hash of the worktree's path.
+    // mutation: add a refusal of every linked worktree before the door; or let the door name the
+    // entry by the hash of the worktree's path.
     #[tokio::test]
     async fn now_in_a_linked_worktree_writes_the_worktree_entry_and_lists_it() {
         use super::super::door::worktree_testkit::{session, snapshot, LOCK_WAIT, LOCK_WAIT_TEXT};
@@ -7417,30 +7213,7 @@ mod tests {
         );
     }
 
-    /// A batched box is let through in a linked worktree by the same test as an unbatched one, the
-    /// write gate: with the gate open the write runs, with the rollback switch set it is refused with
-    /// the text that names the main checkout. Decided before any context is opened.
-    // mutation: make `worktree_write_refusal_with` refuse a box that says `commit: batched`, or
-    // drop the gate test from it.
-    #[tokio::test]
-    async fn a_batched_box_in_a_linked_worktree_follows_the_write_gate() {
-        use super::super::door::worktree_testkit::session;
-        let s = session(Some("batched"), &[]);
-        let wt = linked_worktree(&s.wt).expect("a linked worktree");
-
-        assert_eq!(
-            worktree_write_refusal_with(&s.wt, "k", "add", false),
-            None,
-            "a batched add runs in a worktree of an opted-in checkout"
-        );
-        assert_eq!(
-            worktree_write_refusal_with(&s.wt, "k", "add", true),
-            Some(worktree_refusal("k", "add", &wt)),
-            "the rollback switch refuses it, naming the main checkout"
-        );
-    }
-
-    /// A batched add in a linked worktree (the write gate open) records in the worktree's own state
+    /// A batched add in a linked worktree records in the worktree's own state
     /// folder and commits nothing: the main checkout holds no record and its files are as they were.
     // mutation: record in the main checkout's state folder, or commit the add.
     #[tokio::test]
@@ -7503,9 +7276,9 @@ mod tests {
         );
     }
 
-    /// `now`, `edit` and `close` of an entry of a batched box in a linked worktree (the write gate
-    /// open) each record their write in the worktree's own state folder: the chain of blobs links,
-    /// ends at the working file, and the main checkout's entry is as it was.
+    /// `now`, `edit` and `close` of an entry of a batched box in a linked worktree each record
+    /// their write in the worktree's own state folder: the chain of blobs links, ends at the
+    /// working file, and the main checkout's entry is as it was.
     // mutation: record in the main checkout's folder, or skip the record of one verb.
     #[tokio::test]
     async fn now_edit_and_close_of_a_batched_entry_in_a_worktree_record_their_writes() {
@@ -7626,40 +7399,6 @@ mod tests {
             })
             .count();
         assert_eq!(with_part_of, 2, "each child names its index entry");
-    }
-
-    /// E6a-R7: the refusal stays word for word where the write gate is closed: the rollback switch
-    /// is set on an opted-in checkout, or the checkout has not opted in (the four refusal tests
-    /// above run the verbs' entry points on one).
-    #[tokio::test]
-    async fn a_linked_worktree_on_a_checkout_that_has_not_opted_in_is_still_refused_naming_the_main_checkout(
-    ) {
-        use super::super::door::worktree_testkit::session;
-        let s = session(None, &[]);
-        let r = worktree_write_refusal_with(&s.wt, "k", "now", true)
-            .expect("the rollback switch closes the gate");
-        assert_eq!(
-            refused(false, &r).stdout,
-            worktree_refusal_output(&s.wt, &s.main, "now")
-        );
-
-        // A checkout that has not committed the opt-in line.
-        let plain = box_k(&["finding"], false);
-        committed(&plain);
-        let wt = plain.path().join("wt");
-        git(
-            plain.path(),
-            &["worktree", "add", "-q", wt.to_str().unwrap()],
-        );
-        let main = std::fs::canonicalize(plain.path()).unwrap();
-        for writes_off in [false, true] {
-            let r = worktree_write_refusal_with(&wt, "k", "add", writes_off)
-                .expect("a checkout that has not opted in refuses");
-            assert_eq!(
-                refused(false, &r).stdout,
-                worktree_refusal_output(&std::fs::canonicalize(&wt).unwrap(), &main, "add")
-            );
-        }
     }
 
     /// E6a-R1 through the verbs: a worktree whose derived index cannot be read refuses the write that

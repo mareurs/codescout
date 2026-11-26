@@ -412,13 +412,9 @@ fn refuse_a_file_the_index_cannot_hold(
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
-    use crate::librarian::catalog::Catalog;
-    use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
+    use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+    use crate::librarian::tools::derived_checkout_for_write;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-    use crate::librarian::tools::{
-        derived_checkout, derived_writes_open, derived_writes_switch_is_off, TestToolContextBuilder,
-    };
-    use std::sync::Arc;
 
     /// A row of the old catalog whose file is `<root>/<rel>`, spelled as the indexer stores it.
     fn row_at(root: &Path, rel: &str) -> ArtifactRow {
@@ -590,7 +586,7 @@ mod tests {
             );
         }
         // By hex id with an old row: the ignored file is not among the checkout's files, the link
-        // is refused naming its kind. Neither goes to the old arm.
+        // is refused naming its kind, and neither resolves through the old row.
         let ignored = refusal(&ctx, &id_at(&root, "docs/secret.md")).await;
         assert!(ignored.contains("not among this checkout"), "{ignored}");
         let link = refusal(&ctx, &id_at(&root, "docs/linked.md")).await;
@@ -845,8 +841,8 @@ mod tests {
         break_derived_index(&root);
 
         assert!(
-            derived_writes_open(&ctx).unwrap().is_some(),
-            "the gate reads the opt-in, not the index"
+            derived_checkout_for_write(&ctx).is_ok(),
+            "the guard reads the opt-in, not the index"
         );
         for text in ["[[plan]]".to_string(), id_at(&root, "docs/plan.md")] {
             let msg = refusal(&ctx, &text).await;
@@ -855,101 +851,9 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_is_off_only_for_zero() {
-        assert!(derived_writes_switch_is_off(Some("0")));
-        for value in [
-            None,
-            Some("1"),
-            Some(""),
-            Some("false"),
-            Some("off"),
-            Some("00"),
-        ] {
-            assert!(!derived_writes_switch_is_off(value), "{value:?}");
-        }
-    }
-
-    #[test]
-    fn the_rollback_switch_closes_the_gate() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let build = |off: bool| {
-            let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-                .with_current_project(Arc::new(plain(&root)))
-                .with_derived_reads();
-            if off {
-                builder.with_derived_writes_off().build()
-            } else {
-                builder.build()
-            }
-        };
-
-        let open = build(false);
-        assert!(!open.derived_writes_off);
-        assert_eq!(
-            derived_writes_open(&open)
-                .unwrap()
-                .map(|p| p.git_root.clone()),
-            Some(root.clone())
-        );
-        let closed = build(true);
-        assert!(
-            derived_checkout(&closed).unwrap().is_some(),
-            "precondition: the checkout has opted in, only the switch differs"
-        );
-        assert!(derived_writes_open(&closed).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_context_that_does_not_read_derived_has_no_open_gate() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(Arc::new(plain(&root)))
-            .build();
-        assert!(derived_writes_open(&ctx).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_checkout_that_has_not_opted_in_has_no_open_gate() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
-        committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(Arc::new(plain(&root)))
-            .with_derived_reads()
-            .build();
-        assert!(derived_writes_open(&ctx).unwrap().is_none());
-    }
-
-    #[test]
-    fn an_opt_in_check_that_errors_closes_the_gate_as_not_opted_in() {
-        let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
-        let ctx = ctx_in(&root);
-        // A repository git cannot open: the read path refuses on it, the write gate does not.
-        std::fs::write(
-            root.join(".git/config"),
-            "[core\n\trepositoryformatversion = x\n",
-        )
-        .unwrap();
-
-        assert!(
-            derived_checkout(&ctx).is_err(),
-            "precondition: the opt-in check itself errors"
-        );
-        assert!(
-            derived_writes_open(&ctx).unwrap().is_none(),
-            "a write that cannot tell takes the old arm, as before the gate"
-        );
-    }
-
-    #[test]
-    fn a_worktree_session_opens_the_gate_on_its_own_root() {
+    fn a_worktree_session_is_guarded_on_its_own_root() {
         let (_tmp, _main, wt, project) = linked_worktree(&[("docs/a.md", "# A\n")]);
         let ctx = derived_ctx(project, &[]);
-        assert_eq!(
-            derived_writes_open(&ctx)
-                .unwrap()
-                .map(|p| p.git_root.clone()),
-            Some(wt)
-        );
+        assert_eq!(derived_checkout_for_write(&ctx).unwrap().git_root, wt);
     }
 }

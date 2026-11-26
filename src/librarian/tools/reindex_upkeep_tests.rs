@@ -1,8 +1,8 @@
 //! `reindex` and the row-upkeep rule (E6b Task 12: R11, R18): a target whose checkout keeps no
 //! old-catalog rows (`row_upkeep::old_rows_maintained` is `false`) skips the old phase (the old
 //! indexer and `restore_declared_augmentations`), and the answer names it in `old_phase_skipped`;
-//! the derived phase still runs. A mixed umbrella, the rollback switch, a checkout that has not
-//! opted in and a target with no git repository are indexed as before.
+//! the derived phase still runs. A mixed umbrella, a member with no git repository, a checkout that
+//! has not opted in and a target with no git repository are indexed as before.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use crate::librarian::derived_vectors::test_support::{
 use crate::librarian::embedding::test_support::CountingEmbedder;
 use crate::librarian::embedding::EmbeddingService;
 use crate::librarian::tools::testfixture::{
-    catalog_snapshot, id_at, indexed_row, mixed_umbrella, old_arm_legs, plain,
+    catalog_snapshot, id_at, indexed_row, mixed_umbrella, plain, rows_kept_umbrella,
 };
 use crate::librarian::workspace::{Root, Umbrella};
 
@@ -75,11 +75,11 @@ fn skipped(name: &str) -> Value {
 }
 
 /// The session in `project`, reading derived with an embedder and a derived vector store, so the
-/// derived phase runs; `off` sets the rollback switch.
-fn session(project: CurrentProject, umbrellas: Vec<Umbrella>, off: bool) -> ToolContext {
+/// derived phase runs.
+fn session(project: CurrentProject, umbrellas: Vec<Umbrella>) -> ToolContext {
     let store: Arc<dyn crate::librarian::derived_vectors::DerivedVectorStore> =
         Arc::new(InMemoryDerivedStore::new());
-    let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(Root {
             name: "r".into(),
             path: project.git_root.clone(),
@@ -88,17 +88,15 @@ fn session(project: CurrentProject, umbrellas: Vec<Umbrella>, off: bool) -> Tool
         .with_current_project(Arc::new(project))
         .with_derived_reads()
         .with_embedding(Arc::new(EmbeddingService::new(CountingEmbedder::new(4))))
-        .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)));
-    if off {
-        builder = builder.with_derived_writes_off();
-    }
-    builder.build()
+        .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)))
+        .build()
 }
 
 /// A solo opted-in checkout holding `ALPHA` and the declaring `TRACKER` (committed), its sidecar
 /// and `NEW` on disk, and a session in it whose old catalog holds the tracker's row as the old
-/// indexer makes it, with no augmentation; `off` sets the rollback switch.
-fn solo(off: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
+/// indexer makes it, with no augmentation. With `kept` the checkout sits in an umbrella with a
+/// member that has no git repository, which keeps its old-catalog rows (`rows_kept_umbrella`).
+fn solo(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(&[(ALPHA, ALPHA_TEXT), (TRACKER, TRACKER_TEXT)]);
     crate::librarian::augmentation_sidecar::write(
         &root.join(SIDECAR),
@@ -115,7 +113,12 @@ fn solo(off: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     )
     .unwrap();
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
-    let ctx = session(plain(&root), vec![], off);
+    let umbrellas = if kept {
+        rows_kept_umbrella(&root)
+    } else {
+        vec![]
+    };
+    let ctx = session(plain(&root), umbrellas);
     {
         let cat = ctx.catalog.lock();
         let row = indexed_row(&root, TRACKER);
@@ -124,7 +127,7 @@ fn solo(off: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     (tmp, root, ctx)
 }
 
-/// R11, R18: on a solo opted-in checkout (writes on) the old phase is skipped: the new file gets no
+/// R11, R18: on a solo opted-in checkout the old phase is skipped: the new file gets no
 /// row, nothing else is rowed, the declared sidecar is not attached to the row that exists, and the
 /// answer names the checkout in `old_phase_skipped`. The derived phase still runs, and the derived
 /// index holds the new file.
@@ -220,7 +223,7 @@ async fn a_fully_opted_in_umbrella_skips_every_member() {
         name: "u".into(),
         members: vec![a.clone(), b.clone()],
     };
-    let ctx = session(project, vec![umbrella], false);
+    let ctx = session(project, vec![umbrella]);
     assert!(!old_rows_maintained(&ctx, &a) && !old_rows_maintained(&ctx, &b));
 
     let out = reindex(&ctx, "umbrella").await;
@@ -236,25 +239,8 @@ async fn a_fully_opted_in_umbrella_skips_every_member() {
     assert_eq!(count(&ctx, "artifact"), 0, "{out}");
 }
 
-/// The twin of the skip with the rollback switch set: the old phase runs, the new file and the
-/// committed ones get rows, the declared sidecar is attached, and the answer has no
-/// `old_phase_skipped`.
-#[tokio::test]
-async fn the_rollback_switch_brings_the_old_phase_back() {
-    let (_tmp, root, ctx) = solo(true);
-    assert!(old_rows_maintained(&ctx, &root), "precondition");
-
-    let out = reindex(&ctx, "project").await;
-
-    assert!(out.get("old_phase_skipped").is_none(), "{out}");
-    assert!(has_row(&ctx, &root, NEW), "the new file is rowed");
-    assert!(has_row(&ctx, &root, ALPHA));
-    assert_eq!(out["augmentations_restored"], json!(1), "{out}");
-    assert_eq!(count(&ctx, "artifact_augmentation"), 1);
-}
-
 /// A target with no git repository has no checkout to ask about: it is indexed as before, in a
-/// context that reads derived with writes on.
+/// context that reads derived.
 #[tokio::test]
 async fn a_target_with_no_git_repository_is_indexed_as_before() {
     let tmp = tempfile::tempdir().unwrap();
@@ -279,29 +265,48 @@ async fn a_target_with_no_git_repository_is_indexed_as_before() {
     assert!(has_row(&ctx, &dir, ALPHA), "{out}");
 }
 
-/// A checkout that has not opted in and an opted-in one with the rollback switch set reindex as
-/// before: the new file is rowed in both, the catalogs are equal, and no answer has
-/// `old_phase_skipped`. A linked worktree with the switch set is not named there either.
+/// The twin of the skip on a checkout that keeps its rows (a member of its umbrella has no git
+/// repository, `rows_kept_umbrella`): the old phase runs, the new file and the committed ones get
+/// rows, the declared sidecar is attached, and the answer has no `old_phase_skipped`.
+#[tokio::test]
+async fn a_checkout_that_keeps_its_rows_brings_the_old_phase_back() {
+    let (_tmp, root, ctx) = solo(true);
+    assert!(old_rows_maintained(&ctx, &root), "precondition");
+
+    let out = reindex(&ctx, "project").await;
+
+    assert!(out.get("old_phase_skipped").is_none(), "{out}");
+    assert!(has_row(&ctx, &root, NEW), "the new file is rowed");
+    assert!(has_row(&ctx, &root, ALPHA));
+    assert_eq!(out["augmentations_restored"], json!(1), "{out}");
+    assert_eq!(count(&ctx, "artifact_augmentation"), 1);
+}
+
+/// A checkout that has not opted in reindexes as before: the new file is rowed and the answer has
+/// no `old_phase_skipped`.
 #[tokio::test]
 async fn a_checkout_that_has_not_opted_in_reindexes_exactly_as_before() {
-    let [not_opted, switch, worktree] = old_arm_legs(&[(ALPHA, ALPHA_TEXT)]);
-
-    let mut snapshots = Vec::new();
-    for leg in [&not_opted, &switch] {
-        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-        assert!(old_rows_maintained(ctx, root), "precondition ({label})");
-        std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
-
-        let out = reindex(ctx, "project").await;
-
-        assert!(out.get("old_phase_skipped").is_none(), "{label}: {out}");
-        assert_eq!(out["added"], json!(1), "{label}: {out}");
-        assert_eq!(out["removed"], json!(0), "{label}: {out}");
-        assert!(has_row(ctx, root, NEW), "{label}: the new file is rowed");
-        snapshots.push(catalog_snapshot(ctx, root));
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    committed_checkout(&root, &[(ALPHA, ALPHA_TEXT)]);
+    let ctx = session(plain(&root), vec![]);
+    {
+        let cat = ctx.catalog.lock();
+        artifact::insert_new(&cat, &indexed_row(&root, ALPHA)).unwrap();
     }
-    assert_eq!(snapshots[0], snapshots[1], "the two legs reindex alike");
+    assert!(old_rows_maintained(&ctx, &root), "precondition");
+    std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
+    let before = catalog_snapshot(&ctx, &root);
 
-    let out = reindex(&worktree.ctx, "project").await;
+    let out = reindex(&ctx, "project").await;
+
     assert!(out.get("old_phase_skipped").is_none(), "{out}");
+    assert_eq!(out["added"], json!(1), "{out}");
+    assert_eq!(out["removed"], json!(0), "{out}");
+    assert!(has_row(&ctx, &root, NEW), "the new file is rowed");
+    assert_ne!(
+        catalog_snapshot(&ctx, &root),
+        before,
+        "the catalog gained the row"
+    );
 }

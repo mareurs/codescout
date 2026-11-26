@@ -125,9 +125,6 @@ fn run_cmd(tmp: &TempDir) -> Command {
     }
     cmd.env_remove("LIBRARIAN_EMBED_URL");
     cmd.env_remove("LIBRARIAN_EMBED_API_KEY");
-    // The rollback switch, exported in a shell, would send the derived-write tests down the old
-    // arm, so they would stop testing what they name (as `tests/cli_box.rs` removes it).
-    cmd.env_remove("CODESCOUT_DERIVED_WRITES");
     // Hermeticity: block the startup dotenv (main.rs `load_startup_env`) from
     // re-supplying LIBRARIAN_EMBED_MODEL out of the machine's global
     // ~/.config/codescout/.env. dotenvy does not override already-set vars but
@@ -955,9 +952,9 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
     );
 }
 
-/// Two files with one key: a key naming both is refused naming both holders, on every verb that
-/// takes one, in every field the verb reads (`link` reads two); the 16-hex id of either still
-/// works.
+/// Two files with one key: a key naming both is refused naming both holders, on every verb whose
+/// key the door resolves over the old catalog (the writers resolve theirs over the derived index
+/// of an opted-in checkout); the 16-hex id of either still works.
 #[test]
 fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
@@ -967,58 +964,15 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let a_id = id_at(&work, "docs/a/notes.md");
     let a_id = a_id.as_str();
 
-    // Each case: the verb's arguments and the field the refusal must name (`id` where the verb
-    // reads one document, `src_id` / `dst_id` for the two ends of a link).
+    // Each case: the verb's arguments and the field the refusal must name.
     for (args, field) in [
         (vec!["get", "notes"], "id"),
-        (vec!["update", "notes", "--status", "done"], "id"),
         (
             vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
             "id",
         ),
         (vec!["refresh", "gather", "notes"], "id"),
         (vec!["event", "list", "--id", "notes"], "id"),
-        (
-            vec![
-                "event",
-                "create",
-                "--id",
-                "notes",
-                "--kind",
-                "note",
-                "--payload",
-                r#"{"text":"shared-key-marker"}"#,
-            ],
-            "id",
-        ),
-        (
-            vec!["augment", "notes", "--prompt", "shared-key-marker"],
-            "id",
-        ),
-        (
-            vec![
-                "link",
-                "--src",
-                "notes",
-                "--dst",
-                a_id,
-                "--rel",
-                "implements",
-            ],
-            "src_id",
-        ),
-        (
-            vec![
-                "link",
-                "--src",
-                a_id,
-                "--dst",
-                "notes",
-                "--rel",
-                "implements",
-            ],
-            "dst_id",
-        ),
     ] {
         let out = doc_in(&tmp, &work, &args).failure();
         let err = stderr_of(&out);
@@ -1036,74 +990,30 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     // The id of one of them is not ambiguous.
     let got = doc_json(&tmp, &work, &["get", a_id]);
     assert_eq!(got["id"], a_id, "{got} (made as {a})");
-    // And nothing the refused verbs name was written: no status change, no augmentation, no event.
-    assert_ne!(got["status"], "done", "{got}");
-    let all =
-        doc_json(&tmp, &work, &["event", "list", "--id", a_id]).to_string() + &got.to_string();
-    assert!(!all.contains("shared-key-marker"), "{all}");
+    // And nothing the refused verbs name was written: the file is not moved.
+    assert!(work.join("docs/a/notes.md").is_file());
+    assert!(work.join("docs/b/notes.md").is_file());
+    assert!(!work.join("docs/c/moved.md").exists());
 }
 
 /// A key that no file holds is refused with the resolver's text, which names the scope the key was
-/// looked up in ("of this repository"), on every verb and in every field that takes one. A key the
-/// repository does hold still works in the same project.
+/// looked up in ("of this repository"), on every verb whose key the door resolves over the old
+/// catalog and in every field that takes one. A key the repository does hold still works in the
+/// same project.
 #[test]
 fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     let held = seeded_note(&tmp, &work, "docs/held.md");
-    let held_id = id_at(&work, "docs/held.md");
-    let held_id = held_id.as_str();
 
     for (args, field) in [
         (vec!["get", "nobody-holds-this"], "id"),
-        (
-            vec!["update", "nobody-holds-this", "--status", "done"],
-            "id",
-        ),
         (
             vec!["move", "nobody-holds-this", "--new-rel-path", "docs/m.md"],
             "id",
         ),
         (vec!["refresh", "gather", "nobody-holds-this"], "id"),
         (vec!["event", "list", "--id", "nobody-holds-this"], "id"),
-        (
-            vec![
-                "event",
-                "create",
-                "--id",
-                "nobody-holds-this",
-                "--kind",
-                "note",
-                "--payload",
-                r#"{"text":"x"}"#,
-            ],
-            "id",
-        ),
-        (vec!["augment", "nobody-holds-this", "--prompt", "p"], "id"),
-        (
-            vec![
-                "link",
-                "--src",
-                "nobody-holds-this",
-                "--dst",
-                held_id,
-                "--rel",
-                "implements",
-            ],
-            "src_id",
-        ),
-        (
-            vec![
-                "link",
-                "--src",
-                held_id,
-                "--dst",
-                "[[nobody-holds-this]]",
-                "--rel",
-                "implements",
-            ],
-            "dst_id",
-        ),
     ] {
         let out = doc_in(&tmp, &work, &args).failure();
         let err = stderr_of(&out);
@@ -1776,36 +1686,20 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
 /// question, and that is also exit 0: the control asserts neither word, so a pass is the audit's.
 /// `tests/pre-commit-dead-artifact-ids.sh` drives the hook's filter and wording through a stub.
 ///
-/// The row comes from a `create` with the rollback switch set (`CODESCOUT_DERIVED_WRITES=0`): a
-/// solo opted-in checkout keeps no old-catalog rows, so a create with writes on makes none (E6b Task
-/// 12); the stopped twin is `the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog`.
+/// The row comes from the old indexer, into the test's own catalog file (`seeded_note`): a solo
+/// opted-in checkout keeps no old-catalog rows, so a `create` there makes none (E6b Task 12); the
+/// stopped twin is
+/// `the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog`.
 #[test]
 fn the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    // The hook below runs the binary without `run_cmd`, which makes the workspace file.
+    std::fs::write(tmp.path().join("workspace.toml"), "").unwrap();
     // A row in the old catalog: only a non-empty catalog can call an id dead.
-    let out = run_cmd(&tmp)
-        .current_dir(&root)
-        .env("CODESCOUT_DERIVED_WRITES", "0")
-        .args([
-            "doc",
-            "create",
-            "--kind",
-            "note",
-            "--title",
-            "evt",
-            "--rel-path",
-            "docs/evt.md",
-            "--body",
-            "body",
-            "--json",
-        ])
-        .assert()
-        .success();
-    let created: serde_json::Value =
-        serde_json::from_slice(&out.get_output().stdout).expect("the create answers JSON");
-    assert_eq!(created["key"], "evt", "{created}");
+    let seeded = seeded_note(&tmp, &root, "docs/evt.md");
     let live = id_at(&root, "docs/evt.md");
+    assert_eq!(seeded["id"], live, "{seeded}");
     let dead = "0123456789abcdef";
     assert_ne!(live, dead);
 

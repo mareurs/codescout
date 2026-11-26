@@ -1036,6 +1036,12 @@ mod tests {
     // write lock and so needs a project: its ctx has one, with no catalogued document, so the key
     // is refused there too. One call per verb that takes a key; the stamp is shared state, so
     // each starts from a fresh ctx.
+    // The dispatcher stamps AFTER `resolve_doc_refs`, so a key it refuses leaves `audit_ctx`
+    // untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every key is
+    // refused ("no active project"). One call per verb whose key the door resolves (`move`,
+    // `gather`, `event_list`): the writers (`update`, `link`, `event_create`, `augment`, ...) leave
+    // their keys to the verb, which resolves them over the derived index. The stamp is shared
+    // state, so each starts from a fresh ctx.
     #[tokio::test]
     async fn a_refused_key_leaves_no_audit_stamp_on_the_cli() {
         let refused = |what: &'static str, out: Result<Value>, ctx: &_| {
@@ -1046,20 +1052,6 @@ mod tests {
             );
             assert_eq!(audit_ctx_verb(ctx), None, "{what}: a refused key stamped");
         };
-        let (dir, ctx) = mk_project_ctx();
-        let out = private_door(
-            &dir,
-            &ctx,
-            "update",
-            json!({"id": "conventions", "patch": {"status": "done"}}),
-        )
-        .await;
-        let err = out.expect_err("update");
-        assert!(
-            format!("{err:#}").contains("has the key `conventions`"),
-            "update: the refusal is the resolver's; got: {err:#}"
-        );
-        assert_eq!(audit_ctx_verb(&ctx), None, "update: a refused key stamped");
         let ctx = mk_ctx();
         let out = move_call(
             &ctx,
@@ -1068,31 +1060,11 @@ mod tests {
         .await;
         refused("move", out, &ctx);
         let ctx = mk_ctx();
-        let out = link_call(
-            &ctx,
-            json!({"src_id": "0123456789abcdef", "dst_id": "[[conventions]]", "rel": "implements"}),
-        )
-        .await;
-        refused("link dst", out, &ctx);
-        let ctx = mk_ctx();
-        let out = via_artifact(
-            &ctx,
-            "event_create",
-            json!({"id": "conventions", "event": {"kind": "note", "payload": {}}}),
-        )
-        .await;
-        refused("event_create", out, &ctx);
-        let ctx = mk_ctx();
         let out = via_artifact(&ctx, "gather", json!({"id": "conventions"})).await;
         refused("gather", out, &ctx);
         let ctx = mk_ctx();
-        let out = via_artifact(
-            &ctx,
-            "augment",
-            json!({"id": "conventions", "augment": {"prompt": "p"}}),
-        )
-        .await;
-        refused("augment", out, &ctx);
+        let out = via_artifact(&ctx, "event_list", json!({"id": "conventions"})).await;
+        refused("event_list", out, &ctx);
     }
 
     // `doc event list --id x`: text that is neither a 16-hex id nor a key is refused with the

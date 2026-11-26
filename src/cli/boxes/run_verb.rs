@@ -35,11 +35,9 @@ use super::names::{plain_name, script, state_dir, target_name, verbs, SCRIPTS_DI
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
-use super::write::{refusal_text, worktree_write_refusal};
 use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, Sink, Tee};
 use crate::librarian::lifecycle::collection::load_collection;
-use crate::librarian::lifecycle::schema::CommitMode;
 
 /// A refusal: the verb did not start. The text is the reason of a `NOT DONE` line.
 #[derive(Debug, PartialEq, Eq)]
@@ -369,18 +367,6 @@ pub(super) fn run_and_commit_to(
             .find(|c| c.dir == loaded.dir)?;
         Some((loaded.dir.clone(), node.schema.clone()))
     });
-    // A batched box records its files in this checkout's own state folder, for a flush that commits
-    // on this checkout's `HEAD`. In a linked worktree that runs where the write gate is open, as a
-    // core write does; where the gate is closed the verb is refused before it runs, as a core write
-    // is, because the entries it creates would not be reachable from the next call.
-    if schema
-        .as_ref()
-        .is_some_and(|(_, s)| s.commit == CommitMode::Batched)
-    {
-        if let Some(refusal) = worktree_write_refusal(root, key, verb) {
-            return Err(anyhow::Error::new(NotDone(refusal_text(refusal))));
-        }
-    }
     let ran = run_verb(exe, root, key, verb, args)?;
     if ran.code != 0 {
         *reason = reason_of(ran.code, &ran.stdout_tail, &ran.stderr_tail);
@@ -1166,50 +1152,12 @@ mod tests {
         assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
     }
 
-    // mutation: a batched box's script verb runs in a worktree whose write gate is closed, or the
-    // worktree check runs after the verb.
-    #[test]
-    fn a_script_verb_of_a_batched_box_is_refused_in_a_worktree_whose_gate_is_closed() {
-        let t = batched_repo();
-        let wt = t.repo.path().join("wt");
-        t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
-        let tools = tempfile::tempdir().unwrap();
-        let exe = stub_writing(tools.path(), &[NEW_A], 0);
-        let main =
-            crate::util::fs::to_forward_slash(&std::fs::canonicalize(t.repo.path()).unwrap());
-        let wt = std::fs::canonicalize(&wt).unwrap();
-        // The worktree holds the readme but not the untracked verb: the refusal comes first.
-        let reason =
-            not_done(run_in(&exe, &wt, &session("s1"), &mut String::new()).map(|_| unreachable!()));
-        assert!(
-            reason.contains(&format!("linked worktree of the main checkout {main}:")),
-            "{reason}"
-        );
-        // The stub writes `NEW_A` when it runs: absent here, present in the control run below.
-        assert!(!wt.join(NEW_A).exists(), "the verb did not run");
-        // A box that is not batched keeps running in a worktree (as it did before).
-        let plain = repo_with_readme(&readme_line(""));
-        plain.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
-        let pwt = plain.repo.path().join("wt");
-        plain.g(&["worktree", "add", "-q", pwt.to_str().unwrap()]);
-        let pwt = std::fs::canonicalize(&pwt).unwrap();
-        std::fs::create_dir_all(pwt.join(".codescout/box/scripts/l/l")).unwrap();
-        std::fs::write(
-            pwt.join(".codescout/box/scripts/l/l/file.py"),
-            "\"\"\"File.\"\"\"\n",
-        )
-        .unwrap();
-        let (code, out) = run_in(&exe, &pwt, &session("s1"), &mut String::new()).unwrap();
-        assert_eq!(code, 0, "{out}");
-        assert!(pwt.join(NEW_A).is_file(), "the control run ran the verb");
-    }
-
-    // mutation: refuse a batched box's script verb in every linked worktree, whatever the write gate
-    // says, or record in the main checkout's state folder.
+    // mutation: refuse a batched box's script verb in every linked worktree, or record in the main
+    // checkout's state folder.
     #[test]
     fn a_script_verb_of_a_batched_box_runs_in_an_opted_in_worktree_and_records_there() {
         let t = batched_repo();
-        // The checkout opts in to the derived index (the committed line), so the write gate is open.
+        // The checkout opts in to the derived index (the committed line).
         t.write(".gitignore", "/.codescout/derived.db*\n");
         t.g(&["add", ".gitignore"]);
         t.g(&["commit", "-q", "-m", "opt in"]);

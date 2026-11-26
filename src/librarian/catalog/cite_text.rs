@@ -179,8 +179,8 @@ pub(crate) fn grammar_form_of(
 ///   (bug 9cc05c1207754967). A read is not refused: it reports the missing file itself.
 ///
 /// The three refusals that a new row can clear end in one remedy, `remedy`: [`document_id_of`]
-/// passes [`REINDEX_AND_RETRY`], and a caller whose checkout keeps no rows passes the rollback one
-/// (E6b-R25).
+/// passes [`REINDEX_AND_RETRY`], and a caller whose checkout keeps no rows passes the remedy that
+/// needs no row (E6b-R25).
 ///
 /// Only [`Reference::File`] is resolved here; another variant is an internal error, because the
 /// caller filters them.

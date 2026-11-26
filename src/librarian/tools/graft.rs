@@ -52,7 +52,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if !from_held {
         super::old_row::refuse_rowless_if_stopped(ctx, "graft", &a.from_id)?;
     }
-    // E6b-R25: with the write gate open, a 16-hex `into_id` the old catalog has no row for and the
+    // E6b-R25: a 16-hex `into_id` the old catalog has no row for and the
     // derived index holds (the id `box end` names for a moved file) gets its row through
     // `ensure_old_row`, and the graft goes into the id that returns.
     let destination = if from_held && !into_held {
@@ -191,10 +191,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 }
 
 /// The document of the derived index a 16-hex `into_id` names when the old catalog has no row for
-/// it and the write gate is open (E6b-R25): `Some` for a document of the session's checkout,
-/// `None` otherwise (the gate is closed, the text is not a 16-hex id, or the index does not hold
-/// it), and the caller then refuses it as an unknown `into_id`. A derived index that cannot be
-/// read is an error, never `None`.
+/// it (E6b-R25): `Some` for a document of the session's checkout, `None` otherwise (the checkout
+/// has not opted in, the text is not a 16-hex id, or the index does not hold it), and the caller
+/// then refuses it as an unknown `into_id`. A derived index that cannot be read is an error, never
+/// `None`.
 async fn rowless_destination(
     ctx: &ToolContext,
     into_id: &str,
@@ -203,7 +203,7 @@ async fn rowless_destination(
     if !crate::librarian::identity::repo_name::is_hex16(into_id) {
         return Ok(None);
     }
-    let Some(project) = super::derived_writes_open(ctx)? else {
+    let Some(project) = super::derived_checkout(ctx)? else {
         return Ok(None);
     };
     // Read with no catalog lock held (E4a-R20); an index that cannot be read refuses.
@@ -325,54 +325,71 @@ mod tests {
         assert!(err.to_string().contains("into_id"));
     }
 
-    /// Global Constraint 1, E6b-R25: with the write gate closed (a checkout that has not opted in,
-    /// the rollback switch, a linked worktree with the switch), a 16-hex `into_id` of a file that
-    /// exists and has no row is today's unknown `into_id`, dry run and force, and the graft makes no
-    /// row: the catalog is byte-identical before and after. Every leg is run before the one
-    /// assertion, so a failure shows each leg's answer.
-    // mutation: drop the `derived_writes_open` early return in `rowless_destination` (take the
-    // session's project instead); the switch legs then make the row and graft into it.
+    /// Global Constraint 1, E6b-R25: on a checkout that has not opted in, a 16-hex `into_id` of a
+    /// file that exists and has no row is the unknown `into_id`, dry run and force, and the graft
+    /// makes no row: the catalog is byte-identical before and after.
+    // mutation: drop the `derived_checkout` early return in `rowless_destination` (take the
+    // session's project instead); the graft then makes the row and grafts into it.
     #[tokio::test]
-    async fn a_closed_gate_graft_into_an_id_with_no_row_makes_no_row() {
+    async fn a_graft_into_an_id_with_no_row_on_a_checkout_that_has_not_opted_in_makes_no_row() {
+        use crate::librarian::catalog::artifact;
+        use crate::librarian::derived::testkit::committed_checkout;
         use crate::librarian::tools::artifact::Artifact;
-        use crate::librarian::tools::testfixture::{catalog_snapshot, id_at, old_arm_legs};
+        use crate::librarian::tools::testfixture::{catalog_snapshot, id_at, indexed_row, plain};
         use crate::librarian::tools::Tool;
 
         const NEW: &str = "docs/new.md";
-        let (mut got, mut expected) = (Vec::new(), Vec::new());
-        for leg in old_arm_legs(&[("docs/plan.md", "# Plan\n")]) {
-            let session_root = leg.ctx.current_project.as_deref().unwrap().git_root.clone();
-            std::fs::write(session_root.join(NEW), "# New\n").unwrap();
-            let (from, into) = (id_at(&leg.root, "docs/plan.md"), id_at(&leg.root, NEW));
-            let before = catalog_snapshot(&leg.ctx, &leg.root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
+        std::fs::write(root.join(NEW), "# New\n").unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        artifact::upsert(&cat, &indexed_row(&root, "docs/plan.md")).unwrap();
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_root(crate::librarian::workspace::Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(std::sync::Arc::new(plain(&root)))
+            .with_derived_reads()
+            .build();
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_none(),
+            "precondition: the checkout has not opted in"
+        );
+        let (from, into) = (id_at(&root, "docs/plan.md"), id_at(&root, NEW));
+        let before = catalog_snapshot(&ctx, &root);
 
-            for force in [false, true] {
-                let answer = match Artifact
-                    .call(
-                        &leg.ctx,
-                        json!({"action": "graft", "from_id": from, "into_id": into,
-                               "force": force}),
-                    )
-                    .await
-                {
-                    Ok(out) => format!("answered: {out}"),
-                    Err(e) => match e.downcast_ref::<LibrarianRecoverableError>() {
-                        Some(rec) => rec.message.clone(),
-                        None => format!("not recoverable: {e:#}"),
-                    },
-                };
-                got.push(format!("{} force={force}: {answer}", leg.label));
-                let refusal = if force {
-                    format!("graft: unknown into_id `{into}`")
-                } else {
-                    format!("unknown into_id `{into}`")
-                };
-                expected.push(format!("{} force={force}: {refusal}", leg.label));
-            }
-            let unchanged = catalog_snapshot(&leg.ctx, &leg.root) == before;
-            got.push(format!("{}: catalog unchanged={unchanged}", leg.label));
-            expected.push(format!("{}: catalog unchanged=true", leg.label));
+        let (mut got, mut expected) = (Vec::new(), Vec::new());
+        for force in [false, true] {
+            let answer = match Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "graft", "from_id": from, "into_id": into, "force": force}),
+                )
+                .await
+            {
+                Ok(out) => format!("answered: {out}"),
+                Err(e) => match e.downcast_ref::<LibrarianRecoverableError>() {
+                    Some(rec) => rec.message.clone(),
+                    None => format!("not recoverable: {e:#}"),
+                },
+            };
+            got.push(format!("force={force}: {answer}"));
+            let refusal = if force {
+                format!("graft: unknown into_id `{into}`")
+            } else {
+                format!("unknown into_id `{into}`")
+            };
+            expected.push(format!("force={force}: {refusal}"));
         }
+        got.push(format!(
+            "catalog unchanged={}",
+            catalog_snapshot(&ctx, &root) == before
+        ));
+        expected.push("catalog unchanged=true".to_string());
         assert_eq!(got, expected);
     }
 }
@@ -408,7 +425,7 @@ mod moved_file_tests {
     }
 
     /// An opted-in checkout whose old catalog holds a row and one typed event for `OLD`, with the
-    /// file then moved to `NEW`, and a context whose write gate is open over it.
+    /// file then moved to `NEW`, and a context that reads its derived index.
     fn moved_fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
         use crate::librarian::derived::testkit::opted_in;
         use crate::librarian::tools::testfixture::plain;

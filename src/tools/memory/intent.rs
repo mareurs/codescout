@@ -7,7 +7,8 @@
 //! re-embeds the topic as `write` does. A box verb calls the registered `doc` tool, which the
 //! server puts on [`crate::agent::Agent::box_doc`]; without it (the librarian runtime did not start)
 //! every box action refuses and every topic action still works. A box write in a linked git
-//! worktree refuses and names the main checkout; box reads work there.
+//! worktree writes the worktree's own file; a checkout that has not opted in to the derived index
+//! is refused by the `doc` write.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -322,22 +323,13 @@ pub(crate) struct AdapterDoor<'a> {
     doc: Arc<dyn Tool>,
     ctx: &'a ToolContext,
     root: PathBuf,
-    /// The write gate of `doc` for the call, asked once when the door is built
-    /// ([`Tool::derived_writes_open`]).
-    gate_open: bool,
 }
 
 impl<'a> AdapterDoor<'a> {
     /// The door over `doc` for the call whose context is `ctx`; its root is [`box_root`].
     pub(crate) async fn new(doc: Arc<dyn Tool>, ctx: &'a ToolContext) -> anyhow::Result<Self> {
-        let gate_open = doc.derived_writes_open(ctx).await;
-        let root = box_root(ctx, gate_open).await?;
-        Ok(Self {
-            doc,
-            ctx,
-            root,
-            gate_open,
-        })
+        let root = box_root(ctx).await?;
+        Ok(Self { doc, ctx, root })
     }
 }
 
@@ -350,38 +342,19 @@ impl boxes::DocDoor for AdapterDoor<'_> {
     fn root(&self) -> &Path {
         &self.root
     }
-
-    /// `true` while the write gate of `doc` is open for the call: a linked worktree's entries are
-    /// then named to `doc` by key ([`boxes::DocDoor::addresses_by_key`]).
-    fn addresses_by_key(&self) -> bool {
-        self.gate_open
-    }
 }
 
 /// The checkout whose box folders the memory route reads and writes: the root the nested `doc` call
 /// resolves against (`LibrarianAdapter::call`: the call's `workspace` pin, else the active
-/// project), canonical. In a linked git worktree it is the worktree's own root where the write gate
-/// of `doc` is open for the call (`gate_open`: the checkout has opted in and the rollback switch is
-/// not set), because there the nested `doc` call resolves a box key and an entry in the worktree's
-/// own index and the box folder is the worktree's. With the gate closed it is the same place in the
-/// main checkout, because there `doc` resolves a box key to the main checkout's readme and lists
-/// the main checkout's entries ([`refuse_box_write_in_a_worktree`]).
-async fn box_root(ctx: &ToolContext, gate_open: bool) -> anyhow::Result<PathBuf> {
+/// project), canonical. In a linked git worktree it is the worktree's own root: the nested `doc`
+/// call resolves a box key and an entry in the worktree's own index, and the box folder is the
+/// worktree's.
+async fn box_root(ctx: &ToolContext) -> anyhow::Result<PathBuf> {
     let root = ctx
         .agent
         .require_project_root_for(ctx.workspace_override.as_deref())
         .await?;
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
-    let Some(boxes::LinkedWorktree { checkout, main }) = boxes::linked_worktree(&root) else {
-        return Ok(root);
-    };
-    if gate_open {
-        return Ok(root);
-    }
-    Ok(match root.strip_prefix(&checkout) {
-        Ok(inside) if !inside.as_os_str().is_empty() => main.join(inside),
-        _ => main,
-    })
+    Ok(std::fs::canonicalize(&root).unwrap_or(root))
 }
 
 /// `add`, `edit`, `now` or `close` on the live entry `subject` of the box `box`.
@@ -389,7 +362,6 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
     let key = require_str_param(input, "box")?;
     refuse_topic_scope_params(action, key, input)?;
     let doc = box_doc(ctx, key)?;
-    refuse_box_write_in_a_worktree(action, key, ctx, doc.as_ref()).await?;
     let door = AdapterDoor::new(doc, ctx).await?;
     let door = &door;
     let subject = require_str_param(input, "subject")?;
@@ -502,61 +474,6 @@ fn refuse_topic_scope_params(action: &str, key: &str, input: &Value) -> anyhow::
         }
     }
     Ok(())
-}
-
-/// Refuses a box write when the call resolves to a linked git worktree and the write cannot run
-/// there, naming the main checkout.
-///
-/// A write runs in a worktree when the write gate of `doc` is open for the call
-/// (`doc.derived_writes_open`: the checkout has opted in to its derived index and the rollback
-/// switch is not set), whatever the box's `commit` mode. Then `doc` resolves the box key and the
-/// entry in the worktree's own index and writes the worktree's own file, and the box route reads
-/// the worktree's folder ([`box_root`]). This route records and commits nothing for any box, so a
-/// batched box needs no more than an unbatched one.
-///
-/// Otherwise the write is refused. With the gate closed, the `doc` tool resolves a box key to the
-/// main checkout's readme and an entry id to the main checkout's file, and its `update` writes a
-/// fork of that file into the worktree: the worktree's own copy is replaced by the main body, and
-/// the box, listed from the main checkout's folder, no longer shows the entry, as it never shows
-/// one `add` files under the worktree. So no box write runs in a worktree, as a topic section verb
-/// never writes a topic the main checkout holds.
-///
-/// The root is the one the nested `doc` call resolves against (`LibrarianAdapter::call`): the
-/// call's `workspace` pin, else the active project; the worktree test is
-/// [`boxes::linked_worktree`], the one the command line's box writes ask too. A call pinned to the
-/// main checkout resolves there and writes the main entry, which is the remedy the hint names.
-async fn refuse_box_write_in_a_worktree(
-    action: &str,
-    key: &str,
-    ctx: &ToolContext,
-    doc: &dyn Tool,
-) -> anyhow::Result<()> {
-    let root = ctx
-        .agent
-        .require_project_root_for(ctx.workspace_override.as_deref())
-        .await?;
-    let Some(boxes::LinkedWorktree { checkout, main }) = boxes::linked_worktree(&root) else {
-        return Ok(());
-    };
-    if doc.derived_writes_open(ctx).await {
-        return Ok(());
-    }
-    let slash = crate::util::fs::to_forward_slash;
-    let (checkout, main) = (slash(&checkout), slash(&main));
-    Err(refuse(
-        format!(
-            "memory(action=\"{action}\", box=\"{key}\") writes a box entry, and this call's \
-             checkout {checkout} is a linked worktree of the main checkout {main}: a box entry \
-             written from a worktree is not reachable from the next call, so box writes are \
-             refused here"
-        ),
-        format!(
-            "repeat the call with workspace=\"{main}\": the pin makes the main checkout the \
-             call's workspace, and the entry is written there. Box reads work from this worktree: \
-             memory(action=\"list\", box=\"{key}\") and memory(action=\"read\", box=\"{key}\", \
-             query=…)."
-        ),
-    ))
 }
 
 /// `read` with `box`: a search of that box by meaning. It needs `query`; an entry itself is a

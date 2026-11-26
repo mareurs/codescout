@@ -25,7 +25,7 @@ use serde_json::Value;
 use crate::librarian::adapter::bridge_recoverable_error;
 use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::tools::lifecycle_anchors::write_anchors;
-use crate::librarian::tools::{all_tools, derived_writes_open, Tool, ToolContext};
+use crate::librarian::tools::{all_tools, Tool, ToolContext};
 use crate::memory::intent::boxes::DocDoor;
 
 /// The librarian `doc` tool on a command-line context, as a [`DocDoor`].
@@ -91,12 +91,6 @@ impl DocDoor for LibrarianDoor<'_> {
         write_anchors(self.ctx, id, anchors)
             .await
             .map_err(bridge_recoverable_error)
-    }
-
-    /// `true` while the write gate of the door's context is open: the checkout has opted in to the
-    /// derived index and the rollback switch is not set ([`derived_writes_open`]).
-    fn addresses_by_key(&self) -> bool {
-        derived_writes_open(self.ctx).is_ok_and(|open| open.is_some())
     }
 }
 
@@ -470,10 +464,10 @@ mod tests {
             .with_derived_reads()
             .build();
         assert!(
-            crate::librarian::tools::derived_writes_open(&ctx)
+            crate::librarian::tools::derived_checkout(&ctx)
                 .unwrap()
                 .is_some(),
-            "precondition: the write gate"
+            "precondition: the checkout has opted in"
         );
         (tmp, root, ctx)
     }
@@ -498,10 +492,6 @@ mod tests {
         use crate::memory::intent::decisions::{box_reaffirm, file_decision};
         let (_tmp, root, ctx) = anchor_checkout();
         let door = LibrarianDoor::new(&ctx).unwrap();
-        assert!(
-            door.addresses_by_key(),
-            "an open write gate addresses by key"
-        );
 
         // The handle `add --anchor` and `supersede` write by: the key, since the answer has no id.
         let created = file_entry(

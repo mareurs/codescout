@@ -92,7 +92,6 @@ fn box_command_with(
         .env_remove("CODESCOUT_EMBEDDING_MODEL")
         .env_remove("CODESCOUT_EMBEDDER_MODEL")
         .env_remove("CODESCOUT_EMBED_MODEL")
-        .env_remove("CODESCOUT_DERIVED_WRITES")
         .env_remove("CODEX_SESSION_ID")
         .env_remove("CODEX_THREAD_ID");
     for (name, value) in extra {
@@ -9853,6 +9852,12 @@ fn root_check_with_candidates_only_exits_0() {
 /// "Retries end late", all committed, and its linked worktree `wt` made by `git worktree add`.
 /// Returns the fixture and the worktree.
 fn opted_in_worktree(commit: &str) -> (Fixture, std::path::PathBuf) {
+    worktree_of_box_repo(commit, "/.codescout/derived.db*\n.codescout/\n")
+}
+
+/// [`opted_in_worktree`] with the committed root `.gitignore` of `gitignore`: a repository that
+/// has not opted in when the text lacks the catalog's ignore line.
+fn worktree_of_box_repo(commit: &str, gitignore: &str) -> (Fixture, std::path::PathBuf) {
     let fx = repo_fixture();
     for (k, v) in [
         ("user.name", "t"),
@@ -9861,11 +9866,7 @@ fn opted_in_worktree(commit: &str) -> (Fixture, std::path::PathBuf) {
     ] {
         git(&fx.root, &["config", k, v]);
     }
-    std::fs::write(
-        fx.root.join(".gitignore"),
-        "/.codescout/derived.db*\n.codescout/\n",
-    )
-    .unwrap();
+    std::fs::write(fx.root.join(".gitignore"), gitignore).unwrap();
     let dir = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -9898,8 +9899,8 @@ fn box_l_files(root: &std::path::Path) -> Vec<String> {
     names
 }
 
-// mutation: leave `write::worktree_write_refusal` refusing every linked worktree; the three writes
-// then exit 2 with the refusal that names the main checkout.
+// mutation: refuse every linked worktree before the nested `doc` call; the three writes then
+// exit 2.
 #[test]
 fn box_writes_in_a_linked_worktree_of_an_opted_in_checkout_write_the_worktree_and_list_it_there() {
     let (fx, wt) = opted_in_worktree("");
@@ -9976,8 +9977,7 @@ fn box_writes_in_a_linked_worktree_of_an_opted_in_checkout_write_the_worktree_an
     );
 }
 
-// mutation: make `write::worktree_write_refusal_with` refuse a box that says `commit: batched`; the
-// add then exits 2 with the refusal that names the main checkout.
+// mutation: refuse a box that says `commit: batched` in a linked worktree; the add then exits 2.
 #[test]
 fn a_batched_add_in_a_linked_worktree_of_an_opted_in_checkout_records_there_through_the_binary() {
     let (fx, wt) = opted_in_worktree("commit: batched\n");
@@ -10086,24 +10086,72 @@ fn a_batched_add_in_a_linked_worktree_is_flushed_on_the_worktrees_branch_through
     assert_eq!(box_l_files(&fx.root), main_before);
 }
 
-// mutation: make `librarian::derived_writes_off_in_env` return `false`; the first two writes then run
-// in the worktree (exit 0) instead of being refused.
+/// R5 (E7c-1): a box add in a linked worktree of an opted-in checkout writes the worktree's own
+/// file: the entry is a file of the worktree, it lists there, and the main checkout holds nothing
+/// new. The one add, through the binary, with no refusal on the way.
+// mutation: refuse a box write in a linked worktree before the nested `doc` call; the add then
+// exits 2 and writes nothing.
 #[test]
-fn the_rollback_switch_refuses_a_box_write_in_an_opted_in_linked_worktree_through_the_binary() {
+fn a_box_add_in_a_linked_worktree_of_an_opted_in_checkout_writes_the_worktrees_file() {
     let (fx, wt) = opted_in_worktree("");
     let main_before = box_l_files(&fx.root);
     let wt_before = box_l_files(&wt);
-    let slash = |p: &std::path::Path| {
-        std::fs::canonicalize(p)
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string()
-    };
-    let (wt_path, main_path) = (slash(&wt), slash(&fx.root));
-    let off = [("CODESCOUT_DERIVED_WRITES", std::path::Path::new("0"))];
 
-    for (verb, args) in [
+    let out = boxed_at(
+        &fx,
+        &wt,
+        None,
+        &[
+            "l",
+            "add",
+            r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
+        ],
+    );
+
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let born = stdout.lines().next().unwrap().to_string();
+    let file = wt.join(format!("docs/boxes/l/l/{born}.md"));
+    assert!(
+        file.is_file(),
+        "the entry is a file of the worktree: {stdout}"
+    );
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("Born here"),
+        "the worktree's file holds the entry"
+    );
+    assert_eq!(box_l_files(&wt).len(), wt_before.len() + 1);
+    assert_eq!(
+        box_l_files(&fx.root),
+        main_before,
+        "main's folder is as it was"
+    );
+    assert!(
+        !text(&out.stderr).contains("linked worktree"),
+        "no worktree refusal"
+    );
+}
+
+/// R5, R1 (E7c-1): a box write in a linked worktree of a checkout that has not opted in is
+/// refused by the guard of the nested `doc` write, with the line to commit, and writes nothing:
+/// no file changes in either checkout and no derived index is left. The checkout ignores the
+/// index only through `.git/info/exclude`, which is no opt-in.
+// mutation: `derived_checkout(ctx)?.or(ctx.current_project.as_deref())` in
+// `derived_checkout_for_write` (the opt-in is no longer asked); the add then writes in the
+// worktree.
+#[test]
+fn a_box_write_in_a_linked_worktree_of_a_checkout_that_has_not_opted_in_is_refused_by_the_guard() {
+    let (fx, wt) = worktree_of_box_repo("", ".hidden/\n");
+    let exclude = fx.root.join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, "/.codescout/derived.db*\n").unwrap();
+    let (main_before, wt_before) = (box_l_files(&fx.root), box_l_files(&wt));
+    let entry = "docs/boxes/l/l/2026-11-05-retries.md";
+    let wt_entry = std::fs::read(wt.join(entry)).unwrap();
+
+    for (verb, args, guard_speaks) in [
         (
             "add",
             vec![
@@ -10111,31 +10159,29 @@ fn the_rollback_switch_refuses_a_box_write_in_an_opted_in_linked_worktree_throug
                 "add",
                 r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
             ],
+            true,
         ),
+        // `now` reads its entry first, and a checkout that has not opted in reads the old catalog,
+        // so the refusal is the read's, not the guard's.
         (
             "now",
             vec!["l", "now", "retries", r#"{"text": "measuring"}"#],
+            false,
         ),
     ] {
-        let out = boxed_at_with(&fx, &wt, None, &args, &off);
-        let stdout = text(&out.stdout);
-        assert_eq!(
-            out.status.code(),
-            Some(2),
-            "{verb}: {stdout}{}",
-            text(&out.stderr)
-        );
-        // The refusal of a closed gate, word for word (the one a checkout that has not opted in gets).
-        assert_eq!(
-            stdout,
-            format!(
-                "NOT DONE — `codescout box l {verb}` writes a box entry, and the checkout {wt_path} is a linked \
-                 worktree of the main checkout {main_path}: an entry written from a worktree is not \
-                 reachable from the next call, so box writes are refused here\n\
-                 run it in the main checkout: codescout box --project {main_path} l {verb} …; list, show \
-                 and `find <text>` read this worktree's box folder\n"
-            ),
-            "{verb}"
+        let out = boxed_at(&fx, &wt, None, &args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{verb}: {shown}");
+        assert!(shown.starts_with("NOT DONE — "), "{verb}: {shown}");
+        if guard_speaks {
+            assert!(
+                shown.contains("has not opted in") && shown.contains("/.codescout/derived.db*"),
+                "{verb}: the guard's refusal: {shown}"
+            );
+        }
+        assert!(
+            !shown.contains("linked worktree of the main checkout"),
+            "{verb}: no worktree refusal: {shown}"
         );
     }
     assert_eq!(
@@ -10148,39 +10194,21 @@ fn the_rollback_switch_refuses_a_box_write_in_an_opted_in_linked_worktree_throug
         main_before,
         "nothing was written in main"
     );
-
-    // The same commands without the variable run: the refusal above is the switch's, not a world
-    // that always refuses.
-    for args in [
-        vec![
-            "l",
-            "add",
-            r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
-        ],
-        vec!["l", "now", "retries", r#"{"text": "measuring"}"#],
-    ] {
-        let out = boxed_at(&fx, &wt, None, &args);
-        let stdout = text(&out.stdout);
-        assert_eq!(
-            out.status.code(),
-            Some(0),
-            "{args:?}: {stdout}{}",
-            text(&out.stderr)
+    assert_eq!(std::fs::read(wt.join(entry)).unwrap(), wt_entry);
+    for root in [&wt, &fx.root] {
+        assert!(
+            !root.join(".codescout/derived.db").exists(),
+            "no derived index is left in {root:?}"
         );
     }
-    assert_ne!(
-        box_l_files(&wt),
-        wt_before,
-        "the unswitched add wrote in the worktree"
-    );
 }
 
 // ---- the other four writes from an opted-in linked worktree (E6a final review, I-1) -------------
 //
 // `box_writes_in_a_linked_worktree_...` above drives `add`, `now` and `close`. `supersede`,
-// `reaffirm`, `promote` and `end` each decide the lift at their own entry (`worktree_write_refusal`
-// in `write.rs`, `promote.rs`, `end.rs`), and their unit tests start below that decision, so these
-// four run the real binary from the worktree.
+// `reaffirm`, `promote` and `end` each take their own entry point (`write.rs`, `promote.rs`,
+// `end.rs`), and their unit tests start below it, so these four run the real binary from the
+// worktree.
 
 /// A repository that has opted in to the derived index, with the files `files` (relative path,
 /// text) and `src/lib.rs`, all committed, and its linked worktree `wt` made by `git worktree add`.
@@ -10276,9 +10304,7 @@ fn decision_boxes_and_entry(anchored: bool) -> Vec<(&'static str, String)> {
     ]
 }
 
-// mutation: make `write::worktree_write_refusal_with` refuse every linked worktree for the verb
-// `supersede` (`verb != "supersede" && write_gate_is_open(..)`); the supersede then exits 2
-// with the refusal that names the main checkout.
+// mutation: refuse the verb `supersede` in a linked worktree; the supersede then exits 2.
 #[test]
 fn supersede_in_a_linked_worktree_of_an_opted_in_checkout_writes_both_boxes_in_the_worktree() {
     let (fx, wt) = opted_in_worktree_with(&decision_boxes_and_entry(false));
@@ -10305,32 +10331,6 @@ fn supersede_in_a_linked_worktree_of_an_opted_in_checkout_writes_both_boxes_in_t
     );
     let old = std::fs::read_to_string(wt.join("docs/boxes/a/a/2026-11-01-old-cache.md")).unwrap();
     assert!(old.contains("status: superseded"), "{old}");
-    // The rollback switch still refuses it: the lift is the gate's, not a world that never refuses.
-    let off = [("CODESCOUT_DERIVED_WRITES", std::path::Path::new("0"))];
-    let (fx2, wt2) = opted_in_worktree_with(&decision_boxes_and_entry(false));
-    let body = body_file(&fx2, "It is faster.\n");
-    let out = boxed_at_with(
-        &fx2,
-        &wt2,
-        None,
-        &[
-            "b",
-            "supersede",
-            "2026-11-01-old-cache",
-            "--title",
-            "New cache",
-            "--text",
-            "body",
-            &body,
-        ],
-        &off,
-    );
-    let refused = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{refused}");
-    assert!(
-        refused.starts_with("NOT DONE — `codescout box b supersede` writes a box entry"),
-        "{refused}"
-    );
 }
 
 // mutation: as above for the verb `reaffirm`.
@@ -12324,5 +12324,10 @@ fn box_new_in_a_checkout_that_has_not_opted_in_is_refused_and_leaves_nothing() {
         assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
         assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
         assert_eq!(porcelain_without_the_lock(&fx), before, "nothing changed");
+        // `git status` hides what git ignores, so a leftover index is looked for on disk.
+        assert!(
+            !fx.root.join(".codescout/derived.db").exists(),
+            "through_exclude={through_exclude}: no derived index is left"
+        );
     }
 }

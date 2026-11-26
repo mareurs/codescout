@@ -465,10 +465,12 @@ impl Tool for Artifact {
         // read ids only. Before the audit stamp, so a refused key leaves no trace; the catalog lock
         // is not held past it.
         super::doc_ref::resolve_doc_refs(ctx, &mut args)?;
-        // E6b-R22, R27: every document write of an opted-in checkout, on both arms, holds the
-        // checkout write lock of its git root for the rest of the call, after the route's project
-        // lock and before the catalog. A read takes none, and so does a write whose opt-in cannot
-        // be read. No `doc` verb calls this from inside another, so it is never taken twice.
+        // E6b-R22, R27: every document write of an opted-in checkout holds the checkout write lock
+        // of its git root for the rest of the call, after the route's project lock and before the
+        // catalog. A read takes none, and so does a write whose opt-in cannot be read or is absent
+        // (the writers that take the derived write guard refuse it; `move`, `graft` and
+        // `rekey_prefix` still write the old catalog there). No `doc` verb calls this from inside
+        // another, so it is never taken twice.
         let _checkout = if crate::librarian::adapter::librarian_call_is_write("doc", &args) {
             match super::derived_checkout(ctx) {
                 Ok(Some(project)) => Some(
@@ -529,7 +531,7 @@ pub(crate) mod tests {
     const LOCKED_TEXT: &str =
         "---\nkind: spec\ntitle: Alpha\nstatus: draft\n---\n\n# Alpha\n\ncontent\n";
 
-    /// The old catalog's row of `LOCKED_REL` under `root`, so the old arm can write it.
+    /// The old catalog's row of `LOCKED_REL` under `root`, so the write finds its row.
     fn locked_row(root: &std::path::Path) -> crate::librarian::catalog::artifact::ArtifactRow {
         crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(
             &crate::librarian::tools::testfixture::id_at(root, LOCKED_REL),
@@ -558,7 +560,7 @@ pub(crate) mod tests {
                "patch": {"status": "fixed"}})
     }
 
-    /// Both arms of an opted-in checkout write under the checkout lock: a `doc(update)` waits while
+    /// A write on an opted-in checkout runs under the checkout lock: a `doc(update)` waits while
     /// another open of `checkout.lock` holds it, writes nothing before the release, and frees it
     /// when the call ends.
     #[tokio::test]
@@ -566,48 +568,45 @@ pub(crate) mod tests {
         use crate::librarian::derived::testkit::opted_in;
         use crate::librarian::tools::testfixture::{derived_ctx, plain};
 
-        for writes_off in [false, true] {
-            let (_tmp, root) = opted_in(&[(LOCKED_REL, LOCKED_TEXT)]);
-            let mut ctx = derived_ctx(plain(&root), &[locked_row(&root)]);
-            ctx.derived_writes_off = writes_off;
-            ctx.write_lock_timeout_secs = 10;
-            let held = hold_checkout_lock(&root).await;
+        let (_tmp, root) = opted_in(&[(LOCKED_REL, LOCKED_TEXT)]);
+        let mut ctx = derived_ctx(plain(&root), &[locked_row(&root)]);
+        ctx.write_lock_timeout_secs = 10;
+        let held = hold_checkout_lock(&root).await;
 
-            let started = std::time::Instant::now();
-            let file = root.join(LOCKED_REL);
-            let (out, before_release) = tokio::join!(Artifact.call(&ctx, update_args(&root)), {
-                let file = file.clone();
-                async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    let text = std::fs::read_to_string(&file).unwrap();
-                    drop(held);
-                    text
-                }
-            });
+        let started = std::time::Instant::now();
+        let file = root.join(LOCKED_REL);
+        let (out, before_release) = tokio::join!(Artifact.call(&ctx, update_args(&root)), {
+            let file = file.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                let text = std::fs::read_to_string(&file).unwrap();
+                drop(held);
+                text
+            }
+        });
 
-            out.unwrap_or_else(|e| panic!("writes off {writes_off}: {e:#}"));
-            assert!(
-                !before_release.contains("status: fixed"),
-                "writes off {writes_off}: nothing is written while the lock is held"
-            );
-            assert!(
-                started.elapsed() >= std::time::Duration::from_millis(500),
-                "writes off {writes_off}: the call waited for the release"
-            );
-            assert!(std::fs::read_to_string(&file)
-                .unwrap()
-                .contains("status: fixed"));
-            assert!(
-                crate::agent::acquire_checkout_lock(
-                    &root,
-                    std::time::Duration::from_millis(100),
-                    "codescout:after"
-                )
-                .await
-                .is_ok(),
-                "writes off {writes_off}: the call released the lock"
-            );
-        }
+        out.unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(
+            !before_release.contains("status: fixed"),
+            "nothing is written while the lock is held"
+        );
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(500),
+            "the call waited for the release"
+        );
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("status: fixed"));
+        assert!(
+            crate::agent::acquire_checkout_lock(
+                &root,
+                std::time::Duration::from_millis(100),
+                "codescout:after"
+            )
+            .await
+            .is_ok(),
+            "the call released the lock"
+        );
     }
 
     #[tokio::test]

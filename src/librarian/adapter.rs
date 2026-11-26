@@ -510,25 +510,6 @@ impl crate::tools::Tool for LibrarianAdapter {
             .map_err(bridge_recoverable_error)
     }
 
-    /// The write gate of this tool's context for the call `ctx` makes ([`derived_writes_open`]):
-    /// the context [`LibrarianAdapter::derive_ctx`] builds for a call, over the root the call
-    /// resolves to. `false` when the root cannot be resolved (no project, an unresolvable pin): the
-    /// caller then keeps the refusal it has for a closed gate.
-    ///
-    /// [`derived_writes_open`]: crate::librarian::tools::derived_writes_open
-    async fn derived_writes_open(&self, ctx: &crate::tools::ToolContext) -> bool {
-        let Ok(active_root) = self.active_root(ctx).await else {
-            return false;
-        };
-        let lib_ctx = self.derive_ctx(
-            active_root.as_deref(),
-            None,
-            crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
-            crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
-        );
-        crate::librarian::tools::derived_writes_open(&lib_ctx).is_ok_and(|open| open.is_some())
-    }
-
     fn is_write(&self, input: &Value) -> bool {
         librarian_call_is_write(self.inner.name(), input)
     }
@@ -743,8 +724,6 @@ impl LibrarianAdapter {
             derived: self.ctx.derived,
             tool_timeout_secs,
             write_lock_timeout_secs,
-            // Carried over like `derived`: the switch is resolved once at startup, never per call.
-            derived_writes_off: self.ctx.derived_writes_off,
         }
     }
 }
@@ -2993,55 +2972,6 @@ mod tests {
                         DEFAULT_WRITE_LOCK_TIMEOUT_SECS
                     )
                     .derived,
-                expected
-            );
-        }
-    }
-
-    /// The rollback switch of the derived write arm is resolved once into the boot context and must
-    /// reach every per-call context `derive_ctx` builds: a constant there would leave the switch
-    /// set in the environment without effect, as `derived` once was. Both values are checked.
-    #[test]
-    fn derive_ctx_carries_the_boot_contexts_derived_writes_switch() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        for (off, expected) in [(true, true), (false, false)] {
-            let builder = crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            );
-            let builder = if off {
-                builder.with_derived_writes_off()
-            } else {
-                builder
-            };
-            let adapter = LibrarianAdapter {
-                inner: lib_all_tools()
-                    .into_iter()
-                    .next()
-                    .expect("at least one librarian tool registered"),
-                ctx: Arc::new(builder.build()),
-            };
-            assert_eq!(adapter.ctx.derived_writes_off, expected);
-            assert_eq!(
-                adapter
-                    .derive_ctx(
-                        Some(tmp.path()),
-                        None,
-                        DEFAULT_TOOL_TIMEOUT_SECS,
-                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
-                    )
-                    .derived_writes_off,
-                expected,
-                "the per-call context carries the boot context's switch"
-            );
-            assert_eq!(
-                adapter
-                    .derive_ctx(
-                        None,
-                        None,
-                        DEFAULT_TOOL_TIMEOUT_SECS,
-                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
-                    )
-                    .derived_writes_off,
                 expected
             );
         }

@@ -1545,20 +1545,29 @@ mod with_a_doc_tool {
     const LOCK_WAIT: &str = "docs/boxes/notes/notes/2026-11-01-lock-wait.md";
     const NOTES_README: &str = "docs/boxes/notes/notes/readme.md";
 
-    /// A linked worktree of an opted-in checkout (E6a-R7): the main checkout commits the box
-    /// `notes` and the entry "Lock wait", the worktree holds the same files, and the session is in
-    /// the worktree with a `doc` tool that reads the derived index. `batched` makes the readme say
-    /// `commit: batched`; `writes_off` sets the rollback switch of the `doc` tool's context. Returns
-    /// the temp dir, the main checkout, the worktree and the worktree session's context.
-    async fn opted_in_worktree(
-        batched: bool,
-        writes_off: bool,
-    ) -> (
-        tempfile::TempDir,
-        std::path::PathBuf,
-        std::path::PathBuf,
-        ToolContext,
-    ) {
+    /// The session in the linked worktree `wt`: a `doc` tool that reads the derived index, set as
+    /// the box door of an agent rooted there.
+    async fn worktree_session(wt: &std::path::Path) -> ToolContext {
+        let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: wt.to_path_buf(),
+            })
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+            .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
+            .with_derived_reads();
+        let doc = adapters_for(Arc::new(builder.build()))
+            .into_iter()
+            .find(|t| t.name() == "doc")
+            .expect("the `doc` tool must be registered");
+        let agent = Agent::new(Some(wt.to_path_buf())).await.unwrap();
+        agent.set_box_doc(doc);
+        call_ctx(agent, None)
+    }
+
+    /// The readme of the box `notes`, and the entry "Lock wait" it holds. `batched` makes the
+    /// readme say `commit: batched`.
+    fn notes_files(batched: bool) -> (String, &'static str) {
         let readme = format!(
             "---\nkind: collection\ntitle: Box notes\nlifetime: ledger\nentry_kinds: [finding]\n\
              statuses: {{open: open, done: terminal}}\ninitial_status: open\n{}---\nA box.\n",
@@ -1566,28 +1575,29 @@ mod with_a_doc_tool {
         );
         let entry = "---\nentry_kind: finding\ntitle: Lock wait\nstatus: open\n\
                      status_since: 2026-11-01\ncreated: 2026-11-01\n---\nmain body\n";
+        (readme, entry)
+    }
+
+    /// A linked worktree of an opted-in checkout (E6a-R7): the main checkout commits the box
+    /// `notes` and the entry "Lock wait", the worktree holds the same files, and the session is in
+    /// the worktree with a `doc` tool that reads the derived index. `batched` makes the readme say
+    /// `commit: batched`. Returns the temp dir, the main checkout, the worktree and the worktree
+    /// session's context.
+    async fn opted_in_worktree(
+        batched: bool,
+    ) -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        ToolContext,
+    ) {
+        let (readme, entry) = notes_files(batched);
         let (tmp, main, wt, _project) = crate::librarian::derived::testkit::linked_worktree(&[
             (NOTES_README, readme.as_str()),
             (LOCK_WAIT, entry),
         ]);
-        let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: wt.clone(),
-            })
-            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-            .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
-            .with_derived_reads();
-        if writes_off {
-            builder = builder.with_derived_writes_off();
-        }
-        let doc = adapters_for(Arc::new(builder.build()))
-            .into_iter()
-            .find(|t| t.name() == "doc")
-            .expect("the `doc` tool must be registered");
-        let agent = Agent::new(Some(wt.clone())).await.unwrap();
-        agent.set_box_doc(doc);
-        (tmp, main, wt, call_ctx(agent, None))
+        let session = worktree_session(&wt).await;
+        (tmp, main, wt, session)
     }
 
     /// The text of the file `rel` under `root`.
@@ -1595,14 +1605,14 @@ mod with_a_doc_tool {
         std::fs::read_to_string(root.join(rel)).unwrap()
     }
 
-    /// E6a-R7: with the write gate open a box write in a linked worktree resolves in the worktree:
+    /// E6a-R7: a box write in a linked worktree of an opted-in checkout resolves in the worktree:
     /// `now` changes the worktree's entry and the main checkout's file stays as it was, and a
     /// `list` from the worktree lists the worktree's folder.
-    // mutation: keep `refuse_box_write_in_a_worktree` refusing whatever the gate says; or leave
-    // `box_root` mapping a worktree root to the main checkout.
+    // mutation: make `box_root` map a worktree root to the main checkout, or add a refusal of a
+    // box write in a linked worktree before the nested `doc` call.
     #[tokio::test]
     async fn now_in_a_linked_worktree_writes_the_worktree_entry_and_lists_it() {
-        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        let (_tmp, main, wt, session) = opted_in_worktree(false).await;
         let main_before = text_of(&main, LOCK_WAIT);
 
         let done = Memory
@@ -1641,7 +1651,7 @@ mod with_a_doc_tool {
     /// no new file.
     #[tokio::test]
     async fn add_in_a_linked_worktree_lands_in_the_worktree_and_a_list_there_shows_it() {
-        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        let (_tmp, main, wt, session) = opted_in_worktree(false).await;
         let main_files = box_files(&main);
 
         let added = Memory
@@ -1697,12 +1707,12 @@ mod with_a_doc_tool {
         );
     }
 
-    /// E6a-R7: reads follow the writes: with the gate open `list` from the worktree reads the
+    /// E6a-R7: reads follow the writes: `list` from the worktree of an opted-in checkout reads the
     /// worktree's folder, so an entry only the worktree holds is listed and the main checkout's
     /// folder does not hold it.
     #[tokio::test]
     async fn box_reads_in_a_linked_worktree_see_the_worktrees_folder() {
-        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        let (_tmp, main, wt, session) = opted_in_worktree(false).await;
         std::fs::write(
             wt.join("docs/boxes/notes/notes/2026-11-02-wt-only.md"),
             "---\nentry_kind: finding\ntitle: Worktree only\nstatus: open\n\
@@ -1729,14 +1739,14 @@ mod with_a_doc_tool {
         );
     }
 
-    /// With the gate open a batched box takes a write in a linked worktree on the memory route as an
+    /// A batched box takes a write in a linked worktree on the memory route as an
     /// unbatched one does. The route records and commits nothing for any box, so there is no pending
     /// record to protect: the worktree's entry changes, the answer says it is not committed, and the
     /// main checkout's files are as they were.
-    // mutation: keep `refuse_box_write_in_a_worktree` refusing a box that says `commit: batched`.
+    // mutation: add a refusal of a box that says `commit: batched` in a linked worktree.
     #[tokio::test]
     async fn a_batched_box_in_a_linked_worktree_takes_a_write_and_says_it_is_not_committed() {
-        let (_tmp, main, wt, session) = opted_in_worktree(true, false).await;
+        let (_tmp, main, wt, session) = opted_in_worktree(true).await;
         let (main_before, main_files) = (text_of(&main, LOCK_WAIT), box_files(&main));
         let wt_files = box_files(&wt);
 
@@ -1782,35 +1792,82 @@ mod with_a_doc_tool {
         );
     }
 
-    /// E6a-R7 with the rollback switch set: the gate is closed, so the refusal is the one a
-    /// checkout that has not opted in gets, word for word.
+    /// R5, R1 (E7c-1): a box write in a linked worktree of a checkout that has not opted in is
+    /// refused: `add` by the guard of the nested `doc` write, with the line to commit, `now` by the
+    /// read of its entry (a checkout that has not opted in reads the old catalog). Nothing is
+    /// written: no file changes in either checkout and no derived index is made. The checkout's
+    /// derived catalog is ignored only through `.git/info/exclude`, so the guard reads the
+    /// committed `.gitignore`, not what git ignores.
+    // mutation: `derived_checkout(ctx)?.or(ctx.current_project.as_deref())` in
+    // `derived_checkout_for_write` (the opt-in is no longer asked); the add then writes.
     #[tokio::test]
-    async fn a_linked_worktree_on_a_checkout_that_has_not_opted_in_is_still_refused_naming_the_main_checkout(
+    async fn a_box_write_in_a_worktree_of_a_checkout_that_has_not_opted_in_is_refused_and_writes_nothing(
     ) {
-        let (_tmp, main, wt, session) = opted_in_worktree(false, true).await;
-        let wt_before = text_of(&wt, LOCK_WAIT);
-
-        let result = Memory
-            .call(
-                json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
-                &session,
-            )
-            .await;
-
-        let err = result.expect_err("the closed gate refuses");
-        let r = refusal(&err);
-        let slash = crate::util::fs::to_forward_slash;
-        let (checkout, main) = (slash(&wt), slash(&main));
-        assert_eq!(
-            r.message,
-            format!(
-                "memory(action=\"now\", box=\"notes\") writes a box entry, and this call's \
-                 checkout {checkout} is a linked worktree of the main checkout {main}: a box entry \
-                 written from a worktree is not reachable from the next call, so box writes are \
-                 refused here"
-            )
+        let (readme, entry) = notes_files(false);
+        let (_tmp, main) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[
+            (NOTES_README, readme.as_str()),
+            (LOCK_WAIT, entry),
+        ]);
+        let wt = main.join(".worktrees/feat");
+        crate::librarian::derived::testkit::git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feat",
+                wt.to_str().unwrap(),
+            ],
         );
+        let wt = std::fs::canonicalize(&wt).unwrap();
+        let session = worktree_session(&wt).await;
+        let (main_before, wt_before) = (text_of(&main, LOCK_WAIT), text_of(&wt, LOCK_WAIT));
+        let wt_files = box_files(&wt);
+
+        for (input, guard_speaks) in [
+            // `now` reads the entry first, and a checkout that has not opted in reads the old
+            // catalog, so the refusal is the read's, not the guard's.
+            (
+                json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
+                false,
+            ),
+            (
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Born here", "content": "x\n"
+                }),
+                true,
+            ),
+        ] {
+            let action = input["action"].as_str().unwrap().to_string();
+            let err = Memory
+                .call(input, &session)
+                .await
+                .expect_err("a write in a checkout that has not opted in is refused");
+            let message = format!("{:?}", refusal(&err));
+            if guard_speaks {
+                assert!(
+                    message.contains("has not opted in"),
+                    "`{action}`: the guard's refusal: {message}"
+                );
+                assert!(
+                    message.contains("/.codescout/derived.db*"),
+                    "`{action}`: the line to commit: {message}"
+                );
+            }
+            assert!(
+                !message.contains("linked worktree of the main checkout"),
+                "`{action}`: no worktree refusal: {message}"
+            );
+        }
+        assert_eq!(text_of(&main, LOCK_WAIT), main_before);
         assert_eq!(text_of(&wt, LOCK_WAIT), wt_before);
+        assert_eq!(box_files(&wt), wt_files);
+        assert!(
+            !wt.join(".codescout/derived.db").exists(),
+            "no derived index is made"
+        );
     }
 
     /// E6a-R1 through the box route: a worktree whose derived index cannot be read refuses the box
@@ -1819,7 +1876,7 @@ mod with_a_doc_tool {
     /// reads no index, on a main checkout as in a worktree, so it is not tested here.)
     #[tokio::test]
     async fn a_broken_index_refuses_a_box_write_in_a_worktree() {
-        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        let (_tmp, main, wt, session) = opted_in_worktree(false).await;
         crate::librarian::tools::testfixture::break_derived_index(&wt);
         let (main_before, wt_before) = (text_of(&main, LOCK_WAIT), text_of(&wt, LOCK_WAIT));
         let wt_files = box_files(&wt);

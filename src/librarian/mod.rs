@@ -50,16 +50,6 @@ pub mod tracker_migration;
 
 use anyhow::Result;
 
-/// [`derived_writes_off_from`] over the process environment: whether this process's environment
-/// sets the rollback switch of the derived write arm (`CODESCOUT_DERIVED_WRITES=0`, E6a-R1). The
-/// command line is one call per process, and [`LibrarianEnv::from_env`] reads the same variable
-/// into the context that call builds, so this answers what the context's
-/// [`tools::ToolContext::derived_writes_off`] will say. For a decision that is taken before the
-/// context is opened (a box write in a linked worktree, which must not open one to be refused).
-pub(crate) fn derived_writes_off_in_env() -> bool {
-    derived_writes_off_from(|name| std::env::var(name).ok())
-}
-
 /// The environment-derived inputs to [`build_tool_context`], captured as data.
 ///
 /// Exists so tests can *inject* these instead of calling `std::env::set_var`. Mutating
@@ -101,10 +91,6 @@ pub struct LibrarianEnv {
     /// test that builds a `LibrarianEnv` without a `workspace` path never writes into the
     /// real config directory. It has no effect when `workspace` names an explicit path.
     pub init_default_workspace: bool,
-    /// `CODESCOUT_DERIVED_WRITES=0` — the rollback switch of the derived write arm (E6a-R1):
-    /// `true` makes every write of the built context take the old arm. `false` (also `Default`)
-    /// leaves the derived arm to the opt-in check. See [`tools::derived_writes_switch_is_off`].
-    pub derived_writes_off: bool,
 }
 
 /// `explicit` (the `LIBRARIAN_EMBED_*` value) wins if set; otherwise falls back to
@@ -129,16 +115,6 @@ fn librarian_embed_field(explicit: Option<String>, fallback: Option<String>) -> 
 fn parse_embed_concurrency(raw: Option<&str>) -> Option<usize> {
     raw.and_then(|s| s.trim().parse::<usize>().ok())
         .filter(|n| *n >= 1)
-}
-
-/// The variable that closes the derived write arm when it is `0` (E6a-R1).
-const DERIVED_WRITES_ENV: &str = "CODESCOUT_DERIVED_WRITES";
-
-/// [`LibrarianEnv::derived_writes_off`] from an environment `lookup`: the variable
-/// [`DERIVED_WRITES_ENV`] through [`tools::derived_writes_switch_is_off`]. [`LibrarianEnv::from_env`]
-/// passes the process environment; a test passes a map, so none mutates the process environment.
-fn derived_writes_off_from(lookup: impl Fn(&str) -> Option<String>) -> bool {
-    tools::derived_writes_switch_is_off(lookup(DERIVED_WRITES_ENV).as_deref())
 }
 
 /// Where the machine keeps its librarian files.
@@ -220,7 +196,6 @@ impl LibrarianEnv {
             },
             cwd: std::env::var_os("LIBRARIAN_CWD").map(PathBuf::from),
             init_default_workspace: true,
-            derived_writes_off: derived_writes_off_from(|name| std::env::var(name).ok()),
         }
     }
     /// The machine's catalog and vector cache paths for this environment.
@@ -608,9 +583,6 @@ pub async fn build_tool_context_with(
         // Likewise: `derive_ctx` sets each MCP call's, and the CLI sets its own from the project
         // (`cli::open_ctx_with`).
         write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
-        // The rollback switch of the derived write arm, as `from_env` read it; `derive_ctx`
-        // carries it into each call's context.
-        derived_writes_off: env.derived_writes_off,
     })
 }
 
@@ -1059,81 +1031,6 @@ kind = "spec"
         // Load-bearing: 5 is neither the default nor a value any other field could produce, so
         // a wiring that dropped the setting (or hard-coded the default) cannot pass.
         assert_eq!(embedding_concurrency_built_from(Some(5)).await, 5);
-    }
-
-    /// `LibrarianEnv::derived_writes_off` reaches the context `build_tool_context_with` builds, and
-    /// the default (no switch) leaves the derived write arm to the opt-in check. Both values are
-    /// checked, so a constant in the builder fails one of them.
-    #[tokio::test]
-    async fn the_built_context_carries_the_derived_writes_switch_of_its_env() {
-        for off in [true, false] {
-            let tmp = tempfile::TempDir::new().unwrap();
-            let workspace = tmp.path().join("workspace.toml");
-            std::fs::write(&workspace, "").unwrap();
-            let env = LibrarianEnv {
-                workspace: Some(workspace),
-                db: Some(tmp.path().join("catalog.db")),
-                derived_writes_off: off,
-                ..Default::default()
-            };
-            let ctx = build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
-                .await
-                .expect("an empty workspace file is a valid workspace");
-            assert_eq!(ctx.derived_writes_off, off);
-        }
-    }
-
-    /// The wiring of `LibrarianEnv::from_env` to the variable: its subject is the process
-    /// environment, so each case runs in a child process whose environment carries (or lacks) the
-    /// variable (`platform::test_child`, `docs/conventions/test-env-isolation.md`). No test mutates
-    /// the shared process's environment.
-    #[cfg(unix)]
-    #[test]
-    fn from_env_closes_the_derived_write_gate_for_a_variable_of_zero() {
-        crate::platform::test_child::run(
-            module_path!(),
-            "from_env_closes_the_derived_write_gate_for_a_variable_of_zero",
-            &[("CODESCOUT_DERIVED_WRITES", Some("0"))],
-            || assert!(LibrarianEnv::from_env().derived_writes_off),
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn from_env_leaves_the_derived_write_gate_open_without_the_variable() {
-        crate::platform::test_child::run(
-            module_path!(),
-            "from_env_leaves_the_derived_write_gate_open_without_the_variable",
-            &[("CODESCOUT_DERIVED_WRITES", None)],
-            || assert!(!LibrarianEnv::from_env().derived_writes_off),
-        );
-    }
-
-    /// The environment's `CODESCOUT_DERIVED_WRITES` closes the gate for `0` and for nothing else,
-    /// and no other variable does. Over a lookup, never the process environment.
-    #[test]
-    fn the_derived_writes_switch_is_read_from_its_variable() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                pairs
-                    .iter()
-                    .find(|(key, _)| *key == name)
-                    .map(|(_, value)| value.to_string())
-            }
-        };
-        assert!(derived_writes_off_from(env(&[(
-            "CODESCOUT_DERIVED_WRITES",
-            "0"
-        )])));
-        assert!(!derived_writes_off_from(env(&[(
-            "CODESCOUT_DERIVED_WRITES",
-            "1"
-        )])));
-        assert!(!derived_writes_off_from(env(&[])));
-        assert!(
-            !derived_writes_off_from(env(&[("CODESCOUT_DERIVED_WRITE", "0")])),
-            "another variable does not close the gate"
-        );
     }
 
     #[cfg(feature = "remote-embed")]

@@ -56,7 +56,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "end",
         usage: "codescout box <box>/<collection> end",
-        summary: "write `ended: <today>` into the readme of a stream whose work is done; no file moves, so every path and entry key stays; refuses a ledger, a stream that has ended, an entry that is not closed, a file that cannot be read as an entry, a fixed or mitigated bug entry with no fix pair, a box of several collections (it names each), and a linked worktree unless the checkout opted in to the derived index, and names the file; an empty stream ends; an ended stream leaves the root view, and list --all still lists its entries; removes the verb copy (.codescout/box/scripts/<box>/<collection>/, when git holds it unchanged) and the state folder, naming them on a released: line and a copy it keeps on a left: line; commits nothing and prints the git commit line of the readme and the removed copy",
+        summary: "write `ended: <today>` into the readme of a stream whose work is done; no file moves, so every path and entry key stays; refuses a ledger, a stream that has ended, an entry that is not closed, a file that cannot be read as an entry, a fixed or mitigated bug entry with no fix pair, and a box of several collections (it names each), and names the file; an empty stream ends; an ended stream leaves the root view, and list --all still lists its entries; removes the verb copy (.codescout/box/scripts/<box>/<collection>/, when git holds it unchanged) and the state folder, naming them on a released: line and a copy it keeps on a left: line; commits nothing and prints the git commit line of the readme and the removed copy",
     },
     CoreVerb {
         name: "find",
@@ -154,7 +154,7 @@ pub const CARD: &str = concat!(
     "  decisions timeline supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
-    "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes where opted in (derived index).\n",
+    "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes its own files.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names files. --json: one object.\n",
 );
 
@@ -398,9 +398,9 @@ mod tests {
     }
 
     #[test]
-    fn the_card_says_a_linked_worktree_writes_where_opted_in() {
+    fn the_card_says_a_linked_worktree_writes_its_own_files() {
         assert!(
-            CARD.contains("A linked worktree writes where opted in (derived index)."),
+            CARD.contains("A linked worktree writes its own files."),
             "{CARD}"
         );
         assert!(!CARD.contains("refuses writes"), "{CARD}");

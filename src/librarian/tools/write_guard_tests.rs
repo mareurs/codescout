@@ -81,6 +81,22 @@ fn an_opted_in_checkout_gives_its_project() {
 }
 
 #[test]
+fn a_context_that_does_not_read_the_derived_index_is_refused_as_not_opted_in() {
+    // An opted-in checkout, but a context built without `with_derived_reads`: the guard asks
+    // `derived_checkout`, which answers `None`, so the write is refused with the line to commit.
+    let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_current_project(Arc::new(plain(&root)))
+        .build();
+    assert_eq!(ctx.derived, super::DerivedSource::Absent, "precondition");
+
+    let msg = refusal(&ctx);
+
+    assert!(msg.contains("has not opted in"), "{msg}");
+    assert!(msg.contains(IGNORE_LINE), "{msg}");
+}
+
+#[test]
 fn an_opt_in_git_cannot_read_is_refused_with_the_opt_in_refusal() {
     let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
     let ctx = derived_ctx(plain(&root), &[]);

@@ -696,9 +696,10 @@ old catalog holds: the refusal is led by the field (`id`) and says to name the d
 key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and stores the
 augmentation in the main checkout's row; a linked worktree refuses it. A repository that has not
 opted in is refused by `create`, `update`, `delete`, `augment` and the box writes, and nothing is
-left changed: the refusal says to commit the line `/.codescout/derived.db*` in `.gitignore` and
-repeat the call. (`codescout box new` copies the scripts of its template first and removes the
-copy when the door refuses.) `delete` refuses an id whose file is gone.
+left changed: the refusal of one of those `doc` writes says to commit the line
+`/.codescout/derived.db*` in `.gitignore` and repeat the call. (`codescout box new` copies the
+scripts of its template first and removes the copy when the door refuses.) `delete` refuses an
+id whose file is gone.
 
 `doc(create)` writes the new file in the session's own checkout: from a linked worktree that is
 the worktree's folder, and the main checkout's files and rows are not touched. It answers
@@ -744,10 +745,6 @@ A box write from a linked worktree runs there, in the worktree's own folder, wha
 `commit` mode. An unbatched `commit: new-entries` add made in a worktree commits on the
 worktree's branch. A `commit: batched` box records in that worktree's own state folder, and
 `codescout box flush` there commits on the worktree's branch.
-
-`CODESCOUT_DERIVED_WRITES=0` in the environment of the server, read once when it starts (once
-per CLI process), sends `update`, `delete` and the box writes back to the old arm, and rows are
-kept.
 
 ## The CLI and `rel_path`
 

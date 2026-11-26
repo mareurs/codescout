@@ -21,7 +21,7 @@ use super::super::record::{
 use super::{
     attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
     pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg,
-    unknown_box, worktree_write_refusal, Flag, Refusal, Source,
+    unknown_box, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -853,10 +853,9 @@ pub(in super::super) async fn close_through(
     }
 }
 
-/// `codescout box <key> <verb> <args>` for `now`, `edit` and `close` in the checkout `root`: refuse
-/// a linked worktree where the write cannot run there ([`worktree_write_refusal`]), read the input,
-/// open the context, take the project write lock once for every door call and change the entry
-/// ([`rewrite`]).
+/// `codescout box <key> <verb> <args>` for `now`, `edit` and `close` in the checkout `root`:
+/// read the input, open the context, take the project write lock once for every door call and
+/// change the entry ([`rewrite`]).
 pub(super) async fn rewrite_run(
     root: &Path,
     key: &str,
@@ -867,9 +866,6 @@ pub(super) async fn rewrite_run(
     rec: &Recorder,
 ) -> Result<Outcome> {
     let name = verb.name();
-    if let Some(r) = worktree_write_refusal(root, key, name) {
-        return Ok(refused(json, &r));
-    }
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
@@ -1898,62 +1894,6 @@ mod tests {
         refused_with(&out, "give the text once");
     }
 
-    #[tokio::test]
-    async fn now_in_a_linked_worktree_is_refused() {
-        let r = box_with_cache(GOAL_AND_NOW);
-        let wt = r.path().join("wt");
-        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
-        let wt_before = std::fs::read_to_string(wt.join(CACHE)).unwrap();
-        let mut reason = String::new();
-        let out = now(
-            &wt,
-            "k",
-            &strings(&["cache", "--text", "body", "-"]),
-            false,
-            &mut "b\n".as_bytes(),
-            &mut reason,
-            &Recorder::none(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
-        assert!(
-            out.stdout
-                .contains(&format!("linked worktree of the main checkout {main}:")),
-            "{out:?}"
-        );
-        assert!(
-            out.stdout
-                .contains(&format!("codescout box --project {main} k now …")),
-            "the remedy names the verb and the main checkout: {out:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(wt.join(CACHE)).unwrap(),
-            wt_before,
-            "nothing was written in the worktree"
-        );
-        // `edit` is refused the same way.
-        let out = edit(
-            &wt,
-            "k",
-            &strings(&["cache", "--old", "a", "--new", "b"]),
-            false,
-            &mut "".as_bytes(),
-            &mut reason,
-            &Recorder::none(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(
-            out.stdout
-                .contains(&format!("codescout box --project {main} k edit …")),
-            "{out:?}"
-        );
-    }
-
     /// The readme of the box `k` with two terminal statuses, `done` and `dropped`.
     fn two_terminals(r: &Repo) {
         r.write(
@@ -2126,44 +2066,6 @@ mod tests {
         // The refusal is the box function's, raised before the entry is read for a write: the door
         // is not asked at all, so it saw no `get` and no `update`.
         assert_eq!(door.calls(), Vec::<Value>::new(), "the door was not asked");
-    }
-
-    #[tokio::test]
-    async fn close_in_a_linked_worktree_is_refused() {
-        let r = box_with_cache(GOAL_AND_NOW);
-        let wt = r.path().join("wt");
-        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
-        let wt_before = std::fs::read_to_string(wt.join(CACHE)).unwrap();
-        let mut reason = String::new();
-        let out = close(
-            &wt,
-            "k",
-            &strings(&["cache", "done", "--text", "reason", "-"]),
-            false,
-            &mut "because\n".as_bytes(),
-            &mut reason,
-            &Recorder::none(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
-        assert!(
-            out.stdout
-                .contains(&format!("linked worktree of the main checkout {main}:")),
-            "{out:?}"
-        );
-        assert!(
-            out.stdout
-                .contains(&format!("codescout box --project {main} k close …")),
-            "the remedy names the verb and the main checkout: {out:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(wt.join(CACHE)).unwrap(),
-            wt_before,
-            "nothing was written in the worktree"
-        );
     }
 
     #[tokio::test]

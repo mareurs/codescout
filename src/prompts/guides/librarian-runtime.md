@@ -31,12 +31,12 @@ from the catalog and says so. `status` shows derived progress as rows with
 ## Writes round-trip
 
 `doc(create)` and `doc(update)` write the file first, then re-index; `reindex` rebuilds the
-catalog from disk, never the reverse. On an opted-in checkout `create`, `update`, `delete` and box
-writes edit files in the session's own checkout (box writes there too, and a batched box
-records in that worktree's own state folder): get_guide("librarian") § *Opted-in checkout*.
-Every `doc` write there holds `.codescout/checkout.lock` for the whole call.
-`CODESCOUT_DERIVED_WRITES=0`, read once at process start, sends them back to the catalog, and
-rows are kept.
+catalog from disk, never the reverse. `create`, `update`, `delete`, `augment`, `append_entry`,
+`event_create` and `link` edit files in the session's own checkout (box writes there too, and a
+batched box records in that worktree's own state folder); on a checkout that has not committed
+the opt-in line those seven `doc` writes are refused with the line to commit:
+get_guide("librarian") § *Opted-in checkout*. Every `doc` write on an opted-in checkout holds
+`.codescout/checkout.lock` for the whole call.
 
 ## Augmentation runtime details
 

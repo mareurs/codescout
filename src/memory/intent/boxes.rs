@@ -57,17 +57,14 @@ pub trait DocDoor: Send + Sync {
     /// The checkout whose `docs/trackers/` holds the boxes: absolute and canonical, the root
     /// `doc` resolves a box key against, so a folder under it is spelled as the catalog spells
     /// paths. The root is the session's own checkout, which may be a linked git worktree
-    /// ([`linked_worktree`]) only where the write gate is open ([`DocDoor::addresses_by_key`]):
-    /// there `doc` resolves the key and the entry in the worktree's own index and writes the
-    /// worktree's own file, and a batched box records in the worktree's own state folder. A closed
-    /// gate refuses a box write in a worktree before a door is built (the memory route) or before
-    /// the context is opened (the command line); a box read on the memory route in a worktree with
-    /// a closed gate has the main checkout's root.
+    /// ([`linked_worktree`]): there `doc` resolves the key and the entry in the worktree's own
+    /// index and writes the worktree's own file, and a batched box records in the worktree's own
+    /// state folder. A checkout that has not opted in to the derived index is refused by the `doc`
+    /// write itself.
     fn root(&self) -> &Path;
 
     /// Writes the `anchors` of the decision `id` names, replacing the list the file holds, and
-    /// answers `{"id" | "key", "rel_path", "anchors": <count>}`. `id` is the old catalog's id of
-    /// the entry's row, or, where [`DocDoor::addresses_by_key`] is `true`, the entry's key (or the
+    /// answers `{"id" | "key", "rel_path", "anchors": <count>}`. `id` is the entry's key (or the
     /// hex id the `create` answer gives a document no key addresses). The one seam that writes
     /// the reserved frontmatter key `anchors`: the JSON of [`DocDoor::call`] refuses it as a
     /// field, and no public parameter is added for it. The default refuses, so a route that does
@@ -82,22 +79,8 @@ pub trait DocDoor: Send + Sync {
         )
         .into())
     }
-
-    /// Whether the door addresses a document by its key where it has one: `true` on a checkout whose
-    /// write gate is open (E6a-R1), where the derived index resolves the key and no row is needed.
-    /// Two things follow. [`DocDoor::set_anchors`] takes the key `create` names (or the `id` its
-    /// answer gives a document no key addresses) in place of an old catalog id; where this is
-    /// `false` the id is the old catalog's ([`created_old_id`]). And in a linked worktree an entry
-    /// is named to `doc` by its key, not by the hash of its path under the door's root (see
-    /// [`entry_handle`]): the old id a derived read gives such a document is the hash of its path in
-    /// the main checkout, unless the old catalog holds a row at the worktree's path, so the hash of
-    /// the worktree's path does not name it. The default is `false`. Forward this when you forward
-    /// `set_anchors`: a door that wraps another and forwards only `set_anchors` makes the callers
-    /// pick the old id.
-    fn addresses_by_key(&self) -> bool {
-        false
-    }
 }
+
 /// A linked git worktree and the main checkout it belongs to, as [`linked_worktree`] finds them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkedWorktree {
@@ -110,9 +93,7 @@ pub(crate) struct LinkedWorktree {
 /// The linked git worktree `root` lies in, with its main checkout, or `None` for a main checkout,
 /// a submodule, a folder outside git, or a worktree whose main checkout the `.git` pointer does
 /// not name. The one worktree test of a box write, which both routes ask. A write in such a root
-/// runs only where the write gate is open; otherwise it is refused, naming the main checkout: with
-/// the gate closed `doc` resolves a box key to the main checkout's readme and an entry to the main
-/// checkout's file, so an entry written from a worktree is not reachable from the next call.
+/// writes the worktree's own file: `doc` resolves a box key and an entry in the worktree's index.
 pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     use crate::util::path_security::{is_linked_worktree, worktree_main_root};
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -737,10 +718,9 @@ pub(crate) fn created_path(root: &Path, created: &Value) -> String {
 
 /// The old catalog's id of the document a `doc(create)` answer names: its `id`, else the id the
 /// old catalog keys the file's row by, `sha256` of [`created_path`] (the derived path leaves out
-/// `id` where the key addresses the document, E4c-2). Where the write gate is open the door
-/// addresses by key ([`DocDoor::addresses_by_key`], [`created_anchor_handle`]) and this id is not
-/// used; where it is closed a box write never runs in a linked worktree ([`linked_worktree`]), so
-/// the file's path is the main checkout's. Empty when it names no file.
+/// `id` where the key addresses the document, E4c-2). The door addresses by key
+/// ([`created_anchor_handle`]), so this id is the fallback for an answer that names neither an `id`
+/// nor a key. Empty when it names no file.
 pub(crate) fn created_old_id(root: &Path, created: &Value) -> String {
     if let Some(id) = created["id"].as_str().filter(|id| !id.is_empty()) {
         return id.to_string();
@@ -753,14 +733,11 @@ pub(crate) fn created_old_id(root: &Path, created: &Value) -> String {
 }
 
 /// The handle by which `door` writes the anchors of the document a `doc(create)` answer names:
-/// where the door addresses by key ([`DocDoor::addresses_by_key`]) the answer's `id` when it has one
-/// (a document no key addresses), else its `key`; otherwise [`created_old_id`]. Empty when the
-/// answer names no document the door can address.
+/// the answer's `id` when it has one (a document no key addresses), else its `key`; otherwise
+/// [`created_old_id`]. Empty when the answer names no document the door can address.
 pub(crate) fn created_anchor_handle(door: &dyn DocDoor, created: &Value) -> String {
-    if door.addresses_by_key() {
-        if let Some(handle) = reference_of(created) {
-            return handle;
-        }
+    if let Some(handle) = reference_of(created) {
+        return handle;
     }
     created_old_id(door.root(), created)
 }
@@ -861,13 +838,13 @@ pub(crate) fn normalise(title: &str) -> String {
         .join(" ")
 }
 
-/// Whether the entries of a box are named to `doc` by key: the door addresses by key
-/// ([`DocDoor::addresses_by_key`]) and its root is a linked worktree ([`linked_worktree`]), where
-/// the hash of an entry's path under the root is no id the derived reads give (they give the hash of
-/// the path in the main checkout, or the id of a row at the worktree's path). Anywhere else the
-/// entry is named by the hash of its path ([`entry_handle`]).
+/// Whether the entries of a box are named to `doc` by key: the root of the door is a linked
+/// worktree ([`linked_worktree`]), where the hash of an entry's path under the root is no id the
+/// derived reads give (they give the hash of the path in the main checkout, or the id of a row at
+/// the worktree's path). Anywhere else the entry is named by the hash of its path
+/// ([`entry_handle`]).
 pub(super) fn names_entries_by_key(door: &dyn DocDoor) -> bool {
-    door.addresses_by_key() && linked_worktree(door.root()).is_some()
+    linked_worktree(door.root()).is_some()
 }
 
 /// The name by which `doc` is handed the entry file `abs`: its key, the file's stem (`create` names

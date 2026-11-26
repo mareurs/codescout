@@ -1,11 +1,10 @@
 //! Every write of augmentation params is refused before any write (E7b-2 Task 3): the five
-//! writers, on every arm each has (the derived arm, and the old arm in a checkout that has not
-//! opted in, with the rollback switch set, and in a linked worktree), answer with one refusal and
-//! leave the ledger file, the catalog and the checkout's git state as they were.
+//! writers, in the main checkout and in a linked worktree of an opted-in repository, answer with
+//! one refusal and leave the ledger file, the catalog and the checkout's git state as they were.
 
 use serde_json::{json, Value};
 
-use super::testfixture::{catalog_snapshot, derived_ctx, id_at, indexed_row, old_arm_legs, plain};
+use super::testfixture::{catalog_snapshot, derived_ctx, id_at, indexed_row, plain};
 use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
@@ -23,8 +22,7 @@ struct Leg {
     /// The linked worktree of the session, on the worktree legs.
     wt: Option<std::path::PathBuf>,
     ctx: ToolContext,
-    /// The `id` the writer receives for the ledger: the key the caller typed where the derived arm
-    /// is open, the row id the door resolved it to on the old arm.
+    /// The `id` the writer receives for the ledger: the key the caller typed.
     doc: String,
     /// Keeps the leg's temp directories alive.
     _hold: Box<dyn std::any::Any>,
@@ -49,7 +47,8 @@ fn aug(id: &str) -> AugmentationRow {
 }
 
 /// Every arm a params write can reach: the derived arm in the main checkout and in a linked
-/// worktree, and the three old arms. Each holds the ledger `tasks` with a params entry.
+/// worktree. Each holds the ledger `tasks` with a params entry. A checkout that has not opted in is
+/// refused by the write guard before the params refusal is reached.
 fn legs() -> Vec<Leg> {
     let mut legs = Vec::new();
 
@@ -77,17 +76,6 @@ fn legs() -> Vec<Leg> {
         _hold: Box::new(tmp),
     });
 
-    for old in old_arm_legs(&[(TASKS, TASKS_TEXT)]) {
-        augmentation::upsert(&old.ctx.catalog.lock(), &aug(&id_at(&old.root, TASKS))).unwrap();
-        legs.push(Leg {
-            label: format!("old arm: {}", old.label),
-            doc: id_at(&old.root, TASKS),
-            root: old.root.clone(),
-            wt: None,
-            ctx: old.ctx,
-            _hold: Box::new(old.tmp),
-        });
-    }
     legs
 }
 

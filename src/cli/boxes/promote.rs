@@ -45,7 +45,7 @@ use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
     context_of, ignored_note, lands_elsewhere, no_value_note, project_flag, refusal_of, refused,
-    take_last, text_arg, unknown_box, worktree_write_refusal, Refusal,
+    take_last, text_arg, unknown_box, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
@@ -199,9 +199,8 @@ fn parse(
     })
 }
 
-/// `codescout box <key> promote <args>` in the checkout `root`: refuse a linked worktree where the
-/// write cannot run there ([`worktree_write_refusal`]), read the input, open the context, take the
-/// project write lock once for both writes and promote ([`promote_in`]).
+/// `codescout box <key> promote <args>` in the checkout `root`: read the input, open the context,
+/// take the project write lock once for both writes and promote ([`promote_in`]).
 pub async fn promote(
     root: &Path,
     key: &str,
@@ -209,9 +208,6 @@ pub async fn promote(
     json: bool,
     stdin: &mut dyn Read,
 ) -> Result<Outcome> {
-    if let Some(r) = worktree_write_refusal(root, key, "promote") {
-        return Ok(refused(json, &r));
-    }
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
@@ -1812,46 +1808,6 @@ mod tests {
             .unwrap();
         assert_eq!(out.code, 2, "{out:?}");
         assert!(!out.stdout.contains("no collection"), "{out:?}");
-    }
-
-    #[tokio::test]
-    async fn promote_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
-        let r = boxes();
-        git(r.path(), &["add", "-A"]);
-        git(r.path(), &["commit", "-q", "-m", "first"]);
-        let wt = r.path().join("wt");
-        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
-        let before = std::fs::read_to_string(wt.join(SRC)).unwrap();
-        let out = promote(
-            &wt,
-            "s",
-            &strings(&["cache", "--to", "t"]),
-            false,
-            &mut "".as_bytes(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
-        assert!(
-            out.stdout
-                .contains(&format!("linked worktree of the main checkout {main}:")),
-            "{out:?}"
-        );
-        assert!(
-            out.stdout
-                .contains(&format!("codescout box --project {main} s promote …")),
-            "{out:?}"
-        );
-        assert_eq!(std::fs::read_to_string(wt.join(SRC)).unwrap(), before);
-        assert_eq!(
-            std::fs::read_dir(wt.join("docs/boxes/t/t"))
-                .unwrap()
-                .count(),
-            1,
-            "no target in the worktree"
-        );
     }
 
     #[tokio::test]

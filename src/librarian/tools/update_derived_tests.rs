@@ -605,8 +605,8 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         "precondition: the snapshot holds the old row: {catalog_before}"
     );
 
-    // By id through the dispatcher, and by key straight into the verb (the dispatcher resolves a
-    // key itself from the old catalog while the gate is closed, which is harmless: it refuses too).
+    // By id through the dispatcher, and by key straight into the verb (the dispatcher leaves a
+    // key to the verb, and the verb refuses it too).
     let by_id = refusal(update(&ctx, &id, json!({"status": "fixed"})).await);
     let by_key = refusal(
         super::update::call(&ctx, json!({"id": "alpha", "patch": {"status": "fixed"}})).await,
