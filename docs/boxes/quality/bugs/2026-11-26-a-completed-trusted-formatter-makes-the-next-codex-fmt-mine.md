@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A completed trusted formatter makes the next Codex fmt-mine refuse ownership
 anchors:
 - bundled/native_provenance_history.py#apply_checkpoint sha256:e0dbe7477b647df3fb09f065623ba62ae777ccd6e92634174568ebcfa65186a8
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> landed codescout:anonymous'
+- '2026-11-26 landed -> fixed codescout:anonymous'
 severity: medium
 status_since: 2026-11-26
 ---
@@ -42,12 +45,21 @@ A disposable stdio proxy then attached an inert `_meta` marker to the first succ
 
 ## Fix
 
-Pending. Carry a versioned receipt in Codescout's MCP result metadata for an exact foreground formatter that completes successfully under the validated native lease and trusted script closure. Bind the receipt to the invocation and checkout. The existing Codex transport retained an inert MCP result marker in a live replay. The production receipt must come from the Codescout server's verified formatter path. A later proof can treat this verified formatting pass as preserving previously established ownership. A command name, stdout message or generic fence capability alone must never certify an earlier shell effect.
+Codescout attaches a versioned `codescout/verifiedFormatter` entry in MCP result metadata when the exact foreground formatter completes successfully after its trusted shell receives the validated native lease. The receipt binds the call ID and the canonical checkout. The provenance reader validates the command, binding and zero exit status before treating the completed formatter as ownership-preserving. It adds no paths or owners. Earlier shell results without a valid receipt still preserve `UNKNOWN`.
 
 ## Tests added
 
-None. The real replay verified the same-process and cold-resume failure with isolated checkouts and profiles.
+`tests/test_native_provenance_history.py` covers preserved ownership and refusal for missing or forged-in-stdout metadata, cross-call or cross-checkout metadata, an unsupported receipt version, an arbitrary shell command and nonzero process exit. The test that covers mismatches also caught each of four changes that removed a guard in memory. `src/tools/provenance_fence_context_tests.rs` exercises receipt eligibility after shell setup and successful exit.
 
 ## Resume
 
-Pin the successful second formatter in both replays. Exercise missing, mismatched or client-supplied receipt metadata and an arbitrary shell command. Those cases must retain `UNKNOWN` and preserve the requested file.
+Replayed the real opt-in Codex flow against the rebuilt Codescout binary with an isolated coordination directory. Both formatter calls exited 0 in the same-process replay and in the cold-resume replay. The final Rust bytes were normalized in both runs. Each journal contained exactly the expected receipts with the original call IDs and checkout root.
+
+## Fix provenance
+
+- **SHA:** `483e0d22bddcc1e141f2850e586d10f932e0d2ea` (`experiments`)
+- **patch-id:** `351870941da0d9aeec8b31a9614fea4834111ce5`
+
+## Closed
+
+A successful exact foreground formatter now records a verified MCP result receipt. A later formatter validates the receipt without adding ownership evidence for shell commands. Confirmed with two successful consecutive passes in both the same-process and cold-resume Codex replays. Python tests cover malformed or missing evidence and the Rust fence tests passed.
