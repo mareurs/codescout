@@ -280,6 +280,21 @@ pub fn assess(set: &DocSet, doc: &Doc, hash: &dyn Fn(&AnchorTarget) -> AnchorSta
     }
 }
 
+/// Judge any entry by its anchors alone, whatever its kind: [`State::Suspect`] with the reasons of
+/// [`anchor_reasons`] when one anchor changed or is gone, else [`State::Unanchored`] when the entry
+/// holds none, else [`State::Fresh`]. It reads no citation, so a kind that is not a decision
+/// (a law, a gotcha) has no reason 3.
+pub fn assess_anchors(meta: &EntryMeta, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
+    let reasons = anchor_reasons(meta, hash);
+    if !reasons.is_empty() {
+        State::Suspect(reasons)
+    } else if meta.anchors.is_empty() {
+        State::Unanchored
+    } else {
+        State::Fresh
+    }
+}
+
 /// The target of the document's `**Superseded by:**` line (the first, when there are several).
 pub fn successor(doc: &Doc) -> Option<Key> {
     labelled_targets(doc, SUPERSEDED_BY).next().cloned()

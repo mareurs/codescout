@@ -1201,3 +1201,34 @@ fn anchor_reasons_names_a_changed_and_a_gone_anchor_and_nothing_for_a_fresh_one(
         ]
     );
 }
+
+#[test]
+fn assess_anchors_is_suspect_for_a_stale_anchor_fresh_for_a_match_and_unanchored_for_none() {
+    let a = p("a");
+    let b = p("b");
+    let docs = set(&[
+        (
+            a.as_str(),
+            &dec(
+                "accepted",
+                "2026-11-01",
+                &anchors(&[("src/a.rs", '1'), ("src/b.rs", '2')]),
+                "body",
+            ),
+        ),
+        (b.as_str(), &dec("accepted", "2026-11-01", "", "body")),
+    ]);
+    let stale = tree(&[("src/a.rs", hash_of('1')), ("src/b.rs", hash_of('9'))]);
+    assert_eq!(
+        assess_anchors(meta_of(&docs, "a"), &stale),
+        State::Suspect(vec![Reason::AnchorChanged {
+            target: "src/b.rs".to_string()
+        }])
+    );
+    let matching = tree(&[("src/a.rs", hash_of('1')), ("src/b.rs", hash_of('2'))]);
+    assert_eq!(assess_anchors(meta_of(&docs, "a"), &matching), State::Fresh);
+    assert_eq!(
+        assess_anchors(meta_of(&docs, "b"), &|_| panic!("no anchor, no hash")),
+        State::Unanchored
+    );
+}
