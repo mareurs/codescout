@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Codex provenance marks direct namespaced Codescout MCP writes unknown
 anchors:
 - bundled/codex_history.py#_decode_call sha256:89d82a89db10f5942ad533a09cbc2b90a769dc7fff2b2917c80d59f082ad13bd
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: bug
 last_observed: 2026-11-26
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> landed codescout:anonymous'
+- '2026-11-26 landed -> fixed codescout:anonymous'
 severity: medium
 status_since: 2026-11-26
 ---
@@ -48,12 +51,21 @@ A copy of the actual native transcript with only the two direct function call/re
 
 ## Fix
 
-Pending.
+Direct `mcp__codescout` calls with a supported member reconcile with the native MCP completion by call ID, tool, arguments, working directory and turn where supplied. The native operation is recorded once. Missing native completions or results and contradictory records retain coverage gaps. Genuinely opaque code-mode wrappers retain their existing gap.
 
 ## Tests added
 
-None for this investigation. A regression fixture should exercise the exact native namespace plus member name and its matching completion before and after resume, with unknown namespace or unmatched call as conservative controls.
+`tests/test_codex_native_mcp_history.py` exercises the namespaced call before and after a resumed turn, with one recovered operation. It checks malformed and foreign calls, missing completions and results, mismatched tool, argument type, directory, turn and call ID, and contradictory result and completion replays.
 
 ## Resume
 
-Make the direct namespaced representation reconcile with the supported native MCP completion. Keep refusal for an unknown tool, malformed arguments, conflicting or missing result, and genuinely opaque wrappers.
+Replayed a real direct MCP write on stock Codex 0.172.0 and cold resumed the same thread. The checkout parser reported `MINE` (exit 0) before and after resume. A separate real code-mode turn still reported `UNKNOWN` and retained its known writer. The final targeted run passed 133 tests and 13 subtests. A second direct Codex probe changed a tracked Rust file through `edit_file` and confirmed `MINE` through cold resume. Normal `fmt-mine.sh` then formatted that one authored file and exited 0.
+
+## Fix provenance
+
+- **SHA:** `c09c497c78042861e2fda3ed3c12430773d4203d` (`experiments`)
+- **patch-id:** `908371717f48edd7b0862c81cbd9c9068984722e`
+
+## Closed
+
+Verified on stock Codex 0.172.0 in isolated fresh and cold-resumed threads. Direct MCP writes now report MINE, and normal fmt-mine formatted the authored Rust fixture with exit 0. The opaque wrapper still reports UNKNOWN. The targeted provenance and formatter tests and final light Python lane passed.
