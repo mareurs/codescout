@@ -1,3 +1,4 @@
+pub mod archived;
 #[cfg(feature = "server-stack")]
 pub mod artifact;
 pub mod ceiling;
