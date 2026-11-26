@@ -40,145 +40,27 @@ A gate change has its own order of work: `docs/conventions/changing-an-enforceme
 
 ## What counts as a probe
 
-A probe **reports on the system's state or history** and is expected to be re-run and
-compared over time. That is the whole test, and it is deliberately narrow:
-
-- ✅ measures something and prints/returns a result (`friction-probe.py`, `doctor`)
-- ✅ scores or ranks against a corpus (`run-tc-benchmark.py`, `legibility_scan`)
-- ❌ **builds, installs, fetches, or captures** — `build-windows.sh`, `install-lsp.sh`,
-  `install-ollama.sh`, `fetch-models.sh`, `retrieval-stack.sh`, `capture-screenshot.sh`,
-  `capture-dashboard.js` are infrastructure, not instruments. They are in `scripts/` and
-  are deliberately **not** listed below.
+A probe reports on the system's state or history and is meant to be re-run and compared over
+time. The test and the scripts it excludes (build, install, fetch, capture) are in the readme of
+the `probes` collections: `codescout box runtime/probes`.
 
 ---
 
-## Before you trust any probe on this page
+## Before you trust any probe
 
-Each rule below was earned by a measured failure in this repo. They cost more to skip
-than to follow. **Deliberately not numbered in the lead sentence** — the line here read
-"Four rules" while six stood beneath it, which is the same defect the page is about: a
-count of a section's own contents is a premise every addition falsifies, and nobody
-re-reads the lead when appending.
+Each rule below was earned by a measured failure in this repo, and costs more to skip than to
+follow. Each is a `law` entry of `knowledge/laws` and carries its own incident
+(`codescout box knowledge/laws show <key>`):
 
-1. **Calibrate against a known-good instrument on the overlap before extending one.**
-   `friction-probe.py` was checked against TU-7's published immediate-repeat figures first
-   — ratios 0.9 / 0.82 / 0.63 with the ordering preserved — and only then trusted for the
-   families TU-7 never measured. A ratio near 1 licenses the extension; a large one
-   localises a defect in the *new* instrument.
-2. **Name what the predicate literally counts, then compare that to your question.**
-   `cc.py` summed `message.usage` per JSONL line for months, inflating every cost figure
-   **2.1–2.6×**, because one completion is written as 2–3 lines each carrying an identical
-   usage dict (fixed 2026-08-20, `llm-proxy:38d80eb`). It returned a plausible number and
-   no error, which is why nothing raised.
-3. **A truncated read is a floor, never a count**, and **a zero is evidence about the
-   search, not about the world.** Check whether your filter selects *against* the
-   population you are characterising — it has, here, more than once.
-
-4. **The predicate you supplied from memory is the one that fails silently — run a
-   positive control.** Rules 1–3 are about reading output someone else produced. This one
-   is about the instrument you just wrote: a path, a pattern, a sort key, a field name.
-   Three in one session, 2026-08-21 — a version-keyed plugin cache probed at a flat path
-   (empty output, **not** `0`, and nearly reported as one); a backtick eaten by
-   `grep -c "$s"`, returning `0` for a string present exactly once; and `sort` over
-   `ps lstart`, which orders by **weekday name** and ranked two-day-old processes as the
-   newest on a machine whose newest was 17 seconds old. **The third returned no zero at
-   all** — a complete, well-formatted, entirely wrong answer — which is why rule 3 does
-   not reach it. Before believing a result, make the instrument find or rank one case
-   whose answer you already know. (`reconnaissance-patterns:R-104`, widened.)
-
-5. **When two measurements of one thing disagree, reconcile by RE-RUNNING, never by
-   explaining.** Rules 1–4 govern a single instrument's output. This one governs the
-   case none of them reaches: two numbers, both plausible, differing. Measured
-   2026-08-30 — two sessions counted the tests in `codescout-embed` that no gate
-   command runs and got **33** and **37**. The larger holder wrote "the tree gained
-   tests between us", which is cheap, plausible, and was **never checked**. A re-run
-   showed the tree had not changed: the gap was four `#[ignore]`d `ollama_*` tests
-   padding the total, so 37 is *compiled-but-unreached* and 33 is *live guards
-   lost* — two right answers to two different questions, and the explanation would
-   have buried both. **A discrepancy closed by a story nobody ran is worse than an
-   open one**, because the open one still has someone looking at it.
-
-   Make it structural rather than a virtue. The re-run that caught this happened
-   because the other party wanted to know if *they* had missed tests — self-interest,
-   not rigour — so a rule resting on either party's diligence is not the reliable
-   version. The reliable version is: disagreement triggers a command, not a sentence.
-
-   Two tells from the same day, both cheap and both nearly scanned past. **`exit_code`
-   survives `2>/dev/null`** — a misplaced `--list` (before `--`, where cargo rejects
-   it) printed `0`, `0`, `0` with `exit_code 1`, and the three zeros read exactly like
-   a measurement. And **a count including non-executing members is not a coverage
-   number**: `#[ignore]` had concealed a test that could not fail *that same morning*,
-   then inflated a number measuring what is guarded *that afternoon* — same attribute,
-   opposite direction, eight hours apart, walked into by the person who had just fixed
-   the first one.
-
-6. **Most confident wrong answers are a real measurement of an ADJACENT proposition —
-   and which check reaches it depends on which kind.** Not a broken instrument: the
-   probe ran, reported faithfully, and answered a question next to the one asked. That
-   is why re-running it does not help and why the result survives scrutiny. Three
-   kinds, three different checks, and **a check for one kind does nothing for
-   another**:
-
-   | kind | the probe is right about… | the check that reaches it |
-   |---|---|---|
-   | **propositional** | a different question | a **positive control** |
-   | **temporal** | an instant that has passed | **bracket** the measurement |
-   | **sampling** | this observer, read as all | a **second observer** |
-
-   The temporal row is the one that survives careful instrument discipline, so flag it
-   hardest: a positive control does nothing there. `cargo fmt --check` reporting a
-   mutation that had already been reverted was not a broken probe — it read the file
-   perfectly, at a moment that had passed. `stat` either side of a long command, so
-   *"the gate passed"* becomes *"the gate passed on THESE bytes"*.
-
-   **Worked instances, and the counterexample, live in
-   `reconnaissance-patterns:R-136` — not here.** This row is the index; that entry is
-   the source of truth. Duplicating its examples would let the two drift, which is the
-   failure this page exists to prevent. Deliberately the only rule above without its
-   incident inline; do not "fix" that by pasting them in.
-
-7. **A date-bounded query can carry the clock into its own SELECTOR, and rule 6's
-   temporal remedy is a no-op against it.** Rule 6 covers a probe that measured an
-   instant which has passed, where bracketing works. This is the other direction: the
-   time you run the command silently defines *what the command asks*. Git's approxidate
-   completes fields you omit from `time(NULL)`, so `--since='2026-09-01'` does not mean
-   the start of that day — it means that day **at the hour you happen to run it**.
-   Measured 2026-09-06 at 20:45:38 local: `git rev-list --count --since='2026-09-01'`
-   returned **636** where `--since='2026-09-01 00:00:00'` returned **859**. 223 commits,
-   26% of the population, exit 0, no warning.
-
-   **Bracketing does not reach this, and neither does a positive control**, because the
-   command is perfectly deterministic *within an hour* — re-run it back-to-back and it
-   reproduces exactly, which reads as a stable instrument. Only running it at a
-   different time of day reveals anything, and that is the one variation nobody makes on
-   purpose. The tell that actually surfaced it was an **impossible ordering**: a later
-   cutoff returning more rows than an earlier one (`--since='2026-09-01'` → 636 against
-   `--since='2026-09-01 02:01:38'` → 807). Fully specify every date —
-   `'YYYY-MM-DD 00:00:00'` or ISO with an offset — and when publishing a date-bounded
-   count, state the spelling *and* the instant you ran it. A bare-date count is not
-   reproducible by a reader an hour later, and nothing in its output says so. Live
-   in-tree instances: **zero**, swept at `c9e6cb6b` (see the bug file) — the exposure is
-   ad-hoc measurement, which is exactly how it was found and one step from a published
-   wrong denominator.
-   (`docs/issues/archive/2026-09-06-a-bare-date-in-gits-since-is-filled-from-the-current-wall-clock.md`)
-
-**There is deliberately no separate long form.** Each rule above carries its own
-incident inline, and cites the artifact holding the detail. Do not replace this with a
-pointer to a fuller list elsewhere — the line that stood here until 2026-08-30 promised
-"the long form, with the incident list, is the **Measurement** iron rule in
-`CLAUDE.md`", and no such rule exists in either `CLAUDE.md` on this machine: the
-project one has no *Measurement* section and no *Iron Rule* heading, and the global one
-has an `## Iron Rules` section with no *Measurement* rule and no incident list in it.
-
-That partial match is what made it dangerous rather than merely wrong. A reader
-chasing the pointer lands on a real `Iron Rules` section, finds no *Measurement* rule,
-and concludes they mis-remembered — which is a quieter failure than landing nowhere.
-It is also invisible to `audit_doc_refs`, which checks paths, symbols, line refs and
-links; a prose reference to a **named section in another file** is none of those. And
-it sat in the one page whose header says *start here before answering a question with
-a number*, promising the most load-bearing thing it could — so a reader who did not
-follow it saw nothing wrong. Found by `codescout-ae`, who ran the grep twice (literal
-word, then heading forms) before calling it dangling, on rule 3's own terms.
+- [[calibrate-against-a-known-good-instrument-on-the-overlap]]: Calibrate against a known-good instrument on the overlap before extending one.
+- [[name-what-the-predicate-literally-counts-then-compare-that]]: Name what the predicate literally counts, then compare that to your question.
+- [[a-truncated-read-is-a-floor-never-a-count-and-a-zero-is]]: A truncated read is a floor, never a count, and a zero is evidence about the search.
+- [[a-predicate-supplied-from-memory-fails-silently-run-a]]: A predicate supplied from memory fails silently: run a positive control.
+- [[when-two-measurements-of-one-thing-disagree-reconcile-by-re]]: When two measurements of one thing disagree, reconcile by re-running, never by explaining.
+- [[a-confident-wrong-answer-is-often-a-real-measurement-of-an]]: A confident wrong answer is often a real measurement of an adjacent proposition.
+- [[a-date-bounded-query-can-carry-the-clock-into-its-own]]: A date-bounded query can carry the clock into its own selector.
+- [[a-prose-pointer-to-a-named-section-of-another-file-is]] (a gotcha): a pointer in prose to a
+  named section of another file is not checked by `audit_doc_refs`.
 
 ---
 

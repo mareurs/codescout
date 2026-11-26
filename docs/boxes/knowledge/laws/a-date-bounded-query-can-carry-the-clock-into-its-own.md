@@ -12,8 +12,8 @@ revisit_by: 2027-02-25
 status_since: 2026-11-26
 ---
 
-**A date-bounded query can carry the clock into its own SELECTOR, and rule 6's
-temporal remedy is a no-op against it.** Rule 6 covers a probe that measured an
+**A date-bounded query can carry the clock into its own SELECTOR, and [[a-confident-wrong-answer-is-often-a-real-measurement-of-an]]'s
+temporal remedy is a no-op against it.** [[a-confident-wrong-answer-is-often-a-real-measurement-of-an]] covers a probe that measured an
 instant which has passed, where bracketing works. This is the other direction: the
 time you run the command silently defines *what the command asks*. Git's approxidate
 completes fields you omit from `time(NULL)`, so `--since='2026-09-01'` does not mean

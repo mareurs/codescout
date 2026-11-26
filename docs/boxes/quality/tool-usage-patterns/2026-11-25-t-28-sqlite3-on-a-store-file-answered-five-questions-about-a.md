@@ -53,7 +53,7 @@ why this is a *prompt* observation rather than merely a mistake:
 1. A bounded `sqlite3` read is not IL-3-blocked, correctly — it is a cat-like
    producer, not an unbounded one piped to a trimmer.
 2. Every query succeeded and returned internally consistent numbers. No zero, no
-   empty result, no error. `docs/PROBES.md` rules 3 and 4 both need something to
+   empty result, no error. [[a-truncated-read-is-a-floor-never-a-count-and-a-zero-is]] and [[a-predicate-supplied-from-memory-fails-silently-run-a]] both need something to
    catch on, and nothing was anomalous.
 3. I ran a **positive control** on the join — a deliberately-broken key returned
    all 46 979 rows — and it passed, which felt like verification. It verified the

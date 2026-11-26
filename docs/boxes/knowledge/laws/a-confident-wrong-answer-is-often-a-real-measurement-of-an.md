@@ -32,7 +32,7 @@ perfectly, at a moment that had passed. `stat` either side of a long command, so
 *"the gate passed"* becomes *"the gate passed on THESE bytes"*.
 
 **Worked instances, and the counterexample, live in
-`reconnaissance-patterns:R-136` — not here.** This row is the index; that entry is
+`reconnaissance-patterns:R-136` — not here.** This entry is the index; that entry is
 the source of truth. Duplicating its examples would let the two drift, which is the
-failure this page exists to prevent. Deliberately the only rule above without its
+failure these laws exist to prevent. Deliberately the only law of this set without its
 incident inline; do not "fix" that by pasting them in.

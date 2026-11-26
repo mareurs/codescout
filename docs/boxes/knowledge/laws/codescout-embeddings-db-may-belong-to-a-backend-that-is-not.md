@@ -19,6 +19,6 @@ Read the resolved backend before quoting any number about "the index."
 - The sqlite-vec files (`.codescout/embeddings/<project>.db`) are then leftovers from an earlier lite-stack run, and they keep answering queries consistently.
 - Measured 2026-08-26: live tool (Qdrant) 1611 distinct files, 47 647 chunks, 6 paths absent from disk; `codescout.db` 1593 files, 46 979 chunks, 18 paths absent.
 - Rule: use `index(action="status")` or `index(action="verify")`, not `sqlite3`.
-- Nothing catches this on its own. A bounded `sqlite3` read is not IL-3-blocked. Every query returns consistent numbers (no zero, no error for `docs/PROBES.md` rules 3/4). A passing positive control shows the predicate discriminates, not which database it ran in.
+- Nothing catches this on its own. A bounded `sqlite3` read is not IL-3-blocked. Every query returns consistent numbers (no zero, no error for [[a-truncated-read-is-a-floor-never-a-count-and-a-zero-is]] and [[a-predicate-supplied-from-memory-fails-silently-run-a]]). A passing positive control shows the predicate discriminates, not which database it ran in.
 - `chunks_without_vectors` from `verify` is a real measurement only under sqlite-vec. Qdrant returns 0 structurally.
 - See `bug-fix-session-log:F-66`, `reconnaissance-patterns:R-116`, `tool-usage-patterns:T-28`.

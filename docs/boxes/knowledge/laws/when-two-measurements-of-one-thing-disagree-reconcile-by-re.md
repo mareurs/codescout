@@ -13,7 +13,7 @@ status_since: 2026-11-26
 ---
 
 **When two measurements of one thing disagree, reconcile by RE-RUNNING, never by
-explaining.** Rules 1–4 govern a single instrument's output. This one governs the
+explaining.** The four laws before this one ([[calibrate-against-a-known-good-instrument-on-the-overlap]], [[name-what-the-predicate-literally-counts-then-compare-that]], [[a-truncated-read-is-a-floor-never-a-count-and-a-zero-is]], [[a-predicate-supplied-from-memory-fails-silently-run-a]]) govern a single instrument's output. This one governs the
 case none of them reaches: two numbers, both plausible, differing. Measured
 2026-08-30 — two sessions counted the tests in `codescout-embed` that no gate
 command runs and got **33** and **37**. The larger holder wrote "the tree gained

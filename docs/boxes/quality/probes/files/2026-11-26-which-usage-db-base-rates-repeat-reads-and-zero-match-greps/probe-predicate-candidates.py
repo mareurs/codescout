@@ -44,7 +44,8 @@ each one returns a plausible number rather than an error:
      `started_at` (the fix in 1dd363eb) is NOT in the live schema yet — the
      running binary predates it — so no better ordering is available today.
 
-POSITIVE CONTROLS (PROBES.md rule 4: the predicate you supplied from memory is
+POSITIVE CONTROLS (the law a-predicate-supplied-from-memory-fails-silently-run-a, in
+knowledge/laws: the predicate you supplied from memory is
 the one that fails silently). Every extractor below is made to rank or find a
 case whose answer is already known, and the control result is printed. The
 zero-match control exists because `LIKE '%0 matches%'` also matches

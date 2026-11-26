@@ -22,6 +22,10 @@ hot_cap: 12
 
 The probes of this box. A probe is a script that measures; it is not a box verb. One entry holds one probe: the entry says what it measures and what it does not check, and the script is attached to it.
 
+## What counts as a probe
+
+A probe reports on the system's state or history and is meant to be re-run and compared over time. It measures something and prints a result (`friction-probe.py`), or scores a corpus (`run-tc-benchmark.py`). A script that builds, installs, fetches or captures (`build-windows.sh`, `install-lsp.sh`, `install-ollama.sh`, `fetch-models.sh`, `retrieval-stack.sh`, `capture-screenshot.sh`, `capture-dashboard.js`) is infrastructure, not an instrument: it stays in `scripts/` and has no entry. Before you quote a number from a probe, read the laws that `docs/PROBES.md` lists under *Before you trust any probe*.
+
 ## What goes in an entry
 
 - Title: the question the probe answers, in one line.
