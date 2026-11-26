@@ -992,10 +992,19 @@ pub(super) async fn execute(
                     no_index_cause = NoIndexCause::MainEmpty;
                 }
                 let changed = if main_has_chunks {
-                    crate::retrieval::worktree_changes::approximate_changed_paths(
-                        &main_repo,
-                        &worktree_root,
-                    )
+                    // git2's diff and the untracked scan are synchronous file I/O, so they run
+                    // off the async workers. A failed join reads as an unknown changed set.
+                    let (main_for_scan, worktree_for_scan) =
+                        (main_repo.clone(), worktree_root.clone());
+                    tokio::task::spawn_blocking(move || {
+                        crate::retrieval::worktree_changes::approximate_changed_paths(
+                            &main_for_scan,
+                            &worktree_for_scan,
+                        )
+                    })
+                    .await
+                    .ok()
+                    .flatten()
                 } else {
                     None
                 };

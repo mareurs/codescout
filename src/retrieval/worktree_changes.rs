@@ -204,6 +204,36 @@ mod tests {
         assert_eq!(set(&fx), Some(vec!["notes.md".to_string()]));
     }
 
+    /// Measurement, not a check: how long the synchronous scan takes with a large untracked
+    /// tree that git does not ignore. Run: `cargo test --lib worktree_changes -- --ignored
+    /// --nocapture scan_time`. The number it prints is the evidence for the module's
+    /// "no timeout" ruling.
+    #[test]
+    #[ignore = "measurement: prints a duration, asserts nothing about speed"]
+    fn scan_time_with_a_large_untracked_tree() {
+        let fx = fixture();
+        for dirs in [10usize, 100] {
+            let root = fx.wt.join(format!("bulk{dirs}"));
+            for d in 0..dirs {
+                let dir = root.join(format!("d{d}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                for f in 0..1000 {
+                    std::fs::write(dir.join(format!("f{f}.rs")), "fn f() {}\n").unwrap();
+                }
+            }
+            let started = std::time::Instant::now();
+            let got = approximate_changed_paths(&fx.main, &fx.wt);
+            eprintln!(
+                "scan_time: {} untracked files -> {:?} ({} paths) in {:?}",
+                dirs * 1000,
+                got.as_ref().map(|_| "set"),
+                got.as_ref().map_or(0, Vec::len),
+                started.elapsed()
+            );
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
     #[test]
     fn an_empty_last_indexed_commit_gives_none() {
         let fx = fixture();
