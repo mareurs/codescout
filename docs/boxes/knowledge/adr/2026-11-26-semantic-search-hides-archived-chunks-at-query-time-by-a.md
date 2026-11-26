@@ -28,6 +28,6 @@ status_since: 2026-11-26
 
 **Change scenarios absorbed:** another archive directory name (one predicate); a tracker moved into `archive/` (the next query sees it); a second machine that clones the repository (no local config).
 
-**Revisit-when:** the extra fetch costs a measurable amount per query: then push the predicate into the stores. Or a user needs archived results by default, or an `only` mode.
+**Revisit-when:** the extra fetch costs a measurable amount per query: then push the predicate into the stores. That needs a payload field written at index time, the alternative rejected above, because Qdrant has no path-segment match without one. Or a user needs archived results by default, or an `only` mode. Or the next request: hide closed box entries (`status: fixed`, no `archive/` directory). A path rule does not absorb that one; it needs a status signal, so it reopens the payload-field choice.
 
 **Evidence:** `src/retrieval/archived.rs` `is_archived_path`; `src/retrieval/search.rs` `RetrievalClient::search_in`, `ARCHIVED_REFETCH_ROUNDS`; `src/tools/semantic/semantic_search.rs` `apply_archived_note`. Commits `e7a0d9c5c`, `2e05345b2`, `986857161`.
