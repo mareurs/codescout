@@ -3,12 +3,13 @@ kind: entry
 status: new
 title: git check-ignore -v prints a row for a negated rule, so a row is not a verdict
 anchors:
-- src/cli/boxes/files.rs sha256:fb43910cb84f3b9cdf5261d898b9192a6aee2fed8cf931b6ca56dda5c7e33582
+- src/cli/boxes/files.rs sha256:35803ad3c300482123c45ea5408403582b653da583377a6e3882dca8b4f223a1
 created: 2026-11-25
 entry_kind: gotcha
 log:
 - '2026-11-25 new created codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
-status_since: 2026-11-25
+- '2026-11-26 new confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
+status_since: 2026-11-26
 ---
 
 ## What surprises

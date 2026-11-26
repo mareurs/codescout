@@ -3,14 +3,15 @@ kind: entry
 status: in-force
 title: A Fresh Machine Loses Three Catalog Layers, Each Silent Differently
 anchors:
-- docs/conventions/cross-machine-catalog-resume.md sha256:4125ca634b8d9cd60f715bcb97ce2a00db08b2f3f6393a3a3e70c2dcfc37364a
+- docs/conventions/cross-machine-catalog-resume.md sha256:3d9f41eb67e002b8a3a95efb439b8925d0e98835dc858511e4a2be6700127661
 - src/librarian/tools/legibility_scan/render_prompt.md sha256:d94ef94d16fe416335787ff3e438567ea4358a5fdbd597b3bb40797dbde8974a
 created: 2026-11-23
 entry_kind: gotcha
 log:
 - '2026-11-23 in-force created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-26 in-force confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 revisit_by: 2027-02-21
-status_since: 2026-11-23
+status_since: 2026-11-26
 ---
 
 `~/.local/share/librarian/catalog.db` is machine-local, git-ignored and machine-global (one DB for every repo on the host). A checkout never indexed here arrives missing its semantic index, its `cites` edges and every artifact augmentation, while markdown bodies look fine.

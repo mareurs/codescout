@@ -5,13 +5,13 @@ title: '`cargo test` Fails From Native `Bash` But Passes Via `run_command` — E
 anchors:
 - src/tools/memory/tests.rs sha256:bc7cee15487302962fd6441f9d60ea6d6492492399e17c2ab3f51e1ef0e3220d
 - docs/issues/archive/2026-08-27-cargo-test-fails-from-bash-passes-via-run-command.md sha256:bf5d2587b997e770353e528b7046f0f370e86145f8aa576f36286c183aa59afd
-- docs/trackers/tool-usage-patterns.md sha256:725e2f5f2880e211093026e0c467e59fb25c091b64f45f5f2e2fb46f245e169e
 created: 2026-11-23
 entry_kind: gotcha
 log:
 - '2026-11-23 in-force created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-26 in-force confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 revisit_by: 2027-02-21
-status_since: 2026-11-23
+status_since: 2026-11-26
 ---
 
 RESOLVED 2026-08-28. Root cause: stale `CODESCOUT_EMBED_MODEL=all-minilm` / `CODESCOUT_EMBED_URL=…:48080/v1` in the `settings.json` `env` of the `-sdd` and `-kat` profiles. `~/.claude` was already correct.
@@ -41,7 +41,7 @@ Lessons:
 - Bisect additively from a known-good base (`env -i HOME=… PATH=… bash -lc …` passes; add variables back until it breaks). One-at-a-time elimination gives a false negative with two independently sufficient causes.
 
 Related facts:
-- `usage.db` records only codescout MCP calls, so native `Bash` work is invisible to `/analyze-usage`, `docs/trackers/tool-usage-patterns.md` and `pika_observations`.
+- `usage.db` records only codescout MCP calls, so native `Bash` work is invisible to `/analyze-usage` and `pika_observations`.
 - `run_command` allows a foreground `cargo test 2>&1 | grep X`. It reports the FILTER's `exit_code` (the producer's is `producer_exit_code`) and keeps the producer's stream, up to 4 MiB, as `unfiltered_output`. A background pipe, or one the capture cannot splice into, is still refused by IL-3.
 
 CONCLUDED 2026-09-20: native `Bash`, `Write` and `Edit` are DENIED in `permissions.deny` of `settings.json` in all four profiles (`~/.claude`, `~/.claude-sdd`, `~/.claude-kat`, `~/.claude-stef`; verified). `hooks/pre-tool-guard.mjs` of codescout-companion also hard-denies them. Verdict: `docs/trackers/archive/shell-gating-session-log.md` § Promotion status; hook inventory: `docs/architecture/companion-plugin.md`. Eval data showing Opus better with native `Bash` is not grounds to reopen the verdict.
