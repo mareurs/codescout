@@ -11,12 +11,13 @@ source: final review of the box timeline, 2026-11-22
 status_since: 2026-11-22
 ---
 
-**Open.** Structure debts of the timeline work, each small:
+**Open.** Structure debts of the timeline work, each small. Done in `d916a63bc` (2026-11-27): the open view lists the repository once (`open_box` calls `judge_box` once and derives the hot-view flags with `reasons_of` and the counts with `decision_counts`; a box that holds no judged entry lists nothing; a box whose decisions have all ended still counts `(0, 0)`); `Judged`, `judge_box`, `suspect_reasons` and the counts live in `src/cli/boxes/judge.rs`; `StatusClass::word` replaces the two hand-written maps; the kind literal `decision` in `decisions.rs`, `lifecycle_anchors.rs`, `root.rs` and `timeline/mod.rs` reads `load::DECISION_KIND`.
 
-- `open_box` lists the repository twice for a decision box: once for the hot-view flags (`suspect_reasons`) and again in `box_decision_counts`. Both repeat the work of `judge_box_with`. Derive both from one `judge_box` result. `box_decision_counts` also lists the repository for a box that declares `decision` but holds none.
+Still open:
+
 - `resolve_olds` (`src/memory/intent/decisions.rs`) builds its own `KeyIndex` and then `load_for_box` lists the repository again.
-- The word of each status class is mapped twice (`resolve_olds` and `class_word` in open.rs). `"decision"` is spelled in five places. The `**Superseded by:**` label is a literal in `decisions.rs` and parsed through `SUPERSEDED_BY` in `timeline/load.rs`.
-- `src/cli/boxes/timeline.rs` is 1,530 lines. Move `Judged`, `judge_box`, `suspect_reasons` and `box_decision_counts` into `src/cli/boxes/judge.rs`; `check.rs` and `cli::hot_view` import them.
+- The `**Superseded by:**` label is a literal in `decisions.rs` and parsed through `SUPERSEDED_BY` in `timeline/load.rs`.
 - `src/librarian/lifecycle/anchor.rs` holds the hasher, the targets and `prepare`; a split into `anchor/prepare.rs` is open.
+- The test fixtures of `judge_box_with` still sit in `src/cli/boxes/timeline.rs`; they move to `judge.rs` with a shared fixture module when `timeline.rs` is split further.
 
-Cost today: about 122 ms per listing, cold. The SessionStart hook of a decision box lists once.
+Cost today: about 122 ms per listing, cold; the open view of a decision box now pays one listing.
