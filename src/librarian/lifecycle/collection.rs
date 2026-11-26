@@ -115,12 +115,18 @@ pub enum CollectionLoadError {
     OldLayout,
 }
 
+/// The box whose collections are the default: a bare name that it holds goes to it, even when
+/// another box holds the same name. It is the root box, where `codescout box add` files what no
+/// other box takes.
+pub const DEFAULT_BOX: &str = "runtime";
+
 /// The address `target` names: an address `<box>/<collection>` whose folder holds a readme, or
 /// the one collection a bare name names. A bare name no collection has is read once more as the
 /// readme key `<box>-<collection>` that `codescout box` prints and a citation uses, so the key
 /// opens the collection it names; a collection name always wins over a key. A bare name or key
-/// that two collections answer to is `Ambiguous` and lists both addresses; an address always
-/// resolves to itself, whatever its bare name would do.
+/// that two collections answer to is `Ambiguous` and lists both addresses, unless exactly one of
+/// them is in [`DEFAULT_BOX`]: the default wins. An address always resolves to itself, whatever
+/// its bare name would do.
 pub fn resolve(root: &Path, target: &str) -> Result<Address, CollectionLoadError> {
     match parse_target(target).map_err(|_| CollectionLoadError::BadKey(target.to_string()))? {
         Target::Address(address) => {
@@ -143,10 +149,16 @@ pub fn resolve(root: &Path, target: &str) -> Result<Address, CollectionLoadError
             match found.len() {
                 0 => Err(CollectionLoadError::NotFound(target.to_string())),
                 1 => Ok(found.remove(0)),
-                _ => Err(CollectionLoadError::Ambiguous {
-                    key: target.to_string(),
-                    addresses: found,
-                }),
+                _ => {
+                    let mut default = found.iter().filter(|a| a.box_key.as_str() == DEFAULT_BOX);
+                    match (default.next(), default.next()) {
+                        (Some(only), None) => Ok(only.clone()),
+                        _ => Err(CollectionLoadError::Ambiguous {
+                            key: target.to_string(),
+                            addresses: found,
+                        }),
+                    }
+                }
             }
         }
     }

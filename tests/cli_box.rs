@@ -486,7 +486,7 @@ fn a_bare_name_two_boxes_hold_refuses_add_and_names_both() {
     identity_repo(&fx);
     let inbox = "---\ntitle: Inbox\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
     collection_at(&fx, "quality/inbox", inbox);
-    collection_at(&fx, "runtime/inbox", inbox);
+    collection_at(&fx, "work/inbox", inbox);
     commit_all(&fx);
     let file = body_file(&fx, "Body.\n");
     let out = boxed(
@@ -498,11 +498,11 @@ fn a_bare_name_two_boxes_hold_refuses_add_and_names_both() {
     let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(out.status.code(), Some(2), "{said}");
     assert!(
-        said.contains("quality/inbox") && said.contains("runtime/inbox"),
+        said.contains("quality/inbox") && said.contains("work/inbox"),
         "{said}"
     );
     assert!(entry_files(&fx, "quality/inbox").is_empty(), "{said}");
-    assert!(entry_files(&fx, "runtime/inbox").is_empty(), "{said}");
+    assert!(entry_files(&fx, "work/inbox").is_empty(), "{said}");
     // The address files it.
     let out = boxed(
         &fx,
@@ -520,7 +520,29 @@ fn a_bare_name_two_boxes_hold_refuses_add_and_names_both() {
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     assert_eq!(entry_files(&fx, "quality/inbox").len(), 1);
-    assert!(entry_files(&fx, "runtime/inbox").is_empty());
+    assert!(entry_files(&fx, "work/inbox").is_empty());
+}
+
+// mutation: let a write on a bare name that the runtime box holds take another box.
+#[test]
+fn a_bare_name_the_runtime_box_holds_files_the_entry_there() {
+    let fx = fixture();
+    identity_repo(&fx);
+    let inbox = "---\ntitle: Inbox\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+    collection_at(&fx, "quality/inbox", inbox);
+    collection_at(&fx, "runtime/inbox", inbox);
+    commit_all(&fx);
+    let file = body_file(&fx, "Body.\n");
+    let out = boxed(
+        &fx,
+        &[
+            "inbox", "add", "--title", "T", "--kind", "note", "--text", "body", &file,
+        ],
+    );
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert_eq!(entry_files(&fx, "runtime/inbox").len(), 1, "{said}");
+    assert!(entry_files(&fx, "quality/inbox").is_empty(), "{said}");
 }
 
 #[test]
@@ -2251,6 +2273,32 @@ fn new_of_a_collection_name_another_box_holds_says_so() {
         !text(&out.stdout).contains("note: "),
         "{}",
         text(&out.stdout)
+    );
+}
+
+/// When the box `runtime` holds the collection name, the note says the bare name goes there, whether
+/// `runtime` is the new holder or the old one.
+#[test]
+fn new_of_a_collection_name_the_runtime_box_holds_says_the_bare_name_goes_there() {
+    let fx = repo_fixture();
+    let first = boxed(&fx, &["new", "worklog", "work/probes", "--title", "W"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
+    let out = boxed(&fx, &["new", "worklog", "runtime/probes", "--title", "R"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(
+        notes,
+        ["note: work/probes holds the collection name probes too; the bare name goes to runtime/probes"],
+        "{shown}"
+    );
+    // A third holder: the bare name still goes to `runtime`, and the note names the others.
+    let out = boxed(&fx, &["new", "worklog", "quality/probes", "--title", "Q"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("the bare name goes to runtime/probes"),
+        "{shown}"
     );
 }
 

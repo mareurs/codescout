@@ -17,6 +17,7 @@ use crate::librarian::identity::key::Key;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::lifecycle::address::{parse_target, Address, Target};
 use crate::librarian::lifecycle::box_folder::{collection_addresses, has_readme};
+use crate::librarian::lifecycle::collection::DEFAULT_BOX;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::schema::{
     Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
@@ -838,19 +839,31 @@ fn check_root_verbs(root: &Path, address: &Address) -> Result<(), String> {
 }
 
 /// The note when other boxes hold a collection named as the new one: a bare name then names more
-/// than one collection. `None` when no other box holds it.
+/// than one collection. It says where the bare name goes: to the holder in [`DEFAULT_BOX`] when
+/// there is one, else nowhere (the address is needed). `None` when no other box holds it.
 fn second_holder_note(root: &Path, address: &Address) -> Option<String> {
-    let others: Vec<String> = collection_addresses(root)
+    let others: Vec<Address> = collection_addresses(root)
         .into_iter()
         .filter(|a| a.collection == address.collection && a.box_key != address.box_key)
-        .map(|a| a.to_string())
         .collect();
     if others.is_empty() {
         return None;
     }
+    let default = others
+        .iter()
+        .chain(std::iter::once(address))
+        .find(|a| a.box_key.as_str() == DEFAULT_BOX);
+    let what_to_do = match default {
+        Some(d) => format!("the bare name goes to {d}"),
+        None => format!("where a bare name is read, write the address {address}"),
+    };
     Some(format!(
-        "{} {} the collection name {} too; where a bare name is read, write the address {address}",
-        others.join(", "),
+        "{} {} the collection name {} too; {what_to_do}",
+        others
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
         if others.len() == 1 { "holds" } else { "hold" },
         address.collection
     ))

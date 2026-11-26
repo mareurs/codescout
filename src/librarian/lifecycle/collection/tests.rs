@@ -93,7 +93,7 @@ fn a_bare_name_resolves_when_one_box_holds_it() {
 #[test]
 fn a_bare_name_two_boxes_hold_is_ambiguous_and_names_both() {
     let t = checkout(&[
-        ("docs/boxes/runtime/inbox/readme.md", LEDGER),
+        ("docs/boxes/work/inbox/readme.md", LEDGER),
         ("docs/boxes/quality/inbox/readme.md", STREAM),
     ]);
     match load_collection(t.path(), "inbox") {
@@ -103,18 +103,43 @@ fn a_bare_name_two_boxes_hold_is_ambiguous_and_names_both() {
                 unreachable!()
             };
             assert_eq!(key, "inbox");
-            assert_eq!(
-                addresses,
-                [address("quality/inbox"), address("runtime/inbox")]
-            );
+            assert_eq!(addresses, [address("quality/inbox"), address("work/inbox")]);
             assert!(
-                text.contains("quality/inbox, runtime/inbox") && text.contains("address"),
+                text.contains("quality/inbox, work/inbox") && text.contains("address"),
                 "{text}"
             );
         }
         other => panic!("{other:?}"),
     }
     assert!(!is_live_collection(t.path(), "inbox"));
+}
+
+/// The root box is the default: a bare name that `runtime` holds goes to it, whatever another box
+/// holds. An address still opens the other box, and two boxes with no `runtime` stay ambiguous.
+#[test]
+fn a_bare_name_the_default_box_holds_goes_to_it() {
+    let t = checkout(&[
+        ("docs/boxes/runtime/probes/readme.md", LEDGER),
+        ("docs/boxes/knowledge/probes/readme.md", LEDGER),
+        ("docs/boxes/quality/probes/readme.md", LEDGER),
+    ]);
+    assert_eq!(
+        resolve(t.path(), "probes").unwrap(),
+        address("runtime/probes")
+    );
+    assert!(is_live_collection(t.path(), "probes"));
+    for other in ["knowledge/probes", "quality/probes"] {
+        assert_eq!(resolve(t.path(), other).unwrap(), address(other), "{other}");
+    }
+    // Without a `runtime` holder the same name is ambiguous and names every holder.
+    let t = checkout(&[
+        ("docs/boxes/knowledge/probes/readme.md", LEDGER),
+        ("docs/boxes/quality/probes/readme.md", LEDGER),
+    ]);
+    assert!(matches!(
+        resolve(t.path(), "probes"),
+        Err(CollectionLoadError::Ambiguous { addresses, .. }) if addresses.len() == 2
+    ));
 }
 
 #[test]
