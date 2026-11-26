@@ -11,7 +11,7 @@ topics:
 - host-amd-gpu
 ---
 
-**What:** The AMD GPU (RX 7700 XT / 7800 XT, Navi 32, amdgpu) resets repeatedly since 2026-11-23. A GFXOFF-off experiment started at runtime on 2026-11-26T11:30+02:00. Root cause is not found.
+**What:** The AMD GPU (RX 7700 XT / 7800 XT, Navi 32, amdgpu) resets repeatedly since 2026-11-23. A GFXOFF-off experiment runs at runtime. It was filed at 2026-11-26T11:30+02:00; the write happened a few minutes earlier (exact time not recorded). `GPU reset begin` count since 11:15 was 0 when filed. Root cause is not found.
 
 **Why it matters:** Each reset kills GPU clients (llama-server, python-text-emb, Xwayland, thunderbird) and takes the AMD embedding stack down. The `codescout-sparse-amd` container stays `unhealthy` (HTTP 424) after a reset, because its python backend dies and the router keeps running, so Docker does not restart it. `codescout-dense-amd` restarts itself.
 
@@ -39,7 +39,7 @@ topics:
 
 Revert: `printf '\1\0\0\0' | sudo dd of=/sys/kernel/debug/dri/1/amdgpu_gfxoff bs=4 count=1`
 
-Count resets since the experiment: `journalctl -k -b 0 --since "2026-11-26 11:30" | grep -c 'GPU reset begin'`
+Count resets since the experiment: `journalctl -k -b 0 --since "2026-11-26 11:15" | grep -c 'GPU reset begin'`
 
 After every reset: `docker restart codescout-sparse-amd` and check `docker inspect codescout-sparse-amd --format '{{.State.Health.Status}}'`.
 
