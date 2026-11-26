@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Who staged this blob on a shared checkout?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

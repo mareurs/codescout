@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: What fraction of the bug files of a defect class carry a declared caveat?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

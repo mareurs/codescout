@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Can the System 1 judge's Codex call read the answer it is judging?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

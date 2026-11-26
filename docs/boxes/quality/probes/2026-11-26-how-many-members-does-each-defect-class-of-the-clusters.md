@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How many members does each defect class of the clusters ledger have?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

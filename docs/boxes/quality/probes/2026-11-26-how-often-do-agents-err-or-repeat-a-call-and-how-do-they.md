@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How often do agents err or repeat a call, and how do they recover?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Which tool calls failed in a session, and which box verbs failed with them?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

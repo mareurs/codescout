@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Who holds the uncommitted file that a build red is about?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

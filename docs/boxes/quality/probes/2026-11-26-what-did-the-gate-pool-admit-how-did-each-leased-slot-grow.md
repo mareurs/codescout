@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: What did the gate pool admit, how did each leased slot grow, and which build variants did a lease make?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

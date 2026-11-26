@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Is a claude -p judge config directory the clean channel?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

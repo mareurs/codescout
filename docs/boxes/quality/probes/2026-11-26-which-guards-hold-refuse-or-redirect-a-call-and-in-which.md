@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Which guards hold, refuse or redirect a call, and in which class?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:
