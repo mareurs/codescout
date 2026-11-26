@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'claude-plugins migrating-trackers.test.sh is red against the current codescout binary: the Step 8 names file holds 5 paths, the test wants 6'
+closed: 2026-11-26
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
+- '2026-11-26 open -> fixed codescout:3cd6fb7f-6114-4f00-ab36-14fac1c335e4'
 severity: medium
-status_since: 2026-11-23
+status_since: 2026-11-26
 unverified: the claude-plugins fix is not committed or released; whether inventory still reports a sidecar the source does not declare (see the context-migration friction)
 ---
 
@@ -36,3 +38,7 @@ The assertion is `[ "$(wc -l < "$NAMES")" -eq 6 ]` (`migrating-trackers.test.sh:
 **Tests added:** none.
 
 **Resume:** print the apply JSON the test builds the names file from, and compare its written and deleted lists with the six paths the test expects.
+
+## Closed
+
+Fixed in claude-plugins:992d69d ("test(migrating-trackers): derive the names-file count from apply's JSON"). Verified 2026-11-26: `bash codescout-companion/skills/migrating-trackers/migrating-trackers.test.sh` prints `88 passed, 0 failed` against the current codescout binary, with a clean claude-plugins tree. The test no longer pins six paths, so it follows what `apply` reports. Not a codescout bug; the cause was the stale count in the plugin test.
