@@ -88,6 +88,10 @@ pub struct SearchPage {
     /// Archived hits dropped from the last fetch. Always 0 when
     /// [`SearchOpts::include_archived`] is set.
     pub hidden_archived: usize,
+    /// The page is short and the store may hold live results the refetch rounds did not
+    /// reach: archived chunks filled every window. Always false when
+    /// [`SearchOpts::include_archived`] is set.
+    pub more_unseen: bool,
 }
 
 /// Upper bound on the extra fetches `search_in` makes when dropping archived hits
@@ -197,7 +201,7 @@ impl RetrievalClient {
         // candidates, at most `ARCHIVED_REFETCH_ROUNDS` times.
         let mut fetch = opts.overfetch;
         let mut round = 0;
-        let (candidates, hidden_archived) = loop {
+        let (candidates, hidden_archived, more_unseen) = loop {
             let fetched = match overlay_project_id {
                 Some(overlay) => {
                     self.code_store
@@ -232,7 +236,7 @@ impl RetrievalClient {
                 }
             };
             if opts.include_archived {
-                break (fetched, 0);
+                break (fetched, 0, false);
             }
             // A store that returned fewer rows than asked holds nothing more.
             let exhausted = fetched.len() < fetch;
@@ -257,7 +261,12 @@ impl RetrievalClient {
                 || archived_total == 0
                 || round >= ARCHIVED_REFETCH_ROUNDS
             {
-                break (rerank_pool(kept, opts.overfetch, opts.limit), hidden);
+                let more_unseen = kept.len() < opts.limit && !exhausted && archived_total > 0;
+                break (
+                    rerank_pool(kept, opts.overfetch, opts.limit),
+                    hidden,
+                    more_unseen,
+                );
             }
             round += 1;
             fetch = fetch.saturating_mul(2).max(1);
@@ -269,6 +278,7 @@ impl RetrievalClient {
             return Ok(SearchPage {
                 hits: candidates.into_iter().take(opts.limit).collect(),
                 hidden_archived,
+                more_unseen,
             });
         }
 
@@ -278,6 +288,7 @@ impl RetrievalClient {
         Ok(SearchPage {
             hits,
             hidden_archived,
+            more_unseen,
         })
     }
 
@@ -1053,6 +1064,7 @@ mod archived_filter_tests {
         // overfetch is 6: the first fetch holds only archived hits.
         let page = c.search_code("p", "q", SearchOpts::new(3)).await.unwrap();
         assert_eq!(ids(&page), ["live0", "live1", "live2"]);
+        assert!(!page.more_unseen, "a full page is not short");
         let sizes = store.requests();
         assert!(
             sizes.len() >= 2 && sizes.windows(2).all(|w| w[1] > w[0]),
@@ -1070,6 +1082,7 @@ mod archived_filter_tests {
         let page = c.search_code("p", "q", SearchOpts::new(5)).await.unwrap();
         assert!(page.hits.is_empty());
         assert_eq!(page.hidden_archived, 2);
+        assert!(!page.more_unseen, "an exhausted store has nothing unseen");
         assert_eq!(
             store.requests().len(),
             1,
@@ -1083,6 +1096,10 @@ mod archived_filter_tests {
         let c = client(store.clone());
         let page = c.search_code("p", "q", SearchOpts::new(3)).await.unwrap();
         assert!(page.hits.is_empty());
+        assert!(
+            page.more_unseen,
+            "the rounds ran out with the store not dry"
+        );
         assert_eq!(store.requests().len(), 1 + ARCHIVED_REFETCH_ROUNDS);
     }
 

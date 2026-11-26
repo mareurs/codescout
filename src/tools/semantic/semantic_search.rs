@@ -423,12 +423,20 @@ pub(crate) fn apply_approximate_note(out: &mut Value, plan: &ApproximateMainPlan
 
 /// Tells the caller how many chunks of archived documents the query left out.
 /// Sets `hidden_archived` and `include_archived_hint` only when the count is above 0.
-pub(crate) fn apply_archived_note(out: &mut Value, hidden: usize) {
+/// `more_unseen` (the page is short because archived chunks filled every search window)
+/// marks the page `truncated`: a short page would otherwise read as the complete answer.
+pub(crate) fn apply_archived_note(out: &mut Value, hidden: usize, more_unseen: bool) {
     if hidden == 0 {
         return;
     }
     out["hidden_archived"] = serde_json::json!(hidden);
     out["include_archived_hint"] = serde_json::json!("pass include_archived=true to include them");
+    if more_unseen {
+        out["truncated"] = serde_json::json!(true);
+        out["truncated_hint"] = serde_json::json!(
+            "archived chunks filled the search window, so live results may be missing; narrow the query or raise `limit`"
+        );
+    }
 }
 
 /// The query options for the main-only search: the caller's options plus the plan's exclusions.
@@ -1022,6 +1030,7 @@ pub(super) async fn execute(
                             )
                         })?;
                     let hidden_archived = page.hidden_archived;
+                    let more_unseen = page.more_unseen;
                     let mut hits = page.hits;
                     super::offset::skip_offset(&mut hits, offset);
                     let mut out = search_response(&hits, limit);
@@ -1037,7 +1046,7 @@ pub(super) async fn execute(
                         out["limit_note"] = serde_json::json!(note);
                     }
                     apply_approximate_note(&mut out, &plan);
-                    apply_archived_note(&mut out, hidden_archived);
+                    apply_archived_note(&mut out, hidden_archived, more_unseen);
                     if let Some(note) = index_skip_note(root.as_deref()) {
                         out["index_degraded_note"] = serde_json::json!(note);
                     }
@@ -1123,6 +1132,7 @@ pub(super) async fn execute(
                     })?
             };
             let hidden_archived = page.hidden_archived;
+            let more_unseen = page.more_unseen;
             let mut hits = page.hits;
 
             super::offset::skip_offset(&mut hits, offset);
@@ -1136,7 +1146,7 @@ pub(super) async fn execute(
                 out["limit_note"] = serde_json::json!(note);
             }
             apply_worktree_plan_notes(&mut out, &plan);
-            apply_archived_note(&mut out, hidden_archived);
+            apply_archived_note(&mut out, hidden_archived, more_unseen);
             if let Some(note) = index_skip_note(root.as_deref()) {
                 out["index_degraded_note"] = serde_json::json!(note);
             }
@@ -1155,6 +1165,7 @@ pub(super) async fn execute(
             )
         })?;
     let hidden_archived = page.hidden_archived;
+    let more_unseen = page.more_unseen;
     let mut hits = page.hits;
     super::offset::skip_offset(&mut hits, offset);
     let mut out = rooted_search_response(
@@ -1222,7 +1233,7 @@ pub(super) async fn execute(
     if let Some(note) = &limit_note {
         out["limit_note"] = serde_json::json!(note);
     }
-    apply_archived_note(&mut out, hidden_archived);
+    apply_archived_note(&mut out, hidden_archived, more_unseen);
     Ok(out)
 }
 
@@ -2417,21 +2428,41 @@ mod worktree_search_tests {
     #[test]
     fn archived_note_is_added_only_when_something_was_hidden() {
         let mut none = serde_json::json!({"results": []});
-        apply_archived_note(&mut none, 0);
+        apply_archived_note(&mut none, 0, true);
         assert!(none.get("hidden_archived").is_none(), "{none}");
         assert!(none.get("include_archived_hint").is_none(), "{none}");
 
         let mut some = serde_json::json!({"results": []});
-        apply_archived_note(&mut some, 3);
+        apply_archived_note(&mut some, 3, false);
         assert_eq!(some["hidden_archived"], 3, "{some}");
         let hint = some["include_archived_hint"].as_str().unwrap();
         assert_eq!(hint, "pass include_archived=true to include them");
+        assert!(
+            some.get("truncated").is_none(),
+            "a full window is not truncation: {some}"
+        );
+
+        // A short page whose rounds ran out must not read as complete.
+        let mut short = serde_json::json!({"results": [], "total": 0, "truncated": false});
+        apply_archived_note(&mut short, 3, true);
+        assert_eq!(short["truncated"], true, "{short}");
+        assert!(
+            short["truncated_hint"]
+                .as_str()
+                .unwrap()
+                .contains("archived"),
+            "{short}"
+        );
+        // Nothing hidden: the flag alone changes nothing.
+        let mut quiet = serde_json::json!({"results": [], "truncated": false});
+        apply_archived_note(&mut quiet, 0, true);
+        assert_eq!(quiet["truncated"], false, "{quiet}");
     }
 
     #[test]
     fn format_semantic_search_surfaces_the_archived_hint() {
         let mut val = serde_json::json!({"results": [], "total": 0});
-        apply_archived_note(&mut val, 2);
+        apply_archived_note(&mut val, 2, false);
         let out = format_semantic_search(&val);
         assert!(out.contains("include_archived=true"), "{out}");
     }

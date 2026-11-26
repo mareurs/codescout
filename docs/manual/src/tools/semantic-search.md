@@ -116,7 +116,7 @@ hits from the retrieval stack. Memory hits carry their own source value when
 | `results` | always | The ranked hits |
 | `total` | always | Number of results **in this page**, not the corpus match count |
 | `truncated` | always | `true` when the page filled `limit` |
-| `truncated_hint` | when `truncated` | Advice to raise `limit` |
+| `truncated_hint` | when `truncated` | Advice to raise `limit`, or the note that archived chunks filled the search window so live results may be missing |
 | `hidden_archived` | when above 0 | Number of chunks of archived documents the query left out |
 | `include_archived_hint` | when `hidden_archived` is set | Says to pass `include_archived=true` to include them |
 
