@@ -68,5 +68,63 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((res["mcp_calls"], res["gates"]), (0, {}))
 
 
+class SplitTests(unittest.TestCase):
+    """`split_report` compares two regimes of one database and names a gate that went silent."""
+
+    def _db(self, before, after, plain_after=25):
+        con = sqlite3.connect(":memory:")
+        con.execute(
+            "CREATE TABLE tool_calls (id INTEGER PRIMARY KEY, tool_name TEXT, called_at TEXT, outcome TEXT,"
+            " session_id TEXT, err_family TEXT, error_msg TEXT, output_json TEXT, input_json TEXT)"
+        )
+        rm = answer({"pending_ack": "@ack_00000001", "reason": "rm with --force or --recursive"})
+
+        def hold(day):
+            con.execute(
+                "INSERT INTO tool_calls (tool_name, called_at, outcome, session_id, output_json, input_json)"
+                " VALUES ('run_command', ?, 'success', 's', ?, ?)",
+                (day, rm, json.dumps({"command": "rm -rf /tmp/x"})),
+            )
+
+        for _ in range(before):
+            hold("2026-11-20 10:00:00")
+        for _ in range(after):
+            hold("2026-11-23 10:00:00")
+        for _ in range(plain_after):
+            con.execute(
+                "INSERT INTO tool_calls (tool_name, called_at, outcome, session_id, output_json, input_json)"
+                " VALUES ('grep', '2026-11-23 11:00:00', 'success', 's', '[]', '{}')"
+            )
+        return con
+
+    def test_a_gate_with_rows_before_and_none_after_is_named_silent(self):
+        rep = probe.split_report(self._db(before=6, after=0), "2026-11-22")
+        self.assertEqual(rep["silent"], ["cmd-rm"])
+        self.assertEqual(rep["rows"]["cmd-rm"]["before_n"], 6)
+        self.assertEqual(rep["rows"]["cmd-rm"]["after_n"], 0)
+
+    def test_a_gate_that_still_fires_is_not_silent(self):
+        rep = probe.split_report(self._db(before=6, after=6), "2026-11-22")
+        self.assertEqual(rep["silent"], [])
+
+    def test_too_few_rows_before_is_not_enough_to_call_a_gate_silent(self):
+        rep = probe.split_report(self._db(before=2, after=0), "2026-11-22")
+        self.assertEqual(rep["silent"], [])
+
+    def test_too_little_traffic_after_is_not_enough_to_call_a_gate_silent(self):
+        rep = probe.split_report(self._db(before=6, after=0, plain_after=3), "2026-11-22")
+        self.assertEqual(rep["silent"], [])
+
+    def test_the_split_day_belongs_to_the_after_regime(self):
+        con = self._db(before=0, after=0, plain_after=0)
+        con.execute(
+            "INSERT INTO tool_calls (tool_name, called_at, outcome, session_id, output_json, input_json)"
+            " VALUES ('run_command', '2026-11-22 00:00:00', 'success', 's', ?, '{}')",
+            (answer({"pending_ack": "@ack_00000002", "reason": "rm with --force or --recursive"}),),
+        )
+        rep = probe.split_report(con, "2026-11-22")
+        self.assertEqual((rep["rows"]["cmd-rm"]["before_n"], rep["rows"]["cmd-rm"]["after_n"]), (0, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -160,7 +160,7 @@ def rm_bucket(command):
     return "other"
 
 
-def analyze(con, since=None):
+def analyze(con, since=None, until=None):
     gate_n = collections.Counter()  # (gate, tool) -> n
     sessions = collections.defaultdict(set)
     handles = {}  # (session, handle) -> gate, for ack gates
@@ -173,6 +173,9 @@ def analyze(con, since=None):
     if since:
         where += " AND called_at >= ?"
         args.append(since)
+    if until:
+        where += " AND called_at < ?"
+        args.append(until)
     total = con.execute(f"SELECT COUNT(*) FROM tool_calls WHERE {where}", args).fetchone()[0]
     have = {r[1] for r in con.execute("PRAGMA table_info(tool_calls)")}
     col = lambda c: c if c in have else "NULL"  # an old database lacks a column: read it as NULL
@@ -262,6 +265,58 @@ def merge(results):
     return out
 
 
+SILENT_MIN_BEFORE = 5  # a gate needs this many rows before the split to be called silent after it
+
+
+def split_from(before, after):
+    """Compare two `analyze`/`merge` results. A gate is SILENT when it had at least
+    SILENT_MIN_BEFORE rows before, none after, and the after regime has at least MIN_CALLS calls:
+    with less traffic, no row is not evidence that the gate stopped."""
+    rows = {}
+    for gid in sorted(set(before["gates"]) | set(after["gates"])):
+        b, a = before["gates"].get(gid), after["gates"].get(gid)
+        rows[gid] = {
+            "class": (b or a)["class"],
+            "before_n": b["n"] if b else 0,
+            "before_per10k": b["per10k"] if b else 0.0,
+            "after_n": a["n"] if a else 0,
+            "after_per10k": a["per10k"] if a else 0.0,
+        }
+    silent = [
+        gid
+        for gid, r in rows.items()
+        if r["before_n"] >= SILENT_MIN_BEFORE and r["after_n"] == 0 and after["mcp_calls"] >= MIN_CALLS
+    ]
+    return {
+        "before_calls": before["mcp_calls"],
+        "after_calls": after["mcp_calls"],
+        "rows": rows,
+        "silent": silent,
+    }
+
+
+def split_report(con, date):
+    """One database, split at `date`: rows before it against rows from that day on."""
+    return split_from(analyze(con, until=date), analyze(con, since=date))
+
+
+def render_split(rep, date):
+    lines = [f"split at {date}: before {rep['before_calls']} calls, from {date} on {rep['after_calls']} calls"]
+    lines.append(f"{'class':10} {'gate':20} {'before':>7} {'/10k':>6} {'after':>7} {'/10k':>6}")
+    order = {"ack": 0, "flag": 1, "activate": 2, "redirect": 3, "validation": 4}
+    for gid, r in sorted(rep["rows"].items(), key=lambda kv: (order[kv[1]["class"]], -kv[1]["before_n"])):
+        mark = "  SILENT" if gid in rep["silent"] else ""
+        lines.append(
+            f"{r['class']:10} {gid:20} {r['before_n']:7} {r['before_per10k']:6} {r['after_n']:7} {r['after_per10k']:6}{mark}"
+        )
+    if rep["silent"]:
+        lines.append(
+            f"SILENT = at least {SILENT_MIN_BEFORE} rows before, none after, and {MIN_CALLS}+ calls after: "
+            "a change of regime (a default, a removed gate) is the first thing to check, not a defect of the agent."
+        )
+    return "\n".join(lines)
+
+
 def render(res, skipped):
     lines = [f"mcp_calls={res['mcp_calls']}  (a count is a floor: retention sweeps old rows)"]
     lines.append(f"{'class':10} {'gate':20} {'n':>5} {'sess':>5} {'/10k':>6} {'redeemed':>9}  tools / override")
@@ -307,6 +362,7 @@ def main(argv=None):
     ap.add_argument("--db", action="append", default=[], help="a usage.db (repeatable); default .codescout/usage.db")
     ap.add_argument("--all", action="store_true", help="every ~/work/**/.codescout/usage.db")
     ap.add_argument("--since", help="only rows called at or after this date (YYYY-MM-DD)")
+    ap.add_argument("--split-at", metavar="DATE", help="compare the rows before DATE with those from DATE on; names a gate that went silent")
     ap.add_argument("--show", metavar="GATE", help="print recent example rows of one gate")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--self-test", action="store_true")
@@ -314,11 +370,17 @@ def main(argv=None):
     if a.self_test:
         return self_test()
     paths = discover() if a.all else (a.db or [".codescout/usage.db"])
-    results, skipped = [], []
+    results, skipped, splits = [], [], []
     for p in paths:
         con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
         if a.show:
             show(con, a.show)
+            continue
+        if a.split_at:
+            try:
+                splits.append((analyze(con, until=a.split_at), analyze(con, since=a.split_at)))
+            except sqlite3.Error as e:
+                skipped.append(f"{p} ({e})")
             continue
         try:
             r = analyze(con, a.since)
@@ -327,6 +389,10 @@ def main(argv=None):
             continue
         (results if r["mcp_calls"] >= MIN_CALLS else skipped).append(r if r["mcp_calls"] >= MIN_CALLS else p)
     if a.show:
+        return 0
+    if a.split_at:
+        rep = split_from(merge([b for b, _ in splits]), merge([x for _, x in splits]))
+        print(json.dumps(rep, indent=1) if a.json else render_split(rep, a.split_at))
         return 0
     res = merge(results)
     if a.json:
