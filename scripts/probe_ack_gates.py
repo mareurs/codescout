@@ -27,8 +27,11 @@ WAYS THIS MEASUREMENT RETURNS A PLAUSIBLE NUMBER INSTEAD OF AN ERROR
     the word, so the key is read from the top-level JSON of the answer only.
   - `command_held` in usage.db is 0 on old rows. It is not read here.
   - "Redeemed" joins a held handle to a later call that sends the same handle as `ack`, `command`
-    or `path`, within one session. A handle redeemed after the retention sweep, or by a server whose
-    row was not recorded, reads as not redeemed. The rate is a floor.
+    or `path`, within one session. A write replayed by handle is recorded as the ORIGINAL stored
+    input plus the pinned `workspace` (checked 2026-11-26: row 472989 against its refusal 472988),
+    never as an `ack` key, so the redeemed figure of the write gates is 0 by construction. A handle
+    redeemed after the retention sweep, or by a server whose row was not recorded, also reads as
+    not redeemed. The rate is a floor, and for the write gates it is not a measurement.
   - An override sent up front (`acknowledge_risk=true`, `force=true`, `overwrite=true`) never
     makes a held row, so the guard never shows. Those are counted apart, as `sent up front`.
   - Retention sweeps old rows; every count is a floor of the window the database still holds.
