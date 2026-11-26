@@ -510,7 +510,8 @@ fn status_unconfirmed(box_key: &str, key: &str, rehashed: bool, why: &str) -> an
 
 /// Records that the entry `subject` of the box `box_key` still holds. `subject` is the key of
 /// an entry, or its title. Refused, with nothing written: an entry of a kind the box does not anchor
-/// (`anchored_kinds` of its readme, else `decision`), an entry that has left force, a blocked or deferred decision whose `revisit_by` has passed, a
+/// (`anchored_kinds` of its readme, else `decision`), an entry that has left force, a blocked or
+/// deferred entry whose `revisit_by` has passed, a
 /// corrupt stored `anchors` list when no `anchors` are given, and an anchor that cannot be hashed
 /// at `HEAD`.
 ///

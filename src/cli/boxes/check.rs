@@ -232,6 +232,22 @@ fn judged_kind_problems(schema: &CollectionSchema) -> Vec<String> {
     problems
 }
 
+/// The readme finding about `shared_anchor_kinds`: a kind that `anchored_kinds` does not list holds
+/// no anchor, so naming it there does nothing.
+fn shared_kind_problems(schema: &CollectionSchema) -> Vec<String> {
+    let anchored = schema.anchored();
+    schema
+        .shared_anchor_kinds
+        .iter()
+        .filter(|kind| !anchored.contains(&kind.as_str()))
+        .map(|kind| {
+            format!(
+                "shared_anchor_kinds lists `{kind}`, which anchored_kinds does not list: the entry holds no anchor to share; add it to anchored_kinds or remove it"
+            )
+        })
+        .collect()
+}
+
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     target_name(key).map_err(|e| anyhow!(e))?;
@@ -243,6 +259,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         .map(ToString::to_string)
         .collect();
     problems.extend(judged_kind_problems(loaded.schema()));
+    problems.extend(shared_kind_problems(loaded.schema()));
     let log_disagreements = loaded
         .tree
         .collections
@@ -1057,6 +1074,29 @@ mod tests {
             "docs/boxes/l/l/readme.md",
             &judging_readme("[law]", "", "{new: open, done: terminal}"),
         );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.problems.is_empty(), "{:?}", f.problems);
+    }
+
+    // mutation: drop the subset check (a shared kind that is not anchored does nothing, silently).
+    #[test]
+    fn a_shared_anchor_kind_outside_anchored_kinds_is_a_finding_and_a_listed_one_is_not() {
+        let r = Repo::new();
+        let readme = |shared: &str| {
+            format!(
+                "---\ntitle: L\nlifetime: ledger\nentry_kinds: [law, bug]\nanchored_kinds: [law]\nshared_anchor_kinds: {shared}\nstatuses: {{new: open, done: terminal}}\ninitial_status: new\n---\nBody.\n"
+            )
+        };
+        r.write("docs/boxes/l/l/readme.md", &readme("[bug]"));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
+        assert!(
+            f.problems[0].contains("shared_anchor_kinds") && f.problems[0].contains("bug"),
+            "{:?}",
+            f.problems
+        );
+
+        r.write("docs/boxes/l/l/readme.md", &readme("[law]"));
         let f = findings(r.0.path(), "l").unwrap();
         assert!(f.problems.is_empty(), "{:?}", f.problems);
     }

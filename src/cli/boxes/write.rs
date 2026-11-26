@@ -514,7 +514,7 @@ struct AddEntry {
     body: String,
     status: Option<String>,
     fields: Option<Value>,
-    /// The `--anchor` targets; only a decision takes them.
+    /// The `--anchor` targets; only an entry of a kind the box anchors takes them.
     anchors: Vec<String>,
     /// The keys of live entries this one is declared different from (`distinct_from` of the JSON).
     distinct_from: Vec<String>,
@@ -2074,11 +2074,19 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
                  archived entry",
                 row.node.key
             ),
-            hint: Some(format!(
-                "an archived decision is replaced, not reaffirmed: codescout box {key} supersede {} \
-                 --title <title> --text body -",
-                row.node.key
-            )),
+            hint: Some(if row.node.meta.entry_kind == "decision" {
+                format!(
+                    "an archived decision is replaced, not reaffirmed: codescout box {key} \
+                         supersede {} --title <title> --text body -",
+                    row.node.key
+                )
+            } else {
+                format!(
+                    "an archived {kind} is replaced, not reaffirmed: file it again with \
+                         codescout box {key} add --kind {kind} --title <title> --text body -",
+                    kind = row.node.meta.entry_kind
+                )
+            }),
         }),
         Ok(row) => Ok(row.node.key.to_string()),
         Err(why) => {
@@ -6928,6 +6936,61 @@ mod tests {
             "{v}"
         );
         assert_eq!(files_of_box_k(&r), vec!["2026-09-01-gone.md", "readme.md"]);
+    }
+
+    // mutation: name `supersede` for an archived entry of every kind (it refuses a law).
+    #[tokio::test]
+    async fn reaffirm_of_an_archived_law_names_add_of_its_kind_and_not_supersede() {
+        let r = decision_box();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [decision, law]\nanchored_kinds: [law]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/2026-09-01-old-law.md",
+            "---\nentry_kind: law\ntitle: Old law\nstatus: open\nstatus_since: 2026-09-01\ncreated: 2026-09-01\narchived: 2026-09-02\n---\nIt held.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let out = reaffirm_with(&door, "k", "2026-09-01-old-law", &[], None, false).await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("codescout box k add --kind law"),
+            "the refusal names the verb that files a law again: {out:?}"
+        );
+        assert!(!out.stdout.contains("supersede"), "{out:?}");
+    }
+
+    // mutation: take the decision branch of the left-force hint for every kind.
+    #[tokio::test]
+    async fn reaffirm_of_a_dropped_law_names_add_of_its_kind_and_writes_nothing() {
+        let r = decision_box();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [decision, law]\nanchored_kinds: [law]\nstatuses: {open: open, dropped: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/2026-09-01-dead-law.md",
+            "---\nentry_kind: law\ntitle: Dead law\nstatus: dropped\nstatus_since: 2026-09-02\ncreated: 2026-09-01\n---\nIt held.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let out = reaffirm_with(&door, "k", "2026-09-01-dead-law", &[], None, false).await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("has left force"), "{out:?}");
+        assert!(
+            out.stdout.contains("codescout box k add --kind law"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("supersede"), "{out:?}");
+        assert_eq!(
+            files_of_box_k(&r),
+            vec!["2026-09-01-dead-law.md", "readme.md"]
+        );
     }
 
     #[test]
