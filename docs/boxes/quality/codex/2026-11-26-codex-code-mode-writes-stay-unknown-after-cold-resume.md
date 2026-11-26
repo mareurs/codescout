@@ -53,6 +53,15 @@ The first journal's final event was `cell_retired`. That event concerns a cell. 
 - Codescout keys cell and callback lifecycle by verified epoch and cell ID. Native call and wrapper IDs remain globally unique. The existing rollout coverage check and live ownership fence still apply.
 - Acceptance leaves a Rust file unformatted after an MCP edit in code mode, cold-resumes the same thread, and requires the formatter to exit 0 and normalize that file. It repeats through a second cold resume and verifies refusal with unchanged bytes when an earlier seal or callback outcome is missing.
 
+## Source fixes and live verification
+
+- Codex `codex:019180abbbf15aef36a7c2f0293bf1f9f228c3e9` (patch-id `3d9280695e6d0a8375665c106dbb853a8acf6fa6`) seals a completed epoch after runtime shutdown. A new epoch records the digests of the prior journals alongside the same rollout. A sealed writer refuses further appends.
+- Codescout `448477282db6b791597bdf0cde2487bc03b35461` (patch-id `a4c3c561132bcec525b037c2bbd112b581f2226f`) verifies the ordered chain, rollout binding, digest, file ownership and closure of every declared epoch before applying lifecycle rules. It scopes cell IDs by epoch, then verifies global call uniqueness, exact wrapper coverage and the live formatter lease.
+
+The paired local binaries formatted a tracked Rust file after one cold resume. They also formatted a second MCP edit after two cold resumes, with both preceding epochs contributing to the proof. A separate live run removed the prior seal before resume. The formatter returned exit 1 with `prior journal is not sealed` and preserved the unformatted file byte for byte. Targeted suites passed in both repositories (28 Rust tests in Codex and 176 Python tests in Codescout).
+
+The proof uses the opt-in native Codex implementation. The stock Codex 0.172.0 result at the top of this entry still applies to histories without that protocol. The reader bounds a live proof to 16 prior epochs and their existing journal byte limit.
+
 ## Expected
 
 Report recovered authorship separately from completeness, and preserve both across resume. A positive ownership verdict for code mode requires a supported complete execution history.
