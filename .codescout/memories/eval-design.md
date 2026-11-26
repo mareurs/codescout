@@ -463,7 +463,7 @@ a 2×2 of **which tool reaches the dependent**, and the fourth cell is empty:
 | **grep-by-name misses** | CHASE_REQUIRED | *— empty —* |
 
 Six candidate mechanisms, measured 2026-08-26 over 8 corpora / 8,379 files
-(`scripts/probe_dependency_vectors.py`), as % of files containing at least one:
+(`docs/boxes/quality/probes/files/2026-11-26-how-common-are-the-six-dependency-mechanisms-that-a-name/probe_dependency_vectors.py`), as % of files containing at least one:
 
 | vector | % files | sites | grep-by-name? | `references()`? | verdict |
 |---|---|---|---|---|---|

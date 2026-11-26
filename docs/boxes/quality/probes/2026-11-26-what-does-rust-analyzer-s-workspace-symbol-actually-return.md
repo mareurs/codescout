@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: What does rust-analyzer's workspace/symbol actually return for a query, with no codescout in the path?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

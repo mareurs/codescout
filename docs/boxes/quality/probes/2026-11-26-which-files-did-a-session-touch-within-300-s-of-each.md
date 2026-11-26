@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Which files did a session touch within 300 s of each semantic_search, as retrieval ground truth?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

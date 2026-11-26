@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How does the retrieval score change across CODESCOUT_BM25_BOOST values?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

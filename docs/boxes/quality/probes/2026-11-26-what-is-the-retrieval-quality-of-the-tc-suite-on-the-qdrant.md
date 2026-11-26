@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: What is the retrieval quality of the TC suite on the Qdrant stack?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

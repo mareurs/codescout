@@ -31,6 +31,14 @@ PROBES = [
         "docs/boxes/quality/probes/files/2026-11-26-does-an-entry-grain-prefix-n-citation-belong-to-the-entry/probe_entry_attribution.py",
         lambda m: m.DEFAULT_ROOT,
     ),
+    (
+        "docs/boxes/quality/probes/files/2026-11-26-how-long-does-one-codescout-doc-process-take-when-the-cli/probe-cli-derived-timing.py",
+        lambda m: m._repo_root(),
+    ),
+    (
+        "docs/boxes/quality/probes/files/2026-11-26-do-the-published-start-lines-of-artifact-chunks-precede-the/probe-chunk-drift-by-root.py",
+        lambda m: m.CODESCOUT,
+    ),
 ]
 
 

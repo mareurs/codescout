@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How common are the six dependency mechanisms that a name-based search cannot follow?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

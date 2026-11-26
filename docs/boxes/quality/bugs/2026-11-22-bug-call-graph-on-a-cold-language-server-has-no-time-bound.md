@@ -32,7 +32,7 @@ Runs 1 and 2 returned 9 callers in 6 files, marked `ts` (tree-sitter). Run 3 ret
 ## Reproduction
 
 1. `git worktree add --detach <path> HEAD` for a path outside the project, so the worktree has no `target/`.
-2. `python3 scripts/probe-mcp-call.py target/release/codescout <path> call_graph '{"symbol":"lsp_root_for","path":"src/util/path_security.rs","direction":"callers"}' 7 8`. The probe starts `codescout start` in the worktree and sends the call seven times, 8 s apart. Set `RUST_LOG='info,codescout::lsp=debug,codescout::tools=debug'` for the debug log; the server log is `/dev/shm/mcp_call_<pid>.stderr`.
+2. `python3 docs/boxes/quality/probes/files/2026-11-26-how-long-does-a-cold-rust-analyzer-take-to-answer-its-first/probe-mcp-call.py target/release/codescout <path> call_graph '{"symbol":"lsp_root_for","path":"src/util/path_security.rs","direction":"callers"}' 7 8`. The probe starts `codescout start` in the worktree and sends the call seven times, 8 s apart. Set `RUST_LOG='info,codescout::lsp=debug,codescout::tools=debug'` for the debug log; the server log is `/dev/shm/mcp_call_<pid>.stderr`.
 3. Remove the worktree with `scripts/worktree-remove.sh --stop <path>`.
 
 Each run starts a server of about 5 GB; start one only with more than 12 GB available.
@@ -93,7 +93,7 @@ Ask again after about a minute: a second call took 26.7 s in run 3 and gave a fu
 
 ## Resume
 
-Live check, 2026-11-19, rebuilt binary (built 19:55:23, after `4bd546161`), fresh detached worktree, `scripts/probe-mcp-call.py` with `call_graph` `lsp_root_for` `callers`, 7 calls, script `run_cg_fixcheck_20261119.sh`:
+Live check, 2026-11-19, rebuilt binary (built 19:55:23, after `4bd546161`), fresh detached worktree, `docs/boxes/quality/probes/files/2026-11-26-how-long-does-a-cold-rust-analyzer-take-to-answer-its-first/probe-mcp-call.py` with `call_graph` `lsp_root_for` `callers`, 7 calls, script `run_cg_fixcheck_20261119.sh`:
 
 | call | took | result |
 |---|---|---|
@@ -129,7 +129,7 @@ A second live run on a binary with the per-hop debug lines (`3924d249a`) named t
 
 - `83450f3ddefa7387`: the cost of the language server of a linked worktree (this bug is a symptom of the same cold start; its Fix section holds the first two runs).
 - `d7072ed21959aca1` (archived, `mitigated`): the first navigation call after a post-compact flush pays the cold start. Its caveat says the 60 s timeout was never reproduced with the mux confirmed down. Here the mux was started by the call itself, so this is the same symptom under another trigger.
-- `scripts/probe-mcp-call.py`, `docs/PROBES.md`.
+- `docs/boxes/quality/probes/files/2026-11-26-how-long-does-a-cold-rust-analyzer-take-to-answer-its-first/probe-mcp-call.py`, `docs/PROBES.md`.
 
 ## Closed
 

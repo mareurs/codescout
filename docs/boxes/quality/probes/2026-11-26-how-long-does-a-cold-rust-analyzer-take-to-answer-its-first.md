@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How long does a cold rust-analyzer take to answer its first request, and what does it do meanwhile?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

@@ -95,7 +95,7 @@ fn decode_rename_answer(answer: Value) -> Result<lsp_types::WorkspaceEdit> {
 ///
 /// For the first seconds after a start it answers `-32602 "No references found at position"` within
 /// 0.01 s, and a request sent a little later is held until the workspace has loaded (probe
-/// `scripts/probe-ra-rename.py`, 2026-11-18, bug 47e51f455165c4ed). The raw error does not say that, so
+/// `docs/boxes/quality/probes/files/2026-11-26-how-long-does-a-cold-rust-analyzer-take-to-answer-its-first/probe-ra-rename.py`, 2026-11-18, bug 47e51f455165c4ed). The raw error does not say that, so
 /// the position looks wrong to the caller. The same error also answers a position that is on no
 /// symbol, so the hint names both causes. Every other error is returned as it came.
 fn explain_rename_refusal(err: anyhow::Error) -> anyhow::Error {
@@ -5323,7 +5323,7 @@ struct Point {
 
     /// For the first seconds after a start, rust-analyzer answers `textDocument/rename` with
     /// `-32602 "No references found at position"` within 0.01 s, and holds a later request until the
-    /// workspace has loaded (probe `scripts/probe-ra-rename.py`, 2026-11-18, bug
+    /// workspace has loaded (probe `docs/boxes/quality/probes/files/2026-11-26-how-long-does-a-cold-rust-analyzer-take-to-answer-its-first/probe-ra-rename.py`, 2026-11-18, bug
     /// 47e51f455165c4ed). The raw error told the caller nothing about that, so the position looked
     /// wrong. It must say the server may still be loading, and stay a `RecoverableError` so sibling
     /// tool calls survive.

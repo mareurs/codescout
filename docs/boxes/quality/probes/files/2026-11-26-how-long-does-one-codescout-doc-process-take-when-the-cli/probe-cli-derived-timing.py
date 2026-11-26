@@ -271,4 +271,5 @@ def main():
         p.cleanup()
 
 
-main()
+if __name__ == "__main__":
+    main()

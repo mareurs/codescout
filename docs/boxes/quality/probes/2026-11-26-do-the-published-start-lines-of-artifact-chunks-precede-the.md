@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Do the published start lines of artifact chunks precede the heading that defines their entry token?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

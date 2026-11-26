@@ -39,7 +39,7 @@ rm -f .codescout/derived.db*   # no index
 codescout doc find --limit 5 --json &   # x N
 ```
 
-`scripts/probe-cli-derived-timing.py` runs the N=2 and N=5 cases (rows `concurrent cold`) and prints how many processes failed.
+`docs/boxes/quality/probes/files/2026-11-26-how-long-does-one-codescout-doc-process-take-when-the-cli/probe-cli-derived-timing.py` runs the N=2 and N=5 cases (rows `concurrent cold`) and prints how many processes failed.
 
 ## Environment
 Linux 7.2 zen, 64 cores, `/dev/shm` tmpfs, rustc 1.99.1, codescout 0.15.0. Load average about 7 at the start. A shared or a separate catalog (`LIBRARIAN_DB`) per process makes no difference to the result.
@@ -86,9 +86,9 @@ None. A test would need N processes and a cold index of a repository big enough 
 Run the CLI once on a fresh checkout before running many at once (`codescout doc find --limit 1`), or retry a call that exits 1 with `database is locked`. A test harness should run each CLI process in its own temporary directory, not in the checkout (`tests/cli_doc.rs::run_cmd` does since E4c-1 Task 4).
 
 ## Resume
-Rule on a remedy (build lock around the cold build, retry, or a claim on the write lock before the build). Then add a test that holds the write lock longer than the timeout and expects the waiting process to retry or to say "another process is building the index" in place of `database is locked`. Anchor: `scripts/probe-cli-derived-timing.py` rows `concurrent cold`.
+Rule on a remedy (build lock around the cold build, retry, or a claim on the write lock before the build). Then add a test that holds the write lock longer than the timeout and expects the waiting process to retry or to say "another process is building the index" in place of `database is locked`. Anchor: `docs/boxes/quality/probes/files/2026-11-26-how-long-does-one-codescout-doc-process-take-when-the-cli/probe-cli-derived-timing.py` rows `concurrent cold`.
 
 ## References
 - `src/librarian/derived/build.rs:465-467` (the first write of a full build), `src/librarian/derived/schema.rs:22` and `:308` (the busy timeout), `src/librarian/derived/reader.rs:93` (`open_fresh_body`, which refreshes), `src/librarian/tools/get_derived.rs:179-187` (where the error is turned into the message above).
-- `scripts/probe-cli-derived-timing.py`, `docs/PROBES.md` (the instrument row).
+- `docs/boxes/quality/probes/files/2026-11-26-how-long-does-one-codescout-doc-process-take-when-the-cli/probe-cli-derived-timing.py`, `docs/PROBES.md` (the instrument row).
 - E4c-1 Task 4 report, `.superpowers/sdd/2026-11-19-artifact-identity-plan-e4c1-expand-keys-and-cli/task-4-report.md` (concern 3).

@@ -824,7 +824,7 @@ processes had no failure, and 3 of 3 runs of 5 processes had 2 failed processes 
 repeat call succeeds, because the index exists by then; run one read first when you
 start many. The remedy is not decided. The record is
 `docs/issues/2026-11-19-concurrent-cold-doc-reads-on-one-checkout-fail-with-database-is-locked.md`,
-and the probe is `scripts/probe-cli-derived-timing.py`.
+and the probe is `docs/boxes/quality/probes/files/2026-11-26-how-long-does-one-codescout-doc-process-take-when-the-cli/probe-cli-derived-timing.py`.
 
 ## Keys in output
 
