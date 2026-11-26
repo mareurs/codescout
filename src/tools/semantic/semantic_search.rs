@@ -405,9 +405,7 @@ pub(crate) fn apply_archived_note(out: &mut Value, hidden: usize) {
         return;
     }
     out["hidden_archived"] = serde_json::json!(hidden);
-    out["include_archived_hint"] = serde_json::json!(format!(
-        "{hidden} chunk(s) of archived documents (markdown under an `archive/` directory) were left out; pass include_archived=true to include them"
-    ));
+    out["include_archived_hint"] = serde_json::json!("pass include_archived=true to include them");
 }
 
 /// The query options for the main-only search: the caller's options plus the plan's exclusions.
@@ -2329,8 +2327,7 @@ mod worktree_search_tests {
         apply_archived_note(&mut some, 3);
         assert_eq!(some["hidden_archived"], 3, "{some}");
         let hint = some["include_archived_hint"].as_str().unwrap();
-        assert!(hint.contains("include_archived=true"), "{hint}");
-        assert!(hint.contains('3'), "{hint}");
+        assert_eq!(hint, "pass include_archived=true to include them");
     }
 
     #[test]

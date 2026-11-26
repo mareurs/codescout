@@ -95,6 +95,13 @@ pub struct SearchPage {
 // cap-class: NOT_A_CAP — bounds refetch rounds, not results; after the last round a page can still end short, and `SearchPage::hidden_archived` then says archived chunks were left out
 const ARCHIVED_REFETCH_ROUNDS: usize = 3;
 
+/// The candidates handed to the reranker: at most `overfetch` (never fewer than `limit`),
+/// so a refetch for archived hits does not widen the cross-encoder's batch.
+fn rerank_pool(mut kept: Vec<Hit>, overfetch: usize, limit: usize) -> Vec<Hit> {
+    kept.truncate(overfetch.max(limit));
+    kept
+}
+
 /// A single search result returned by any `search_*` method.
 #[derive(Debug, Clone)]
 pub struct Hit {
@@ -250,7 +257,7 @@ impl RetrievalClient {
                 || archived_total == 0
                 || round >= ARCHIVED_REFETCH_ROUNDS
             {
-                break (kept, hidden);
+                break (rerank_pool(kept, opts.overfetch, opts.limit), hidden);
             }
             round += 1;
             fetch = fetch.saturating_mul(2).max(1);
@@ -1114,6 +1121,16 @@ mod archived_filter_tests {
             [5],
             "no hit was archived, so a refetch cannot change the page"
         );
+    }
+
+    #[test]
+    fn rerank_pool_is_bounded_by_the_overfetch_after_a_refetch() {
+        let hits: Vec<Hit> = (0..50).map(|i| hit(&format!("h{i}"), "src/x.rs")).collect();
+        let pool = rerank_pool(hits.clone(), 20, 10);
+        assert_eq!(pool.len(), 20, "a refetch must not widen the pool");
+        assert_eq!(pool[0].chunk_id, "h0", "order is kept");
+        // An overfetch below the limit never cuts the page itself.
+        assert_eq!(rerank_pool(hits, 4, 10).len(), 10);
     }
 
     #[tokio::test]
