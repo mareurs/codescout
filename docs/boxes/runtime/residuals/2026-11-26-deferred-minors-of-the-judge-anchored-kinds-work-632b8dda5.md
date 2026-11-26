@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Deferred minors of the judge-anchored-kinds work (632b8dda5..66fe3ff31): test gaps, wording, a duplicated dispatch'
+closed: 2026-11-26
 created: 2026-11-26
 direction: box
 entry_kind: residual
 log:
 - '2026-11-26 open created codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
+- '2026-11-26 open -> done codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 source: judge anchored kinds, final review
 status_since: 2026-11-26
 ---
@@ -23,3 +25,7 @@ status_since: 2026-11-26
 **What would close it.** One small pass over those files: the two wording fixes, the helper, the three tests, and one spec line.
 
 **Also for the operator.** The first run on this repository flags 7 laws as suspect (`box laws decisions`). Whole-file anchors such as `src/cli/boxes/files.rs` flag on any edit. Whether to `reaffirm` them or rebind them is a data decision, not a code defect.
+
+## Closed
+
+All six minors are done in c55501d69. The `--at` half of the root-view test now says that `judge::in_force_at` is its real guard. The spec line on the root JSON says the field `kind` is added. The doc comments and the not-judged finding say entry. `judged_kind_problems` joins `judged()`, so a box that judges no kind gets one finding, not two (RED first). `judge_held` and `live_supersessions` replace the dispatch that `reports` and `judge_box_with` each wrote. A law whose anchor target is gone has a test, and `judged_kinds` is in the collection readme round trip. The last two tests pin existing behaviour: they passed when written and were not watched red.
