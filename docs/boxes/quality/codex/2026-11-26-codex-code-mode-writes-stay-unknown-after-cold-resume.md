@@ -38,6 +38,21 @@ Built Codex CLI and `codex-code-mode-host` from local Codex commit `c4d58a767b91
 
 A resumed proof needs to establish coverage of earlier wrapper receipts as well as the current invocation.
 
+## Why joining journals is insufficient
+
+The two real journals from the cold-only replay each recorded their first cell with ID `1`. Both envelope hash chains validated independently. The resumed checkpoint passed integrity verification and then failed lifecycle certification because it covered only the second wrapper. Feeding the previous process's events and the current prefix into the lifecycle policy out of band failed with `cell or wrapper binding was reused`.
+
+In a diagnostic replay, using the epoch together with the cell ID for cell lifecycle events and code-mode receipts let the existing policy cover both wrappers and recover the one `edit_file` operation. The same diagnostic still refused an earlier cell with its close removed and still refused duplicate native call IDs. This replay exercised lifecycle rules in memory. Live native checkpoint selection and formatting were exercised by the original cold probe, which kept the refusal.
+
+The first journal's final event was `cell_retired`. That event concerns a cell. It does not attest that the process finished recording every effect. Codex's writer can disable further checkpoints after a persistence failure while the prior on-disk bytes remain readable. A reader therefore needs an explicit producer attestation of the closed journal frontier before it can include an earlier epoch.
+
+## Cold-resume proof requirements
+
+- Codex seals an epoch only after clean shutdown and after draining code-mode callbacks. Pending or uncertain effects, a failed transport shutdown, and a poisoned recorder prevent a seal.
+- A resumed checkpoint binds each accepted earlier epoch to the same root, thread and exact rollout prefix, including the sealed sequence and hash. Missing, modified, unsealed, ambiguous or foreign epochs preserve `UNKNOWN`. Existing single-epoch checkpoints keep their current meaning.
+- Codescout keys cell and callback lifecycle by verified epoch and cell ID. Native call and wrapper IDs remain globally unique. The existing rollout coverage check and live ownership fence still apply.
+- Acceptance leaves a Rust file unformatted after an MCP edit in code mode, cold-resumes the same thread, and requires the formatter to exit 0 and normalize that file. It repeats through a second cold resume and verifies refusal with unchanged bytes when an earlier seal or callback outcome is missing.
+
 ## Expected
 
 Report recovered authorship separately from completeness, and preserve both across resume. A positive ownership verdict for code mode requires a supported complete execution history.
