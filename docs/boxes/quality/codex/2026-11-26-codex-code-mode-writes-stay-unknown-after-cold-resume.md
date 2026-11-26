@@ -24,9 +24,19 @@ A direct MCP comparison hit a separate gap for namespace `mcp__codescout`. Repla
 
 ## Mixed-tool follow-up
 
-A stock Codex 0.172.0 cell wrote separate tracked files through Codescout MCP and through `exec_command`. Both writes changed the expected bytes. The native history had a completed MCP item and a completed `CommandExecution` item. The reader recovered only the MCP writer and retained the wrapper gap before and after cold resume. The shell event includes the actual command and its working-directory URI. A direct shell control matched the response call ID with the native completion ID, including a percent-encoded working directory. See [[2026-11-26-codex-provenance-drops-native-shell-write-evidence-inside]].
+A stock Codex 0.172.0 cell wrote separate tracked files through Codescout MCP and through `exec_command`. Both writes changed the expected bytes. The native history had a completed MCP item and a completed `CommandExecution` item. The original reader recovered only the MCP writer. After `2962e0655`, a stock 0.172.0 replay recovered both writers before and after cold resume. Both verdicts remained `UNKNOWN` because the wrapper inventory was incomplete. The shell event includes the actual command and its working-directory URI. A direct shell control matched the response call ID with the native completion ID, including a percent-encoded working directory. See [[2026-11-26-codex-provenance-drops-native-shell-write-evidence-inside]].
 
 The installed stock CLI rejected `native_execution_provenance` as an unknown feature. Enabling `executed_tool_call_metadata` in a separate disposable profile did not surface matching checkpoint or execution-inventory field names in the scripted endpoint's captured requests. Both file verdicts stayed `UNKNOWN`. These are local replay observations. The versioned native producer and ownership fence are a separate path in the experimental Codex source, not enabled in the stock CLI probe.
+
+## Experimental native checkpoint
+
+Built Codex CLI and `codex-code-mode-host` from local Codex commit `c4d58a767b91b49058fc2e85b664b75209e25f6e`. The build used the sandbox archive and generated binding from the [official Codex V8 release](https://github.com/openai/codex/releases/tag/rusty-v8-v150.4.0), verified against the source commit's checksums. The replay used a local scripted Responses endpoint, a disposable checkout and profile, a private mount of the coordination directory, and a Codescout binary embedding the current formatter scripts.
+
+**Formatter command mismatch.** Codex `codex-rs/core/src/tools/native_provenance_host.rs` matches the old `scripts/fmt-mine.sh` path. The Codescout entry point moved to `bundled/fmt-mine.sh` in `361ca1c55`. The unmodified experimental runtime wrote native checkpoints and returned `UNKNOWN` for `./bundled/fmt-mine.sh`. With the new path spellings in the disposable Codex source, the formatter could use the checkpoint for an MCP edit in an earlier code-mode cell of the same process. It returned exit 0 and normalized the checked Rust file. The producer change was tested in the disposable source snapshot.
+
+**Cold resume uses a new journal.** In a separate run with the corrected path, the Rust fixture was left unformatted after the original edit. The rollout retained the thread and both wrapper calls. The two journals held disjoint wrapper receipts, and the resumed checkpoint covered only the new journal. The formatter exited 1, reported `native journal does not cover every history wrapper`, attributed the edit to the session, and left the bytes unchanged.
+
+A resumed proof needs to establish coverage of earlier wrapper receipts as well as the current invocation.
 
 ## Expected
 
