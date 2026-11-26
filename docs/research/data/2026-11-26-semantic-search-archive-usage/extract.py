@@ -42,6 +42,25 @@ def parse(line):
         return None
 
 
+def result_kind(raw):
+    """results | empty | buffered | rejected | refused-or-error.
+
+    `buffered`: the result passed the inline budget, so the transcript holds only an
+    `output_id` envelope and its paths are NOT visible (any count of paths is a lower bound).
+    `refused-or-error` covers a refusal (limit 0, empty query, detail_level) and an error text.
+    """
+    s = raw.replace("\n", "")
+    if '"output_id"' in s:
+        return "buffered"
+    if '"results": []' in s or '"results":[]' in s:
+        return "empty"
+    if '"file_path"' in s:
+        return "results"
+    if "doesn't want to proceed" in s:
+        return "rejected"
+    return "refused-or-error"
+
+
 def result_info(rec, tid):
     """Return (paths, total, is_error, raw_len) when rec holds the tool_result for tid."""
     msg = rec.get("message") or {}
@@ -55,7 +74,7 @@ def result_info(rec, tid):
                 x.get("text", "") for x in body if isinstance(x, dict)) if isinstance(body, list) else ""
             paths = re.findall(r'"file_path":\s*"([^"]+)"', raw)
             m = re.search(r'"total":\s*(\d+)', raw)
-            return paths, int(m.group(1)) if m else None, bool(c.get("is_error")), len(raw)
+            return paths, int(m.group(1)) if m else None, bool(c.get("is_error")), result_kind(raw)
     return None
 
 
@@ -85,7 +104,7 @@ with open(os.path.join(OUT, "calls.jsonl"), "w") as out:
                     tid = c.get("id")
                     r = {"profile": prof, "file": f.replace(os.path.expanduser("~"), "~"), "line": i,
                          "ts": rec.get("timestamp"), "sidechain": rec.get("isSidechain"), "input": c.get("input"),
-                         "result_paths": None, "result_total": None, "result_is_error": None,
+                         "result_paths": None, "result_total": None, "result_is_error": None, "result_kind": "no-result",
                          "pre_user": "", "pre_assistant": "", "post": []}
                     # preceding context: nearest user text and assistant text before the call
                     for j in range(i - 1, max(i - 40, -1), -1):
@@ -111,7 +130,7 @@ with open(os.path.join(OUT, "calls.jsonl"), "w") as out:
                             continue
                         ri = result_info(p, tid)
                         if ri and r["result_paths"] is None:
-                            r["result_paths"], r["result_total"], r["result_is_error"], _ = ri
+                            r["result_paths"], r["result_total"], r["result_is_error"], r["result_kind"] = ri
                             continue
                         pm = p.get("message") or {}
                         if pm.get("role") == "assistant" and nxt < 4 and isinstance(pm.get("content"), list):

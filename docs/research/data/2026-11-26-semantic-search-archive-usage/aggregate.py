@@ -17,8 +17,11 @@ print("rows", len(rows), "| kept", len(recs), "| sessions", len({r["session"] fo
 print("mode", dict(C(r["mode"] for r in recs)))
 print("need", dict(C(r["need"] for r in recs)))
 print("wanted_archived", dict(C(r["wanted_archived"] for r in recs)))
-print("full calls", len(full), "| with archive hits", sum(r["n_archive"] > 0 for r in full),
-      "| zero results", sum(r["n_results"] == 0 for r in full))
+print("full calls", len(full), "| result kinds", dict(C(r["result_kind"] for r in full)))
+vis = [r for r in full if r["result_kind"] == "results"]
+print("full calls with visible results", len(vis), "| with archive hits", sum(r["n_archive"] > 0 for r in vis),
+      "(buffered results hide their paths: every archive count is a lower bound)")
+print("all calls: result kinds", dict(C(r["result_kind"] for r in recs)))
 print("archive-hit calls", len(arch), "| used", dict(C(r["archive_used"] for r in arch)),
       "| misled", dict(C(r["archive_misled"] for r in arch)))
 print("followup_for_history", dict(C(r["followup_for_history"] for r in recs)))
