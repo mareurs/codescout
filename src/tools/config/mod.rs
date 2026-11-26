@@ -318,6 +318,9 @@ impl Tool for ActivateProject {
             let inner = ctx.agent.inner.read().await;
             inner.default_workspace_root.as_deref() != Some(root.as_path())
         };
+        // The way back to the home root is not a new project for the model: the
+        // session opened with the bootstrap guide and still holds it.
+        let to_home = ctx.agent.home_root().await.as_deref() == Some(root.as_path());
         {
             let mut led = ctx.guide_hints_emitted.lock();
             if led.rendezvous_active() {
@@ -325,7 +328,7 @@ impl Tool for ActivateProject {
                 // via the rendezvous poll elsewhere — safe to re-arm only the
                 // project-scoped topic on a genuine switch, leaving the
                 // tool-contract guides the model already holds untouched.
-                if switched {
+                if switched && !to_home {
                     led.re_arm(
                         PROJECT_SCOPED,
                         crate::tools::guide_ledger::RearmCause::ProjectSwitch,
