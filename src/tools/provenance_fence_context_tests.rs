@@ -633,6 +633,33 @@ async fn only_the_codex_client_with_the_fence_capability_takes_the_leases_exclus
 }
 
 #[tokio::test]
+async fn formatter_receipt_requires_a_configured_shell_and_a_zero_exit_result() {
+    let dir = checkout();
+    let (meta, client) = native_formatter_meta(dir.path()).await;
+    quiescent_formatter_call(dir.path(), &meta, &client, || async {
+        let success = vec![Content::text(json!({"exit_code": 0}).to_string())];
+        assert!(completed_formatter_receipt(&success).is_none());
+        let mut command = tokio::process::Command::new("bash");
+        apply_to_shell(&mut command)?;
+        let failure = vec![Content::text(json!({"exit_code": 1}).to_string())];
+        assert!(completed_formatter_receipt(&failure).is_none());
+        assert!(completed_formatter_receipt(&[Content::text("exit_code: 0")]).is_none());
+        let receipt = completed_formatter_receipt(&success).unwrap();
+        assert_eq!(
+            receipt.0["codescout/verifiedFormatter"],
+            json!({
+                "version": 1,
+                "call_id": meta["codex/toolCallId"],
+                "root": dir.path().canonicalize()?,
+            })
+        );
+        Ok(success)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn formatter_excludes_a_foreign_workspace_shell_targeting_its_checkout() {
     let a = checkout();
     let b = checkout();

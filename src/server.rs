@@ -2232,12 +2232,14 @@ impl CodeScoutServer {
 
         let tool_call_fut = crate::tools::invocation_context::scope(native, tool_call_fut);
 
+        let mut result_meta = None;
         let tool_call_fut = crate::tools::provenance_fence_context::scope(
             &ctx,
             self.is_write_call(&req.name, &input_for_record),
             &req.name,
             &input_for_record,
             req.meta.as_ref().map(|meta| &meta.0),
+            &mut result_meta,
             // Keep the large dispatch future on the heap before another task-local wrapper.
             Box::pin(tool_call_fut),
         );
@@ -2274,7 +2276,7 @@ impl CodeScoutServer {
         // Assemble the result — success or error both produce a CallToolResult
         // so we can apply post-processing in one place.
         let call_result = match result {
-            Ok(blocks) => CallToolResult::success(blocks),
+            Ok(blocks) => CallToolResult::success(blocks).with_meta(result_meta),
             Err(e) => {
                 // Attach the gate CONDITION to the first refusal of each family
                 // per session. This is the only point where it can be done:

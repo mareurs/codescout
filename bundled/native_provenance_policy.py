@@ -96,11 +96,7 @@ def certify_execution(prefix, history_rows):
     _require(current is not None and prefix.call_id in mcp and prefix.call_id not in outcomes,
              "formatter is not the current native invocation")
     actual = mcp[prefix.call_id]
-    args = actual["arguments"]
-    _require(actual["tool"] == "run_command" and args.get("command") in
-             {"bash bundled/fmt-mine.sh", "./bundled/fmt-mine.sh"} and
-             all(key not in args or args[key] is False for key in ("run_in_background","interactive")),
-             "only the exact foreground formatter may remain pending")
+    _require(is_foreground_formatter(actual), "only the exact foreground formatter may remain pending")
     source = current["source"]
     active_cell = (receipt_epochs[prefix.call_id], source["cell_id"]) if source.get("kind") == "code_mode" else None
     _require(active_cell is None or active_cell in cells, "formatter cell is not bound")
@@ -148,3 +144,10 @@ def certify_execution(prefix, history_rows):
             history_wrappers.add(call)
     _require(history_wrappers == wrappers, "native journal does not cover every history wrapper")
     return CertifiedExecution(tuple(operations),frozenset(wrappers))
+
+
+def is_foreground_formatter(actual):
+    args = actual["arguments"]
+    return (actual["tool"] == "run_command"
+            and args.get("command") in {"bash bundled/fmt-mine.sh", "./bundled/fmt-mine.sh"}
+            and all(key not in args or args[key] is False for key in ("run_in_background", "interactive")))

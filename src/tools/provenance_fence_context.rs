@@ -20,6 +20,7 @@ struct Scope {
     coordination: Arc<Fence>,
     trusted_formatter: bool,
     certificate: Option<Value>,
+    formatter_shell_ready: std::cell::Cell<bool>,
 }
 
 tokio::task_local! { static FENCE: Scope; }
@@ -109,6 +110,7 @@ pub(crate) async fn scope<F>(
     name: &str,
     input: &Value,
     meta: Option<&Map<String, Value>>,
+    result_meta: &mut Option<rmcp::model::Meta>,
     future: F,
 ) -> anyhow::Result<Vec<Content>>
 where
@@ -122,7 +124,37 @@ where
         .require_project_root_for(ctx.workspace_override.as_deref())
         .await?;
     let client = ctx.client_identity();
-    scope_root(&root, writing, name, input, meta, client.as_ref(), future).await
+    scope_root(&root, writing, name, input, meta, client.as_ref(), async {
+        let blocks = future.await?;
+        *result_meta = completed_formatter_receipt(&blocks);
+        Ok(blocks)
+    })
+    .await
+}
+
+fn completed_formatter_receipt(blocks: &[Content]) -> Option<rmcp::model::Meta> {
+    FENCE
+        .try_with(|scope| {
+            if !scope.formatter_shell_ready.get() {
+                return None;
+            }
+            let certificate = scope.certificate.as_ref()?;
+            let text = &blocks.first()?.as_text()?.text;
+            let result: Value = serde_json::from_str(text).ok()?;
+            if result.get("exit_code").and_then(Value::as_i64) != Some(0) {
+                return None;
+            }
+            Some(rmcp::model::Meta(Map::from_iter([(
+                "codescout/verifiedFormatter".into(),
+                json!({
+                    "version": 1,
+                    "call_id": certificate.get("invocation_id")?,
+                    "root": certificate.get("fence_root")?,
+                }),
+            )])))
+        })
+        .ok()
+        .flatten()
 }
 
 async fn scope_root<F>(
@@ -215,6 +247,7 @@ where
                     coordination: Arc::new(coordination),
                     trusted_formatter,
                     certificate,
+                    formatter_shell_ready: std::cell::Cell::new(false),
                 },
                 future,
             )
@@ -246,6 +279,7 @@ pub(crate) fn apply_to_shell(command: &mut tokio::process::Command) -> anyhow::R
                     "CODESCOUT_NATIVE_PROVENANCE",
                     serde_json::to_string(certificate)?,
                 );
+                scope.formatter_shell_ready.set(true);
             }
             Ok(())
         })

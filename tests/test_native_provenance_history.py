@@ -86,6 +86,65 @@ class HistoryCheckpointTests(unittest.TestCase):
         self.write_journal()
         fcntl.flock(self.fence.fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         self.assertTrue(self.apply().gaps)
+
+    def prepare_completed_formatter(self, metadata, command="./bundled/fmt-mine.sh", exit_code=0):
+        call = "previous-formatter"
+        formatter_args = {"command": command}
+        payload = {"exit_code": exit_code, "stdout": "fmt-mine: formatted 1 file"}
+        if metadata is None:
+            payload["_meta"] = {"codescout/verifiedFormatter": {
+                "version": 1, "call_id": call, "root": str(self.root),
+            }}
+        result = {"isError": False, "content": [{"type": "text", "text": json.dumps(payload)}]}
+        if metadata is not None:
+            result["_meta"] = {"codescout/verifiedFormatter": metadata}
+        self.events[10][1]["sequence"] = 3
+        self.events[10:10] = [
+            ("cell_callback", {"cell_id": "cell", "runtime_id": "previous", "sequence": 2}),
+            ("received", {"call_id": call, "scope": "operation", "tool": "mcp__alias__run_command",
+                          "arguments": formatter_args, "arguments_complete": True, "cwd": str(self.root),
+                          "source": {"kind": "code_mode", "cell_id": "cell", "runtime_id": "previous"}}),
+            ("dispatch", {"call_id": call}),
+            ("mcp_dispatch", {"call_id": call, "server": "alias", "tool": "run_command",
+                              "arguments": formatter_args, "fence_capability": True}),
+            ("mcp_outcome", {"call_id": call, "result": result}),
+            ("outcome", {"call_id": call, "outcome": "completed"}),
+        ]
+        self.write_journal()
+
+    def test_completed_verified_formatter_preserves_prior_ownership(self):
+        import fcntl
+        self.prepare_completed_formatter({
+            "version": 1, "call_id": "previous-formatter", "root": str(self.root),
+        })
+        fcntl.flock(self.fence.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        batch = self.apply()
+        self.assertEqual(batch.gaps, [])
+        self.assertEqual([(op.input, op.principal) for op in batch.operations],
+                         [({"path": "a.rs"}, "codex:root")])
+
+    def test_earlier_shell_requires_matching_server_metadata_and_success(self):
+        from copy import deepcopy
+        import fcntl
+        receipt = {"version": 1, "call_id": "previous-formatter", "root": str(self.root)}
+        exact = "./bundled/fmt-mine.sh"
+        events = deepcopy(self.events)
+        fcntl.flock(self.fence.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for metadata, command, exit_code in (
+            (None, exact, 0),
+            (dict(receipt, call_id="another-call"), exact, 0),
+            (dict(receipt, root=str(self.root / "other")), exact, 0),
+            (dict(receipt, version=True), exact, 0),
+            (receipt, "bash unknown.sh", 0),
+            (receipt, exact, 1),
+        ):
+            with self.subTest(metadata=metadata, command=command, exit_code=exit_code):
+                self.events = deepcopy(events)
+                self.prepare_completed_formatter(metadata, command, exit_code)
+                batch = self.apply()
+                self.assertEqual(batch.operations, [])
+                self.assertTrue(any("prior shell effects" in gap.reason for gap in batch.gaps))
+
     def test_atomic_refusal_is_preserved_as_no_write(self):
         import fcntl
         self.events[8][1]["result"]={"content":[{"type":"text","text":'{"ok":false}'}],"isError":False}

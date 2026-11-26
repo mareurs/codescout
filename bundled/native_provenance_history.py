@@ -4,7 +4,7 @@ from pathlib import Path
 from codex_history import _native_mcp_operation
 from native_provenance import ProofError, MAX_STREAM_BYTES, _json, _regular, _require, verify_checkpoint
 from native_provenance_fence import verify_fence
-from native_provenance_policy import certify_execution
+from native_provenance_policy import certify_execution, is_foreground_formatter
 from provenance_records import CoverageGap, HistoryBatch
 
 _OPAQUE_REASONS = {
@@ -44,10 +44,12 @@ def apply_checkpoint(path, batch, environ, root):
         additions = []
         by_id = {op.source_id:op for op in batch.operations}
         for receipt,actual,result in execution.operations:
-            # An observed shell command may run arbitrary scripts. Its target set
-            # is not a completeness proof, so never discharge an opaque wrapper
-            # that contains a prior shell effect.
-            _require(actual["tool"] != "run_command", "prior shell effects are not fully recoverable")
+            if actual["tool"] == "run_command":
+                _require(_completed_verified_formatter(receipt, actual, result, root),
+                         "prior shell effects are not fully recoverable")
+                # The verified formatter only rewrites already-owned files.
+                # Its receipt adds no owners or paths to the proof.
+                continue
             cwd = Path(receipt["cwd"])
             _require(cwd.is_absolute(), "native operation cwd is not absolute")
             item = {"id":receipt["call_id"],"server":"codescout","tool":actual["tool"],
@@ -69,3 +71,22 @@ def apply_checkpoint(path, batch, environ, root):
     except (ProofError,OSError,ValueError,TypeError,KeyError,UnicodeError,RecursionError) as error:
         return HistoryBatch(list(batch.operations),list(batch.gaps)+[
             CoverageGap(str(path),f"native execution checkpoint refused: {error}",root)])
+
+
+def _completed_verified_formatter(receipt, actual, result, root):
+    if not is_foreground_formatter(actual) or result.get("isError") is not False:
+        return False
+    metadata = result.get("_meta")
+    proof = metadata.get("codescout/verifiedFormatter") if isinstance(metadata, dict) else None
+    if (not isinstance(proof, dict) or set(proof) != {"version", "call_id", "root"}
+            or type(proof["version"]) is not int or proof["version"] != 1
+            or proof["call_id"] != receipt["call_id"] or proof["root"] != str(root)):
+        return False
+    try:
+        primary = result["content"][0]
+        if primary["type"] != "text":
+            return False
+        payload = _json(primary["text"])
+    except (ProofError, KeyError, IndexError, TypeError):
+        return False
+    return isinstance(payload, dict) and type(payload.get("exit_code")) is int and payload["exit_code"] == 0
