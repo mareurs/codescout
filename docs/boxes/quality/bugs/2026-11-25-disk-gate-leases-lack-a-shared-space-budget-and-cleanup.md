@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: Disk gate leases lack a shared space budget and cleanup under pressure
 anchors:
 - scripts/slot-pool.sh#lease_gate_target sha256:52fed62adbcdcc4498fb3a9dd7b07e223663b3a45a159cbb44dfa2c59c11fe40
@@ -11,13 +11,14 @@ last_observed: 2026-11-25
 log:
 - '2026-11-25 open created codescout:anonymous'
 - '2026-11-25 edited:unverified codescout:cfeaf372-e775-42c9-b3a4-8570ae02097f'
+- '2026-11-26 open -> landed codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
 related:
 - e7442516ad9fa057
 - '503fa887ab0ec144'
 - '1a6ad4aa9d098477'
 - db0811b084ccb409
 severity: high
-status_since: 2026-11-25
+status_since: 2026-11-26
 unverified: The rule has not run on a real disk under concurrent builds; the defaults (128 GiB budget, 32 GiB per cold build) come from a replay of gate-pool.log, with logical sizes.
 ---
 
@@ -109,6 +110,8 @@ Filing only. Add isolated regression cases to `tests/gate-slot.sh` for low headr
 Done in `b5a4df53b` (2026-11-26): `disk_budget_admit` in `scripts/slot-pool.sh`, called from the disk branch of `lease_gate_target` for an unnamed lease. Rule, in MiB: committed = every slot size + for each held slot (the new lease included) max(0, COLD - size); admitted when committed <= `CODESCOUT_GATE_DISK_BUDGET_MB` (default 131072); COLD is `CODESCOUT_GATE_DISK_COLD_MB` (default 32768). Over budget, free slots other than the new one are emptied largest first, each under its own lock, whatever their age; a pool that still does not fit exits 2, runs nothing and keeps no lock. A named slot is never budgeted; BUDGET=0 turns the rule off; a setting that is not a whole number exits 2. The defaults come from the replay above (a cold build grows 28 to 33 GiB; 4 cold leases ran together 3 times), not from a live run.
 
 Tests: case AC of `tests/gate-slot.sh`, 12 assertions RED before the code, then 659 passed 0 failed. Mutation probe (`scripts/mutation-probe.sh`, five mutations, all killed): held slots owe nothing (3 fail, AC2), a warm slot charged a full cold build (2, AC5), nothing reclaimed (1, AC3), BUDGET=0 not off (2, AC6), a named slot budgeted (1, AC4). `scripts/gate.sh` was not run, on the operator's instruction.
+
+Re-run on HEAD a29fbc78a (2026-11-26): `bash tests/gate-slot.sh` gave 659 passed, 0 failed. No real disk under pressure, and no mutation probe, was run in that re-run.
 
 Not done, each one still open:
 - A burst slot gets no reclaim when its lease ends. Only the next lease frees space.
