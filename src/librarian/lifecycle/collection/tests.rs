@@ -973,6 +973,7 @@ fn a_collection_readme_keeps_entry_cap_and_anchored_kinds() {
     extra.insert("entry_cap".into(), serde_json::json!(8192));
     extra.insert("anchored_kinds".into(), serde_json::json!(["law"]));
     extra.insert("shared_anchor_kinds".into(), serde_json::json!(["gotcha"]));
+    extra.insert("judged_kinds".into(), serde_json::json!(["law"]));
     let text = collection_readme("Laws", &extra, "").unwrap();
     assert!(text.contains("entry_cap: 8192"), "{text}");
     let (fm, _) = frontmatter::parse(&text).unwrap();
@@ -980,4 +981,5 @@ fn a_collection_readme_keeps_entry_cap_and_anchored_kinds() {
     assert_eq!(schema.entry_cap, Some(8192), "{text}");
     assert_eq!(schema.anchored_kinds, ["law"], "{text}");
     assert_eq!(schema.shared_anchor_kinds, ["gotcha"], "{text}");
+    assert_eq!(schema.judged_kinds, ["law"], "{text}");
 }

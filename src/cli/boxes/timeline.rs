@@ -171,13 +171,13 @@ fn parse_args(verb: Verb, args: &[String]) -> Result<(Opts, Vec<String>), String
 
 // ---- the decisions of a box ---------------------------------------------------------------------
 
-/// A decision of the set with its parsed entry.
+/// An entry of the set that its box judges, with its parsed entry.
 struct Held<'a> {
     doc: &'a Doc,
     meta: &'a EntryMeta,
 }
 
-/// The decisions of one box: every entry of kind `decision` in its folder, archived ones included,
+/// The judged entries of one box: every entry of the kinds `box_views` is given in its folder, archived ones included,
 /// newest `created` first and the key as the tie-break (the order `list` uses).
 struct BoxView<'a> {
     key: Key,
@@ -252,7 +252,7 @@ fn memoised<'a>(
     }
 }
 
-/// A decision in force, judged.
+/// An entry in force, judged.
 struct Line {
     key: String,
     /// The entry kind: `decision`, or another kind the box judges (a law).
@@ -284,7 +284,26 @@ impl BoxReport {
     }
 }
 
-/// The decisions in force of each box, judged against the working tree through `hash`.
+/// How `h` stands against the working tree. A decision is judged with its citations; any other kind
+/// is judged by its anchors alone.
+fn judge_held(set: &DocSet, h: &Held<'_>, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
+    if h.meta.entry_kind == load::DECISION_KIND {
+        judge::assess(set, h.doc, hash)
+    } else {
+        judge::assess_anchors(h.meta, hash)
+    }
+}
+
+/// The decisions that `h` supersedes and that are still in force. Only a decision supersedes.
+fn live_supersessions(set: &DocSet, h: &Held<'_>) -> Vec<Key> {
+    if h.meta.entry_kind == load::DECISION_KIND {
+        judge::supersedes_target_live(set, h.doc)
+    } else {
+        Vec::new()
+    }
+}
+
+/// The entries in force of each box, judged against the working tree through `hash`.
 fn reports(
     set: &DocSet,
     views: &[BoxView<'_>],
@@ -297,32 +316,19 @@ fn reports(
                 .held
                 .iter()
                 .filter(|h| judge::in_force(h.meta))
-                .map(|h| {
-                    // A decision is judged with its citations. Any other kind is judged by its
-                    // anchors alone and has no supersession note.
-                    let decision = h.meta.entry_kind == load::DECISION_KIND;
-                    Line {
-                        key: h.doc.key.to_string(),
-                        kind: h.meta.entry_kind.clone(),
-                        status: h.meta.status.clone(),
-                        title: h.meta.title.clone(),
-                        created: h.meta.created,
-                        status_since: h.meta.status_since,
-                        path: h.doc.rel_path.clone(),
-                        state: if decision {
-                            judge::assess(set, h.doc, hash)
-                        } else {
-                            judge::assess_anchors(h.meta, hash)
-                        },
-                        notes: if decision {
-                            judge::supersedes_target_live(set, h.doc)
-                                .iter()
-                                .map(|old| format!("supersedes [[{old}]], which is still in force"))
-                                .collect()
-                        } else {
-                            Vec::new()
-                        },
-                    }
+                .map(|h| Line {
+                    key: h.doc.key.to_string(),
+                    kind: h.meta.entry_kind.clone(),
+                    status: h.meta.status.clone(),
+                    title: h.meta.title.clone(),
+                    created: h.meta.created,
+                    status_since: h.meta.status_since,
+                    path: h.doc.rel_path.clone(),
+                    state: judge_held(set, h, hash),
+                    notes: live_supersessions(set, h)
+                        .iter()
+                        .map(|old| format!("supersedes [[{old}]], which is still in force"))
+                        .collect(),
                 })
                 .collect();
             BoxReport {
@@ -353,8 +359,8 @@ fn kind_marker(kind: &str) -> String {
     }
 }
 
-/// The text of `decisions`: per box one header and one line per decision in force, the reasons
-/// and notes of a decision indented under it. No box holds a decision: one line says so.
+/// The text of `decisions`: per box one header and one line per entry in force, the reasons
+/// and notes of an entry indented under it. No box holds a judged entry: one line says so.
 fn decisions_text(boxes: &[BoxReport]) -> String {
     if boxes.is_empty() {
         return "decisions: no box holds a decision\n".to_string();
@@ -648,7 +654,7 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
     Ok(with_notes(out, &notes, json))
 }
 
-/// One decision in force of a box, judged, for `check` and the hot view.
+/// One entry in force of a box, judged, for `check` and the hot view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judged {
     pub key: Key,
@@ -659,10 +665,10 @@ pub struct Judged {
     pub live_targets: Vec<(Key, Key)>,
 }
 
-/// The decisions in force of the box `loaded`, judged against the working tree, newest first. Only
-/// the box's own decisions: a decision of another box is that box's. The documents come from
+/// The entries in force of the box `loaded` that it judges, judged against the working tree, newest
+/// first. Only the box's own entries: an entry of another box is that box's. The documents come from
 /// `load_for_box`, so a citation into another folder is followed. A box whose tree holds no
-/// decision costs no repository listing: the answer is empty and nothing is read.
+/// judged entry costs no repository listing: the answer is empty and nothing is read.
 pub fn judge_box(root: &Path, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
     let hash = memoised(|target| load::hash_in_worktree(root, target));
     judge_box_with(
@@ -696,43 +702,32 @@ fn judge_box_with(
         .held
         .iter()
         .filter(|h| judge::in_force(h.meta))
-        .map(|h| {
-            let decision = h.meta.entry_kind == load::DECISION_KIND;
-            Judged {
-                key: h.doc.key.clone(),
-                rel_path: h.doc.rel_path.clone(),
-                reasons: match if decision {
-                    judge::assess(&set, h.doc, hash)
-                } else {
-                    judge::assess_anchors(h.meta, hash)
-                } {
-                    State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
-                    State::Fresh | State::Unanchored => Vec::new(),
-                },
-                live_targets: if decision {
-                    judge::supersedes_target_live(&set, h.doc)
-                        .into_iter()
-                        .filter_map(|target| {
-                            let holder = set
-                                .decision_of(&target)?
-                                .placement
-                                .as_ref()?
-                                .address
-                                .collection
-                                .clone();
-                            Some((target, holder))
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-            }
+        .map(|h| Judged {
+            key: h.doc.key.clone(),
+            rel_path: h.doc.rel_path.clone(),
+            reasons: match judge_held(&set, h, hash) {
+                State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
+                State::Fresh | State::Unanchored => Vec::new(),
+            },
+            live_targets: live_supersessions(&set, h)
+                .into_iter()
+                .filter_map(|target| {
+                    let holder = set
+                        .decision_of(&target)?
+                        .placement
+                        .as_ref()?
+                        .address
+                        .collection
+                        .clone();
+                    Some((target, holder))
+                })
+                .collect(),
         })
         .collect())
 }
 
-/// The first reason of each suspect decision in force of the box `loaded`, by entry key: what the
-/// hot view flags. A box that holds no decision costs no repository listing. When the documents
+/// The first reason of each suspect entry in force of the box `loaded`, by entry key: what the
+/// hot view flags. A box that holds no judged entry costs no repository listing. When the documents
 /// cannot be read (no git, an unreadable tracker file) the map is empty: the hot view then shows no
 /// flag rather than failing, and `check` is what names the cause.
 pub fn suspect_reasons(root: &Path, loaded: &LoadedCollection) -> BTreeMap<Key, String> {
@@ -1572,6 +1567,31 @@ mod tests {
             "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded or dropped)\n\
              - [[2026-11-01-keep]] (law) in-force since 2026-11-01, suspect: Keep it\n\
              \x20   anchor src/a.rs changed\n"
+        );
+    }
+
+    // mutation: drop the `Gone` arm of the anchor reasons for a kind other than a decision.
+    #[test]
+    fn a_law_whose_anchor_target_is_gone_is_suspect_and_says_why() {
+        let docs = set(&[(
+            path("l", "2026-11-01-keep"),
+            law(
+                "Keep it",
+                "in-force",
+                "2026-11-01",
+                &anchored("src/a.rs", '1'),
+                "",
+            ),
+        )]);
+        let o = only("l");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &["law"]), &|_| {
+            AnchorState::Gone("file is missing".to_string())
+        });
+        assert_eq!(
+            decisions_text(&boxes),
+            "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded or dropped)\n\
+             - [[2026-11-01-keep]] (law) in-force since 2026-11-01, suspect: Keep it\n\
+             \x20   anchor src/a.rs is gone: file is missing\n"
         );
     }
 

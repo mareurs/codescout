@@ -4670,6 +4670,8 @@ fn the_root_decisions_view_and_decisions_at_list_no_law() {
     let (fx, _, _) = law_repo_with(JUDGED_LAW_BOX);
     let root = text(&boxed(&fx, &["decisions"]).stdout);
     assert_eq!(root, "decisions: no box holds a decision\n");
+    // This half guards `judge::in_force_at`, which counts decisions only. It would also pass if
+    // `decisions()` handed the judged kinds to `box_views` for `--at`: that argument is not the guard.
     let at = text(&boxed(&fx, &["l", "decisions", "--at", "2026-12-31"]).stdout);
     assert!(!at.contains("Keep it"), "{at}");
 }

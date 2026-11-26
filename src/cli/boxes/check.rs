@@ -67,8 +67,8 @@ pub struct Findings {
     /// The first line of the report: the box and what the check covers.
     pub scope: String,
     /// Tree problems: a file the lifecycle tree could not place, parse or validate. A box with
-    /// decisions whose documents could not be listed or read also has one line here, saying that
-    /// its decisions were not judged.
+    /// judged entries whose documents could not be listed or read also has one line here, saying
+    /// that its entries were not judged.
     pub problems: Vec<String>,
     /// `<entry path>: <complaint>` for each entry (archived ones included) whose log ends at another status.
     pub log_disagreements: Vec<String>,
@@ -80,9 +80,10 @@ pub struct Findings {
     pub unread: Vec<Unread>,
     /// `<entry path>: supersedes [[<target>]], which is still in force; run <the close command>`
     /// for each decision of this box with a `**Supersedes:**` line whose target is a decision still
-    /// in force (the supersession was written by hand and the old decision was not closed).
+    /// in force (the supersession was written by hand and the old decision was not closed). Only a
+    /// decision supersedes.
     pub supersedes_target_live: Vec<String>,
-    /// `<entry path>: suspect: <reasons>` for each decision of this box in force that is suspect.
+    /// `<entry path>: suspect: <reasons>` for each judged entry of this box in force that is suspect.
     pub suspect: Vec<String>,
     /// The repo-relative readme file whose body [`readme_over_budget`](Self::readme_over_budget)
     /// measured; empty when the box has no readable readme to measure.
@@ -223,10 +224,11 @@ fn judged_kind_problems(schema: &CollectionSchema) -> Vec<String> {
     let ends = ["superseded", "dropped"]
         .iter()
         .any(|status| schema.statuses.contains_key(*status));
-    if !schema.judged_kinds.is_empty() && !ends {
+    let judged = schema.judged();
+    if !schema.judged_kinds.is_empty() && !judged.is_empty() && !ends {
         problems.push(format!(
             "the box judges {} but declares neither `superseded` nor `dropped` among its statuses: no entry ever leaves force",
-            schema.judged_kinds.join(", ")
+            judged.join(", ")
         ));
     }
     problems
@@ -270,11 +272,11 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             log_disagreement(&e.meta.status, &e.meta.log).map(|l| format!("{}: {l}", e.rel_path))
         })
         .collect();
-    // The box's own decisions, judged: a box with none reads no repository listing. When the
-    // documents cannot be listed or read, the decisions are not judged and a finding says so (a
+    // The entries the box judges: a box with none reads no repository listing. When the
+    // documents cannot be listed or read, the entries are not judged and a finding says so (a
     // check that skipped them would pass them).
     let judged = judge_box(root, &loaded).unwrap_or_else(|e| {
-        problems.push(format!("the decisions of this box were not judged: {e}"));
+        problems.push(format!("the entries of this box were not judged: {e}"));
         Vec::new()
     });
     let supersedes_target_live = judged
@@ -1042,6 +1044,28 @@ mod tests {
         assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
         assert!(
             f.problems[0].contains("judged_kinds") && f.problems[0].contains("note"),
+            "{:?}",
+            f.problems
+        );
+    }
+
+    // mutation: join `judged_kinds` (all listed) in the no-ending-status finding instead of `judged()`.
+    #[test]
+    fn a_box_that_judges_no_kind_gets_no_ending_status_finding_for_an_unjudgeable_one() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &judging_readme(
+                "[law, note]",
+                "judged_kinds: [note]\n",
+                "{new: open, done: terminal}",
+            ),
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        // `note` is not anchored, so the box judges nothing: one finding, about the unjudgeable kind.
+        assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
+        assert!(
+            !f.problems[0].contains("the box judges"),
             "{:?}",
             f.problems
         );

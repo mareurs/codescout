@@ -102,7 +102,7 @@ Costs, against the build-for-the-agent rules: it adds one readme key (a surface 
 - `judged_kinds` naming a kind outside `anchored_kinds`: one `check` finding, no panic.
 - A judged-kind box with neither `superseded` nor `dropped`: one `check` finding.
 - `decisions --at DATE` and `timeline` list no law.
-- The root all-box `decisions` view lists no law, and its text and JSON are the same as before.
+- The root all-box `decisions` view lists no law, and its text is the same as before. Its JSON gains `"kind": "decision"` on each entry, a field added for every view.
 - `codescout box <laws box> decisions` lists a stale law with `(law)` and its reason.
 - A box with a `law` kind and no `decision` kind is judged by `judge_box_with` and counted by the open view (the two guards).
 - The `decisions` text shows `(law)` for a law and no marker for a decision; the JSON has `kind`.

@@ -115,11 +115,11 @@ impl std::error::Error for EndedCollection {}
 
 /// The hot view of `loaded` as of `today`.
 ///
-/// `suspect` holds, by entry key, the first reason of each decision in force of this collection
-/// that has gone suspect (the caller judges them; this function reads no file). A suspect decision
+/// `suspect` holds, by entry key, the first reason of each judged entry in force of this collection
+/// that has gone suspect (the caller judges them; this function reads no file). A suspect entry
 /// whose status is live keeps its reason and carries the flag; one whose status is not live (a
-/// `done` decision, or a `blocked` one not yet due) is hot for being suspect. An entry that is
-/// not a decision, or not suspect, is not in the map and is ranked as before.
+/// `done` entry, or a `blocked` one not yet due) is hot for being suspect. An entry that its box
+/// does not judge, or that is not suspect, is not in the map and is ranked as before.
 ///
 /// Rank: revisit-due entries first, then the other entries; in each part the readme's `rank` and
 /// `sink` key first (see `ranking`), then flagged `open` entries (stale or suspect) and suspect
