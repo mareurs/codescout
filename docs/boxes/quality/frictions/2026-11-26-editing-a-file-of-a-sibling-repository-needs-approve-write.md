@@ -21,6 +21,10 @@ tool: edit_code / edit_file
 
 **Why it matters:** the same refusal has two remedies (approve_write or the ack path) and the response of a held edit looks like one that landed.
 
+**Reproduced 2026-11-26 on HEAD a29fbc78a-era build:** `edit_file` on a probe file in a sibling directory answered `pending_ack`, `reason`, `hint`, plus `wrote_to` (the project root) and `abs_path` (the probe file). `cat` showed the file unchanged.
+
+**Fix landed (one of three asks):** `4cf8b9827` (experiments), patch-id `fd36357bec1ddb11c63ef78b6e8eb8d70ff3efae`. A held write no longer carries `wrote_to` or `abs_path`, and its `reason` starts with `nothing was written:`. Test: `a_held_write_does_not_claim_a_checkout_or_a_path_it_did_not_write` (`src/tools/core/tests.rs`), red before the change with the two fields in the answer; 279 tests of `tools::core`, `outside_project` and `pending` pass after it. Not done: (1) two remedies for one refusal remain (`approve_write` and the ack replay; the worktree block uses `edit_file(ack=...)`, the outside-root hold uses `edit_file(path="@ack_...")`); (2) a grant for a sibling repository root does not cover its subdirectories. Not run live after the change.
+
 **Worth keeping:** one remedy per refusal; a held edit says in its first line that nothing was written; a grant for the repository root of a sibling checkout covers its subdirectories.
 
 ## Evidence (auto)
