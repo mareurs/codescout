@@ -4400,7 +4400,7 @@ const LAW_BOX: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [law, note]
 /// The box `l`, committed, with a git identity: one law anchored on `beta` and one note, both filed
 /// through `add` (the door gives them a catalog row). The code under `beta` then changes, so the
 /// anchor is stale. Returns the fixture and the keys of the law and of the note.
-fn law_repo() -> (Fixture, String, String) {
+fn law_repo_with(readme: &str) -> (Fixture, String, String) {
     let fx = repo_fixture();
     for (k, v) in [
         ("user.name", "t"),
@@ -4416,7 +4416,7 @@ fn law_repo() -> (Fixture, String, String) {
         &["config", "core.hooksPath", hooks.to_str().unwrap()],
     );
     put(&fx, "src/lib.rs", LIB_RS);
-    put(&fx, "docs/boxes/l/l/readme.md", LAW_BOX);
+    put(&fx, "docs/boxes/l/l/readme.md", readme);
     commit_all(&fx);
     let file = |args: &[&str], body: &str| {
         let out = boxed_stdin(&fx, args, body);
@@ -4450,6 +4450,14 @@ fn law_repo() -> (Fixture, String, String) {
     put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
     (fx, law, note)
 }
+
+/// The box `l` of [`LAW_BOX`] with a stale law, as [`law_repo_with`] builds it.
+fn law_repo() -> (Fixture, String, String) {
+    law_repo_with(LAW_BOX)
+}
+
+/// [`LAW_BOX`] that also judges its `law` entries.
+const JUDGED_LAW_BOX: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [law, note]\nanchored_kinds: [law]\njudged_kinds: [law]\nstatuses: {new: open, in-force: deferred, superseded: terminal, dropped: terminal}\ninitial_status: new\n---\nBody.\n";
 
 /// The args of an `edit` that replaces `old` by `new` in the entry `entry` of the box `l`.
 fn edit_args<'a>(entry: &'a str, old: &'a str, new: &'a str) -> [&'a str; 7] {
@@ -4543,6 +4551,55 @@ fn without_a_usage_db_the_run_writes_no_row_and_prints_the_same() {
     assert_eq!(a.status.code(), b.status.code());
     assert_eq!(text(&a.stdout), text(&b.stdout));
     assert_eq!(box_rows(&recorded).len(), 1);
+}
+
+// ---- a box that lists `judged_kinds` judges those kinds by their anchors ------------------------
+
+#[test]
+fn a_stale_law_is_judged_when_the_readme_lists_judged_kinds() {
+    let (fx, _, _) = law_repo_with(JUDGED_LAW_BOX);
+    let out = boxed(&fx, &["l", "decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("(law)") && shown.contains("suspect"),
+        "{shown}"
+    );
+    assert!(shown.contains("anchor src/lib.rs#beta changed"), "{shown}");
+}
+
+#[test]
+fn without_judged_kinds_a_law_is_not_judged() {
+    let (fx, _, _) = law_repo();
+    let shown = text(&boxed(&fx, &["l", "decisions"]).stdout);
+    assert!(shown.contains("0 in force, 0 suspect"), "{shown}");
+    let checked = text(&boxed(&fx, &["l", "check"]).stdout);
+    assert!(!checked.contains("suspect decisions"), "{checked}");
+}
+
+#[test]
+fn check_the_open_view_and_the_hot_view_flag_a_stale_law() {
+    let (fx, _, _) = law_repo_with(JUDGED_LAW_BOX);
+    let checked = text(&boxed(&fx, &["l", "check"]).stdout);
+    assert!(checked.contains("suspect decisions (1)"), "{checked}");
+    let open = text(&boxed(&fx, &["l"]).stdout);
+    assert!(
+        open.contains("decisions: 1 in force, 1 suspect (codescout box l decisions)"),
+        "{open}"
+    );
+    assert!(
+        open.contains("SUSPECT: anchor src/lib.rs#beta changed"),
+        "{open}"
+    );
+}
+
+#[test]
+fn the_root_decisions_view_and_decisions_at_list_no_law() {
+    let (fx, _, _) = law_repo_with(JUDGED_LAW_BOX);
+    let root = text(&boxed(&fx, &["decisions"]).stdout);
+    assert_eq!(root, "decisions: no box holds a decision\n");
+    let at = text(&boxed(&fx, &["l", "decisions", "--at", "2026-12-31"]).stdout);
+    assert!(!at.contains("Keep it"), "{at}");
 }
 
 #[test]

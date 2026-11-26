@@ -202,12 +202,13 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     let list = own_verbs(root, &loaded.address);
     let shadowed = shadowed(root, &loaded.address);
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
-    // Only a box whose readme declares the kind reads the repository's files for the line.
+    // Only a box whose readme declares a judged kind reads the repository's files for the line.
+    let judged = schema.judged();
     let decisions = schema
         .entry_kinds
         .iter()
-        .any(|kind| kind == "decision")
-        .then(|| super::timeline::box_decision_counts(root, &loaded.dir))
+        .any(|kind| judged.contains(&kind.as_str()))
+        .then(|| super::timeline::box_decision_counts(root, &loaded))
         .flatten();
     let pend = super::pending::read(root);
     let memories = memory_rows(&loaded);

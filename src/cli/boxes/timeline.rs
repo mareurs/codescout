@@ -581,12 +581,24 @@ fn at_json(boxes: &[AtBox], date: NaiveDate) -> Value {
 
 // ---- loading -------------------------------------------------------------------------------------
 
-/// The documents a call reads, and the box it is about (`None`: every box). `whole` loads every
-/// box even for one key: a chain that crosses boxes needs documents the box itself does not cite.
-fn load_scope(root: &Path, key: Option<&str>, whole: bool) -> Result<(DocSet, Option<Only>)> {
+/// The documents a call reads, the box it is about (`None`: every box) and the kinds that box judges
+/// (`decision` alone for every box). `whole` loads every box even for one key: a chain that crosses
+/// boxes needs documents the box itself does not cite.
+fn load_scope(
+    root: &Path,
+    key: Option<&str>,
+    whole: bool,
+) -> Result<(DocSet, Option<Only>, Vec<String>)> {
+    let mut kinds: Vec<String> = DECISIONS.iter().map(|k| k.to_string()).collect();
     let only = match key {
         Some(key) => {
             let loaded = load_collection_lenient(root, key)?;
+            kinds = loaded
+                .schema()
+                .judged()
+                .into_iter()
+                .map(String::from)
+                .collect();
             Some((loaded.address.collection.clone(), loaded.dir.clone()))
         }
         None => None,
@@ -595,7 +607,7 @@ fn load_scope(root: &Path, key: Option<&str>, whole: bool) -> Result<(DocSet, Op
         Some((_, dir)) if !whole => load::load_for_box(root, std::slice::from_ref(dir))?,
         _ => load::load_all_decision_boxes(root)?,
     };
-    Ok((set, only))
+    Ok((set, only, kinds))
 }
 
 fn outcome(json: bool, value: Value, text: String) -> Outcome {
@@ -616,12 +628,15 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
         Err(why) => return Ok(not_shown(json, &why)),
     };
     let out = (|| -> Result<Outcome> {
-        let (set, only) = load_scope(root, key, false)?;
-        let views = box_views(&set, only.as_ref(), &DECISIONS);
+        let (set, only, kinds) = load_scope(root, key, false)?;
         if let Some(date) = opts.at {
+            // History is decision-only: what was in force on a date is a chain of decisions.
+            let views = box_views(&set, only.as_ref(), &DECISIONS);
             let boxes = at_reports(&set, &views, only.as_ref(), date);
             return Ok(outcome(json, at_json(&boxes, date), at_text(&boxes, date)));
         }
+        let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+        let views = box_views(&set, only.as_ref(), &kinds);
         let hash = memoised(|target| load::hash_in_worktree(root, target));
         let boxes = reports(&set, &views, &hash);
         Ok(outcome(
@@ -662,17 +677,18 @@ fn judge_box_with(
     load_set: impl FnOnce() -> Result<DocSet>,
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
 ) -> Result<Vec<Judged>> {
+    let kinds = loaded.schema().judged();
     let holds = loaded
         .node()
         .entries
         .iter()
-        .any(|e| e.meta.entry_kind == load::DECISION_KIND);
+        .any(|e| kinds.contains(&e.meta.entry_kind.as_str()));
     if !holds {
         return Ok(Vec::new());
     }
     let set = load_set()?;
     let only: Only = (loaded.address.collection.clone(), loaded.dir.clone());
-    let views = box_views(&set, Some(&only), &DECISIONS);
+    let views = box_views(&set, Some(&only), &kinds);
     let Some(view) = views.first() else {
         return Ok(Vec::new());
     };
@@ -680,26 +696,37 @@ fn judge_box_with(
         .held
         .iter()
         .filter(|h| judge::in_force(h.meta))
-        .map(|h| Judged {
-            key: h.doc.key.clone(),
-            rel_path: h.doc.rel_path.clone(),
-            reasons: match judge::assess(&set, h.doc, hash) {
-                State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
-                State::Fresh | State::Unanchored => Vec::new(),
-            },
-            live_targets: judge::supersedes_target_live(&set, h.doc)
-                .into_iter()
-                .filter_map(|target| {
-                    let holder = set
-                        .decision_of(&target)?
-                        .placement
-                        .as_ref()?
-                        .address
-                        .collection
-                        .clone();
-                    Some((target, holder))
-                })
-                .collect(),
+        .map(|h| {
+            let decision = h.meta.entry_kind == load::DECISION_KIND;
+            Judged {
+                key: h.doc.key.clone(),
+                rel_path: h.doc.rel_path.clone(),
+                reasons: match if decision {
+                    judge::assess(&set, h.doc, hash)
+                } else {
+                    judge::assess_anchors(h.meta, hash)
+                } {
+                    State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
+                    State::Fresh | State::Unanchored => Vec::new(),
+                },
+                live_targets: if decision {
+                    judge::supersedes_target_live(&set, h.doc)
+                        .into_iter()
+                        .filter_map(|target| {
+                            let holder = set
+                                .decision_of(&target)?
+                                .placement
+                                .as_ref()?
+                                .address
+                                .collection
+                                .clone();
+                            Some((target, holder))
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+            }
         })
         .collect())
 }
@@ -716,14 +743,15 @@ pub fn suspect_reasons(root: &Path, loaded: &LoadedCollection) -> BTreeMap<Key, 
         .collect()
 }
 
-/// `(in force, suspect)` of the decisions in the box folder `dir` (repo-relative), for the open
-/// view; `None` when the box holds no decision, and when its documents cannot be read (the open
-/// view then shows no such line rather than a failure).
-pub fn box_decision_counts(root: &Path, dir: &str) -> Option<(usize, usize)> {
+/// `(in force, suspect)` of the entries the box `loaded` judges, for the open view; `None` when the
+/// box holds none, and when its documents cannot be read (the open view then shows no such line
+/// rather than a failure).
+pub fn box_decision_counts(root: &Path, loaded: &LoadedCollection) -> Option<(usize, usize)> {
+    let dir = loaded.dir.as_str();
     let set = load::load_for_box(root, &[dir.to_string()]).ok()?;
     let key = Key::parse(dir.rsplit('/').next()?).ok()?;
     let only: Only = (key, dir.to_string());
-    let views = box_views(&set, Some(&only), &DECISIONS);
+    let views = box_views(&set, Some(&only), &loaded.schema().judged());
     let view = views.first().filter(|v| !v.held.is_empty())?;
     let hash = memoised(|target| load::hash_in_worktree(root, target));
     let boxes = reports(&set, std::slice::from_ref(view), &hash);
@@ -986,7 +1014,7 @@ pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> 
         Err(why) => return Ok(not_shown(json, &why)),
     };
     let out = (|| -> Result<Outcome> {
-        let (set, only) = load_scope(root, key, opts.entry.is_some())?;
+        let (set, only, _) = load_scope(root, key, opts.entry.is_some())?;
         let (span, items) = match &opts.entry {
             Some(wanted) => {
                 let views = box_views(&set, only.as_ref(), &DECISIONS);
@@ -1130,6 +1158,33 @@ mod tests {
         assert_eq!(loads.get(), 1);
         assert_eq!(judged.len(), 1);
         assert!(judged[0].reasons.is_empty());
+    }
+
+    const LAW_README: &str = "---\ntitle: S\nlifetime: ledger\nentry_kinds: [law]\nanchored_kinds: [law]\njudged_kinds: [law]\nstatuses: {new: open, superseded: terminal, dropped: terminal}\ninitial_status: new\n---\nBody.\n";
+
+    #[test]
+    fn a_box_that_judges_a_law_judges_it_and_one_that_does_not_never_loads() {
+        let text = law("Keep", "new", "2026-11-01", &anchored("src/a.rs", '1'), "");
+        let (_dir, loaded) = loaded_box(LAW_README, &[("2026-11-01-keep", text.clone())]);
+        let docs = set(&[(
+            "docs/boxes/s/s/2026-11-01-keep.md".to_string(),
+            text.clone(),
+        )]);
+        let judged = judge_box_with(&loaded, || Ok(docs), &|_| hash_of('2')).unwrap();
+        assert_eq!(judged.len(), 1);
+        assert_eq!(judged[0].reasons, ["anchor src/a.rs changed"]);
+        assert!(judged[0].live_targets.is_empty());
+
+        // The same box without `judged_kinds` judges no law: nothing is listed or hashed.
+        let plain = LAW_README.replace("judged_kinds: [law]\n", "");
+        let (_dir, loaded) = loaded_box(&plain, &[("2026-11-01-keep", text)]);
+        let judged = judge_box_with(
+            &loaded,
+            || panic!("a box that judges no law lists nothing"),
+            &|_| panic!("a box that judges no law hashes nothing"),
+        )
+        .unwrap();
+        assert!(judged.is_empty());
     }
 
     #[test]
