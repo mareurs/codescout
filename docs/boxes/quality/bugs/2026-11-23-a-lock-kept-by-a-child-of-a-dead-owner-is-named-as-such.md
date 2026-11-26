@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such failed once in the lean lane of the gate and passes alone
+closed: 2026-11-26
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
 - '2026-11-26 open -> landed codescout:anonymous'
+- '2026-11-26 edited:unverified codescout:anonymous'
+- '2026-11-26 landed -> fixed codescout:anonymous'
 status_since: 2026-11-26
-unverified: that the walk of /proc took more than 400 ms in the failing gate runs; the 1 ms experiment shows the message shape and not the load; 2 of 4 full gate runs failed on it
+unverified: WITHDRAWN — The historical gate has no scan-duration trace. The installed smoke verifies the missing-owner case and the revised regression covers an explicit open-scan cutoff.
 ---
 
 **Summary:** The test `tools::native_provenance_fence::tests::a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such` (`src/tools/native_provenance_fence/tests.rs:200`) failed once in a full `./scripts/gate.sh` run. It passes alone and in every other run seen. It reds the gate for the session that meets it.
@@ -39,3 +42,7 @@ unverified: that the walk of /proc took more than 400 ms in the failing gate run
 - **patch-id:** `8870040bef9948feab57a79857d98f2e487449d9`
 - **SHA:** `ab06352b2f55cfacf946a04752e230ce935e6d72` (`experiments`)
 - **patch-id:** `91c7d462aac7db0e468098eefccf433654f2f632`
+
+## Closed
+
+Verified the installed Codescout binary at ~/.cargo/bin/codescout, build da27d731cac0fb49f275fd3dd1d24198b73240a8. Its revision contains both integrated commits. In two fresh MCP processes, a live child inherited a real exclusive flock from its exited parent in a scratch checkout. The refusal named the original parent and the child with normal procfs and with /proc/locks returning an empty view to the test process. The command body was blocked in both cases. Under the same empty view, the former build 62ad00474 named the child and omitted the original parent. The existing conversation still had the old MCP process mapped at the time of verification.
