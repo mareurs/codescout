@@ -1,16 +1,21 @@
 ---
 kind: entry
-status: inbox
+status: open
 title: Keyless box show directs callers to the root ledger for an entry found in another collection
 created: 2026-11-26
 entry_kind: friction
+fr: FR-17
 friction_kind: discoverability
 log:
 - '2026-11-26 inbox created codescout:anonymous'
+- '2026-11-26 inbox -> open codescout:anonymous'
+- '2026-11-26 edited:fr codescout:anonymous'
 severity: low
 status_since: 2026-11-26
 tool: codescout box show
 ---
+
+## FR-17 — Keyless box show directs callers to the root ledger for an entry found in another collection
 
 **Observed:** Global `codescout box find` can return an entry from any live collection. Passing that entry's key to `codescout box show` searches `runtime/runtime` and a miss instructs the caller to list that ledger. The caller needs the collection shown on the find row. The suggestion adds a recovery step and points away from the successful scoped call.
 
