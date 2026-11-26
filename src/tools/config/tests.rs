@@ -239,6 +239,64 @@ async fn rendezvous_gate_open_withholds_the_rearm_a_shut_gate_performs() {
     );
 }
 
+/// Measured 2026-11-26, 48 h of `usage.db`: 14 of the 26 same-process `project_switch`
+/// re-sends of the bootstrap guide went to the session's own home root. The model got that
+/// guide when the session opened, so the way back home repeats text it already holds. A
+/// foreign root still re-arms it. A compaction does not go through here: `post_compact`
+/// clears the whole ledger.
+#[tokio::test]
+async fn returning_to_the_home_root_does_not_resend_the_bootstrap_guide() {
+    use crate::prompts::SESSION_OPENING_GUIDE;
+    let home = tempdir().unwrap();
+    let foreign = tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".codescout")).unwrap();
+    std::fs::create_dir_all(foreign.path().join(".codescout")).unwrap();
+
+    let mut led = crate::tools::guide_ledger::GuideLedger::default();
+    led.insert(SESSION_OPENING_GUIDE.to_string());
+    led.set_rendezvous_active(true);
+    let ctx = ToolContext {
+        agent: Agent::new(Some(home.path().to_path_buf())).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(led)),
+        workspace_override: None,
+    };
+
+    // Away to a foreign root: the guide is re-armed. Without this half, the assertion
+    // below would also pass if activate had stopped touching the ledger.
+    ActivateProject
+        .call(json!({ "path": foreign.path().to_str().unwrap() }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        !ctx.guide_hints_emitted
+            .lock()
+            .contains(SESSION_OPENING_GUIDE),
+        "a switch to a foreign root must still re-arm the bootstrap guide"
+    );
+
+    // The model is sent the guide for the foreign root, then walks back home.
+    ctx.guide_hints_emitted
+        .lock()
+        .insert(SESSION_OPENING_GUIDE.to_string());
+    ActivateProject
+        .call(json!({ "path": home.path().to_str().unwrap() }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        ctx.guide_hints_emitted
+            .lock()
+            .contains(SESSION_OPENING_GUIDE),
+        "the way back to the home root must not re-arm a guide the session opened with"
+    );
+}
+
 #[tokio::test]
 async fn activate_replaces_previous_project() {
     let dir1 = tempdir().unwrap();
