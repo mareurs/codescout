@@ -1984,6 +1984,78 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
     let check = boxed(&fx, &["my-stream", "check"]);
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
+
+#[test]
+fn box_check_guides_helper_scripts_to_entry_files_and_reports_invalid_entries() {
+    let fx = repo_fixture();
+    let root = boxed(&fx, &["new", "runtime", "--title", "Runtime"]);
+    assert_eq!(root.status.code(), Some(0), "{}", text(&root.stdout));
+    let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "Notes"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+
+    let collection = fx.root.join("docs/boxes/work/notes");
+    let scripts = collection.join("scripts/evidence_agent_eval");
+    std::fs::create_dir_all(scripts.join("fixtures/local-corpus")).unwrap();
+    std::fs::write(scripts.join("acceptance.py"), "print('fixture')\n").unwrap();
+    std::fs::write(
+        scripts.join("fixtures/local-corpus/area.md"),
+        "# Example corpus\n",
+    )
+    .unwrap();
+
+    let misplaced = boxed(&fx, &["work/notes", "check"]);
+    let shown = text(&misplaced.stdout);
+    assert_eq!(misplaced.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("acceptance.py") && shown.contains("area.md"),
+        "{shown}"
+    );
+    assert_eq!(
+        shown.matches("Move helper scripts and fixtures").count(),
+        1,
+        "{shown}"
+    );
+    assert!(shown.contains("files/<entry-key>/"), "{shown}");
+
+    let files = collection.join("files/evaluation");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::rename(scripts, files.join("evidence_agent_eval")).unwrap();
+    std::fs::write(
+        collection.join("evaluation.md"),
+        concat!(
+            "---\nkind: entry\nentry_kind: win\ntitle: Evaluation\nstatus: open\n",
+            "created: 2026-11-26\nstatus_since: 2026-11-26\n",
+            "log:\n- '2026-11-26 open created codescout:fixture'\n---\n",
+            "\n[Runner](files/evaluation/evidence_agent_eval/acceptance.py)\n",
+            "\n[Corpus](files/evaluation/evidence_agent_eval/fixtures/local-corpus/area.md)\n",
+        ),
+    )
+    .unwrap();
+    for args in [&["work/notes", "check"][..], &["check"][..]] {
+        let clean = boxed(&fx, args);
+        assert_eq!(
+            clean.status.code(),
+            Some(0),
+            "{args:?}: {}\n{}",
+            text(&clean.stdout),
+            text(&clean.stderr)
+        );
+    }
+
+    std::fs::write(collection.join("broken.md"), "# Missing entry metadata\n").unwrap();
+    let broken = boxed(&fx, &["work/notes", "check"]);
+    let shown = text(&broken.stdout);
+    assert_eq!(broken.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("broken.md") && shown.contains("required field `entry_kind` is missing"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("Move helper scripts and fixtures"),
+        "{shown}"
+    );
+}
+
 #[test]
 fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_entry() {
     let fx = repo_fixture();

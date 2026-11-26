@@ -37,9 +37,11 @@ use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, resolve, LoadedCollection, Unread,
 };
+use crate::librarian::lifecycle::layout::PlacementError;
 use crate::librarian::lifecycle::log::log_disagreement;
 use crate::librarian::lifecycle::relations::relation_labels;
 use crate::librarian::lifecycle::schema::CollectionSchema;
+use crate::librarian::lifecycle::tree::TreeProblem;
 
 /// The status `promote` writes, and the label of the line that names where the entry went.
 const PROMOTED: &str = "promoted";
@@ -296,6 +298,20 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     } else {
         Vec::new()
     };
+    let scripts_dir = format!("{}/scripts/", loaded.dir);
+    if loaded.tree.problems.iter().any(|problem| {
+        matches!(
+            problem,
+            TreeProblem::Placement(
+                PlacementError::NotMarkdown(path) | PlacementError::OutsideCollection(path)
+            ) if path.starts_with(scripts_dir.as_str())
+        )
+    }) {
+        notes.push(
+            "Move helper scripts and fixtures from `scripts/` to `files/<entry-key>/` under the entry that owns them."
+                .to_string(),
+        );
+    }
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
     let promoted_without_target = promoted_without_target(root, &loaded);
