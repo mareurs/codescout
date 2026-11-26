@@ -58,6 +58,12 @@ On 2026-11-26 UTC, host `journalctl -k` recorded the first amdgpu graphics-ring 
 
 The reset immediately precedes the transport failure. The available logs do not identify the Python process's exit or what triggered the GPU reset. At follow-up, the container's `memory.events` and `memory.events.local` both reported zero `oom_kill` events.
 
+## Recovery observation
+
+The next read-only check found `codescout-sparse-amd` healthy, with Docker reporting a new start at 2026-11-26 09:26:34 UTC. The direct `/health` and `/embed_sparse` requests both returned 200, and the sparse request returned a JSON list. Replaying `semantic_search(query="CodeScoutServer call_tool_inner route MCP tool call handler", limit=2)` through the same Codex session returned the target in `src/server.rs`.
+
+This records service recovery. The sparse router had already restarted when the probe ran. The cause of the original outage and any automatic recovery behavior remain open.
+
 ## Fix
 
 Pending.
