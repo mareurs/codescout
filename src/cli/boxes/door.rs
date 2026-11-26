@@ -212,22 +212,15 @@ mod tests {
     use crate::memory::intent::boxes::{box_add, box_list, box_now};
     use crate::tools::RecoverableError;
 
-    /// A git checkout in a tempdir with the box `probe` written to disk by hand, so the catalog has
-    /// no row for its readme, and a librarian context whose current project is the checkout, as
+    /// An opted-in git checkout in a tempdir with the box `probe` committed by hand, so the catalog
+    /// has no row for its readme, and a librarian context whose current project is the checkout, as
     /// `open_ctx` resolves it.
     fn checkout_with_a_box() -> (TempDir, PathBuf, ToolContext) {
-        let tmp = TempDir::new().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
-        std::fs::create_dir_all(root.join(".codescout")).unwrap();
-        git2::Repository::init(&root).unwrap();
-        let dir = root.join("docs/boxes/probe/probe");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("readme.md"),
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
+            "docs/boxes/probe/probe/readme.md",
             "---\nkind: collection\ntitle: Probe\nlifetime: ledger\nentry_kinds: [finding, question]\n\
              statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
-        )
-        .unwrap();
+        )]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
@@ -235,6 +228,7 @@ mod tests {
                 path: root.clone(),
             })
             .with_current_project(Arc::new(project))
+            .with_derived_reads()
             .build();
         (tmp, root, ctx)
     }
@@ -250,7 +244,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("add through the librarian door: {e:#}"));
         let path = added["entry"]["path"].as_str().unwrap().to_string();
         assert!(
-            path.starts_with(&format!("{}/docs/boxes/probe/probe/", root.display())),
+            path.starts_with("docs/boxes/probe/probe/"),
             "the entry is filed in the box folder of the door's root: {added}"
         );
 
@@ -261,7 +255,7 @@ mod tests {
         box_now(&door, "probe", "First probe", "measuring")
             .await
             .unwrap_or_else(|e| panic!("now through the librarian door: {e:#}"));
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = std::fs::read_to_string(root.join(&path)).unwrap();
         assert!(text.contains("## Now\n\nmeasuring"), "{text}");
     }
 
@@ -712,7 +706,7 @@ mod tests {
             .unwrap();
         assert_eq!(done["anchors"], json!(1), "{done}");
         let path = decision["entry"]["path"].as_str().unwrap();
-        let text = std::fs::read_to_string(path).unwrap();
+        let text = std::fs::read_to_string(root.join(path)).unwrap();
         assert!(
             text.contains(&format!("- {}", anchor.render()))
                 || text.contains(&format!("- '{}'", anchor.render())),

@@ -419,6 +419,7 @@ fn a_scoped_miss_carries_scoped_miss_tier_like_the_mcp_body() {
     );
     assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
     let id = named(&printed(&created));
+    opt_in(&fx);
 
     let out = door(
         &fx,
@@ -1358,6 +1359,33 @@ fn door_with(fx: &Fixture, args: &[&str], stdin: &[u8]) -> Output {
 }
 
 /// The text of `rel` in the fixture project.
+/// Opts the checkout in to the derived index (a committed root `.gitignore` line), once the
+/// documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their hex ids.
+fn opt_in(fx: &Fixture) {
+    let root = fx.project.path();
+    if !root.join(".git/HEAD").exists() {
+        std::fs::remove_dir_all(root.join(".git")).unwrap();
+        git(root, &["init", "-q"]);
+    }
+    std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "opt in",
+        ],
+    );
+}
+
 fn project_file(fx: &Fixture, rel: &str) -> String {
     std::fs::read_to_string(fx.project.path().join(rel)).unwrap()
 }
@@ -1443,6 +1471,7 @@ fn a_stdin_input_takes_a_file_text_source() {
 fn a_body_from_stdin_is_written_byte_for_byte() {
     let fx = fixture(5);
     let id = create_spec(&fx, "docs/raw.md", "Raw");
+    opt_in(&fx);
     let body = "Run `ls` in C:\\temp\\new and $HOME.\nIt's \"fine\".\n\tindented\n";
     let out = door_with(
         &fx,
@@ -1476,6 +1505,7 @@ fn two_body_edits_from_two_files_land_in_one_call() {
     );
     assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
     let id = printed(&created)["id"].as_str().unwrap().to_owned();
+    opt_in(&fx);
     let sources = tempfile::tempdir().unwrap();
     let (a, b) = (sources.path().join("a.md"), sources.path().join("b.md"));
     std::fs::write(&a, "new a with C:\\temp\n").unwrap();
@@ -2013,6 +2043,7 @@ fn short_form_body_from_stdin_keeps_the_bytes() {
         String::from_utf8_lossy(&out.stderr)
     );
     let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    opt_in(&fx);
     let read = || {
         let got = door(&fx, &json!({"action": "get", "id": id, "full": true}));
         printed(&got)["body"].as_str().unwrap().to_owned()
@@ -2050,6 +2081,7 @@ fn short_form_rows_name_their_form() {
     );
     assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
     let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    opt_in(&fx);
     for args in [
         vec!["get", id.as_str()],
         vec!["find", "--kind", "spec"],

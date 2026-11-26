@@ -2061,6 +2061,7 @@ mod tests {
             .find(|t| t.name() == "doc")
             .expect("the `doc` tool must be registered");
         let ctx = core_ctx(&root).await;
+        FIXTURE_ROOT.with(|r| *r.borrow_mut() = root.clone());
         Fixture {
             _tmp: tmp,
             root,
@@ -2152,8 +2153,17 @@ mod tests {
             .to_string()
     }
 
+    thread_local! {
+        /// The root of the fixture this test thread built last: what a relative path of a derived
+        /// answer is read against.
+        static FIXTURE_ROOT: std::cell::RefCell<PathBuf> = const { std::cell::RefCell::new(PathBuf::new()) };
+    }
+
     fn read(path: &str) -> String {
-        std::fs::read_to_string(path).unwrap()
+        // A derived answer names a file by its path below the checkout, not an absolute one.
+        let root = FIXTURE_ROOT.with(|r| r.borrow().clone());
+        let full = root.join(path);
+        std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("read {full:?}: {e}"))
     }
 
     fn err_text(result: Result<Value>) -> String {
@@ -2354,7 +2364,7 @@ mod tests {
 
     #[tokio::test]
     async fn box_now_replaces_only_the_now_section() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
@@ -2369,7 +2379,10 @@ mod tests {
             before.replace("old state", "fresh state"),
             "only the Now section's text changed, byte for byte, frontmatter included"
         );
-        assert_eq!(answer["entry"]["path"], json!(path), "{answer}");
+        assert!(
+            answer["entry"]["path"].as_str().unwrap().ends_with(&path),
+            "{answer}"
+        );
         assert_eq!(answer["committed"], json!(false), "{answer}");
     }
 
@@ -2398,7 +2411,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_add_over_the_cap_with_sections_files_an_index_and_one_child_per_section() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         set_cap(&fx, "notes", 200);
 
@@ -2567,7 +2580,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_split_leaves_room_for_the_part_of_line() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         set_cap(&fx, "notes", 200);
         // The text of a section is its body and a newline: `cap - 10` bytes fit alone, not with the line.
@@ -2602,7 +2615,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_split_section_that_fits_with_its_part_of_line_exactly_is_filed() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         set_cap(&fx, "notes", 200);
         // Index key `YYYY-MM-DD-big` is 14 B, the line 20 B more: the text without its newline has
@@ -2692,7 +2705,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_edit_of_an_entry_over_the_cap_that_does_not_grow_it_passes() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let path = path_of(
             &add(
@@ -2715,7 +2728,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_of_an_entry_over_the_cap_passes() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let path =
             path_of(&add(&fx, "notes", "Long note", &format!("{}\n", "L".repeat(400))).await);
@@ -2758,7 +2771,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_write_answer_names_its_bytes_and_the_cap() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "capped").await;
         set_cap(&fx, "capped", 200);
         make_box(&fx, "free").await;
@@ -3192,7 +3205,7 @@ mod tests {
 
     #[tokio::test]
     async fn box_now_adds_a_now_section_when_missing() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", "## Goal\n\nship it\n").await);
         let before = read(&path);
@@ -3335,7 +3348,7 @@ mod tests {
 
     #[tokio::test]
     async fn box_close_writes_the_closed_section_and_the_status() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
@@ -3386,7 +3399,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_closed_entry_is_refused_a_second_close_for_every_terminal_status() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         for (title, first) in [("Shipped one", "done"), ("Dropped one", "dropped")] {
             let path = path_of(&add(&fx, "notes", title, SECTIONS).await);
@@ -3428,7 +3441,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_blocked_entry_is_closed_and_a_closed_entry_meets_the_status_check_first() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let parked = add(&fx, "notes", "Parked one", SECTIONS).await;
         fx.doc
@@ -3456,7 +3469,7 @@ mod tests {
     }
     #[tokio::test]
     async fn box_close_without_a_reason_sets_the_status_and_keeps_the_body_as_it_is() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
@@ -3510,7 +3523,7 @@ mod tests {
 
     #[tokio::test]
     async fn box_edit_with_two_live_entries_of_that_title_names_both_paths() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let a = add(&fx, "notes", "Cache policy", "one\n").await;
         let b = add(&fx, "notes", "Cache policy draft", "two\n").await;
@@ -3823,7 +3836,7 @@ mod tests {
     /// changes the section.
     #[tokio::test]
     async fn a_box_write_on_an_entry_longer_than_one_read_names_the_doc_section_edit() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let mut body = String::from("## Now\n\nold state\n\n## Log\n\n");
         for n in 0..600 {
@@ -3831,7 +3844,8 @@ mod tests {
         }
         let answer = add(&fx, "notes", "Long entry", &body).await;
         let path = path_of(&answer);
-        let id = answer["entry"]["id"].as_str().unwrap().to_string();
+        // The hint addresses the entry by the hex id of its file.
+        let id = crate::librarian::tools::testfixture::id_at(&fx.root, &path);
         let before = read(&path);
 
         let err = err_text(box_now(&door(&fx).await, "notes", "Long entry", "new state").await);
@@ -3864,7 +3878,7 @@ mod tests {
 
     #[tokio::test]
     async fn box_edit_replaces_one_occurrence_in_the_entry_and_refuses_an_ambiguous_one() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
@@ -3934,7 +3948,7 @@ mod tests {
     // mutation: `box_set` writes the body, or the title, or a field, and not the others.
     #[tokio::test]
     async fn box_set_changes_a_declared_field_and_the_title_and_keeps_the_body() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box_with_severity(&fx, "notes").await;
         let answer = box_add(
             &door(&fx).await,
@@ -4273,7 +4287,7 @@ mod tests {
     // mutation: `box_set` skips the box's declarations, or writes before it has refused.
     #[tokio::test]
     async fn box_set_refuses_what_the_box_does_not_declare_and_writes_nothing() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box_with_severity(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
@@ -4333,7 +4347,7 @@ mod tests {
     // mutation: `box_set` lets `revisit_by` through for a status that has none, or never re-dates one.
     #[tokio::test]
     async fn box_set_moves_the_revisit_date_of_a_blocked_entry_and_refuses_one_on_an_open_entry() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box_with_severity(&fx, "notes").await;
         let blocked = file_entry(
             &door(&fx).await,
@@ -4348,7 +4362,10 @@ mod tests {
         )
         .await
         .unwrap_or_else(|e| panic!("filing the blocked entry: {e:#}"));
-        let blocked_path = blocked["abs_path"].as_str().unwrap().to_string();
+        let blocked_path = blocked["rel_path"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{blocked}"))
+            .to_string();
 
         box_set(
             &door(&fx).await,
@@ -4386,7 +4403,7 @@ mod tests {
     #[tokio::test]
     async fn box_set_refuses_a_title_that_another_live_entry_has_and_a_valid_part_beside_a_bad_one()
     {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box_with_severity(&fx, "notes").await;
         let a = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let b = path_of(&add(&fx, "notes", "Retry budget", SECTIONS).await);
@@ -4649,7 +4666,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_closed_entry_is_not_listed_and_close_still_finds_it() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         add(&fx, "notes", "Open one", "a\n").await;
         add(&fx, "notes", "Closed one", "b\n").await;
@@ -4692,7 +4709,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_live_entry_wins_over_a_closed_one_of_its_title() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let closed = path_of(&add(&fx, "notes", "Cache policy", "old\n").await);
         box_close(&door(&fx).await, "notes", "Cache policy", "done", "shipped")
@@ -4766,7 +4783,7 @@ mod tests {
 
     #[tokio::test]
     async fn box_list_counts_the_closed_and_archived_entries_it_leaves_out_in_every_answer() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         add(&fx, "notes", "Open one", "a\n").await;
         add(&fx, "notes", "Closed one", "b\n").await;
@@ -4806,7 +4823,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_listing_names_the_closed_archived_and_unparsed_entries_it_hides() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         add(&fx, "notes", "Closed one", "a\n").await;
         box_close(&door(&fx).await, "notes", "Closed one", "done", "shipped")
@@ -4851,7 +4868,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_query_by_meaning_returns_a_closed_entry_with_its_status_and_claims_no_liveness() {
-        let fx = fixture().await;
+        let fx = mixed_derived_fixture().await;
         make_box(&fx, "notes").await;
         make_box(&fx, "quiet").await;
         add(&fx, "notes", "Alpha one", "alpha\n").await;
@@ -4882,7 +4899,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_of_a_title_a_closed_entry_of_today_holds_names_that_entry() {
-        let fx = fixture().await;
+        let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         let closed = path_of(&add(&fx, "notes", "Cache policy", "old\n").await);
         box_close(&door(&fx).await, "notes", "Cache policy", "done", "shipped")

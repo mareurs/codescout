@@ -373,6 +373,7 @@ fn doc_update_status_archived_then_find_excludes() {
         .assert()
         .success();
     let id = extract_created_id(&String::from_utf8(create.get_output().stdout.clone()).unwrap());
+    opt_in(&work);
 
     run_cmd(&tmp)
         .current_dir(&work)
@@ -651,6 +652,42 @@ fn doc_augment_then_get_shows_the_prompt() {
 
 /// A throwaway repository: a `.git` directory and a project file, so the CLI resolves an active
 /// project and a key has a repository to resolve in. The documents are created through the CLI.
+/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
+/// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
+fn opt_in(root: &std::path::Path) {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    if !root.join(".git/HEAD").exists() {
+        let _ = std::fs::remove_dir_all(root.join(".git"));
+        git(&["init", "-q"]);
+    }
+    std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "opt in",
+    ]);
+}
+
 fn keyed_project(tmp: &TempDir) -> std::path::PathBuf {
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join(".git")).unwrap();
@@ -726,10 +763,11 @@ fn doc_update_by_key_works_through_the_cli() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     let created = create_note(&tmp, &work, "docs/conventions.md");
+    opt_in(&work);
 
     // Refused before this change: the CLI sent the key to `update::call` as if it were an id.
     let updated = doc_json(&tmp, &work, &["update", "conventions", "--status", "done"]);
-    assert_eq!(updated["id"], created["id"], "{updated}");
+    assert_eq!(updated["key"], "conventions", "{updated}");
     let got = doc_json(&tmp, &work, &["get", created["id"].as_str().unwrap()]);
     assert_eq!(got["status"], "done", "{got}");
 }
@@ -1136,6 +1174,7 @@ fn doc_and_call_doc_give_the_same_key_set_and_values_for_get_and_find() {
             .collect::<std::collections::BTreeSet<_>>(),
         "create: {created} vs {via_call}"
     );
+    opt_in(&work);
     let via_doc = doc_json(&tmp, &work, &["update", id, "--status", "done"]);
     let via_call = call(serde_json::json!({
         "action": "update", "id": id, "patch": {"status": "active"},

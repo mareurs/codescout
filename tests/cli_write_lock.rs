@@ -22,6 +22,42 @@ struct Fixture {
 }
 
 /// `write_lock_timeout_secs` is the budget the child waits for the lock before it refuses.
+/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
+/// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
+fn opt_in(root: &std::path::Path) {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    if !root.join(".git/HEAD").exists() {
+        let _ = std::fs::remove_dir_all(root.join(".git"));
+        git(&["init", "-q"]);
+    }
+    std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "opt in",
+    ]);
+}
+
 fn fixture(write_lock_timeout_secs: u64) -> Fixture {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(project.path().join(".git")).unwrap();
@@ -164,6 +200,7 @@ fn a_cli_update_waits_for_the_lock_and_keeps_the_other_writers_bytes() {
         .unwrap_or_else(|| panic!("create --json names the document id:\n{created_json}"))
         .to_owned();
     assert!(doc.exists(), "the create wrote docs/t.md");
+    opt_in(fx.project.path());
 
     // (1) This process takes the project lock.
     let lock = hold_the_lock(fx.project.path(), "codescout:sid-beta append_entry");

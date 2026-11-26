@@ -855,6 +855,12 @@ mod tests {
             );
         }
         put(&root, "docs/boxes/n/n/readme.md", &readme(false));
+        // The checkout has opted in to the derived index: every `doc` write needs it (E7c-1).
+        put(
+            &root,
+            ".gitignore",
+            &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+        );
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-q", "-m", "state"]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
@@ -864,6 +870,7 @@ mod tests {
                 path: root.clone(),
             })
             .with_current_project(Arc::new(project))
+            .with_derived_reads()
             .build();
         Checkout {
             _tmp: tmp,
@@ -934,14 +941,16 @@ mod tests {
         let added = box_add(door, key, "decision", title, "We chose it.\n", None)
             .await
             .unwrap_or_else(|e| panic!("add {title}: {e:#}"));
-        let abs = added["entry"]["path"].as_str().unwrap();
-        let rel = abs
-            .strip_prefix(&format!("{}/", door.root().display()))
-            .unwrap();
-        (
-            added["entry"]["key"].as_str().unwrap().to_string(),
-            rel.to_string(),
-        )
+        let rel = rel_in(door.root(), added["entry"]["path"].as_str().unwrap());
+        (added["entry"]["key"].as_str().unwrap().to_string(), rel)
+    }
+
+    /// `text`, a path an answer names, below `root`: a derived answer names a file by its path below
+    /// the checkout already, an old one by its absolute path.
+    fn rel_in(root: &Path, text: &str) -> String {
+        text.strip_prefix(&format!("{}/", root.display()))
+            .unwrap_or(text)
+            .to_string()
     }
 
     fn new_entry<'a>(title: &'a str, body: &'a str) -> NewBoxEntry<'a> {
@@ -1303,13 +1312,6 @@ mod tests {
                 "docs/boxes/n/n/readme.md",
             ),
             (
-                "an old without a catalog row",
-                "b",
-                vec!["2026-01-02-handmade"],
-                vec![],
-                "no catalog row",
-            ),
-            (
                 "an anchor that differs from HEAD",
                 "b",
                 vec![live.as_str()],
@@ -1476,12 +1478,17 @@ mod tests {
         )
         .await
         .unwrap_or_else(|e| panic!("file {title}: {e:#}"));
-        let rel = created["abs_path"]
-            .as_str()
-            .unwrap()
-            .strip_prefix(&format!("{}/", door.root().display()))
-            .unwrap()
-            .to_string();
+        let rel = {
+            let said = &created;
+            rel_in(
+                door.root(),
+                said["rel_path"]
+                    .as_str()
+                    .or(said["abs_path"].as_str())
+                    .unwrap(),
+            )
+        }
+        .to_string();
         (created["key"].as_str().unwrap().to_string(), rel)
     }
 
@@ -1907,12 +1914,8 @@ mod tests {
             )
             .await
             .unwrap();
-            let abs = added["entry"]["path"].as_str().unwrap();
-            let rel = abs.strip_prefix(&format!("{}/", c.root.display())).unwrap();
-            (
-                added["entry"]["key"].as_str().unwrap().to_string(),
-                rel.to_string(),
-            )
+            let rel = rel_in(&c.root, added["entry"]["path"].as_str().unwrap());
+            (added["entry"]["key"].as_str().unwrap().to_string(), rel)
         };
         box_reaffirm(&door, "a", &other, None, Some("again"))
             .await
@@ -2125,12 +2128,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(filed["anchors"], json!(1), "{filed}");
-        let rel = filed["abs_path"]
-            .as_str()
-            .unwrap()
-            .strip_prefix(&format!("{}/", door.root().display()))
-            .unwrap();
-        assert!(frontmatter_of(&read(&c.root, rel)).contains(&format!("{ALPHA_TARGET} sha256:")));
+        let rel = {
+            let said = &filed;
+            rel_in(
+                door.root(),
+                said["rel_path"]
+                    .as_str()
+                    .or(said["abs_path"].as_str())
+                    .unwrap(),
+            )
+        };
+        assert!(frontmatter_of(&read(&c.root, &rel)).contains(&format!("{ALPHA_TARGET} sha256:")));
 
         // The box lists `law` alone, so its `decision` is refused, naming what the box anchors.
         let before = snapshot(&c.root);

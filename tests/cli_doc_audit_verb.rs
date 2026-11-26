@@ -77,6 +77,42 @@ fn doc(fx: &Fixture, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
+/// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
+fn opt_in(root: &std::path::Path) {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    if !root.join(".git/HEAD").exists() {
+        let _ = std::fs::remove_dir_all(root.join(".git"));
+        git(&["init", "-q"]);
+    }
+    std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "opt in",
+    ]);
+}
+
 fn create(fx: &Fixture, rel_path: &str) -> String {
     let out = doc(
         fx,
@@ -121,6 +157,7 @@ fn every_cli_doc_write_verb_leaves_its_doc_action_in_the_audit_trail() {
 
     let a = create(&fx, "docs/a.md");
     let b = create(&fx, "docs/b.md");
+    opt_in(fx.project.path());
     doc(&fx, &["update", &a, "--status", "done"]);
     doc(
         &fx,

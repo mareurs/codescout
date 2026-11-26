@@ -4808,6 +4808,14 @@ mod tests {
 
         let (dir, server) = make_server().await;
         let root = std::fs::canonicalize(dir.path()).unwrap();
+        // A `doc` write needs an opted-in checkout (E7c-1); the opt-in is read per call.
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
         let mut ctx = crate::server::test_support::shared_ctx(&server);
         let original = format!("# Probe\n\n{}", "original line\n".repeat(40));
         let target = format!(
@@ -4885,7 +4893,11 @@ mod tests {
                         )
                         .await
                         .unwrap();
-                    let id = seeded["id"].as_str().expect("creation must return an id");
+                    // A derived create names the document by its key.
+                    let id = seeded["id"]
+                        .as_str()
+                        .or(seeded["key"].as_str())
+                        .expect("creation must return an id or a key");
                     (
                         json!({"action":"update","id":id,"patch":{"body":"tiny"}}),
                         json!({"action":"update","id":id,"patch":{"body":original.replace("original", "modified")}}),
@@ -12997,11 +13009,34 @@ pub(crate) mod test_support {
         project_toml: Option<&str>,
         root_name: Option<&str>,
     ) -> (tempfile::TempDir, CodeScoutServer) {
+        make_server_in_root_with(project_toml, root_name, false).await
+    }
+
+    /// `make_server`, with the project root an opted-in git checkout (the opt-in line committed):
+    /// a `doc` write needs one (E7c-1). A `doc(create)` there answers by `key`, and keeps no old row.
+    pub(crate) async fn make_opted_in_server() -> (tempfile::TempDir, CodeScoutServer) {
+        make_server_in_root_with(None, None, true).await
+    }
+
+    async fn make_server_in_root_with(
+        project_toml: Option<&str>,
+        root_name: Option<&str>,
+        opted_in: bool,
+    ) -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempdir().unwrap();
         let root = match root_name {
             Some(name) => dir.path().join(name),
             None => dir.path().to_path_buf(),
         };
+        if opted_in {
+            crate::librarian::derived::testkit::committed_checkout(
+                &root,
+                &[(
+                    ".gitignore",
+                    &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+                )],
+            );
+        }
         let codescout_dir = root.join(".codescout");
         std::fs::create_dir_all(&codescout_dir).unwrap();
         let ws_path = codescout_dir.join("librarian-workspace.toml");
@@ -13639,7 +13674,7 @@ mod guide_hint_tests {
     async fn a_cold_p50_session_stays_under_the_committed_cold_emission_byte_ceiling() {
         const COLD_CEILING: usize = 15_671;
         const ROOT_TOKEN: &str = "<ROOT>";
-        let (dir, server) = make_server().await;
+        let (dir, server) = crate::server::test_support::make_opted_in_server().await;
         let mut roots = vec![
             dir.path().to_string_lossy().into_owned(),
             to_forward_slash(dir.path()),
@@ -13678,7 +13713,8 @@ mod guide_hint_tests {
                 if label == "create" {
                     id = body["id"]
                         .as_str()
-                        .expect("create returns an id")
+                        .or(body["key"].as_str())
+                        .expect("create returns an id or a key")
                         .to_string();
                     shapes.extend([
                         ("get", json!({"action": "get", "id": id})),
@@ -13691,11 +13727,8 @@ mod guide_hint_tests {
                             json!({"action": "append_entry", "id": id, "id_prefix": "T"}),
                         ),
                         ("find", json!({"action": "find"})),
-                        (
-                            "move",
-                            json!({"action": "move", "id": id,
-                                        "new_rel_path": "docs/specs/p50-fixture-moved.md"}),
-                        ),
+                        // No `move`: it still takes the old arm, which needs an old-catalog row
+                        // that a derived `create` does not make (E7c-1).
                     ]);
                 }
             }
@@ -16642,6 +16675,19 @@ mod guide_hint_tests {
         (dir, server)
     }
 
+    /// Commit the opt-in line in the git checkout at `root` (made one here): the checkout reads
+    /// and writes `doc` through its derived index (E7c-1). The opt-in is read on every call, so a
+    /// server built before this call sees it.
+    fn opt_in(root: &std::path::Path) {
+        crate::librarian::derived::testkit::committed_checkout(
+            root,
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
+    }
+
     /// Create a spec artifact at `rel_path` and return its id.
     async fn gate_create_doc(server: &CodeScoutServer, rel_path: &str) -> String {
         let created = call_tool_checked(
@@ -16654,10 +16700,14 @@ mod guide_hint_tests {
             "create",
         )
         .await;
-        serde_json::from_str::<Value>(&created[0].as_text().expect("primary is text").text).unwrap()
-            ["id"]
+        let body =
+            serde_json::from_str::<Value>(&created[0].as_text().expect("primary is text").text)
+                .unwrap();
+        // A derived create (an opted-in checkout) names the document by its key.
+        body["id"]
             .as_str()
-            .expect("create response carries an id")
+            .or(body["key"].as_str())
+            .expect("create response carries an id or a key")
             .to_string()
     }
 
@@ -16792,6 +16842,8 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn a_forced_update_is_held_on_its_first_call() {
         let (dir, server) = gate_server().await;
+        // A `doc` write needs an opted-in checkout (E7c-1); the opt-in is read per call.
+        opt_in(dir.path());
         let id = gate_create_doc(&server, "docs/specs/upd-a.md").await;
         let file = dir.path().join("docs/specs/upd-a.md");
         let before = std::fs::read_to_string(&file).unwrap();
@@ -17480,7 +17532,8 @@ mod guide_hint_tests {
         let v: Value = serde_json::from_str(&primary.text).expect("primary block is JSON");
         v["id"]
             .as_str()
-            .expect("create response carries an id")
+            .or(v["key"].as_str())
+            .expect("create response carries an id or a key")
             .to_string()
     }
 
@@ -17879,7 +17932,9 @@ mod guide_hint_tests {
     /// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[tokio::test]
     async fn a_status_update_keeps_the_librarians_anti_wipe_sections_first() {
-        let (_dir, server) = make_server().await;
+        let (dir, server) = make_server().await;
+        // A `doc` write needs an opted-in checkout (E7c-1); the opt-in is read per call.
+        opt_in(dir.path());
         let primary = |out: &[rmcp::model::Content]| -> Value {
             serde_json::from_str(&out[0].as_text().expect("primary block is text").text)
                 .expect("primary block is JSON")
@@ -17904,9 +17959,11 @@ mod guide_hint_tests {
             }
         };
         fn primary_id(out: &[rmcp::model::Content]) -> String {
-            serde_json::from_str::<Value>(&out[0].as_text().unwrap().text).unwrap()["id"]
+            let body = serde_json::from_str::<Value>(&out[0].as_text().unwrap().text).unwrap();
+            body["id"]
                 .as_str()
-                .expect("create id")
+                .or(body["key"].as_str())
+                .expect("create id or key")
                 .to_string()
         }
         let bug_a = bug("status-seq-a").await;
@@ -18004,7 +18061,9 @@ mod guide_hint_tests {
     /// in this tier got the librarian's sections after it ran. This pins that behaviour.
     #[tokio::test]
     async fn the_anonymous_tier_still_gets_the_anti_wipe_sections_after_a_forced_status_update() {
-        let (_dir, server) = make_anonymous_server().await;
+        let (dir, server) = make_anonymous_server().await;
+        // A `doc` write needs an opted-in checkout (E7c-1); the opt-in is read per call.
+        opt_in(dir.path());
         let ctx = shared_ctx(&server);
         let created = call_tool(
             &server,
@@ -18018,9 +18077,11 @@ mod guide_hint_tests {
             }),
         )
         .await;
-        let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text).unwrap()["id"]
+        let body = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text).unwrap();
+        let id = body["id"]
             .as_str()
-            .expect("create id")
+            .or(body["key"].as_str())
+            .expect("create id or key")
             .to_string();
         assert!(
             ctx.guide_hints_emitted.lock().key().is_none(),
@@ -18836,6 +18897,14 @@ mod guide_hint_tests {
         // the mutation was run and never reconciled with it afterwards — 8 B and 8
         // characters wrong, in a comment whose whole job is to justify the fixture.
         let (dir, server) = make_server_with_root_prefix(FIXTURE_ROOT_PREFIX).await;
+        // A `doc` write needs an opted-in checkout (E7c-1); the opt-in is read per call.
+        crate::librarian::derived::testkit::committed_checkout(
+            dir.path(),
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
 
         // The fixture's own root, in EVERY rendering the banner might carry. Getting this
         // wrong is not hypothetical: the first version of this fix took only
@@ -18960,9 +19029,11 @@ mod guide_hint_tests {
         shape_total(&create_out);
         let primary = create_out[0].as_text().expect("primary block is text");
         let v: Value = serde_json::from_str(&primary.text).expect("primary block is JSON");
+        // A derived create names the document by its key, and by `id` only where no key addresses it.
         let id = v["id"]
             .as_str()
-            .expect("create response carries an id")
+            .or(v["key"].as_str())
+            .expect("create response carries an id or a key")
             .to_string();
 
         // `get` is the ONE shape expected to report 0 B here — not because the call
@@ -18992,15 +19063,8 @@ mod guide_hint_tests {
             .await,
         );
         shape_total(&call_tool_checked(&server, "doc", json!({"action": "find"}), "find").await);
-        shape_total(
-                &call_tool_checked(
-                    &server,
-                    "doc",
-                    json!({"action": "move", "id": id, "new_rel_path": "docs/specs/p50-fixture-moved.md"}),
-                    "move",
-                )
-                .await,
-            );
+        // No `move`: it still takes the old arm, which needs an old-catalog row that a derived
+        // `create` does not make (E7c-1).
 
         let whole = crate::prompts::topic_body("librarian").unwrap().len();
         assert!(

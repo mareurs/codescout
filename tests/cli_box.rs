@@ -647,6 +647,7 @@ fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
 #[test]
 fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
     let fx = fixture();
+    opt_in(&fx);
     box_with_verb(
         &fx,
         "tour",
@@ -931,13 +932,15 @@ fn a_refused_commit_step_leaves_an_error_row_that_says_why() {
 #[test]
 fn the_log_holds_through_the_door() {
     let fx = fixture();
+    opt_in(&fx);
     box_with_verb(
         &fx,
         "life",
         "import codescout\n\
          r = codescout.doc.create(collection=codescout.box.key(), kind='f', title='Life')\n\
-         codescout.doc.update(id=r['id'], patch={'status': 'waiting', 'extra': {'revisit_by': '2099-01-01'}})\n\
-         codescout.doc.update(id=r['id'], patch={'status': 'open'})\n\
+         doc_id = r.get('id') or r['key']\n\
+         codescout.doc.update(id=doc_id, patch={'status': 'waiting', 'extra': {'revisit_by': '2099-01-01'}})\n\
+         codescout.doc.update(id=doc_id, patch={'status': 'open'})\n\
          print(r['rel_path'])\n",
     );
     let out = boxed(&fx, &["l", "life"]);
@@ -4464,6 +4467,37 @@ fn superseded_on(created: &str, on: &str) -> String {
     )
 }
 
+/// Opts the checkout in to the derived index (the committed root `.gitignore` line): a `doc` write
+/// needs it (E7c-1). Keeps the `.hidden/` line a box `new` would otherwise add, and commits both.
+fn opt_in(fx: &Fixture) {
+    // `fixture()` marks its root with an empty `.git` directory: make it a repository.
+    if !fx.root.join(".git/HEAD").exists() {
+        std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+        git(&fx.root, &["init", "-q"]);
+    }
+    std::fs::write(
+        fx.root.join(".gitignore"),
+        ".hidden/\n/.codescout/derived.db*\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", ".gitignore"]);
+    git(
+        &fx.root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "opt in",
+        ],
+    );
+}
+
 fn commit_all(fx: &Fixture) {
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "state"]);
@@ -5563,6 +5597,7 @@ fn body_file(fx: &Fixture, text: &str) -> String {
 #[test]
 fn core_add_over_the_cap_files_the_children_and_commits_them_with_the_index() {
     let fx = fixture();
+    opt_in(&fx);
     identity_repo(&fx);
     let dir = fx.root.join("docs/boxes/capped/capped");
     std::fs::create_dir_all(&dir).unwrap();
@@ -5864,6 +5899,7 @@ fn run_printed_commit(fx: &Fixture, line: &str) -> std::process::Output {
 #[test]
 fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
     let rel = entry_rel(&key);
@@ -5965,6 +6001,7 @@ const PLAIN: &str = "---\ntitle: Plain\nlifetime: ledger\nentry_kinds: [note]\ns
 #[test]
 fn the_printed_line_commits_an_entry_that_git_does_not_track_yet() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     // A box whose readme does not say `commit: new-entries`: `add` leaves its entry untracked.
     let dir = fx.root.join("docs/boxes/plain/plain");
@@ -6137,6 +6174,7 @@ fn core_close_waits_for_the_write_lock_and_names_its_holder() {
 #[test]
 fn core_close_moves_an_entry_to_a_terminal_status_and_prints_a_commit_line_that_commits_it() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
     let rel = entry_rel(&key);
@@ -6247,6 +6285,7 @@ fn core_close_moves_an_entry_to_a_terminal_status_and_prints_a_commit_line_that_
 #[test]
 fn core_close_twice_the_second_is_refused_names_the_status_and_leaves_the_entry_alone() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
     let rel = entry_rel(&key);
@@ -6330,6 +6369,7 @@ fn promote_boxes(fx: &Fixture) -> String {
 #[test]
 fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_together() {
     let fx = fixture();
+    opt_in(&fx);
     let source = promote_boxes(&fx);
     let source_rel = format!("docs/boxes/notes/notes/{source}.md");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
@@ -6426,6 +6466,7 @@ fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_to
 #[test]
 fn promote_to_an_address() {
     let fx = fixture();
+    opt_in(&fx);
     identity_repo(&fx);
     collection_at(&fx, "quality/bugs", NOTES);
     collection_at(&fx, "knowledge/laws", LESSONS);
@@ -6500,6 +6541,7 @@ fn promote_to_an_address() {
 #[test]
 fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
     let fx = fixture();
+    opt_in(&fx);
     let source = promote_boxes(&fx);
     let out = boxed(&fx, &["notes", "promote", "cache rule", "--to", "lessons"]);
     let stdout = text(&out.stdout);
@@ -6666,6 +6708,7 @@ fn core_now_edit_and_close_on_an_entry_file_with_no_catalog_row_name_the_catalog
 #[test]
 fn a_now_run_and_its_refusal_are_recorded_as_call_box_rows_with_the_verb_and_the_reason() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     with_usage_db(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
@@ -6716,6 +6759,7 @@ fn a_now_run_and_its_refusal_are_recorded_as_call_box_rows_with_the_verb_and_the
 fn an_edit_and_a_close_run_and_their_refusals_are_recorded_as_call_box_rows_with_the_verb_and_the_reason(
 ) {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     with_usage_db(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
@@ -7137,6 +7181,7 @@ fn entry_text(fx: &Fixture, box_key: &str, key: &str) -> String {
 #[test]
 fn core_supersede_across_two_boxes_writes_both_files_and_prints_one_commit_line() {
     let fx = decision_repo();
+    opt_in(&fx);
     let old = add_a_decision(&fx, "a", "Old cache", &[]);
     commit_all(&fx);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
@@ -7270,6 +7315,7 @@ fn core_supersede_refuses_with_nothing_written_and_exits_2() {
 #[test]
 fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
     let fx = decision_repo();
+    opt_in(&fx);
     let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
     commit_all(&fx);
     // `alpha` changes and is committed: the decision is suspect.
@@ -8342,6 +8388,7 @@ fn keyless_add_files_an_entry_in_runtime() {
 #[test]
 fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let filed = |title: &str| {
         let out = boxed_stdin(
