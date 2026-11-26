@@ -763,9 +763,9 @@ impl CodeScoutServer {
         &self,
         tool_name: &str,
         input: &mut Value,
-    ) -> std::result::Result<(), crate::tools::RecoverableError> {
+    ) -> std::result::Result<Option<String>, crate::tools::RecoverableError> {
         let Some(raw) = input.as_object_mut().and_then(|m| m.remove("ack")) else {
-            return Ok(());
+            return Ok(None);
         };
         let handle = raw.as_str().unwrap_or_default().trim().to_string();
         let kept = if crate::tools::output_buffer::looks_like_ack_handle(&handle) {
@@ -829,7 +829,7 @@ impl CodeScoutServer {
             }
         }
         *input = replayed;
-        Ok(())
+        Ok(Some(handle))
     }
 
     /// `ledger` is the handle adoption resolved for this call. It is a parameter,
@@ -1935,21 +1935,24 @@ impl CodeScoutServer {
         // treats the call as the pinned call it now is. A bad handle is refused like a bad
         // pin: the recoverable answer, plus a usage row.
         // docs/issues/archive/2026-11-08-read-only-refusal-makes-the-agent-resend-the-whole-write.md
-        if let Err(refusal) = self.replay_ack(&req.name, &mut input) {
-            return Exit::Recorded(
-                self.refuse_pin(
-                    &req.name,
-                    &input,
-                    refusal,
-                    asserted_principal.as_deref(),
-                    asserted_conversation.as_deref(),
-                    native_root.as_deref(),
-                    asserted_agent,
-                    asserted_tool_use_id,
-                )
-                .await,
-            );
-        }
+        let replayed_ack = match self.replay_ack(&req.name, &mut input) {
+            Ok(handle) => handle,
+            Err(refusal) => {
+                return Exit::Recorded(
+                    self.refuse_pin(
+                        &req.name,
+                        &input,
+                        refusal,
+                        asserted_principal.as_deref(),
+                        asserted_conversation.as_deref(),
+                        native_root.as_deref(),
+                        asserted_agent,
+                        asserted_tool_use_id,
+                    )
+                    .await,
+                );
+            }
+        };
 
         // A `workspace=` pin that is not an existing directory, or whose project cannot be made
         // resident (an unparseable project.toml, an unopenable directory), is refused HERE,
@@ -2169,7 +2172,13 @@ impl CodeScoutServer {
             asserted_tool_use_id,
         )
         .with_client(client.as_ref().map(|c| c.name.clone()));
-        let input_for_record = input.clone();
+        // The row of a replayed call keeps the `ack` the caller sent: the kept input plus a
+        // `workspace` pin alone is what a hand-written call looks like, so no query could count
+        // how often a handle is used. Only the recorded copy carries it; the tool never sees it.
+        let mut input_for_record = input.clone();
+        if let (Some(handle), Some(map)) = (replayed_ack, input_for_record.as_object_mut()) {
+            map.insert("ack".to_string(), Value::String(handle));
+        }
 
         // Acquire the write guard if this is a mutating call. Read calls skip
         // the lock entirely. The guard is passed into race_against_cancel and

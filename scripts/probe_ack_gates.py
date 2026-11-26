@@ -27,9 +27,12 @@ WAYS THIS MEASUREMENT RETURNS A PLAUSIBLE NUMBER INSTEAD OF AN ERROR
     the word, so the key is read from the top-level JSON of the answer only.
   - `command_held` in usage.db is 0 on old rows. It is not read here.
   - "Redeemed" joins a held handle to a later call that sends the same handle as `ack`, `command`
-    or `path`, within one session. A write replayed by handle is recorded as the ORIGINAL stored
-    input plus the pinned `workspace` (checked 2026-11-26: row 472989 against its refusal 472988),
-    never as an `ack` key, so the redeemed figure of the write gates is 0 by construction. A handle
+    or `path`, within one session. A write replayed by handle is recorded by a server older than
+    the commit that adds the marker as the ORIGINAL stored input plus the pinned `workspace`
+    (checked 2026-11-26: row 472989 against its refusal 472988), never as an `ack` key; a server
+    with the marker keeps the `ack` the caller sent. So the redeemed figure of the write gates is
+    0 for every row of an older binary and a real count only for a newer one: split by
+    `codescout_sha` before reading it. A handle
     redeemed after the retention sweep, or by a server whose row was not recorded, also reads as
     not redeemed. The rate is a floor, and for the write gates it is not a measurement.
   - An override sent up front (`acknowledge_risk=true`, `force=true`, `overwrite=true`) never

@@ -220,3 +220,64 @@ async fn an_unknown_librarian_action_under_a_read_only_activation_names_the_acti
         "control: a real write action must still be refused under read-only: {control}"
     );
 }
+
+/// `input_json` of every `create_file` row in the usage.db under `root`, waiting for the recorder.
+async fn create_file_inputs(root: &std::path::Path, want: usize) -> Vec<String> {
+    for _ in 0..100 {
+        let rows: Vec<String> = rusqlite::Connection::open_with_flags(
+            root.join(".codescout").join("usage.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .and_then(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT input_json FROM tool_calls WHERE tool_name = 'create_file' ORDER BY id",
+            )?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>();
+            rows
+        })
+        .unwrap_or_default();
+        if rows.len() >= want {
+            return rows;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Vec::new()
+}
+
+/// A replay is countable: the row of the replayed call keeps the `ack` the caller sent. Without
+/// it the row is the kept input plus a `workspace` pin, which a caller could have sent by hand, so
+/// no query can tell how often a handle is used.
+#[tokio::test]
+async fn a_replayed_ack_stays_in_the_recorded_input() {
+    let (_home, server) = make_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = read_only_root(&server, &dir).await;
+    let target = root.join("kept.txt");
+    let (_, text) = call(
+        &server,
+        "create_file",
+        json!({ "path": target.to_string_lossy(), "content": "payload" }),
+    )
+    .await;
+    let handle = handle_in(&text);
+    let (replay_err, replay) = call(&server, "create_file", json!({ "ack": handle })).await;
+    assert!(!replay_err, "the replay must succeed: {replay}");
+
+    let inputs = create_file_inputs(&root, 2).await;
+    assert_eq!(inputs.len(), 2, "one row per call: {inputs:?}");
+    let first: serde_json::Value = serde_json::from_str(&inputs[0]).unwrap();
+    let second: serde_json::Value = serde_json::from_str(&inputs[1]).unwrap();
+    assert_eq!(first.get("ack"), None, "the refused call sent no ack");
+    assert_eq!(
+        second.get("ack").and_then(|v| v.as_str()),
+        Some(handle.as_str()),
+        "the replayed call's row must name the handle it came through: {second}"
+    );
+    assert_eq!(
+        second.get("content").and_then(|v| v.as_str()),
+        Some("payload"),
+        "the row still carries the kept input"
+    );
+}
