@@ -218,6 +218,14 @@ fn symbol_text(source: &str, path: &str, name_path: &str) -> Result<String, Anch
         .map_err(|e| AnchorError::BadForm(format!("cannot parse `{path}`: {e}")))?;
     let mut found = Vec::new();
     collect_named(&symbols, name_path, &mut found);
+    if found.is_empty() {
+        // `symbols` prints a method of a trait impl as `impl Trait for Type/method`, and the AST
+        // extractor names it `Type/method`: read the printed form as the type it is about.
+        let plain = without_impl_qualifiers(name_path);
+        if plain != name_path {
+            collect_named(&symbols, &plain, &mut found);
+        }
+    }
     match found.as_slice() {
         [] => Err(AnchorError::SymbolNotFound {
             name_path: name_path.to_string(),
@@ -234,6 +242,19 @@ fn symbol_text(source: &str, path: &str, name_path: &str) -> Result<String, Anch
             lines: many.iter().map(|(start, _)| start + 1).collect(),
         }),
     }
+}
+
+/// `name_path` with each `impl Type` or `impl Trait for Type` segment read as `Type`: the shape
+/// the AST extractor gives a method of an impl block. A path without such a segment is unchanged.
+fn without_impl_qualifiers(name_path: &str) -> String {
+    name_path
+        .split('/')
+        .map(|segment| match segment.strip_prefix("impl ") {
+            Some(rest) => rest.rsplit_once(" for ").map_or(rest, |(_, ty)| ty),
+            None => segment,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Collect the `(start_line, end_line)` of every symbol, children included, named `name_path`.
@@ -517,6 +538,25 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(e, AnchorError::SymbolNotFound { .. }));
+    }
+
+    // mutation: look a name path up as written, never reading `impl Trait for Type` as `Type`.
+    #[test]
+    fn a_method_named_as_symbols_prints_it_is_found_by_its_type() {
+        let src = "struct S;\ntrait T { fn go(&self); }\nimpl T for S {\n    fn go(&self) {}\n}\nimpl S {\n    fn new() -> S { S }\n}\n";
+        let plain = target_text(src, &parse_target("src/x.rs#S/go").unwrap()).unwrap();
+        for printed in ["src/x.rs#impl T for S/go", "src/x.rs#impl S/new"] {
+            let t = parse_target(printed).unwrap();
+            let got = target_text(src, &t).unwrap_or_else(|e| panic!("{printed}: {e}"));
+            assert!(got.contains("fn "), "{printed}: {got}");
+        }
+        assert_eq!(
+            target_text(src, &parse_target("src/x.rs#impl T for S/go").unwrap()).unwrap(),
+            plain
+        );
+        // A name that is neither form stays not found.
+        let e = target_text(src, &parse_target("src/x.rs#impl T for S/nope").unwrap()).unwrap_err();
+        assert!(matches!(e, AnchorError::SymbolNotFound { .. }), "{e}");
     }
 
     #[test]
