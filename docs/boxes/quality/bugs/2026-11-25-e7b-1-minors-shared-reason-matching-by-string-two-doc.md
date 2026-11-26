@@ -27,3 +27,21 @@ status_since: 2026-11-25
 **Fix:** Not done. Items 1, 4 and 7 are worth a pass before E7b-2 adds a reason or E7c removes the old arm. Items 5 and the old-arm halves of 4 and 6 vanish with the old arm in E7c.
 
 **Resume:** Read at the start of E7b-2 (item 1 is a precondition) and of E7c.
+
+## Now
+
+Plan E7c-1 (branch `feat/e7b2-params-refusal-20261125`) removed the old arms of `event_create` and `doc(link)`. Checked against the code on that branch (2026-11-26).
+
+Settled by the removal:
+- Item 1, the `SHARED_DOCUMENT_PREFIX` half: the constant no longer exists.
+- Item 5, the old-arm halves: `single_writer_target`, the landing judge written in `event_create.rs` and `link.rs`, the old link arm without a second check, and the double read of the document are gone.
+- Items 4 and 6, the old-arm halves: `the_old_arm_skips_the_twin_when_the_worktree_has_no_copy` and `write_landing` are deleted with their code.
+- Item 3: no old-arm fallback is left to omit from the guide. A source, or a superseded destination, that only the old catalog holds is refused with the R2 text `name the document by its key` (`link_derived_tests.rs:659`, `:679`, `:719`), and a destination with no key or a shared key is refused with `target not nameable` (`link_derived_tests.rs:311`).
+- Item 2 describes an arm that no longer exists; the spec sentence is history.
+
+Left, not re-measured except where named:
+- Item 1: `refusal_on_shared` (`src/librarian/catalog/event_text.rs:531`) still picks its clause by the suffix of the reason string; a fourth reason needs a typed enum.
+- Item 4: the call-level gaps (a source whose frontmatter does not parse, a downcast of a link refusal, the R7 cutover case, a link from a ledger in `tests/cli_cutover.rs`, the weak `gate_check` assertion, the non-unix assertion).
+- Item 5: `preflight_twin` repeats the check order of `twin`.
+- Item 6: the `also_mutates` clause, the `TARGET_INSTEAD` wording (`link.rs:193`), the 150-character doc line at `src/librarian/cutover/links.rs:28`, and no page documents `gate_check`.
+- Item 7.

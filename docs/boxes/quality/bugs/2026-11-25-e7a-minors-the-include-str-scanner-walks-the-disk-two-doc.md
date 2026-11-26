@@ -28,3 +28,11 @@ Not done. Use `read_door` over the git index for the walk and call one shared pa
 
 ## Resume
 All four go away or change in E7c, when the old arm and its contained condition are removed. Re-check them then.
+
+## Now
+
+Plan E7c-1 (branch `feat/e7b2-params-refusal-20261125`) removed the contained old arm of `event_create`. Checked against the code on that branch (2026-11-26).
+
+Settled: item 2 (neither comment exists: `event_create_derived.rs` and `event_create.rs` hold no `old arm` or `single_writer_target` text) and item 4 (`a_document_that_is_not_single_writer_keeps_its_file_and_stays_fresh` is deleted with the arm).
+
+Left: item 1 (`collect_include_str_paths`, `src/librarian/cutover/code_refs.rs:249`, still walks the disk, and its parser is still repeated in `tests/packaged_includes.rs`) and item 3 (the cold `include_str!` scan on each `codescout doc event create`; not re-measured).
