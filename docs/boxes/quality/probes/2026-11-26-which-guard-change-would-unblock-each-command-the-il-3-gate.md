@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Which guard change would unblock each command the IL-3 gate refused?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

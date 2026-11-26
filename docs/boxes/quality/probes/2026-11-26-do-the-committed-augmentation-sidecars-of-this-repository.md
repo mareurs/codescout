@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Do the committed augmentation sidecars of this repository restore after a reindex?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

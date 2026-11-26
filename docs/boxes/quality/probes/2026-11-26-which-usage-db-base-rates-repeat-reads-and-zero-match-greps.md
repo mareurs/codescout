@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Which usage.db base rates, repeat reads and zero-match greps should the deep-agent observer predicates rest on?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

@@ -1,4 +1,4 @@
-"""Regression coverage for scripts/probe_augmentation_restore.py's declared-sidecar count.
+"""Regression coverage for probe_augmentation_restore.py's declared-sidecar count.
 
 docs/issues/archive/2026-09-10-probe-augmentation-restore-counts-prose-mentions-as-declarations.md:
 `find_declarers` used to anchor on "line starts with `expects_augmentation:`" — which a
@@ -16,7 +16,11 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/probe_augmentation_restore.py"
+SCRIPT = (
+    Path(__file__).resolve().parents[1]
+    / "docs/boxes/quality/probes/files/2026-11-26-do-the-committed-augmentation-sidecars-of-this-repository"
+    / "probe_augmentation_restore.py"
+)
 SPEC = importlib.util.spec_from_file_location("probe_augmentation_restore", SCRIPT)
 probe = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = probe

@@ -8,11 +8,11 @@ codes. The script is its own firing oracle: nobody has to re-derive "when would 
 which is the step that overcounted 29 as 55 on 2026-10-16 when it was done by hand.
 
     # edited scripts/pre-commit-ledger-counts.py in a worktree; replay it against what is committed:
-    python3 scripts/probe-hook-replay.py --script scripts/pre-commit-ledger-counts.py \\
+    python3 docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py --script scripts/pre-commit-ledger-counts.py \\
         --paths docs/issues docs/trackers --since 2026-09-03
 
     # two scripts that are not the committed one:
-    python3 scripts/probe-hook-replay.py --script cand.py --baseline-script base.py --json
+    python3 docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py --script cand.py --baseline-script base.py --json
 
 The 2x2 it prints is (baseline refused?, candidate refused?):
 

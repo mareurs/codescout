@@ -1,4 +1,4 @@
-"""Regression coverage for scripts/probe-predicate-candidates.py's retrieval and redundancy figures.
+"""Regression coverage for probe-predicate-candidates.py's retrieval and redundancy figures.
 
 docs/issues/2026-09-20-predicate-probe-overstates-retrieval-and-redundancy.md. The three
 counterexamples in that file's Reproduction are reproduced here against synthetic rows, in the
@@ -25,7 +25,11 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/probe-predicate-candidates.py"
+SCRIPT = (
+    ROOT
+    / "docs/boxes/quality/probes/files/2026-11-26-which-usage-db-base-rates-repeat-reads-and-zero-match-greps"
+    / "probe-predicate-candidates.py"
+)
 SPEC = importlib.util.spec_from_file_location("probe_predicate_candidates", SCRIPT)
 probe = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = probe

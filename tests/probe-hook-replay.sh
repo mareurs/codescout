@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/probe-hook-replay.sh — scripts/probe-hook-replay.py, against a synthetic history.
+# tests/probe-hook-replay.sh — probe-hook-replay.py, against a synthetic history.
 #
 # WHAT THE PROBE IS FOR
 #
@@ -26,7 +26,7 @@
 set -uo pipefail
 
 SELF_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-PROBE="$SELF_ROOT/scripts/probe-hook-replay.py"
+PROBE="$SELF_ROOT/docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py"
 PASS=0
 FAIL=0
 

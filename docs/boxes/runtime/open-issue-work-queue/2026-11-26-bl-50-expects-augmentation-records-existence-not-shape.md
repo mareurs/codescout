@@ -28,11 +28,11 @@ The discriminator was the sidecar count against the declaration count: **9 again
 
 One case was worse than the residual described. `docs/trackers/claim-decay.md` was augmented here and declared **nothing at all** — so it was not among the 13 and raised no alarm anywhere, because `augmentation_declared_but_absent` can only fire on a file that declares. Undeclared is strictly worse than declared-but-absent: the alarm was designed to be unreachable for it. Exported and stamped, bringing the true residual to 14.
 
-Evidence is the probe, not the export's own count: `scripts/probe_augmentation_restore.py` reports **23/23 restored into a catalog that never held them, 23 distinct prompts, `params={}` throughout** (baseline 9/9). Distinct prompts is the discriminator a count cannot be — N artifacts restoring ONE sidecar still counts N. Gate green: fmt, clippy, lean 3418/0, default 4985/0.
+Evidence is the probe, not the export's own count: `docs/boxes/quality/probes/files/2026-11-26-do-the-committed-augmentation-sidecars-of-this-repository/probe_augmentation_restore.py` reports **23/23 restored into a catalog that never held them, 23 distinct prompts, `params={}` throughout** (baseline 9/9). Distinct prompts is the discriminator a count cannot be — N artifacts restoring ONE sidecar still counts N. Gate green: fmt, clippy, lean 3418/0, default 4985/0.
 
 **Valid:** dated 2026-10-01
 
-*Re-checked 2026-10-01: every commit named in this section resolves, and the four patch-ids recorded here (`1ec456a4`, `c2039a16`, `5f88be65` and their ids) match `git patch-id --stable`; `scripts/probe_augmentation_restore.py` and both sidecar test names exist. The corpus reads 23 sidecars as of 2026-08-31 and 25 files under `docs/augmentations/` on 2026-10-01; the 23/23 restore probe result was not re-run.*
+*Re-checked 2026-10-01: every commit named in this section resolves, and the four patch-ids recorded here (`1ec456a4`, `c2039a16`, `5f88be65` and their ids) match `git patch-id --stable`; `docs/boxes/quality/probes/files/2026-11-26-do-the-committed-augmentation-sidecars-of-this-repository/probe_augmentation_restore.py` and both sidecar test names exist. The corpus reads 23 sidecars as of 2026-08-31 and 25 files under `docs/augmentations/` on 2026-10-01; the 23/23 restore probe result was not re-run.*
 
 `docs/issues/archive/2026-08-28-augmentation-declaration-records-existence-not-shape.md`. A boolean tells
 a fresh clone that an augmentation is missing and nothing tells it what the augmentation WAS. The
@@ -106,7 +106,7 @@ none: the unit tests round-trip a **synthetic** sidecar, and
 `every_committed_sidecar_parses_and_carries_no_params` proves the nine real files parse.
 Both pass in a world where the real corpus restores nothing.
 
-`scripts/probe_augmentation_restore.py` closes it — copies the nine artifacts and their
+`docs/boxes/quality/probes/files/2026-11-26-do-the-committed-augmentation-sidecars-of-this-repository/probe_augmentation_restore.py` closes it — copies the nine artifacts and their
 sidecars into a throwaway git repo, points a server at a catalog that has never held them,
 runs one `reindex`. Result: **9 declared, 9 indexed, 9 restored, 0 errors, `params={}`
 throughout, 9 distinct prompts.** That is the bug reproduced and closed, not argued.

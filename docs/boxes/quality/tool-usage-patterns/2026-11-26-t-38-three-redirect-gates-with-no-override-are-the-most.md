@@ -17,8 +17,8 @@ status_since: 2026-11-26
 
 **Verdict:** `debatable`. **Severity:** `medium`.
 
-**Observed.** `il3-pipe` 1,945 refusals in 481 sessions, `il3-shell-source` 1,536 in 351, `il2-structural-edit` 1,377 in 399. None has an override: the hint gives another route. Together they exceed every `ack` and `flag` gate. `scripts/probe_il3_refusals.py` held a baseline on 2026-08-27 of 82.6% correctly blocked; this probe does not judge whether a block was right.
+**Observed.** `il3-pipe` 1,945 refusals in 481 sessions, `il3-shell-source` 1,536 in 351, `il2-structural-edit` 1,377 in 399. None has an override: the hint gives another route. Together they exceed every `ack` and `flag` gate. `docs/boxes/quality/probes/files/2026-11-26-which-guard-change-would-unblock-each-command-the-il-3-gate/probe_il3_refusals.py` held a baseline on 2026-08-27 of 82.6% correctly blocked; this probe does not judge whether a block was right.
 
-**Ideal.** Run `scripts/probe_il3_refusals.py` on the 2026-11 population, and judge each of the three gates by the share of its refusals that a guard change would unblock. A redirect that is right 80% of the time costs a turn for each of the other 20%.
+**Ideal.** Run `docs/boxes/quality/probes/files/2026-11-26-which-guard-change-would-unblock-each-command-the-il-3-gate/probe_il3_refusals.py` on the 2026-11 population, and judge each of the three gates by the share of its refusals that a guard change would unblock. A redirect that is right 80% of the time costs a turn for each of the other 20%.
 
 **Prompt gap.** None measured.

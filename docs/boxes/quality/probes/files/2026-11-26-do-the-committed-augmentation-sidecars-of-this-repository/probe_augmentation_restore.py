@@ -15,7 +15,7 @@ an isolated catalog that has never seen them, runs one reindex, and reports what
 came back — count, per-artifact `entry_collection`, and whether `params` stayed
 empty.
 
-  python3 scripts/probe_augmentation_restore.py [--repo PATH] [--binary PATH] [--keep] [--json]
+  python3 docs/boxes/quality/probes/files/2026-11-26-do-the-committed-augmentation-sidecars-of-this-repository/probe_augmentation_restore.py [--repo PATH] [--binary PATH] [--keep] [--json]
 
 Exit 1 if fewer artifacts restored than declared a sidecar.
 

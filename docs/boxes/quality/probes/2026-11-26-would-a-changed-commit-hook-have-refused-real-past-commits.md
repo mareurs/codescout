@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Would a changed commit hook have refused real past commits?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

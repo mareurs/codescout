@@ -51,7 +51,7 @@ zero-match control exists because `LIKE '%0 matches%'` also matches
 "10 matches" and "20 matches" — a wrong answer with no zero in it.
 
 Usage:
-    python3 scripts/probe-predicate-candidates.py [--db PATH] [--json] [--no-alias]
+    python3 docs/boxes/quality/probes/files/2026-11-26-which-usage-db-base-rates-repeat-reads-and-zero-match-greps/probe-predicate-candidates.py [--db PATH] [--json] [--no-alias]
 """
 
 from __future__ import annotations

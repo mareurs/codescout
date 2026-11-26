@@ -4417,7 +4417,7 @@ mod tests {
     /// later, in the same session.
     ///
     /// This is the case the previous instrument structurally could not see. `classify_next`
-    /// in `scripts/probe-predicate-candidates.py` inspects only `seq[i + 1]`, so a
+    /// in `docs/boxes/quality/probes/files/2026-11-26-which-usage-db-base-rates-repeat-reads-and-zero-match-greps/probe-predicate-candidates.py` inspects only `seq[i + 1]`, so a
     /// retrieval at a distance was recorded as `switched_tool` — reproduced 2026-09-21
     /// with an overflowing read, a `grep`, then a read of the buffer, which reported
     /// `{"switched_tool": 1}` and zero retrievals.

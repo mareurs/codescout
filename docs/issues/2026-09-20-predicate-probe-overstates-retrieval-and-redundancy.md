@@ -34,7 +34,7 @@ The research Q4 correctly labels its table as next-call classification, but its 
 
 ## Reproduction
 
-At HEAD `934126f8`, import `scripts/probe-predicate-candidates.py` with importlib and call its functions with synthetic rows. Each row supplies session_id, called_at, tool, input_json and overflowed.
+At HEAD `934126f8`, import `docs/boxes/quality/probes/files/2026-11-26-which-usage-db-base-rates-repeat-reads-and-zero-match-greps/probe-predicate-candidates.py` with importlib and call its functions with synthetic rows. Each row supplies session_id, called_at, tool, input_json and overflowed.
 
 1. Overflowing read, then grep, then read of its buffer: q4 reports `switched_tool`, even though the later read is present.
 2. Overflowing read, then read of an unrelated buffer: classify_next reports `queried_the_buffer`.
@@ -52,7 +52,7 @@ q4 examines only seq[i + 1]. classify_next looks for any REF_PREFIXES string in 
 
 ## Evidence
 
-- `scripts/probe-predicate-candidates.py`: q4, classify_next, q2, opened through symbols and exercised directly.
+- `docs/boxes/quality/probes/files/2026-11-26-which-usage-db-base-rates-repeat-reads-and-zero-match-greps/probe-predicate-candidates.py`: q4, classify_next, q2, opened through symbols and exercised directly.
 - `docs/research/2026-09-20-predicate-candidates-for-the-observer-phase.md`: Q2, Q4 and implications.
 - `docs/trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md`: measured versus unmeasured section.
 
@@ -82,7 +82,7 @@ Reconcile the research/handoff wording with the instrument before selecting a pr
 
 - `docs/trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md` (`d3d27907e6e48db2`) — retitled off "unretrieved"; the question and the measured/not-measured sections now state the next-call classification and both linkage defects; the linkage repair is named as part of the handed-off work rather than as a precondition someone already met.
 - `docs/research/2026-09-20-predicate-candidates-for-the-observer-phase.md` (`555135b94c321741`) — Q2's "the same bytes fetched twice", Q4's "moved on without retrieving it", and both implication bullets. **The Q4 table's labels were already correct and were left untouched.** That is the lesson worth keeping: the instrument and its immediate labelling were honest, and the promotion into an eventual-retrieval rate happened in prose one section downstream.
-- `scripts/probe-predicate-candidates.py` — `(redundant)` removed from `q2`'s docstring; `classify_next` given a docstring naming its horizon and linkage limits. Comment-only, no logic touched, `py_compile` clean, so the committed figures stay reproducible.
+- `docs/boxes/quality/probes/files/2026-11-26-which-usage-db-base-rates-repeat-reads-and-zero-match-greps/probe-predicate-candidates.py` — `(redundant)` removed from `q2`'s docstring; `classify_next` given a docstring naming its horizon and linkage limits. Comment-only, no logic touched, `py_compile` clean, so the committed figures stay reproducible.
 - `docs/PROBES.md` (`fe0cdbd8eecdebd9`) — the Q4 blind spot was absent from the column whose entire purpose is blind spots.
 
 Deliberately NOT done, and the reason this stays open rather than archived: `classify_next` still cannot match a handle to its origin, so **no eventual-retrieval figure exists**. Producing one needs handle matching over a **declared observation horizon** — chosen and stated, since "the next call" is itself a horizon and is the one that produced the overclaim. A redundancy verdict likewise still needs source-state evidence `q2` does not collect. And whether unread content was *needed* remains a separate outcome question even after the linkage is repaired.
@@ -91,7 +91,7 @@ No figure was recomputed and no historical rerun was performed, so the magnitude
 
 ## Update 2026-10-16 — handle-matched fields added
 
-Added to `scripts/probe-predicate-candidates.py`, **additively** (every existing key is byte-identical
+Added to `docs/boxes/quality/probes/files/2026-11-26-which-usage-db-base-rates-repeat-reads-and-zero-match-greps/probe-predicate-candidates.py`, **additively** (every existing key is byte-identical
 old versus new on one usage.db snapshot; verified by diffing the two `--json` outputs with the new keys
 stripped):
 

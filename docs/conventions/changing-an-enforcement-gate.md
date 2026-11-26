@@ -78,9 +78,9 @@ matter for a gate change:
 
 | Question | Instrument |
 |---|---|
-| Would a proposed check have refused real past commits? | `python3 scripts/probe-hook-replay.py --script <hook> --paths <dirs> --since <date> --jobs 16`. The older `python3 scripts/probe-backticked-count.py --replay` is the ledger-specific worked example |
+| Would a proposed check have refused real past commits? | `python3 docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py --script <hook> --paths <dirs> --since <date> --jobs 16`. The older `python3 scripts/probe-backticked-count.py --replay` is the ledger-specific worked example |
 | Does the guard detect the defect it names? | `./scripts/mutation-probe.sh --file <p> --find '<literal>' --replace '<literal>' -- <test cmd>` |
-| How often does a gate refuse, and what would unblock it? | `python3 scripts/probe_il3_refusals.py` |
+| How often does a gate refuse, and what would unblock it? | `python3 docs/boxes/quality/probes/files/2026-11-26-which-guard-change-would-unblock-each-command-the-il-3-gate/probe_il3_refusals.py` |
 
 **Why:** the 2026-10-16 attempt wrote about ten one-off scripts for questions these already answer.
 A one-off script has no denominator guard and no recorded blind spot.
@@ -110,7 +110,7 @@ skill, and see `docs/conventions/shared-checkout-commit-sequence.md` for the com
 ## 3. Replay the rule over history, with the gate's own firing condition
 
 Count the real events the **old** rule accepted and your rule would refuse. That is the false-refusal
-population. Use `scripts/probe-hook-replay.py`: it runs the hook itself over each commit, so the firing
+population. Use `docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py`: it runs the hook itself over each commit, so the firing
 condition is the hook's own and not yours.
 
 - **Derive "the gate would have fired" the way the gate derives it.** The ledger gate fires when a
@@ -125,7 +125,7 @@ condition is the hook's own and not yours.
   existed, and read `1,1` by first refusal line before you read `0,1`.
 - **Split by period.** A shape that decays is a different decision from one that recurs. Of the 4
   October events in the false-refusal set, 3 came from two consecutive `fix(memory)` commits on
-  2026-10-14 (one event in the first, two in the second), which `scripts/probe-hook-replay.py` showed
+  2026-10-14 (one event in the first, two in the second), which `docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py` showed
   at commit grain; an earlier draft of this page said one commit.
 - **Read the refused text.** The aggregate hides the finding: the refused entries were four real,
   repeated shapes, not noise.
