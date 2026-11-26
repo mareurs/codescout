@@ -5092,6 +5092,75 @@ fn the_root_decisions_and_timeline_cover_every_box_and_an_ended_stream() {
     assert!(!shown.contains("NOT SHOWN"), "{shown}");
 }
 
+// mutation: refuse `close` for an entry of a stream that has ended (the command that `check` names
+// for a hand-written `**Supersedes:**` line on a live target).
+#[test]
+fn close_superseded_works_for_a_decision_of_an_ended_stream_where_check_names_it() {
+    let fx = repo_fixture();
+    let stream = DECISION_BOX.replace(
+        "lifetime: ledger\n",
+        "lifetime: stream\nexit_when: it ships\n",
+    );
+    put(&fx, "docs/boxes/z/z/readme.md", &stream);
+    put(&fx, "docs/boxes/a/a/readme.md", DECISION_BOX);
+    commit_all(&fx);
+    let added = boxed(
+        &fx,
+        &[
+            "z",
+            "add",
+            r#"{"title":"Kept one","kind":"decision","body":"We keep it."}"#,
+        ],
+    );
+    assert_eq!(added.status.code(), Some(0), "{}", text(&added.stdout));
+    let key = text(&added.stdout)
+        .lines()
+        .next()
+        .unwrap()
+        .trim()
+        .to_string();
+    // The stream ends where it stands, and a decision of another box replaces the kept one by hand.
+    put(
+        &fx,
+        "docs/boxes/z/z/readme.md",
+        &stream.replace(
+            "exit_when: it ships\n",
+            "exit_when: it ships\nended: 2026-11-03\n",
+        ),
+    );
+    put(
+        &fx,
+        "docs/boxes/a/a/2026-11-05-new.md",
+        &decision_file(
+            "New one",
+            "open",
+            "2026-11-05",
+            "",
+            &format!("**Supersedes:** [[{key}]]"),
+        ),
+    );
+    commit_all(&fx);
+    let check = boxed(&fx, &["a", "check"]);
+    assert!(
+        text(&check.stdout).contains(&format!("run `codescout box z close {key} superseded`")),
+        "{}",
+        text(&check.stdout)
+    );
+    let close = boxed(&fx, &["z", "close", &key, "superseded"]);
+    assert_eq!(
+        close.status.code(),
+        Some(0),
+        "{}{}",
+        text(&close.stdout),
+        text(&close.stderr)
+    );
+    let after = std::fs::read_to_string(fx.root.join(format!("docs/boxes/z/z/{key}.md"))).unwrap();
+    assert!(after.contains("\nstatus: superseded\n"), "{after}");
+    // The close writes no `**Superseded by:**` line, and the chain still reaches the replacement.
+    let tl = text(&boxed(&fx, &["timeline", "--entry", &key]).stdout);
+    assert!(tl.contains("2026-11-05-new"), "{tl}");
+}
+
 /// Every file under `dir` but the repository's own `.git`, by path, with its bytes.
 fn snapshot(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     fn walk(

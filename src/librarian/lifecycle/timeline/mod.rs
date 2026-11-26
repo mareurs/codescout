@@ -301,7 +301,8 @@ pub fn successor(doc: &Doc) -> Option<Key> {
 }
 
 /// What `key` replaced, what replaced it, and so on: predecessors through `**Supersedes:**`, then
-/// `key`, then successors through `**Superseded by:**`, oldest first, each key once. A key that
+/// `key`, then successors through `**Superseded by:**`, or, when a decision has none, through the one
+/// decision that names it in `**Supersedes:**`, oldest first, each key once. A key that
 /// names one document is followed as before; when several documents share the key, the one
 /// decision among them is followed ([`DocSet::decision_of`]: a plan that shares a decision's stem
 /// does not hide it). A dangling or ambiguous link ends the walk there.
@@ -314,7 +315,9 @@ pub fn chain(set: &DocSet, key: &Key) -> Vec<Key> {
     }
     out.push(key.clone());
     let mut current = start;
-    while let Some(next) = current.and_then(successor) {
+    while let Some(next) =
+        current.and_then(|doc| successor(doc).or_else(|| sole_replacement(set, doc)))
+    {
         if !seen.insert(next.clone()) {
             break;
         }
@@ -325,6 +328,18 @@ pub fn chain(set: &DocSet, key: &Key) -> Vec<Key> {
         current = Some(doc);
     }
     out
+}
+
+/// The one decision of the set that names `old` in a `**Supersedes:**` line: the replacement of a
+/// decision that carries no `**Superseded by:**` line (a replacement written by hand, or one whose
+/// old side was closed without a successor). Two decisions that name `old` are no single
+/// replacement, so none is given.
+fn sole_replacement(set: &DocSet, old: &Doc) -> Option<Key> {
+    let mut named = set.docs.values().filter(|d| {
+        DocSet::is_decision(d) && labelled_targets(d, SUPERSEDES).any(|target| target == &old.key)
+    });
+    let first = named.next()?;
+    named.next().is_none().then(|| first.key.clone())
 }
 
 /// Append the documents `doc` replaced, each after the documents it replaced: oldest first.

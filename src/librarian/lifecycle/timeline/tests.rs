@@ -604,6 +604,37 @@ fn chain_runs_oldest_first_through_both_labels() {
     assert_eq!(successor(docs.doc_of(&k("2026-11-09-n")).unwrap()), None);
 }
 
+// mutation: follow only the `**Superseded by:**` line forward (a replacement written by hand, whose
+// `**Supersedes:**` line the old decision never answers, then ends the chain at the old decision).
+#[test]
+fn chain_reaches_a_replacement_that_names_the_old_decision_but_is_not_named_back() {
+    // n supersedes o by hand: o was not closed with a successor, and says nothing of n.
+    let docs = set(&[
+        (&p("2026-11-01-o"), &dec("open", "2026-11-01", "", "")),
+        (
+            &p("2026-11-05-n"),
+            &dec("open", "2026-11-05", "", "**Supersedes:** [[2026-11-01-o]]"),
+        ),
+    ]);
+    let want = vec![k("2026-11-01-o"), k("2026-11-05-n")];
+    for from in ["2026-11-01-o", "2026-11-05-n"] {
+        assert_eq!(chain(&docs, &k(from)), want, "from {from}");
+    }
+    // Two decisions that both name o are no single successor: the walk ends at o.
+    let docs = set(&[
+        (&p("2026-11-01-o"), &dec("open", "2026-11-01", "", "")),
+        (
+            &p("2026-11-05-n"),
+            &dec("open", "2026-11-05", "", "**Supersedes:** [[2026-11-01-o]]"),
+        ),
+        (
+            &p("2026-11-06-m"),
+            &dec("open", "2026-11-06", "", "**Supersedes:** [[2026-11-01-o]]"),
+        ),
+    ]);
+    assert_eq!(chain(&docs, &k("2026-11-01-o")), vec![k("2026-11-01-o")]);
+}
+
 /// m supersedes o1; n supersedes m. A plan file shares the stem of each of the three decisions, so
 /// each key names two documents.
 fn plan_stem_chain_set() -> DocSet {
