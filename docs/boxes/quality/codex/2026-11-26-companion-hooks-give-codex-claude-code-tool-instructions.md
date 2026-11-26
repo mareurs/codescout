@@ -22,6 +22,10 @@ The work proceeded through `functions.exec` using `ALL_TOOLS` to inspect schemas
 
 Installed sources under `codescout-companion/1.23.9`: `hooks/session-start.mjs:234` emits the Skill instruction and `hooks/pre-tool-guard.mjs:75` documents the Claude-only footer emitted at lines 80–97. The similar Claude Code discovery issue remains in the general ledger: [[2026-11-21-the-session-start-hook-says-tools-load-automatically-no]].
 
+## Bug
+
+Tracked in [[claude-plugins/2026-11-26-codex-companion-hooks-suggest-unavailable-claude-code-tools]].
+
 ## Expected
 
 The Codex hook text names the available tool resolution path and refers to installed skills using Codex's skill vocabulary. Verify both the startup banner and a real guarded shell call in a fresh Codex session.

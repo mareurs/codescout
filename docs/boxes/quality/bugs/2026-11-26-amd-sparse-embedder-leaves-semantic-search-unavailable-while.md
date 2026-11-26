@@ -50,6 +50,14 @@ The failing boundary is TEI router → model backend. The router logs `backend_g
 - Compose reported the sparse service unhealthy and Qdrant and the dense service healthy. Docker inspect reported an unhealthy state, zero restarts and `OOMKilled=false`. That flag describes the container and does not establish why an individual backend process is absent.
 - `docs/manual/src/concepts/sparse-amd.md` describes a Python backend startup and frames `/health` as router-only. The observed 503 shows that this image can also report an unhealthy backend through `/health`.
 
+## Follow-up on the backend loss
+
+The current container started at 2026-11-25 10:44:13 UTC. Its logs show the Python backend reported ready at 10:44:21 UTC, so this instance initially launched the model backend successfully.
+
+On 2026-11-26 UTC, host `journalctl -k` recorded the first amdgpu graphics-ring timeout in the inspected window at 08:04:31.960, then a GPU reset beginning at 08:04:42.726. TEI logged a gRPC transport error at 08:04:42.860 and its first connection refusal in this container lifetime at 08:04:42.865. The kernel logged “GPU reset succeeded, trying to resume” at 08:04:49.727. The sparse backend was still unavailable in later direct requests.
+
+The reset immediately precedes the transport failure. The available logs do not identify the Python process's exit or what triggered the GPU reset. At follow-up, the container's `memory.events` and `memory.events.local` both reported zero `oom_kill` events.
+
 ## Fix
 
 Pending.

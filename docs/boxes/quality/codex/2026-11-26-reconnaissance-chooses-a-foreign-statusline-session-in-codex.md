@@ -20,6 +20,14 @@ On 2026-11-26, the installed codescout-companion 1.23.9 `skills/reconnaissance/S
 
 From the live Codex 0.171.0 session, run the identity selection through codescout's `run_command` and compare the candidate with the native Codex session ID. The command environment exposed `CODEX_SESSION_ID` and `CODEX_THREAD_ID` and lacked `CLAUDE_CODE_SESSION_ID`. The fallback file contained a value that differed from the current Codex session ID, so the documented command would have placed the marker under a different session. The probe compared values without printing them and skipped the marker write. The Codex-side statusline effect remains unverified.
 
+## Bug
+
+Tracked in [[claude-plugins/2026-11-26-reconnaissance-statusline-guidance-selects-a-different]].
+
+## Follow-up
+
+The installed skill exports a separate counter writer with the same lookup. Calling only `_session_id` from the source `codescout-companion/skills/reconnaissance/recon_count.py:28` in the live Codex command environment returned the marker candidate, which differed from the native Codex session ID. The probe did not write a counter. Both marker and counter resolve through the shared last-writer file in this session. Buddy’s statusline reads both under its own session directory at `buddy/scripts/statusline.py:362`.
+
 ## Expected
 
 Use the current harness's session identity when a marker consumer supports it. Otherwise omit the marker step for that harness.
