@@ -30,7 +30,6 @@ use crate::librarian::lifecycle::anchor::{prepare, Anchor};
 use crate::librarian::lifecycle::collection::load_collection_dir;
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::layout::{place, Role};
-use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::timeline::in_force;
 use crate::librarian::lifecycle::timeline::load::{
     load_for_box, repo_markdown, DocSet, KeyIndex, Resolution,
@@ -40,7 +39,7 @@ use crate::librarian::read_door;
 use crate::tools::RecoverableError;
 
 /// The entry kind of a decision.
-const DECISION: &str = "decision";
+const DECISION: &str = crate::librarian::lifecycle::timeline::load::DECISION_KIND;
 /// The status a decision ends in when a successor replaces it.
 const SUPERSEDED: &str = "superseded";
 
@@ -212,15 +211,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
             statuses: schema
                 .statuses
                 .iter()
-                .map(|(word, class)| {
-                    let class = match class {
-                        StatusClass::Open => "open",
-                        StatusClass::Blocked => "blocked",
-                        StatusClass::Deferred => "deferred",
-                        StatusClass::Terminal => "terminal",
-                    };
-                    (word.clone(), class.to_string())
-                })
+                .map(|(word, class)| (word.clone(), class.word().to_string()))
                 .collect(),
         };
         if let Some(why) = undeclared(placement.address.collection.as_str(), &declared) {

@@ -30,7 +30,7 @@ use crate::librarian::lifecycle::write::{read_entry_ignoring_anchors, set_anchor
 use crate::librarian::read_door::{ReadDoor, ReadError};
 
 /// The entry kind that holds anchors.
-const DECISION: &str = "decision";
+const DECISION: &str = crate::librarian::lifecycle::timeline::load::DECISION_KIND;
 
 fn refuse(text: impl Into<String>) -> anyhow::Error {
     LibrarianRecoverableError::new(text)

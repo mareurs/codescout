@@ -855,7 +855,7 @@ struct ReadmeSetup {
     undo: Value,
 }
 
-/// The readme `extra` that lets the box take `memory` ([`class_word`] names the classes), the one
+/// The readme `extra` that lets the box take `memory` ([`StatusClass::word`] names the classes), the one
 /// line of the answer for each change, and the schema as the readme will then read. `None` when the
 /// box declares the kind. `anchored_kinds` keeps every kind that held anchors: an empty list means
 /// `decision` only.
@@ -895,7 +895,7 @@ fn memory_setup(
             let old = statuses_in_order.unwrap_or_else(|| {
                 next.statuses
                     .iter()
-                    .map(|(name, class)| (name.clone(), json!(super::open::class_word(*class))))
+                    .map(|(name, class)| (name.clone(), json!(class.word())))
                     .collect()
             });
             undo.insert("statuses".into(), Value::Object(old.clone()));

@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use super::core::CORE;
 use super::end;
+use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons};
 use super::names::{
     aim, collection_targets, folders, root_ledger_address, script, shadowed, target_name, verbs,
     Aim, Verb, SCRIPTS_DIR, STATE_DIR,
@@ -18,7 +19,6 @@ use super::names::{
 use super::new::ROOT_LEDGER_NAME;
 use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
 use super::root::{candidates, Candidate, ROOT_LEDGER};
-use super::timeline::suspect_reasons;
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::{is_folder_index, Key};
@@ -32,7 +32,7 @@ use crate::librarian::lifecycle::collection::{
 };
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
-use crate::librarian::lifecycle::schema::{Lifetime, StatusClass};
+use crate::librarian::lifecycle::schema::Lifetime;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 /// The index of the root box, repo-relative.
@@ -65,16 +65,6 @@ fn lifecycle_word(l: Lifetime) -> &'static str {
     match l {
         Lifetime::Ledger => "ledger",
         Lifetime::Stream => "stream",
-    }
-}
-
-/// The word a schema uses for the status class `c`.
-pub(super) fn class_word(c: StatusClass) -> &'static str {
-    match c {
-        StatusClass::Open => "open",
-        StatusClass::Blocked => "blocked",
-        StatusClass::Deferred => "deferred",
-        StatusClass::Terminal => "terminal",
     }
 }
 
@@ -186,6 +176,8 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     let key = target.as_str();
     let loaded = load_collection_lenient(root, key)?;
     let readme = readme_body(root, &loaded.dir)?;
+    // One judgement of the box serves the flags of the hot view and the counts of the open view.
+    let judged = judge_box(root, &loaded).ok();
     let hot = hot_view::evaluate_without_unread_note(
         &HotViewArgs {
             collection: key.to_string(),
@@ -194,6 +186,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         },
         root,
         today,
+        judged.as_deref().map(reasons_of).unwrap_or_default(),
     );
     if hot.code != 0 {
         return Ok(hot);
@@ -202,14 +195,9 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     let list = own_verbs(root, &loaded.address);
     let shadowed = shadowed(root, &loaded.address);
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
-    // Only a box whose readme declares a judged kind reads the repository's files for the line.
-    let judged = schema.judged();
-    let decisions = schema
-        .entry_kinds
-        .iter()
-        .any(|kind| judged.contains(&kind.as_str()))
-        .then(|| super::timeline::box_decision_counts(root, &loaded))
-        .flatten();
+    let decisions = judged
+        .as_deref()
+        .and_then(|judged| decision_counts(&loaded, judged));
     let pend = super::pending::read(root);
     let memories = memory_rows(&loaded);
     let stdout = if json {
@@ -217,7 +205,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         let statuses: serde_json::Map<String, Value> = schema
             .statuses
             .iter()
-            .map(|(name, class)| (name.clone(), json!(class_word(*class))))
+            .map(|(name, class)| (name.clone(), json!(class.word())))
             .collect();
         let mut value = json!({
             "shown": true,
@@ -291,7 +279,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         let statuses: Vec<String> = schema
             .statuses
             .iter()
-            .map(|(name, class)| format!("{name} ({})", class_word(*class)))
+            .map(|(name, class)| format!("{name} ({})", class.word()))
             .collect();
         let _ = writeln!(
             text,

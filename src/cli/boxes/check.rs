@@ -24,11 +24,11 @@ use std::path::Path;
 
 use super::batch::BATCH_DIR;
 use super::files::file_report;
+use super::judge::judge_box;
 use super::names::{script, shadowed, target_name};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
-use super::timeline::judge_box;
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;

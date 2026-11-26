@@ -18,6 +18,7 @@
 //! shown" and read a reason only when stdout starts with `NOT SHOWN — ` (text mode) or parses as
 //! an object with `"shown": false` (`--json`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -25,9 +26,10 @@ use chrono::{NaiveDate, Utc};
 use clap::Args;
 use serde_json::{json, Value};
 
+use crate::cli::boxes::judge::suspect_reasons;
 use crate::cli::boxes::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
-use crate::cli::boxes::timeline::suspect_reasons;
 use crate::librarian::current_project::lookup_git_root;
+use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::hot_view::{hot_view, render_markdown, SCOPE};
 
@@ -76,20 +78,31 @@ pub(crate) fn not_shown(json: bool, reason: &str) -> Outcome {
 /// `today`. It returns no error: whatever stops it from asking becomes a `NOT SHOWN` outcome with
 /// code 2.
 pub fn evaluate(args: &HotViewArgs, cwd: &Path, today: NaiveDate) -> Outcome {
-    show(args, cwd, today, true).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
+    show(args, cwd, today, true, None).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
 }
 
 /// [`evaluate`] for a caller that prints its own line about the unread files (the open view of a
-/// box): the text has no list of them. The `--json` object has `unread` either way.
+/// box): the text has no list of them. The `--json` object has `unread` either way. The caller
+/// judged the box already and passes the flags (`judge::reasons_of`), so the repository is listed
+/// once for the open view.
 pub(crate) fn evaluate_without_unread_note(
     args: &HotViewArgs,
     cwd: &Path,
     today: NaiveDate,
+    suspects: BTreeMap<Key, String>,
 ) -> Outcome {
-    show(args, cwd, today, false).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
+    show(args, cwd, today, false, Some(suspects))
+        .unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
 }
 
-fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate, note_unread: bool) -> Result<Outcome> {
+/// `suspects`: the flags the caller judged; `None` judges the box here.
+fn show(
+    args: &HotViewArgs,
+    cwd: &Path,
+    today: NaiveDate,
+    note_unread: bool,
+    suspects: Option<BTreeMap<Key, String>>,
+) -> Result<Outcome> {
     let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
     let start = std::fs::canonicalize(&start)
         .with_context(|| format!("cannot resolve {}", start.display()))?;
@@ -97,7 +110,8 @@ fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate, note_unread: bool) -> 
         .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
     // Read only: an entry file that cannot be read does not close the view, and is named.
     let loaded = load_collection_lenient(&root, &args.collection)?;
-    let view = hot_view(&loaded, today, &suspect_reasons(&root, &loaded))?;
+    let suspects = suspects.unwrap_or_else(|| suspect_reasons(&root, &loaded));
+    let view = hot_view(&loaded, today, &suspects)?;
     let problems = loaded.tree.problems.len();
 
     let stdout = if args.json {

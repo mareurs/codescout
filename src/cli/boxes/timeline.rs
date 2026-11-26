@@ -24,7 +24,7 @@ use super::read::{clipped, with_notes, without_json};
 use crate::cli::hot_view::{not_shown, Outcome};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection};
+use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::entry::{parse_date, EntryMeta};
 use crate::librarian::lifecycle::layout::Role;
 use crate::librarian::lifecycle::timeline as judge;
@@ -172,26 +172,30 @@ fn parse_args(verb: Verb, args: &[String]) -> Result<(Opts, Vec<String>), String
 // ---- the decisions of a box ---------------------------------------------------------------------
 
 /// An entry of the set that its box judges, with its parsed entry.
-struct Held<'a> {
-    doc: &'a Doc,
-    meta: &'a EntryMeta,
+pub(super) struct Held<'a> {
+    pub(super) doc: &'a Doc,
+    pub(super) meta: &'a EntryMeta,
 }
 
 /// The judged entries of one box: every entry of the kinds `box_views` is given in its folder, archived ones included,
 /// newest `created` first and the key as the tie-break (the order `list` uses).
-struct BoxView<'a> {
-    key: Key,
-    dir: String,
-    held: Vec<Held<'a>>,
+pub(super) struct BoxView<'a> {
+    pub(super) key: Key,
+    pub(super) dir: String,
+    pub(super) held: Vec<Held<'a>>,
 }
 
 /// The box a call is about: its key and its folder.
-type Only = (Key, String);
+pub(super) type Only = (Key, String);
 
 /// The boxes of `set` that hold an entry of one of `kinds`, by folder; with `only`, that box alone,
 /// present even when it holds none (a box with no such entry still answers). The history verbs and
 /// the all-box view pass [`DECISIONS`]; `decisions` of one box passes the kinds the box judges.
-fn box_views<'a>(set: &'a DocSet, only: Option<&Only>, kinds: &[&str]) -> Vec<BoxView<'a>> {
+pub(super) fn box_views<'a>(
+    set: &'a DocSet,
+    only: Option<&Only>,
+    kinds: &[&str],
+) -> Vec<BoxView<'a>> {
     let mut views: BTreeMap<String, BoxView<'a>> = BTreeMap::new();
     if let Some((key, dir)) = only {
         views.insert(
@@ -237,7 +241,7 @@ fn box_views<'a>(set: &'a DocSet, only: Option<&Only>, kinds: &[&str]) -> Vec<Bo
 
 /// Remember what each anchor target hashed to, so one call hashes a target once however many
 /// decisions cite it (`assess` judges a decision again for each decision that rests on it).
-fn memoised<'a>(
+pub(super) fn memoised<'a>(
     inner: impl Fn(&AnchorTarget) -> AnchorState + 'a,
 ) -> impl Fn(&AnchorTarget) -> AnchorState + 'a {
     let seen: RefCell<BTreeMap<String, AnchorState>> = RefCell::new(BTreeMap::new());
@@ -286,7 +290,11 @@ impl BoxReport {
 
 /// How `h` stands against the working tree. A decision is judged with its citations; any other kind
 /// is judged by its anchors alone.
-fn judge_held(set: &DocSet, h: &Held<'_>, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
+pub(super) fn judge_held(
+    set: &DocSet,
+    h: &Held<'_>,
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> State {
     if h.meta.entry_kind == load::DECISION_KIND {
         judge::assess(set, h.doc, hash)
     } else {
@@ -295,7 +303,7 @@ fn judge_held(set: &DocSet, h: &Held<'_>, hash: &dyn Fn(&AnchorTarget) -> Anchor
 }
 
 /// The decisions that `h` supersedes and that are still in force. Only a decision supersedes.
-fn live_supersessions(set: &DocSet, h: &Held<'_>) -> Vec<Key> {
+pub(super) fn live_supersessions(set: &DocSet, h: &Held<'_>) -> Vec<Key> {
     if h.meta.entry_kind == load::DECISION_KIND {
         judge::supersedes_target_live(set, h.doc)
     } else {
@@ -654,106 +662,6 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
     Ok(with_notes(out, &notes, json))
 }
 
-/// One entry in force of a box, judged, for `check` and the hot view.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Judged {
-    pub key: Key,
-    pub rel_path: String,
-    /// Every reason the decision is suspect, as `decisions` words it; empty when it is not.
-    pub reasons: Vec<String>,
-    /// `(target, the box that holds it)` for each `**Supersedes:**` target that is still in force.
-    pub live_targets: Vec<(Key, Key)>,
-}
-
-/// The entries in force of the box `loaded` that it judges, judged against the working tree, newest
-/// first. Only the box's own entries: an entry of another box is that box's. The documents come from
-/// `load_for_box`, so a citation into another folder is followed. A box whose tree holds no
-/// judged entry costs no repository listing: the answer is empty and nothing is read.
-pub fn judge_box(root: &Path, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
-    let hash = memoised(|target| load::hash_in_worktree(root, target));
-    judge_box_with(
-        loaded,
-        || load::load_for_box(root, std::slice::from_ref(&loaded.dir)),
-        &hash,
-    )
-}
-
-fn judge_box_with(
-    loaded: &LoadedCollection,
-    load_set: impl FnOnce() -> Result<DocSet>,
-    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
-) -> Result<Vec<Judged>> {
-    let kinds = loaded.schema().judged();
-    let holds = loaded
-        .node()
-        .entries
-        .iter()
-        .any(|e| kinds.contains(&e.meta.entry_kind.as_str()));
-    if !holds {
-        return Ok(Vec::new());
-    }
-    let set = load_set()?;
-    let only: Only = (loaded.address.collection.clone(), loaded.dir.clone());
-    let views = box_views(&set, Some(&only), &kinds);
-    let Some(view) = views.first() else {
-        return Ok(Vec::new());
-    };
-    Ok(view
-        .held
-        .iter()
-        .filter(|h| judge::in_force(h.meta))
-        .map(|h| Judged {
-            key: h.doc.key.clone(),
-            rel_path: h.doc.rel_path.clone(),
-            reasons: match judge_held(&set, h, hash) {
-                State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
-                State::Fresh | State::Unanchored => Vec::new(),
-            },
-            live_targets: live_supersessions(&set, h)
-                .into_iter()
-                .filter_map(|target| {
-                    let holder = set
-                        .decision_of(&target)?
-                        .placement
-                        .as_ref()?
-                        .address
-                        .collection
-                        .clone();
-                    Some((target, holder))
-                })
-                .collect(),
-        })
-        .collect())
-}
-
-/// The first reason of each suspect entry in force of the box `loaded`, by entry key: what the
-/// hot view flags. A box that holds no judged entry costs no repository listing. When the documents
-/// cannot be read (no git, an unreadable tracker file) the map is empty: the hot view then shows no
-/// flag rather than failing, and `check` is what names the cause.
-pub fn suspect_reasons(root: &Path, loaded: &LoadedCollection) -> BTreeMap<Key, String> {
-    judge_box(root, loaded)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|j| Some((j.key, j.reasons.into_iter().next()?)))
-        .collect()
-}
-
-/// `(in force, suspect)` of the entries the box `loaded` judges, for the open view; `None` when the
-/// box holds none, and when its documents cannot be read (the open view then shows no such line
-/// rather than a failure).
-pub fn box_decision_counts(root: &Path, loaded: &LoadedCollection) -> Option<(usize, usize)> {
-    let dir = loaded.dir.as_str();
-    let set = load::load_for_box(root, &[dir.to_string()]).ok()?;
-    let key = Key::parse(dir.rsplit('/').next()?).ok()?;
-    let only: Only = (key, dir.to_string());
-    let views = box_views(&set, Some(&only), &loaded.schema().judged());
-    let view = views.first().filter(|v| !v.held.is_empty())?;
-    let hash = memoised(|target| load::hash_in_worktree(root, target));
-    let boxes = reports(&set, std::slice::from_ref(view), &hash);
-    let report = boxes.first()?;
-    Some((report.in_force.len(), report.suspect()))
-}
-
 // ---- the history ---------------------------------------------------------------------------------
 
 /// What a history line says, with the box of a successor resolved.
@@ -1055,6 +963,8 @@ pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::boxes::judge::{decision_counts, judge_box_with};
+    use crate::librarian::lifecycle::collection::LoadedCollection;
     use std::cell::Cell;
 
     fn s(words: &[&str]) -> Vec<String> {
@@ -1153,6 +1063,52 @@ mod tests {
         assert_eq!(loads.get(), 1);
         assert_eq!(judged.len(), 1);
         assert!(judged[0].reasons.is_empty());
+    }
+
+    /// `decision_counts` of the box `README` holding `files`, judged with every anchor changed.
+    fn counts_of_box(files: &[(&str, String)]) -> Option<(usize, usize)> {
+        let (_dir, loaded) = loaded_box(BOX_README, files);
+        let docs = set(&files
+            .iter()
+            .map(|(name, text)| (format!("docs/boxes/s/s/{name}.md"), text.clone()))
+            .collect::<Vec<_>>());
+        let judged = judge_box_with(&loaded, || Ok(docs), &|_| hash_of('2')).unwrap();
+        decision_counts(&loaded, &judged)
+    }
+
+    #[test]
+    fn the_counts_of_the_open_view_are_the_entries_in_force_and_the_suspect_ones() {
+        let stale = decision(
+            "Stale",
+            "open",
+            "2026-11-01",
+            &anchored("src/a.rs", '1'),
+            "",
+        );
+        let fresh = decision("Fresh", "open", "2026-11-02", "", "");
+        let ended = decision("Ended", "superseded", "2026-11-03", "", "");
+        assert_eq!(
+            counts_of_box(&[
+                ("2026-11-01-stale", stale),
+                ("2026-11-02-fresh", fresh),
+                ("2026-11-03-ended", ended),
+            ]),
+            Some((2, 1))
+        );
+    }
+
+    // mutation: answer `None` when no decision is in force, and the open view loses the line of a box
+    // whose decisions have all ended.
+    #[test]
+    fn a_box_whose_decisions_have_all_ended_still_counts_zero_in_force() {
+        let ended = decision("Ended", "superseded", "2026-11-03", "", "");
+        assert_eq!(counts_of_box(&[("2026-11-03-ended", ended)]), Some((0, 0)));
+    }
+
+    #[test]
+    fn a_box_that_holds_no_decision_has_no_counts() {
+        let note = "---\nentry_kind: note\ntitle: n\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n";
+        assert_eq!(counts_of_box(&[("2026-11-01-n", note.to_string())]), None);
     }
 
     const LAW_README: &str = "---\ntitle: S\nlifetime: ledger\nentry_kinds: [law]\nanchored_kinds: [law]\njudged_kinds: [law]\nstatuses: {new: open, superseded: terminal, dropped: terminal}\ninitial_status: new\n---\nBody.\n";

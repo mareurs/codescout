@@ -65,6 +65,16 @@ impl StatusClass {
         }
     }
 
+    /// The schema word of the class: the inverse of [`StatusClass::parse`].
+    pub fn word(self) -> &'static str {
+        match self {
+            StatusClass::Open => "open",
+            StatusClass::Blocked => "blocked",
+            StatusClass::Deferred => "deferred",
+            StatusClass::Terminal => "terminal",
+        }
+    }
+
     /// `blocked` and `deferred` entries must carry a `revisit_by` date.
     pub fn needs_revisit(self) -> bool {
         matches!(self, StatusClass::Blocked | StatusClass::Deferred)
@@ -923,6 +933,19 @@ mod tests {
         assert_eq!(s.fields.get("covers"), Some(&FieldType::List));
         assert_eq!(s.review_every_days, Some(30));
     }
+    #[test]
+    fn a_status_class_word_parses_back_to_its_class() {
+        for class in [
+            StatusClass::Open,
+            StatusClass::Blocked,
+            StatusClass::Deferred,
+            StatusClass::Terminal,
+        ] {
+            assert_eq!(StatusClass::parse(class.word()), Some(class));
+        }
+        assert_eq!(StatusClass::Terminal.word(), "terminal");
+    }
+
     #[test]
     fn hot_view_keys_parse() {
         let text = format!("{LEDGER}hot_cap: 5\nstale_after: 45d\n");

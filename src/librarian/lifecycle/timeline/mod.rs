@@ -30,7 +30,7 @@ const DROPPED: &str = "dropped";
 /// The label of the line that names what this decision replaces (a backward label).
 const SUPERSEDES: &str = "Supersedes";
 /// The `entry_kind` of a decision.
-const DECISION: &str = "decision";
+const DECISION: &str = load::DECISION_KIND;
 /// Why a cited file reads as unreadable when the loader never tried it.
 const NOT_LOADED: &str = "not loaded";
 

@@ -62,6 +62,7 @@ pub mod end;
 mod entry_facts;
 mod files;
 pub mod flush;
+pub mod judge;
 pub mod migrate;
 mod names;
 pub use names::reserved_words;

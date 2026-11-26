@@ -34,7 +34,7 @@ use super::new::ROOT_LEDGER_NAME;
 /// The field of a `decision` entry that rejects a candidate topic.
 const FIELD_NOT_A_BOX: &str = "not_a_box";
 /// The entry kind that records a rejection.
-const KIND_DECISION: &str = "decision";
+const KIND_DECISION: &str = crate::librarian::lifecycle::timeline::load::DECISION_KIND;
 /// How many open entries make a topic a candidate when the readme sets no `candidate_min`.
 // cap-class: NOT_A_CAP — the threshold of a classification, not a limit on any result
 const DEFAULT_CANDIDATE_MIN: usize = 5;
