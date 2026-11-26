@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Codex provenance drops native shell write evidence inside code mode
 anchors:
 - bundled/codex_history.py#read_codex_history sha256:b037c1a97de9c1d596ed0dd8f5125030dca384d6cfb9cd0e6530ff9cd59f1374
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: bug
 last_observed: 2026-11-26
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> landed codescout:anonymous'
+- '2026-11-26 landed -> fixed codescout:anonymous'
 severity: medium
 status_since: 2026-11-26
 ---
@@ -43,12 +46,21 @@ A second live Codex 0.172.0 probe called `exec_command` directly and wrote a rel
 
 ## Fix
 
-Pending.
+Read supported unified-exec Bash completions as shell operations using the actual argv, the local file URI for the working directory, the validated thread and turn, and the terminal exit status. When a native completion and a direct `exec_command` request agree on the call ID, command, working directory and available turn, reconcile them as a single operation. Conflicts and unpaired native completions retain coverage gaps. A failed shell execution can still provide evidence of a possible write.
 
 ## Tests added
 
-None for this investigation. Use the real completion envelope as a bounded regression fixture. Cover URI working directories, a failed invocation with possible effects, unknown or malformed native records, and a direct shell call that also has a response-level representation.
+The regression tests cover the native completion envelope, percent-encoded working directories, direct-call reconciliation, ambiguity, failed invocations, and nested shell writes inside an opaque wrapper. The targeted history, provenance, formatter, and native-policy suites passed (153 tests and 13 subtests).
 
 ## Resume
 
-Explore recovering supported shell writes through the existing command-target logic. Reject ambiguous execution records, avoid counting two representations of the same invocation as distinct writers, and preserve the enclosing wrapper's coverage gap.
+Stock Codex 0.172.0 reported `MINE` for a directly executed shell write in a directory with spaces, before and after cold resume. A separate live replay verified that `fmt-mine` formatted the tracked Rust file after resume. The mixed MCP and shell wrapper replay attributed both tracked files to the session before and after resume. The wrapper kept both verdicts `UNKNOWN` because its coverage was incomplete. These replays used disposable checkouts and an isolated Codex profile.
+
+## Fix provenance
+
+- **SHA:** `2962e065550fb9f6d81868bfa3dea4a50753c91b` (`experiments`)
+- **patch-id:** `6507de71a09ba6179125f7a8654754f82273aacb`
+
+## Closed
+
+The native shell operation is reconciled with direct shell history and attributed inside mixed code mode. Verified with stock Codex 0.172.0 before and after cold resume, with the live formatter, and with targeted regression tests. The separate opaque-wrapper coverage issue remains tracked.
