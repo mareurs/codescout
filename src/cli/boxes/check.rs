@@ -40,7 +40,9 @@ use crate::librarian::lifecycle::collection::{
 use crate::librarian::lifecycle::layout::PlacementError;
 use crate::librarian::lifecycle::log::log_disagreement;
 use crate::librarian::lifecycle::relations::relation_labels;
-use crate::librarian::lifecycle::schema::CollectionSchema;
+use crate::librarian::lifecycle::schema::{CollectionSchema, StatusClass};
+use crate::librarian::lifecycle::timeline::load::hash_in_worktree;
+use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
 use crate::librarian::lifecycle::tree::TreeProblem;
 
 /// The status `promote` writes, and the label of the line that names where the entry went.
@@ -250,6 +252,35 @@ fn shared_kind_problems(schema: &CollectionSchema) -> Vec<String> {
         .collect()
 }
 
+/// The live entries of a kind that the box anchors and does not judge (a bug) whose anchor target is
+/// gone: `<entry path>: anchor <target> is gone: <why>`. A change of the target is not a finding for
+/// such an entry, only a target that no longer exists, so a rename shows up and is re-anchored.
+fn gone_anchor_problems(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
+    let schema = loaded.schema();
+    let judged = schema.judged();
+    let watched: Vec<&str> = schema
+        .anchored()
+        .into_iter()
+        .filter(|kind| !judged.contains(kind))
+        .collect();
+    loaded
+        .node()
+        .entries
+        .iter()
+        .filter(|e| {
+            !e.archived
+                && watched.contains(&e.meta.entry_kind.as_str())
+                && schema.statuses.get(&e.meta.status) != Some(&StatusClass::Terminal)
+        })
+        .flat_map(|e| {
+            anchor_reasons(&e.meta, &|target| hash_in_worktree(root, target))
+                .into_iter()
+                .filter(|reason| matches!(reason, Reason::AnchorGone { .. }))
+                .map(move |reason| format!("{}: {reason}", e.rel_path))
+        })
+        .collect()
+}
+
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     target_name(key).map_err(|e| anyhow!(e))?;
@@ -262,6 +293,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         .collect();
     problems.extend(judged_kind_problems(loaded.schema()));
     problems.extend(shared_kind_problems(loaded.schema()));
+    problems.extend(gone_anchor_problems(root, &loaded));
     let log_disagreements = loaded
         .tree
         .collections
@@ -1123,6 +1155,41 @@ mod tests {
         r.write("docs/boxes/l/l/readme.md", &readme("[law]"));
         let f = findings(r.0.path(), "l").unwrap();
         assert!(f.problems.is_empty(), "{:?}", f.problems);
+    }
+
+    // mutation: report a changed anchor of a kind the box does not judge, or skip the gone one.
+    #[test]
+    fn a_live_entry_of_an_anchored_kind_that_is_not_judged_is_a_finding_when_its_anchor_file_is_gone(
+    ) {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/b/b/readme.md",
+            "---\ntitle: B\nlifetime: ledger\nentry_kinds: [bug]\nanchored_kinds: [bug]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+        );
+        r.write("src/here.rs", "fn a() {}\n");
+        let bug = |name: &str, status: &str, target: &str| {
+            r.write(
+                &format!("docs/boxes/b/b/{name}.md"),
+                &format!(
+                    "---\nentry_kind: bug\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\nanchors:\n- {target} sha256:{}\n---\nBody.\n",
+                    "a".repeat(64)
+                ),
+            );
+        };
+        bug("2026-11-01-gone", "open", "src/gone.rs");
+        // A changed file is not a finding: a bug is not judged, so its anchors only have to exist.
+        bug("2026-11-02-changed", "open", "src/here.rs");
+        // A closed entry is not live.
+        bug("2026-11-03-closed", "done", "src/gone.rs");
+
+        let f = findings(r.0.path(), "b").unwrap();
+        assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
+        assert!(
+            f.problems[0].contains("2026-11-01-gone.md")
+                && f.problems[0].contains("anchor src/gone.rs is gone"),
+            "{:?}",
+            f.problems
+        );
     }
 
     /// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.
