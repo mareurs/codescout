@@ -142,12 +142,11 @@ In a batch (`edits[]`) that holds at least one `replace_all` edit, the answer is
 
 If `old_string` is not found, or appears multiple times without `replace_all: true`, the tool returns a recoverable error with the line numbers of all matches.
 
-**Multi-line edits on source files:** When `old_string` spans multiple lines and contains a
-definition keyword (`fn`, `class`, `def`, etc.) in an LSP-supported language, the tool
-**blocks the edit** and returns a `RecoverableError` suggesting the correct symbol tool.
-There is no bypass — use `edit_code` (with the appropriate action) instead.
-See [Structural Edit Gate](edit-file-structural-gate.md) for the full keyword table and
-gate logic.
+**Multi-line edits on source files:** When `old_string` or `new_string` spans multiple lines and
+changes a definition line (`fn`, `class`, `def`, etc.) in an LSP-supported language, the edit is
+applied. If it leaves a parse error that the file did not have, nothing is written and the tool
+returns a `RecoverableError` that names the `edit_code` call that fits.
+See [Structural Edits](edit-file-structural-gate.md) for the keyword table and the rule.
 
 **Tips:**
 

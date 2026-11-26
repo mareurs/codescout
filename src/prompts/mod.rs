@@ -740,16 +740,6 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
 /// [`GuideLedger::notice_once`]: crate::tools::guide_ledger::GuideLedger::notice_once
 pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
     Some(match err_family {
-        "il2_structural_edit" => {
-            "IL-2 gate condition: `edit_file` is refused when the edit spans a symbol DEFINITION \
-             in a source file. Imports and config are allowed, and so is a keyword inside a \
-             SINGLE-LINE string literal or a line comment — those spans are blanked before the \
-             scan. Two shapes are NOT blanked and still refuse: a keyword inside a BLOCK comment \
-             (`/* … */` is only skipped when it starts the line), and one inside a MULTI-LINE \
-             string such as a Python docstring — each line is scanned on its own, so only the \
-             opening line is blanked. Structural changes go through \
-             `edit_code` (action=replace|insert|remove|rename)."
-        }
         "il3_pipe_to_trimmer" => {
             "IL-3 gate condition: a pipe is refused only when its LEFT side is unbounded AND no capture \
                  can be kept. A FOREGROUND pipe whose last stage is a terminal filter (grep, egrep, \
@@ -1058,37 +1048,6 @@ pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A SHAPE assertion, not a prose pin — the distinction is CLAUDE.md § *Testing
-    /// Discipline*'s. Pinning the sentence would red on every rewording. The text must not
-    /// claim that a keyword inside any "string literal" is blanked: a MULTI-LINE string such
-    /// as a Python docstring is not, because `blank_non_code` scans each line on its own.
-    ///
-    /// So assert only that both residuals are still NAMED. That reds on a residual quietly
-    /// dropping out of the text a refused caller reads, and stays green under any rewrite
-    /// that keeps them.
-    ///
-    /// It cannot tell you the remedy is CORRECT. It buys arrival, not answerability.
-    #[test]
-    fn the_il2_condition_names_both_of_its_unblanked_residuals() {
-        let text = refusal_predicate("il2_structural_edit")
-            .expect("the IL-2 family must carry a condition line");
-
-        assert!(
-            text.contains("BLOCK comment"),
-            "the block-comment residual must stay named: {text}"
-        );
-        assert!(
-            text.contains("MULTI-LINE"),
-            "the multi-line-string residual must stay named: {text}"
-        );
-        // `single-line` is the qualifier that makes the blanking promise true; drop it
-        // and the sentence over-promises.
-        assert!(
-            text.to_lowercase().contains("single-line string literal"),
-            "the blanking promise must stay scoped to single-line literals: {text}"
-        );
-    }
 
     #[test]
     fn build_with_project_appends_status() {

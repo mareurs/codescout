@@ -299,6 +299,16 @@ fn match_lines_csv(content: &str, old_string: &str) -> String {
 const SYNTAX_WARNING: &str =
     "syntax error detected after edit — file may be malformed. Use read_file to inspect and fix.";
 
+/// Whether the edit that turned `before` into `after` introduced a tree-sitter parse error. A
+/// file that already failed to parse stays silent. This is the only signal that rejects a
+/// structural edit; the Python indentation scanner (see [`edit_broke_syntax`]) only warns.
+fn parse_error_introduced(path: &str, before: &str, after: &str) -> bool {
+    let Some(lang) = crate::ast::detect_language(std::path::Path::new(path)) else {
+        return false;
+    };
+    crate::ast::has_syntax_errors(after, lang) && !crate::ast::has_syntax_errors(before, lang)
+}
+
 /// Whether the edit that turned `before` into `after` introduced a parse error. A file that already
 /// failed to parse stays silent: tree-sitter-bash cannot read `$((10#$x))` or `${V:+$V;}`, so asking
 /// only about `after` warned on every edit to such a script (friction U-59). Python also asks the
@@ -309,7 +319,7 @@ fn edit_broke_syntax(path: &str, before: &str, after: &str) -> bool {
     let Some(lang) = crate::ast::detect_language(std::path::Path::new(path)) else {
         return false;
     };
-    (crate::ast::has_syntax_errors(after, lang) && !crate::ast::has_syntax_errors(before, lang))
+    parse_error_introduced(path, before, after)
         || (crate::ast::has_indentation_errors(after, lang)
             && !crate::ast::has_indentation_errors(before, lang))
 }
@@ -355,8 +365,7 @@ fn detect_lsp_language(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Suggests the right symbol tool when `edit_file` blocks a structural source edit.
-/// Called only after the gate confirms a definition keyword is present.
+/// Names the `edit_code` call that fits a structural edit, for the hint of its rejection.
 fn infer_edit_hint(old_string: &str, new_string: &str) -> &'static str {
     if new_string.is_empty() {
         return "edit_code(symbol, path, action='remove') — deletes the symbol and its doc comments/attributes";
@@ -367,41 +376,27 @@ fn infer_edit_hint(old_string: &str, new_string: &str) -> &'static str {
     "edit_code(symbol, path, action='replace', body=...) — replaces the symbol body via LSP"
 }
 
-/// Returns Err if the edit looks structural for an LSP-supported source file.
+/// The definition keyword that makes an edit structural, or `None`.
 ///
-/// Two patterns are blocked:
-///   1. Multi-line `old_string` containing a definition keyword — rewriting an
-///      existing symbol via raw text replacement.
-///   2. Multi-line `new_string` containing a definition keyword — introducing a
-///      *new* symbol whose placement depends entirely on the `old_string`
-///      anchor. BUG-050: a single-line `old_string` here lets a new `fn`
-///      silently splice into an unrelated function body.
+/// An edit is structural for an LSP-supported source file when:
+///   1. its multi-line `old_string` has a definition keyword on a changed line — rewriting an
+///      existing symbol by raw text replacement; or
+///   2. its multi-line `new_string` has one — introducing a *new* symbol whose placement
+///      depends entirely on the `old_string` anchor (BUG-050: a single-line `old_string` here
+///      lets a new `fn` silently splice into an unrelated function body).
 ///
-/// Both routes should go through `edit_code` instead.
+/// Lines are compared diff-aware: a keyword on a line that is byte-identical in old and new is
+/// unchanged context (an anchor), not a structural rewrite. A pure deletion is structural too.
 ///
-/// A pure deletion (`new_string == ""`) is deliberately NOT exempt. Deleting a
-/// symbol is a structural change like any other, and `edit_code(action='remove')`
-/// is the LSP-aware way to do it — `infer_edit_hint` exists partly to route this
-/// exact case there. Exempting deletions was tried on 2026-08-15 and reverted:
-/// see `docs/issues/archive/2026-08-11-edit-code-cannot-remove-nonempty-module.md`
-/// § Gap 3.
-fn guard_structural_rewrite(
-    path: &str,
-    old_string: &str,
-    new_string: &str,
-) -> Result<(), super::RecoverableError> {
+/// A structural edit is applied like any other. What differs is the write policy: when it
+/// introduces a parse error the file did not have, nothing is written (as `edit_code` does),
+/// where any other edit is written and warned about. See [`structural_syntax_refusal`].
+fn structural_keyword(path: &str, old_string: &str, new_string: &str) -> Option<&'static str> {
     if !crate::util::path_security::is_source_path(path) {
-        return Ok(());
+        return None;
     }
-    let Some(lang) = detect_lsp_language(path) else {
-        return Ok(());
-    };
+    let lang = detect_lsp_language(path)?;
 
-    // Diff-aware: scan only the lines the edit adds/removes, not the whole string.
-    // A definition keyword on a line that is byte-identical in old and new is
-    // unchanged context (an anchor), not a structural rewrite — ignore it. A newly
-    // introduced symbol line (BUG-050) is by construction absent from old_string,
-    // so route 2 still fires.
     let old_changed = lines_only_in(old_string, new_string).join("\n");
     let new_changed = lines_only_in(new_string, old_string).join("\n");
     let old_kw = old_string
@@ -412,24 +407,21 @@ fn guard_structural_rewrite(
         .contains('\n')
         .then(|| find_def_keyword(&new_changed, lang))
         .flatten();
+    old_kw.or(new_kw)
+}
 
-    let Some(keyword) = old_kw.or(new_kw) else {
-        return Ok(());
-    };
-
-    let hint = infer_edit_hint(old_string, new_string);
-    Err(super::RecoverableError::with_hint(
+/// The rejection of a structural edit that left a parse error behind. The text carries
+/// `left the file syntactically invalid`, which `usage::db` classifies as
+/// `edit_would_break_syntax`; it must not carry the phrases of the retired IL-2 refusal, or the
+/// usage record would count it under that family.
+fn structural_syntax_refusal(keyword: &str, hint: &str) -> super::RecoverableError {
+    super::RecoverableError::with_hint(
         format!(
-            "edit contains a symbol definition ({keyword:?}) — \
-             use symbol tools for structural changes"
+            "edit_file left the file syntactically invalid after a structural edit ({keyword:?}) \
+             — nothing was written"
         ),
-        format!(
-            "{hint} — or, to change only a modifier or keyword on the \
-             declaration line (e.g. `class X` -> `data class X`), make a \
-             single-line edit_file replacement of just that token; \
-             single-line literal edits are allowed."
-        ),
-    ))
+        format!("{hint} — or check the new text: brackets, quotes and indentation."),
+    )
 }
 
 pub struct EditFile;
@@ -637,56 +629,23 @@ impl Tool for EditFile {
             // The file as it was, for the syntax check after the last edit (friction U-59).
             let original = content.clone();
 
-            // Pre-pass: identify structural edits before applying any. When the
-            // batch mixes safe edits with structural ones, the caller benefits
-            // from knowing *which* edits would have been safe so they can split
-            // the call (safe ones via `edit_file`, structural ones via
-            // `edit_code`). Failing on the first structural edit alone leaves
-            // the caller to discover the split heuristically.
-            let mut structural_failures: Vec<(usize, String)> = Vec::new();
-            let mut safe_indices: Vec<usize> = Vec::new();
-            for (i, edit) in edits_arr.iter().enumerate() {
-                let old_s = edit["old_string"].as_str().unwrap_or("");
-                let new_s = edit["new_string"].as_str().unwrap_or("");
-                if old_s.is_empty() {
-                    // Empty old_string is caught in the application loop below
-                    // with its own error message — skip here so the structural
-                    // taxonomy stays clean.
-                    continue;
-                }
-                match guard_structural_rewrite(path, old_s, new_s) {
-                    Ok(()) => safe_indices.push(i),
-                    Err(e) => structural_failures.push((i, e.message)),
-                }
-            }
-            if !structural_failures.is_empty() {
-                let (first_idx, first_msg) = &structural_failures[0];
-                let structural_list = structural_failures
-                    .iter()
-                    .map(|(i, _)| i.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let safe_list = if safe_indices.is_empty() {
-                    String::from("none")
-                } else {
-                    safe_indices
-                        .iter()
-                        .map(|i| i.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                return Err(super::RecoverableError::with_hint(
-                    format!("edit[{first_idx}]: {first_msg}"),
-                    format!(
-                        "Batch aborted — structural edits at index(es) [{structural_list}] \
-                         must use edit_code. Edits that would have applied safely at \
-                         index(es) [{safe_list}]. To proceed: split the batch — call \
-                         edit_file with only [{safe_list}], then use edit_code for the \
-                         structural edit(s)."
-                    ),
-                )
-                .into());
-            }
+            // Pre-pass: note which edits are structural. They are applied like any other. If the
+            // batch as a whole leaves a parse error that the file did not have, it is rejected
+            // below with nothing written: a batch with a structural edit never degrades to
+            // write-and-warn.
+            let structural: Vec<(usize, &'static str)> = edits_arr
+                .iter()
+                .enumerate()
+                .filter_map(|(i, edit)| {
+                    let old_s = edit["old_string"].as_str().unwrap_or("");
+                    let new_s = edit["new_string"].as_str().unwrap_or("");
+                    if old_s.is_empty() {
+                        // Caught in the application loop below with its own error message.
+                        return None;
+                    }
+                    structural_keyword(path, old_s, new_s).map(|kw| (i, kw))
+                })
+                .collect();
 
             let mut replaced_counts: Vec<usize> = Vec::with_capacity(edits_arr.len());
             let mut any_replace_all = false;
@@ -744,6 +703,20 @@ impl Tool for EditFile {
             // All edits passed — write once (atomic to prevent corruption on crash).
             // A batch that leaves the file unable to parse is still written, with a warning: the
             // single edit does the same, and a refusal here would discard the other edits.
+            // A structural edit that left a parse error behind rejects the whole batch with
+            // nothing written, as `edit_code` does. Any other batch is written and warned about.
+            if let Some(&(first_idx, keyword)) = structural.first() {
+                if parse_error_introduced(path, &original, &content) {
+                    let old_s = edits_arr[first_idx]["old_string"].as_str().unwrap_or("");
+                    let new_s = edits_arr[first_idx]["new_string"].as_str().unwrap_or("");
+                    let refusal = structural_syntax_refusal(keyword, infer_edit_hint(old_s, new_s));
+                    return Err(super::RecoverableError::with_hint(
+                        format!("edit[{first_idx}]: {}", refusal.message),
+                        refusal.hint().unwrap_or("").to_string(),
+                    )
+                    .into());
+                }
+            }
             let broke_syntax = edit_broke_syntax(path, &original, &content);
             crate::util::fs::atomic_write(&resolved, &content)?;
             ctx.agent
@@ -824,9 +797,6 @@ impl Tool for EditFile {
             )
             .into());
         }
-
-        // Hard-block multi-line edits that contain definition keywords on LSP-supported languages.
-        guard_structural_rewrite(path, old_string, new_string)?;
 
         // Validate new_string is an explicit string — null/missing must error,
         // not silently delete. Empty string "" is valid (explicit deletion).
@@ -1193,6 +1163,17 @@ async fn perform_edit(
         // The edit made a parse error the file did not have, and escape-decoding cannot fix it.
         RepairResult::Introduced(c) => (c, None, true),
     };
+    // A structural edit that introduced a parse error is not written, as `edit_code` does. Any
+    // other edit is written first and warned about below.
+    if introduced {
+        if let Some(keyword) = structural_keyword(path, old_string, new_string) {
+            return Err(structural_syntax_refusal(
+                keyword,
+                infer_edit_hint(old_string, new_string),
+            )
+            .into());
+        }
+    }
     commit_edit(ctx, &resolved, &new_content).await?;
     // With `replace_all` the answer carries the number of replaced sites (see `with_replaced`).
     let replaced = replace_all.then_some(match_count);

@@ -4633,7 +4633,7 @@ fn find_def_keyword_ignores_class_in_comment() {
     // Regression: "class" inside a comment line must not trip the structural guard.
     // Reported friction: editing Java/Kotlin code with "slot-intersection class" in a comment
     // caused the guard to fire even though no real class definition was being rewritten.
-    use super::{find_def_keyword, guard_structural_rewrite};
+    use super::{find_def_keyword, structural_keyword};
 
     // "class " appears only in a comment — must not be detected
     let s = "// handles the slot-intersection class cases\nfoo = bar;\n";
@@ -4651,15 +4651,15 @@ fn find_def_keyword_ignores_class_in_comment() {
     assert!(find_def_keyword(real, "java").is_some());
     assert!(find_def_keyword(real, "kotlin").is_some());
 
-    // guard_structural_rewrite must pass for the comment case
-    let result = guard_structural_rewrite(
+    // structural_keyword must stay silent for the comment case
+    let result = structural_keyword(
         "Foo.java",
         "// slot-intersection class cases\nfoo = bar;\n",
         "// slot-intersection class cases\nbaz = bar;\n",
     );
     assert!(
-        result.is_ok(),
-        "guard must not fire for comment-only keyword: {result:?}"
+        result.is_none(),
+        "the classifier must not fire for comment-only keyword: {result:?}"
     );
 }
 
@@ -4801,12 +4801,12 @@ fn find_def_keyword_does_not_fabricate_a_keyword_from_a_possessive() {
 /// at the refusal site in `crate::prompts`, not narrowed here.
 #[test]
 fn guard_allows_a_possessive_in_prose_but_still_catches_a_python_definition() {
-    use super::guard_structural_rewrite;
+    use super::structural_keyword;
 
     let before = "\"\"\"Census probe.\n\nReads the ledger.\n\"\"\"\n\nX = 1\n";
     let prose = "\"\"\"Census probe.\n\nReads the ledger. Each class's field is the copy.\n\"\"\"\n\nX = 1\n";
     assert!(
-        guard_structural_rewrite("subject.py", before, prose).is_ok(),
+        structural_keyword("subject.py", before, prose).is_none(),
         "a possessive in prose defines nothing — the edit must be allowed"
     );
 
@@ -4814,7 +4814,7 @@ fn guard_allows_a_possessive_in_prose_but_still_catches_a_python_definition() {
     let smuggled =
         "\"\"\"Census probe.\n\nReads the ledger.\n\"\"\"\n\nX = 1\n\nclass Smuggled:\n    pass\n";
     assert!(
-        guard_structural_rewrite("subject.py", before, smuggled).is_err(),
+        structural_keyword("subject.py", before, smuggled).is_some(),
         "a new class definition must still refuse"
     );
 }
@@ -4825,7 +4825,7 @@ fn guard_allows_blank_line_before_unchanged_fn() {
     // The `fn` line is byte-identical in old and new — unchanged context.
     let old = "    let flat = HashMap::new();\n    fn covered() {}";
     let new = "    let flat = HashMap::new();\n\n    fn covered() {}";
-    assert!(guard_structural_rewrite("x.rs", old, new).is_ok());
+    assert!(structural_keyword("x.rs", old, new).is_none());
 }
 
 #[test]
@@ -4833,14 +4833,14 @@ fn guard_allows_kotlin_blank_line_before_unchanged_fun() {
     // Exact backend-kotlin 2026-06-16 repro shape.
     let old = "    val m = HashMap<String, Int>()\n    fun covered(): Int = 0";
     let new = "    val m = HashMap<String, Int>()\n\n    fun covered(): Int = 0";
-    assert!(guard_structural_rewrite("x.kt", old, new).is_ok());
+    assert!(structural_keyword("x.kt", old, new).is_none());
 }
 
 #[test]
 fn guard_allows_comment_added_before_unchanged_fn() {
     let old = "let x = 1;\nfn foo() {}";
     let new = "let x = 1;\n// helper\nfn foo() {}";
-    assert!(guard_structural_rewrite("x.rs", old, new).is_ok());
+    assert!(structural_keyword("x.rs", old, new).is_none());
 }
 
 /// Probes 2 and 4 of
@@ -4855,14 +4855,14 @@ fn guard_allows_comment_added_before_unchanged_fn() {
 /// rejected the line-leading fix sketch.
 #[test]
 fn guard_reads_a_trailing_comment_as_prose_but_still_catches_a_smuggled_definition() {
-    use super::guard_structural_rewrite;
+    use super::structural_keyword;
 
     // The `//` is load-bearing: move it to the start of the line and the pre-existing
     // line-leading filter handles the case, and this asserts nothing new.
     let unchanged = "pub fn alpha() -> usize {\n    1\n}";
     let commented = "pub fn alpha() -> usize {\n    1 // this trailing comment mentions a fn but defines nothing\n}";
     assert!(
-        guard_structural_rewrite("subject.rs", unchanged, commented).is_ok(),
+        structural_keyword("subject.rs", unchanged, commented).is_none(),
         "a keyword in a trailing comment is prose — the edit must be allowed"
     );
 
@@ -4871,52 +4871,44 @@ fn guard_reads_a_trailing_comment_as_prose_but_still_catches_a_smuggled_definiti
         "pub fn existing() -> usize {\n    1\n}\n\npub fn smuggled_in() -> usize {\n    2\n}";
     let existing = "pub fn existing() -> usize {\n    1\n}";
     assert!(
-        guard_structural_rewrite("subject.rs", existing, smuggled).is_err(),
+        structural_keyword("subject.rs", existing, smuggled).is_some(),
         "BUG-050: a new definition spliced into new_string must still refuse"
     );
 }
 
 #[test]
-fn guard_blocks_fn_rename() {
+fn a_fn_rename_is_structural() {
     let old = "fn foo() {\n    body();\n}";
     let new = "fn bar() {\n    body();\n}";
-    let err = guard_structural_rewrite("x.rs", old, new).unwrap_err();
-    assert!(err.message.contains("fn "), "got: {}", err.message);
+    let keyword = structural_keyword("x.rs", old, new).expect("a renamed fn is structural");
+    assert_eq!(keyword, "fn ");
 }
 
 #[test]
-fn guard_blocks_new_fn_introduced_in_new_string() {
+fn a_new_fn_introduced_in_new_string_is_structural() {
     // BUG-050: a new symbol spliced into new_string is an *added* line absent
     // from old_string -> still blocked.
     let old = "let a = 1;\nlet b = 2;";
     let new = "let a = 1;\nfn helper() {}\nlet b = 2;";
-    assert!(guard_structural_rewrite("x.rs", old, new).is_err());
+    assert!(structural_keyword("x.rs", old, new).is_some());
 }
 
 #[test]
-fn guard_blocks_changed_keyword_line_despite_unchanged_keyword_context() {
+fn a_changed_keyword_line_is_structural_despite_unchanged_keyword_context() {
     // Unchanged `fn keep` context must not mask the changed `fn foo` -> `fn bar`.
     let old = "fn keep() {}\nfn foo() {}";
     let new = "fn keep() {}\nfn bar() {}";
-    let err = guard_structural_rewrite("x.rs", old, new).unwrap_err();
-    assert!(err.message.contains("fn "), "got: {}", err.message);
+    let keyword = structural_keyword("x.rs", old, new).expect("a changed fn line is structural");
+    assert_eq!(keyword, "fn ");
 }
 #[test]
-fn guard_blocks_pure_deletion_of_a_nonempty_module() {
-    // Deliberate, and recorded here because it did not look deliberate.
-    //
-    // A bug report read this refusal as an oversight ("the filter fires on
-    // deletions just as much as insertions"), and an exemption for
-    // `new_string.is_empty()` was implemented on 2026-08-15 and reverted the same
-    // day. Deleting a symbol IS a structural change; `edit_code(action='remove')`
-    // is the LSP-aware way to do it, and it has handled non-empty modules since
-    // 3baa993d — which is what removed the reason to weaken the guard at all.
-    //
-    // `edit_file_warns_hint_suggests_remove_when_new_empty` is the sibling that
-    // pins the hint this refusal produces. Read the two together: the refusal is
-    // only defensible because it routes somewhere that works.
+fn a_pure_deletion_of_a_nonempty_module_is_structural() {
+    // Deleting a symbol is a structural change like any other: it is applied, and rejected only
+    // when it leaves a parse error. An exemption for `new_string.is_empty()` was tried on
+    // 2026-08-15 and reverted; the classifier keeps deletions in, so the stricter write policy
+    // covers them.
     let old = "mod doomed {\n    fn a() {}\n    fn b() {}\n}\n";
-    assert!(guard_structural_rewrite("x.rs", old, "").is_err());
+    assert!(structural_keyword("x.rs", old, "").is_some());
 }
 
 #[test]
@@ -4967,60 +4959,234 @@ async fn edit_file_allows_multiline_on_non_source() {
 }
 
 #[tokio::test]
-async fn edit_file_warns_multiline_python() {
-    // Diff-aware guard: a def rename is a structural rewrite — still blocked on Python.
+async fn edit_file_applies_a_structural_python_rename() {
+    // A def rename is structural, and it parses: it is applied.
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("app.py");
     std::fs::write(&path, "def greet():\n    print('hello')\n").unwrap();
 
-    let result = EditFile
-            .call(
-                json!({"path": "app.py", "old_string": "def greet():\n    print('hello')", "new_string": "def hello():\n    print('hello')"}),
-                &ctx,
-            )
-            .await;
+    EditFile
+        .call(
+            json!({"path": "app.py", "old_string": "def greet():\n    print('hello')", "new_string": "def hello():\n    print('hello')"}),
+            &ctx,
+        )
+        .await
+        .expect("a structural rename on Python that parses must be applied");
 
-    assert!(
-        result.is_err(),
-        "should hard-block structural rename on Python"
-    );
-    let err = result.unwrap_err().to_string();
-    assert!(
-        err.contains("symbol definition"),
-        "error should mention symbol definition, got: {err}"
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "def hello():\n    print('hello')\n"
     );
 }
 
 #[tokio::test]
-async fn edit_file_warns_hint_suggests_remove_when_new_empty() {
+async fn edit_file_applies_a_structural_deletion() {
+    // Deleting a symbol is structural, and it parses: it is applied.
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("src/lib.rs");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "fn foo() {\n    bar();\n}\n").unwrap();
 
+    EditFile
+        .call(
+            json!({"path": "src/lib.rs", "old_string": "fn foo() {\n    bar();\n}", "new_string": ""}),
+            &ctx,
+        )
+        .await
+        .expect("a structural deletion that parses must be applied");
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "\n");
+}
+
+// --- IL-2: a structural edit is applied unless it introduces a parse error (2026-11-27) ---
+
+#[tokio::test]
+async fn a_structural_single_edit_that_parses_is_applied() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "fn old() {\n    1;\n}\n").unwrap();
+
     let result = EditFile
-            .call(
-                json!({"path": "src/lib.rs", "old_string": "fn foo() {\n    bar();\n}", "new_string": ""}),
-                &ctx,
-            )
-            .await;
+        .call(
+            json!({"path": "src/lib.rs", "old_string": "fn old() {\n    1;\n}", "new_string": "fn renamed() {\n    2;\n}"}),
+            &ctx,
+        )
+        .await
+        .expect("a structural edit that parses must be applied");
+
+    assert!(result.get("warning").is_none(), "got: {result}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fn renamed() {\n    2;\n}\n"
+    );
+}
+
+#[tokio::test]
+async fn a_structural_single_edit_that_breaks_the_parse_writes_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = "fn old() {\n    1;\n}\n";
+    std::fs::write(&path, before).unwrap();
+
+    let err = EditFile
+        .call(
+            json!({"path": "src/lib.rs", "old_string": "fn old() {\n    1;\n}", "new_string": "fn broken( {\n    1;\n}"}),
+            &ctx,
+        )
+        .await
+        .expect_err("a structural edit that breaks the parse must be rejected");
+
+    let msg = err.to_string();
+    assert!(
+        msg.contains("left the file syntactically invalid"),
+        "got: {msg}"
+    );
+    assert!(
+        !msg.contains("contains a symbol definition"),
+        "the usage classifier would count this as il2_structural_edit; got: {msg}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_structural_edit_on_a_file_that_already_failed_to_parse_is_applied() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // The unclosed brace of `open` is the file's own error, present before the edit.
+    std::fs::write(&path, "fn a() {\n    1;\n}\nfn open() {\n").unwrap();
+
+    EditFile
+        .call(
+            json!({"path": "src/lib.rs", "old_string": "fn a() {\n    1;\n}", "new_string": "fn b() {\n    2;\n}"}),
+            &ctx,
+        )
+        .await
+        .expect("an error the edit did not make must not reject it");
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fn b() {\n    2;\n}\nfn open() {\n"
+    );
+}
+
+#[tokio::test]
+async fn a_structural_batch_that_parses_is_applied() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "fn a() {\n    1;\n}\nconst X: i32 = 1;\n").unwrap();
+
+    EditFile
+        .call(
+            json!({"path": "src/lib.rs", "edits": [
+                {"old_string": "fn a() {\n    1;\n}", "new_string": "fn b() {\n    2;\n}"},
+                {"old_string": "const X: i32 = 1;", "new_string": "const X: i32 = 2;"}
+            ]}),
+            &ctx,
+        )
+        .await
+        .expect("a structural batch that parses must be applied");
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fn b() {\n    2;\n}\nconst X: i32 = 2;\n"
+    );
+}
+
+#[tokio::test]
+async fn a_structural_batch_that_breaks_the_parse_writes_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = "fn a() {\n    1;\n}\nconst X: i32 = 1;\n";
+    std::fs::write(&path, before).unwrap();
+
+    let err = EditFile
+        .call(
+            json!({"path": "src/lib.rs", "edits": [
+                {"old_string": "fn a() {\n    1;\n}", "new_string": "fn b( {\n    2;\n}"},
+                {"old_string": "const X: i32 = 1;", "new_string": "const X: i32 = 2;"}
+            ]}),
+            &ctx,
+        )
+        .await
+        .expect_err("a structural batch that breaks the parse must be rejected");
+
+    let msg = err.to_string();
+    assert!(
+        msg.contains("edit[0]"),
+        "must name the structural edit; got: {msg}"
+    );
+    assert!(
+        msg.contains("left the file syntactically invalid"),
+        "got: {msg}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        before,
+        "the safe edit of the batch must not be applied either"
+    );
+}
+
+#[tokio::test]
+async fn a_python_structural_edit_with_only_an_indentation_error_is_written_with_the_warning() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("app.py");
+    std::fs::write(&path, "def f():\n    return 1\ndef g():\n    return 2\n").unwrap();
+    let post = "def f():\n    return 1\ndef h():\n    return 2\n  x = 3\n";
+    assert!(
+        !crate::ast::has_syntax_errors(post, "python"),
+        "fixture is no longer tree-sitter-invisible; pick a new one"
+    );
+
+    let result = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "def g():\n    return 2",
+                "new_string": "def h():\n    return 2\n  x = 3"
+            }),
+            &ctx,
+        )
+        .await
+        .expect("an indentation error alone must not reject the write");
 
     assert!(
-        result.is_err(),
-        "should hard-block structural delete on LSP language"
+        result["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("syntax")),
+        "the indentation error must warn, got: {result}"
     );
-    let err = result.unwrap_err();
-    let recoverable = err
-        .downcast_ref::<RecoverableError>()
-        .expect("should be RecoverableError");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), post);
+}
+
+#[tokio::test]
+async fn a_non_structural_edit_that_breaks_syntax_still_writes_and_warns() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "fn a() {\n    1;\n}\n").unwrap();
+
+    let result = EditFile
+        .call(
+            json!({"path": "src/lib.rs", "old_string": "1;", "new_string": "1; {"}),
+            &ctx,
+        )
+        .await
+        .expect("a single-line edit keeps write-then-warn");
+
     assert!(
-        err.to_string().contains("symbol definition"),
-        "error should mention symbol definition, got: {err}"
+        result["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("syntax")),
+        "got: {result}"
     );
-    let hint = recoverable.hint().unwrap_or("");
-    assert!(
-        hint.contains("edit_code"),
-        "hint should mention edit_code, got: {hint}"
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fn a() {\n    1; {\n}\n"
     );
 }
 
@@ -5341,17 +5507,14 @@ async fn edit_file_insert_without_old_string_ok() {
 }
 
 #[tokio::test]
-async fn edit_file_blocks_def_keyword_on_lsp_language() {
-    // Diff-aware guard (spec 2026-06-16): a genuine signature change (rename) is a
-    // structural rewrite — still hard-blocked and routed to edit_code. (A body edit
-    // with an unchanged signature is now allowed: see
-    // edit_file_allows_body_edit_on_lsp_language.)
+async fn edit_file_applies_a_def_keyword_edit_on_an_lsp_language() {
+    // A structural rename that parses is applied, not refused.
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("src/lib.rs");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "fn foo() {\n    old();\n}\n").unwrap();
 
-    let result = EditFile
+    EditFile
         .call(
             json!({
                 "path": "src/lib.rs",
@@ -5360,16 +5523,12 @@ async fn edit_file_blocks_def_keyword_on_lsp_language() {
             }),
             &ctx,
         )
-        .await;
+        .await
+        .expect("a structural rename that parses must be applied");
 
-    assert!(
-        result.is_err(),
-        "should hard-block structural rename on LSP language"
-    );
-    let err = result.unwrap_err().to_string();
-    assert!(
-        err.contains("symbol definition"),
-        "error should mention symbol definition, got: {err}"
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fn bar() {\n    old();\n}\n"
     );
 }
 
@@ -5489,12 +5648,11 @@ async fn edit_file_allows_a_multiline_edit_whose_only_keyword_is_inside_an_ident
     );
 }
 
-/// The counterweight: a multi-line edit that really does introduce a definition
-/// must still be refused. Without this, the boundary fix above could be loosened
-/// into a hole and nothing would notice — a false negative here means `edit_file`
-/// splices a new `fn` into an unrelated body (BUG-050).
+/// A multi-line edit that really does introduce a definition is applied when the result
+/// parses: the agent asked for the new `fn`, and the edit leaves no parse error behind. (The
+/// text lands where `old_string` says; `edit_code` places a symbol by name when that matters.)
 #[tokio::test]
-async fn edit_file_still_blocks_a_multiline_edit_that_introduces_a_definition() {
+async fn edit_file_applies_a_multiline_edit_that_introduces_a_definition() {
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("src/lib.rs");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -5504,7 +5662,7 @@ async fn edit_file_still_blocks_a_multiline_edit_that_introduces_a_definition() 
     )
     .unwrap();
 
-    let result = EditFile
+    EditFile
         .call(
             json!({
                 "path": "src/lib.rs",
@@ -5513,13 +5671,11 @@ async fn edit_file_still_blocks_a_multiline_edit_that_introduces_a_definition() 
             }),
             &ctx,
         )
-        .await;
+        .await
+        .expect("a new definition that parses must be applied");
 
-    let err = result.unwrap_err().to_string();
-    assert!(
-        err.contains("symbol definition"),
-        "a genuine new definition must still be refused, got: {err}"
-    );
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(after.contains("fn spliced()"), "got: {after:?}");
 }
 
 #[tokio::test]
@@ -6176,10 +6332,8 @@ async fn batch_edit_line_shift() {
 }
 
 #[tokio::test]
-async fn batch_edit_blocks_structural_rewrite() {
-    // A signature change (rename) in batch mode is structural — still blocked,
-    // same semantic as single-edit mode. Caller pushed toward edit_code. (A body
-    // edit with an unchanged signature is now allowed.)
+async fn batch_edit_applies_a_structural_rewrite() {
+    // A signature change (rename) in batch mode is structural. It parses, so it is applied.
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("src").join("lib.rs");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -6189,7 +6343,7 @@ async fn batch_edit_blocks_structural_rewrite() {
     )
     .unwrap();
 
-    let result = EditFile
+    EditFile
         .call(
             json!({
                 "path": path.to_str().unwrap(),
@@ -6202,39 +6356,25 @@ async fn batch_edit_blocks_structural_rewrite() {
             }),
             &ctx,
         )
-        .await;
+        .await
+        .expect("a structural rename that parses must be applied in a batch");
 
-    assert!(result.is_err(), "batch must reject structural rename");
-    let err = result.unwrap_err();
-    let recoverable = err
-        .downcast_ref::<RecoverableError>()
-        .expect("should be RecoverableError");
-    assert!(
-        err.to_string().contains("symbol definition"),
-        "error should mention symbol definition, got: {err}"
-    );
-    let hint = recoverable.hint().unwrap_or("");
-    assert!(
-        hint.contains("edit_code"),
-        "hint should mention edit_code, got: {hint}"
-    );
-
-    // Original content untouched.
     let after = std::fs::read_to_string(&path).unwrap();
-    assert!(after.contains("println!(\"old\")"));
+    assert!(after.contains("pub fn renamed()"), "got: {after:?}");
+    assert!(!after.contains("pub fn foo()"), "got: {after:?}");
 }
 
 #[tokio::test]
-async fn batch_edit_blocks_new_symbol_introduction_via_new_string() {
-    // BUG-050 reproducer: a single-line old_string paired with a multi-line
-    // new_string that declares a new function must be rejected. Otherwise the
-    // new fn is silently spliced mid-existing-function.
+async fn batch_edit_applies_new_symbol_introduction_via_new_string() {
+    // BUG-050 shape: a single-line old_string paired with a multi-line new_string that declares a
+    // new function. The result parses, so the batch is applied; a result that did not parse would
+    // be rejected (see `a_structural_batch_that_breaks_the_parse_writes_nothing`).
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("src").join("lib.rs");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "pub fn anchor() {}\n").unwrap();
 
-    let result = EditFile
+    EditFile
         .call(
             json!({
                 "path": path.to_str().unwrap(),
@@ -6247,44 +6387,23 @@ async fn batch_edit_blocks_new_symbol_introduction_via_new_string() {
             }),
             &ctx,
         )
-        .await;
+        .await
+        .expect("a new symbol that parses must be applied in a batch");
 
-    assert!(
-        result.is_err(),
-        "batch must reject new-symbol introduction via new_string"
-    );
-    let err = result.unwrap_err();
-    assert!(
-        err.to_string().contains("symbol definition"),
-        "error should mention symbol definition, got: {err}"
-    );
-    let recoverable = err
-        .downcast_ref::<RecoverableError>()
-        .expect("should be RecoverableError");
-    let hint = recoverable.hint().unwrap_or("");
-    assert!(
-        hint.contains("edit_code"),
-        "hint should mention edit_code, got: {hint}"
-    );
-
-    // File must be unmodified.
     let after = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        !after.contains("fn helper"),
-        "file must not be mutated when guard rejects edit, got: {after:?}"
-    );
+    assert!(after.contains("fn helper()"), "got: {after:?}");
 }
 
 #[tokio::test]
-async fn single_edit_blocks_new_symbol_introduction_via_new_string() {
-    // BUG-050 reproducer in single-edit mode: introducing a new fn through
-    // new_string while old_string is a benign single-line literal.
+async fn single_edit_applies_new_symbol_introduction_via_new_string() {
+    // BUG-050 shape in single-edit mode: a new fn introduced through new_string while old_string
+    // is a benign single-line literal. The result parses, so it is applied.
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("src/lib.rs");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "pub const VERSION: &str = \"1\";\n").unwrap();
 
-    let result = EditFile
+    EditFile
         .call(
             json!({
                 "path": "src/lib.rs",
@@ -6293,17 +6412,11 @@ async fn single_edit_blocks_new_symbol_introduction_via_new_string() {
             }),
             &ctx,
         )
-        .await;
+        .await
+        .expect("a new symbol that parses must be applied");
 
-    assert!(
-        result.is_err(),
-        "single-edit must reject new-symbol introduction via new_string"
-    );
-    let err = result.unwrap_err().to_string();
-    assert!(
-        err.contains("symbol definition"),
-        "error should mention symbol definition, got: {err}"
-    );
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(after.contains("fn helper()"), "got: {after:?}");
 }
 
 #[tokio::test]
@@ -6335,17 +6448,16 @@ async fn singleline_new_string_with_fn_token_still_allowed() {
 }
 
 #[tokio::test]
-async fn structural_rejection_hint_mentions_single_line_escape_hatch() {
-    // The original bug: a one-token modifier change (`struct Foo` -> `pub struct Foo`,
-    // analogous to Kotlin `class X` -> `data class X`) trips the structural guard, and the
-    // session escaped to native Edit. The single-edit rejection hint must point at the
-    // single-line edit_file escape hatch so the caller doesn't over-generalize.
+async fn a_one_token_modifier_change_on_a_multiline_edit_is_applied() {
+    // The original bug: a one-token modifier change (`struct Foo` -> `pub struct Foo`, analogous
+    // to Kotlin `class X` -> `data class X`) was refused as structural, and the session escaped
+    // to native Edit. It parses, so it is applied now and nothing needs an escape hatch.
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("src/lib.rs");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "struct Foo {\n    x: i32,\n}\n").unwrap();
 
-    let result = EditFile
+    EditFile
         .call(
             json!({
                 "path": "src/lib.rs",
@@ -6354,16 +6466,12 @@ async fn structural_rejection_hint_mentions_single_line_escape_hatch() {
             }),
             &ctx,
         )
-        .await;
+        .await
+        .expect("a one-token modifier change that parses must be applied");
 
-    let err = result.unwrap_err();
-    let recoverable = err
-        .downcast_ref::<RecoverableError>()
-        .expect("should be RecoverableError");
-    let hint = recoverable.hint().unwrap_or("");
-    assert!(
-        hint.contains("single-line"),
-        "structural rejection hint should mention the single-line escape hatch, got: {hint}"
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "pub struct Foo {\n    x: i32,\n}\n"
     );
 }
 
@@ -7386,7 +7494,7 @@ async fn read_file_large_token_count_is_buffered() {
 }
 
 #[tokio::test]
-async fn edit_file_batch_mixed_structural_lists_safe_indices_in_hint() {
+async fn edit_file_batch_mixed_structural_and_safe_edits_are_both_applied() {
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("app.py");
     std::fs::write(
@@ -7395,14 +7503,14 @@ async fn edit_file_batch_mixed_structural_lists_safe_indices_in_hint() {
     )
     .unwrap();
 
-    let result = EditFile
+    EditFile
         .call(
             json!({
                 "path": "app.py",
                 "edits": [
                     { "old_string": "MARKER = 'old'", "new_string": "MARKER = 'new'" },
                     {
-                        // Rename = changed def line = structural under the diff-aware guard.
+                        // Rename = changed def line = structural under the diff-aware classifier.
                         "old_string": "def greet():\n    print('hello')",
                         "new_string": "def hello():\n    print('hello')",
                     },
@@ -7410,24 +7518,11 @@ async fn edit_file_batch_mixed_structural_lists_safe_indices_in_hint() {
             }),
             &ctx,
         )
-        .await;
-
-    assert!(result.is_err());
-    let err = result.unwrap_err();
-    let recoverable = err
-        .downcast_ref::<RecoverableError>()
-        .expect("should be RecoverableError");
-    let msg = err.to_string();
-    let hint = recoverable.hint().unwrap_or("");
-
-    assert!(msg.contains("edit[1]"), "got: {msg}");
-    assert!(msg.contains("symbol definition"), "got: {msg}");
-    assert!(hint.contains("[1]"), "got: {hint}");
-    assert!(hint.contains("[0]"), "got: {hint}");
-    assert!(hint.contains("split"), "got: {hint}");
+        .await
+        .expect("a mixed batch that parses must be applied as a whole");
 
     let body = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(body, "MARKER = 'old'\n\ndef greet():\n    print('hello')\n");
+    assert_eq!(body, "MARKER = 'new'\n\ndef hello():\n    print('hello')\n");
 }
 
 #[tokio::test]

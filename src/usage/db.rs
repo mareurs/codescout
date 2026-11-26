@@ -4666,6 +4666,11 @@ mod tests {
                 Some("il2_structural_edit"),
             ),
             (
+                "edit_file",
+                "edit_file left the file syntactically invalid after a structural edit (\"fn \") — nothing was written",
+                Some("edit_would_break_syntax"),
+            ),
+            (
                 "run_command",
                 "shell access to source files is blocked",
                 Some("il3_shell_on_source"),

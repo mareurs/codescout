@@ -1,25 +1,24 @@
-# Hard Gate for Structural Edits in `edit_file`
+# Structural Edits in `edit_file`
 
-`edit_file` now **refuses** multi-line edits that contain definition keywords on
-LSP-supported languages. Previously this was a soft warning that could be bypassed with
-`acknowledge_risk: true`; the bypass has been removed.
+`edit_file` applies a multi-line edit that adds or removes a definition line, like any other edit.
+Its write policy is stricter: when the edit leaves a **parse error** that the file did not have,
+nothing is written and the answer says so. `edit_code` has the same policy.
 
-## What triggers the gate
+## What makes an edit structural
 
-All four conditions must be true for the block to fire:
+All of these must be true:
 
-1. The edit spans **multiple lines** (single-line edits always pass through)
-2. The target file is a **source file** (not markdown, TOML, JSON, etc.)
+1. The edit spans **multiple lines** (single-line edits are never structural)
+2. The target file is a **source file** (not Markdown, TOML, JSON, etc.)
 3. The language has **LSP support** in codescout (Rust, Python, Go, TypeScript/JS, Java, Kotlin, C/C++, C#, Ruby)
-4. The `old_string` contains a **language-specific definition keyword**
+4. The `old_string` or the `new_string` has a **language-specific definition keyword** on a line that the edit adds, removes or changes. A keyword on an unchanged context line does not count.
 
-The keywords are per-language — `fn` only blocks Rust edits, `def` only Python, `func` only
-Go, and so on. This prevents false positives from comments and string literals that happen to
-contain a keyword from another language.
+The keywords are per language: `fn` counts for Rust, `def` for Python, `func` for Go, and so on.
+A comment or a string literal that holds a keyword of another language does not count.
 
 ### Language keyword table
 
-| Language | Blocked keywords |
+| Language | Keywords |
 |---|---|
 | Rust | `fn`, `async fn`, `struct`, `impl`, `trait`, `enum` |
 | Python | `def`, `async def`, `class` |
@@ -31,31 +30,37 @@ contain a keyword from another language.
 | C# | `class`, `struct`, `interface`, `enum` |
 | Ruby | `def`, `class` |
 
-Non-LSP languages (Lua, Bash, PHP, etc.) and **all single-line edits** pass through freely
-regardless of content.
+Non-LSP languages (Lua, Bash, PHP, etc.) and all single-line edits keep the ordinary policy.
 
-## What the error looks like
+## What happens
 
-When the gate fires, `edit_file` returns a `RecoverableError` (not a fatal tool error) with
-a message like:
+- **The edit parses.** It is applied.
+- **The edit introduces a parse error** that the file did not have. Nothing is written, in a single
+  edit or in an `edits[]` batch (the batch is rejected as a whole, and the message names the first
+  structural edit). The answer is a `RecoverableError`:
 
-```
-edit_file blocked: old_string contains a Rust definition keyword ("fn ").
-Structural edits must use symbol tools — the LSP knows the exact range.
-Use: edit_code(symbol, path, action="replace", body=...) — replaces the symbol body via LSP
-```
+  ```
+  edit_file left the file syntactically invalid after a structural edit ("fn ") — nothing was written
+  ```
 
-The hint is inferred from the edit shape:
+  The hint names the `edit_code` call that fits the edit:
 
-| Edit shape | Suggested tool |
-|---|---|
-| `new_string` is empty | `edit_code(action="remove")` |
-| `new_string` is longer than `old_string` | `edit_code(action="insert")` |
-| Replacing a function/struct body | `edit_code(action="replace")` |
-## Why no bypass?
+  | Edit shape | Suggested call |
+  |---|---|
+  | `new_string` is empty | `edit_code(action="remove")` |
+  | `new_string` is longer than `old_string` | `edit_code(action="insert")` |
+  | Replacing a function or struct body | `edit_code(action="replace")` |
 
-The previous `pending_ack + acknowledge_risk` mechanism was removed entirely. The rationale:
-`edit_file` on a function body is always wrong for LSP-supported languages — the symbol tools
-are LSP-range-aware and will never corrupt the file with off-by-one line numbers or
-whitespace drift. There is no valid use case for bypassing this gate; if you find one, it
-points to a missing symbol tool, not a reason to use string matching on source.
+- **The file already had a parse error** before the edit. The edit is applied: an error the edit
+  did not make never rejects it.
+- **Any other edit** is written first. A parse error that it introduces comes back as a `warning`
+  in the answer.
+
+Python indentation errors that tree-sitter does not flag (a dedent to a column no block has)
+only produce the warning, for structural edits too.
+
+## What the check cannot see
+
+The check reads parse errors. It cannot tell whether the text landed in the right symbol. For a
+new symbol, or a body beside similar ones, `edit_code` places it by name, through the language
+server.

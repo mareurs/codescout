@@ -32,33 +32,21 @@ AST does not model* — imports, glue, macro output, exact bytes — a line-rang
 `read_file` is the only tool that returns the answer.
 ## Iron Law 2: structural code edits → `edit_code`
 
-**Rule:** never `edit_file` for changes that touch a symbol
-definition. Use `edit_code(symbol="...", action="replace|insert|
-remove|rename", body="...")`. `edit_file` is for imports, literals,
-comments, config-only.
+**Rule:** `edit_code(symbol="...", action="replace|insert|remove|rename", body="...")` places and
+changes a symbol by name, through the language server. `edit_file` is for imports, literals,
+comments and config.
 
-**Gate fires when** `edit_file` is called on a source file AND a
-**multi-line** edit adds or removes a line containing a
-symbol-definition keyword (`fn `, `struct`, `enum`, `impl `, `trait `,
-`class`, `def `, `interface`, `function`, etc.). **Single-line literal edits are always allowed** —
-including changing a modifier or keyword on the declaration line
-(e.g. `class X` → `data class X`). Error message
-includes:
+**A structural `edit_file` edit is applied.** A multi-line edit of a source file that adds or
+removes a line with a definition keyword (`fn `, `struct`, `enum`, `impl `, `trait `, `class`,
+`def `, `interface`, `function`, etc.) is applied like any other edit. Its write policy is
+stricter: if the edit leaves a parse error that the file did not have, nothing is written, and
+the answer says so:
 
-> edit contains a symbol definition ("fn ") — use symbol tools for structural changes
+> edit_file left the file syntactically invalid after a structural edit ("fn ") — nothing was written
 
-**Exceptions:** `edit_file` is allowed for:
-- `insert: "prepend"` / `insert: "append"` at file boundaries
-- Imports, literals, comments — content the gate's keyword filter
-  doesn't catch. `replace_all: true` is **not** an exception: the keyword
-  gate runs before the replace, so a multi-line `replace_all` that adds or
-  removes a definition line is refused like any other edit.
-- Multi-line edits where a definition keyword sits only on an
-  **unchanged context line** — e.g. inserting a blank line or comment
-  before an existing `fn`, or changing a function body without
-  touching its signature. The gate is diff-aware: only keywords on
-  added / removed / changed lines trip it (renames and new symbols
-  still block)
+Any other edit is written first, and a parse error it introduces comes back as a `warning`. The
+check reads tree-sitter parse errors. It cannot tell whether the text landed in the right symbol:
+for a new symbol, or a body beside similar ones, `edit_code` places it by name.
 
 **Rename specifically:** use `edit_code(action="rename",
 new_name="...")` — LSP-aware, updates all callers and references
