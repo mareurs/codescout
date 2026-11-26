@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: Concept-to-source shortcut wording in Codex and Claude Code
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: audit
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> partial codescout:anonymous'
 status_since: 2026-11-26
 ---
 
@@ -31,10 +33,14 @@ status_since: 2026-11-26
 | Codex, memory | 1 / 1 | 8 / 8 |
 | Claude Code, memory | 1 / 1 | 7 / 7 |
 | Codex, command | 1 / 3 | 8 / 6 |
-| Claude Code, command | 1 / 2 | 9 / 10 |
+| Claude Code, command | 1 / 1 | 9 / 10 |
 
-The first tool was `semantic_search` in all eight traces. In the command case, the shortcut's first query in each CLI missed `src/tools/run_command/observe.rs`. Both eventually found it lexically. Codex's shortcut answer followed fewer total calls in that case even though the relevant path surfaced later. Both Claude Code command runs exceeded the task's eight-call stop point. In each final answer, the relevant implementation and the main case-specific facts were present. Local evidence and prompt copies are in `/tmp/codescout-shortcut-pilot.W6DoSYsG`.
+The first tool was `semantic_search` in all eight traces. In the command case, both Codex shortcut queries missed `src/tools/run_command/observe.rs` before `rg` located it on call three. Claude Code received the target in its first result with either prompt. The shortcut result was buffered and its summary listed the target first. The initial parser read inline results only. The corrected parser also scores model-visible paths in buffer summaries and was rerun across all eight traces. Codex's shortcut answer followed fewer total calls on the command case even though it located the file later. Both Claude Code command runs exceeded the requested eight-call stop point. The final answers covered the relevant implementation and the main case-specific facts. Local evidence and prompt copies are in `/tmp/codescout-shortcut-pilot.W6DoSYsG`.
 
 **Confidence:** Low for generalization. Two tasks, one result per cell, with query wording and result limits chosen by the models. The experiment measures the combined cue and framing at the task boundary.
 
-**Outcome:** Partial. The framing preserved first-tool selection in the observed cells. The direct wording found the expected file earlier in the command case in both clients. Total navigation calls were mixed. Retain the direct task prompt as the measured default.
+**Outcome:** Partial. Both phrasings led with semantic search in every observed cell. The direct wording located the relevant file earlier in the Codex command case. Total navigation calls were mixed. The direct instruction remains the current default based on this pilot.
+
+## Closed
+
+First-tool selection matched in all four pairs. The direct prompt surfaced the Codex command target earlier. The shortcut led to fewer total calls on that Codex task and one extra call on the Claude Code task. The buffered Claude Code result was counted in its original position.
