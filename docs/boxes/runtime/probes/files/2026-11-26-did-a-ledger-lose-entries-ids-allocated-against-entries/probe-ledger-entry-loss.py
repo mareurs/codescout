@@ -124,8 +124,7 @@ toggle shows up as `FENCE SELF-CHECK: agree everywhere`, which is reported as a 
 not as silence -- the fixture is in-tree, so agreement means the instrument broke.
 
 Usage:
-    python3 scripts/probe-ledger-entry-loss.py [--rev REV] [--all] [--json]
-                                               [--no-self-check]
+    codescout py <path of this file> [--rev REV] [--all] [--json] [--no-self-check]
 """
 
 from __future__ import annotations
