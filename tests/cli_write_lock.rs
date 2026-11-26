@@ -21,7 +21,6 @@ struct Fixture {
     state: tempfile::TempDir,
 }
 
-/// `write_lock_timeout_secs` is the budget the child waits for the lock before it refuses.
 /// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
 /// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
 fn opt_in(root: &std::path::Path) {
@@ -58,6 +57,7 @@ fn opt_in(root: &std::path::Path) {
     ]);
 }
 
+/// `write_lock_timeout_secs` is the budget the child waits for the lock before it refuses.
 fn fixture(write_lock_timeout_secs: u64) -> Fixture {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(project.path().join(".git")).unwrap();

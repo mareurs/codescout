@@ -463,7 +463,8 @@ async fn a_hex_cite_of_a_document_the_index_holds_renders_its_key() {
 }
 
 /// R2 (E7c-1): an id only the old catalog holds (a document of another repository) is not a cite
-/// the index can name: it is refused like a path that resolves to nothing, and nothing is written.
+/// the index can name: it is refused as an id the index does not hold (never as an unresolved
+/// path), and nothing is written.
 #[tokio::test]
 async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
     let (tmp, root) = opted_in(&[(LEDGER, &plain_ledger())]);
@@ -484,7 +485,12 @@ async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
 
     let msg = refusal(append(&ctx, with_cites(section_args("Far"), &[&far.id])).await);
 
-    assert!(msg.contains("did not resolve"), "{msg}");
+    assert!(msg.contains("`cites`"), "led by the field: {msg}");
+    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert!(
+        !msg.contains("Use a 16-hex"),
+        "it must not tell a caller who passed a 16-hex id to use one: {msg}"
+    );
     assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
     assert!(cite_rows(&ctx).is_empty(), "no cite row");
 }

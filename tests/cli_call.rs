@@ -1358,7 +1358,6 @@ fn door_with(fx: &Fixture, args: &[&str], stdin: &[u8]) -> Output {
     out
 }
 
-/// The text of `rel` in the fixture project.
 /// Opts the checkout in to the derived index (a committed root `.gitignore` line), once the
 /// documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their hex ids.
 fn opt_in(fx: &Fixture) {
@@ -1386,6 +1385,7 @@ fn opt_in(fx: &Fixture) {
     );
 }
 
+/// The text of `rel` in the fixture project.
 fn project_file(fx: &Fixture, rel: &str) -> String {
     std::fs::read_to_string(fx.project.path().join(rel)).unwrap()
 }

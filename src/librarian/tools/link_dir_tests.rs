@@ -124,6 +124,41 @@ async fn doc_update_still_writes_below_a_directory_link_that_stays_inside() {
     assert!(on_disk.contains("status: fixed"), "{on_disk}");
 }
 
+/// E7c-1: the write door `doc(update)` writes through is reachable for a file the index holds: a
+/// read-only document passes the index and `prepare_file_edit`, and `write_catalogued_file` refuses
+/// it before any byte changes (its writability probe: a replace by rename would have admitted the
+/// file). Dropping that call from the update replaces the file, and this goes red. (Its link and outside-the-repo
+/// rules are not reachable without a swap between the index refresh and the write; the index refuses
+/// links, files outside the repository and the deny list earlier.)
+#[tokio::test]
+async fn doc_update_refuses_a_read_only_document_before_it_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/x.md", DOC)]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&root),
+        &[],
+    );
+    let file = root.join("docs/x.md");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    if std::fs::OpenOptions::new().append(true).open(&file).is_ok() {
+        eprintln!("skipped: a read-only file does not bind this user");
+        return;
+    }
+
+    let err = update::call(&ctx, json!({"id": "x", "patch": {"status": "fixed"}}))
+        .await
+        .expect_err("a read-only document must be refused");
+
+    // The probe's own `EACCES`; a replace by rename would have admitted the file.
+    assert!(msg(&err).contains("Permission denied"), "{}", msg(&err));
+    assert!(
+        !msg(&err).contains(&root.display().to_string()),
+        "{}",
+        msg(&err)
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), DOC);
+}
+
 /// The link's target is ITSELF a repository (`docs -> ~/other-repo`). A root found by walking
 /// the spelled ancestors and testing `.git` through the link would stop AT the link, call the
 /// outside repository "the root", and read everything below it as inside. The root must be the

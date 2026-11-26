@@ -586,7 +586,10 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    // One old row for the document, so "no row changes" can go red.
+    let cat = Catalog::open_in_memory().unwrap();
+    artifact::upsert(&cat, &row(&root, ALPHA, "spec")).unwrap();
+    let ctx = TestToolContextBuilder::new(cat)
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -597,6 +600,10 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let id = id_at(&root, ALPHA);
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
     let catalog_before = catalog_snapshot(&ctx, &root);
+    assert!(
+        catalog_before.contains("status=active"),
+        "precondition: the snapshot holds the old row: {catalog_before}"
+    );
 
     // By id through the dispatcher, and by key straight into the verb (the dispatcher resolves a
     // key itself from the old catalog while the gate is closed, which is harmless: it refuses too).

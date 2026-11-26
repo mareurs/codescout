@@ -23,7 +23,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::old_row::{ensure_old_row, refresh_old_row_if_present, OldRowFacts};
-use super::write_target::{resolve_in, resolve_many, WriteTarget};
+use super::write_target::{resolve_in_typed, resolve_many, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::augmentation::{self, PendingSection};
 use crate::librarian::catalog::cite_text::{grammar_form_of, with_cites};
@@ -79,8 +79,9 @@ pub(super) async fn call(
 /// Resolve the cite `raw` over the index read `fresh` (R23), in the order the old arm tries its
 /// forms (`augmentation::resolve_cite_ref`), with its refusal texts:
 ///
-/// 1. a 16-hex id: a document the index holds ([`resolve_in`]); an id that resolves to none falls
-///    through, as the old arm's unknown id does;
+/// 1. a 16-hex id: a document the index holds ([`resolve_in_typed`]); an id only the old catalog
+///    holds is refused (R2); any other id that resolves to none falls through, as the old arm's
+///    unknown id does;
 /// 2. `<slug>:<local>`: the params entry, through the old catalog's row, as the old arm resolves
 ///    it;
 /// 3. a path: the one document of the index whose path is `raw` or ends in `/<raw>`, byte-exact;
@@ -95,13 +96,16 @@ pub(crate) fn resolve_cite(
     raw: &str,
 ) -> Result<DerivedCite> {
     if raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-        match resolve_in(ctx, project, fresh, "cites", raw) {
-            Ok(target) => {
+        match resolve_in_typed(ctx, project, fresh, "cites", raw) {
+            Ok(Ok(target)) => {
                 return Ok(DerivedCite {
                     dst_ref: raw.to_string(),
                     form: index_form(fresh, &target.rel_path, target.key.as_deref())?,
                 });
             }
+            // An id only the old catalog holds is refused as such (R2): falling through would
+            // answer "use a 16-hex id" to a caller that passed one.
+            Ok(Err(old_only)) => return Err(old_only.refusal),
             Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => {}
             Err(e) => return Err(e),
         }

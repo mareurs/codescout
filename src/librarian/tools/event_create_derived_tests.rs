@@ -489,10 +489,10 @@ async fn a_note_on_a_collection_index_is_refused_and_writes_nothing() {
     assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
 }
 
-/// E7b-1 R3, E7c-1 R2: an `also_mutates` target the grammar cannot name (a hex id outside the key
-/// space) is refused by the resolver before the twin is judged, so nothing is written.
+/// E7c-1 R2: an `also_mutates` id only the old catalog holds (a document outside the key space)
+/// is refused by the resolver, led by the field, before the twin is judged: nothing is written.
 #[tokio::test]
-async fn a_note_whose_also_mutates_target_has_no_key_is_refused() {
+async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root) = opted_in(&[
         (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
         ("contrib/vendor.md", "# Vendor\n"),
@@ -508,6 +508,26 @@ async fn a_note_whose_also_mutates_target_has_no_key_is_refused() {
 
     assert!(msg.contains("event.also_mutates[0]"), "{msg}");
     assert!(msg.contains("name the document by its key"), "{msg}");
+    assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
+}
+
+/// E7b-1 R3: an `also_mutates` target that the index holds but whose file name gives no key has no
+/// `[[key]]` form, so the twin cannot name it: the event is refused and nothing is written.
+#[tokio::test]
+async fn an_also_mutates_target_that_is_a_keyless_document_of_the_index_is_refused() {
+    let (_tmp, root) = opted_in(&[("docs/Bad_Name.md", "# Bad\n"), (NOTES, NOTES_TEXT)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let keyless = id_at(&root, "docs/Bad_Name.md");
+    let artifacts = count(&ctx, "artifact");
+    let mut ev = note("touches a keyless document");
+    ev["also_mutates"] = json!([keyless]);
+
+    let msg = refusal(event(&ctx, "notes", ev).await);
+
+    assert!(msg.contains("target not nameable: "), "{msg}");
+    assert!(msg.contains("`docs/Bad_Name.md` has no key"), "{msg}");
     assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
     assert_eq!(count(&ctx, "events"), 0);
     assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");

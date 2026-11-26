@@ -719,7 +719,8 @@ async fn an_update_in_a_worktree_reads_the_schema_from_the_worktree() {
     write(&worktree, README, LEDGER);
     write(&worktree, ENTRY, &open_entry());
     let ctx = super::testfixture::derived_ctx(project, &[]);
-    // The row is the main checkout's, as a reindex there would make it; the update forks it.
+    // The row is the main checkout's, as a reindex there would make it; the update resolves it to
+    // the worktree's own file and forks nothing.
     let id = seed(&ctx, &main, ENTRY, &open_entry(), "entry", "open");
 
     update(&ctx, &id, json!({"status": "done"})).await.unwrap();

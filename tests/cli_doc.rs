@@ -650,8 +650,6 @@ fn doc_augment_then_get_shows_the_prompt() {
 // `codescout doc <verb>` goes through `Artifact::call` (`via_artifact` in `src/cli/doc.rs`), so a
 // document key works in every `id` field and the results carry what the dispatcher adds.
 
-/// A throwaway repository: a `.git` directory and a project file, so the CLI resolves an active
-/// project and a key has a repository to resolve in. The documents are created through the CLI.
 /// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
 /// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
 fn opt_in(root: &std::path::Path) {
@@ -688,6 +686,8 @@ fn opt_in(root: &std::path::Path) {
     ]);
 }
 
+/// A throwaway repository: a `.git` directory and a project file, so the CLI resolves an active
+/// project and a key has a repository to resolve in. The documents are created through the CLI.
 fn keyed_project(tmp: &TempDir) -> std::path::PathBuf {
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join(".git")).unwrap();

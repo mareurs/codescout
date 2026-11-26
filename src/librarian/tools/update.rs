@@ -540,8 +540,8 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
-    // Above the guard, so every refusal of the params comes before any row is ensured, any
-    // worktree forked or any byte written.
+    // Above the guard, so every refusal of the params comes before any row is ensured or any byte
+    // written.
     if a.patch.params.is_some() {
         return Err(super::params_refusal::params_write_refusal(&a.id).into());
     }
@@ -3086,6 +3086,15 @@ text
             let id = made_id(&ctx, &v);
             let path = tmp.path().join("lost.md");
             std::fs::write(&path, "").unwrap();
+            // The kind the index holds for the empty file, read before the write.
+            let indexed_kind = {
+                let root = std::fs::canonicalize(tmp.path()).unwrap();
+                let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
+                crate::librarian::derived::query::document_at(&fresh.conn, "lost.md")
+                    .unwrap()
+                    .expect("the index holds the empty file")
+                    .kind
+            };
 
             call(&ctx, serde_json::json!({"id": id, "patch": patch}))
                 .await
@@ -3096,7 +3105,11 @@ text
             let fm = fm.unwrap_or_else(|| panic!("no frontmatter for {patch}:\n{content}"));
             // The derived arm mints no id (E6a): the block holds the kind the index holds.
             assert_eq!(fm.id, None, "{patch}:\n{content}");
-            assert!(fm.kind.is_some(), "{patch}:\n{content}");
+            assert_eq!(
+                fm.kind.as_deref(),
+                Some(indexed_kind.as_str()),
+                "{patch}:\n{content}"
+            );
         }
     }
 
