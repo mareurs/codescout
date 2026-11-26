@@ -1,0 +1,25 @@
+---
+kind: entry
+status: in-force
+title: 'A predicate supplied from memory fails silently: run a positive control'
+anchors:
+- docs/boxes/runtime/probes/readme.md sha256:7b704fcbdddccfef737d4943077155b3749b49e7c778f102916e0003a980408e
+created: 2026-11-26
+entry_kind: law
+log:
+- '2026-11-26 in-force created codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
+revisit_by: 2027-02-25
+status_since: 2026-11-26
+---
+
+**The predicate you supplied from memory is the one that fails silently — run a
+positive control.** Rules 1–3 are about reading output someone else produced. This one
+is about the instrument you just wrote: a path, a pattern, a sort key, a field name.
+Three in one session, 2026-08-21 — a version-keyed plugin cache probed at a flat path
+(empty output, **not** `0`, and nearly reported as one); a backtick eaten by
+`grep -c "$s"`, returning `0` for a string present exactly once; and `sort` over
+`ps lstart`, which orders by **weekday name** and ranked two-day-old processes as the
+newest on a machine whose newest was 17 seconds old. **The third returned no zero at
+all** — a complete, well-formatted, entirely wrong answer — which is why rule 3 does
+not reach it. Before believing a result, make the instrument find or rank one case
+whose answer you already know. (`reconnaissance-patterns:R-104`, widened.)
