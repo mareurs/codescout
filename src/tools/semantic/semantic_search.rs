@@ -666,6 +666,9 @@ impl Tool for SemanticSearch {
                  - `main_never_indexed_note`: main has no indexed chunks at all, so every result\n\
                    below comes only from this worktree's own delta. Run `index(action=\"build\")`\n\
                    in the main checkout.\n\
+                 - `approximate_note`: the worktree has no delta index, so the results come from\n\
+                   main's index with the files changed in the worktree or in main left out. The note\n\
+                   names how many. Run `index(action=\"build\")` here to search them.\n\
                  \n\
                  Each is an informational string, present only when its condition applies. None is\n\
                  an error — the query still ran.\n\
@@ -2266,6 +2269,24 @@ mod worktree_search_tests {
             out.contains("APPROX-MARKER"),
             "the agent must see the note: {out}"
         );
+    }
+
+    #[test]
+    fn long_docs_names_every_worktree_response_field() {
+        let docs = SemanticSearch
+            .long_docs()
+            .expect("semantic_search has long docs");
+        for field in [
+            "drift_note",
+            "worktree_state_warning",
+            "main_never_indexed_note",
+            "approximate_note",
+        ] {
+            assert!(
+                docs.contains(field),
+                "long_docs must name the worktree response field `{field}`"
+            );
+        }
     }
 
     /// Exhaustive over the meaningful combinations (sidecar-absent collapses the
