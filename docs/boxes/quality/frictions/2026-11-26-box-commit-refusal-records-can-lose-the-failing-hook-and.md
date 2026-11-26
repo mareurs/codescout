@@ -1,16 +1,21 @@
 ---
 kind: entry
-status: inbox
+status: open
 title: Box commit refusal records can lose the failing hook and repair details
 created: 2026-11-26
 entry_kind: friction
+fr: FR-18
 friction_kind: misleading-output
 log:
 - '2026-11-26 inbox created codescout:anonymous'
+- '2026-11-26 inbox -> open codescout:anonymous'
+- '2026-11-26 edited:fr codescout:anonymous'
 severity: low
 status_since: 2026-11-26
 tool: usage.db call:box
 ---
+
+## FR-18 — Box commit refusal records can lose the failing hook and repair details
 
 **Observed:** A `call:box` row can record exit 1 and a list of successful Git hooks while cutting the refusal that explains what to repair. In this investigation the six `open-issue-work-queue` adds were initially attributed to the pathspec check because the receipt opened with its label. Reading the hook statuses showed that it passed. Five records in that group reach the `dead-artifact-ids` refusal and stop inside the path, before the cited IDs. The other ends at the next hook label.
 
