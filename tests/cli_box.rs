@@ -4577,6 +4577,24 @@ fn reaffirm_of_a_stale_law_records_fresh_after() {
     assert_eq!(rows[0].input["entry"]["anchors_after"], "fresh", "{rows:?}");
 }
 
+// mutation: pass the wikilink brackets on to the key match (the unit test pins `resolve`; this one pins
+// that a read verb and a write verb both reach it).
+#[test]
+fn a_key_written_as_a_wikilink_is_read_by_show_and_by_reaffirm() {
+    let (fx, law, _) = law_repo();
+    commit_all(&fx);
+    let link = format!("[[{law}]]");
+    let shown = boxed(&fx, &["l", "show", &link]);
+    assert_eq!(shown.status.code(), Some(0), "{}", text(&shown.stdout));
+    assert!(
+        text(&shown.stdout).contains(&law),
+        "{}",
+        text(&shown.stdout)
+    );
+    let out = boxed(&fx, &["l", "reaffirm", &link]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+}
+
 #[test]
 fn a_refused_edit_of_a_law_still_writes_a_row_with_equal_statuses() {
     let (fx, law, _) = law_repo();

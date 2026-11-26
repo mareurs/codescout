@@ -146,13 +146,20 @@ fn unread_refusal(wanted: &str, file: &Unread) -> String {
     )
 }
 
-/// The entry that `wanted` names. The first of four rules with a match decides: the key equal to
+/// The entry that `wanted` names, with a surrounding `[[ ]]` dropped first. The first of four rules with a match decides: the key equal to
 /// it; the key holding it; the normalised title equal to it normalised; the normalised title
 /// holding it normalised. Under the deciding rule one live match wins over archived and terminal
 /// ones, and two matches of the same liveness are a refusal that lists up to [`TIE_LIST`] of them.
 /// Every refusal is one line; `key` is the box's key, which the refusals that point at `list --all`
 /// print.
 pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str, key: &str) -> Result<&'a Row<'a>, String> {
+    // A key copied from a citation or the hot view arrives as `[[key]]`: the entry it names is the
+    // one the bare key names. The answer of every verb names the entry it found.
+    let wanted = wanted
+        .trim()
+        .strip_prefix("[[")
+        .and_then(|inner| inner.strip_suffix("]]"))
+        .map_or(wanted, str::trim);
     if wanted.trim().is_empty() {
         return Err(format!(
             "name an entry: a key, or a fragment of a key or a title; the box has {} entries, \
@@ -1833,6 +1840,27 @@ mod tests {
         let loaded = load_collection(r.path(), "k").unwrap();
         let rows = rows(&loaded);
         resolve(&rows, wanted, "k").map(|row| row.node.key.as_str().to_string())
+    }
+
+    // mutation: pass the wikilink brackets on to the key match.
+    #[test]
+    fn a_key_written_as_a_wikilink_names_the_same_entry_as_the_bare_key() {
+        let r = box_of_four();
+        for wanted in [
+            "[[2026-11-05-new]]",
+            "[[ 2026-11-05-new ]]",
+            "  [[2026-11-05-new]]  ",
+        ] {
+            assert_eq!(
+                resolved(&r, wanted).as_deref(),
+                Ok("2026-11-05-new"),
+                "{wanted:?}"
+            );
+        }
+        // A fragment inside the brackets is read as a fragment; a half-written link is not one.
+        assert_eq!(resolved(&r, "[[05-new]]").as_deref(), Ok("2026-11-05-new"));
+        assert!(resolved(&r, "[[2026-11-05-new").is_err());
+        assert!(resolved(&r, "[[nope]]").unwrap_err().contains("\"nope\""));
     }
 
     #[test]
