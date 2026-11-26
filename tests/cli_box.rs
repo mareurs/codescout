@@ -10171,6 +10171,18 @@ fn a_box_write_in_a_linked_worktree_of_a_checkout_that_has_not_opted_in_is_refus
             false,
             "no catalogued document",
         ),
+        (
+            "edit",
+            vec!["l", "edit", "retries", "--old", "retries", "--new", "x"],
+            false,
+            "no catalogued document",
+        ),
+        (
+            "close",
+            vec!["l", "close", "retries", "fixed"],
+            false,
+            "no catalogued document",
+        ),
     ] {
         let out = boxed_at(&fx, &wt, None, &args);
         let shown = text(&out.stdout);

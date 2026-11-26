@@ -402,6 +402,11 @@ fn read_by_reference(
     }
 }
 
+/// What a refused hex id is told to do instead, after the refusal says what it is not: a document of
+/// this checkout is named by its key, and another checkout's document is called in that checkout.
+pub(crate) const HEX_NOT_HELD_WHERE_INSTEAD: &str = "name a document of this checkout by its key \
+     (`doc(find)` lists them), or repeat the call with `workspace=<the checkout that holds it>`";
+
 /// [`resolve_for_read`] for a 16-hex id.
 fn read_by_hex(
     ctx: &ToolContext,
@@ -412,7 +417,7 @@ fn read_by_hex(
     let not_held = |id: &str| {
         refused(format!(
             "the document with id `{id}` is not among this checkout's committed files and \
-             working tree"
+             working tree; {HEX_NOT_HELD_WHERE_INSTEAD}"
         ))
     };
     let stored = {
@@ -2469,7 +2474,7 @@ mod tests {
                 msg,
                 format!(
                     "`id`: the document with id `{id}` is not among this checkout's committed files \
-                 and working tree"
+                 and working tree; {HEX_NOT_HELD_WHERE_INSTEAD}"
                 )
             );
             assert!(!msg.contains("reindex"), "{msg}");

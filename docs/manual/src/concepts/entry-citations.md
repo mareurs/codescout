@@ -99,8 +99,9 @@ In a linked worktree session `append_entry` allocates from the worktree's own fi
 A call without `cites` forks nothing: no shadow row, `worktree_fork` event or `worktree_of` link
 appears. A call with `cites` rows the ledger for its `entry_cite` rows: where the main checkout
 holds a row for the ledger it is forked into a shadow at the worktree path (with a
-`worktree_fork` event and a `worktree_of` link) and `merge_worktree` folds it; where it holds
-none, a row is inserted at the worktree path. An entry id
+`worktree_fork` event and a `worktree_of` link); where it holds none, a row is inserted at the
+worktree path. `merge_worktree` folds a shadow's events, links and observations onto the main
+row; the call's `entry_cite` rows hang on the shadow and go with it at the merge. An entry id
 is ledger-wide state, so two worktrees that each append to the ledger can issue the same number.
 The merge of their branches shows it: a conflict where both put the section at one anchor, or,
 where the anchors differ, two definers of one token, which `doctor` reports as

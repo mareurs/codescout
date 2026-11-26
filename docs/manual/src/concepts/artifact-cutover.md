@@ -687,19 +687,21 @@ Markdown path link or `<stem>:TOKEN`. `links_note` in the answer says so.
 
 ## Writing through the derived index
 
-In a repository that has opted in, `doc(update)`, `doc(delete)` and the box writes resolve
-their key over the derived index, as the reads do, and edit files in the session's own
-checkout. From a linked worktree that is the worktree's file: nothing forks, so no shadow
-row, `worktree_fork` event or `worktree_of` link appears. A key the index does not hold is
-refused with a message that names the key and no absolute path. So is a 16-hex id that only the
-old catalog holds: the refusal is led by the field (`id`) and says to name the document by its
-key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and stores the
-augmentation in the main checkout's row; a linked worktree refuses it. A repository that has not
-opted in is refused by `create`, `update`, `delete`, `augment` and the box writes, and nothing is
-left changed: the refusal of one of those `doc` writes says to commit the line
+In a repository that has opted in, `doc(update)`, `doc(delete)` and the box writes that go
+through `doc` resolve their key over the derived index, as the reads do, and edit files in the
+session's own checkout. From a linked worktree that is the worktree's file: nothing forks, so
+no shadow row, `worktree_fork` event or `worktree_of` link appears. A key the index does not
+hold is refused with a message that names the key and no absolute path. So is a 16-hex id that
+only the old catalog holds: the refusal is led by the field (`id`) and says to name the
+document by its key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and
+stores the augmentation in the main checkout's row; a linked worktree refuses it. A repository
+that has not opted in is refused by every `doc` write (`create`, `update`, `delete`, `augment`,
+`append_entry`, `event_create` and `link`) and so by the box writes that go through `doc`, and
+nothing is left changed: the refusal of one of those seven `doc` writes says to commit the line
 `/.codescout/derived.db*` in `.gitignore` and repeat the call. (`codescout box new` copies the
-scripts of its template first and removes the copy when the door refuses.) `delete` refuses an
-id whose file is gone.
+scripts of its template first and removes the copy when the door refuses.) `delete` of a
+document whose file is gone drops its old-catalog row at that path, and is refused when there
+is none.
 
 `doc(create)` writes the new file in the session's own checkout: from a linked worktree that is
 the worktree's folder, and the main checkout's files and rows are not touched. It answers
@@ -730,21 +732,26 @@ events, links and vectors. Neither creates a row, and in a worktree neither touc
 checkout's row. A body write records no `field_patch` event. Every `doc` write holds the
 checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
-Typed events, links, `params` and citations keep old-catalog rows, made on demand; `append_entry`
-allocates its id from the file. A write of an event, a link or a citation in a linked worktree
-forks the main checkout's row of each document it names that has one, makes a row at the worktree
-path for one that has none, and `merge_worktree` folds the forks. A worktree refuses `params` (any action),
-`commit_refresh` and an entry-prefix claim; in the main checkout `update` applies them only to an
-existing row.
+Typed events, links, `params` and citations keep old-catalog rows, made on demand;
+`append_entry` allocates its id from the file. A write of an event, a link or a citation in a
+linked worktree forks the main checkout's row of each document it names that has one (a
+citation names its ledger), and makes a row at the worktree path for one that has none.
+`merge_worktree` folds a fork's events, links and observations onto the main row; the
+`entry_cite` rows of a citation hang on the fork and go with it. A worktree refuses `params`
+(any action), `commit_refresh` and an entry-prefix claim; in the main checkout `update` applies
+them only to an existing row.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
 skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and
 `doctor` lists the row checks it did not run under `summary.not_run`.
 
-A box write from a linked worktree runs there, in the worktree's own folder, whatever the box's
-`commit` mode. An unbatched `commit: new-entries` add made in a worktree commits on the
-worktree's branch. A `commit: batched` box records in that worktree's own state folder, and
-`codescout box flush` there commits on the worktree's branch.
+A box write that goes through `doc` runs from a linked worktree of an opted-in checkout too, in
+the worktree's own folder, whatever the box's `commit` mode. An unbatched `commit: new-entries`
+add made in a worktree commits on the worktree's branch. A `commit: batched` box records in
+that worktree's own state folder, and `codescout box flush` there commits on the worktree's
+branch. `codescout box <box> end` and a script verb run from a linked worktree whether or not
+the checkout has opted in: neither asks for the opt-in. An `--attach --hidden` edit, and a
+`promote` of an entry with local files, are refused in a linked worktree.
 
 ## The CLI and `rel_path`
 
@@ -752,7 +759,12 @@ worktree's branch. A `commit: batched` box records in that worktree's own state 
 of the MCP `doc` tool. A key (`conventions` or `[[conventions]]`) works in the id argument
 of every verb: `get`, `update`, `move`, `link`, `augment`, `event create` and
 `event list` included. A key that two files hold, or that no file holds, is refused as
-it is on MCP, and a refused key leaves no audit stamp.
+it is on MCP. The dispatcher stamps the audit verb (`doc.<action>`) after it resolves the keys
+it resolves itself, so a key it refuses leaves no stamp: `move`, `rekey_prefix` and `gather`
+always, and `get`, `event list`, `graph` and `state_at` in a checkout that does not read its
+derived index. The writers (`update`, `delete`, `augment`, `append_entry`, `event create`,
+`link`) and the reads of a derived-index checkout resolve their keys in the verb, after the
+stamp: a key they refuse leaves it.
 
 ### Where `key` and `rel_path` appear
 
@@ -765,7 +777,7 @@ it is on MCP, and a refused key leaves no audit stamp.
 
 `rel_path` is relative to the git root, with `/` separators. At scope `umbrella` and
 `all` it is relative to the git root of the item's own `repo`. In a write result
-(`create`, `link`, `augment`, `append_entry`, `update_entry`) it is relative to the first
+(`create`, `link`, `augment`, `append_entry`) it is relative to the first
 managed root that contains the file: the session's git root, then its project root, then
 the workspace roots. In an ordinary session that is the git root. It is left out when no
 managed root holds the file. Where no index is derived, a `create` result is
@@ -874,7 +886,7 @@ On the derived path an output object that names a document carries `key` (a stri
 The rule covers `doc(get)`, the items of a structured `doc(find)` and the bugs its claim
 hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(graph)`,
 `doc(event_list)`, and the results of `doc(create)`, `doc(update)`, `doc(link)`,
-`doc(augment)`, `doc(append_entry)` and `doc(update_entry)`:
+`doc(augment)` and `doc(append_entry)`:
 
 - A field that holds references holds one string per document: the key where the
   document's object would drop its `id`, else the id. These are the `src` and `dst` of a
@@ -889,9 +901,8 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
 - `link` and `augment` answer `{status, key, rel_path}`, with `id` by the rule. A
   `supersedes` link names the destination the same way, at the top level and in
   `superseded`.
-- In an `append_entry` answer `id` is the entry token, and `update_entry` names its entry
-  by `entry_id`; both keep `artifact_id` (the ledger's 16-hex id) only where the key cannot
-  address the ledger.
+- In an `append_entry` answer `id` is the entry token, and `artifact_id` (the ledger's 16-hex
+  id) is kept only where the key cannot address the ledger.
 - `get` by a 16-hex id adds `id_note`, which names the key to pass instead, when the key
   addresses the document.
 

@@ -1835,6 +1835,21 @@ mod with_a_doc_tool {
             ),
             (
                 json!({
+                    "action": "edit", "box": "notes", "subject": "Lock wait", "new_title": "Lock timing"
+                }),
+                false,
+                "no catalogued document",
+            ),
+            (
+                json!({
+                    "action": "close", "box": "notes", "subject": "Lock wait",
+                    "status": "done", "content": "c"
+                }),
+                false,
+                "no catalogued document",
+            ),
+            (
+                json!({
                     "action": "add", "box": "notes", "kind": "finding",
                     "subject": "Born here", "content": "x\n"
                 }),

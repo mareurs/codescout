@@ -645,7 +645,8 @@ mod tests {
                 refusal.message,
                 format!(
                     "`id`: the document with id `{hex}` is not among this checkout's committed \
-                     files and working tree"
+                     files and working tree; {}",
+                    crate::librarian::tools::doc_ref::HEX_NOT_HELD_WHERE_INSTEAD
                 )
             );
         }

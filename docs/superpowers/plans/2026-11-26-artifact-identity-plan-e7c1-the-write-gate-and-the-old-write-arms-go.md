@@ -18,7 +18,7 @@ Written with the operator. Not started. Next plan: E7c-2 (`move`, `rekey_prefix`
 
 - No backward compatibility (D11). A refusal replaces a fall back to an old arm.
 - A refusal is a `LibrarianRecoverableError`, returned before any write: no file byte, no catalog row, no event, edge or observation row changes. No refusal names an absolute path. Refusal text, one line, three parts: what, why, where instead. The words are the builder's; the three parts are not.
-- Stays, and is not touched except where a task says so: `derived_checkout`, `derived_checkout_for_result`, `derived_checkout_for_semantic`, `opted_in`, `IGNORE_LINE` and `DerivedSource` (reads; E7e); the old-row upkeep that the derived arms run (`old_row.rs`, `row_upkeep.rs`, `refresh_old_row_if_present` and `ensure_old_row`; E7d); the overlay (`worktree.rs`, `merge_worktree.rs`, shadow rows; E7d); the bodies of `mv.rs`, `rekey_prefix.rs`, `refresh.rs` (`gather`) and `graft.rs` (E7c-2).
+- Stays, and is not touched except where a task says so: `derived_checkout`, `derived_checkout_for_semantic`, `opted_in`, `IGNORE_LINE` and `DerivedSource` (reads; E7e); the old-row upkeep that the derived arms run (`old_row.rs`, `row_upkeep.rs`, `refresh_old_row_if_present` and `ensure_old_row`; E7d); the overlay (`worktree.rs`, `merge_worktree.rs`, shadow rows; E7d); the bodies of `mv.rs`, `rekey_prefix.rs`, `refresh.rs` (`gather`) and `graft.rs` (E7c-2).
 - No new tool, parameter, environment variable or guide. One model, one method.
 - Agent-facing text is English and states the current situation only. `get_guide` guides stay repo-neutral. A guide or prompt change runs `TMPDIR=/dev/shm scripts/with-slot.sh cargo test --lib prompts`.
 - A test never stays on `DerivedSource::Absent` to reach a writer. Its fixture is `testfixture::derived_ctx` (a git checkout with the committed opt-in line).
@@ -81,7 +81,7 @@ Each writer task follows these steps; the task text gives only what differs.
 **Files:** Modify `src/librarian/tools/mod.rs`, `write_target.rs`, `update.rs`, `update_derived_tests.rs`, `update_worktree_target_tests.rs`; the other writers' `match` on the resolver result (mechanical).
 
 **Interfaces:**
-- Produces `pub(crate) fn derived_checkout_for_write(ctx: &ToolContext) -> Result<&CurrentProject>` in `tools/mod.rs`, beside `derived_checkout_for_result`. `Ok(Some)` of `derived_checkout` is returned; `Ok(None)` is the R1 refusal (two texts: no project, or not opted in); `Err` passes through.
+- Produces `pub(crate) fn derived_checkout_for_write(ctx: &ToolContext) -> Result<&CurrentProject>` in `tools/mod.rs`, beside `derived_checkout`. `Ok(Some)` of `derived_checkout` is returned; `Ok(None)` is the R1 refusal (two texts: no project, or not opted in); `Err` passes through.
 - Produces `write_target::resolve_for_write(ctx, project, field, text) -> Result<WriteTarget>`, `resolve_in(...) -> Result<WriteTarget>`, `resolve_many(...) -> Result<(Fresh, Vec<WriteTarget>)>`, `DeleteResolution::{Write(WriteTarget), Gone { rel_path, key }}`. `WriteResolution` is removed. The `ReadResolution::OldCatalog` arm of `resolve_in` is the R2 refusal.
 - Consumes: `derived_checkout`, `testfixture::derived_ctx`.
 
