@@ -273,8 +273,9 @@ two worktrees can issue one id: the merge of their branches shows it, as a confl
 anchor or as `entry_defined_twice` at two. `create`, `update`, `delete`, `augment`, `append_entry`,
 `event_create` and `link` in a checkout that has not opted in are refused, with the line to
 commit; so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
-holds, which is named by its key or its path instead. A `create` writes the session's own checkout. Every `doc` write
-there holds `.codescout/checkout.lock` for the whole call. Typed events, links and
+holds, which is named by its key or its path instead. A `create` writes the session's own
+checkout. Every `doc` write there holds `.codescout/checkout.lock` for the whole call. Typed
+events, links and
 citations keep old rows, made on demand (`append_entry` allocates from the file). A worktree
 write of an event, a link or a citation (an `append_entry` with `cites`, not one without) forks
 the main checkout's row of each document it names that has one, makes a row at the worktree
@@ -285,7 +286,8 @@ umbrellas has opted in, `reindex` and `create` make no rows (`create` with `augm
 doctor lists the row checks under `not_run`. `delete` of a document whose file is gone drops its
 row at that path, and is refused when there is no row there.
 
-Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever the box's `commit`
+Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever
+the box's `commit`
 mode. An unbatched `commit: new-entries` add commits on the worktree's branch. A
 `commit: batched` box records in that worktree's own state folder
 (`.codescout/box/state/batched/`), and a flush there commits on the worktree's branch. A pending

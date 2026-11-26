@@ -12291,3 +12291,38 @@ fn nothing_to_migrate_still_prints_the_by_hand_items() {
         "{stdout}"
     );
 }
+
+/// R1 (E7c-1) on the box route: `box new` in a checkout that has not opted in is refused with the
+/// guard's text, and the end state is unchanged (the copy of a template's scripts, made first, is
+/// removed). One leg commits a `.gitignore` without the opt-in line; the other ignores the index
+/// only through `.git/info/exclude`, which is no opt-in either.
+#[test]
+fn box_new_in_a_checkout_that_has_not_opted_in_is_refused_and_leaves_nothing() {
+    for through_exclude in [false, true] {
+        let fx = bare_repo_fixture();
+        put(&fx, ".gitignore", ".hidden/\n");
+        if through_exclude {
+            let exclude = fx.root.join(".git/info/exclude");
+            std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+            std::fs::write(&exclude, "/.codescout/derived.db*\n").unwrap();
+        }
+        git(&fx.root, &["add", ".gitignore"]);
+        git(&fx.root, &["commit", "-q", "-m", "init"]);
+        let (_tmp, bundle) = recon_bundle();
+        let before = porcelain_without_the_lock(&fx);
+
+        let out = new_recon(&fx, &bundle);
+
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.contains("has not opted in")
+                && shown.contains("/.codescout/derived.db*"),
+            "through_exclude={through_exclude}: {shown}"
+        );
+        assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
+        assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
+        assert_eq!(porcelain_without_the_lock(&fx), before, "nothing changed");
+    }
+}

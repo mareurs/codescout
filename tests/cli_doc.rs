@@ -1469,7 +1469,7 @@ fn cli_get_and_find_read_the_derived_index_in_an_opted_in_repository() {
 }
 
 #[test]
-fn cli_in_a_repository_that_is_not_opted_in_reads_the_old_catalog_and_creates_no_derived_db() {
+fn cli_create_in_a_repository_that_is_not_opted_in_is_refused_and_a_read_makes_no_derived_db() {
     let tmp = TempDir::new().unwrap();
     // A real git repository that never committed the ignore line, and one with no git at all.
     let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
@@ -1502,7 +1502,14 @@ fn cli_in_a_repository_that_is_not_opted_in_reads_the_old_catalog_and_creates_no
             "{}: a refused create writes nothing: {said}",
             work.display()
         );
-        // A read answers from the old catalog: nothing in it, and no `derived.db` made.
+        if work == &plain_repo {
+            // The guard's refusal, with the line to commit.
+            assert!(
+                said.contains("has not opted in") && said.contains("/.codescout/derived.db*"),
+                "{said}"
+            );
+        }
+        // A read of a repository that has not opted in makes no `derived.db`.
         let found = doc_json(&tmp, work, &["find"]);
         assert!(items_of(&found).is_empty(), "{found}");
         assert!(
@@ -1511,32 +1518,6 @@ fn cli_in_a_repository_that_is_not_opted_in_reads_the_old_catalog_and_creates_no
             work.display()
         );
     }
-    // The plain repository's refusal is the guard's, with the line to commit.
-    let refused = doc_in(
-        &tmp,
-        &plain_repo,
-        &[
-            "create",
-            "--kind",
-            "note",
-            "--title",
-            "Old",
-            "--rel-path",
-            "docs/old.md",
-            "--body",
-            "body",
-        ],
-    )
-    .failure();
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&refused.get_output().stdout),
-        String::from_utf8_lossy(&refused.get_output().stderr)
-    );
-    assert!(
-        said.contains("has not opted in") && said.contains("/.codescout/derived.db*"),
-        "{said}"
-    );
 }
 
 /// A CLI call from a subfolder of the repository answers for the repository: the process cwd

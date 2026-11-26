@@ -1272,3 +1272,86 @@ async fn a_repo_naming_the_sessions_own_root_writes_as_without_repo() {
     assert_eq!(runs[0], runs[1], "repo naming the own root changes nothing");
     assert_eq!(runs[1].3, None, "the derived arm writes no `id:`");
 }
+
+/// R8 (E7c-1): `repo` is judged before the opt-in. In a checkout that has not opted in (committed
+/// `.gitignore` without the line, and one that ignores the index only through `.git/info/exclude`),
+/// a `repo` naming another root or no root is refused with the workspace remedy, never with the
+/// opt-in line, which an agent would commit into a repository it did not mean to write; nothing
+/// changes. `repo` naming the session's own root reaches the guard and gets the opt-in refusal.
+/// Mutation: ask `derived_checkout_for_write` before `repo` in `create::write_project` -> the first
+/// two refusals carry `has not opted in`.
+#[tokio::test]
+async fn a_repo_naming_another_root_is_refused_before_the_opt_in_is_asked() {
+    let files = [(BOX_README, BOX), (LEDGER_README, LEDGER)];
+    let tmp = tempfile::tempdir().unwrap();
+    let plain_root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
+    crate::librarian::derived::testkit::committed_checkout(&plain_root, &files);
+    let (_excl_tmp, excl_root) =
+        crate::librarian::derived::testkit::ignored_only_by_info_exclude(&files);
+    let (_other_tmp, other) = opted_in(&files);
+    for root in [&plain_root, &excl_root] {
+        let ctx = two_root_ctx(root, &other);
+        let (files_before, other_before) = (tree_listing(root), tree_listing(&other));
+        let catalog_before = catalog_snapshot(&ctx, root);
+
+        let mut messages = Vec::new();
+        for (_, args) in the_four_creates() {
+            for name in ["other", "nowhere"] {
+                let mut args = args.clone();
+                args["repo"] = json!(name);
+                messages.push(refusal(create(&ctx, args).await));
+            }
+        }
+        for msg in &messages {
+            assert!(msg.contains("workspace=<"), "{msg}");
+            assert!(!msg.contains("has not opted in"), "{msg}");
+        }
+        assert_names_no_path(&messages, &[root, &other]);
+        assert_eq!(tree_listing(root), files_before);
+        assert_eq!(tree_listing(&other), other_before);
+        assert_eq!(catalog_snapshot(&ctx, root), catalog_before);
+
+        let mut own = Vec::new();
+        for (_, mut args) in the_four_creates() {
+            args["repo"] = json!("r");
+            own.push(refusal(create(&ctx, args).await));
+        }
+        assert_guard_refusals(&own, root);
+        assert_eq!(tree_listing(root), files_before);
+    }
+}
+
+/// R8 (E7c-1): in a monorepo subproject the root `r` is the git root and the session writes into
+/// the folder `sub` below it, so `repo=r` is refused with a text that says so, names no absolute
+/// path and does not claim the root is another checkout; the same call without `repo` writes below
+/// the folder.
+#[tokio::test]
+async fn a_repo_naming_the_git_root_of_a_subproject_session_is_refused_with_the_folder() {
+    let (_tmp, root) = opted_in(&[("sub/README.md", "# Sub\n")]);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(CurrentProject {
+            abs_path: root.join("sub"),
+            ..plain(&root)
+        }))
+        .with_derived_reads()
+        .build();
+    let before = tree_listing(&root);
+
+    let mut args = plain_args("docs/x.md", "X");
+    args["repo"] = json!("r");
+    let msg = refusal(create(&ctx, args).await);
+
+    assert!(msg.contains("`repo` names the root `r`"), "{msg}");
+    assert!(msg.contains("the folder `sub` of that checkout"), "{msg}");
+    assert!(msg.contains("leave `repo` out"), "{msg}");
+    assert!(!msg.contains("is not that checkout"), "{msg}");
+    assert_names_no_path(&[msg], &[&root]);
+    assert_eq!(tree_listing(&root), before);
+
+    let out = create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
+    assert_eq!(out["rel_path"], json!("sub/docs/x.md"), "{out}");
+}

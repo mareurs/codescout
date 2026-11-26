@@ -468,36 +468,46 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     Ok(result)
 }
 
-/// The checkout a create writes into (E7c-1, R1, R8): [`derived_checkout_for_write`] first, so a
-/// checkout that has not opted in is refused with the line to commit before anything else is read,
-/// then `repo`, which names the session's own root and nothing else. A `repo` that names another
-/// root of the workspace, or no root, is refused with the remedy: the derived index belongs to one
-/// checkout, and another repository is written with `workspace=<that repository>`. The create's
-/// `rel_path` is resolved below the returned project's folder (`abs_path`).
+/// The checkout a create writes into (E7c-1, R1, R8). `repo` is judged first, against the session's
+/// own project: it names that project's workspace root and nothing else, so a `repo` that names
+/// another root of the workspace, or no root, is refused with the remedy (the derived index
+/// belongs to one checkout, and another repository is written with `workspace=<that repository>`)
+/// whatever the state of this checkout; the opt-in line the guard asks for is for the repository
+/// the session writes into, never for one that `repo` names. A `repo` that names the git root of a
+/// session whose project folder lies below it is refused with its own text, since `rel_path` is
+/// resolved below the folder. Then [`derived_checkout_for_write`]: a checkout that has not opted
+/// in is refused with the line to commit. The create's `rel_path` is resolved below the returned
+/// project's folder (`abs_path`).
 ///
 /// [`derived_checkout_for_write`]: super::derived_checkout_for_write
 pub(super) fn write_project<'a>(
     ctx: &'a ToolContext,
     repo: Option<&str>,
 ) -> Result<&'a crate::librarian::current_project::CurrentProject> {
-    let project = super::derived_checkout_for_write(ctx)?;
-    if let Some(name) = repo {
-        let is_own_root = ctx
-            .workspace
-            .roots
-            .iter()
-            .find(|root| root.name == name)
-            .is_some_and(|root| same_folder(&root.path, &project.abs_path));
-        if !is_own_root {
-            return Err(LibrarianRecoverableError::new(format!(
-                "this call writes into the session's checkout, and `repo` names `{name}`, which \
-                 is not that checkout; the derived index belongs to one checkout; to write into \
-                 another repository repeat the call with `workspace=<that repository>`, or leave \
-                 `repo` out"
-            )));
+    if let (Some(name), Some(project)) = (repo, ctx.current_project.as_deref()) {
+        let named = ctx.workspace.roots.iter().find(|root| root.name == name);
+        if !named.is_some_and(|root| same_folder(&root.path, &project.abs_path)) {
+            let below_the_root = named
+                .filter(|root| same_folder(&root.path, &project.git_root))
+                .and_then(|_| project.abs_path.strip_prefix(&project.git_root).ok())
+                .filter(|folder| !folder.as_os_str().is_empty());
+            return Err(LibrarianRecoverableError::new(match below_the_root {
+                Some(folder) => format!(
+                    "`repo` names the root `{name}`, but this call writes into the folder `{}` of \
+                     that checkout, and `rel_path` is resolved below it; leave `repo` out, or name \
+                     the path below that folder",
+                    crate::util::fs::RepoPath::from(folder).into_string()
+                ),
+                None => format!(
+                    "this call writes into the session's checkout, and `repo` names `{name}`, \
+                     which is not that checkout; the derived index belongs to one checkout; to \
+                     write into another repository repeat the call with \
+                     `workspace=<that repository>`, or leave `repo` out"
+                ),
+            }));
         }
     }
-    Ok(project)
+    super::derived_checkout_for_write(ctx)
 }
 
 /// Whether `a` and `b` are one folder: equal as written, or equal once links are resolved.
@@ -1779,7 +1789,8 @@ mod tests {
     }
 
     /// A failed disk write leaves no catalog row: the file is published before any row is written,
-    /// so the failure comes before the catalog is touched, and the refusal says nothing was written.
+    /// so the failure comes before the catalog is touched, and the refusal says nothing was
+    /// written.
     #[tokio::test]
     async fn a_failed_disk_write_leaves_no_row_and_says_nothing_was_written() {
         let tmp = TempDir::new().unwrap();

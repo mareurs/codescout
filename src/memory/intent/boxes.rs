@@ -4951,7 +4951,10 @@ mod tests {
         assert_eq!(answer["box"], json!("probe"), "{answer}");
         let after = read(&path);
         assert_ne!(after, before, "the file was written");
-        assert!(after.contains('x'), "{after}");
+        assert!(
+            after.contains("## Now\n\nx") && !after.contains("\nby hand"),
+            "the `## Now` section reads `x`: {after}"
+        );
     }
 
     /// `doc` as the derived path answers once a key can address every document (E4c-2): the same

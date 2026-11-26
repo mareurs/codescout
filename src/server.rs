@@ -13087,9 +13087,9 @@ pub(crate) mod test_support {
         (dir, server)
     }
 
-    /// The workspace file of an umbrella `u` over the checkout at `root` and a second member that has
-    /// no git repository (a path that does not exist), so the checkout's old-catalog rows are kept
-    /// (`old_rows_maintained`: a member with no repository keeps them, E6b-R18).
+    /// The workspace file of an umbrella `u` over the checkout at `root` and a second member that
+    /// has no git repository (a path that does not exist), so the checkout's old-catalog rows are
+    /// kept (`old_rows_maintained`: a member with no repository keeps them, E6b-R18).
     pub(crate) fn rows_kept_workspace(root: &std::path::Path) -> String {
         format!(
             "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",
@@ -13283,8 +13283,8 @@ mod guide_hint_tests {
         (dir, server)
     }
 
-    /// [`make_server`] over an opted-in checkout in an umbrella with a member that has not opted in,
-    /// so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
+    /// [`make_server`] over an opted-in checkout in an umbrella with a member that has not opted
+    /// in, so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
     /// `doc(move)` needs (E7c-1).
     async fn make_keyed_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempfile::Builder::new().prefix(".tmp").tempdir().unwrap();
