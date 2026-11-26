@@ -170,8 +170,7 @@ fn archetype_failure_table() -> Value {
         },
         "render_template_example": "**Suite:** `{{ suite }}` — {{ failures|selectattr(\"status\",\"equalto\",\"fail\")|list|length }} failing / {{ failures|length }} total\n\n| id | status | owner | last seen | notes |\n|----|--------|-------|-----------|-------|\n{% for f in failures %}| {{ f.id }} | {{ f.status }} | {{ f.owner or \"—\" }} | {{ f.last_seen or \"—\" }} | {{ f.notes or \"\" }} |\n{% endfor %}",
         "body_skeleton": "## Suite methodology\n\n_What the suite tests, how it runs, where results live._\n\n## F-N — <title>\n\n_One section per failure, and NOT optional: this heading is the only thing that makes `F-N` citable — a token binds only to `## <ID> — <title>` and a params row or a rendered table defines nothing. The render_template table is a reading surface in librarian(context), never a definition._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "Maintain the F-N failure list. After each suite run (gather_from: file pointing at the latest junit/json report), update each failure's status, last_seen, and notes. Add new F-N entries for new failures (next free integer). Never delete an entry — mark fixed entries as pass with a notes line citing the commit. Body holds methodology and per-failure deep dives.",
-        "entry_collection": "failures"
+        "prompt_template": "Maintain the F-N failure list. After each suite run (gather_from: file pointing at the latest junit/json report), update each failure's status, last_seen, and notes. Add new F-N entries for new failures (next free integer). Never delete an entry — mark fixed entries as pass with a notes line citing the commit. Body holds methodology and per-failure deep dives."
     })
 }
 
@@ -258,8 +257,7 @@ fn archetype_audit_issues() -> Value {
         },
         "render_template_example": "| id | Issue | Severity | Status | Owner |\n|----|-------|:--------:|:------:|-------|\n{% for i in issues %}| {{ i.id }} | {{ i.title }} | {{ i.severity }} | {{ i.status }} | {{ i.owner or \"—\" }} |\n{% endfor %}",
         "body_skeleton": "## Audit scope and methodology\n\n_What was audited, when, by whom._\n\n## AI-N — <title>\n\n_One section per issue, and NOT optional: this heading is the only thing that makes `AI-N` citable — a token binds only to `## <ID> — <title>` and neither a params row nor the render_template table defines one. For each issue: Symptom / Root cause / Fix / Predicted impact._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "Maintain the numbered issue table. Status flips drive updates: as issues are fixed, mark `fixed` with a body note. Never renumber — new issues get a fresh `AI-N` id, and each also needs its own `## AI-N — <title>` section, which is what makes it citable. Body has per-issue Symptom/RootCause/Fix sections — update those when status changes.",
-        "entry_collection": "issues"
+        "prompt_template": "Maintain the numbered issue table. Status flips drive updates: as issues are fixed, mark `fixed` with a body note. Never renumber — new issues get a fresh `AI-N` id, and each also needs its own `## AI-N — <title>` section, which is what makes it citable. Body has per-issue Symptom/RootCause/Fix sections — update those when status changes."
     })
 }
 
@@ -312,8 +310,7 @@ fn archetype_task_list() -> Value {
         },
         "render_template_example": "## Phase status\n\n| Phase | Title | Status |\n|------:|-------|--------|\n{% for p in phases %}| {{ p.n }} | {{ p.title }} | {{ p.status }} |\n{% endfor %}\n## Tasks\n\n| ID | Task | Status | Phase |\n|---:|------|--------|------:|\n{% for t in tasks %}| {{ t.id }} | {{ t.task }} | {{ t.status }} | {{ t.phase if t.phase is defined else \"—\" }} |\n{% endfor %}",
         "body_skeleton": "## Why this initiative exists\n\n_Brief context._\n\n## Phase descriptions\n\n_For each phase: Why / Shape / Open questions / Acceptance._\n\n## T-N — <title>\n\n_One section per task. This heading is the only thing that makes `T-N` citable — a token binds only to `## <ID> — <title>`, and neither a params row nor the rendered table above defines one. A task list whose entries live only in rows has entries nothing can ever reference._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "Maintain the phase + task tables. Mark tasks done as commits land (gather_from: git_log filtered by relevant paths). Add new tasks under the right phase as scope expands. Don't delete completed tasks — they're part of the record. Phase descriptions live in body, individual task one-liners stay in params — but every task also gets its own `## T-N — <title>` section, which is what makes it citable.",
-        "entry_collection": "tasks"
+        "prompt_template": "Maintain the phase + task tables. Mark tasks done as commits land (gather_from: git_log filtered by relevant paths). Add new tasks under the right phase as scope expands. Don't delete completed tasks — they're part of the record. Phase descriptions live in body, individual task one-liners stay in params — but every task also gets its own `## T-N — <title>` section, which is what makes it citable."
     })
 }
 
@@ -481,8 +478,7 @@ fn archetype_constitution() -> Value {
         },
         "render_template_example": "**Active rules:** {{ rules|selectattr(\"status\",\"equalto\",\"active\")|list|length }} / {{ rules|length }}\n\n| id | scope | title |\n|----|-------|-------|\n{% for r in rules %}| {{ r.id }} | {{ \"path-scoped\" if r.paths else \"global\" }} | {{ r.title }} |\n{% endfor %}",
         "body_skeleton": "## Why this constitution exists\n\n_What domain these rules guard, and why prose alone wasn't enough._\n\n## Per-rule detail\n\n_One `## C-N — <title>` section per rule: why / how to apply / evidence. The dash-and-title is load-bearing — `## C-N` alone defines no citable token._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "This tracker holds rules the agent must follow no matter what — single-tier, mechanically enforced (path-scoped rules via a PreToolUse deny, global rules via a UserPromptSubmit injection), never prose-trust alone. To act: if a tool call was denied citing a C-N rule, read that rule's body section before retrying. To maintain: add new C-N entries via the `append_entry` primitive (never hand-pick the next integer — see docs/superpowers/specs/2026-07-06-librarian-atomic-index-allocation-design.md); never delete an entry — supersede a wrong one with status=superseded plus a pointer to its replacement.",
-        "entry_collection": "rules"
+        "prompt_template": "This tracker holds rules the agent must follow no matter what — single-tier, mechanically enforced (path-scoped rules via a PreToolUse deny, global rules via a UserPromptSubmit injection), never prose-trust alone. To act: if a tool call was denied citing a C-N rule, read that rule's body section before retrying. To maintain: add new C-N entries via the `append_entry` primitive (never hand-pick the next integer — see docs/superpowers/specs/2026-07-06-librarian-atomic-index-allocation-design.md); never delete an entry — supersede a wrong one with status=superseded plus a pointer to its replacement."
     })
 }
 
@@ -1011,125 +1007,17 @@ mod tests {
         }
     }
 
-    /// docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md
-    ///
-    /// An archetype that keeps id-bearing entries in `params` is teaching a LEDGER,
-    /// and a ledger's entries are citable only through `## <ID> — <title>`:
-    /// `link_scan` derives a definition from that heading shape and from nothing
-    /// else. A `body_skeleton` offering only prose sections therefore teaches a
-    /// tracker whose every entry is unreachable — and the `render_template` table
-    /// does not rescue it, because that output goes to `librarian(context)` and
-    /// never to the file.
-    ///
-    /// Not hypothetical. Measured 2026-08-18 across the catalog: 13 ledgers in five
-    /// repos had entries their body never defines, the largest at 64 of 68, and the
-    /// archetype library is where their shape came from.
-    ///
-    /// Keyed on each archetype's OWN `entry_collection` declaration rather than a
-    /// hardcoded name list, so a new archetype that declares one is covered without
-    /// anyone remembering to edit this test.
+    /// Codescout writes no augmentation params, so an archetype must not advertise
+    /// an `entry_collection` that `create` and `update_entry` refuse.
     #[test]
-    fn every_archetype_with_an_entry_collection_teaches_where_the_defining_heading_goes() {
-        // The dash-and-title is the load-bearing half: `## C-N` alone defines
-        // nothing, which link_scan's own `heading_without_dash_separator_does_not_define`
-        // pins. So the skeleton has to show the full shape, not just the token.
-        let re = regex::Regex::new(r"#{2,6}\s+[A-Z]{1,3}-N\s+—\s+<title>").unwrap();
+    fn no_archetype_advertises_an_entry_collection() {
         for arch in archetypes().as_array().unwrap() {
-            let Some(collection) = arch["entry_collection"].as_str() else {
-                continue;
-            };
             let name = arch["name"].as_str().unwrap();
-            let skeleton = arch["body_skeleton"].as_str().unwrap_or("");
             assert!(
-                re.is_match(skeleton),
-                "archetype '{name}' keeps entries in params (`{collection}`) but its \
-                     body_skeleton never shows a `## <PREFIX>-N — <title>` heading, so an author \
-                     following it writes a ledger whose entries nothing can cite. Skeleton was: \
-                     {skeleton}"
+                arch.get("entry_collection").is_none(),
+                "archetype '{name}' advertises entry_collection, which the writers refuse"
             );
         }
-    }
-
-    /// Hardens the guard above against the exact gap
-    /// docs/issues/archive/2026-09-17-the-archetype-guard-is-keyed-on-the-field-whose-absence-is-the-defect.md
-    /// describes: the heading-presence guard is keyed on `entry_collection` being
-    /// declared, which makes ITS ABSENCE — the actual defect in `audit_issues` — invisible
-    /// to it, since `continue` on a missing `entry_collection` skips the archetype
-    /// entirely rather than flagging that the field itself is missing.
-    ///
-    /// An archetype that declares NO `entry_collection` at all now has to earn that:
-    /// none of its top-level params arrays may look like a params-kept ledger (an item
-    /// schema requiring both `status` and an id-like field, `id` or `n`) unless that
-    /// field is a reference to another artifact's own entry rather than one minted here
-    /// (`artifact_id` required alongside it — see `goal`'s `children`, which cites C-N
-    /// ids defined in the child tracker, not in `goal` itself).
-    ///
-    /// Deliberately narrower than "every array of objects needs entry_collection": that
-    /// blanket form false-positives on `metric_baseline.sessions` (date-keyed, no
-    /// `status`) and `goal.acceptance_signals`/`progress_log` (no id-like field at all)
-    /// — none of those are ledgers a caller would ever try to `update_entry` into, and
-    /// `task_list.phases` (which does carry `n`+`title`+`status`) is exempt too, but for
-    /// a different reason: `task_list` already declares an `entry_collection`
-    /// (`"tasks"`), so it never reaches this check at all — see the guard above.
-    #[test]
-    fn every_archetype_without_an_entry_collection_has_no_ledger_shaped_array() {
-        for arch in archetypes().as_array().unwrap() {
-            if arch["entry_collection"].as_str().is_some() {
-                continue; // covered by the heading-presence guard above
-            }
-            let name = arch["name"].as_str().unwrap();
-            let Some(props) = arch["params_schema_example"]["properties"].as_object() else {
-                continue;
-            };
-            for (key, field_schema) in props {
-                if field_schema["type"].as_str() != Some("array") {
-                    continue;
-                }
-                let Some(required) = field_schema["items"]["required"].as_array() else {
-                    continue;
-                };
-                let required: Vec<&str> = required.iter().filter_map(|v| v.as_str()).collect();
-                let id_field = if required.contains(&"id") {
-                    "id"
-                } else if required.contains(&"n") {
-                    "n"
-                } else {
-                    continue;
-                };
-                if required.contains(&"artifact_id") {
-                    continue; // references another artifact's own entry, mints nothing here
-                }
-                assert!(
-                    !required.contains(&"status"),
-                    "archetype '{name}' declares no entry_collection but its `{key}` array's \
-                     item schema requires `{id_field}` plus `status` — that shape is a \
-                     params-kept ledger. Declare `entry_collection: \"{key}\"` (see \
-                     failure_table, task_list) so update_entry/entry_filter can reach it, and \
-                     give body_skeleton a `## <PREFIX>-N — <title>` heading so link_scan can \
-                     cite it."
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn failure_table_archetype_has_entry_collection_field() {
-        let v = archetype_failure_table();
-        assert_eq!(
-            v["entry_collection"].as_str(),
-            Some("failures"),
-            "failure_table archetype must advertise entry_collection = \"failures\""
-        );
-    }
-
-    #[test]
-    fn constitution_archetype_has_entry_collection_field() {
-        let v = archetype_constitution();
-        assert_eq!(
-            v["entry_collection"].as_str(),
-            Some("rules"),
-            "constitution archetype must advertise entry_collection = \"rules\""
-        );
     }
 
     #[tokio::test]

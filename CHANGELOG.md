@@ -8,6 +8,10 @@ All notable changes to codescout are documented here.
 
 `codescout constitution-check` read the rules from the augmentation params of a tracker, which `doc create` and `doc update` refuse to write, so no constitution could be made. It now reads the `constitution` collection of a box: one entry is one rule (title, body, optional list field `paths`, status `active` or `superseded`). `codescout box new constitution` makes the collection from a new built-in template. The JSON the hooks read is unchanged. A constitution that still lives in tracker params is no longer read: move its rules into the box.
 
+### Fixed — `librarian(tracker_design)` no longer advertises `entry_collection`
+
+The archetypes `failure_table`, `audit_issues`, `task_list` and `constitution` gave an `entry_collection` that `create`, `update` and `append_entry` refuse. The field is gone from every archetype, and a test keeps it out. Entries that repeat belong in a box: `codescout box new <template>`.
+
 ### Changed — `semantic_search` answers in a worktree that has no delta index
 
 - **One call, results.** In a linked worktree without a delta index, `semantic_search` searches the main checkout's index and leaves out the files the worktree changed and the files main changed since its index commit. The response always carries `approximate_note` with the number of files left out. Run `index(action="build")` in the worktree to search them too. The call stays read-only. When main holds no chunks, git cannot list the changed files, or more than 500 changed, the call returns zero results and the no-index `hint`, as before.

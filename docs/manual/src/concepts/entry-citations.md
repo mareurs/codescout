@@ -164,5 +164,5 @@ and the v9 migration (`artifact.slug` + the `entry_cite` table).
 ## Related
 
 - [link_scan](link-scan.md)
-- [tracker_design](tracker-design.md) — archetypes that declare an `entry_collection`
+- [tracker_design](tracker-design.md) — archetypes for trackers with prose entries
 - [Augmentation: Templates &amp; Schemas](augmentation-render-template.md)
