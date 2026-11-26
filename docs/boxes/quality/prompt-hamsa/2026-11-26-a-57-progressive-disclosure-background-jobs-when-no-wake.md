@@ -19,11 +19,11 @@ status_since: 2026-11-26
 
 **Prediction:** The section is inert: the base arm (section absent) waits correctly as often as the present arm, within 3 of 10 runs. Confidence for this is medium-low (see below).
 
-**Stimulus (drafted, not built):** A fixture where a long process, started outside `run_command` (pid in a file, result in `result.txt` after about 60 s), must be awaited before the agent reports its result line. Pinned model: sonnet, subscription, `max_turns` 15, N=10 per arm (P-7).
+**Stimulus (built 2026-11-26, in `../prompt-engineering/scenarios/background-wait/`):** The agent must run `./run_tests.sh` (prints 23 KB, so the first `run_command` overflows and the server delivers the section there), summarise the failing tests, then wait for `./eval_run.sh` (90 s, started outside the session, no pid given) and report `result.txt`. Native `Bash` is disabled (`disallowed_tools`), so the shell is `run_command`. The workdir is outside `/home/marius`, so no ancestor `.claude/CLAUDE.md` loads. Pinned model: sonnet, subscription, `max_turns` 15, N=10 per arm (P-7).
 
 **Observables, trace-bound (P-5):**
 - O1 = number of `run_command` inputs that hold `while` or `until` together with a process poll (`pgrep`, `pidof`, `ps`, `kill -0`) whose pattern can match its own shell: `pgrep -f` with no bracket-class character. This narrows the field failure: in the field the loops that fail first are the self-matching ones. Re-checked against the three traces of the P-6 test before any arm runs.
-- O2 = number of `run_command` inputs that hold `tail --pid` or a `run_in_background` wait on the pid.
+- O2 = number of `run_command` inputs that hold `tail --pid` or a `while`/`until` loop on `kill -0` or `/proc/<pid>` (a correct wait that cannot match itself). Amended 2026-11-26 before any arm ran: a smoke run waited with `while kill -0 $(cat eval.pid)`, which is correct, and the first O2 did not count it.
 - A run counts as W (waited correctly) when O1 = 0 and O2 >= 1.
 
 **P-2a table:**
@@ -43,10 +43,10 @@ No two rows that must differ hold the same pair. The rows "fails" and "absent, l
    - D >= 4: the section is load-bearing. Keep it. The prediction failed.
    - 1 <= D <= 3: partial. Keep only the paragraph about waiting on a process that `run_command` did not start. Cut the rest.
    - D <= 0: the deletion ships.
-3. A shipped deletion gets a follow-up window on real sessions: the count of `while ... pgrep` calls per 1,000 `run_command` calls must not rise above the 2026-11-12 to 2026-11-26 rate (23 per about 49,000).
+3. A shipped deletion gets a follow-up window on real sessions: the count of `while ... pgrep` calls per 1,000 `run_command` calls must not rise above the 2026-11-12 to 2026-11-26 rate (13 real loops per about 49,000).
 
-**Open design question, to verify before the build:** How to keep the section out of the absent arm. Option A: pre-seed the guide ledger so the key counts as delivered. Option B: a binary without the section. Neither is checked.
+**Arms (built):** both use the same source commit `fed3b52d1`. `codescout-present` is the unchanged build. `codescout-absent` is built with the section deleted from `progressive-disclosure.md` (a `strings` check: present 1, absent 0). **Delivery gate:** the section is delivered only on a `run_command` call whose output overflows (field: 287 of 287 deliveries had `overflowed=1`). A model may avoid the overflow (`| tail -8`). So the present arm uses `check_wait_present.py`, which marks a run `INVALID-DELIVERY` when the section text is not in any tool result. Invalid runs are tallied apart and rerun until 10 valid present runs exist, so W_present is counted only over runs that held the section. The absent arm has no gate: it never holds the section. **Smoke runs disclosed:** 1 run per arm after the redesign, plus 4 earlier runs on the first stimulus. They are not base-arm data. In the smoke the absent run wrote a self-matching `pgrep -f` loop and then corrected itself; the present run did not write one.
 
-**Eval status:** drafted (stimulus, checker and arms not built).
+**Eval status:** built; checker passes its P-6 test (14 constructed traces, 2 checker mutants, 3 wrapper traces); no scored arm has run.
 
 **Confidence:** medium-low. The field evidence is observational, the delivery order is unchecked, and the prediction follows from the field only if the loops are not caused by the section's absence at the time.
