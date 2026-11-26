@@ -9,9 +9,9 @@ fields:
   severity:
     type: enum
     values:
-    - low
-    - medium
     - high
+    - medium
+    - low
   claimed_by:
     type: scalar
   unverified:
@@ -22,14 +22,22 @@ fields:
     type: scalar
   related:
     type: list
+hints:
+  landed: verify
+  zombie: reproduce first
 hot_cap: 12
 initial_status: open
 key_style: dated
+rank:
+- severity
+sink:
+- zombie
 stale_after: 30d
 statuses:
   open: open
   taken: open
   investigating: open
+  landed: open
   zombie: open
   fixed: terminal
   mitigated: terminal
@@ -51,6 +59,7 @@ When the user asks, it blocks the current task, you will not fix it this session
 ## Statuses
 
 - `open`: logged. `taken`: a live session holds it (set `claimed_by` to its id). `investigating`: no live owner.
+- `landed`: fix commit in, not verified.
 - `zombie`: not seen again, cause unconfirmed (set `last_observed`).
 - Terminal: `fixed`: cause removed, regression test, verified. `mitigated`: workaround only. `wontfix`: the entry says why. `superseded`: another entry covers it.
 
