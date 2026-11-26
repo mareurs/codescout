@@ -18,3 +18,12 @@ status_since: 2026-11-25
 **M-7 text left:** `artifact-cutover.md` (5 hits), `cross-machine-catalog-resume.md:307,316`, `guide_index.rs:817` (fixture), `shape_census.txt:35`, `entry-citations.md:12`, `librarian.md:73`, `prompts/mod.rs:3045`.
 
 **Worth keeping:** E7c owns the `Access` collapse (it removes the old write arms too). The ledger of every ruling: `.superpowers/sdd/2026-11-25-artifact-identity-plan-e7b2-params-leave-the-store/progress.md` in `.worktrees/e7b2-params-refusal-20261125`.
+
+## Now
+
+Plan E7c-1 (branch `feat/e7b2-params-refusal-20261125`, 2026-11-26) closed these:
+- Task 3, M-4: `doc(create)` refuses `augment.params_path` with the same text as `params` and `entry_collection` (`params_write_refusal`, `create.rs`); the second text and its F4 comment are gone, and the test `create_augment_refuses_params_path_with_the_params_refusal` pins the one text.
+- Task 4: `Access` is `Read` or `Write`, the unread `abs_path` argument of `guard_not_librarian_managed` is dropped with every call site, and the `BodyWrite` rationale in `edit_file/mod.rs` is gone with the variant.
+- The old arm of `update_entry` and of the other params writers is removed with the writers' old arms; `params_refusal.rs` names no arm.
+
+Left (not re-checked by E7c-1): Task 3 M-6 (a test case dropped, not converted), N-3 (catalog and sidecar disagree on `entry_collection`, no test), N-4 (the `update_entry` refusal names the hex id on the direct path and the typed key through the adapter), the `artifact.rs` comment about `update_entry` and labelled keys, the "keeps its entries in augmentation params" wording for a new document, and the M-7 text hits (`artifact-cutover.md`, `cross-machine-catalog-resume.md:307,316`, `guide_index.rs:817`, `shape_census.txt:35`, `entry-citations.md:12`, `librarian.md:73`, `prompts/mod.rs:3045`).
