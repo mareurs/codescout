@@ -244,8 +244,9 @@ A session in a linked git worktree reads the main checkout's catalog through an 
 - **Fork on first write.** The first write to a main artifact (`event_create`, `link`)
   copies it to a shadow row at the worktree
   path, with its fork-time base; later writes land on the shadow. `augment` from a worktree and
-  `move` of a main artifact are refused: act from the main checkout. `append_entry` never forks:
-  it allocates the id from the worktree's own file of the ledger.
+  `move` of a main artifact are refused: act from the main checkout. `append_entry` allocates the id
+  from the worktree's own file of the ledger and forks nothing, unless the call has `cites`:
+  that forks the main checkout's row of the ledger for its `entry_cite` rows.
 - **Merge** with `librarian(action="merge_worktree", root=<worktree>, dry_run=true)`, then
   without `dry_run`: each shadow's delta against its base is folded onto its main twin,
   worktree-born rows are reseated and the registration closes. `abandon=true` drops the
@@ -272,7 +273,8 @@ a 16-hex cite that only the old catalog holds, which is named by its key or its 
 instead. Every `doc` write
 there holds `.codescout/checkout.lock` for the whole call. Typed events, links and
 citations keep old rows, made on demand (`append_entry` allocates from the file). A worktree
-write of events, links or citations forks the main checkout's row and `merge_worktree` folds it;
+write of events, links or citations (an `append_entry` with `cites`, not one without) forks the
+main checkout's row and `merge_worktree` folds it;
 a worktree refuses `commit_refresh` and an entry-prefix claim, and in the main checkout
 `update` applies them only to an existing row. Once every checkout of its
 umbrellas has opted in, `reindex` and `create` make no rows (`create` with `augment` does) and

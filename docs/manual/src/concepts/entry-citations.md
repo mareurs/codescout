@@ -39,10 +39,10 @@ Use this instead of a read-then-write for any monotonic-id tracker.
 
 ## Ledgers, and entries that live in prose
 
-The call above assumes the entries are **params rows**. Most numbered surfaces in a
-codescout repo are not: their entries are `## R-42 — <title>` body sections, with no
-`entry_collection` at all. Those are **ledgers**, and a ledger is a much narrower thing
-than a tracker — an artifact that owns an id namespace.
+The call above writes an entry as a `## F-N — <title>` body section; it takes no
+`entry_collection`. Most numbered surfaces in a codescout repo are of this kind: their
+entries are `## R-42 — <title>` body sections. Those are **ledgers**, and a ledger is a much
+narrower thing than a tracker — an artifact that owns an id namespace.
 
 Declare one in **frontmatter**, not in the catalog:
 
@@ -95,8 +95,12 @@ the ledger was compacted, and it is expected rather than drift.
 
 ### In a linked worktree
 
-In a linked worktree session `append_entry` allocates from the worktree's own file of the ledger
-and forks nothing: no shadow row, `worktree_fork` event or `worktree_of` link appears. An entry id
+In a linked worktree session `append_entry` allocates from the worktree's own file of the ledger.
+A call without `cites` forks nothing: no shadow row, `worktree_fork` event or `worktree_of` link
+appears. A call with `cites` rows the ledger for its `entry_cite` rows: where the main checkout
+holds a row for the ledger it is forked into a shadow at the worktree path (with a
+`worktree_fork` event and a `worktree_of` link) and `merge_worktree` folds it; where it holds
+none, a row is inserted at the worktree path. An entry id
 is ledger-wide state, so two worktrees that each append to the ledger can issue the same number.
 The merge of their branches shows it: a conflict where both put the section at one anchor, or,
 where the anchors differ, two definers of one token, which `doctor` reports as

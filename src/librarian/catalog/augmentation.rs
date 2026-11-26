@@ -310,8 +310,8 @@ pub(crate) fn declared_prefixes_from_frontmatter(
 /// allocators' two texts: a ledger whose frontmatter declares no prefix at all (`declared` empty),
 /// or one that declares others. `label` names the ledger as output may name it (never an absolute
 /// path) and `address` is the `id` by which the hint's `doc(update)` call reaches it. Both
-/// allocators give these texts: the old arm's prose allocator with the row id, the derived arm's
-/// (`entry_alloc::allocate`) with the ledger's key.
+/// allocators give these texts: [`allocate_entry_id_with_cites`] with the row id, and
+/// `entry_alloc::allocate` (the one `append_entry` runs) with the ledger's key.
 pub(crate) fn refuse_undeclared_prefix(
     label: &str,
     id_prefix: &str,
@@ -1411,7 +1411,7 @@ pub(crate) fn resolve_cite_ref(conn: &rusqlite::Connection, raw: &str) -> Result
     }
 }
 
-/// The refusal of a cite that no form resolves: the text both arms of `append_entry` give.
+/// The refusal of a cite that no form resolves: the text `append_entry` gives.
 pub(crate) fn cite_did_not_resolve(raw: &str) -> anyhow::Error {
     LibrarianRecoverableError::with_hint(
         format!("append_entry: cite `{raw}` did not resolve"),
@@ -1419,7 +1419,7 @@ pub(crate) fn cite_did_not_resolve(raw: &str) -> anyhow::Error {
     )
 }
 
-/// The refusal of a path cite that `n` documents match: the text both arms of `append_entry` give.
+/// The refusal of a path cite that `n` documents match: the text `append_entry` gives.
 pub(crate) fn cite_is_ambiguous(raw: &str, n: usize) -> anyhow::Error {
     LibrarianRecoverableError::new(format!(
         "append_entry: cite `{raw}` is ambiguous ({n} artifacts match)"

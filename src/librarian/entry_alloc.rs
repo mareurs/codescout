@@ -3,11 +3,11 @@
 //! An entry id is `<prefix>-N`, and `N` is one past the largest of the inputs that record which
 //! ids the ledger has issued ([`next_id`]). Each input can understate (compaction moves entries out
 //! of the body; a clone or a move loses a machine's reservation table) and none overstates, so the
-//! largest wins and no id is issued twice. The old arm's prose allocator
-//! (`augmentation::allocate_entry_id_with_cites`) has three inputs: the body, this machine's
-//! reservation table and the committed frontmatter mark. The derived arm reads no reservation
-//! table: [`allocate`] takes the body (headings and index rows) and the mark, both in the ledger's
-//! file, so the file alone numbers the entry.
+//! largest wins and no id is issued twice. The catalog's allocator
+//! (`augmentation::allocate_entry_id_with_cites`, which no tool calls) has three inputs: the body,
+//! this machine's reservation table and the committed frontmatter mark. `append_entry` reads no
+//! reservation table: [`allocate`] takes the body (headings and index rows) and the mark, both in
+//! the ledger's file, so the file alone numbers the entry.
 //!
 //! [`allocate`] is pure: it reads the text it is given, writes nothing and takes no lock.
 
@@ -46,7 +46,7 @@ pub(crate) struct Allocation {
 /// Allocate the next id under `id_prefix` from the ledger text `doc` alone.
 ///
 /// The prefix must be one the frontmatter declares (`entry_prefix`), else the call is refused with
-/// the old allocator's texts ([`refuse_undeclared_prefix`]): `label` names the ledger as output may
+/// the texts of [`refuse_undeclared_prefix`]: `label` names the ledger as output may
 /// name it, `address` is the `id` the hint's `doc(update)` call reaches it by. With a `section` (as
 /// rendered, its `**Cites:**` line included), the lowest-numbered section of the file whose title
 /// and body equal it is adopted ([`find_unrecorded_section`] with nothing counted as recorded,

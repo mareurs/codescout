@@ -701,8 +701,9 @@ the refusal says to commit the line `/.codescout/derived.db*` in `.gitignore` an
 
 `doc(append_entry)` resolves its `id` over the derived index the same way and allocates the entry
 id from the ledger's file. A repository that has not opted in is refused with the same line to
-commit, and so is a 16-hex cite that only the old catalog holds: cite the document by its
-repo-relative path.
+commit. A 16-hex cite that the index does not hold, such as a document that only the old catalog
+holds, is refused separately: the refusal is led by `cites`, names the id, and says to cite the
+document of this checkout by its repo-relative path.
 
 The only write to the old catalog is the existing row whose path is the file's: `update`
 refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its

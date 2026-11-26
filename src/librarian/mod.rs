@@ -25,8 +25,8 @@ pub mod derived_vectors;
 pub mod derived_vectors_qdrant;
 pub mod embed_text;
 pub mod embedding;
-// The entry-id allocation rule both arms of `append_entry` share, and the derived arm's allocation
-// from the ledger's file alone (E6b-R9).
+// The entry-id allocation rule, and the allocation from the ledger's file alone that
+// `append_entry` runs (E6b-R9).
 pub(crate) mod entry_alloc;
 pub mod entry_token;
 pub mod freshness;

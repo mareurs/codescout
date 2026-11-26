@@ -363,6 +363,11 @@ mod tests {
         );
         assert_eq!(result["reserved"], true);
         assert_eq!(result["body_max"], 41);
+        assert_eq!(
+            result.get("frontmatter_max"),
+            Some(&Value::Null),
+            "frontmatter_max is present even when null, or absent reads as zero: {result}"
+        );
         assert!(
             result["next_step"].as_str().unwrap().contains("— <title>"),
             "the hint must teach def_re's heading shape, got: {}",
@@ -461,7 +466,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(result["id"], "HY-12", "the committed mark governs");
-        assert!(result["body_max"].is_null(), "the live body claims no id");
+        assert_eq!(
+            result.get("body_max"),
+            Some(&Value::Null),
+            "the live body claims no id, and the key is present even when null: {result}"
+        );
         assert_eq!(result["frontmatter_max"], 11);
 
         let next_step = result["next_step"].as_str().unwrap();
@@ -1169,9 +1178,9 @@ mod taxonomy_recipes {
             .map_err(|e| format!("has frontmatter that does not parse ({e})"))
     }
 
-    /// Mirrors the declaration check of both allocators, `allocate_entry_id` and the derived arm's
-    /// `entry_alloc::allocate`, whose shared refusal is `refuse_undeclared_prefix`: the prose path
-    /// refuses an empty declared set, and one lacking the recipe's prefix.
+    /// Mirrors the declaration check of `entry_alloc::allocate`, which refuses through
+    /// `augmentation::refuse_undeclared_prefix`: the prose path refuses an empty declared set, and
+    /// one lacking the recipe's prefix.
     fn check_prose(root: &Path, r: &Recipe) -> Option<String> {
         let fm = match read_fm(&root.join(&r.target)) {
             Ok(fm) => fm,

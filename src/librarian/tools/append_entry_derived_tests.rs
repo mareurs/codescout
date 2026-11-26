@@ -884,6 +884,69 @@ async fn a_reserve_only_append_in_a_worktree_forks_nothing() {
     assert_a_worktree_append_forks_nothing(json!({"id": "log", "id_prefix": "F"})).await;
 }
 
+/// A prose append WITH a cite in a linked worktree writes the worktree's own file, and rows the
+/// ledger for its `entry_cite` row (`ensure_old_row`): the main checkout's row of the ledger is
+/// forked, as the overlay forks it (a shadow row at the worktree path, one `worktree_fork` event,
+/// one `worktree_of` link), and the main row and the main file are not changed. The cite row hangs
+/// on the shadow. (Where no row exists at the main checkout's path either, `ensure_old_row` inserts
+/// one at the worktree's path instead, and nothing is forked.)
+/// Mutation: make `record_rows` skip `ensure_old_row` for a worktree -> no shadow, event or link.
+#[tokio::test]
+async fn an_append_with_a_cite_in_a_worktree_forks_the_main_checkouts_row() {
+    let (_tmp, main, wt, project) =
+        linked_worktree(&[(LEDGER, &plain_ledger()), (CONVENTIONS, CONVENTIONS_TEXT)]);
+    let main_id = id_at(&main, LEDGER);
+    let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
+        .with_abs_path(main.join(LEDGER))
+        .with_kind("tracker")
+        .build();
+    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let main_file = std::fs::read(main.join(LEDGER)).unwrap();
+    let main_row_before = artifact::get(&ctx.catalog.lock(), &main_id)
+        .unwrap()
+        .unwrap();
+
+    let out = append(&ctx, with_cites(section_args("Cited"), &[CONVENTIONS]))
+        .await
+        .unwrap();
+
+    assert_eq!(out["id"], json!("F-1"), "{out}");
+    assert_eq!(out["cites"], json!(["[[conventions]]"]), "{out}");
+    assert!(read(&wt.join(LEDGER)).contains("## F-1 — Cited"));
+    assert_eq!(std::fs::read(main.join(LEDGER)).unwrap(), main_file);
+    assert_eq!(count(&ctx, "artifact"), 2, "the main row and its shadow");
+    assert_eq!(
+        count(&ctx, "events WHERE kind = 'worktree_fork'"),
+        1,
+        "one worktree_fork event"
+    );
+    assert_eq!(
+        count(&ctx, "artifact_link WHERE rel = 'worktree_of'"),
+        1,
+        "one worktree_of link"
+    );
+    let shadow_path = wt.join(LEDGER);
+    let shadow: i64 = ctx
+        .catalog
+        .lock()
+        .conn
+        .query_row(
+            "SELECT count(*) FROM artifact WHERE abs_path = ?1 AND id != ?2",
+            rusqlite::params![shadow_path.to_str().unwrap(), main_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(shadow, 1, "a shadow row at the worktree path");
+    assert_eq!(
+        artifact::get(&ctx.catalog.lock(), &main_id)
+            .unwrap()
+            .unwrap(),
+        main_row_before,
+        "the main row is not changed"
+    );
+    assert_eq!(cite_rows(&ctx).len(), 1, "{:?}", cite_rows(&ctx));
+}
+
 /// A cite-less append to a ledger the old catalog has no row for inserts none: the catalog holds
 /// no state of the call.
 #[tokio::test]
