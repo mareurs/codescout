@@ -2336,7 +2336,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
     for (args, needle) in [
         (
             &["new", "nope", "k", "--title", "T"][..],
-            "no template named \"nope\"; the templates are: issues, runtime, worklog",
+            "no template named \"nope\"; the templates are: constitution, issues, runtime, worklog",
         ),
         (&["new", "worklog", "--owner", "me"][..], "--title is required"),
         (
@@ -3258,7 +3258,7 @@ fn a_bare_name_whose_folder_is_a_broken_bundle_gets_the_bundles_reason() {
 fn box_new_of_a_name_with_no_template_and_no_folder_is_refused_as_before() {
     let fx = repo_fixture();
     let plain =
-        "NOT DONE — no template named \"recon\"; the templates are: issues, runtime, worklog\n";
+        "NOT DONE — no template named \"recon\"; the templates are: constitution, issues, runtime, worklog\n";
     // No folder of that name.
     let tmp = tempfile::tempdir().unwrap();
     let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
@@ -8945,7 +8945,7 @@ fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
     box_with_verb(&fx, "file", "print('RAN file')\n");
     let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file\n";
     let no_template =
-        "NOT DONE — no template named \"nope\"; the templates are: issues, runtime, worklog\n";
+        "NOT DONE — no template named \"nope\"; the templates are: constitution, issues, runtime, worklog\n";
     let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
     let template = |fx: &Fixture| text(&boxed(fx, &["new", "nope", "k", "--title", "T"]).stdout);
     assert_eq!(verb(&fx), no_verb);

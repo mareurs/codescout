@@ -5,7 +5,7 @@
 //! scripts folder of the box it makes, with `readme.md` added. The frontmatter of the readme holds
 //! the header keys `lifetime`, `singleton`, `summary` and `version`, then the schema keys of a
 //! collection readme; its body is the readme body, which may hold `{title}`. The binary ships
-//! `issues`, `runtime` and `worklog`; a repository adds its own as
+//! `constitution`, `issues`, `runtime` and `worklog`; a repository adds its own as
 //! `.codescout/box/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
 //! same name. The name of a template is the folder name and is a key.
 //!
@@ -223,6 +223,10 @@ fn builtin_template(name: &str, readme: &str) -> Template {
 pub fn builtin() -> Vec<Template> {
     // Alphabetical: `load` sorts by name, and tests compare its list with this one.
     vec![
+        builtin_template(
+            "constitution",
+            include_str!("templates/constitution/readme.md"),
+        ),
         builtin_template("issues", include_str!("templates/issues/readme.md")),
         builtin_template("runtime", include_str!("templates/runtime/readme.md")),
         builtin_template("worklog", include_str!("templates/worklog/readme.md")),
@@ -971,11 +975,11 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_set_is_issues_runtime_and_worklog_each_at_version_1() {
+    fn the_builtin_set_is_constitution_issues_runtime_and_worklog_each_at_version_1() {
         let all = builtin();
         assert_eq!(
             all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["issues", "runtime", "worklog"]
+            ["constitution", "issues", "runtime", "worklog"]
         );
         for t in &all {
             assert_eq!(t.version, 1, "{}", t.name);
@@ -1005,7 +1009,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["issues", "notes", "runtime", "worklog"]
+            ["constitution", "issues", "notes", "runtime", "worklog"]
         );
         let w = loaded
             .templates
@@ -1190,7 +1194,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["issues", "notes", "runtime"]
+            ["constitution", "issues", "notes", "runtime"]
         );
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].0, "worklog/");
@@ -1213,7 +1217,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["issues", "runtime"]
+            ["constitution", "issues", "runtime"]
         );
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
         assert_eq!(loaded.broken[0].0, "worklog.md");

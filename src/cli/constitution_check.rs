@@ -5,7 +5,10 @@
 //! internal error, prints `[]` rather than failing, so a broken query
 //! degrades to "no injection" instead of blocking the caller.
 
-use crate::cli::{open_ctx, CommonOpts};
+use crate::librarian::current_project::lookup_git_root;
+use crate::librarian::tools::constitution_check::{
+    find_global_rules, find_matching_rules, MatchedRule,
+};
 use clap::Args;
 
 #[derive(Debug, Args)]
@@ -21,28 +24,32 @@ pub struct ConstitutionCheckArgs {
 }
 
 pub async fn run(args: ConstitutionCheckArgs) {
-    let common = CommonOpts {
-        project: args.project.clone(),
-        ..Default::default()
-    };
-    let hits = match open_ctx(&common).await {
-        Ok(ctx) => {
-            let cat = ctx.catalog.lock();
-            match &args.path {
-                Some(p) => {
-                    crate::librarian::tools::constitution_check::find_matching_rules(&cat, p)
-                        .unwrap_or_default()
-                }
-                None => crate::librarian::tools::constitution_check::find_global_rules(&cat)
-                    .unwrap_or_default(),
-            }
-        }
-        Err(_) => Vec::new(),
-    };
+    let hits = rules(&args);
     println!(
         "{}",
         serde_json::to_string(&hits).unwrap_or_else(|_| "[]".to_string())
     );
+}
+
+/// The rules the call asks for, read from the `constitution` box collection of the git root at or
+/// above `--project` (or the working directory). No git root is no rules.
+fn rules(args: &ConstitutionCheckArgs) -> Vec<MatchedRule> {
+    let Some(start) = args
+        .project
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .and_then(|p| std::fs::canonicalize(p).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(root) = lookup_git_root(&start) else {
+        return Vec::new();
+    };
+    match &args.path {
+        Some(p) => find_matching_rules(&root, p),
+        None => find_global_rules(&root),
+    }
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

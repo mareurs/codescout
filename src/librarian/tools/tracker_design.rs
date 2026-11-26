@@ -441,7 +441,7 @@ fn archetype_goal() -> Value {
 fn archetype_constitution() -> Value {
     json!({
         "name": "constitution",
-        "when_to_use": "Rules the agent MUST follow no matter what, enforced mechanically rather than by prose trust — not a place for advisory/'should' guidance (use a regular tracker or memory for that). Tag the tracker artifact's `tags` with `\"constitution\"` so codescout-companion's enforcement hooks can find it — the archetype shape alone does not enable enforcement. Examples: 'solver invariants (path-scoped)', 'never commit secrets (global, no paths)'.",
+        "when_to_use": "Rules the agent MUST follow no matter what, enforced mechanically rather than by prose trust — not a place for advisory/'should' guidance (use a regular tracker or memory for that). Make the constitution with `codescout box new constitution` and add each rule with `codescout box constitution add`: codescout-companion's enforcement hooks read that box collection, not a tracker. Examples: 'solver invariants (path-scoped)', 'never commit secrets (global, no paths)'.",
         "params_shape_example": {
             "rules": [
                 {
@@ -481,7 +481,7 @@ fn archetype_constitution() -> Value {
         },
         "render_template_example": "**Active rules:** {{ rules|selectattr(\"status\",\"equalto\",\"active\")|list|length }} / {{ rules|length }}\n\n| id | scope | title |\n|----|-------|-------|\n{% for r in rules %}| {{ r.id }} | {{ \"path-scoped\" if r.paths else \"global\" }} | {{ r.title }} |\n{% endfor %}",
         "body_skeleton": "## Why this constitution exists\n\n_What domain these rules guard, and why prose alone wasn't enough._\n\n## Per-rule detail\n\n_One `## C-N — <title>` section per rule: why / how to apply / evidence. The dash-and-title is load-bearing — `## C-N` alone defines no citable token._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "This tracker holds rules the agent must follow no matter what — single-tier, mechanically enforced (path-scoped rules via a PreToolUse deny, global rules via a UserPromptSubmit injection), never prose-trust alone. To act: if a tool call was denied citing a C-N rule, read that rule's body section before retrying. To maintain: add new C-N entries via the `append_entry` primitive (never hand-pick the next integer — see docs/superpowers/specs/2026-07-06-librarian-atomic-index-allocation-design.md); never delete an entry — supersede a wrong one with status=superseded plus a pointer to its replacement. This artifact's `tags` must include `\"constitution\"` for the enforcement hooks to find it.",
+        "prompt_template": "This tracker holds rules the agent must follow no matter what — single-tier, mechanically enforced (path-scoped rules via a PreToolUse deny, global rules via a UserPromptSubmit injection), never prose-trust alone. To act: if a tool call was denied citing a C-N rule, read that rule's body section before retrying. To maintain: add new C-N entries via the `append_entry` primitive (never hand-pick the next integer — see docs/superpowers/specs/2026-07-06-librarian-atomic-index-allocation-design.md); never delete an entry — supersede a wrong one with status=superseded plus a pointer to its replacement.",
         "entry_collection": "rules"
     })
 }
@@ -496,7 +496,7 @@ Match the user's intent to one of the 8 archetypes. Use this decision sketch:
 
 - **Will state change mechanically per commit/run/deploy?** → `deployment_state`, `failure_table`, `metric_baseline`, `audit_issues`, or `task_list`.
 - **Is the content options/decisions/research that requires human judgment?** → `reflective`.
-- **Does it hold rules the agent must follow no matter what, mechanically enforced rather than just documented?** → `constitution`. Remember to tag the artifact `"constitution"` — the archetype shape alone doesn't enable enforcement.
+- **Does it hold rules the agent must follow no matter what, mechanically enforced rather than just documented?** → `constitution`: make it with `codescout box new constitution`; the hooks read that box collection.
 - **Is the structure a numbered table?** → `failure_table` (F-N), `audit_issues` (numbered), or `task_list` (T-N).
 - **Is it metrics over time with sessions?** → `metric_baseline`.
 - **Is it a feature flag or env state?** → `deployment_state`.
