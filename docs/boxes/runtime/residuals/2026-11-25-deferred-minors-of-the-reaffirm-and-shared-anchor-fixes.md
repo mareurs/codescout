@@ -1,17 +1,18 @@
 ---
 kind: entry
 status: open
-title: Deferred minors of the reaffirm and shared-anchor fixes (dfbfd847f, fde13c3b5), and the unbuilt judging of a law's anchors
+title: Deferred minors of the reaffirm and shared-anchor fixes (dfbfd847f, fde13c3b5)
 created: 2026-11-25
 entry_kind: residual
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-26 edited:title codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 status_since: 2026-11-25
 ---
 
 **What is open.** Two fixes of the phase B review (plan `docs/superpowers/plans/2026-11-25-reaffirm-anchored-kinds-and-shared-anchors.md`) passed their Opus reviews with no Critical or Important finding, and left these Minor findings and one decision.
 
-**Decision not built.** `check` and `decisions` judge only entries of kind `decision` (`judge_box_with` in `src/cli/boxes/timeline.rs` returns nothing for a box without a decision). A stale anchor of a `law` is therefore never reported, and `reaffirm` re-hashes a law's anchors without any verb having judged them. S2 delivers by the path of an anchor and does not need the hash. Decide whether laws should be judged (then `decisions()` in `timeline/mod.rs` and `judge_box_with` take the kinds of `anchored_kinds`) or whether `reaffirm` on a law should say that it only confirms.
+**Decision (built on 2026-11-26: see the ruling below).** `check` and `decisions` judge only entries of kind `decision` (`judge_box_with` in `src/cli/boxes/timeline.rs` returns nothing for a box without a decision). A stale anchor of a `law` is therefore never reported, and `reaffirm` re-hashes a law's anchors without any verb having judged them. S2 delivers by the path of an anchor and does not need the hash. Decide whether laws should be judged (then `decisions()` in `timeline/mod.rs` and `judge_box_with` take the kinds of `anchored_kinds`) or whether `reaffirm` on a law should say that it only confirms.
 
 **Task 1, `reaffirm` for the kinds a box anchors (`dfbfd847f`).**
 - The non-decision branch of the left-force refusal (`decisions.rs` about 571-590) has no test: needs a `dropped` law, asserting that `add --kind law` is named, `supersede` is not, and nothing is written.
@@ -33,4 +34,4 @@ status_since: 2026-11-25
 
 **What would close it.** A ruling on the judging question, and one small change that takes the first bullet of Task 2 (the help text) and the `related` ranking; the rest may stay as noted.
 
-**Ruling of 2026-11-26 (operator, with the architecture review).** The question "should laws be judged" is answered: judge every anchored kind, as one concept, an anchored entry (a kind its box lists in `anchored_kinds`). The split between `decision` and `law` is the change mode: a decision changes by succession (a new dated entry, `supersede`), a law or gotcha changes by amendment with a confirm (`reaffirm`). `bug` stays out of judging: about 34 anchored bugs would be flagged whenever their files change. An in-place edit of a law is allowed, and logged. The logging is built (`147917bf1`..`9658189c8`: the `entry` object in the `call:box` row; spec `docs/superpowers/specs/2026-11-26-law-edit-usage-row-design.md`). **Still open, needs a spec:** the judge change itself. It touches the literal `decision` check in `DocSet::is_decision` (about ten call sites in `timeline/mod.rs`, `timeline/load.rs`, `cli/boxes/timeline.rs`) and four consumers (`check`, the hot view, the open view's `box_decision_counts`, the `decisions` verb); `in_force` goes by the status names `superseded` and `dropped` and not by the readme status classes, so `done` and `adopted` need one rule. See the friction entry [[2026-11-26-box-judging-the-residual-names-two-functions-to-widen-the]].
+**Ruling of 2026-11-26 (operator, with the architecture review).** The question "should laws be judged" is answered: judge every anchored kind, as one concept, an anchored entry (a kind its box lists in `anchored_kinds`). The split between `decision` and `law` is the change mode: a decision changes by succession (a new dated entry, `supersede`), a law or gotcha changes by amendment with a confirm (`reaffirm`). `bug` stays out of judging: about 34 anchored bugs would be flagged whenever their files change. An in-place edit of a law is allowed, and logged. The logging is built (`147917bf1`..`9658189c8`: the `entry` object in the `call:box` row; spec `docs/superpowers/specs/2026-11-26-law-edit-usage-row-design.md`). **Built on 2026-11-26:** the judge change, as the readme key `judged_kinds` (spec `docs/superpowers/specs/2026-11-26-judge-anchored-kinds-design.md`, plan `docs/superpowers/plans/2026-11-26-judge-anchored-kinds.md`, commits `d1e2e66b8` to `66fe3ff31`; its deferred minors are [[2026-11-26-deferred-minors-of-the-judge-anchored-kinds-work-632b8dda5]]). The next sentences give the scope the spec settled. It touches the literal `decision` check in `DocSet::is_decision` (about ten call sites in `timeline/mod.rs`, `timeline/load.rs`, `cli/boxes/timeline.rs`) and four consumers (`check`, the hot view, the open view's `box_decision_counts`, the `decisions` verb); `in_force` goes by the status names `superseded` and `dropped` and not by the readme status classes, so `done` and `adopted` need one rule. See the friction entry [[2026-11-26-box-judging-the-residual-names-two-functions-to-widen-the]].
