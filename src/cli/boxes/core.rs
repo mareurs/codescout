@@ -151,7 +151,7 @@ pub const CARD: &str = concat!(
     "  end           end a finished stream\n",
     "  check         its findings\n",
     "  help [verb]   this card or a verb\n",
-    "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
+    "  decisions timeline supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes where opted in (derived index).\n",
@@ -437,7 +437,7 @@ mod tests {
         // A verb is named in the head of an indented card line: the words before the first double
         // space or before ` (`. The read verbs that take an optional key (`decisions`,
         // `timeline`) share one line, and a name that only occurs in the help text of a line
-        // (`(codescout box help decisions)`, a description) does not count.
+        // (`(codescout box help <verb>)`, a description) does not count.
         for v in CORE {
             let on_a_line = CARD.lines().filter(|l| l.starts_with("  ")).any(|l| {
                 let head = l.trim_start().split("  ").next().unwrap_or_default();
@@ -445,6 +445,29 @@ mod tests {
                 head.split_whitespace().any(|w| w == v.name)
             });
             assert!(on_a_line, "the card has no line for {}", v.name);
+        }
+    }
+
+    // mutation: one line names four verbs and sends all of them to the help of the first.
+    #[test]
+    fn a_card_line_with_several_verbs_does_not_send_them_all_to_the_help_of_one() {
+        for line in CARD.lines().filter(|l| l.starts_with("  ")) {
+            let Some(pointed) = line
+                .split("(codescout box help ")
+                .nth(1)
+                .and_then(|rest| rest.split(')').next())
+            else {
+                continue;
+            };
+            let head = line.trim_start().split("  ").next().unwrap_or_default();
+            let head = head.split(" (").next().unwrap_or_default();
+            let verbs: Vec<&str> = head
+                .split_whitespace()
+                .filter(|w| CORE.iter().any(|v| v.name == *w))
+                .collect();
+            if verbs.len() > 1 {
+                assert_eq!(pointed, "<verb>", "{line:?} names {verbs:?}");
+            }
         }
     }
 
