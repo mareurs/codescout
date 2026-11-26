@@ -13,6 +13,7 @@ status_since: 2026-11-26
 topics:
 - tool-usage
 ---
+<!-- audit-doc-refs:ignore-refs `tools/list` — the MCP method name, not a path -->
 
 **Measures:** The `tools/list` prompt surface **off the live wire** — the fourth prompt surface and the only one with a per-request cost. Per-tool and **per-parameter** chars, cost-per-call joined against `usage.db`, and the never-passed-param population
 

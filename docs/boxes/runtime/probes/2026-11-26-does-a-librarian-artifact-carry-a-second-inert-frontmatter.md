@@ -14,6 +14,7 @@ status_since: 2026-11-26
 topics:
 - catalog-health
 ---
+<!-- audit-doc-refs:ignore-refs `scripts/probe-double-frontmatter.py` — a script that is no longer in the tree -->
 
 **Measures:** Librarian artifacts carrying a **second, inert** frontmatter block below the catalog's — the shape you get when a caller puts `---` at the top of `body`, which `doc(create)` then writes *underneath* the frontmatter it generates itself
 

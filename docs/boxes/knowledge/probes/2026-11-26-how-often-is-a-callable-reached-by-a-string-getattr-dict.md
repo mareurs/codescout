@@ -14,6 +14,7 @@ status_since: 2026-11-26
 topics:
 - eval-design
 ---
+<!-- audit-doc-refs:ignore-refs `scripts/probe_string_dispatch.py` — a script that is no longer in the tree -->
 
 **Measures:** How often a callable is reached by a **string** — `getattr(x,"n")`, `D["n"]()`, `globals()["n"]`, or a config key — the LEXICAL_ONLY mechanism. Unit is the **file**
 

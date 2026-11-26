@@ -13,6 +13,7 @@ status_since: 2026-11-26
 topics:
 - retrieval
 ---
+<!-- audit-doc-refs:ignore-refs `.worktrees/bench` — a directory name in a command, not a path of this repository -->
 
 **Measures:** Score table across `CODESCOUT_BM25_BOOST` values; the `cr1200` variant sweeps the current best cell and indexes once
 

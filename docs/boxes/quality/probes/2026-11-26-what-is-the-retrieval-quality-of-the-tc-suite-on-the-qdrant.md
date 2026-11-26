@@ -18,4 +18,4 @@ topics:
 
 **Run:** `./scripts/run-tc-benchmark.sh > /tmp/stack.json`, or the `.py` with `--binary` / `--project-path`. The script stays in `scripts/`: `scripts/run-tc-benchmark.sh` runs it by path and `scripts/sweep-bm25-boost.sh` calls it.
 
-**Know before you run it:** Scores against expected-file lists naming **codescout's own tree**, so any other corpus yields meaningless numbers. Results log: [`trackers/retrieval-benchmark.md`](trackers/archive/retrieval-benchmark.md)
+**Know before you run it:** Scores against expected-file lists naming **codescout's own tree**, so any other corpus yields meaningless numbers. Results log: [`trackers/retrieval-benchmark.md`](../../../trackers/archive/retrieval-benchmark.md)

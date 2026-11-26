@@ -20,4 +20,4 @@ topics:
 
 **Know before you run it:** **Read the top, never the bottom.** It counts *declared* uncertainty on a voluntary field, so a high rate IS evidence of doubt and a low rate is NOT evidence of confidence — absence means "nothing outstanding" and "nobody wrote one" identically, and no larger corpus separates them. **Two confounds, both measured, both controlled by default:** the field barely existed before 2026-07 (0% → 26% → 33%, so an unwindowed comparison measures convention adoption — see `--by-month`), and files citing `scripts/` run 43% against 25% because `scripts/` has no test harness, which is a subsystem property not an epistemic one. A third alternative was tested and REJECTED: open-vs-terminal is flat at 30%/29%. `_self_check` reds if membership diverges from the ledger gate, verified by observed RED at both guarded sites — but it shares `cluster_tags`/`frontmatter` with that gate, so a defect *inside* those is invisible to it
 
-**Row source:** [`scripts/probe-caveat-density.py`](../scripts/probe-caveat-density.py)
+**Row source:** [`scripts/probe-caveat-density.py`](../../../../scripts/probe-caveat-density.py)

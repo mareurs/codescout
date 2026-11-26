@@ -20,4 +20,4 @@ topics:
 
 **Know before you run it:** **A size is the disk use of the slot tree in whole MiB, floored, with hard links counted once. A sample comes every 30 s (the first about 2 s in), so a peak between two samples is missed: `peak_own_mb` is the largest sample, not the largest size.** `cmd` is the command line of the process that holds the lease, not of the `cargo` or `rustc` it starts. `new_variants` lists only the workspace units (`codescout`, `codescout_embed`) whose fingerprint was written during the lease and still exists at its end. The log starts on 2026-11-21, so it says nothing about earlier ENOSPC episodes. A watcher killed with SIGKILL leaves a `lease` line with no `end` line. The log is not rotated. Checked once on 2026-11-21 on the RAM pool: a `sleep 70` lease wrote `admit`, `lease`, three `sample` lines and `end`, and no watcher outlived it. **Not checked: a lease that ends in an ENOSPC.**
 
-**Row source:** [`scripts/gate_pool_log.py`](../scripts/gate_pool_log.py)
+**Row source:** [`scripts/gate_pool_log.py`](../../../../scripts/gate_pool_log.py)

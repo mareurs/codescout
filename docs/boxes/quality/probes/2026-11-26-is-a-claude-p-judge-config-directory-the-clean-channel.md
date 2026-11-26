@@ -20,4 +20,4 @@ topics:
 
 **Know before you run it:** **It reads the dir, not the model's input.** The two sync reasons were added 2026-10-16 (bug 2026-09-25): the synced skills were measured inert (412 vs 412 input tokens on Opus 5.5, 457 vs 457 on Sonnet 5), and only because every caller passes `--tools ""`; a caller that enables tools makes them live and this check would still say nothing about it. **Rows recorded before the change say `judge_channel: clean` under the three-condition check**, and their channel (`judge-config-main`) held 8 synced skills; the word is the same, the check is not. A dir that already synced stays dirty after the flag is set until `skills/synced` is removed
 
-**Row source:** [`scripts/phase2-score-dp1.py`](../scripts/phase2-score-dp1.py) (`dirty_reasons`)
+**Row source:** [`scripts/phase2-score-dp1.py`](../../../../scripts/phase2-score-dp1.py) (`dirty_reasons`)

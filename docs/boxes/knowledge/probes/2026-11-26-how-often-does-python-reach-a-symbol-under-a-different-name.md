@@ -14,6 +14,7 @@ status_since: 2026-11-26
 topics:
 - eval-design
 ---
+<!-- audit-doc-refs:ignore-refs `__init__.py` `scripts/probe_import_rename_density.py` — a file name quoted as a population member, and a script that is no longer in the tree -->
 
 **Measures:** How often real Python reaches a symbol under a **different name** (`from X import Y as Z`, `Z != Y`) — the CHASE_REQUIRED mechanism of the blast-radius eval. AST-based, reports the population rate *and* the rate conditional on symbols renamed at least once
 

@@ -20,4 +20,4 @@ topics:
 
 **Know before you run it:** **`codex --sandbox read-only` blocks writes, not reads** (verified 2026-10-16: `codex sandbox -c sandbox_mode=read-only -- test -e <repo file>` exits 0, the same under `bwrap --tmpfs $HOME --tmpfs /tmp` exits 1), so the jail is the whole confinement and this precondition is its only proof. It covers the judge only: the rule-tell campaign's own Codex calls (`run_labellers.py`, `gen_codex_clean.py`, `generate_synthetic.py`) ran without a jail, and no committed Codex log (70 files) shows a read outside its workdir (counts in the bug file); the 2026-09-25 T-syn-cross generation run kept no log
 
-**Row source:** [`scripts/measure/judge.py`](../scripts/measure/judge.py) (`CodexChannel.check_jail`)
+**Row source:** [`scripts/measure/judge.py`](../../../../scripts/measure/judge.py) (`CodexChannel.check_jail`)
