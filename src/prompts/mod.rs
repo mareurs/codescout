@@ -740,13 +740,6 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
 /// [`GuideLedger::notice_once`]: crate::tools::guide_ledger::GuideLedger::notice_once
 pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
     Some(match err_family {
-        "il1_read_overlaps_symbol" => {
-            "IL-1 gate condition: a line-range read is refused only when the range OVERLAPS a \
-             named symbol. Ranges over imports, `use` blocks, consts and other glue are allowed, \
-             and `force=true` reads the range anyway. A whole-file read of source is always \
-             refused — `symbols(path)` for the overview, \
-             `symbols(name=..., include_body=true)` for one body."
-        }
         "il2_structural_edit" => {
             "IL-2 gate condition: `edit_file` is refused when the edit spans a symbol DEFINITION \
              in a source file. Imports and config are allowed, and so is a keyword inside a \
@@ -4413,8 +4406,7 @@ mod redesign_invariants {
     /// A *directive* wording ("on a mid-file range, pass force=true or fetch the symbol by
     /// name") is a DIFFERENT intervention. It needs its own base arm and its own A-N row;
     /// it must not be smuggled in as a revision of A-25. The deficit is addressed by CODE
-    /// instead: the `start == 1 && end <= 60` head-read exemption plus the extent-ordered
-    /// refusal hint.
+    /// instead: `read_file` serves a source range whatever symbol it overlaps.
     #[test]
     fn il1_does_not_carry_the_refuted_overlap_clause() {
         let rendered = build_server_instructions(None);
@@ -4430,12 +4422,11 @@ mod redesign_invariants {
              A-25 — and a DIRECTIVE wording rather than an informational one, which is \
              what A-25 found lacking. IL1 read:\n{il1}"
         );
-        // The escape hatch itself is NOT refuted — only the condition clause is.
-        // Naming `force=true` costs nothing extra.
+        // The escape hatch left with the refusal: a source range is served, so Iron Law 1 no
+        // longer names `force=true`.
         assert!(
-            il1.contains("force=true"),
-            "Iron Law 1 must still name the escape hatch; A-25 refuted the CONDITION \
-             clause, not the mention of force. IL1 read:\n{il1}"
+            !il1.contains("force=true"),
+            "Iron Law 1 names an escape hatch for a refusal that no longer exists. IL1 read:\n{il1}"
         );
     }
 

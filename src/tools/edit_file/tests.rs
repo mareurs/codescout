@@ -1234,10 +1234,10 @@ async fn read_file_full_buffer_auto_chunks() {
     );
 }
 
-// ── ReadFile: source-range hint gate ─────────────────────────────────────
+// ── ReadFile: a source range is served whatever symbol it overlaps ───────
 
 #[tokio::test]
-async fn read_file_source_range_blocked_when_symbol_overlaps() {
+async fn read_file_source_range_is_served_when_symbol_overlaps() {
     let ctx = test_ctx().await;
     let dir = tempdir().unwrap();
     // .rs extension → detected as Source
@@ -1255,21 +1255,17 @@ async fn read_file_source_range_blocked_when_symbol_overlaps() {
             json!({ "path": path, "start_line": 3, "end_line": 5 }),
             &ctx,
         )
-        .await;
+        .await
+        .expect("a range overlapping a symbol body is served");
 
     assert!(
-        result.is_err(),
-        "range overlapping a symbol body must be blocked"
-    );
-    let msg = result.unwrap_err().to_string();
-    assert!(
-        msg.contains("greet"),
-        "error must name the overlapping symbol, got: {msg}"
+        result["content"].as_str().unwrap().contains("greet"),
+        "the range must return the lines it asked for, got: {result}"
     );
 }
 
 #[tokio::test]
-async fn read_file_source_range_force_bypasses_gate() {
+async fn read_file_source_range_force_changes_nothing() {
     let ctx = test_ctx().await;
     let dir = tempdir().unwrap();
     let file = dir.path().join("fixture.rs");
@@ -1280,7 +1276,7 @@ async fn read_file_source_range_force_bypasses_gate() {
     .unwrap();
     let path = file.to_str().unwrap();
 
-    // Same range as above, but force=true skips the gate.
+    // Same range as above, with force=true: accepted, same content.
     let result = ReadFile
         .call(
             json!({ "path": path, "start_line": 3, "end_line": 5, "force": true }),

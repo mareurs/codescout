@@ -24,8 +24,8 @@ impl Tool for ReadFile {
     fn description(&self) -> &str {
         "Read a file. Large output → @file_* buffer. Markdown: heading map by default; \
      heading=/headings= for a section, force=true for raw lines. Format-aware: \
-     json_path (JSON), toml_key (TOML/YAML). Source: a line range overlapping a \
-     symbol redirects to symbols(include_body=true); force=true bypasses."
+     json_path (JSON), toml_key (TOML/YAML). Source: a line range returns exactly \
+     the lines asked."
     }
 
     fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
@@ -49,7 +49,7 @@ impl Tool for ReadFile {
                 "headings": { "type": "array", "items": { "type": "string" }, "description": "Markdown only: return several sections. Mutually exclusive with heading." },
                 "json_path": { "type": "string", "description": "JSON subtree by path (e.g. \"$.dependencies\")." },
                 "toml_key": { "type": "string", "description": "TOML table or YAML section by key (e.g. \"dependencies\")." },
-                "force": { "type": "boolean", "description": "Skip source-symbol hint and read the raw line range. Line ranges only — an oversized whole-file read is summarised either way." }
+                "force": { "type": "boolean", "description": "Markdown only: read the raw line range instead of routing by heading. No effect on source. An oversized whole-file read is summarised either way." }
             }
         })
     }
@@ -1394,88 +1394,6 @@ fn read_with_line_range(
         .into());
     }
 
-    // A file-head read is the canonical "show me the imports" operation, and the
-    // gate's recommended recovery cannot serve it: `symbols` is a *definition
-    // projection* and does not return `use` / `mod` / `package` lines
-    // (src/prompts/guides/iron-laws-detail.md). Refusing it routes the caller to a
-    // tool that structurally cannot answer, offering `force=true` only second.
-    //
-    // The window is measured, not chosen. Across 373 refused reads carrying a
-    // range: 131 start at line 1, and exactly ONE starts between lines 2 and 5.
-    // So `start == 1` is the real shape — it costs one call out of 103 versus a
-    // `start <= 5` window, and it avoids misreading a small file, where a read
-    // like lines 3-5 is a whole function body rather than a head read.
-    // 102 of those 103 also end by line 60; past that, a read that merely begins
-    // at line 1 is a whole-file read in disguise and Iron Law 1 still applies.
-    // Evidence: docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overlap-condition.md
-    // (archived 2026-08-18. That bug closed on THIS exemption and the extent-ordered hint —
-    // its third step, stating the overlap condition in the always-loaded IL1 text, was
-    // measured as prompt-hamsa A-25 and refuted. Do not "finish" the bug by re-adding it.)
-    // cap-class: NOT_A_CAP — routing predicate deciding whether a read counts as a head read; it selects a code path and removes no content
-    const HEAD_END_MAX: u64 = 60;
-    let is_head_read = start == 1 && end <= HEAD_END_MAX;
-
-    if !force
-        && !is_head_read
-        && crate::tools::file_summary::detect_file_type(path)
-            == crate::tools::file_summary::FileSummaryType::Source
-    {
-        let matches = find_symbols_for_range(text, resolved, start, end);
-        if !matches.is_empty() {
-            let names: Vec<_> = matches
-                .iter()
-                .take(3)
-                .map(|(n, _, _)| format!("'{n}'"))
-                .collect();
-            let mut label = names.join(", ");
-            if matches.len() > 3 {
-                label.push_str(&format!(" and {} more", matches.len() - 3));
-            }
-            let (first, first_start, first_end) = &matches[0];
-
-            // Order the two escapes by what the caller actually asked for. The
-            // requested extent is known here, and when the overlapping symbol is far
-            // larger than the slice, `symbols(include_body=true)` returns strictly
-            // MORE than was requested — recommending it first inverts Iron Law 1,
-            // whose purpose is to stop oversized source reads.
-            //
-            // Two conditions, because a ratio alone misleads at small sizes:
-            // returning a 4-line body for a 2-line request is 2x but costs nothing,
-            // while returning 102 lines for 5 is the case worth reordering. So the
-            // symbol must be BOTH proportionally larger and absolutely larger.
-            //
-            // The 2x ratio is a judgment call (unlike the head-read window above,
-            // which is measured). The 40-line excess is the corpus's own boundary:
-            // its "small slice" bucket — 97 of 244 refusals, the largest — is defined
-            // as <= 40 lines, so an excess past that is more than a whole typical
-            // request's worth of unasked-for content.
-            const EXCESS_LINES_THAT_MATTER: u64 = 40;
-            let requested = end.saturating_sub(start) + 1;
-            let symbol_lines = u64::from(first_end.saturating_sub(*first_start)) + 1;
-            let symbols_returns_much_more = symbol_lines >= requested.saturating_mul(2)
-                && symbol_lines.saturating_sub(requested) > EXCESS_LINES_THAT_MATTER;
-
-            let hint = if symbols_returns_much_more {
-                format!(
-                    "Pass force=true to read exactly the {requested} line(s) you asked for \
-                     — '{first}' spans {symbol_lines} lines, so \
-                     symbols(name='{first}', include_body=true) would return the whole body."
-                )
-            } else {
-                format!(
-                    "Use symbols(name='{first}', include_body=true) to read the body directly. \
-                     Pass force=true to read the raw line range anyway."
-                )
-            };
-
-            return Err(RecoverableError::with_hint(
-                format!("source range overlaps named symbol(s): {label}"),
-                hint,
-            )
-            .into());
-        }
-    }
-
     let content = extract_lines(text, start as usize, end as usize);
     let file_total_lines = text.lines().count();
 
@@ -1544,22 +1462,10 @@ fn read_with_line_range(
     // `next` phrased in the slice buffer's own 1-based frame is off by `start - 1` and
     // re-serves seen lines.
     //
-    // A continuation is a SUBrange of a range the overlap gate already allowed, so it cannot
-    // newly trip that gate — with one exception: the head-read exemption turns on
-    // `start == 1`, which a follow-up no longer satisfies. Carry `force=true` on source files
-    // so the call we hand back is one the caller can actually make.
-    //
-    // And carry it whenever the caller passed it: on a markdown target `force=true` is what
-    // routed the read HERE instead of to `markdown::read`, so a `next` without it resumes in
-    // a different arm, with a different response shape, from the one serving this read.
-    let force_arg = if force
-        || crate::tools::file_summary::detect_file_type(path)
-            == crate::tools::file_summary::FileSummaryType::Source
-    {
-        ", force=true"
-    } else {
-        ""
-    };
+    // Carry `force=true` whenever the caller passed it: on a markdown target `force=true` is
+    // what routed the read HERE instead of to `markdown::read`, so a `next` without it resumes
+    // in a different arm, with a different response shape, from the one serving this read.
+    let force_arg = if force { ", force=true" } else { "" };
     let orig_start = start as usize;
     // The path sits inside a JSON string in the call, as `next` is read and pasted: a `"` or a `\`
     // in it, written raw, ends the string early.
@@ -1614,13 +1520,13 @@ fn read_with_line_range(
 /// The overflow hint for a whole-file read that was summarised instead of returned.
 ///
 /// `forced` is not a formatting flag. It is the answer to a question the caller asked
-/// and the tool silently discarded: `force=true` bypasses the symbol-overlap refusal on
-/// a LINE RANGE (`read_with_line_range`), and has never bypassed the size budget —
+/// and the tool silently discarded: `force=true` reads a markdown file's raw line range
+/// (`read_with_line_range`), and has never bypassed the size budget —
 /// `read_full_file` accepted the parameter and dropped it without a word.
 ///
 /// Kept as a drop rather than made to work, deliberately. Progressive disclosure is the
 /// project's design principle (`docs/PROGRESSIVE_DISCOVERABILITY.md`), the input schema
-/// already scopes `force` to "the raw line range", and Iron Law 1 says the same. So the
+/// already scopes `force` to markdown, and Iron Law 1 says the same. So the
 /// defect is the SILENCE, not the budget — the same shape, and the same fix, as
 /// `docs/issues/archive/2026-08-07-grep-zero-match-silent-about-hidden-skip.md`: make the
 /// result self-describing rather than change what the tool does.
@@ -1645,10 +1551,9 @@ fn outline_hint(file_id: &str, is_source: bool, forced: bool) -> String {
     };
     if forced {
         hint.push_str(
-            " force=true had no effect on this read: it bypasses the symbol-overlap \
-             refusal on a line range, not the size budget, so the file was still \
-             summarised. Pass start_line/end_line together with force=true to read a \
-             range inline.",
+            " force=true had no effect on this read: it selects a markdown file's \
+             raw line range, not the size budget, so the file was still \
+             summarised. Pass start_line/end_line to read a range inline.",
         );
     }
     hint
@@ -2258,53 +2163,6 @@ fn format_read_file_summary(val: &Value, file_type: &str) -> String {
     }
 
     insert_below_header(out, &head_extra)
-}
-
-/// Recursively flatten a symbol tree into a single Vec of references.
-fn flatten_symbols<'a>(
-    syms: &'a [crate::lsp::SymbolInfo],
-    out: &mut Vec<&'a crate::lsp::SymbolInfo>,
-) {
-    for sym in syms {
-        out.push(sym);
-        flatten_symbols(&sym.children, out);
-    }
-}
-
-/// Return the `name_path` and 0-indexed line span of every symbol whose body
-/// overlaps (inclusive) the read range: symbol contains range, range contains
-/// symbol, or they share a boundary.
-///
-/// `start` and `end` are 1-indexed (as received from tool input).
-/// `SymbolInfo.start_line` / `end_line` are 0-indexed and are returned as such —
-/// the caller uses them only to compare *extents* (to decide which escape the
-/// refusal hint should lead with), never to render a line number.
-/// Returns an empty Vec on parse error (fail open).
-fn find_symbols_for_range(
-    text: &str,
-    resolved: &std::path::Path,
-    start: u64,
-    end: u64,
-) -> Vec<(String, u32, u32)> {
-    let syms = match crate::ast::extract_symbols_from_text(text, resolved) {
-        Ok(s) => s,
-        Err(_) => return vec![],
-    };
-    let mut flat = Vec::new();
-    flatten_symbols(&syms, &mut flat);
-
-    let s0 = (start.saturating_sub(1)) as u32;
-    let e0 = (end.saturating_sub(1)) as u32;
-
-    flat.into_iter()
-        .filter(|sym| {
-            // symbol body contains read range
-            (sym.start_line <= s0 && e0 <= sym.end_line)
-            // read range contains symbol body
-            || (s0 <= sym.start_line && sym.end_line <= e0)
-        })
-        .map(|sym| (sym.name_path.clone(), sym.start_line, sym.end_line))
-        .collect()
 }
 
 #[cfg(test)]
@@ -5316,10 +5174,9 @@ mod tests {
         );
     }
 
-    /// A source file whose first lines carry imports AND symbol declarations —
-    /// the shape that makes the overlap gate fire on a plain "show me the
-    /// imports" read. `mod` declarations and the struct all begin inside the
-    /// first 20 lines, so `find_symbols_for_range(1, 20)` is non-empty.
+    /// A source file whose first lines carry imports AND symbol declarations: `mod`
+    /// declarations, a struct and an `impl` with a method, so a line range over it
+    /// overlaps named symbols.
     fn head_read_fixture() -> &'static str {
         "\
 use std::collections::HashMap;
@@ -5585,16 +5442,10 @@ line b10
         assert!(err.to_string().contains("only supported for TOML"), "{err}");
     }
 
-    /// Step 1 of the IL1 fix: a file-head read is the canonical "show me the
-    /// imports" operation, and the gate's recommended recovery
-    /// (`symbols(include_body=true)`) is STRUCTURALLY incapable of serving it —
-    /// `symbols` is a definition projection and does not return `use` lines.
-    /// Refusing it costs the caller a round trip and offers `force=true` only
-    /// second. Measured: 84 of 244 refused reads carried `start_line <= 5`, and
-    /// 69 of those ended by line 60.
-    ///
-    /// The mutation this catches: deleting the head-read exemption restores the
-    /// refusal on the single largest recoverable population of this error class.
+    /// A file-head read is the canonical "show me the imports" operation, and
+    /// `symbols(include_body=true)` cannot serve it: `symbols` is a definition
+    /// projection and does not return `use` lines. The lines asked for come back
+    /// though `mod` and `struct` declarations begin inside them.
     #[tokio::test]
     async fn head_read_of_imports_is_allowed_though_symbols_overlap() {
         let dir = tempfile::tempdir().unwrap();
@@ -5606,7 +5457,7 @@ line b10
                 &ctx,
             )
             .await
-            .expect("a file-head read must not be refused by the overlap gate");
+            .expect("a file-head read must return the lines it asked for");
 
         let body = result.get("content").and_then(|v| v.as_str()).unwrap_or("");
         assert!(
@@ -5615,132 +5466,112 @@ line b10
         );
     }
 
-    /// The exemption must NOT become a general hole. A read that overlaps a
-    /// symbol but does not start at the file head is still refused — this is the
-    /// symbol-body population the traced sequences show the gate genuinely helps.
+    /// A range that overlaps a symbol is served. Lines 13-20 of the fixture sit inside
+    /// `impl Config`, and the caller gets exactly those lines, not a redirect to `symbols`.
     #[tokio::test]
-    async fn non_head_read_overlapping_a_symbol_is_still_refused() {
+    async fn a_range_overlapping_a_symbol_is_served() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = ctx_with_file(dir.path(), "cfg.rs", head_read_fixture()).await;
 
-        let err = ReadFile
+        let result = ReadFile
             .call(
                 json!({ "path": "cfg.rs", "start_line": 13, "end_line": 20 }),
                 &ctx,
             )
             .await
-            .expect_err("a mid-file read overlapping a symbol must still be refused");
+            .expect("a range overlapping a symbol must be served");
 
+        let body = result.get("content").and_then(|v| v.as_str()).unwrap_or("");
         assert!(
-            err.to_string().contains("overlaps named symbol"),
-            "expected the overlap refusal, got: {err}"
+            body.contains("pub fn new(name: String) -> Self {"),
+            "the range must return the lines it asked for, got: {result}"
         );
     }
 
-    /// The exemption is bounded by extent, not just by start line: a read that
-    /// begins at line 1 but runs past the window is a whole-file read wearing a
-    /// head read's clothes, and Iron Law 1 exists for exactly that.
+    /// `force` is accepted and changes nothing for a source range: the answer equals the one
+    /// without it, in every key.
     #[tokio::test]
-    async fn head_read_past_the_window_is_still_refused() {
+    async fn force_does_not_change_a_source_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_file(dir.path(), "cfg.rs", head_read_fixture()).await;
+
+        let plain = ReadFile
+            .call(
+                json!({ "path": "cfg.rs", "start_line": 13, "end_line": 20 }),
+                &ctx,
+            )
+            .await
+            .expect("a range overlapping a symbol must be served");
+        let forced = ReadFile
+            .call(
+                json!({ "path": "cfg.rs", "start_line": 13, "end_line": 20, "force": true }),
+                &ctx,
+            )
+            .await
+            .expect("force must not fail a source range");
+
+        assert_eq!(forced, plain);
+    }
+
+    /// A read that starts at line 1 and runs past line 60 is served like any other range.
+    #[tokio::test]
+    async fn a_range_from_line_one_past_sixty_is_served() {
         let dir = tempfile::tempdir().unwrap();
         let long = format!("{}\n{}", head_read_fixture(), "// filler\n".repeat(80));
         let ctx = ctx_with_file(dir.path(), "cfg.rs", &long).await;
 
-        let err = ReadFile
+        let result = ReadFile
             .call(
                 json!({ "path": "cfg.rs", "start_line": 1, "end_line": 61 }),
                 &ctx,
             )
             .await
-            .expect_err("a head read past the window must still be refused");
+            .expect("a head range past the old window must be served");
 
+        let body = result.get("content").and_then(|v| v.as_str()).unwrap_or("");
         assert!(
-            err.to_string().contains("overlaps named symbol"),
-            "expected the overlap refusal, got: {err}"
+            body.contains("use std::collections::HashMap;") && body.contains("// filler"),
+            "the range must return its first and its last lines, got: {result}"
         );
     }
 
-    /// A symbol spanning ~102 lines, starting past the head-read window.
-    fn large_symbol_fixture() -> String {
-        let mut s = String::from("// leading comment\n\npub fn big() {\n");
-        for i in 0..100 {
-            s.push_str(&format!("    let x{i} = {i};\n"));
-        }
-        s.push_str("}\n");
-        s
-    }
-
-    /// A small symbol, placed past the head-read window so the exemption does
-    /// not apply and the gate actually fires.
-    fn small_symbol_fixture() -> String {
-        let mut s = String::new();
-        for _ in 0..20 {
-            s.push_str("// filler\n");
-        }
-        s.push_str("pub fn small() {\n    let a = 1;\n    let b = 2;\n}\n");
-        s
-    }
-
-    /// Step 2 of the IL1 fix. When the caller asks for a small slice of a large
-    /// symbol, leading the hint with `symbols(include_body=true)` recommends a
-    /// call that returns STRICTLY MORE than was requested — the opposite of Iron
-    /// Law 1's intent, which is to stop oversized source reads. The requested
-    /// extent is known at refusal time, so the hint can order itself by it.
-    ///
-    /// Mutation caught: dropping the extent comparison restores a hint that
-    /// pushes a 5-line request toward a 102-line response.
+    /// A source range too large for one answer is paged, and the page that follows it is a call
+    /// the caller can make without `force`: it starts on the line after the last one shown.
     #[tokio::test]
-    async fn hint_leads_with_force_for_a_small_slice_of_a_large_symbol() {
+    async fn a_source_range_continuation_reads_on_without_force() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = ctx_with_file(dir.path(), "big.rs", &large_symbol_fixture()).await;
+        let padding: String = (1..=400)
+            .map(|n| format!("    let v{n} = {n}; // padding padding padding\n"))
+            .collect();
+        let body = format!("{}\nfn big() {{\n{padding}}}\n", head_read_fixture());
+        let ctx = ctx_with_file(dir.path(), "cfg.rs", &body).await;
 
-        let err = ReadFile
+        let first = ReadFile
             .call(
-                json!({ "path": "big.rs", "start_line": 50, "end_line": 54 }),
+                json!({ "path": "cfg.rs", "start_line": 13, "end_line": 420 }),
                 &ctx,
             )
             .await
-            .expect_err("a mid-symbol read must still be refused");
-        let msg = err.to_string();
-
-        let force_at = msg.find("force=true").expect("hint must offer force=true");
-        let symbols_at = msg
-            .find("symbols(name=")
-            .expect("hint must still name symbols");
-        assert!(
-            force_at < symbols_at,
-            "for a 5-line slice of a ~102-line symbol the hint must LEAD with \
-                 force=true, since symbols(include_body=true) returns ~20x what was \
-                 asked for. Got: {msg}"
+            .expect("a long range overlapping a symbol must be served");
+        assert_eq!(
+            first["complete"],
+            json!(false),
+            "the fixture must overflow one answer: {first}"
         );
-    }
+        let next_start = first["shown_lines"][1].as_u64().unwrap() + 1;
 
-    /// The converse, so the reordering is conditional rather than a blanket
-    /// preference for `force=true`: when the symbol is not much larger than the
-    /// requested range, `symbols(include_body=true)` is the better answer and
-    /// must stay first.
-    #[tokio::test]
-    async fn hint_leads_with_symbols_when_the_symbol_is_not_much_larger() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = ctx_with_file(dir.path(), "small.rs", &small_symbol_fixture()).await;
-
-        let err = ReadFile
+        let second = ReadFile
             .call(
-                json!({ "path": "small.rs", "start_line": 22, "end_line": 23 }),
+                json!({ "path": "cfg.rs", "start_line": next_start, "end_line": 420 }),
                 &ctx,
             )
             .await
-            .expect_err("a mid-symbol read must still be refused");
-        let msg = err.to_string();
-
-        let symbols_at = msg.find("symbols(name=").expect("hint must name symbols");
-        let force_at = msg
-            .find("force=true")
-            .expect("hint must still offer force=true");
+            .expect("the continuation must be a call that works without force");
+        let text = second.get("content").and_then(|v| v.as_str()).unwrap_or("");
+        let want = body.lines().nth(next_start as usize - 1).unwrap();
         assert!(
-            symbols_at < force_at,
-            "when the symbol is close in size to the request, symbols() must stay \
-                 the leading suggestion. Got: {msg}"
+            text.starts_with(want),
+            "the page must start on line {next_start} ({want:?}), got: {second}"
         );
     }
 }

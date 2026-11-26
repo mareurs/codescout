@@ -5,7 +5,7 @@ codescout MCP — code intelligence.
 
 1. NEVER full-read source → symbols(path) overview,
    symbols(name=..., include_body=true) bodies. Line-range
-   read_file is right for imports/glue; force=true overrides.
+   read_file is right for imports/glue.
 2. NEVER edit_file structural code → edit_code (LSP-aware).
 3. NEVER pipe unbounded run_command → run bare, query @cmd_* buffer
    (grep "ERROR" @cmd_abc). No && or ; after a pipe.

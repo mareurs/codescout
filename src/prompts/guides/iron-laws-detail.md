@@ -15,18 +15,11 @@ module re-exports (`mod.rs`, barrel `index.ts`), macro-generated code,
 annotations, or constructs the AST-extractor drops. For those, a **line-range `read_file` is the correct
 tool, not a fallback** — and they are common, not rare.
 
-**Gate is overlap-based, not absolute.** The gate fires when a `read_file`
-range *overlaps a named symbol* and redirects you to that symbol's body. A
-range that hits no symbol (e.g. the import block at the top of a file)
-returns raw bytes. Error on overlap:
-
-> source range overlaps named symbol(s): '<Symbol>'
-> Use symbols(name='<Symbol>', include_body=true) to read the body
-> directly. Pass force=true to read the raw line range anyway.
-
-**`force=true`** returns raw bytes for any range, including symbol-overlapping
-ones (e.g. macro-generated impls the extractor dropped, or exact
-byte/whitespace layout before an `edit_file` match).
+**A line range returns the lines you ask for**, whatever symbol they overlap.
+For one definition's body, `symbols(name=..., include_body=true)` returns the
+whole declaration with its doc comment, usually in fewer bytes than a range
+that guesses its extent. `force=true` applies to markdown only (raw lines,
+skip the heading route); on source it changes nothing.
 
 **The one anti-pattern:** a full, no-range `read_file` of a large indexed
 source file — it just returns the `symbols` outline anyway. Call
