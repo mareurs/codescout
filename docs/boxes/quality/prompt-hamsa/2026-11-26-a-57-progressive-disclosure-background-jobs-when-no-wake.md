@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: failed
 title: 'A-57: progressive-disclosure ''Background jobs: when no wake arrives'' section: deletion arm, base arm first'
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: audit
 log:
 - '2026-11-26 open created codescout:f25ed590-cec2-4d5a-a86d-56f3158f5172'
+- '2026-11-26 open -> failed codescout:f25ed590-cec2-4d5a-a86d-56f3158f5172'
 status_since: 2026-11-26
 ---
 
@@ -50,3 +52,15 @@ No two rows that must differ hold the same pair. The rows "fails" and "absent, l
 **Eval status:** built; checker passes its P-6 test (14 constructed traces, 2 checker mutants, 3 wrapper traces); no scored arm has run.
 
 **Confidence:** medium-low. The field evidence is observational, the delivery order is unchecked, and the prediction follows from the field only if the loops are not caused by the section's absence at the time.
+
+## Closed
+
+Registered rule: W_base = 0/10 (below 8), so the present arm ran: valid runs 10, W = 9/10. D = 9 >= 4. The section is load-bearing; the prediction "the section is inert" failed. The section stays.
+
+Decision (operator): lenient beats token economy. The section costs about 4.5 KB per delivery and saves about 1.2 refused calls per run; the operator keeps it.
+
+Caveats:
+- Selection: the model chose whether the output overflowed (8/10 absent runs, 16/20 present runs). Only 10 present runs held the section. The 10 undelivered present runs looped in 3 of 10, so the valid set may differ in unmeasured ways.
+- Server guard: 22e322857 (2026-11-11) already refuses a self-matching wait loop with text that names the cause. All 10 base runs attempted the loop, were refused, and then waited with tail --pid. The 13 field loops (2026-11-12 to 2026-11-26) all post-date the guard, which weakens the Gap of this entry.
+- O1 counts the attempt, not its cost. Refused calls (12 in 10 base runs) and call counts (5.8 base, 4.6 present) were declared as secondary measures after seeing the base data.
+- n = 10 per arm, one model (sonnet), one stimulus.
