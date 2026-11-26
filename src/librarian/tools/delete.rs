@@ -165,9 +165,10 @@ async fn call_derived(
         )));
     }
     // `remove_file` on a path whose PARENT is a link out of the managed root deletes the OUTSIDE
-    // file, and the managed-root check above names a root without resolving links, so it cannot see
-    // that. It is the same decision `doc(update)`, `doc(create)` and `doc(move)` make
-    // (`refuse_catalogued_dir_outside_repo`), on the target's own path.
+    // file. The managed-root check above names the root of the path and does not test whether a
+    // directory below it is a link out of the repository; `refuse_catalogued_dir_outside_repo` asks
+    // that of the target's parent directory (`doc(move)` asks it of its source, and `doc(update)`
+    // and `doc(create)` ask `refuse_catalogued_path_outside_repo`, the same containment test).
     if let Some(parent) = abs_path.parent() {
         crate::librarian::util::refuse_catalogued_dir_outside_repo(&roots, parent, "delete from")?;
     }
@@ -236,10 +237,12 @@ async fn call_derived(
         }
     };
 
-    // The vectors of the row that went, after the catalog delete: if the vector delete fails the
-    // caller gets an error and the row is already gone, which a re-run repairs, whereas the other
-    // order can delete vectors for a row that then survives. Only Qdrant needs the explicit delete
-    // (see `call`). Reported `false` when there was no row to name them or no backend to ask.
+    // The vectors of the row that went, after the catalog delete. If the vector delete fails, the
+    // file and the row are already gone and only orphan vectors remain: the error names them
+    // (`file_and_row_deleted_but_vectors_kept`), and a second delete is refused (no file, no row), so
+    // nothing here removes them. The other order could leave a surviving row whose vectors are gone.
+    // Only Qdrant needs the explicit delete (see `call`). Reported `false` when there was no row to
+    // name them or no backend to ask.
     let vectors_deleted = match (removed_id.as_deref(), ctx.artifact_store.as_ref()) {
         (Some(id), Some(store)) => {
             store

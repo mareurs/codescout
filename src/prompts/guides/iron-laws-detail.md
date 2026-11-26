@@ -235,8 +235,7 @@ A file with only an `id:`, a catalog row or an augmentation marker is not
 refused; the path alone decides nothing. *Every*
 `edit_file` write path refuses
 those: a direct write bypasses `doc(update)`, so the body-shrink guard
-never runs, `updated_at` goes stale, and on a checkout that has not opted in no
-`field_patch` event is recorded. Use `doc(action="update", id=…, patch={body_edits: […]})`
+never runs and `updated_at` goes stale. Use `doc(action="update", id=…, patch={body_edits: […]})`
 — its entries mirror `edit_file`'s heading-addressed batch shape.
 
 **Batch mode:** `edit_file`'s `edits: [...]` array is applied

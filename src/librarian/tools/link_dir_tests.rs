@@ -49,9 +49,8 @@ fn repo_with_dir_link(link: &str) -> (TempDir, TempDir, ToolContext) {
 }
 
 /// [`repo_with_dir_link`] on an opted-in checkout, for the `doc(update)` and `doc(delete)` tests
-/// (E7c-1): the
-/// checkout's `link` is a symlink to a directory in a SEPARATE temp dir that holds `x.md`. Returns
-/// (outside, the checkout's temp dir, the checkout root, ctx).
+/// (E7c-1): the checkout's `link` is a symlink to a directory in a SEPARATE temp dir that holds
+/// `x.md`. Returns (outside, the checkout's temp dir, the checkout root, ctx).
 fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathBuf, ToolContext) {
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("x.md"), DOC).unwrap();
@@ -212,8 +211,8 @@ async fn doc_delete_force_refuses_a_row_below_a_symlinked_directory_that_leaves_
 }
 
 /// A committed document replaced by a link to a file outside the repository: `doc(delete)` refuses
-/// it (the index cannot hold a link), and neither the link nor its target is touched. (The old
-/// arm unlinked the link; the derived arm has no such path: a link is removed with `rm`.)
+/// it (the index cannot hold a link), and neither the link nor its target is touched. A link is
+/// removed with `rm`.
 #[tokio::test]
 async fn doc_delete_force_refuses_a_leaf_link_and_leaves_it_and_its_target() {
     let outside = tempfile::tempdir().unwrap();
@@ -235,7 +234,10 @@ async fn doc_delete_force_refuses_a_leaf_link_and_leaves_it_and_its_target() {
 
     // By key the index holds no such document; by the id of its old row the file is named as a link.
     for (id, refusal) in [
-        ("outward".to_string(), "has the key `outward`"),
+        (
+            "outward".to_string(),
+            "no committed or working-tree document of this checkout has the key `outward`",
+        ),
         (hex.clone(), "is a link or a file that is not UTF-8"),
     ] {
         let err = delete::call(&ctx, json!({"id": id, "force": true}))
@@ -1967,7 +1969,7 @@ mod door_table {
     /// that is not a document of the index, and the index never holds a path behind a link out of
     /// the repository: `delete_derived_tests::a_document_behind_a_link_out_of_the_repository_is_not_deleted`.)
     #[tokio::test]
-    async fn a_link_to_the_parent_cannot_reach_a_sibling_repository_through_any_verb() {
+    async fn a_link_to_the_parent_cannot_reach_a_sibling_repository_through_move() {
         let wt0 = tempfile::tempdir().unwrap();
         let w = canon(wt0.path());
         let (pp, s) = (w.join("P"), w.join("S"));
@@ -2460,7 +2462,7 @@ mod door_table {
     /// X1 through the tools: with P active, a row spelled `P/../Q/docs/x.md` is refused by `doc(move)`,
     /// and Q's file is neither written nor moved.
     #[tokio::test]
-    async fn a_dotdot_spelling_cannot_reach_a_sibling_repository_through_any_verb() {
+    async fn a_dotdot_spelling_cannot_reach_a_sibling_repository_through_move() {
         let t = tempfile::tempdir().unwrap();
         let w = canon(t.path());
         let (p, q) = (w.join("P"), w.join("Q"));
@@ -2479,10 +2481,9 @@ mod door_table {
         assert!(!p.join("stolen.md").exists());
     }
 
-    /// MED-2, layout C1 (root `data/proj`, row spelled `home/proj/docs/x.md`): every verb ADMITS.
-    /// `doc(move)` and `doc(delete)` gated on the LEXICAL containing root before the door, so the
-    /// same row that `doc(update)` wrote was a plain "no managed root contains ..." for move and
-    /// "outside every managed root" for delete.
+    /// MED-2, layout C1 (root `data/proj`, row spelled `home/proj/docs/x.md`): `doc(move)` and
+    /// `doc(create)` ADMIT. Both name their root with the door, not the LEXICAL containing root,
+    /// which a row spelled through a link to the managed project does not sit under.
     #[tokio::test]
     async fn every_verb_admits_a_row_spelled_through_a_link_to_the_managed_project() {
         let bt = tempfile::tempdir().unwrap();
@@ -2510,9 +2511,8 @@ mod door_table {
     }
 
     /// MED-2, layout F2 (managed root with a nested repository whose `linkdir` points back into the
-    /// superproject): every verb REFUSES, create included. `doc(create)` judged against the project
-    /// root alone, so a file created at `sub/linkdir/new.md` landed in the superproject and the new
-    /// row was then refused by update, move and delete.
+    /// superproject): `doc(move)` and `doc(create)` REFUSE. A file created at `sub/linkdir/new.md`
+    /// would land in the superproject, so the destination is judged by the same door as the source.
     #[tokio::test]
     async fn every_verb_refuses_a_path_below_a_nested_repositorys_link_into_its_superproject() {
         let ft = tempfile::tempdir().unwrap();

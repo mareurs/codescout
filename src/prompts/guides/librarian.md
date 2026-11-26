@@ -213,11 +213,7 @@ reads by content (a file under a dot directory, a page of an mdBook, a root `CLA
 writes the event as text into any home document; the old catalog writes text only into a
 document with `single_writer: true`.
 
-Body forensics: on a checkout that has not opted in, every body write records a
-`field_patch` event (`prev_bytes`, `new_bytes`, `edits_count`, `mode`, `forced`,
-`replaced_subsections`). The byte counts are whole-file, so a `replace` that destroyed a
-child while growing the file looks like an append; only `replaced_subsections` shows it. On
-an opted-in checkout the file and git are the record, and no `field_patch` is written.
+Body forensics: a body write records no event; the file and git are the record.
 
 ---
 
@@ -245,8 +241,8 @@ A session in a linked git worktree reads the main checkout's catalog through an 
 
 - **Reads** see main's artifacts live. Where the worktree holds a shadow of the same
   document, `find` and `get` return the shadow, marked `"overlay": true`.
-- **Fork on first write.** The first write to a main artifact (`update` unless the checkout
-  opted in, `event_create`, `augment`, `link`) copies it to a shadow row at the worktree
+- **Fork on first write.** The first write to a main artifact (`event_create`, `augment`,
+  `link`) copies it to a shadow row at the worktree
   path, with its fork-time base; later writes land on the shadow. `move` of a
   main artifact is refused: act from the main checkout. `append_entry` never forks:
   allocating an id on a main ledger is refused, with a hint to repeat the call with the main

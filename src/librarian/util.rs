@@ -176,9 +176,10 @@ fn explain_denied_replace(e: std::io::Error) -> anyhow::Error {
 /// refused after the file has moved) and [`refuse_catalogued_dir_outside_repo`], the same
 /// decision for a directory, serves `doc(move)`'s source and `doc(delete)`. `doc(move)` and
 /// `doc(delete)` also name their root with [`managed_base`] rather than the lexical
-/// `containing_root`. The four verbs therefore ask one question; the test
+/// `containing_root`. The verbs therefore ask one question; the test
 /// `every_verb_admits_a_row_spelled_through_a_link_to_the_managed_project` (and its F2 twin)
-/// pins one verdict each.
+/// pins the verdict of `doc(move)` and `doc(create)`; `doc(delete)`'s is pinned by
+/// `the_derived_arm_refuses_a_target_behind_a_link_out_of_the_repository`.
 pub(crate) fn refuse_catalogued_path_outside_repo(
     roots: &[std::path::PathBuf],
     path: &std::path::Path,

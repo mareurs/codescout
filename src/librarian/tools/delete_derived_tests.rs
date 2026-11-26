@@ -529,8 +529,8 @@ async fn a_document_behind_a_link_out_of_the_repository_is_not_deleted() {
     }
 }
 
-/// R1: a derived index that cannot be read refuses the delete and never falls back to the old
-/// arm: the file, the old row and the vectors stay.
+/// R1: a derived index that cannot be read refuses the delete, with the index's own refusal: the
+/// file, the old row and the vectors stay.
 #[tokio::test]
 async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
     let alpha = spec_text("Alpha");
