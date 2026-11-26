@@ -1,0 +1,21 @@
+---
+kind: entry
+status: open
+title: 'Worktree search with no delta index: review findings deferred (five Minors and the missing positive end-to-end test)'
+created: 2026-11-26
+entry_kind: residual
+log:
+- '2026-11-26 open created codescout:a5f8cd5e-dfe7-4626-ba3f-9266eec239a6'
+status_since: 2026-11-26
+topics:
+- semantic-search
+---
+
+**Where from:** the final review of the no-delta worktree fallback of `semantic_search` (commits 8da0a7c81 to fea8674e4, 2026-11-26): an Opus reviewer's Minors and one of my rulings. Design and plan: `docs/superpowers/specs/2026-11-25-worktree-semantic-search-without-delta-design.md` and `docs/superpowers/plans/2026-11-25-worktree-semantic-search-without-delta.md`.
+
+1. **No timeout on the git call.** The spec asks for one. `approximate_changed_paths` (`src/retrieval/worktree_changes.rs`) runs a synchronous `git2` diff with a recursive untracked scan inside an async fn, for the worktree and for main. A large untracked directory that is not ignored slows every search from a no-delta worktree. Not measured. Closes when a bound or a `spawn_blocking` walk exists, or a measurement shows it never matters.
+2. **The count includes files that are never indexed.** The `N` in `approximate_note` and the `MAX_APPROX_EXCLUDED` cap count lock files, images and markdown in code mode. Closes when the set is filtered by the rules of `indexable_files` (`src/retrieval/sync.rs`).
+3. **The no-index hint does not say which cause fired.** `worktree_no_index_hint` lists three causes. When main holds no chunks, "run `index(action="build")` here" is the wrong advice; main must be built. Closes when the two cases get two hints.
+4. **sqlite can return a short page.** `src/retrieval/sqlite_code_store.rs` filters `exclude_paths` after the KNN with `k = limit * 4` (its own comment says so), so a long exclusion list can leave fewer than `limit` results that look complete. The Healthy worktree path has the same property.
+5. **A store fault is now an error, not the hint.** The `NotIndexed` branch calls `project_has_chunks` before it answers. Accepted by the reviewer.
+6. **No positive end-to-end test of the `NotIndexed` wiring.** It needs a fake embedder server, which `SemanticSearch::call` cannot take by injection. If `&main_repo, &worktree_root` are swapped at the call, the fallback silently returns the old hint and no test fails. Two negative end-to-end tests and `approximate_main_opts` are pinned. Closes when a test serves an embedding endpoint on `127.0.0.1:0` and checks a ranked result.
