@@ -34,10 +34,10 @@ from the catalog and says so. `status` shows derived progress as rows with
 catalog from disk, never the reverse. `create`, `update`, `delete`, `append_entry`,
 `event_create` and `link` edit files in the session's own checkout (box writes there too, and a
 batched box records in that worktree's own state folder). `augment` stores in the main
-checkout's row, and a linked worktree refuses it. `event_create`, `link` and an `append_entry`
-with `cites` keep old rows, made on demand. On a checkout that has not committed the
+checkout's row, and a linked worktree refuses it. On a checkout that has not committed the
 opt-in line each of these writes, `augment` included, is refused with the line to commit:
-get_guide("librarian") § *Opted-in checkout*. `move`, `graft` and `rekey_prefix` ask no
+get_guide("librarian") § *Opted-in checkout*. `event_create`, `link` and an `append_entry`
+with `cites` keep old rows, made on demand. `move`, `graft` and `rekey_prefix` ask no
 opt-in. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 

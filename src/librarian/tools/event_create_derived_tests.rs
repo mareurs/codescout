@@ -1610,11 +1610,9 @@ async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_no
     // it, so the refusal also says to call it there.
     assert_eq!(
         by_id,
-        format!(
-            "`id`: the document with id `{}` is not among this checkout's committed files and \
-             working tree; {}",
-            main_row.id,
-            crate::librarian::tools::doc_ref::HEX_NOT_HELD_WHERE_INSTEAD
+        crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
+            &main_row.id,
+            crate::librarian::tools::doc_ref::HEX_NOT_HELD_WHERE_INSTEAD,
         )
     );
     assert_eq!(catalog_snapshot(&ctx, &wt), before, "nothing was forked");

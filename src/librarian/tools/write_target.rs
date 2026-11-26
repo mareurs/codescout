@@ -544,9 +544,15 @@ mod tests {
         assert!(by_key.contains("`docs/plan.md`"), "{by_key}");
         // A hex id, with the old row and without it, is refused too.
         let by_hex = refusal(&ctx, &hex).await;
-        assert!(by_hex.contains("not among this checkout"), "{by_hex}");
+        assert!(
+            by_hex.contains("not in this checkout's derived index"),
+            "{by_hex}"
+        );
         let no_row = refusal(&ctx_in(&root), &hex).await;
-        assert!(no_row.contains("not among this checkout"), "{no_row}");
+        assert!(
+            no_row.contains("not in this checkout's derived index"),
+            "{no_row}"
+        );
     }
 
     #[tokio::test]
@@ -588,7 +594,10 @@ mod tests {
         // By hex id with an old row: the ignored file is not among the checkout's files, the link
         // is refused naming its kind, and neither resolves through the old row.
         let ignored = refusal(&ctx, &id_at(&root, "docs/secret.md")).await;
-        assert!(ignored.contains("not among this checkout"), "{ignored}");
+        assert!(
+            ignored.contains("not in this checkout's derived index"),
+            "{ignored}"
+        );
         let link = refusal(&ctx, &id_at(&root, "docs/linked.md")).await;
         assert!(
             link.contains("a link or a file that is not UTF-8"),

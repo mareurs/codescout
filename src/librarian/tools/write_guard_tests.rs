@@ -39,6 +39,7 @@ fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_with_the_line_to_commi
 
     let msg = refusal(&ctx);
 
+    assert!(msg.contains("has not opted in"), "what: {msg}");
     assert!(msg.contains(IGNORE_LINE), "the line to commit: {msg}");
     assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
     assert!(msg.contains(".gitignore"), "{msg}");
@@ -122,4 +123,191 @@ fn an_opt_in_git_cannot_read_is_refused_with_the_opt_in_refusal() {
         !msg.contains(IGNORE_LINE),
         "a checkout git cannot read is not told to commit the line: {msg}"
     );
+}
+
+/// The `doc` actions that write and answer for an opt-in themselves, with the arguments that reach
+/// the guard: each must be refused on a checkout that has not opted in, and each of them is also
+/// listed in `DERIVED_WRITE_ACTIONS` (doc_ref.rs), which leaves its keys to the verb.
+fn guarded_write_actions() -> Vec<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    vec![
+        (
+            "create",
+            json!({"rel_path": "docs/new.md", "kind": "spec", "title": "New", "body": "b"}),
+        ),
+        (
+            "update",
+            json!({"id": "plan", "patch": {"status": "fixed"}}),
+        ),
+        ("delete", json!({"id": "plan"})),
+        ("augment", json!({"id": "plan", "augment": {"prompt": "p"}})),
+        (
+            "append_entry",
+            json!({"id": "plan", "id_prefix": "F", "title": "T", "body": "b",
+                   "anchor_heading": "# Plan"}),
+        ),
+        (
+            "event_create",
+            json!({"id": "plan", "event": {"kind": "note", "payload": {"text": "x"}}}),
+        ),
+        (
+            "link",
+            json!({"src_id": "plan", "dst_id": "plan", "rel": "supersedes"}),
+        ),
+    ]
+}
+
+/// The write actions that ask no opt-in yet: `move`, `graft` and `rekey_prefix` write the old
+/// catalog by row. E7c-2 is done when they are file operations behind the guard; the list then
+/// empties, and so does this exemption (the test below fails to partition while it holds a name
+/// the guarded list also holds).
+const EXEMPT_UNTIL_E7C2: [&str; 3] = ["move", "graft", "rekey_prefix"];
+
+/// `update_entry` answers every call with the params refusal, before any opt-in question.
+const ALWAYS_REFUSED: [&str; 1] = ["update_entry"];
+
+/// The write actions of `doc`, by the predicate the cross-process write guard uses
+/// (`librarian_call_is_write`: every advertised action but the reads), over the actions `doc`
+/// accepts (`callable_actions`).
+fn write_actions() -> Vec<String> {
+    super::artifact::callable_actions()
+        .iter()
+        .filter(|action| {
+            crate::librarian::adapter::librarian_call_is_write(
+                "doc",
+                &serde_json::json!({ "action": action }),
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+/// Every write action of `doc` is in exactly one of three sets: guarded (refused on a checkout that
+/// has not opted in), exempt until E7c-2, or always refused. A write action added to `doc` without
+/// a place in one of them fails here, so it cannot write on a checkout that has not opted in
+/// unseen (the failure class of bug 2026-09-02, `librarian_call_is_write`).
+/// Mutation: add a name to the `action` enum of `Artifact::input_schema`.
+#[test]
+fn the_write_actions_of_doc_are_guarded_exempt_or_always_refused() {
+    let guarded: Vec<&str> = guarded_write_actions().iter().map(|(a, _)| *a).collect();
+    let mut known: Vec<&str> = guarded
+        .iter()
+        .chain(EXEMPT_UNTIL_E7C2.iter())
+        .chain(ALWAYS_REFUSED.iter())
+        .copied()
+        .collect();
+    let distinct = known.len();
+    known.sort_unstable();
+    known.dedup();
+    assert_eq!(known.len(), distinct, "a write action is in two sets");
+    let mut writes = write_actions();
+    writes.sort();
+    assert_eq!(
+        writes, known,
+        "the write actions of `doc` and the actions this test places differ"
+    );
+    // A guarded write that names a document is one doc_ref.rs leaves to its verb: the door must not
+    // resolve its key before the guard speaks (`create` names none).
+    for action in &guarded {
+        assert!(
+            super::doc_ref::key_fields(action).is_empty()
+                || super::doc_ref::DERIVED_WRITE_ACTIONS.contains(action),
+            "{action}: a guarded write is left to its verb by the door"
+        );
+    }
+}
+
+/// On a checkout that has not opted in, and on one git ignores the index of only through
+/// `.git/info/exclude`, every guarded write action of `doc` answers `has not opted in` through the
+/// dispatcher, and changes nothing. Mutation: take the guard out of one writer.
+#[tokio::test]
+async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not_opted_in() {
+    use crate::librarian::tools::Tool;
+    let tmp = tempfile::tempdir().unwrap();
+    let plain_root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
+    committed_checkout(&plain_root, &[("docs/plan.md", "# Plan\n")]);
+    let (_tmp2, excluded_root) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(
+        &[("docs/plan.md", "# Plan\n")],
+    );
+    for (leg, root) in [("plain", &plain_root), ("info/exclude", &excluded_root)] {
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_current_project(Arc::new(plain(root)))
+            .with_derived_reads()
+            .build();
+        assert!(
+            derived_checkout(&ctx).unwrap().is_none(),
+            "{leg}: precondition: the checkout has not opted in"
+        );
+        let before = std::fs::read(root.join("docs/plan.md")).unwrap();
+        for (action, mut args) in guarded_write_actions() {
+            args["action"] = serde_json::json!(action);
+            let err = super::artifact::Artifact
+                .call(&ctx, args)
+                .await
+                .expect_err("a write on a checkout that has not opted in is refused");
+            let msg = err
+                .downcast::<LibrarianRecoverableError>()
+                .unwrap_or_else(|e| panic!("{leg} {action}: a recoverable refusal, got: {e:#}"))
+                .message;
+            assert!(msg.contains("has not opted in"), "{leg} {action}: {msg}");
+        }
+        assert_eq!(
+            std::fs::read(root.join("docs/plan.md")).unwrap(),
+            before,
+            "{leg}"
+        );
+        assert!(
+            !root.join("docs/new.md").exists(),
+            "{leg}: nothing was created"
+        );
+    }
+}
+
+/// An argument refusal that holds for any checkout is the answer of a call on a checkout that has not
+/// opted in too: the agent is not sent to commit the opt-in line to learn that its arguments are
+/// wrong. The three lifecycle modes of `create` check their arguments in `parse_args`, ahead of
+/// `write_project` and so of the guard. Mutation: drop the `check_box_args` call of
+/// `create::parse_args`.
+#[tokio::test]
+async fn a_create_with_bad_arguments_on_a_checkout_that_has_not_opted_in_gets_the_argument_refusal()
+{
+    use crate::librarian::tools::Tool;
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
+    committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_current_project(Arc::new(plain(&root)))
+        .with_derived_reads()
+        .build();
+    assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
+
+    for (mode, args, says) in [
+        (
+            "entry",
+            json!({"action": "create", "collection": "b/c", "kind": "f", "title": "T",
+                   "rel_path": "x.md"}),
+            "remove rel_path",
+        ),
+        (
+            "collection",
+            json!({"action": "create", "kind": "collection", "title": "T",
+                   "rel_path": "docs/not-a-readme.md", "status": "open"}),
+            "takes no owners, topic, time_scope, augment, status or tags",
+        ),
+        (
+            "box",
+            json!({"action": "create", "kind": "box", "title": "T", "rel_path": "b",
+                   "extra": {"bogus": "x"}}),
+            "a box readme takes only `summary`",
+        ),
+    ] {
+        let err = super::artifact::Artifact
+            .call(&ctx, args)
+            .await
+            .expect_err("a bad call is refused");
+        let msg = format!("{err:#}");
+        assert!(!msg.contains("has not opted in"), "{mode}: {msg}");
+        assert!(msg.contains(says), "{mode}: {msg}");
+    }
 }

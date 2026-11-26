@@ -83,10 +83,9 @@ fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
 /// checkout's own and the index holds no document for it, so the text names a key and no other
 /// checkout.
 fn not_indexed_refusal(id: &str) -> String {
-    format!(
-        "`id`: the document with id `{id}` is not among this checkout's committed files and \
-         working tree; {}",
-        crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD
+    crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
+        id,
+        crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD,
     )
 }
 
@@ -866,7 +865,8 @@ async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_
             "{handle}: {err:?}"
         );
         assert!(
-            msg(&err).contains("not among this checkout") || msg(&err).contains("has the key `t`"),
+            msg(&err).contains("not in this checkout's derived index")
+                || msg(&err).contains("has the key `t`"),
             "{handle}: the resolver's refusal: {}",
             msg(&err)
         );

@@ -3014,7 +3014,8 @@ text
         .await
         .unwrap_err();
         assert!(
-            err.to_string().contains("not among this checkout"),
+            err.to_string()
+                .contains("not in this checkout's derived index"),
             "an id of no document is refused: {err}"
         );
     }

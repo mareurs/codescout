@@ -469,7 +469,7 @@ impl Tool for Artifact {
         // of its git root for the rest of the call, after the route's project lock and before the
         // catalog. A read takes none, and so does a write whose opt-in cannot be read or is absent
         // (the writers that take the derived write guard refuse it; `move`, `graft` and
-        // `rekey_prefix` still write the old catalog there). No `doc` verb calls this from inside
+        // `rekey_prefix` write the old catalog there). No `doc` verb calls this from inside
         // another, so it is never taken twice.
         let _checkout = if crate::librarian::adapter::librarian_call_is_write("doc", &args) {
             match super::derived_checkout(ctx) {
@@ -973,7 +973,7 @@ pub(crate) mod tests {
             "outer dispatcher's `action` must pass through to update::call; got: {msg}"
         );
         assert!(
-            msg.contains("not among this checkout"),
+            msg.contains("not in this checkout's derived index"),
             "expected update::call's refusal of an id no document holds after the dispatcher passes; got: {msg}"
         );
     }

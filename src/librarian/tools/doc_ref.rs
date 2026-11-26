@@ -336,8 +336,8 @@ pub(crate) enum ReadResolution {
 ///   the main checkout in a linked-worktree session: a path the index holds resolves; a path the
 ///   index keeps in `skipped` (a file of the checkout with no document: outside the key space, a
 ///   symlink, not UTF-8) and a row outside both roots are [`ReadResolution::OldCatalog`], so a
-///   hex id keeps working (E4a-R18); any other path is refused as not among this checkout's
-///   committed files and working tree;
+///   hex id keeps working (E4a-R18); any other path is refused as not in this checkout's
+///   derived index;
 /// - a 16-hex id with no old-catalog row is matched against the old id of every document of the
 ///   index (an id copied from a derived `find`); with no match it is refused with the same text.
 ///
@@ -408,13 +408,20 @@ fn read_by_reference(
 pub(crate) const HEX_NOT_HELD_WHERE_INSTEAD: &str = "name a document of this checkout by its key \
      (`doc(find)` lists them), or repeat the call with `workspace=<the checkout that holds it>`";
 
-/// The same for an id whose old-catalog row names a path of this checkout that the derived index
-/// holds no document for and does not skip: the file may be deleted, git-ignored or behind a link
-/// out of the repository, so no other checkout holds it and the one step that is true for each is
-/// to name a document of the index.
-pub(crate) const HEX_FILE_NOT_INDEXED_WHERE_INSTEAD: &str = "the derived index holds no document \
-     at that path (the file may be deleted, git-ignored or behind a link out of the repository); \
-     name a document of this checkout by its key (`doc(find)` lists them)";
+/// The same for an id whose old-catalog row names a path that the derived index holds no document
+/// for and does not skip, and that no other checkout is known to hold: the file may be deleted,
+/// git-ignored or behind a link out of the repository, and the one step that is true for each is to
+/// name a document of the index.
+pub(crate) const HEX_FILE_NOT_INDEXED_WHERE_INSTEAD: &str = "the file at its path may be deleted, \
+     git-ignored or behind a link out of the repository, so name a document of this checkout by \
+     its key (`doc(find)` lists them)";
+
+/// The refusal of a hex id the derived index holds no document for, as [`resolve_for_read`] gives
+/// it, for a test that pins another module's text: `id` and the where-instead `instead`.
+#[cfg(test)]
+pub(crate) fn hex_not_in_index_refusal(id: &str, instead: &str) -> String {
+    format!("`id`: the document with id `{id}` is not in this checkout's derived index: {instead}")
+}
 
 /// [`resolve_for_read`] for a 16-hex id.
 fn read_by_hex(
@@ -425,8 +432,7 @@ fn read_by_hex(
 ) -> Result<ReadResolution> {
     let not_held = |id: &str, instead: &str| {
         refused(format!(
-            "the document with id `{id}` is not among this checkout's committed files and \
-             working tree; {instead}"
+            "the document with id `{id}` is not in this checkout's derived index: {instead}"
         ))
     };
     let stored = {
@@ -472,9 +478,15 @@ fn read_by_hex(
         if query::is_skipped(&fresh.conn, &rel_path)? {
             return Ok(ReadResolution::OldCatalog { id });
         }
-        // A path of the main checkout that this worktree has no document for may be held there;
-        // a path of this checkout the index neither holds nor skips has no such remedy.
-        let instead = if in_main {
+        // A file of the main checkout that this worktree has no document for may be held there, and
+        // the call can be made there; a path of this checkout the index neither holds nor skips, or
+        // a main path with no file, has no such remedy.
+        let main_has_the_file = in_main
+            && project.main_root.as_deref().is_some_and(|main| {
+                std::fs::symlink_metadata(main.join(&rel_path))
+                    .is_ok_and(|meta| meta.file_type().is_file())
+            });
+        let instead = if main_has_the_file {
             HEX_NOT_HELD_WHERE_INSTEAD
         } else {
             HEX_FILE_NOT_INDEXED_WHERE_INSTEAD
@@ -2496,8 +2508,8 @@ mod tests {
             assert_eq!(
                 msg,
                 format!(
-                    "`id`: the document with id `{id}` is not among this checkout's committed files \
-                 and working tree; {instead}"
+                    "`id`: the document with id `{id}` is not in this checkout's derived index: \
+                     {instead}"
                 )
             );
             assert!(!msg.contains("reindex"), "{msg}");
@@ -2533,13 +2545,13 @@ mod tests {
     fn a_hex_id_of_a_path_the_index_holds_nothing_for_is_told_what_is_true_for_its_root() {
         let refused_with = |id: &str, instead: &str| {
             format!(
-                "`id`: the document with id `{id}` is not among this checkout's committed files \
-                 and working tree; {instead}"
+                "`id`: the document with id `{id}` is not in this checkout's derived index: \
+                 {instead}"
             )
         };
-        let own = "the derived index holds no document at that path (the file may be deleted, \
-                   git-ignored or behind a link out of the repository); name a document of this \
-                   checkout by its key (`doc(find)` lists them)";
+        let own = "the file at its path may be deleted, git-ignored or behind a link out of the \
+                   repository, so name a document of this checkout by its key (`doc(find)` lists \
+                   them)";
         let main_only = "name a document of this checkout by its key (`doc(find)` lists them), or \
                          repeat the call with `workspace=<the checkout that holds it>`";
 
@@ -2567,15 +2579,27 @@ mod tests {
             );
         }
 
-        // The main checkout's path in a worktree session: a file only main has.
+        // The main checkout's path in a worktree session: a file only main has, where the call can
+        // be made, and a row of main for a file main does not have either, where it cannot.
         let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", "# Plan\n")]);
         std::fs::write(main.join("docs/only.md"), "# Only\n").unwrap();
         let id = id_at(&main, "docs/only.md");
-        let ctx = worktree_ctx(&project, &[(&id, abs(&main, "docs/only.md"))]);
+        let stale = id_at(&main, "docs/stale.md");
+        let ctx = worktree_ctx(
+            &project,
+            &[
+                (&id, abs(&main, "docs/only.md")),
+                (&stale, abs(&main, "docs/stale.md")),
+            ],
+        );
         let fresh = fresh_of(&wt);
         assert_eq!(
             read_refusal(&ctx, &fresh, &id),
             refused_with(&id, main_only)
+        );
+        assert_eq!(
+            read_refusal(&ctx, &fresh, &stale),
+            refused_with(&stale, own)
         );
     }
 
@@ -2992,7 +3016,7 @@ mod tests {
 
     /// A file the index keeps in `skipped` has no document, but it is a file of this checkout, so
     /// its hex id is served by the old path (E4a-R18: a hex id keeps working), for every reason a
-    /// file is skipped. Refusing it as "not among this checkout's committed files" would be false.
+    /// file is skipped. Refusing it as "not in this checkout's derived index" would be false.
     #[test]
     fn a_hex_id_of_a_document_the_index_skips_uses_the_old_path() {
         let (_tmp, root) = opted_in(&[
@@ -3123,7 +3147,7 @@ mod tests {
         }
         assert!(
             read_refusal(&ctx, &fresh, &id_at(&wt, "docs/missing.md"))
-                .contains("is not among this checkout"),
+                .contains("is not in this checkout's derived index"),
             "an id of no document's path is refused"
         );
     }

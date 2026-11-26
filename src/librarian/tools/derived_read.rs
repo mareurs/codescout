@@ -652,10 +652,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("a recoverable refusal, got: {err:#}"));
             assert_eq!(
                 refusal.message,
-                format!(
-                    "`id`: the document with id `{hex}` is not among this checkout's committed \
-                     files and working tree; {instead}"
-                )
+                crate::librarian::tools::doc_ref::hex_not_in_index_refusal(hex, instead)
             );
             // A row for a file of this checkout names no other checkout that could hold it.
             assert_eq!(

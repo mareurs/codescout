@@ -480,8 +480,8 @@ the session's own checkout only. A key names a document of this checkout; a
 `[[repo/key]]` of another repository is refused. A 16-hex id whose old-catalog row lies
 outside this checkout (another umbrella member, another worktree) is answered from the
 old catalog, with the events the old catalog replays; an id the old catalog does not
-hold and no document of this checkout has is refused as not among this checkout's
-committed files. So a derived `find` at scope `umbrella` and a `get` of one of its items
+hold and no document of this checkout has is refused as not in this checkout's
+derived index. So a derived `find` at scope `umbrella` and a `get` of one of its items
 from another member can read two different stores.
 
 ### The order of the cutover steps
@@ -697,15 +697,15 @@ document by its key, which `doc(find)` lists. `doc(augment)` resolves its `id` t
 stores the augmentation in the main checkout's row; a linked worktree refuses it. A repository
 that has not opted in is refused by `create`, `update`, `delete`, `augment`, `append_entry`,
 `event_create` and `link`, and by the anchor write of `add --anchor`, `supersede` and
-`reaffirm`. The box writes `add`, `supersede`, `reaffirm`, `promote` and `new` call them and
-are refused with it; `now`, `edit` and `close` call `update` and are refused by it, or, for an
-entry the old catalog does not hold, by the read of the entry (no catalogued document); `end`
-calls none of them. Nothing is left changed: the refusal of one of those `doc` writes says to
-commit the line `/.codescout/derived.db*` in `.gitignore` and repeat the call. `move`, `graft`
-and `rekey_prefix` write the old catalog and ask no opt-in. (`codescout box new` copies the
-scripts of its template first and removes the copy when the door refuses.) `delete` of a
-document whose file is gone drops its old-catalog row at that path, and is refused when there
-is none.
+`reaffirm`. The box writes `add`, `supersede`, `reaffirm`, `new` and `promote --to <box>` call
+them and are refused with it; `now`, `edit`, `close` and `promote --to-file` call `update` and
+are refused by it, or, for an entry the old catalog does not hold, by the read of the entry (no
+catalogued document); `end` calls none of them. Nothing is left changed: the refusal of one of
+those `doc` writes says to commit the line `/.codescout/derived.db*` in `.gitignore` and repeat
+the call. `move`, `graft` and `rekey_prefix` write the old catalog and ask no opt-in.
+(`codescout box new` copies the scripts of its template first and removes the copy when the
+door refuses.) `delete` of a document whose file is gone drops its old-catalog row at that
+path, and is refused when there is none.
 
 `doc(create)` writes the new file in the session's own checkout: from a linked worktree that is
 the worktree's folder, and the main checkout's files and rows are not touched. It answers
@@ -799,7 +799,7 @@ A `link` names its source's file; a `supersedes` link names the destination's fi
 it changes, and answers its own object (`ok`, `superseded`, `text_twin`) with `key` and `rel_path`
 added. A `link` whose text twin was skipped answers
 `{"ok": true, "text_twin": …, "key": …, "rel_path": …}`. `id` is added by the rule of Keys in
-output. The human mode of the CLI still prints `ok`.
+output. The human mode of the CLI prints `ok`.
 
 ### What the CLI reads
 

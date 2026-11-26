@@ -822,7 +822,7 @@ async fn delete_of_a_gone_document_with_no_row_refuses_and_writes_nothing() {
                 // A hex id with no row names nothing the index or the old catalog holds: the
                 // resolver's refusal, unchanged.
                 assert!(
-                    rec.message.contains("not among this checkout"),
+                    rec.message.contains("not in this checkout's derived index"),
                     "{}",
                     rec.message
                 );
