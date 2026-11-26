@@ -1,4 +1,4 @@
-"""Regression coverage for scripts/probe_guide_injection.py's session de-duplication.
+"""Regression coverage for probe_guide_injection.py's session de-duplication.
 
 docs/issues/2026-09-11-subagent-transcripts-are-byte-identical-across-profile-dirs.md: this
 machine's three Claude Code profile dirs hold byte-identical copies of the same transcripts
@@ -24,7 +24,11 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/probe_guide_injection.py"
+SCRIPT = (
+    ROOT
+    / "docs/boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session"
+    / "probe_guide_injection.py"
+)
 SPEC = importlib.util.spec_from_file_location("probe_guide_injection", SCRIPT)
 probe = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = probe

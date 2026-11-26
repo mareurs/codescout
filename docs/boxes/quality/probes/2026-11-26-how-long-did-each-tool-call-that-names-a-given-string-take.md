@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How long did each tool call that names a given string take, from one session transcript?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

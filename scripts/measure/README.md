@@ -35,7 +35,7 @@ than re-deriving it.
   profile-discovery pattern** when `sources.transcript_dirs` is assembled from a live profile
   scan rather than the explicit list this task takes as an argument.
 
-- **`scripts/probe_guide_injection.py`** / **`scripts/probe_guide_section_use.py`**. Both read
+- **`docs/boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py`** / **`scripts/probe_guide_section_use.py`**. Both read
   transcripts across profiles and separate main-session from subagent transcripts, and both
   record that the same `session_id` can appear under two profile directories (49 of 1,705 at
   their 2026-08-27 baseline). **Declined as a dependency** — scoped to guide-injection marker
@@ -43,8 +43,8 @@ than re-deriving it.
   double-count a session id duplicated across profiles; a collision found there is an
   `exclusions` entry (Task 5), not silent absorption.
 
-- **`scripts/friction-probe.py`**, **`scripts/probe_librarian_scope.py`**,
-  **`scripts/probe_entry_read_grain.py`**, and the `analyze-usage` skill's canonical SQL queries.
+- **`scripts/friction-probe.py`**, **`docs/boxes/quality/probes/files/2026-11-26-how-is-the-librarian-scope-surface-used-which-actions/probe_librarian_scope.py`**,
+  **`docs/boxes/quality/probes/files/2026-11-26-where-do-entry-grain-reads-land-and-does-the-reopen-trigger/probe_entry_read_grain.py`**, and the `analyze-usage` skill's canonical SQL queries.
   All read a **live** `.codescout/usage.db` and key joins on `session_id` — never
   `cc_session_id`, which is wrong on roughly a third of rows, the same caveat repeated in all
   three. All also note the table is retention-swept, so a live count is a floor, not a total.

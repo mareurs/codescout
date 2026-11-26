@@ -16,7 +16,7 @@ The short version, because two of them have already produced wrong figures:
     corpus total by 1.17x. This measures the bytes actually between the markers.
 
 Usage:
-    python3 scripts/probe_guide_injection.py [--main-only] [--fix-date YYYY-MM-DD]
+    python3 docs/boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py [--main-only] [--fix-date YYYY-MM-DD]
                                              [--profiles DIR [DIR ...]] [--json]
 """
 from __future__ import annotations

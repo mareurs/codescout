@@ -32,7 +32,7 @@ identically (13,039,494 B, md5 `43c6dd7e...`) under all three of
 ## Why this matters
 
 Any corpus-scale measurement that walks all three profile dirs (as
-`scripts/probe_guide_injection.py` and the ad-hoc join in the 2026-09-11 investigation both
+`docs/boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py` and the ad-hoc join in the 2026-09-11 investigation both
 do) triple-counts these 228 sessions unless explicitly deduped by
 `(parent-session-uuid, filename)` rather than by path. For the guide-injection join this did
 not materially change the final rate (98.1% raw vs 98.4% deduped), but that is not
@@ -83,7 +83,7 @@ Every `*.jsonl` under the three profiles' `projects/` (4,528 files), grouped by 
 
 ## Resolution (probe side)
 
-`scripts/probe_guide_injection.py` already collapsed copies, but keyed on the basename alone, and
+`docs/boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py` already collapsed copies, but keyed on the basename alone, and
 said nothing about how many it dropped. Now:
 
 - `session_key` keys `<uuid>.jsonl` and `agent-<id>.jsonl` on the basename (the same agent id under

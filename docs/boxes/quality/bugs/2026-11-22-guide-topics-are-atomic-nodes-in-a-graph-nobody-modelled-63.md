@@ -481,7 +481,7 @@ corpus-scale delivery census at n = 1,705 unique sessions.
 Raw data, rubric and per-session results:
 `docs/evals/data/2026-08-27-guide-injection/` (10 agent result JSONs,
 `corpus-frame.json`, `truebytes.json`, `rubric-BRIEF.md`).
-Reusable instrument: `scripts/probe_guide_injection.py` (PROBES.md row names its
+Reusable instrument: `docs/boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py` (PROBES.md row names its
 blind spots).
 
 ### Was it used

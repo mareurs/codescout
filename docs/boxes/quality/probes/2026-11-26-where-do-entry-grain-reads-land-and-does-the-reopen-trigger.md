@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Where do entry-grain reads land, and does the reopen trigger of Layer 5a fire?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

@@ -10,7 +10,7 @@ Raw data: [`data/2026-08-27-guide-injection/`](data/2026-08-27-guide-injection/)
 `truebytes.json` (4,194 injections with as-delivered byte counts), and
 `rubric-BRIEF.md`, the brief every agent executed verbatim.
 
-Delivery half is scripted: [`../../scripts/probe_guide_injection.py`](../../scripts/probe_guide_injection.py).
+Delivery half is scripted: [`../boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py`](../boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py).
 The **use** half is not scriptable — it needs judgement over a transcript — so it
 was run by 10 subagents against one shared rubric.
 
@@ -137,7 +137,7 @@ Filed as `../trackers/prompt-surface-measurement-session-log.md` `F-37`.
 ## Re-running it
 
 ```bash
-python3 scripts/probe_guide_injection.py --json > /tmp/delivery.json   # delivery half
+python3 docs/boxes/quality/probes/files/2026-11-26-how-many-bytes-of-guide-does-auto-injection-push-per-session/probe_guide_injection.py --json > /tmp/delivery.json   # delivery half
 ```
 
 For the use half, re-read `data/2026-08-27-guide-injection/rubric-BRIEF.md` and

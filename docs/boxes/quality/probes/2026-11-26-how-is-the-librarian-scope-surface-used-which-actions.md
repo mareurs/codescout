@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: 'How is the librarian scope surface used: which actions, explicit or omitted, requested against applied?'
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

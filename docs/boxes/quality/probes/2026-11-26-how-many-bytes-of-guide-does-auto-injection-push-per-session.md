@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How many bytes of guide does auto-injection push per session, and which topics and tools cause it?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:
