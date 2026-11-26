@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: AMD sparse embedder leaves semantic search unavailable while its router stays running
 anchors:
 - docker-compose.yml sha256:5cd7065ef1dbb10682c2caf76a4801dfee54e3f962d8b1d59881096d55273003
@@ -9,6 +9,7 @@ entry_kind: bug
 last_observed: 2026-11-26
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> zombie codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
 severity: medium
 status_since: 2026-11-26
 unverified: What caused the Python ROCm backend to stop or fail is unverified.
@@ -81,5 +82,7 @@ Pending.
 None for this filing. Direct HTTP and the live MCP query were exercised. A regression check needs to distinguish router liveness from successful sparse embedding after loss of the model backend.
 
 ## Resume
+
+Re-checked 2026-11-26 19:21 UTC on HEAD 79e37d6ef: the container started 09:26:34 UTC is healthy, `/health` and `/embed_sparse` return 200, `docker logs` shows 0 connection refusals since 09:27 UTC, and the kernel journal shows no GPU reset since. The bug is not reproduced, so it is `zombie`. Option held back: a watchdog that restarts the container when it turns unhealthy, because `unless-stopped` acts only on container exit. Take it after a second outage that follows a GPU reset.
 
 Capture the model backend's startup or exit evidence when reproducing under its launcher. Verify recovery with a real sparse request and the same MCP semantic search.
