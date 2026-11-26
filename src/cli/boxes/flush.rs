@@ -87,24 +87,19 @@ pub struct FlushReport {
     pub moved: Option<String>,
 }
 
-/// Whether the session `sid` holds a publish hold (`refs/holds/<sid>` in the repository at
-/// `root`). An id that is not a session id, or a lookup that fails for any reason other than "no
-/// such ref", counts as held: a flush must not publish what a hold may cover.
+/// Whether the owner holds a publish hold. Invalid owners and lookup failures
+/// count as held so a flush cannot publish a chain whose hold could not be checked.
 pub fn hold_exists(root: &Path, sid: &str) -> bool {
-    // The session id grammar of `scripts/publish-identity.sh`: letters, digits and `-`.
-    let usable = !sid.is_empty()
-        && !sid.starts_with('-')
-        && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    if !usable {
+    let (namespace, id) = Session::codex_root(sid).map_or(("", sid), |id| ("_codex/", id));
+    if !Session::valid_owner_id(id) {
         return true;
     }
-    let name = format!("refs/holds/{sid}");
+    let name = format!("refs/holds/{namespace}{id}");
     match batch::git(root)
         .args(["show-ref", "--exists", &name])
         .output()
     {
-        // `--exists` exits 0 for a ref that exists and 2 for one that does not; anything else
-        // (no repository, a git without `--exists`) is a lookup that failed.
+        // 0 means the ref exists, 2 means it is absent. Other exits are lookup failures.
         Ok(out) => out.status.code() != Some(2),
         Err(_) => true,
     }
@@ -301,6 +296,10 @@ pub(super) fn swept_sessions(
 ) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     for sid in set.by_session.keys() {
+        // Claude registry liveness cannot establish whether a Codex owner is gone.
+        if Session::codex_root(sid).is_some() {
+            continue;
+        }
         let name = format!("{BATCH_DIR}/{sid}.jsonl");
         let modified = std::fs::metadata(root.join(&name)).and_then(|m| m.modified());
         let quiet = |m: SystemTime| now.duration_since(m).is_ok_and(|age| age >= SWEEP_QUIET);
@@ -448,7 +447,13 @@ fn co_authors(who: &Flusher, chains: &[&Chain]) -> Vec<String> {
         // names the caller, so every swept session is a co-author.
         Flusher::DeadSweep => {}
     }
-    sessions.into_iter().collect()
+    sessions
+        .into_iter()
+        .map(|owner| match Session::codex_root(&owner) {
+            Some(root) => format!("codex:{root}"),
+            None => owner,
+        })
+        .collect()
 }
 
 /// The repository has no commit yet: a refusal of the flush, which commits on top of `HEAD`.
@@ -473,7 +478,8 @@ pub const FLUSH_USAGE: &str = concat!(
     "codescout box flush [--project <root>] [--session <id>] [--json]\n",
     "  commit the entries this session wrote in batched boxes in one commit, and the entries of\n",
     "  sessions that are gone in another\n",
-    "  the session is CLAUDE_CODE_SESSION_ID; --session must name the same id\n",
+    "  the root is CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID; --session may repeat it\n",
+    "  flush Codex records from their owning session\n",
     "  --project <root> goes before --session <id>: the words after --session belong to flush\n",
     "  the lines of the sweep of gone sessions start with `sweep: `\n",
     "  the dropped count adds the paths of both runs\n",
@@ -537,28 +543,26 @@ pub(super) fn parse_words(words: &[String]) -> Result<Ask, String> {
     })
 }
 
-/// The session the flush is for: the id of the environment. The repository's commit hooks stamp
-/// `Session-Id` from the environment, so a flush for another id would name that session nowhere:
-/// `--session` may only repeat the environment id. The error is the reason of a `NOT DONE` line.
+/// The commit hooks attribute the flush to its native root. An explicit flag may
+/// repeat that root but cannot stand in for it or select a different owner.
 pub(super) fn session_for(flag: Option<&str>, env_id: Option<&str>) -> Result<String, String> {
-    match (flag, env_id) {
-        (None, Some(env)) => Ok(env.to_string()),
-        (Some(flag), Some(env)) if flag == env => Ok(env.to_string()),
-        (Some(flag), Some(env)) => Err(format!(
-            "flush needs a session id; --session {flag} differs from CLAUDE_CODE_SESSION_ID {env}, \
-             and the commit hooks stamp Session-Id from the environment, so a flush for {flag} \
-             would name that session nowhere"
-        )),
-        (Some(flag), None) => Err(format!(
-            "flush needs a session id; CLAUDE_CODE_SESSION_ID is not set, and --session {flag} \
-             cannot stand in for it: the commit hooks stamp Session-Id from the environment"
-        )),
-        (None, None) => Err(
-            "flush needs a session id; CLAUDE_CODE_SESSION_ID is not set, so run \
-                             it inside a Claude Code session"
-                .into(),
-        ),
+    let Some(owner) = env_id else {
+        let why = "no unambiguous root session from CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID";
+        return Err(match flag {
+            Some(flag) => {
+                format!("flush needs a session id; {why}; --session {flag} cannot stand in for it")
+            }
+            None => format!("flush needs a session id; {why}; run it inside the owning session"),
+        });
+    };
+    let root = Session::codex_root(owner).unwrap_or(owner);
+    if let Some(flag) = flag.filter(|flag| *flag != root) {
+        return Err(format!(
+            "flush needs a session id; --session {flag} differs from the native root {root}; \
+             commit hooks stamp Session-Id from CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID"
+        ));
     }
+    Ok(owner.to_string())
 }
 
 /// The flush of the session `id`, then a sweep of the sessions that are gone. The sweep runs only
@@ -753,6 +757,9 @@ pub(super) async fn flush_run(args: &BoxArgs, cwd: &Path, session: &Session) -> 
 pub(super) fn liveness_from(home: Option<PathBuf>) -> Box<dyn Fn(&str) -> Liveness> {
     let registry: std::cell::OnceCell<Option<SessionRegistry>> = std::cell::OnceCell::new();
     Box::new(move |sid: &str| {
+        if Session::codex_root(sid).is_some() {
+            return Liveness::Unknown;
+        }
         let loaded = registry.get_or_init(|| {
             home.as_ref()
                 .map(|home| SessionRegistry::load(&default_profile_dirs(home)))
@@ -1153,6 +1160,21 @@ mod tests {
             file_text(&t, "running").is_some(),
             "a live session is not swept"
         );
+    }
+
+    #[test]
+    fn an_old_codex_batch_waits_for_its_own_flush() {
+        let t = repo();
+        add(&t, "_codex-root", A, "codex\n", 1);
+        let later = SystemTime::now() + SWEEP_QUIET + Duration::from_secs(60);
+        let liveness = |_: &str| Liveness::Unknown;
+        let report = run(&t, &Flusher::DeadSweep, &liveness, later).unwrap();
+        assert!(report.committed.is_empty());
+        assert!(file_text(&t, "_codex-root").is_some());
+
+        let report = run_session(&t, "_codex-root");
+        assert_eq!(report.committed, vec![A.to_string()]);
+        assert!(file_text(&t, "_codex-root").is_none());
     }
 
     // mutation: skip the hold check for the session's own flush (the sweep keeps its own check).

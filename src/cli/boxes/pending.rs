@@ -46,11 +46,6 @@ pub(super) struct Pending {
     pub notes: Vec<String>,
 }
 
-/// The first eight characters of a session id.
-fn sid8(sid: &str) -> String {
-    sid.chars().take(8).collect()
-}
-
 /// The pending records and the stuck paths of the repository at `root`, judged against its current
 /// `HEAD` and working tree: the inputs a flush uses. Nothing is written. A state that cannot be
 /// read is a note, never an error: a view always works.
@@ -139,7 +134,10 @@ impl Pending {
     pub(super) fn root_text(&self) -> String {
         let mut t = String::new();
         for (sid, n) in self.sessions.iter().take(ROOT_SHOWN) {
-            t.push_str(&format!("pending: {n} records of session {}\n", sid8(sid)));
+            t.push_str(&format!(
+                "pending: {n} records of session {}\n",
+                super::Session::short_label(sid)
+            ));
             if let Some(why) = self.failure_of(sid) {
                 let line = format!("flush failed: {why}");
                 t.push_str(&format!("{}\n", one_line_bytes(&line, ROOT_LINE_BYTES)));

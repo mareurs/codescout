@@ -575,6 +575,17 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 if let Some(file) = unread_named(&loaded.unread, &opts.entry, false) {
                     return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
                 }
+                if key == super::root::ROOT_LEDGER && !opts.entry.trim().is_empty() {
+                    let wanted = &opts.entry;
+                    return Ok(not_done(
+                        json,
+                        &format!(
+                            "no entry matches {wanted:?} in {key} ({} live, terminal and archived entries searched); \
+                             use `codescout box find \"<title or body fragment>\"`, then `codescout box <box>/<collection> show <entry>`",
+                            all.len()
+                        ),
+                    ));
+                }
             }
             return Ok(not_done(json, &why));
         }

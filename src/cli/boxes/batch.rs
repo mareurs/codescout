@@ -453,7 +453,7 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
     }
     let path = &chain.path;
     if let Some(r) = chain.records.iter().find(|r| held(&r.session)) {
-        let sid: String = r.session.chars().take(8).collect();
+        let sid = super::Session::short_label(&r.session);
         return Verdict::Stuck(format!(
             "the hold of session {sid} keeps {path}; it commits after \
                  `scripts/hold-publish.sh release`, and no other session may commit it"

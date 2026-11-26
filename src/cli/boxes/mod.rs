@@ -1050,6 +1050,29 @@ fn box_result(verb: &str, code: i32, reason: &str) -> anyhow::Result<serde_json:
     } else {
         code
     };
+    // Git hooks can print a screen of passes before the refusal. Keep that output on
+    // the terminal and leave the bounded usage reason for the failure and its details.
+    if let Some((prefix, hooks)) = ["not committed: git commit refused:", "git commit refused:"]
+        .into_iter()
+        .find_map(|prefix| reason.strip_prefix(prefix).map(|hooks| (prefix, hooks)))
+    {
+        let detail = hooks
+            .lines()
+            .filter(|line| {
+                !["Passed", "Skipped", "Skipped (no files to check)"]
+                    .into_iter()
+                    .any(|status| {
+                        line.trim_end().strip_suffix(status).is_some_and(|padding| {
+                            padding.ends_with("...") || padding.ends_with("  ")
+                        })
+                    })
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !detail.trim().is_empty() {
+            return crate::usage::door::run_result(code, &format!("{prefix} {}", detail.trim()));
+        }
+    }
     crate::usage::door::run_result(code, reason)
 }
 
@@ -1142,7 +1165,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         &done,
         &started_at,
         timer.elapsed(),
-        session.id.as_deref(),
+        session.native_id(),
         before.as_ref(),
     );
     let out = done.outcome;

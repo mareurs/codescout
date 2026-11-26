@@ -182,7 +182,7 @@ pub fn core_line() -> String {
     format!("core: {} (codescout box help)\n", core_names())
 }
 
-/// The Claude Code session a `codescout box` call runs in, and where its ledgers live.
+/// The native session a `codescout box` call runs in, and where its ledgers live.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Session {
     /// The session id; `None` outside a session.
@@ -205,22 +205,59 @@ impl Session {
         Session::default()
     }
 
-    /// The session of this process: `CLAUDE_CODE_SESSION_ID`, and the directory the MCP server
-    /// keeps its guide ledgers in. A subagent shares its parent's id, so it shares its ledger.
+    /// Resolve the native root once. A Codex child uses its root session, and two
+    /// simultaneous native roots leave no unambiguous owner.
     pub fn from_env() -> Session {
-        Session::new(
-            std::env::var("CLAUDE_CODE_SESSION_ID").ok(),
-            crate::cli::call::guide_hints_dir(),
-        )
+        let native = |name| std::env::var(name).ok().filter(|id| !id.is_empty());
+        let id = match (native("CLAUDE_CODE_SESSION_ID"), native("CODEX_SESSION_ID")) {
+            (Some(id), None) if Self::codex_root(&id).is_none() => Some(id),
+            (None, Some(id)) if Self::valid_owner_id(&id) => {
+                Some(format!("{}{id}", Self::CODEX_BATCH_PREFIX))
+            }
+            _ => None,
+        };
+        Session::new(id, crate::cli::call::guide_hints_dir())
+    }
+
+    // The prefix is outside the legacy owner grammar and safe as a filename on Windows.
+    const CODEX_BATCH_PREFIX: &str = "_codex-";
+
+    pub(super) fn codex_root(owner: &str) -> Option<&str> {
+        owner.strip_prefix(Self::CODEX_BATCH_PREFIX)
+    }
+
+    pub(super) fn valid_owner_id(id: &str) -> bool {
+        !id.is_empty()
+            && !id.starts_with('-')
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }
+
+    /// The usage database stores the native root without a harness qualifier.
+    pub(super) fn native_id(&self) -> Option<&str> {
+        self.id
+            .as_deref()
+            .map(|owner| Self::codex_root(owner).unwrap_or(owner))
+    }
+
+    /// A short owner label for CLI views.
+    pub(super) fn short_label(owner: &str) -> String {
+        if let Some(root) = Self::codex_root(owner) {
+            format!("codex:{}", root.chars().take(8).collect::<String>())
+        } else {
+            owner.chars().take(8).collect()
+        }
     }
 }
 
-/// Whether this is the first `codescout box` call of `session`, which records it. `false` with no
-/// session id. The record is a guide ledger of its own, `box-<session id>`, beside the door's
-/// `door-<session id>`: one writer per file. Each call refreshes its stamp, so the ledger's idle
-/// age is the time since the last box call, which is what the ledger's garbage collection reads.
+/// Record the first `codescout box` call that earns the Claude Code guide card.
+/// Codex batch ownership does not change the stdout of its box commands.
+/// The ledger `box-<session id>` refreshes its stamp on each call for idle cleanup.
 pub fn first_box_call(session: &Session) -> bool {
-    let Some(id) = session.id.as_deref() else {
+    let Some(id) = session
+        .id
+        .as_deref()
+        .filter(|id| Session::codex_root(id).is_none())
+    else {
         return false;
     };
     GuideLedger::load(&format!("box-{id}"), session.hints_dir.clone()).insert(CARD_TOPIC.into())

@@ -55,6 +55,9 @@ impl Recorder {
     /// registry that cannot be read is no pid: it never fails a write.
     fn pid(&self) -> Option<i64> {
         let (sid, home) = (self.session.as_deref()?, self.home.as_deref()?);
+        if super::Session::codex_root(sid).is_some() {
+            return None;
+        }
         let registry = SessionRegistry::load(&default_profile_dirs(home));
         match liveness_of(&registry.resolve(sid, &RealProcProbe)) {
             Liveness::Live { pid } => Some(pid),

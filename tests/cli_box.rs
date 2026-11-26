@@ -89,7 +89,9 @@ fn box_command_with(
         .env_remove("CODESCOUT_EMBEDDING_MODEL")
         .env_remove("CODESCOUT_EMBEDDER_MODEL")
         .env_remove("CODESCOUT_EMBED_MODEL")
-        .env_remove("CODESCOUT_DERIVED_WRITES");
+        .env_remove("CODESCOUT_DERIVED_WRITES")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID");
     for (name, value) in extra {
         cmd.env(name, value);
     }
@@ -268,6 +270,8 @@ fn boxed_stdin(fx: &Fixture, args: &[&str], input: &str) -> Output {
         .env_remove("LIBRARIAN_EMBED_API_KEY")
         .env_remove("CODESCOUT_SESSION_ID")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -4217,6 +4221,8 @@ fn door(fx: &Fixture, input: &serde_json::Value) -> Output {
         .env_remove("LIBRARIAN_EMBED_API_KEY")
         .env_remove("CODESCOUT_SESSION_ID")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap()
@@ -8525,6 +8531,155 @@ fn keyless_find_searches_every_box_and_runtime_find_only_the_ledger() {
             .any(|l| l.starts_with("runtime  ") && l.ends_with("  Lock wait")),
         "{shown}"
     );
+}
+
+#[test]
+fn regression_box_show_root_miss_teaches_the_scoped_read_after_find() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    let found = boxed(&fx, &["find", "lock"]);
+    assert_eq!(found.status.code(), Some(0), "{}", text(&found.stderr));
+    assert!(text(&found.stdout).contains("aa  2026-11-10-lock"));
+
+    let missed = boxed(&fx, &["show", "2026-11-10-lock"]);
+    let hint = text(&missed.stdout);
+    assert_eq!(missed.status.code(), Some(2), "{hint}");
+    assert!(hint.contains("runtime/runtime"), "{hint}");
+    assert!(hint.contains("codescout box find"), "{hint}");
+    assert!(
+        hint.contains("codescout box <box>/<collection> show"),
+        "{hint}"
+    );
+
+    let shown = boxed(&fx, &["aa/aa", "show", "2026-11-10-lock"]);
+    assert_eq!(shown.status.code(), Some(0), "{}", text(&shown.stdout));
+}
+
+#[test]
+fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
+    let fx = fixture();
+    committing_box(&fx);
+    let hook = fx.root.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let mut script = String::from("#!/bin/sh\n");
+    for check in 0..10 {
+        script.push_str(&format!(
+            "printf '%s\\n' 'Unrelated check {check}............................................Passed'\n"
+        ));
+    }
+    script.push_str("printf '%s\\n' 'artifact ids resolve...............................................Failed' '- hook id: dead-artifact-ids' 'dead-artifact-ids: REFUSED — fix reference missing-id-123'\nexit 1\n");
+    std::fs::write(&hook, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    with_usage_db(&fx);
+
+    let out = boxed(
+        &fx,
+        &[
+            "l",
+            "add",
+            r#"{"kind":"f","title":"Controlled hook refusal","body":"fixture"}"#,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{} {}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let output = format!("{} {}", text(&out.stdout), text(&out.stderr));
+    assert!(output.contains("Unrelated check 0"), "{output}");
+    assert!(output.contains("fix reference missing-id-123"), "{output}");
+    let rows = box_rows(&fx);
+    let row = rows.last().expect("box result recorded");
+    assert_eq!(row.outcome, "error");
+    let reason = row.error_msg.as_deref().expect("commit failure reason");
+    assert!(reason.contains("fix reference missing-id-123"), "{reason}");
+    assert!(!reason.contains("Unrelated check 0"), "{reason}");
+}
+
+#[test]
+fn regression_box_flush_uses_the_native_codex_root_for_a_batched_write() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let codex = |args: &[&str]| {
+        box_command_with(&fx, &fx.root, None, args, &[])
+            .env("CODEX_SESSION_ID", "codex-root-test")
+            .env("CODEX_THREAD_ID", "codex-child-test")
+            .output()
+            .unwrap()
+    };
+    let before = commit_count(&fx);
+    let add = codex(&[
+        "l",
+        "add",
+        r#"{"kind":"f","title":"Codex batched","body":"fixture"}"#,
+    ]);
+    assert_eq!(
+        add.status.code(),
+        Some(0),
+        "{} {}",
+        text(&add.stdout),
+        text(&add.stderr)
+    );
+    assert!(
+        !text(&add.stdout).contains("box core:"),
+        "{}",
+        text(&add.stdout)
+    );
+    assert_eq!(
+        commit_count(&fx),
+        before,
+        "a Codex-owned batched add must wait for flush"
+    );
+
+    // The same unqualified root can also own a Claude batch, with a different hold namespace.
+    recorded_write(&fx, "codex-root-test", "bugs", BUG_A, "Claude batch\n", 1);
+    let hold = "refs/holds/_codex/codex-root-test";
+    git(&fx.root, &["update-ref", hold, "HEAD"]);
+    let held = codex(&["flush"]);
+    assert_eq!(held.status.code(), Some(0), "{}", text(&held.stdout));
+    assert!(
+        text(&held.stdout).contains("the hold of session codex:"),
+        "{}",
+        text(&held.stdout)
+    );
+    assert_eq!(commit_count(&fx), before);
+    git(&fx.root, &["update-ref", "-d", hold]);
+
+    let flush = codex(&["flush", "--session", "codex-root-test"]);
+    let shown = text(&flush.stdout);
+    assert_eq!(
+        flush.status.code(),
+        Some(0),
+        "{shown} {}",
+        text(&flush.stderr)
+    );
+    assert!(shown.contains("committed 1 entries"), "{shown}");
+    assert_eq!(commit_count(&fx), before + 1);
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs/boxes/l"]),
+        ""
+    );
+    assert!(session_records(&fx, "codex-root-test").is_some());
+    assert_ne!(git(&fx.root, &["status", "--porcelain", "--", BUG_A]), "");
+    let again = codex(&["flush"]);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stdout));
+    assert_eq!(text(&again.stdout), "nothing to commit\n");
+}
+
+#[test]
+fn regression_box_flush_refuses_ambiguous_native_roots() {
+    let fx = flush_fixture();
+    let out = box_command_with(&fx, &fx.root, Some("same-root"), &["flush"], &[])
+        .env("CODEX_SESSION_ID", "same-root")
+        .output()
+        .unwrap();
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("unambiguous root session"), "{shown}");
 }
 
 #[test]
