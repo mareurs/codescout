@@ -37,6 +37,10 @@ The native completion stored `command = ["/usr/bin/bash", "-lc", "... > shadow.m
 
 Recovery of this observed shell writer is distinct from certifying complete execution for the enclosing `functions.exec` cell. The latter still needs a native checkpoint and a participating ownership fence. See [[2026-11-26-codex-code-mode-writes-stay-unknown-after-cold-resume]].
 
+## Direct shell comparison
+
+A second live Codex 0.172.0 probe called `exec_command` directly and wrote a relative path from a working directory with a space. Both the response `function_call.call_id` and native `CommandExecution.id` were `call_probe_write`. The completed record represented the working directory as a `file://` URI ending in `/nested%20folder`. The response-level reader attributed the file to the correct root before and after resume, but `CommandExecution` independently added the unsupported-item gap, so the verdict stayed `UNKNOWN` in both checks. The shell digest therefore has two behaviors to verify: use the matching IDs to reconcile the direct duplicate, and recover the observed nested writer when only the native item exists.
+
 ## Fix
 
 Pending.
