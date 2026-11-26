@@ -820,6 +820,21 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection only; r
     }
 
     #[test]
+    fn a_suspect_deferred_entry_that_is_not_due_is_hot_for_that_alone() {
+        // A law at `in-force` is `deferred`: it is not hot until its revisit date, but a stale
+        // anchor makes it hot with the reason.
+        let anchor = "anchor src/lib.rs#alpha changed";
+        let entries = [
+            ("a-later", entry("later", "2026-10-01", "2026-10-30", "")),
+            ("b-later", entry("later", "2026-10-01", "2026-10-30", "")),
+        ];
+        let v = view_with(&readme(""), &entries, &[("a-later", anchor)]);
+        assert_eq!(keys(&v), ["a-later"]);
+        assert_eq!(v.entries[0].reason, HotReason::Suspect);
+        assert_eq!(v.entries[0].suspect.as_deref(), Some(anchor));
+    }
+
+    #[test]
     fn the_hot_view_keeps_a_suspect_entry_under_the_cap() {
         let entries = [
             ("new-a", entry("open", "2026-11-09", "2026-11-09", "")),
