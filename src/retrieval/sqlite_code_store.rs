@@ -270,50 +270,54 @@ impl CodeVectorStore for SqliteVecCodeStore {
         // `language` and `file_path` live in the JOINed code_chunk, not the vec0
         // table, so neither exclusion can be pushed into the KNN (the server stack
         // pre-filters both inside the search). vec0 returns exactly `k` nearest by
-        // distance, so when either list is non-empty we widen `k` to give the
-        // post-filter headroom and avoid under-returning when excluded
-        // languages/paths dominate the neighborhood. The caller (`SearchOpts`)
-        // already overfetches; this is extra cushion. Exact parity would require
-        // storing language and file_path as vec0 metadata columns.
-        let k = if exclude_languages.is_empty() && exclude_paths.is_empty() {
-            limit
-        } else {
-            limit.saturating_mul(4)
-        };
+        // distance, so when the post-filter leaves fewer than `limit` rows and vec0
+        // returned a full `k`, more rows may exist: double `k` and ask again. The
+        // loop ends when `limit` rows survive or vec0 returns fewer than `k` (the
+        // project has nothing more). Exact parity would require storing language
+        // and file_path as vec0 metadata columns.
         let mut stmt = conn.prepare(
             "SELECT v.distance, c.chunk_id, c.file_path, c.language, c.start_line, c.end_line, c.content
                  FROM code_vec v JOIN code_chunk c ON c.chunk_id = v.chunk_id
                 WHERE v.embedding MATCH vec_f32(?1) AND k = ?3 AND c.project_id = ?2
                 ORDER BY v.distance",
         )?;
-        let rows = stmt
-            .query_map(
-                rusqlite::params![dense_blob(dense), project_id, k as i64],
-                |row| {
-                    let distance: f64 = row.get(0)?;
-                    Ok((
-                        distance,
-                        Hit {
-                            chunk_id: row.get(1)?,
-                            file_path: row.get(2)?,
-                            start_line: row.get(4)?,
-                            end_line: row.get(5)?,
-                            content: row.get(6)?,
-                            score: 1.0 / (1.0 + distance as f32),
-                            rerank_score: None,
-                        },
-                        row.get::<_, String>(3)?, // language
-                    ))
-                },
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows
-            .into_iter()
-            .filter(|(_, hit, lang)| {
-                !exclude_languages.contains(lang) && !exclude_paths.contains(&hit.file_path)
-            })
-            .map(|(_, hit, _)| hit)
-            .collect())
+        let mut k = limit;
+        loop {
+            let rows = stmt
+                .query_map(
+                    rusqlite::params![dense_blob(dense), project_id, k as i64],
+                    |row| {
+                        let distance: f64 = row.get(0)?;
+                        Ok((
+                            distance,
+                            Hit {
+                                chunk_id: row.get(1)?,
+                                file_path: row.get(2)?,
+                                start_line: row.get(4)?,
+                                end_line: row.get(5)?,
+                                content: row.get(6)?,
+                                score: 1.0 / (1.0 + distance as f32),
+                                rerank_score: None,
+                            },
+                            row.get::<_, String>(3)?, // language
+                        ))
+                    },
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let fetched = rows.len();
+            let mut kept: Vec<Hit> = rows
+                .into_iter()
+                .filter(|(_, hit, lang)| {
+                    !exclude_languages.contains(lang) && !exclude_paths.contains(&hit.file_path)
+                })
+                .map(|(_, hit, _)| hit)
+                .collect();
+            if kept.len() >= limit || fetched < k {
+                kept.truncate(limit);
+                return Ok(kept);
+            }
+            k = k.saturating_mul(2).max(1);
+        }
     }
 
     async fn project_index_stats(
@@ -752,12 +756,12 @@ mod tests {
         assert_eq!(hits[0].file_path, "a.rs");
     }
 
-    /// Pins the `k`-widening in `query`: vec0 returns exactly `k` nearest by raw
+    /// Pins the `k` loop in `query`: vec0 returns exactly `k` nearest by raw
     /// distance, so if the excluded chunk occupies one of the nearest `limit`
     /// slots, a naive fetch of exactly `limit` candidates would post-filter down
     /// to `limit - 1` even though enough non-excluded chunks exist to fill
-    /// `limit`. Widening `k` when `exclude_paths` is non-empty is what prevents
-    /// that under-return (sqlite_code_store.rs query, the `k` computation).
+    /// `limit`. Refetching with a larger `k` when the post-filter leaves the page short is
+    /// what prevents that under-return (sqlite_code_store.rs query, the `k` loop).
     #[tokio::test]
     async fn real_vec0_path_exclusion_does_not_starve_the_post_filter() {
         let tmp = tempfile::tempdir().unwrap();
@@ -822,6 +826,53 @@ mod tests {
          fetch (no k widening) would return only 3 because the excluded \
          chunk occupies the nearest slot"
         );
+    }
+
+    /// An exclusion list that covers the whole nearest neighbourhood must still
+    /// leave a full page: the 8 nearest chunks are all excluded, `limit` is 2, and
+    /// the old fixed `k = limit * 4` fetched only those 8.
+    #[tokio::test]
+    async fn exclusions_that_dominate_the_neighbourhood_still_fill_the_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+
+        // 20 chunks at strictly increasing L2 distance from the query [1.0, 0.0].
+        let chunks: Vec<_> = (0..20)
+            .map(|i| {
+                let off = 0.02 * i as f32;
+                (
+                    payload(
+                        &format!("p:f{i}.rs:h{i}"),
+                        "proj",
+                        &format!("f{i}.rs"),
+                        "rust",
+                        &format!("h{i}"),
+                    ),
+                    embed(vec![1.0 - off, off]),
+                )
+            })
+            .collect();
+        store.upsert_chunks("c", &chunks).await.unwrap();
+
+        let excluded: Vec<String> = (0..8).map(|i| format!("f{i}.rs")).collect();
+        let hits = store
+            .query(
+                "c",
+                "proj",
+                &[1.0, 0.0],
+                &empty_sparse(),
+                2,
+                3.0,
+                true,
+                &[],
+                &excluded,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(hits.len(), 2, "12 non-excluded chunks exist: {hits:?}");
+        assert!(hits.iter().all(|h| !excluded.contains(&h.file_path)));
+        assert_eq!(hits[0].file_path, "f8.rs", "nearest live chunk first");
     }
 
     #[tokio::test]
