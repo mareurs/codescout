@@ -43,4 +43,4 @@ The probes of this box. A probe is a script that measures; it is not a box verb.
 - A script that needs a package the Python environment does not have says so in its first lines.
 - A probe reads; a script that writes states it in **Measures** and takes `--apply` or `--dry-run`.
 - Give every entry at least one topic. Reuse a topic that `codescout box list` shows.
-- Tag every entry `probe`. That tag is the index of the probes of every box: `codescout box find "Measures" --tag probe`.
+- Tag every entry `probe`, in a second call, because `add` has no `tags` key: `codescout call doc '{"action":"update","id":"<entry-key>","patch":{"tags":["probe"]}}'`. The tag is the index of the probes of every box: `codescout box find "Measures" --tag probe` (`--all` adds the retired ones).

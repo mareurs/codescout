@@ -2,6 +2,8 @@
 kind: entry
 status: retired
 title: How often does Python reach a symbol under a different name (from X import Y as Z)?
+tags:
+- probe
 closed: 2026-11-26
 created: 2026-11-26
 entry_kind: probe

@@ -2,6 +2,8 @@
 kind: entry
 status: retired
 title: How often is a callable reached by a string (getattr, dict lookup, config key)?
+tags:
+- probe
 closed: 2026-11-26
 created: 2026-11-26
 entry_kind: probe
