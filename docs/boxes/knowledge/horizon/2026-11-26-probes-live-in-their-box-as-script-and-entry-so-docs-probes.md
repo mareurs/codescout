@@ -19,11 +19,13 @@ when: now
 - 39 script rows in `docs/PROBES.md`; every script exists. 46 files match `scripts/probe*`.
 - A box verb is `<verb>.py` only, runs through `codescout py`, writes only through the door and needs a test in its box folder. None of the 29 `scripts/probe*.py` imports `codescout`. 13 tests `tests/test_probe_*.py` load their script from `scripts/`.
 - Five probes are shell: `mutation-probe.sh`, `stale-servers.sh`, `peer-sessions.sh`, `sweep-bm25-boost.sh`, `post-index-change-stage-log.sh`. `bundled/file-provenance.py` (159 citations) and `bundled/attribute-red.py` (48) are cited by path from hooks and plugins.
-- Three probes look dead: `probe_import_rename_density.py` and `probe_string_dispatch.py` (0 citations, last touched 2026-08-26), `probe_dependency_vectors.py` (1 citation). Each needs its row read before it is deleted.
+- Audit of 2026-11-27 (citations outside archive and research documents only): `probe-double-frontmatter` (run: 0 files found), `probe_import_rename_density` and `probe_string_dispatch` (one-off measurements) are retired. `probe_dependency_vectors` stays: the memory `eval-design` cites it. `probe-chunk-coord-drift` has 0 citations and is alive: run on 2026-11-27 it found 152 of 7747 chunks with drift.
 
 **What is missing:**
 - A place in each box for a probe entry (a kind or a collection) and the rule for where the script of a probe lives. The first decision is that it is a script/probe, not a verb.
 - The batches: 0 rules and lookup table, 1 hooks and gates, 2 tool and guide use, 3 retrieval and LSP, 4 provenance and sessions, 5 ledger and document health, 6 infrastructure, 7 librarian scans, skills and cross-repo rows, 8 deletions.
 - The repoint of the citations of `docs/PROBES.md` (`CLAUDE.md`, an anchored entry of `knowledge/laws`) with `codescout box repoint`.
 
-**Next step:** pilot batch 5 (ledger and document health; its probes have 3 to 5 citations each), then judge the cost and go on with the other batches.
+**Done 2026-11-27:** the template `probes`; `runtime/probes` and `knowledge/probes` (the probes go to the box of their domain); `probe-ledger-entry-loss` and `architecture-boundary-probe` moved with their script; three probes retired. The index of every box: `codescout box find "Measures" --tag probe`.
+
+**Next step:** the other batches, one probe at a time: read the row, check that the script has no sibling import (`probe-backticked-count`, `probe-cluster-census` and `probe-caveat-density` load `scripts/pre-commit-ledger-counts.py`), move or retire it, repoint its test. Shell probes and `bundled/` scripts keep their place and get an entry.
