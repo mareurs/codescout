@@ -1,0 +1,29 @@
+---
+kind: entry
+status: open
+title: Probes live in their box as script and entry, so docs/PROBES.md stops growing
+created: 2026-11-26
+entry_kind: idea
+log:
+- '2026-11-26 open created codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
+source: operator, 2026-11-27
+status_since: 2026-11-26
+when: now
+---
+
+**What:** Each box holds the probes of its own domain: the script and an entry that says what it measures, how to run it and what it does not check. A probe is a script that measures; it is not a box verb. `docs/PROBES.md` is split into batches and ends as a short pointer.
+
+**Why it matters:** `docs/PROBES.md` is 316 lines and grows with every probe (last edited 2026-11-26 for `probe_ack_gates`). Its 39 standalone-script rows hold 1 to 7 KB each, and the page cannot be searched by meaning or read one probe at a time. A box entry can.
+
+**What exists today (checked 2026-11-27):**
+- 39 script rows in `docs/PROBES.md`; every script exists. 46 files match `scripts/probe*`.
+- A box verb is `<verb>.py` only, runs through `codescout py`, writes only through the door and needs a test in its box folder. None of the 29 `scripts/probe*.py` imports `codescout`. 13 tests `tests/test_probe_*.py` load their script from `scripts/`.
+- Five probes are shell: `mutation-probe.sh`, `stale-servers.sh`, `peer-sessions.sh`, `sweep-bm25-boost.sh`, `post-index-change-stage-log.sh`. `bundled/file-provenance.py` (159 citations) and `bundled/attribute-red.py` (48) are cited by path from hooks and plugins.
+- Three probes look dead: `probe_import_rename_density.py` and `probe_string_dispatch.py` (0 citations, last touched 2026-08-26), `probe_dependency_vectors.py` (1 citation). Each needs its row read before it is deleted.
+
+**What is missing:**
+- A place in each box for a probe entry (a kind or a collection) and the rule for where the script of a probe lives. The first decision is that it is a script/probe, not a verb.
+- The batches: 0 rules and lookup table, 1 hooks and gates, 2 tool and guide use, 3 retrieval and LSP, 4 provenance and sessions, 5 ledger and document health, 6 infrastructure, 7 librarian scans, skills and cross-repo rows, 8 deletions.
+- The repoint of the citations of `docs/PROBES.md` (`CLAUDE.md`, an anchored entry of `knowledge/laws`) with `codescout box repoint`.
+
+**Next step:** pilot batch 5 (ledger and document health; its probes have 3 to 5 citations each), then judge the cost and go on with the other batches.
