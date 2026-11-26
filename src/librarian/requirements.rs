@@ -761,6 +761,28 @@ min_section_chars = 40
             "the commit hook and `.codescout/requirements.toml` disagree about the Class fit rule"
         );
     }
+
+    /// The class-fit policy covers the legacy `kind: bug` files of `docs/issues/` only. A bugs-box
+    /// entry has `kind: entry`, so the LIVE policy file must not match it: the file's SCOPE comment
+    /// says so (decision of 2026-11-26). Adding a requirement for `entry` makes this test fail, and
+    /// with it the decision to end the scope statement.
+    #[test]
+    fn the_live_policy_does_not_apply_to_a_bugs_box_entry() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let reqs = load(root).expect("the repository's own requirements file must parse");
+        assert!(
+            reqs.iter().any(|r| r.kind == "bug"),
+            "the policy file must still declare the legacy `bug` requirement; the check would be vacuous"
+        );
+        enforce_on_create(
+            root,
+            "entry",
+            &[],
+            "## Summary\n\nA bug with no class fit.\n",
+        )
+        .expect("a `kind: entry` artifact has no class-fit requirement");
+    }
+
     /// The first day on which a bug file must carry its Class fit. Bugs filed earlier on 2026-10-16,
     /// the day the rule landed, predate it, and so do the hundreds of older ones. The hook is
     /// prospective by stem and needs no date; this test needs one because it scans files, not commits.

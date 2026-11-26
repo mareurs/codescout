@@ -13,6 +13,11 @@
 #     (`the_commit_hook_and_the_requirements_file_agree_on_the_class_fit_policy`) fails if they
 #     differ from the values here. Change a value here and in the hook in the same commit.
 
+# SCOPE (decided 2026-11-26, operator): this requirement covers the legacy `kind: bug` files of
+# `docs/issues/` and nothing else. A bug filed since 2026-11-22 is an entry of the `bugs` box
+# (`kind: entry`, `entry_kind: bug`), which no reader of this policy matches, and the rule is not
+# extended to it. The test `the_live_policy_does_not_apply_to_a_bugs_box_entry` pins that: add a
+# requirement for `entry` only together with a decision that ends this statement.
 [[require]]
 kind = "bug"
 # Exactly one `cluster/<slug>` tag, and the slug must be one that a class file declares.
