@@ -388,6 +388,46 @@ async fn native_wire_foreign_workspace_command_is_refused_while_formatting() {
     assert_eq!(std::fs::read(&path).unwrap(), b"before");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn missing_buffer_reports_no_shell_spawn_without_poisoning_coordination() {
+    let mut wire = NativeContextWire::new("codex-mcp-client").await;
+    let domain = crate::tools::native_provenance_fence::coordination_root().unwrap();
+    let response = wire
+        .call(
+            2,
+            json!({"sessionId":"native-root","threadId":"native-root"}),
+            json!({"command":"tail -1 @cmd_ffffffff","effect":"read"}),
+        )
+        .await;
+    let output = native_context_output(&response);
+    assert_eq!(output["ok"], false, "{response}");
+    assert!(
+        output["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("buffer reference not found"),
+        "{response}"
+    );
+    assert!(!crate::tools::native_provenance_fence::has_unverified_shell(&domain).unwrap());
+    assert_eq!(
+        response["result"]["_meta"]["codescout/noShellSpawn"],
+        json!({"version": 1}),
+        "{response}"
+    );
+
+    let response = wire
+        .call(
+            3,
+            json!({"sessionId":"native-root","threadId":"native-root"}),
+            json!({"command":"printf executed","effect":"read"}),
+        )
+        .await;
+    assert_eq!(native_context_output(&response)["stdout"], "executed");
+    assert!(response["result"]["_meta"]["codescout/noShellSpawn"].is_null());
+    assert!(crate::tools::native_provenance_fence::has_unverified_shell(&domain).unwrap());
+}
+
 /// Stamp the server's pid-keyed rendezvous slot with `session`, the way the companion hook does.
 /// Several Codex servers share one ppid, so a slot can name another thread's session; this is
 /// that shape. The mtime is forced forward so `Rendezvous::poll` re-reads the slot.

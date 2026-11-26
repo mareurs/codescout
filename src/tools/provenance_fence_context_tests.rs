@@ -707,7 +707,12 @@ async fn a_terminal_shell_result_does_not_certify_detached_descendants() {
         &json!({"command":"opaque script"}),
         None,
         None,
-        async { Ok(vec![]) },
+        async {
+            let mut command = crate::platform::shell_command_configured("true");
+            apply_to_shell(&mut command)?;
+            assert!(command.status().await?.success());
+            Ok(vec![])
+        },
     )
     .await
     .unwrap();
@@ -742,7 +747,7 @@ async fn a_terminal_shell_result_does_not_certify_detached_descendants() {
 }
 
 #[tokio::test]
-async fn arbitrary_shell_uncertainty_is_durable_before_the_body_and_after_cancellation() {
+async fn arbitrary_shell_uncertainty_is_durable_before_spawn_and_after_cancellation() {
     let dir = checkout();
     let domain = crate::tools::native_provenance_fence::coordination_root().unwrap();
     let entered = AtomicBool::new(false);
@@ -756,6 +761,9 @@ async fn arbitrary_shell_uncertainty_is_durable_before_the_body_and_after_cancel
             None,
             None,
             async {
+                assert!(!crate::tools::native_provenance_fence::has_unverified_shell(&domain)?);
+                let mut command = crate::platform::shell_command_configured("true");
+                apply_to_shell(&mut command)?;
                 assert!(crate::tools::native_provenance_fence::has_unverified_shell(
                     &domain
                 )?);

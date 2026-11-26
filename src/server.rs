@@ -2285,7 +2285,7 @@ impl CodeScoutServer {
         // Assemble the result — success or error both produce a CallToolResult
         // so we can apply post-processing in one place.
         let call_result = match result {
-            Ok(blocks) => CallToolResult::success(blocks).with_meta(result_meta),
+            Ok(blocks) => CallToolResult::success(blocks),
             Err(e) => {
                 // Attach the gate CONDITION to the first refusal of each family
                 // per session. This is the only point where it can be done:
@@ -2364,7 +2364,8 @@ impl CodeScoutServer {
                 }
                 result
             }
-        };
+        }
+        .with_meta(result_meta);
 
         let ok = call_result.is_error.is_none_or(|e| !e);
         tracing::debug!(ok, "tool result");

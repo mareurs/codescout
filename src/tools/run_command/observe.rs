@@ -126,6 +126,7 @@ async fn output_within(mut cmd: tokio::process::Command, budget: Duration) -> Op
 /// with a peer's `git commit`. Pinned by
 /// `a_snapshot_never_rewrites_the_index_it_is_observing`.
 async fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    crate::tools::provenance_fence_context::prepare_git_observation().ok()?;
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(args)
         .current_dir(dir)

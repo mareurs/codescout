@@ -45,10 +45,11 @@ def apply_checkpoint(path, batch, environ, root):
         by_id = {op.source_id:op for op in batch.operations}
         for receipt,actual,result in execution.operations:
             if actual["tool"] == "run_command":
-                _require(_completed_verified_formatter(receipt, actual, result, root),
+                _require(_no_shell_spawn(result)
+                         or _completed_verified_formatter(receipt, actual, result, root),
                          "prior shell effects are not fully recoverable")
-                # The verified formatter only rewrites already-owned files.
-                # Its receipt adds no owners or paths to the proof.
+                # A no-spawn receipt adds no effects. A verified formatter only
+                # rewrites already-owned files. Neither adds an owner to the proof.
                 continue
             cwd = Path(receipt["cwd"])
             _require(cwd.is_absolute(), "native operation cwd is not absolute")
@@ -72,6 +73,12 @@ def apply_checkpoint(path, batch, environ, root):
         return HistoryBatch(list(batch.operations),list(batch.gaps)+[
             CoverageGap(str(path),f"native execution checkpoint refused: {error}",root)])
 
+
+def _no_shell_spawn(result):
+    # Only the server's metadata in the journaled MCP result attests to this.
+    metadata = result.get("_meta")
+    proof = metadata.get("codescout/noShellSpawn") if isinstance(metadata, dict) else None
+    return proof == {"version": 1} and type(proof["version"]) is int
 
 def _completed_verified_formatter(receipt, actual, result, root):
     if not is_foreground_formatter(actual) or result.get("isError") is not False:

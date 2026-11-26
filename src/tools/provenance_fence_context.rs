@@ -20,7 +20,7 @@ struct Scope {
     coordination: Arc<Fence>,
     trusted_formatter: bool,
     certificate: Option<Value>,
-    formatter_shell_ready: std::cell::Cell<bool>,
+    child_prepared: std::cell::Cell<bool>,
 }
 
 tokio::task_local! { static FENCE: Scope; }
@@ -125,9 +125,24 @@ where
         .await?;
     let client = ctx.client_identity();
     scope_root(&root, writing, name, input, meta, client.as_ref(), async {
-        let blocks = future.await?;
-        *result_meta = completed_formatter_receipt(&blocks);
-        Ok(blocks)
+        let result = future.await;
+        if name == "run_command" {
+            *result_meta = if FENCE
+                .try_with(|scope| !scope.child_prepared.get())
+                .unwrap_or(false)
+            {
+                Some(rmcp::model::Meta(Map::from_iter([(
+                    "codescout/noShellSpawn".into(),
+                    json!({"version": 1}),
+                )])))
+            } else {
+                result
+                    .as_ref()
+                    .ok()
+                    .and_then(|blocks| completed_formatter_receipt(blocks))
+            };
+        }
+        result
     })
     .await
 }
@@ -135,7 +150,7 @@ where
 fn completed_formatter_receipt(blocks: &[Content]) -> Option<rmcp::model::Meta> {
     FENCE
         .try_with(|scope| {
-            if !scope.formatter_shell_ready.get() {
+            if !scope.child_prepared.get() {
                 return None;
             }
             let certificate = scope.certificate.as_ref()?;
@@ -237,9 +252,6 @@ where
         let certificate = certificate(name, input, meta, client, &fence, &coordination)?;
         coordination.bump()?;
         fence.bump()?;
-        if name == "run_command" && !trusted_formatter {
-            super::native_provenance_fence::mark_unverified_shell(&domain)?;
-        }
         FENCE
             .scope(
                 Scope {
@@ -247,7 +259,7 @@ where
                     coordination: Arc::new(coordination),
                     trusted_formatter,
                     certificate,
-                    formatter_shell_ready: std::cell::Cell::new(false),
+                    child_prepared: std::cell::Cell::new(false),
                 },
                 future,
             )
@@ -269,6 +281,8 @@ pub(crate) fn apply_to_shell(command: &mut tokio::process::Command) -> anyhow::R
         .try_with(|scope| -> anyhow::Result<()> {
             if scope.trusted_formatter {
                 super::trusted_formatter::apply_environment(command.as_std_mut());
+            } else {
+                mark_before_unverified_child(scope)?;
             }
             scope
                 .coordination
@@ -279,9 +293,32 @@ pub(crate) fn apply_to_shell(command: &mut tokio::process::Command) -> anyhow::R
                     "CODESCOUT_NATIVE_PROVENANCE",
                     serde_json::to_string(certificate)?,
                 );
-                scope.formatter_shell_ready.set(true);
             }
+            scope.child_prepared.set(true);
             Ok(())
+        })
+        .unwrap_or(Ok(()))
+}
+
+// Persist uncertainty while the request still holds its shared leases, before
+// an unverified child can start or cancellation can drop those leases.
+fn mark_before_unverified_child(scope: &Scope) -> anyhow::Result<()> {
+    if !scope.child_prepared.get() {
+        super::native_provenance_fence::mark_unverified_shell(scope.coordination.root())?;
+        scope.child_prepared.set(true);
+    }
+    Ok(())
+}
+
+/// The telemetry snapshot can run repository-configured Git hooks.
+pub(crate) fn prepare_git_observation() -> anyhow::Result<()> {
+    FENCE
+        .try_with(|scope| {
+            anyhow::ensure!(
+                !scope.trusted_formatter,
+                "Git observation is outside the trusted formatter closure"
+            );
+            mark_before_unverified_child(scope)
         })
         .unwrap_or(Ok(()))
 }

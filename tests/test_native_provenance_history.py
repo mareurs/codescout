@@ -145,6 +145,35 @@ class HistoryCheckpointTests(unittest.TestCase):
                 self.assertEqual(batch.operations, [])
                 self.assertTrue(any("prior shell effects" in gap.reason for gap in batch.gaps))
 
+    def test_failed_buffer_lookup_requires_server_proof_of_no_shell_spawn(self):
+        import fcntl
+        fcntl.flock(self.fence.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.prepare_completed_formatter(None, command="tail -1 @cmd_ffffffff")
+        prior = next(data for kind, data in self.events
+                     if kind == "mcp_outcome" and data["call_id"] == "previous-formatter")
+        result = {
+            "isError": False,
+            "content": [{"type": "text", "text": json.dumps({
+                "ok": False,
+                "error": "buffer reference not found: @cmd_ffffffff",
+                "_meta": {"codescout/noShellSpawn": {"version": 1}},
+            })}],
+        }
+        prior["result"] = result
+        cases = [(None, False), ({"version": True}, False), ({"version": 2}, False),
+                 ({"version": 1}, True)]
+        for metadata, accepted in cases:
+            with self.subTest(metadata=metadata):
+                if metadata is not None:
+                    result["_meta"] = {"codescout/noShellSpawn": metadata}
+                self.write_journal()
+                batch = self.apply()
+                if accepted:
+                    self.assertEqual(batch.gaps, [])
+                    self.assertEqual([op.source_id for op in batch.operations], ["codex:root/root/writer"])
+                else:
+                    self.assertTrue(any("prior shell effects" in gap.reason for gap in batch.gaps))
+
     def test_atomic_refusal_is_preserved_as_no_write(self):
         import fcntl
         self.events[8][1]["result"]={"content":[{"type":"text","text":'{"ok":false}'}],"isError":False}
