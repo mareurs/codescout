@@ -50,8 +50,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "edit",
-        usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title and the declared fields of its frontmatter; {\"status\": …} moves it to a status that is not terminal, and a terminal one is `close` (a declared field set to null is deleted; revisit_by can be moved, not deleted; the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name); --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files",
+        usage: "codescout box <key> edit <entry> [--old T --new T] [--status S] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title, the declared fields (a field set to null is deleted; revisit_by can be moved, not deleted) and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`); the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name; --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files",
     },
     CoreVerb {
         name: "end",
@@ -71,7 +71,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "list",
         usage: "codescout box <key> list [--status S] [--all] [--tag T]",
-        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`, ordered by rank; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; a box's own verb or `codescout doc update` sets tags",
+        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; a box's own verb or `codescout doc update` sets tags",
     },
     CoreVerb {
         name: "now",
@@ -145,7 +145,7 @@ pub const CARD: &str = concat!(
     "  find <text>   title/body [--all|--meaning Q]\n",
     "  add           file an entry [--title T] [--kind K] [--attach F [--hidden]]\n",
     "  now <entry>   replace its Now [--text body -]\n",
-    "  edit <entry>  old->new, or set title/fields [--old T --new T] [--attach F [--hidden]]\n",
+    "  edit <entry>  old->new or title/fields/status [--old T --new T] [--attach F [--hidden]]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
     "  end           end a finished stream\n",
@@ -367,6 +367,31 @@ mod tests {
             "{CARD}"
         );
         assert!(!CARD.contains("refuses writes"), "{CARD}");
+    }
+
+    #[test]
+    fn edit_teaches_status_in_its_usage_summary_and_card_line() {
+        let edit = CORE.iter().find(|v| v.name == "edit").unwrap();
+        assert!(edit.usage.contains("[--status S]"), "{}", edit.usage);
+        assert!(edit.summary.contains("--status S"), "{}", edit.summary);
+        assert!(
+            edit.summary
+                .contains("a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`)"),
+            "{}",
+            edit.summary
+        );
+        assert!(CARD.contains("old->new or title/fields/status"), "{CARD}");
+    }
+
+    #[test]
+    fn list_help_says_rank_and_sink_order_and_rows_carry_hints() {
+        let list = CORE.iter().find(|v| v.name == "list").unwrap();
+        assert!(
+            list.summary
+                .contains("rows carry rank values and ` — hint`; `rank` and `sink` order them"),
+            "{}",
+            list.summary
+        );
     }
 
     #[test]

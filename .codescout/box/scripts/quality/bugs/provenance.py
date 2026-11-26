@@ -17,10 +17,10 @@ the current branch, or `--branch B` (needed on a detached HEAD).
 
 Output: the entry key on one line; `; status landed` follows it when the entry was of class `open` and moved to `landed`
 (a terminal, `landed` or other-class entry keeps its status). The two writes are not atomic: when the status
-move is refused, the section is already written and the refusal says so.
+move is refused, the section is already written, the verb prints `FAILED AFTER WRITING — <reason>` (the
+section is written, only the status move failed) and exits 1.
 
-A refusal prints `NOT DONE — <reason>` and exits 2, and writes nothing (the one exception: a refused
-status move comes after the section write, and its refusal says the section is written):
+A refusal prints `NOT DONE — <reason>` and exits 2, and writes nothing:
   - no entry key, no commit, or an option the verb does not know;
   - the key names no entry of this box, or an entry that is not a bug;
   - a SHA that is no commit, or a commit with no patch-id (a merge, an empty commit);
@@ -35,6 +35,7 @@ import sys
 import codescout
 
 REFUSAL = "NOT DONE — "
+FAILED_AFTER_WRITING = "FAILED AFTER WRITING — "
 LANDED = "landed"
 HEADING = "## Fix provenance"
 SHA_PREFIX = "- **SHA:**"
@@ -44,6 +45,10 @@ HEX_RUN = re.compile(r"[0-9a-fA-F]{7,}")
 
 class Refusal(Exception):
     """The verb refuses to write; the message is the reason."""
+
+
+class WrittenThenFailed(Exception):
+    """The section is written and a later step failed; the message says what is written."""
 
 
 def is_same_commit(recorded, full):
@@ -240,11 +245,14 @@ def resolve(shas):
 
 
 def declared_statuses():
-    """The `status: class` map of the collection readme; empty when it cannot be found."""
+    """The `status: class` map of the collection readme; empty when it cannot be found or read."""
     path = f"{codescout.box.dir().rstrip('/')}/readme.md"
-    for row in codescout.doc.find_iter(filter={"rel_path": {"eq": path}}):
-        readme = codescout.doc.get(id=row.get("id") or row.get("key"))
-        return (readme.get("extra") or {}).get("statuses") or {}
+    try:
+        for row in codescout.doc.find_iter(filter={"rel_path": {"eq": path}}):
+            readme = codescout.doc.get(id=row.get("id") or row.get("key"))
+            return (readme.get("extra") or {}).get("statuses") or {}
+    except codescout.CodescoutError:
+        return {}
     return {}
 
 
@@ -275,7 +283,7 @@ def write_provenance(argv):
     try:
         codescout.box.edit(key, status=LANDED)
     except codescout.CodescoutError as e:
-        raise Refusal(
+        raise WrittenThenFailed(
             f"the provenance section of {key} is written; only the status move to {LANDED} failed: {e}"
         )
     print(f"{key}; status {LANDED}")
@@ -284,6 +292,9 @@ def write_provenance(argv):
 def main():
     try:
         write_provenance(sys.argv[1:])
+    except WrittenThenFailed as e:
+        print(f"{FAILED_AFTER_WRITING}{e}")
+        return 1
     except Refusal as e:
         print(f"{REFUSAL}{e}")
         return 2

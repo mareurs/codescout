@@ -1213,7 +1213,7 @@ impl Tool for Memory {
                 "content": { "type": "string", "description": "For add, now, close (the reason), write." },
                 "old_string": { "type": "string", "description": "For edit: text occurring once in the section or entry." },
                 "new_string": { "type": "string", "description": "For edit." },
-                "status": { "type": "string", "description": "For close: a terminal status of the box." },
+                "status": { "type": "string", "description": "For close: a terminal status of the box. For edit of a box entry: a status that is not terminal." },
                 "fields": { "type": "object", "description": "For add to a box: its declared fields. For edit of a box entry: the declared fields to set (null deletes one)." },
                 "new_title": { "type": "string", "description": "For edit of a box entry: its new title, in place of old_string and new_string." },
                 "query": { "type": "string", "description": "For read: search by meaning, in topics or the box." },

@@ -218,7 +218,7 @@ fn rewrite_flags(
             RewriteVerb::Edit => notes.push(ignored_note(
                 &rest,
                 "`edit` changes the body with --old and --new, or the frontmatter with a JSON \
-                 object {\"title\": …, \"fields\": {…}, \"status\": …}",
+                 object {\"title\": …, \"fields\": {…}, \"status\": …} (or --status S)",
             )),
         }
     }
@@ -618,6 +618,10 @@ pub(super) async fn rewrite(
             };
             if matches!(change, Change::Now { .. } | Change::Edit { .. }) {
                 size = size_fields(&answer);
+            }
+            // A set that moved the status says so after the key, as `provenance` does.
+            if let (Change::Set { .. }, Some(s)) = (&change, answer["status"].as_str()) {
+                size = json!({ "status": s });
             }
             // The key and the path are the resolved entry's. The box functions refuse a box that
             // cannot be read whole, so an answer without a resolved entry is not expected; its path
@@ -1547,6 +1551,44 @@ mod tests {
             updates[0]["patch"],
             json!({"title": "Cache policy v2", "extra": {"revisit_by": "2026-12-14"}}),
             "the file gave the same change as the text would"
+        );
+    }
+
+    // mutation: a successful `edit --status S` prints only the key, as an edit without a status does.
+    #[tokio::test]
+    async fn edit_with_a_status_prints_the_key_and_the_status_it_moved_to() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out =
+            rewrite_through(&door, "edit", &["cache", "--status", "blocked"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let first = out.stdout.lines().next().unwrap();
+        assert_eq!(
+            first,
+            format!("{CACHE_KEY}; status blocked"),
+            "{}",
+            out.stdout
+        );
+        let out = rewrite_through(&door, "edit", &["cache", "--status", "blocked"], "", true).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let v: Value = serde_json::from_str(out.stdout.lines().next().unwrap()).unwrap();
+        assert_eq!(v["key"], CACHE_KEY, "{v}");
+        assert_eq!(v["status"], "blocked", "{v}");
+        // An edit without a status keeps its first line: the key alone.
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "{\"title\": \"Cache policy v2\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout.lines().next().unwrap(),
+            CACHE_KEY,
+            "{}",
+            out.stdout
         );
     }
 

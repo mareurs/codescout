@@ -408,11 +408,12 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
         }
         "edit" => {
             // Two kinds of change, one per call: the body (`old_string` and `new_string`), or
-            // the title and the declared fields (`new_title` and `fields`), as `codescout box <key>
-            // edit` takes them (`title` and `fields`).
+            // the title and the declared fields (`new_title` and `fields`), or a status that is not
+            // terminal (`status`), as `codescout box <key> edit` takes them.
             let title = input.get("new_title").filter(|v| !v.is_null());
             let fields = input.get("fields").filter(|v| !v.is_null());
-            if title.is_none() && fields.is_none() {
+            let status = input.get("status").filter(|v| !v.is_null());
+            if title.is_none() && fields.is_none() && status.is_none() {
                 return boxes::box_edit(
                     door,
                     key,
@@ -450,7 +451,15 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
                          `null` deletes one",
                     )),
                 };
-            boxes::box_set(door, key, subject, title, &fields, None).await
+            let status = match status {
+                None => None,
+                Some(Value::String(s)) => Some(s.as_str()),
+                Some(_) => return Err(refuse(
+                    "`status` must be a string",
+                    "pass a status of the box that is not terminal (`close` takes a terminal one)",
+                )),
+            };
+            boxes::box_set(door, key, subject, title, &fields, status).await
         }
         "now" => boxes::box_now(door, key, subject, require_str_param(input, "content")?).await,
         "close" => {

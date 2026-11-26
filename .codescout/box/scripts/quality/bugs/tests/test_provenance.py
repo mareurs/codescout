@@ -537,12 +537,30 @@ def test_a_refused_status_move_says_the_section_is_written(world, monkeypatch, c
     world.status = "open"
     world.status_refusal = world.CodescoutError("status landed is not allowed")
     code, out = run(world, monkeypatch, capsys, KEY, "a1")
-    assert code == 2 and out.startswith(REFUSAL), out
+    assert code == 1 and out.startswith("FAILED AFTER WRITING — "), (code, out)
+    assert not out.startswith(REFUSAL), out
     assert f"the provenance section of {KEY} is written" in out, out
     assert "only the status move to landed failed" in out, out
     assert "status landed is not allowed" in out
     assert section((SHA_A, PID_A)) in world.body
 
+
+def test_a_readme_row_without_id_or_key_keeps_the_old_behaviour(world, monkeypatch, capsys):
+    # The readme row names neither `id` nor `key`: `doc get` raises, and the verb writes the
+    # section and moves no status, as before the status move existed.
+    world.status = "open"
+    world.collection_rows = [{"kind": "collection"}]
+    real_get = world.doc.get
+
+    def get(**args):
+        if args.get("id") is None:
+            raise world.CodescoutError("id or key required")
+        return real_get(**args)
+
+    world.doc.get = get
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "\n")
+    assert world.status_edits == [] and section((SHA_A, PID_A)) in world.body
 
 def test_a_box_that_does_not_declare_landed_keeps_the_old_behaviour(world, monkeypatch, capsys):
     world.status = "open"

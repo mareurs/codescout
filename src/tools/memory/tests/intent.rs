@@ -956,6 +956,41 @@ mod with_a_doc_tool {
         (tmp, root, ctx)
     }
 
+    // mutation: the MCP `edit` drops `status`, so it asks for `old_string` or changes nothing.
+    #[tokio::test]
+    async fn box_edit_takes_a_status_through_the_memory_route() {
+        let (_tmp, _root, ctx) = fixture().await;
+        Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Lock wait", "content": "The lock waits five seconds.\n"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+
+        let err = Memory
+            .call(
+                json!({ "action": "edit", "box": "notes", "subject": "Lock wait", "status": "done" }),
+                &ctx,
+            )
+            .await
+            .expect_err("a terminal status is `close`");
+        let text = format!("{err:#}");
+        assert!(text.contains("is terminal; use close"), "{text}");
+
+        let moved = Memory
+            .call(
+                json!({ "action": "edit", "box": "notes", "subject": "Lock wait", "status": "open" }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("edit status: {e:#}"));
+        assert_eq!(moved["status"], json!("open"), "{moved}");
+    }
+
     #[tokio::test]
     async fn box_edit_sets_the_title_through_the_memory_route_and_refuses_what_it_cannot() {
         let (_tmp, _root, ctx) = fixture().await;

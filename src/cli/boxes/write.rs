@@ -22,8 +22,9 @@
 //! refused and listed), and the box function is given its title, so a write that would reach
 //! another entry than the one named (two entries of one title, an archived entry) is refused first
 //! ([`lands_elsewhere`]). `now` takes `--text body -` (raw) or `{"text": …}`; `edit` takes
-//! `--old T --new T` or `{"old": …, "new": …}` for the body, or `{"title": …, "fields": {…}}` for
-//! the frontmatter (a `null` field is deleted; the box's readme decides which fields and values are
+//! `--old T --new T` or `{"old": …, "new": …}` for the body, or `{"title": …, "fields": {…},
+//! "status": …}` (or `--status S`) for the frontmatter (a `null` field is deleted; `status` is one
+//! that is not terminal, `close` takes a terminal one; the box's readme decides which fields and values are
 //! accepted, and one call makes one kind of change); `close` takes the status after the entry and
 //! `--text reason -` or `{"status": …, "text": …}`, the reason being optional and an entry that is
 //! closed already being refused. All take `--text FIELD SOURCE` and `--encoded` as `add` does. None
@@ -1435,6 +1436,11 @@ fn changed(
         }
         v
     };
+    // A `status` in `extra` (an `edit` that moved the entry) follows the key: `<key>; status <s>`.
+    let first = match extra["status"].as_str() {
+        Some(s) => format!("{entry_key}; status {s}"),
+        None => entry_key.to_string(),
+    };
     let stdout = match (json, &commit) {
         (true, Ok(line)) => format!(
             "{}\n",
@@ -1448,8 +1454,8 @@ fn changed(
                 json!({"done": true, "box": key, "key": entry_key, "path": path, "commit": null, "commit_not_printed": why})
             )
         ),
-        (false, Ok(line)) => format!("{entry_key}\n{}{line}\n", size_line(&extra)),
-        (false, Err(why)) => format!("{entry_key}\n{}no commit line: {why}\n", size_line(&extra)),
+        (false, Ok(line)) => format!("{first}\n{}{line}\n", size_line(&extra)),
+        (false, Err(why)) => format!("{first}\n{}no commit line: {why}\n", size_line(&extra)),
     };
     Outcome { code: 0, stdout }
 }
