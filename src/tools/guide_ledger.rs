@@ -132,6 +132,12 @@ pub struct GuideLedger {
     /// something the model was taught. Read by `engines::emitters::emit_session_opener`,
     /// which ships a subagent the short bootstrap body.
     caller_is_subagent: bool,
+    /// Set once, when a server starts against a ledger that a prior server already
+    /// filled: the model holds the bootstrap guide from before the restart, so the
+    /// session opener ships a short reminder instead of the whole guide. Taken by
+    /// [`take_restart_reminder`](Self::take_restart_reminder), reset by `clear`, and
+    /// never persisted: it says what THIS server start did, not what the model was taught.
+    restart_reminder: bool,
 }
 
 /// What made a ledger forget keys it held. One variant per path that removes keys
@@ -206,6 +212,7 @@ impl GuideLedger {
             session_start_source: None,
             rearm_causes: Vec::new(),
             caller_is_subagent: false,
+            restart_reminder: false,
         }
     }
 
@@ -223,6 +230,7 @@ impl GuideLedger {
             session_start_source: None,
             rearm_causes: Vec::new(),
             caller_is_subagent: false,
+            restart_reminder: false,
         }
     }
 
@@ -312,6 +320,16 @@ impl GuideLedger {
         self.caller_is_subagent
     }
 
+    /// Mark that this server start found a filled ledger. See the field's docs.
+    pub fn set_restart_reminder(&mut self, on: bool) {
+        self.restart_reminder = on;
+    }
+
+    /// Return the restart flag and reset it, so the reminder ships once.
+    pub fn take_restart_reminder(&mut self) -> bool {
+        std::mem::take(&mut self.restart_reminder)
+    }
+
     /// A ledger that behaves as if the session has already opened.
     ///
     /// Test-only. The session opener (`prompts::SESSION_OPENING_GUIDE`) fires on
@@ -352,6 +370,7 @@ impl GuideLedger {
         // re-arm means the model no longer remembers being told.
         self.notices.clear();
         self.held.clear();
+        self.restart_reminder = false;
         if was_nonempty {
             self.note_rearm(cause);
             self.persist();
@@ -1131,6 +1150,41 @@ mod tests {
         l.clear(RearmCause::PostCompact);
         l.re_arm(&["never-emitted"], RearmCause::ProjectSwitch);
         assert!(l.take_rearm_causes().is_empty());
+    }
+
+    #[test]
+    fn restart_reminder_is_taken_once() {
+        let mut l = GuideLedger::anonymous(None);
+        assert!(!l.take_restart_reminder(), "a new ledger holds no reminder");
+        l.set_restart_reminder(true);
+        assert!(l.take_restart_reminder());
+        assert!(!l.take_restart_reminder(), "taking resets the flag");
+    }
+
+    #[test]
+    fn restart_reminder_is_not_persisted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut l = GuideLedger::load("reminder-session", Some(dir.path().to_path_buf()));
+        l.insert("a".to_string());
+        l.set_restart_reminder(true);
+        l.insert("b".to_string());
+        let mut reloaded = GuideLedger::load("reminder-session", Some(dir.path().to_path_buf()));
+        assert!(
+            !reloaded.take_restart_reminder(),
+            "the flag says what this server start did, so a later start must not inherit it"
+        );
+    }
+
+    #[test]
+    fn clear_drops_the_restart_reminder() {
+        let mut l = GuideLedger::anonymous(None);
+        l.insert("a".to_string());
+        l.set_restart_reminder(true);
+        l.clear(RearmCause::PostCompact);
+        assert!(
+            !l.take_restart_reminder(),
+            "after a compaction the model needs the whole guide, not a reminder"
+        );
     }
 
     #[test]
