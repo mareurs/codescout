@@ -151,6 +151,14 @@ async fn refused_everywhere(action: &str, args: Value) {
     }
 }
 
+/// Whether a prompt-only or schema `augment` reaches its writer on `leg`: only the opted-in main
+/// checkout does. A linked worktree is refused (the refusal under test is not it), and a checkout
+/// that has not opted in is refused by the write guard
+/// (`augment_derived_tests::a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing`).
+fn reaches_augment_writer(leg: &Leg) -> bool {
+    leg.label == "derived, main checkout"
+}
+
 #[tokio::test]
 async fn append_entry_with_params_is_refused_and_writes_nothing() {
     refused_everywhere(
@@ -250,8 +258,8 @@ async fn create_with_augment_params_is_refused_and_writes_nothing() {
 #[tokio::test]
 async fn augment_with_a_prompt_only_still_works() {
     for leg in legs() {
-        if leg.label.contains("linked worktree") {
-            continue; // refused for the worktree, as before; the refusal under test is not it
+        if !reaches_augment_writer(&leg) {
+            continue;
         }
         let result = call(
             &leg.ctx,
@@ -365,7 +373,7 @@ async fn a_linked_worktree_params_write_is_refused_and_forks_nothing() {
 #[tokio::test]
 async fn a_replace_checks_its_params_schema_against_the_params_the_row_keeps() {
     for leg in legs() {
-        if leg.label.contains("linked worktree") {
+        if !reaches_augment_writer(&leg) {
             continue;
         }
         let ok = call(
@@ -407,7 +415,7 @@ async fn a_replace_checks_its_params_schema_against_the_params_the_row_keeps() {
 #[tokio::test]
 async fn a_merge_checks_a_new_params_schema_against_the_rows_params() {
     for leg in legs() {
-        if leg.label.contains("linked worktree") {
+        if !reaches_augment_writer(&leg) {
             continue;
         }
         let args = |schema: Value| json!({"id": "tasks", "merge": true, "augment": {"params_schema": schema}});

@@ -1122,6 +1122,84 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0, "no row");
     }
+    /// A checkout that has not opted in to the derived index (the committed `.gitignore` lacks the
+    /// line) holding the backlog `body`, and a context over it whose old catalog has the backlog's
+    /// row: what a scan of such a checkout works on.
+    fn checkout_that_has_not_opted_in(body: &str) -> (TempDir, std::path::PathBuf, ToolContext) {
+        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
+        let tmp = TempDir::new().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        crate::librarian::derived::testkit::committed_checkout(&root, &[(TRACKER_REL_PATH, body)]);
+        let ctx = mk_smoke_ctx(root.clone());
+        let id = crate::librarian::ids::artifact_id_from_abs(&root.join(TRACKER_REL_PATH));
+        upsert(
+            &ctx.catalog.lock(),
+            &TestArtifactRowBuilder::new(&id)
+                .with_abs_path(root.join(TRACKER_REL_PATH))
+                .with_kind("tracker")
+                .build(),
+        )
+        .unwrap();
+        (tmp, root, ctx)
+    }
+
+    /// What a scan that writes does on a checkout that has not opted in: the backlog's params
+    /// write is refused (E7b-2: the backlog keeps its state as params, which no `doc` write
+    /// changes), the refusal reaches the scan's output as `tracker_error` with no `tracker_id`,
+    /// and the backlog file is as it was. The body render, which would be refused by the write
+    /// guard on this shape, is never reached: nothing here leaves a stale body without saying so.
+    #[tokio::test]
+    async fn a_scan_that_writes_on_a_checkout_that_has_not_opted_in_reports_the_refusal() {
+        let body =
+            "---\nkind: tracker\ntitle: Legibility Backlog\n---\n## Backlog (auto-managed)\n";
+        let (_tmp, root, ctx) = checkout_that_has_not_opted_in(body);
+
+        let out = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
+            .await
+            .unwrap_or_else(|e| panic!("the scan answers with the failure in its output: {e:#}"));
+
+        assert_eq!(out["ok"], json!(true), "{out}");
+        assert!(
+            out.get("tracker_id").is_none(),
+            "no tracker is claimed: {out}"
+        );
+        let why = out["tracker_error"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the failure reaches the output: {out}"));
+        assert!(
+            why.contains("keeps its entries in augmentation params"),
+            "{why}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(TRACKER_REL_PATH)).unwrap(),
+            body,
+            "the backlog file is as it was"
+        );
+    }
+
+    /// The body render on a checkout that has not opted in: the `update` it ends in is refused by
+    /// the write guard, so the render returns the refusal (`write_backlog` reports it as a warning)
+    /// and the file keeps its body.
+    #[tokio::test]
+    async fn the_body_render_on_a_checkout_that_has_not_opted_in_is_refused_and_writes_nothing() {
+        let body =
+            "---\nkind: tracker\ntitle: Legibility Backlog\n---\n## Backlog (auto-managed)\n";
+        let (_tmp, root, ctx) = checkout_that_has_not_opted_in(body);
+        let id = crate::librarian::ids::artifact_id_from_abs(&root.join(TRACKER_REL_PATH));
+
+        let err = render_managed_body(&ctx, &id, &json!(BacklogParams::default()))
+            .await
+            .expect_err("the render must be refused");
+
+        let text = format!("{err:#}");
+        assert!(text.contains("has not opted in"), "{text}");
+        assert_eq!(
+            std::fs::read_to_string(root.join(TRACKER_REL_PATH)).unwrap(),
+            body,
+            "the body is as it was"
+        );
+    }
+
     /// C1: a backlog that the derived index holds but the old catalog this scan writes does not (no
     /// reindex has run since it was committed) is refused naming `reindex` (E4a-R10: these flows
     /// write the old catalog) on a checkout whose rows are kept (a mixed umbrella's member). Before

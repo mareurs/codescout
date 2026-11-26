@@ -7108,7 +7108,9 @@ fn find_meaning_in_a_linked_worktree_searches_the_text_and_names_the_scope() {
 // ---- `supersede`, `reaffirm` and `add --anchor` ------------------------------------------------
 
 /// A repository with the boxes `a` and `b` (both hold decisions), `n` (no `superseded` status) and
-/// `f` (findings only), `src/lib.rs`, a local identity and no hooks, all committed.
+/// `f` (findings only), `src/lib.rs`, a local identity and no hooks, all committed. It has opted in
+/// to the derived index (the committed root `.gitignore` line): an anchor write is a `doc` write
+/// (E7c-1).
 fn decision_repo() -> Fixture {
     let fx = repo_fixture();
     for (k, v) in [
@@ -7142,6 +7144,7 @@ fn decision_repo() -> Fixture {
         "docs/boxes/f/f/readme.md",
         "---\ntitle: F\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
     );
+    put(&fx, ".gitignore", ".hidden/\n/.codescout/derived.db*\n");
     commit_all(&fx);
     fx
 }
@@ -7181,7 +7184,6 @@ fn entry_text(fx: &Fixture, box_key: &str, key: &str) -> String {
 #[test]
 fn core_supersede_across_two_boxes_writes_both_files_and_prints_one_commit_line() {
     let fx = decision_repo();
-    opt_in(&fx);
     let old = add_a_decision(&fx, "a", "Old cache", &[]);
     commit_all(&fx);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
@@ -7315,7 +7317,6 @@ fn core_supersede_refuses_with_nothing_written_and_exits_2() {
 #[test]
 fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
     let fx = decision_repo();
-    opt_in(&fx);
     let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
     commit_all(&fx);
     // `alpha` changes and is committed: the decision is suspect.

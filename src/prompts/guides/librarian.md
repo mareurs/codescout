@@ -241,10 +241,10 @@ A session in a linked git worktree reads the main checkout's catalog through an 
 
 - **Reads** see main's artifacts live. Where the worktree holds a shadow of the same
   document, `find` and `get` return the shadow, marked `"overlay": true`.
-- **Fork on first write.** The first write to a main artifact (`event_create`, `augment`,
-  `link`) copies it to a shadow row at the worktree
-  path, with its fork-time base; later writes land on the shadow. `move` of a
-  main artifact is refused: act from the main checkout. `append_entry` never forks:
+- **Fork on first write.** The first write to a main artifact (`event_create`, `link`)
+  copies it to a shadow row at the worktree
+  path, with its fork-time base; later writes land on the shadow. `augment` and `move` of a
+  main artifact are refused: act from the main checkout. `append_entry` never forks:
   allocating an id on a main ledger is refused, with a hint to repeat the call with the main
   row's id and `workspace=<main root>`.
 - **Merge** with `librarian(action="merge_worktree", root=<worktree>, dry_run=true)`, then
@@ -263,7 +263,10 @@ A session in a linked git worktree reads the main checkout's catalog through an 
 A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitignore`. There
 `update` and `delete` resolve `id` as a key over the derived index and edit the file in the
 session's own checkout; from a linked worktree that is the worktree's file, and nothing
-forks. Their only catalog write keeps an existing row at that path in step. Every `doc` write
+forks. Their only catalog write keeps an existing row at that path in step. `augment`
+resolves `id` the same way and stores the augmentation in the main checkout's row, made on
+demand. `update`, `delete` and `augment` in a checkout that has not opted in are refused,
+with the line to commit. Every `doc` write
 there holds `.codescout/checkout.lock` for the whole call. Typed events, links and
 citations keep old rows, made on demand (`append_entry` allocates from the file). A worktree
 write of events, links or citations forks the main checkout's row and `merge_worktree` folds it;

@@ -233,7 +233,7 @@ fn write_target_id(ctx: &ToolContext, action: &str, args: &Value) -> Option<Name
 /// in a worktree session is the overlay shadow, not the main-checkout file the caller's id
 /// points at (naming the latter would send an agent to read a file the write never touched).
 ///
-/// A bare string answer (`augment`, `link` answer `"ok"`) is promoted to `{"status": ...}` to
+/// A bare string answer (`link` answers `"ok"`) is promoted to `{"status": ...}` to
 /// hold the path, the same promotion `annotate_write_path` makes for every other write
 /// (`docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`, amended 2026-10-17).
 /// Only when the id resolves and the result names no path of its own: a failed lookup leaves
@@ -708,7 +708,10 @@ pub(crate) mod tests {
     /// One case per action, each on a FRESH context so no earlier write has already forked the
     /// shadow (the first write must name the shadow it is about to create, not the main file
     /// the shadow did not yet exist for); a non-worktree control per action proves the same
-    /// code still names the artifact itself. `append_entry` has no case here: it writes the
+    /// code still names the artifact itself. `augment` has no case here: it names its document by
+    /// `key` and `rel_path`, and a linked worktree is refused
+    /// (`augment::tests::derived::augment_in_a_worktree_refuses_naming_the_main_checkout`).
+    /// `append_entry` has no case here: it writes the
     /// entry into the ledger's markdown, so a case needs a real file this fixture's `/repo/...`
     /// paths lack, and a worktree session cannot allocate an id at all.
     /// Mutation sites: `write_target_id` keys,
@@ -722,16 +725,10 @@ pub(crate) mod tests {
         const SHADOW: &str = "/repo/.worktrees/feat/docs/trackers/t.md";
 
         type BuildArgs = fn(&str, &str) -> Value;
-        let cases: [(&str, BuildArgs); 2] = [
-            (
-                "augment",
-                |id, _| json!({"action": "augment", "id": id, "augment": {"prompt": "p"}}),
-            ),
-            (
-                "link",
-                |id, dst| json!({"action": "link", "src_id": id, "dst_id": dst, "rel": "implements"}),
-            ),
-        ];
+        let cases: [(&str, BuildArgs); 1] = [(
+            "link",
+            |id, dst| json!({"action": "link", "src_id": id, "dst_id": dst, "rel": "implements"}),
+        )];
         for (action, build) in cases {
             for worktree in [true, false] {
                 let ctx = if worktree {
@@ -1935,9 +1932,8 @@ pub(crate) mod tests {
     /// prompt-less `merge=false` is refused with a message naming the condition.
     #[tokio::test]
     async fn augment_prompt_requirement_is_enforced_at_runtime_not_schema() {
-        let ctx = mk_ctx();
-        let id = "cccccccccccccccc";
-        seed_row(&ctx, id);
+        let (_tmp, ctx, _row_id) = augmentable();
+        let id = "t";
 
         // Establish an augmentation first — merge=true patches an EXISTING one,
         // and the fields under test (prompt-less merge behavior) only make sense
@@ -2087,6 +2083,20 @@ pub(crate) mod tests {
         upsert(&cat, &TestArtifactRowBuilder::new(id).build()).unwrap();
     }
 
+    /// An opted-in checkout holding the tracker `docs/trackers/t.md` (key `t`) and a context over
+    /// it whose old catalog is empty, with the old-catalog id the tracker's row takes.
+    fn augmentable() -> (tempfile::TempDir, ToolContext, String) {
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+        const REL: &str = "docs/trackers/t.md";
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
+            REL,
+            "---\nkind: tracker\ntitle: T\nstatus: active\n---\n\n# T\n",
+        )]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let id = id_at(&root, REL);
+        (tmp, ctx, id)
+    }
+
     #[tokio::test]
     async fn event_create_lifts_the_nested_event_and_event_list_reads_it_back() {
         let ctx = mk_ctx();
@@ -2158,9 +2168,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn augment_round_trips_through_the_nested_object_and_merge_preserves_prompt() {
-        let ctx = mk_ctx();
-        let id = "bbbbbbbbbbbbbbbb";
-        seed_row(&ctx, id);
+        let (_tmp, ctx, row_id) = augmentable();
+        let id = "t";
         Artifact
             .call(
                 &ctx,
@@ -2177,7 +2186,7 @@ pub(crate) mod tests {
             .await
             .expect("merge");
         let cat = ctx.catalog.lock();
-        let aug = crate::librarian::catalog::augmentation::get(&cat, id)
+        let aug = crate::librarian::catalog::augmentation::get(&cat, &row_id)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2452,10 +2461,11 @@ pub(crate) mod tests {
         // `augment`, same question. `params`, `params_path` and `entry_collection` are omitted on
         // purpose: every write of params is refused, for a reason that has nothing to do with
         // unknown fields.
+        let (_tmp, augment_ctx, _row_id) = augmentable();
         Artifact
             .call(
-                &ctx,
-                json!({"action": "augment", "id": PROBE_ID, "merge": false, "augment": {
+                &augment_ctx,
+                json!({"action": "augment", "id": "t", "merge": false, "augment": {
                     "prompt": "p",
                     "render_template": "{{ k }}",
                     "params_schema": {"type": "object"},

@@ -231,45 +231,30 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// `artifact.rs`'s `flatten_augment_args`, which lifts the nested `augment` object
 /// and carries `id`/`merge` into it — so this function still reads a flat `Args`.
 pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let mut a = parse_args(args)?;
+    let a = parse_args(args)?;
 
-    // Above the `params_path` read and above both arms: a call that writes params is refused
+    // Above the `params_path` read and above the guard: a call that writes params is refused
     // before any file is read, any row ensured or any worktree forked, so a missing file gets this
     // refusal and not an I/O error. The prompt, `params_schema` and `render_template` stay.
     if a.params.is_some() || a.params_path.is_some() || a.entry_collection.is_some() {
         return Err(super::params_refusal::params_write_refusal(&a.id).into());
     }
 
-    // E6b (R12, R21, R26): with the write gate open, `id` is the text the caller typed (the door
-    // left it) and the checkout's derived index names the document; a refusal there is the answer.
-    // Only a call with the gate closed comes back here for the old arm.
-    if let Some(project) = super::derived_writes_open(ctx)? {
-        let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
-        return call_derived(ctx, project, &target, a).await;
-    }
-    // The old arm resolves its own `id` (R26): a hex id is only trimmed, so an id the door
-    // resolved is unchanged, and a key that reached here unresolved (the gate closed since the
-    // door, a direct caller) gets the old resolver's answer.
-    a.id = super::doc_ref::resolve_one(
-        ctx,
-        "id",
-        &a.id,
-        crate::librarian::catalog::cite_text::KeyUse::Write,
-    )?;
-    {
-        let mut cat = ctx.catalog.lock();
-        a.id = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
-    }
-    apply(ctx, a).await
+    // `id` is the text the caller typed (the door leaves it) and the checkout's derived index names
+    // the document. A refusal of the guard or the resolver is the answer, returned before any
+    // change (E7c-1, R1, R2).
+    let project = super::derived_checkout_for_write(ctx)?;
+    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
+    call_derived(ctx, project, &target, a).await
 }
 
-/// The derived arm of `augment` (E6b-R21) on `project`'s checkout, for the document `target` the
-/// index holds. The augmentation lives in the old catalog, so a linked worktree is refused naming
-/// the main checkout. In the main checkout the refusals that need no row run first (a replace's
-/// prompt and initial params), then [`ensure_old_row`](super::old_row::ensure_old_row) gives the
-/// document its row (and a declared sidecar's augmentation); a merge needs an augmentation; then
-/// today's augment runs unchanged on that row ([`apply`]), its sidecar write under the catalog lock
-/// (R21's named exception). The answer and every refusal name the document by `rel_path`.
+/// `augment` on `project`'s checkout, for the document `target` the index holds. The augmentation
+/// lives in the old catalog, so a linked worktree is refused naming the main checkout. In the main
+/// checkout the refusals that need no row run first (a replace's prompt and initial params), then
+/// [`ensure_old_row`](super::old_row::ensure_old_row) gives the document its row (and a declared
+/// sidecar's augmentation); a merge needs an augmentation; then [`apply`] runs on that row, its
+/// sidecar write under the catalog lock (R21's named exception). The answer and every refusal name
+/// the document by `rel_path`.
 async fn call_derived(
     ctx: &ToolContext,
     project: &crate::librarian::current_project::CurrentProject,
@@ -325,7 +310,7 @@ async fn call_derived(
     ))
 }
 
-/// Today's augment on the row `a.id`, which both arms have resolved: the sidecar preflight, then a
+/// The augment on the row `a.id`, which [`call_derived`] has resolved: the sidecar preflight, then a
 /// merge of the sibling fields or a replace. No params are written (E7b-2): a call that carries
 /// them was refused before this point.
 async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
@@ -467,73 +452,6 @@ mod tests {
         .unwrap();
     }
 
-    #[tokio::test]
-    async fn idempotent_update_replaces_prompt() {
-        let ctx = mk_ctx();
-        seed_artifact(&ctx, "fa0e000000000001");
-        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "Old"}))
-            .await
-            .unwrap();
-        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "New"}))
-            .await
-            .unwrap();
-        let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "fa0e000000000001")
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.prompt, "New");
-    }
-
-    #[tokio::test]
-    async fn missing_artifact_returns_recoverable_error() {
-        let ctx = mk_ctx();
-        let err = call(&ctx, json!({"id": "nope", "prompt": "Test"}))
-            .await
-            .unwrap_err();
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-    }
-
-    #[tokio::test]
-    async fn persists_append_mode_and_history_cap() {
-        let ctx = mk_ctx();
-        seed_artifact(&ctx, "fa0e000000000002");
-        call(
-            &ctx,
-            serde_json::json!({
-                "id": "fa0e000000000002",
-                "prompt": "track me",
-                "append_mode": true,
-                "history_cap": 10,
-            }),
-        )
-        .await
-        .unwrap();
-        let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "fa0e000000000002")
-            .unwrap()
-            .unwrap();
-        assert!(row.append_mode);
-        assert_eq!(row.history_cap, Some(10));
-    }
-
-    #[tokio::test]
-    async fn append_mode_defaults_to_false_when_absent() {
-        let ctx = mk_ctx();
-        seed_artifact(&ctx, "fa0e000000000003");
-        call(
-            &ctx,
-            serde_json::json!({"id": "fa0e000000000003", "prompt": "no append"}),
-        )
-        .await
-        .unwrap();
-        let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "fa0e000000000003")
-            .unwrap()
-            .unwrap();
-        assert!(!row.append_mode);
-        assert_eq!(row.history_cap, None);
-    }
-
     /// F1 (2026-09-02 fix round on 5da2537d): `doc.augment`'s schema promises
     /// "Unknown keys are REJECTED, not ignored" but `Args` had no
     /// `#[serde(deny_unknown_fields)]`, so a misspelled shape field (e.g.
@@ -614,66 +532,6 @@ mod tests {
         dir.join(&rel)
     }
 
-    /// Writes the sidecar the way the export leaves it, so a test starts from the real
-    /// post-export state rather than an invented one.
-    fn export_sidecar(ctx: &ToolContext, sidecar: &std::path::Path, id: &str) {
-        use crate::librarian::augmentation_sidecar as sc;
-        let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, id).unwrap().unwrap();
-        sc::write(sidecar, &sc::AugmentationSidecar::from_row(&row)).unwrap();
-    }
-
-    /// The first live shape edit after the sidecar mechanism shipped found that NOTHING could
-    /// update a committed sidecar: the export skips an already-exported artifact (idempotent,
-    /// by its own pinned test), `reindex` attaches only when a row is absent (repair, not
-    /// sync), and this tool did not touch the file. Each is correct alone; together they were a
-    /// one-way door. A stale sidecar is worse than an absent one — absence is reported by
-    /// `augmentation_declared_but_absent`, staleness restores clean and reports success.
-    #[tokio::test]
-    async fn a_shape_change_writes_through_to_the_committed_sidecar() {
-        use crate::librarian::augmentation_sidecar as sc;
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
-
-        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "before"}))
-            .await
-            .unwrap();
-        export_sidecar(&ctx, &sidecar, "fa0e000000000001");
-        assert_eq!(sc::read(&sidecar).unwrap().prompt, "before");
-
-        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "after"}))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            sc::read(&sidecar).unwrap().prompt,
-            "after",
-            "the committed sidecar must follow the catalog, or a fresh clone restores the \
-             superseded shape and reports success"
-        );
-    }
-
-    /// Creation stays `doctor(fix="export_augmentations")`'s job. If this tool created one, a
-    /// repo that never asked for sidecars would start growing committed files as a side effect
-    /// of an unrelated augment call.
-    #[tokio::test]
-    async fn write_through_never_creates_a_sidecar_that_does_not_exist() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
-
-        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p"}))
-            .await
-            .unwrap();
-
-        assert!(
-            !sidecar.exists(),
-            "declared-but-absent is the export's case and doctor reports it; creating the file \
-             here would make every augment call a repo-writing side effect"
-        );
-    }
-
     /// What the agent sees when the refusal comes from `write_through` itself, i.e. after the
     /// preflight passed and the filesystem changed underneath it (a link planted in between). The
     /// refusal must keep its RECOVERABLE type and its own remedy: wrapping it in a plain `anyhow!`
@@ -738,51 +596,16 @@ mod tests {
         );
     }
 
-    /// A REPLACE call authors the whole shape, so nothing in it is unnamed.
-    ///
-    /// `merge=false` resets omitted fields by documented design — that is the foot-gun
-    /// `merge=true` exists to avoid, not an accident. So the refusal above must not fire
-    /// here, or the guard would block the one path whose caller really did intend to
-    /// speak for every field.
-    #[tokio::test]
-    async fn a_replace_call_publishes_the_whole_shape_including_fields_it_omitted() {
-        use crate::librarian::augmentation_sidecar as sc;
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
-
-        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p"}))
-            .await
-            .unwrap();
-        export_sidecar(&ctx, &sidecar, "fa0e000000000001");
-
-        let mut committed = sc::read(&sidecar).unwrap();
-        committed.render_template = Some("about to be replaced, deliberately".into());
-        sc::write(&sidecar, &committed).unwrap();
-
-        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p2"}))
-            .await
-            .expect("a replace call speaks for the whole shape and must not be refused");
-
-        assert_eq!(
-            sc::read(&sidecar).unwrap().render_template,
-            None,
-            "replace semantics reset the omitted field, and the sidecar must follow the \
-                 row rather than keep a value the row no longer holds"
-        );
-    }
-
     /// The derived arm of `augment` (E6b Task 11: R12, R21, R26): the document resolved over the
     /// checkout's derived index, its row made by `ensure_old_row`, then today's catalog functions on
     /// that row. Refused from a linked worktree; no refusal names an absolute path or `reindex`.
     mod derived {
-        use super::super::call;
         use crate::librarian::catalog::{artifact, augmentation};
         use crate::librarian::derived::testkit::{linked_worktree, opted_in};
         use crate::librarian::tools::artifact::Artifact;
         use crate::librarian::tools::testfixture::{
             assert_names_no_path, break_derived_index, catalog_snapshot, derived_ctx, id_at,
-            indexed_row, make_read_only, make_writable, old_arm_legs, plain, BROKEN_INDEX_REFUSAL,
+            indexed_row, make_read_only, make_writable, plain, BROKEN_INDEX_REFUSAL,
         };
         use crate::librarian::tools::{Tool, ToolContext};
         use serde_json::{json, Value};
@@ -842,12 +665,11 @@ mod tests {
             }
         }
 
-        /// A merge needs an augmentation: the derived arm refuses a document with none naming its
-        /// `rel_path` (and makes none), the old arm refuses by id. Mutation: drop the
-        /// `augmentation::get(..).is_none()` check in `call_derived` or the `found` check in
-        /// `apply` -> the call succeeds or errs with another text.
+        /// A merge needs an augmentation: a document with none is refused naming its `rel_path`.
+        /// Mutation: drop the `augmentation::get(..).is_none()` check in `call_derived` -> the call
+        /// errs with another text.
         #[tokio::test]
-        async fn a_merge_without_an_augmentation_refuses_on_both_arms() {
+        async fn a_merge_without_an_augmentation_is_refused() {
             let (_tmp, root, ctx) = derived(&[(TASKS, &tasks_text(false))]);
             let err = refusal(merge(&ctx, "tasks", json!({"render_template": "x"})).await);
             assert!(
@@ -857,17 +679,6 @@ mod tests {
                 "{err}"
             );
             assert_eq!(read(&root.join(TASKS)), tasks_text(false));
-
-            let text = tasks_text(false);
-            let [not_opted, switch, _worktree] = old_arm_legs(&[(TASKS, &text)]);
-            for leg in [&not_opted, &switch] {
-                let err = refusal(merge(&leg.ctx, "tasks", json!({"render_template": "x"})).await);
-                assert!(
-                    err.contains("no augmentation for artifact"),
-                    "{}: {err}",
-                    leg.label
-                );
-            }
         }
 
         /// A merge writes through only the fields it set: when the committed sidecar disagrees with
@@ -999,71 +810,6 @@ mod tests {
             let id = id_at(&root, TASKS);
             for msg in &texts {
                 assert!(!msg.contains(&id), "names the row's id: {msg}");
-            }
-        }
-
-        /// A checkout that has not opted in, and an opted-in one with the rollback switch set,
-        /// augment as the old arm did: a prompt replace writes alike (compared by
-        /// `catalog_snapshot`), each leg answering as the old arm answers there. A linked worktree
-        /// with the switch set forks the main row as the old arm does.
-        #[tokio::test]
-        async fn augment_writes_exactly_as_before() {
-            let text = tasks_text(false);
-            let [not_opted, switch, worktree] = old_arm_legs(&[(TASKS, &text)]);
-            let fwd = |path: PathBuf| crate::util::fs::to_forward_slash(&path);
-
-            let mut written = Vec::new();
-            for leg in [&not_opted, &switch] {
-                let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-                let replaced = augment(ctx, "tasks", json!({"prompt": "p"}))
-                    .await
-                    .unwrap_or_else(|e| panic!("{label}: {e:#}"));
-                let want = if std::ptr::eq(leg, &not_opted) {
-                    json!({"status": "ok", "abs_path": fwd(root.join(TASKS)), "rel_path": TASKS})
-                } else {
-                    json!({"status": "ok", "key": "tasks", "rel_path": TASKS})
-                };
-                assert_eq!(replaced, want, "{label}");
-                written.push((read(&root.join(TASKS)), catalog_snapshot(ctx, root)));
-            }
-            assert_eq!(written[0], written[1], "the two legs write alike");
-
-            let wt_root = worktree
-                .ctx
-                .current_project
-                .as_ref()
-                .unwrap()
-                .git_root
-                .clone();
-            augment(
-                &worktree.ctx,
-                "tasks",
-                json!({"prompt": "from the worktree"}),
-            )
-            .await
-            .unwrap();
-            let shadow = augmentation::get(&worktree.ctx.catalog.lock(), &id_at(&wt_root, TASKS))
-                .unwrap()
-                .expect("the old arm forks the main row in a worktree");
-            assert_eq!(shadow.prompt, "from the worktree");
-        }
-
-        /// R26 (T10-C1): the old arm resolves its `id` on entry, so a key that reaches it
-        /// unresolved (the gate closed between the door and the verb, or a direct caller of
-        /// `augment::call`) resolves to the row's id, never used as given.
-        #[tokio::test]
-        async fn augment_resolves_a_key_that_reaches_its_old_arm_unresolved() {
-            let text = tasks_text(false);
-            let [not_opted, switch, _worktree] = old_arm_legs(&[(TASKS, &text)]);
-            for leg in [&not_opted, &switch] {
-                let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-                call(ctx, json!({"id": "[[tasks]]", "prompt": "direct"}))
-                    .await
-                    .unwrap_or_else(|e| panic!("{label}: {e:#}"));
-                let aug = augmentation::get(&ctx.catalog.lock(), &id_at(root, TASKS))
-                    .unwrap()
-                    .unwrap_or_else(|| panic!("{label}: on the row's id"));
-                assert_eq!(aug.prompt, "direct", "{label}");
             }
         }
     }

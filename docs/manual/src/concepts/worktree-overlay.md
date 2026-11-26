@@ -31,10 +31,8 @@ worktree never sees another's in-progress rows.
 
 ## Fork-on-first-write
 
-The first mutating call against a main-root artifact — `update` (unless the checkout opted
-in to the derived index, where it edits the worktree's file and forks nothing),
-`event_create`,
-`augment`, or `link` — forks it, creating:
+The first mutating call against a main-root artifact — `event_create` or `link` — forks it,
+creating:
 
 - a shadow row at the worktree path;
 - a `worktree_fork` event carrying the fork-time base params and frontmatter;
@@ -44,9 +42,9 @@ Every write after that lands on the shadow. `append_entry` never forks: an id
 allocation on a main ledger from a worktree session is refused (a ledger born in the
 worktree is not), with a hint to repeat the call with
 the main row's id and `workspace=<main root>` (see
-[Entry Citations](entry-citations.md)). `delete` and `move` against a
-main-root target are refused from a worktree session — merge first, or act from
-the main checkout.
+[Entry Citations](entry-citations.md)). `update` and `delete` edit the worktree's own file and
+fork nothing. `augment` and `move` against a main-root target are refused from a worktree
+session — merge first, or act from the main checkout.
 
 The recorded fork-time base is what makes the merge a delta-fold rather than an
 overwrite. Without it, folding a shadow back could only *replace* the main row,

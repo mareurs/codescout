@@ -239,27 +239,17 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_includes_append_mode_hint_when_set() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-
-        let v = crate::librarian::tools::create::call(
-            &ctx,
-            serde_json::json!({
-                "repo": "r",
-                "rel_path": "hint_test.md",
-                "kind": "spec",
-                "title": "hint test",
-                "body": "body",
-            }),
-        )
-        .await
-        .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
+            "hint-test.md",
+            "---\nkind: spec\ntitle: hint test\nstatus: draft\n---\n\nbody\n",
+        )]);
+        let ctx = derived_ctx(plain(&root), &[]);
 
         crate::librarian::tools::augment::call(
             &ctx,
             serde_json::json!({
-                "id": id,
+                "id": "hint-test",
                 "prompt": "track",
                 "append_mode": true,
             }),
@@ -267,6 +257,7 @@ mod tests {
         .await
         .unwrap();
 
+        let id = id_at(&root, "hint-test.md");
         let result = call(&ctx, serde_json::json!({"id": id})).await.unwrap();
         assert_eq!(result["append_mode"], serde_json::json!(true));
     }

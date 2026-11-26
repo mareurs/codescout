@@ -216,23 +216,3 @@ async fn name_the_target_adds_rel_path_beside_abs_path() {
         );
     }
 }
-
-/// What a bare `"ok"` answer becomes (the `augment` shape): `{status, abs_path, rel_path}`.
-#[tokio::test]
-async fn a_bare_ok_write_answer_is_promoted_and_names_both_paths() {
-    let ctx = ctx_for(Path::new("/repo"), Path::new("/repo"), None);
-    let id = seed_row(&ctx, MAIN, "tracker");
-    let out = Artifact
-        .call(
-            &ctx,
-            json!({"action": "augment", "id": id,
-                   "augment": {"prompt": "p"}}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        out,
-        json!({"status": "ok", "abs_path": MAIN, "rel_path": "docs/trackers/t.md"}),
-        "{out}"
-    );
-}

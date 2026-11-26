@@ -12732,7 +12732,8 @@ mod tests {
     #[tokio::test]
     async fn a_hidden_action_still_reaches_its_arm_over_the_server_call_path() {
         // What only that action's handler says for these arguments: every id is a nonexistent
-        // one, so each handler answers from its own lookup or its own argument check.
+        // one, so each handler answers from its own lookup or its own argument check. `augment`
+        // answers with the write guard's refusal: the server's project has not opted in.
         const OWN_ANSWER: &[(&str, &str)] = &[
             ("graft", "unknown from_id"),
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
@@ -12742,7 +12743,7 @@ mod tests {
             ("graph", "\"nodes\""),
             ("list_stale", "No stale augmented artifacts in scope."),
             ("event_list", "\"truncated\""),
-            ("augment", "artifact '0000000000000000' not found"),
+            ("augment", "has not opted in to the derived index"),
         ];
         let (_dir, server) = make_server().await;
         assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 9);
@@ -17699,9 +17700,10 @@ mod guide_hint_tests {
     /// tracker has already shipped the whole `tracker-conventions` guide, so each write below
     /// finds that topic spent and falls through to the librarian's declaration for its shape
     /// (see `the_fallback_for_every_routed_write_is_the_librarians_declaration`): the entry
-    /// section for `append_entry`, § Augmentation Lifecycle for `augment`
-    /// and § graph for `link`, each asserted by a sentence of its body. A
-    /// session's FIRST augment is the exception, and is pinned in
+    /// section for `append_entry` and § graph for `link`, each asserted by a sentence of its body.
+    /// The `augment` case runs on an opted-in checkout and is pinned in
+    /// `an_augment_of_a_tracker_names_it_and_ships_the_librarians_section`; a session's FIRST
+    /// augment is the exception, pinned in
     /// `the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section`.
     ///
     /// Mutations that must kill this: `write_target_id` returning `None` for an action (that
@@ -17735,35 +17737,6 @@ mod guide_hint_tests {
                 .contains("keeps its records in a box")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
             "the first append_entry after the create falls through to the librarian, got: {}",
-            render_content(&out)
-        );
-
-        // augment -> names the tracker (ADR 2026-08-31, as every other write does).
-        let out = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "augment",
-                "id": tracker,
-                "augment": {"prompt": "probe"}
-            }),
-        )
-        .await;
-        assert_eq!(primary(&out)["status"], "ok", "got {:?}", primary(&out));
-        assert!(
-            primary(&out)["abs_path"]
-                .as_str()
-                .unwrap_or("")
-                .contains("docs/trackers/write-routing-probe.md"),
-            "augment must name the tracker it wrote, got {:?}",
-            primary(&out)
-        );
-        assert!(
-            guide_blocks(&out)
-                .join("")
-                .contains("Augmentation attaches a persistent prompt to any artifact.")
-                && !content_carries_guide_body(&out, "tracker-conventions"),
-            "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
             render_content(&out)
         );
 
@@ -17844,6 +17817,47 @@ mod guide_hint_tests {
         assert!(!content_carries_guide_body(&out, "tracker-conventions"));
     }
 
+    /// An augment of a tracker names the file it landed on (by `key` and `rel_path`, ADR 2026-08-31)
+    /// and ships the librarian's § Augmentation Lifecycle: the create that made the tracker already
+    /// shipped the `tracker-conventions` guide, so the augment finds that topic spent and falls
+    /// through to the librarian's declaration for its shape.
+    #[tokio::test]
+    async fn an_augment_of_a_tracker_names_it_and_ships_the_librarians_section() {
+        let (_dir, server) = crate::server::test_support::make_opted_in_server().await;
+        let primary = |out: &[rmcp::model::Content]| -> Value {
+            serde_json::from_str(&out[0].as_text().expect("primary block is text").text)
+                .expect("primary block is JSON")
+        };
+        let tracker = create_tracker(&server, "docs/trackers/write-routing-probe.md").await;
+
+        let out = call_tool(
+            &server,
+            "doc",
+            json!({
+                "action": "augment",
+                "id": tracker,
+                "augment": {"prompt": "probe"}
+            }),
+        )
+        .await;
+
+        assert_eq!(primary(&out)["status"], "ok", "got {:?}", primary(&out));
+        assert_eq!(
+            primary(&out)["rel_path"],
+            "docs/trackers/write-routing-probe.md",
+            "augment must name the tracker it wrote, got {:?}",
+            primary(&out)
+        );
+        assert!(
+            guide_blocks(&out)
+                .join("")
+                .contains("Augmentation attaches a persistent prompt to any artifact.")
+                && !content_carries_guide_body(&out, "tracker-conventions"),
+            "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
+            render_content(&out)
+        );
+    }
+
     /// The accepted cost of an undeclared `tracker-conventions`: a session's FIRST augment of a
     /// tracker is claimed by that small guide, so the librarian's § Augmentation Lifecycle waits
     /// for the SECOND augment. The tracker is made without a guide block (a direct `Tool::call`),
@@ -17853,7 +17867,7 @@ mod guide_hint_tests {
     async fn the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section(
     ) {
         let lifecycle = "Augmentation attaches a persistent prompt to any artifact.";
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = crate::server::test_support::make_opted_in_server().await;
         let ctx = shared_ctx(&server);
         warm_ledger(&ctx);
         let created = tool_by_name(&server, "doc")
@@ -17870,9 +17884,9 @@ mod guide_hint_tests {
             )
             .await
             .unwrap();
-        let id = created["id"]
+        let id = created["key"]
             .as_str()
-            .expect("create returns an id")
+            .expect("create returns a key")
             .to_string();
         let augment = json!({
             "action": "augment",

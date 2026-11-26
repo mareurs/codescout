@@ -619,6 +619,9 @@ fn doc_augment_then_get_shows_the_prompt() {
         .assert()
         .success();
     let id = extract_created_id(&String::from_utf8(create.get_output().stdout.clone()).unwrap());
+    // `augment` is a `doc` write: it needs a checkout that has opted in (E7c-1). The document
+    // keeps its id.
+    opt_in(&work);
 
     run_cmd(&tmp)
         .current_dir(&work)
@@ -794,6 +797,8 @@ fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
         ],
     )
     .success();
+    // augment needs a checkout that has opted in (E7c-1); the documents keep their ids and rows.
+    opt_in(&work);
     // augment, then gather (a read of the augmentation) by key.
     doc_in(
         &tmp,
@@ -835,10 +840,9 @@ fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
     );
     assert!(moved.to_string().contains("gamma.md"), "{moved}");
     let got = doc_json(&tmp, &work, &["get", "gamma"]);
-    assert!(
-        got["abs_path"]
-            .as_str()
-            .is_some_and(|p| p.ends_with("docs/gamma.md")),
+    assert_eq!(
+        (got["key"].as_str(), got["rel_path"].as_str()),
+        (Some("gamma"), Some("docs/gamma.md")),
         "the moved document answers to its new key: {got}"
     );
 }
@@ -883,6 +887,8 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
         "event fields round-trip: {listed}"
     );
 
+    // augment needs a checkout that has opted in (E7c-1); the document keeps its id.
+    opt_in(&work);
     doc_in(&tmp, &work, &["augment", &id, "--prompt", "shape-prompt"]).success();
     let got = doc_json(&tmp, &work, &["get", &id]).to_string();
     assert!(
@@ -1072,10 +1078,11 @@ fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
     );
 }
 
-/// `link` and `augment` answer a bare `ok`; the dispatcher names the path they landed on. The human
-/// view prints `ok` and `--json` shows the path.
+/// `link` answers a bare `ok`; the dispatcher names the path it landed on. The human view prints
+/// `ok` and `--json` shows the path. (`augment` answers `{status, key, rel_path}` on an opted-in
+/// checkout, which it needs: `doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository`.)
 #[test]
-fn doc_link_and_augment_print_ok_in_human_mode_and_json_shows_the_landed_path() {
+fn doc_link_prints_ok_in_human_mode_and_json_shows_the_landed_path() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     create_note(&tmp, &work, "docs/alpha.md");
@@ -1091,11 +1098,6 @@ fn doc_link_and_augment_print_ok_in_human_mode_and_json_shows_the_landed_path() 
         String::from_utf8(out.get_output().stdout.clone()).unwrap()
     };
     assert_eq!(
-        human(&["augment", "alpha", "--prompt", "p"]),
-        "ok\n",
-        "augment, human mode"
-    );
-    assert_eq!(
         human(&[
             "link",
             "--src",
@@ -1109,15 +1111,6 @@ fn doc_link_and_augment_print_ok_in_human_mode_and_json_shows_the_landed_path() 
         "link, human mode"
     );
 
-    let augmented = doc_json(&tmp, &work, &["augment", "beta", "--prompt", "q"]);
-    assert_eq!(augmented["status"], "ok", "{augmented}");
-    assert_eq!(augmented["rel_path"], "docs/beta.md", "{augmented}");
-    assert!(
-        augmented["abs_path"]
-            .as_str()
-            .is_some_and(|p| p.ends_with("docs/beta.md")),
-        "{augmented}"
-    );
     let linked = doc_json(
         &tmp,
         &work,

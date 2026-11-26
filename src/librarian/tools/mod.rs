@@ -1184,6 +1184,10 @@ mod update_derived_tests;
 #[cfg(test)]
 mod delete_derived_tests;
 
+/// `doc(augment)` on the write guard: the augmentation of the row at the document's path.
+#[cfg(test)]
+mod augment_derived_tests;
+
 /// The derived arm of `doc(create)`: the file first, then its row through `ensure_old_row`.
 #[cfg(test)]
 mod create_derived_tests;

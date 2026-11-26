@@ -867,9 +867,8 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
   edges, shows the bare key when exactly one document holds it, else the form's own text.
 - `state_at` names its subject by `key`, and by `id` by the rule; it has no `rel_path`.
 - `update` answers `{key, updated}`, with `id` by the rule. With the write gate closed (a
-  checkout that has not opted in, or `CODESCOUT_DERIVED_WRITES=0`), a write to a main-checkout
-  id from a linked worktree keeps the hex `requested_id` it was given; so does a `link` or
-  `augment` there.
+  checkout that has not opted in, or `CODESCOUT_DERIVED_WRITES=0`), a `link` to a main-checkout
+  id from a linked worktree keeps the hex `requested_id` it was given.
 - `link` and `augment` answer `{status, key, rel_path}`, with `id` by the rule. A
   `supersedes` link names the destination the same way, at the top level and in
   `superseded`.

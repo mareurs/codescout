@@ -73,9 +73,9 @@ impl DocDoor for LibrarianDoor<'_> {
     }
     /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
     /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s. `id` is a
-    /// key (or a hex id) where [`DocDoor::addresses_by_key`], else an old catalog id. On an
-    /// opted-in checkout the write holds the checkout write lock of the session's git root, as
-    /// every `doc` write does (E6b-R27).
+    /// key, or the hex id of a document the checkout's derived index holds; a checkout that has not
+    /// opted in is refused. On an opted-in checkout the write holds the checkout write lock of the
+    /// session's git root, as every `doc` write does (E6b-R27).
     async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
         let _checkout = match crate::librarian::tools::derived_checkout(self.ctx) {
             Ok(Some(project)) => Some(
@@ -450,9 +450,8 @@ mod tests {
         assert_eq!(done["anchors"], json!(1), "{done}");
     }
     /// An opted-in checkout with the decision box `log` and the committed file `src/a.rs` (an
-    /// anchor target), and a librarian context that reads its derived index; `writes_off` sets the
-    /// rollback switch, which closes the write gate.
-    fn anchor_checkout(writes_off: bool) -> (TempDir, PathBuf, ToolContext) {
+    /// anchor target), and a librarian context that reads its derived index.
+    fn anchor_checkout() -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[
             (
                 "docs/boxes/log/log/readme.md",
@@ -462,22 +461,18 @@ mod tests {
             ("src/a.rs", "fn f() {}\n"),
         ]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
-        let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
             })
             .with_current_project(Arc::new(project))
-            .with_derived_reads();
-        if writes_off {
-            builder = builder.with_derived_writes_off();
-        }
-        let ctx = builder.build();
-        assert_eq!(
+            .with_derived_reads()
+            .build();
+        assert!(
             crate::librarian::tools::derived_writes_open(&ctx)
                 .unwrap()
                 .is_some(),
-            !writes_off,
             "precondition: the write gate"
         );
         (tmp, root, ctx)
@@ -501,7 +496,7 @@ mod tests {
     async fn the_door_writes_anchors_by_key_on_an_opted_in_checkout() {
         use crate::memory::intent::boxes::{created_anchor_handle, file_entry, NewBoxEntry};
         use crate::memory::intent::decisions::{box_reaffirm, file_decision};
-        let (_tmp, root, ctx) = anchor_checkout(false);
+        let (_tmp, root, ctx) = anchor_checkout();
         let door = LibrarianDoor::new(&ctx).unwrap();
         assert!(
             door.addresses_by_key(),
@@ -587,7 +582,7 @@ mod tests {
     async fn a_stopped_checkout_writes_box_entries_that_have_no_row() {
         use crate::memory::intent::boxes::{box_set, created_old_id, file_entry, NewBoxEntry};
         use crate::memory::intent::decisions::box_reaffirm;
-        let (_tmp, root, ctx) = anchor_checkout(false);
+        let (_tmp, root, ctx) = anchor_checkout();
         assert!(
             !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
             "precondition: the checkout's rows are not kept"
@@ -643,38 +638,6 @@ mod tests {
             "{text}"
         );
         assert_eq!(row_count(&ctx), 0, "no write made a row");
-    }
-
-    /// The twin with the write gate closed (the rollback switch): the door still addresses the
-    /// entry by the old catalog's id, as before E6a.
-    #[tokio::test]
-    async fn the_door_writes_anchors_by_the_old_id_while_the_write_gate_is_closed() {
-        use crate::memory::intent::boxes::{
-            created_anchor_handle, created_old_id, file_entry, NewBoxEntry,
-        };
-        let (_tmp, _root, ctx) = anchor_checkout(true);
-        let door = LibrarianDoor::new(&ctx).unwrap();
-        assert!(!door.addresses_by_key());
-
-        let created = file_entry(
-            &door,
-            "log",
-            &NewBoxEntry {
-                kind: Some("decision"),
-                title: "Pick X",
-                body: "Body.\n",
-                status: None,
-                fields: None,
-            },
-        )
-        .await
-        .unwrap();
-        let handle = created_anchor_handle(&door, &created);
-        assert_eq!(handle, created_old_id(door.root(), &created));
-        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
-        let done = door.set_anchors(&handle, &[anchor]).await.unwrap();
-        assert_eq!(done["id"], json!(handle), "the old answer: {done}");
-        assert_eq!(done["anchors"], json!(1), "{done}");
     }
 
     /// The anchor seam on the command-line door: a decision of a box takes the list, and an entry of
