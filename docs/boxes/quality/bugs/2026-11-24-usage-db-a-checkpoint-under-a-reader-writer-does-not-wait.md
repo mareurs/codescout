@@ -1,12 +1,15 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: 'usage db a_checkpoint_under_a_reader/writer_does_not_wait failed once each under full-suite load: the checkpoint took about 107 ms against a 100 ms bound'
 created: 2026-11-24
 entry_kind: bug
+last_observed: 2026-11-24
 log:
 - '2026-11-24 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-24
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+status_since: 2026-11-26
 ---
 
 **Summary:** Two timing tests of the usage log, `usage::db::tests::a_checkpoint_under_a_reader_does_not_wait` (`src/usage/db.rs:3376`) and `a_checkpoint_under_a_writer_does_not_wait` (`src/usage/db.rs:3417`), each failed once in a full `cargo test --lib` run. Each passes alone. They assert that `door_checkpoint_if_wal_large` gives up in under 100 ms (`src/usage/db.rs:3397`, `:3427`). Affected: anyone who reads a full lib run as a gate.

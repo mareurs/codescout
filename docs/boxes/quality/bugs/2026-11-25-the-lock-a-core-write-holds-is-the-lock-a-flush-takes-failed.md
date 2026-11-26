@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: the_lock_a_core_write_holds_is_the_lock_a_flush_takes failed once in a Task 8 run of the box-collections branch
 anchors:
 - src/cli/boxes/write.rs sha256:5fa8bbc9068b006ea000a370118fc3f6571241e5688d029fd6340f283fa7331e
 created: 2026-11-25
 entry_kind: bug
+last_observed: 2026-11-25
 log:
 - '2026-11-25 open created codescout:e92f6828-30de-424b-8042-683a37e13e68'
-status_since: 2026-11-25
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+status_since: 2026-11-26
 ---
 
 **Summary:** the async test `the_lock_a_core_write_holds_is_the_lock_a_flush_takes` (`src/cli/boxes/write.rs:4600`) failed once during the review of Task 8 of the box-collections branch. It was not filed then. Nothing about the failure was kept.

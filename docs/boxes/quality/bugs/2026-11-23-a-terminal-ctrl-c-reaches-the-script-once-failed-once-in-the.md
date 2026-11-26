@@ -1,12 +1,15 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: 'a_terminal_ctrl_c_reaches_the_script_once failed once in the LEAN lane: the script saw two SIGINTs in the first of ten trials'
 created: 2026-11-23
 entry_kind: bug
+last_observed: 2026-11-23
 log:
 - '2026-11-23 open created codescout:307e4c30-86c4-44d3-8d16-8f85001da61e'
-status_since: 2026-11-23
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+status_since: 2026-11-26
 ---
 
 **Summary:** `cli_py::a_terminal_ctrl_c_reaches_the_script_once` (`tests/cli_py.rs:741`) failed once in the LEAN lane of `./scripts/gate.sh` on 2026-11-23, and passed in the DEFAULT lane of the same run. It guards the rule that a terminal Ctrl-C reaches the script once: the runner must not forward a second SIGINT. Affects anyone who reads a red LEAN lane. Whether it is a flaky test or a regression of the fix is not established.

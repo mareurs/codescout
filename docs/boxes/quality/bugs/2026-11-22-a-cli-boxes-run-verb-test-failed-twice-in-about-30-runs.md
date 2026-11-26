@@ -40,6 +40,10 @@ N/A: not fixed.
 ## Workarounds
 Re-run the one failing test. Treat a single first-run failure of a `run_verb` test as unproven until it repeats.
 
+## Reproduced 2026-11-26
+
+HEAD `8835b631c`, reproduction subagent: `scripts/with-slot.sh cargo test -p codescout --lib cli::boxes::run_verb -- --test-threads=32` ran clean 60 times, then failed once in 40 runs with 8 background fork loops: `a_root_verb_runs_through_py_with_the_project_and_no_box_variables` panicked at `src/cli/boxes/run_verb.rs:995:77`: `Text file busy (os error 26)`. This confirms the ETXTBSY hypothesis. nextest cannot show it: it runs one process per test.
+
 ## Resume
 Catch it: run the `cli::boxes::run_verb` tests in a loop after a forced recompile (`touch src/cli/boxes/run_verb.rs`) with output kept (`2>&1 | tee`), or run them with `--test-threads=16` in a loop, and keep the first panic text. If the text is `Text file busy (os error 26)`, the hypothesis holds; then choose the fix above. If it is another text, record it and drop this hypothesis.
 

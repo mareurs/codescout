@@ -23,4 +23,6 @@ status_since: 2026-11-23
 
 **Tests added:** None. A regression test would start N CLI processes against one scratch `LIBRARIAN_DB` at once and assert that none fails at catalog open.
 
+**Reproduced 2026-11-26** (HEAD `8835b631c`, reproduction subagent): `scripts/with-slot.sh cargo nextest run --test cli_doc two_processes --stress-count 40` failed at iteration 8 in `two_processes_with_different_project_locks_never_share_an_entry_id`, `tests/cli_doc.rs:2096`: `b-0: {"ok":false,"error":"opening librarian tool context: database is locked: Error code 5: database is locked"...}`. A sibling of the original test, same error text.
+
 **Resume:** Read the catalog open path under `open_ctx_with` for the busy timeout and the first write; then run the two-process `cli_doc` tests in a loop with a scratch `LIBRARIAN_DB` to measure the rate.

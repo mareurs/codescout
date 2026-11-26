@@ -1,15 +1,18 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: worktree-remove suite failed once in the gate with exit 2 before any signal; the cause is not established
 created: 2026-11-22
 entry_kind: bug
+last_observed: 2026-11-12
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 related:
 - '3dde1548c3e5c310'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-26
 unverified: The cause is not established. One failing run, not reproduced alone, under 128 busy loops, or in the next gate run. The script's stderr for the failing case was not captured.
 ---
 

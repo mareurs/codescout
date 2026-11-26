@@ -1,12 +1,15 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: cutover export gives the project write lock a 250 ms budget, and a gate run under load 48 to 62 timed out on it once
 created: 2026-11-24
 entry_kind: bug
+last_observed: 2026-11-19
 log:
 - '2026-11-24 open created codescout:be5c3984-2bd4-45c8-897a-3b17ba6e951e'
-status_since: 2026-11-24
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+status_since: 2026-11-26
 ---
 
 **Summary:** `codescout cutover export` waits at most 250 ms for the project write lock. Under heavy machine load the in-process queue can use the whole budget, and the export refuses with "the project write lock is not free". One gate run failed on it. The cause is not isolated and the failure has not been reproduced.

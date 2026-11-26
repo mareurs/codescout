@@ -21,4 +21,6 @@ status_since: 2026-11-26
 
 **Fix:** decide per archetype: a box template (as `constitution`), or remove the archetype. Then drop `entry_collection` from `tracker_design`.
 
+**Re-checked 2026-11-26** (HEAD `8835b631c`, reproduction subagent): still real. `entry_collection` is still advertised at lines 174, 262, 316 and 485 of the tracker-design text, and `create.rs:405` and `augment.rs:240` still refuse params writes. Only the constitution text was fixed (`f5f960865`).
+
 **Resume:** decide with the operator whether `tracker_design` is retired or each archetype gets a template.

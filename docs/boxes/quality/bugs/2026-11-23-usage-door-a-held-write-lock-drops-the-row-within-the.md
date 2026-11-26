@@ -1,12 +1,15 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: 'usage door a_held_write_lock_drops_the_row_within_the_timeout failed once under full-suite load: the door waited 2.19s against a 1500 ms bound, and it passes alone'
 created: 2026-11-23
 entry_kind: bug
+last_observed: 2026-11-23
 log:
 - '2026-11-23 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-23
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+status_since: 2026-11-26
 ---
 
 **Summary:** The test `usage::door::tests::a_held_write_lock_drops_the_row_within_the_timeout` (`src/usage/door.rs:973`) failed once in a full `cargo test --lib` run and passed in the next full run of the same tree. It reds a full lib run for the session that meets it.

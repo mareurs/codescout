@@ -1,12 +1,15 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: Parallel background command replies can name each other's job handles
 created: 2026-11-22
 entry_kind: bug
+last_observed: 2026-11-07
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-status_since: 2026-11-22
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+status_since: 2026-11-26
 unverified: Not reproduced. The server's own binding of handle to command is pinned by a test and seen right on one live pair from Claude Code. The transport and the Codex client, where it was observed, were not tested.
 ---
 

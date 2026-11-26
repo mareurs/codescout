@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: server_exit_record a_sigterm_before_the_client_speaks_is_recorded_and_the_server_exits failed once in the lean lane of the gate and passes alone
 created: 2026-11-23
 entry_kind: bug
+last_observed: 2026-11-23
 log:
 - '2026-11-23 open created codescout:30b4626b-16c3-4190-bae3-2ff1a5061a72'
+- '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 severity: low
-status_since: 2026-11-23
+status_since: 2026-11-26
 unverified: cause not read from the failing lane output
 ---
 
