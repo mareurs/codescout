@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: A hot_view lib test still expects a bare name two boxes hold to be ambiguous, but the runtime box now wins it
 anchors:
 - src/cli/hot_view.rs sha256:17b537ea5824214610906c66fdd30dae3b8013d361a3ddf9c90c4b10109fa3ce
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-11-26 open -> superseded codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 status_since: 2026-11-26
 ---
 
@@ -20,3 +22,7 @@ status_since: 2026-11-26
 **Root cause:** the rule changed in `b1c84a0bf`; this test was not updated with it. Read from the git history of `src/cli/hot_view.rs` and `tests/cli_box.rs`, and confirmed by running the test.
 
 **Fix:** make the test hold the name in two boxes that are not `runtime` (so the ambiguity still shows), and add a leg for the runtime box winning. The mutation note of the test says what to break.
+
+## Closed
+
+Duplicate of `2026-11-26-the-hot-view-ambiguity-test-uses-the-default-runtime-box`, which names the real cause (`DEFAULT_BOX = "runtime"` in `src/librarian/lifecycle/collection.rs`). The cause written here, commit `b1c84a0bf`, was read from git history and is not established. Confirmed on `experiments` `41e15ca02`: the test still fails (left 0, right 2).
