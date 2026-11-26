@@ -5190,6 +5190,72 @@ async fn a_non_structural_edit_that_breaks_syntax_still_writes_and_warns() {
     );
 }
 
+#[tokio::test]
+async fn a_structural_edit_recovered_through_decoded_quotes_that_breaks_the_parse_writes_nothing() {
+    // `old_string` carries over-escaped quotes, so the raw match fails and the quote-decoding
+    // recovery matches once. A structural edit that leaves a parse error must not be written on
+    // that route either.
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = "fn foo() {\n    println!(\"hi\");\n}\n";
+    std::fs::write(&path, before).unwrap();
+
+    let err = EditFile
+        .call(
+            json!({
+                "path": "src/lib.rs",
+                "old_string": "fn foo() {\n    println!(\\\"hi\\\");\n}",
+                "new_string": "fn baz( {\n    println!(\\\"hi\\\");\n}"
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err(
+            "a structural edit that breaks the parse must be rejected on the recovery route",
+        );
+
+    assert!(
+        err.to_string()
+            .contains("left the file syntactically invalid"),
+        "got: {err}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_structural_edit_recovered_through_decoded_escapes_that_breaks_the_parse_writes_nothing()
+{
+    // `old_string` and `new_string` carry literal backslash-n sequences, so the raw match fails
+    // and the escape-decoding recovery matches once.
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = "fn foo() {\n    bar();\n}\n";
+    std::fs::write(&path, before).unwrap();
+
+    let err = EditFile
+        .call(
+            json!({
+                "path": "src/lib.rs",
+                "old_string": "fn foo() {\\n    bar();\\n}",
+                "new_string": "fn baz( {\\n    bar();\\n}"
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err(
+            "a structural edit that breaks the parse must be rejected on the recovery route",
+        );
+
+    assert!(
+        err.to_string()
+            .contains("left the file syntactically invalid"),
+        "got: {err}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
 // --- Frictionless escape-decode auto-repair (2026-06-09) ---
 
 async fn repair_ctx(dir: &std::path::Path) -> ToolContext {

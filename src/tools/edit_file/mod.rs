@@ -424,6 +424,25 @@ fn structural_syntax_refusal(keyword: &str, hint: &str) -> super::RecoverableErr
     )
 }
 
+/// The rejection of a structural edit that a recovery route (escape decoding) was about to write
+/// with a parse error the file did not have, or `None` when the edit may be written. The
+/// strings are the ones the route applies, after decoding.
+fn recovered_structural_rejection(
+    path: &str,
+    old_string: &str,
+    new_string: &str,
+    repaired: &RepairResult,
+) -> Option<super::RecoverableError> {
+    if !matches!(repaired, RepairResult::Introduced(_)) {
+        return None;
+    }
+    let keyword = structural_keyword(path, old_string, new_string)?;
+    Some(structural_syntax_refusal(
+        keyword,
+        infer_edit_hint(old_string, new_string),
+    ))
+}
+
 pub struct EditFile;
 
 #[async_trait::async_trait]
@@ -946,14 +965,19 @@ async fn perform_edit(
                 let decoded_new =
                     decode_literal_escapes(new_string).unwrap_or_else(|| new_string.to_string());
                 let candidate = content.replace(decoded_old.as_str(), &decoded_new);
-                let new_content = finalize_edit_content(
+                let repaired = finalize_edit_content(
                     std::path::Path::new(path),
                     &content,
                     candidate,
                     &decoded_new,
                     |d| content.replace(decoded_old.as_str(), d),
-                )
-                .into_content();
+                );
+                if let Some(refusal) =
+                    recovered_structural_rejection(path, &decoded_old, &decoded_new, &repaired)
+                {
+                    return Err(refusal.into());
+                }
+                let new_content = repaired.into_content();
                 commit_edit(ctx, &resolved, &new_content).await?;
                 return Ok(with_replaced(
                     json!({
@@ -978,14 +1002,19 @@ async fn perform_edit(
                 let decoded_new = decode_literal_escapes_incl_quotes(new_string)
                     .unwrap_or_else(|| new_string.to_string());
                 let candidate = content.replace(decoded_old.as_str(), &decoded_new);
-                let new_content = finalize_edit_content(
+                let repaired = finalize_edit_content(
                     std::path::Path::new(path),
                     &content,
                     candidate,
                     &decoded_new,
                     |d| content.replace(decoded_old.as_str(), d),
-                )
-                .into_content();
+                );
+                if let Some(refusal) =
+                    recovered_structural_rejection(path, &decoded_old, &decoded_new, &repaired)
+                {
+                    return Err(refusal.into());
+                }
+                let new_content = repaired.into_content();
                 commit_edit(ctx, &resolved, &new_content).await?;
                 return Ok(with_replaced(
                     json!({
