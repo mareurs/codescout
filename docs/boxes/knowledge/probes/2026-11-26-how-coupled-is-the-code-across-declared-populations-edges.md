@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: How coupled is the code across declared populations? Edges, cycles, reach-through and co-change
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

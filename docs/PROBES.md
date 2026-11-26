@@ -15,6 +15,10 @@ This page is the index, not the spec — follow the links for each probe's own
 documentation. Sibling of [`TAXONOMY.md`](TAXONOMY.md), which indexes ID prefixes rather
 than instruments.
 
+Probes that have moved live as entries in the `probes` collection of a box. The index of
+those, from every box: `codescout box find "Measures" --tag probe`. Each row gives the
+question the probe answers, its box and its first line of what it measures.
+
 ## Start here — which instrument answers my question?
 
 Before you write a one-off script that parses `git log`, `.codescout/usage.db` or a transcript,

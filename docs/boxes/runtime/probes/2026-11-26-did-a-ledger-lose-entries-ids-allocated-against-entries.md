@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Did a ledger lose entries? Ids allocated against entries present, per ledger and prefix
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:
