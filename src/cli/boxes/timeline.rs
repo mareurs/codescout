@@ -31,6 +31,10 @@ use crate::librarian::lifecycle::timeline as judge;
 use crate::librarian::lifecycle::timeline::load::{self, AnchorState, Doc, DocSet};
 use crate::librarian::lifecycle::timeline::{Ended, Item, ItemKind, Reason, State};
 
+/// The kinds of the history verbs and of the all-box view: a decision is the only kind with a
+/// dated chain of supersessions.
+const DECISIONS: [&str; 1] = [load::DECISION_KIND];
+
 /// The most decisions a refusal to choose lists.
 const TIE_LIST: usize = 8;
 
@@ -184,9 +188,10 @@ struct BoxView<'a> {
 /// The box a call is about: its key and its folder.
 type Only = (Key, String);
 
-/// The boxes of `set` that hold a decision, by folder; with `only`, that box alone, present even
-/// when it holds none (a box with no decision still answers).
-fn box_views<'a>(set: &'a DocSet, only: Option<&Only>) -> Vec<BoxView<'a>> {
+/// The boxes of `set` that hold an entry of one of `kinds`, by folder; with `only`, that box alone,
+/// present even when it holds none (a box with no such entry still answers). The history verbs and
+/// the all-box view pass [`DECISIONS`]; `decisions` of one box passes the kinds the box judges.
+fn box_views<'a>(set: &'a DocSet, only: Option<&Only>, kinds: &[&str]) -> Vec<BoxView<'a>> {
     let mut views: BTreeMap<String, BoxView<'a>> = BTreeMap::new();
     if let Some((key, dir)) = only {
         views.insert(
@@ -202,7 +207,7 @@ fn box_views<'a>(set: &'a DocSet, only: Option<&Only>) -> Vec<BoxView<'a>> {
         let (Some(meta), Some(place)) = (&doc.meta, &doc.placement) else {
             continue;
         };
-        if !DocSet::is_decision(doc) || place.role != Role::Entry {
+        if !kinds.contains(&meta.entry_kind.as_str()) || place.role != Role::Entry {
             continue;
         }
         if only.is_some_and(|(_, dir)| *dir != place.collection_dir) {
@@ -250,6 +255,8 @@ fn memoised<'a>(
 /// A decision in force, judged.
 struct Line {
     key: String,
+    /// The entry kind: `decision`, or another kind the box judges (a law).
+    kind: String,
     status: String,
     title: String,
     created: NaiveDate,
@@ -290,18 +297,32 @@ fn reports(
                 .held
                 .iter()
                 .filter(|h| judge::in_force(h.meta))
-                .map(|h| Line {
-                    key: h.doc.key.to_string(),
-                    status: h.meta.status.clone(),
-                    title: h.meta.title.clone(),
-                    created: h.meta.created,
-                    status_since: h.meta.status_since,
-                    path: h.doc.rel_path.clone(),
-                    state: judge::assess(set, h.doc, hash),
-                    notes: judge::supersedes_target_live(set, h.doc)
-                        .iter()
-                        .map(|old| format!("supersedes [[{old}]], which is still in force"))
-                        .collect(),
+                .map(|h| {
+                    // A decision is judged with its citations. Any other kind is judged by its
+                    // anchors alone and has no supersession note.
+                    let decision = h.meta.entry_kind == load::DECISION_KIND;
+                    Line {
+                        key: h.doc.key.to_string(),
+                        kind: h.meta.entry_kind.clone(),
+                        status: h.meta.status.clone(),
+                        title: h.meta.title.clone(),
+                        created: h.meta.created,
+                        status_since: h.meta.status_since,
+                        path: h.doc.rel_path.clone(),
+                        state: if decision {
+                            judge::assess(set, h.doc, hash)
+                        } else {
+                            judge::assess_anchors(h.meta, hash)
+                        },
+                        notes: if decision {
+                            judge::supersedes_target_live(set, h.doc)
+                                .iter()
+                                .map(|old| format!("supersedes [[{old}]], which is still in force"))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        },
+                    }
                 })
                 .collect();
             BoxReport {
@@ -319,6 +340,16 @@ fn state_word(state: &State) -> &'static str {
         State::Fresh => "fresh",
         State::Unanchored => "unanchored",
         State::Suspect(_) => "suspect",
+    }
+}
+
+/// What follows `[[key]] ` in a line of `decisions` for an entry of `kind`: nothing for a decision,
+/// `(<kind>) ` for any other kind a box judges.
+fn kind_marker(kind: &str) -> String {
+    if kind == load::DECISION_KIND {
+        String::new()
+    } else {
+        format!("({kind}) ")
     }
 }
 
@@ -343,8 +374,9 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
         ));
         for line in &b.in_force {
             out.push_str(&format!(
-                "- [[{}]] {} since {}, {}: {}\n",
+                "- [[{}]] {}{} since {}, {}: {}\n",
                 line.key,
+                kind_marker(&line.kind),
                 line.status,
                 line.status_since,
                 state_word(&line.state),
@@ -404,7 +436,7 @@ fn reason_json(reason: &Reason) -> Value {
 }
 
 /// The JSON of `decisions` without `--at`: `{"shown", "verb", "at": null, "boxes": [{"key", "dir",
-/// "in_force", "suspect", "hidden", "decisions": [{"key", "status", "title", "created",
+/// "in_force", "suspect", "hidden", "decisions": [{"key", "kind", "status", "title", "created",
 /// "status_since", "path", "state", "reasons", "notes"}]}]}`. `state` is `fresh`, `unanchored` or
 /// `suspect`; `reasons` is empty unless it is `suspect`.
 fn decisions_json(boxes: &[BoxReport]) -> Value {
@@ -421,6 +453,7 @@ fn decisions_json(boxes: &[BoxReport]) -> Value {
                     };
                     json!({
                         "key": l.key,
+                        "kind": l.kind,
                         "status": l.status,
                         "title": l.title,
                         "created": day(l.created),
@@ -584,7 +617,7 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
     };
     let out = (|| -> Result<Outcome> {
         let (set, only) = load_scope(root, key, false)?;
-        let views = box_views(&set, only.as_ref());
+        let views = box_views(&set, only.as_ref(), &DECISIONS);
         if let Some(date) = opts.at {
             let boxes = at_reports(&set, &views, only.as_ref(), date);
             return Ok(outcome(json, at_json(&boxes, date), at_text(&boxes, date)));
@@ -639,7 +672,7 @@ fn judge_box_with(
     }
     let set = load_set()?;
     let only: Only = (loaded.address.collection.clone(), loaded.dir.clone());
-    let views = box_views(&set, Some(&only));
+    let views = box_views(&set, Some(&only), &DECISIONS);
     let Some(view) = views.first() else {
         return Ok(Vec::new());
     };
@@ -690,7 +723,7 @@ pub fn box_decision_counts(root: &Path, dir: &str) -> Option<(usize, usize)> {
     let set = load::load_for_box(root, &[dir.to_string()]).ok()?;
     let key = Key::parse(dir.rsplit('/').next()?).ok()?;
     let only: Only = (key, dir.to_string());
-    let views = box_views(&set, Some(&only));
+    let views = box_views(&set, Some(&only), &DECISIONS);
     let view = views.first().filter(|v| !v.held.is_empty())?;
     let hash = memoised(|target| load::hash_in_worktree(root, target));
     let boxes = reports(&set, std::slice::from_ref(view), &hash);
@@ -956,7 +989,7 @@ pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> 
         let (set, only) = load_scope(root, key, opts.entry.is_some())?;
         let (span, items) = match &opts.entry {
             Some(wanted) => {
-                let views = box_views(&set, only.as_ref());
+                let views = box_views(&set, only.as_ref(), &DECISIONS);
                 let scope = only
                     .as_ref()
                     .map_or("every box".to_string(), |(k, _)| format!("the box {k}"));
@@ -1019,6 +1052,12 @@ mod tests {
             "---\nentry_kind: decision\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\n\
              created: {created}\n{extra}---\n{body}\n"
         )
+    }
+
+    /// A law file created on `created`: like [`decision`], with the kind `law`.
+    fn law(title: &str, status: &str, created: &str, extra: &str, body: &str) -> String {
+        decision(title, status, created, extra, body)
+            .replace("entry_kind: decision", "entry_kind: law")
     }
 
     fn path(boxname: &str, key: &str) -> String {
@@ -1375,7 +1414,7 @@ mod tests {
             hash_of('1')
         });
         let o = only("s");
-        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &hash);
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &hash);
         assert_eq!(boxes[0].in_force.len(), 3);
         assert_eq!(calls.get(), 1, "one target, one hash, for the whole call");
     }
@@ -1429,10 +1468,155 @@ mod tests {
     }
 
     #[test]
+    fn a_box_view_keeps_only_the_kinds_it_is_given() {
+        let docs = set(&[
+            (
+                path("l", "2026-11-01-d"),
+                decision("D", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("l", "2026-11-02-keep"),
+                law("Keep it", "in-force", "2026-11-02", "", ""),
+            ),
+        ]);
+        let o = only("l");
+        let held = |kinds: &[&str]| -> Vec<String> {
+            box_views(&docs, Some(&o), kinds)
+                .remove(0)
+                .held
+                .iter()
+                .map(|h| h.doc.key.to_string())
+                .collect()
+        };
+        assert_eq!(held(&["decision"]), ["2026-11-01-d"]);
+        assert_eq!(held(&["law"]), ["2026-11-02-keep"]);
+        assert_eq!(
+            held(&["decision", "law"]),
+            ["2026-11-02-keep", "2026-11-01-d"]
+        );
+    }
+
+    #[test]
+    fn a_law_is_judged_by_its_anchors_alone_and_marked_in_the_text() {
+        let docs = set(&[(
+            path("l", "2026-11-01-keep"),
+            law(
+                "Keep it",
+                "in-force",
+                "2026-11-01",
+                &anchored("src/a.rs", '1'),
+                "",
+            ),
+        )]);
+        let o = only("l");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &["law"]), &|_| {
+            hash_of('2')
+        });
+        assert_eq!(
+            decisions_text(&boxes),
+            "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded or dropped)\n\
+             - [[2026-11-01-keep]] (law) in-force since 2026-11-01, suspect: Keep it\n\
+             \x20   anchor src/a.rs changed\n"
+        );
+    }
+
+    #[test]
+    fn a_law_that_left_force_is_hidden_and_a_law_without_anchors_is_unanchored() {
+        let docs = set(&[
+            (
+                path("l", "2026-11-01-old"),
+                law(
+                    "Old",
+                    "superseded",
+                    "2026-11-01",
+                    &anchored("src/a.rs", '1'),
+                    "",
+                ),
+            ),
+            (
+                path("l", "2026-11-02-plain"),
+                law("Plain", "new", "2026-11-02", "", ""),
+            ),
+        ]);
+        let o = only("l");
+        // The superseded law is not judged and the plain one has no anchor: nothing is hashed.
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &["law"]), &|_| {
+            panic!("no judged law holds an anchor")
+        });
+        assert_eq!(boxes[0].hidden, 1);
+        assert_eq!(boxes[0].in_force.len(), 1);
+        assert_eq!(boxes[0].in_force[0].state, State::Unanchored);
+    }
+
+    #[test]
+    fn a_law_with_a_supersedes_line_gets_no_still_in_force_note() {
+        let docs = set(&[
+            (
+                path("l", "2026-11-01-old"),
+                decision("Old", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("l", "2026-11-02-new"),
+                law(
+                    "New",
+                    "new",
+                    "2026-11-02",
+                    "",
+                    "**Supersedes:** [[2026-11-01-old]]",
+                ),
+            ),
+        ]);
+        let o = only("l");
+        let boxes = reports(
+            &docs,
+            &box_views(&docs, Some(&o), &["decision", "law"]),
+            &|_| panic!("no anchor"),
+        );
+        let law_line = boxes[0]
+            .in_force
+            .iter()
+            .find(|l| l.kind == "law")
+            .expect("the law is in force");
+        assert!(law_line.notes.is_empty(), "{:?}", law_line.notes);
+    }
+
+    #[test]
+    fn decisions_json_carries_the_kind_of_each_entry() {
+        let docs = set(&[
+            (
+                path("l", "2026-11-01-d"),
+                decision("D", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("l", "2026-11-02-keep"),
+                law("Keep it", "new", "2026-11-02", "", ""),
+            ),
+        ]);
+        let o = only("l");
+        let boxes = reports(
+            &docs,
+            &box_views(&docs, Some(&o), &["decision", "law"]),
+            &|_| panic!("no anchor"),
+        );
+        let json = decisions_json(&boxes);
+        let kind_of = |key: &str| {
+            json["boxes"][0]["decisions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["key"] == key)
+                .unwrap()["kind"]
+                .clone()
+        };
+        assert_eq!(kind_of("2026-11-01-d"), "decision");
+        assert_eq!(kind_of("2026-11-02-keep"), "law");
+    }
+
+    #[test]
     fn decisions_text_is_a_header_a_line_per_decision_in_force_and_indented_reasons() {
         let docs = fixture();
         let o = only("s");
-        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree);
         // Newest first. The superseded decision is hidden, the count says so.
         assert_eq!(
             decisions_text(&boxes),
@@ -1449,7 +1633,7 @@ mod tests {
     fn a_superseded_decision_is_never_a_line_in_force() {
         let docs = fixture();
         let o = only("s");
-        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree);
         let text = decisions_text(&boxes);
         assert!(!text.contains("[[2026-11-04-old]]"), "{text}");
         assert_eq!(boxes[0].hidden, 1);
@@ -1459,7 +1643,7 @@ mod tests {
     fn a_box_with_no_decision_still_answers_with_zero_counts() {
         let docs = set(&[]);
         let o = only("s");
-        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree);
         assert_eq!(
             decisions_text(&boxes),
             "decisions: s (docs/boxes/s/s): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
@@ -1469,7 +1653,7 @@ mod tests {
     #[test]
     fn the_root_with_no_decision_in_any_box_says_so() {
         let docs = set(&[]);
-        let boxes = reports(&docs, &box_views(&docs, None), &tree);
+        let boxes = reports(&docs, &box_views(&docs, None, &DECISIONS), &tree);
         assert_eq!(
             decisions_text(&boxes),
             "decisions: no box holds a decision\n"
@@ -1495,7 +1679,7 @@ mod tests {
                 ),
             ),
         ]);
-        let root = reports(&docs, &box_views(&docs, None), &tree);
+        let root = reports(&docs, &box_views(&docs, None, &DECISIONS), &tree);
         let text = decisions_text(&root);
         assert!(
             text.contains("decisions: a (docs/boxes/a/a): 1 in force"),
@@ -1506,7 +1690,7 @@ mod tests {
             "{text}"
         );
         let o = only("b");
-        let just_b = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let just_b = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree);
         let text = decisions_text(&just_b);
         assert!(
             text.contains("[[2026-11-02-y]]") && !text.contains("[[2026-11-01-x]]"),
@@ -1533,7 +1717,7 @@ mod tests {
             ),
         ]);
         let o = only("s");
-        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree);
         let text = decisions_text(&boxes);
         assert!(
             text.contains(
@@ -1573,7 +1757,7 @@ mod tests {
             "the setup: the old key names two files"
         );
         let o = only("s");
-        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree);
         let text = decisions_text(&boxes);
         assert!(
             text.contains(
@@ -1587,7 +1771,13 @@ mod tests {
     fn decisions_json_carries_the_facts_of_the_text_and_is_the_same_twice() {
         let docs = fixture();
         let o = only("s");
-        let run = || decisions_json(&reports(&docs, &box_views(&docs, Some(&o)), &tree));
+        let run = || {
+            decisions_json(&reports(
+                &docs,
+                &box_views(&docs, Some(&o), &DECISIONS),
+                &tree,
+            ))
+        };
         let first = run();
         assert_eq!(first.to_string(), run().to_string());
         let b = &first["boxes"][0];
@@ -1679,7 +1869,7 @@ mod tests {
     fn at_lists_what_was_in_force_on_the_date_with_no_state() {
         let docs = fixture();
         let o = only("s");
-        let views = box_views(&docs, Some(&o));
+        let views = box_views(&docs, Some(&o), &DECISIONS);
         // The old decision was created 2026-11-04 and left force 2026-11-10; the new one is later.
         let on = |d: &str| at_text(&at_reports(&docs, &views, Some(&o), date(d)), date(d));
         let nov7 = on("2026-11-07");
@@ -1842,7 +2032,7 @@ mod tests {
                 decision("Alpine", "open", "2026-11-02", "", ""),
             ),
         ]);
-        let views = box_views(&docs, None);
+        let views = box_views(&docs, None, &DECISIONS);
         let key = |w: &str| resolve_entry(&views, w, "every box");
         assert_eq!(
             key("2026-11-01-alpha").unwrap().as_str(),
@@ -1880,7 +2070,7 @@ mod tests {
                 decision("Other", "open", "2026-11-02", "", ""),
             ),
         ]);
-        let views = box_views(&docs, None);
+        let views = box_views(&docs, None, &DECISIONS);
         let tie = resolve_entry(&views, "2026-11-01-twin", "every box").unwrap_err();
         for named in [
             "docs/boxes/a/a/2026-11-01-twin.md (box a)  Twin of a",
@@ -1900,7 +2090,12 @@ mod tests {
                 decision("Q", "open", "2026-12-02", "", ""),
             ),
         ]);
-        let tie = resolve_entry(&box_views(&more, None), "2026-12-0", "every box").unwrap_err();
+        let tie = resolve_entry(
+            &box_views(&more, None, &DECISIONS),
+            "2026-12-0",
+            "every box",
+        )
+        .unwrap_err();
         assert!(
             tie.contains("2026-12-02-q  Q") && tie.contains("name one by more of its key"),
             "{tie}"
