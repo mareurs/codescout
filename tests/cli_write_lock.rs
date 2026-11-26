@@ -21,8 +21,8 @@ struct Fixture {
     state: tempfile::TempDir,
 }
 
-/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
-/// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
+/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line): a
+/// `doc` write needs it (E7c-1).
 fn opt_in(root: &std::path::Path) {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -161,6 +161,8 @@ fn cli_doc_create_waits_for_the_project_lock_and_names_its_holder() {
 #[test]
 fn a_cli_update_waits_for_the_lock_and_keeps_the_other_writers_bytes() {
     let fx = fixture(5);
+    // A `doc` write needs an opted-in checkout (E7c-1).
+    opt_in(fx.project.path());
     let dir = fx.project.path().to_str().unwrap().to_owned();
     let doc = fx.project.path().join("docs/t.md");
 
@@ -195,12 +197,14 @@ fn a_cli_update_waits_for_the_lock_and_keeps_the_other_writers_bytes() {
                 String::from_utf8_lossy(&created.stdout)
             )
         });
+    // A derived create names the document by its key, and by its id only where the key cannot
+    // address it.
     let id = created_json["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("create --json names the document id:\n{created_json}"))
+        .or(created_json["key"].as_str())
+        .unwrap_or_else(|| panic!("create --json names the document:\n{created_json}"))
         .to_owned();
     assert!(doc.exists(), "the create wrote docs/t.md");
-    opt_in(fx.project.path());
 
     // (1) This process takes the project lock.
     let lock = hold_the_lock(fx.project.path(), "codescout:sid-beta append_entry");

@@ -320,6 +320,7 @@ fn doc_create_then_get_round_trip() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join("docs")).unwrap();
+    opt_in(&work);
 
     let create = run_cmd(&tmp)
         .current_dir(&work)
@@ -354,6 +355,7 @@ fn doc_update_status_archived_then_find_excludes() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join("docs")).unwrap();
+    opt_in(&work);
 
     let create = run_cmd(&tmp)
         .current_dir(&work)
@@ -398,6 +400,7 @@ fn doc_link_then_graph_shows_edge() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join("docs")).unwrap();
+    opt_in(&work);
 
     let create_a = run_cmd(&tmp)
         .current_dir(&work)
@@ -491,6 +494,7 @@ fn doc_event_create_then_list_shows_the_event() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join("docs")).unwrap();
+    opt_in(&work);
 
     let create = run_cmd(&tmp)
         .current_dir(&work)
@@ -561,6 +565,7 @@ fn doc_refresh_gather_on_augmented_artifact_returns_its_prompt() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join("docs")).unwrap();
+    opt_in(&work);
 
     let create = run_cmd(&tmp)
         .current_dir(&work)
@@ -605,6 +610,7 @@ fn doc_augment_then_get_shows_the_prompt() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join("docs")).unwrap();
+    opt_in(&work);
 
     let create = run_cmd(&tmp)
         .current_dir(&work)
@@ -658,8 +664,8 @@ fn doc_augment_then_get_shows_the_prompt() {
 // `codescout doc <verb>` goes through `Artifact::call` (`via_artifact` in `src/cli/doc.rs`), so a
 // document key works in every `id` field and the results carry what the dispatcher adds.
 
-/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
-/// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
+/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line): a
+/// `doc` write needs it (E7c-1).
 fn opt_in(root: &std::path::Path) {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -674,11 +680,29 @@ fn opt_in(root: &std::path::Path) {
             String::from_utf8_lossy(&out.stderr)
         );
     };
+    // Already opted in: the committed `.gitignore` holds the line.
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", "HEAD:.gitignore"])
+        .output()
+        .unwrap();
+    if committed.status.success()
+        && String::from_utf8_lossy(&committed.stdout)
+            .lines()
+            .any(|l| l.trim_end() == "/.codescout/derived.db*")
+    {
+        return;
+    }
     if !root.join(".git/HEAD").exists() {
         let _ = std::fs::remove_dir_all(root.join(".git"));
         git(&["init", "-q"]);
     }
     std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    // The checkout write lock's own files stay out of `git status`.
+    let exclude = root.join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, "/.codescout/checkout.lock*\n").unwrap();
     git(&["add", "-A"]);
     git(&[
         "-c",
@@ -749,6 +773,31 @@ fn create_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_j
     )
 }
 
+/// A note at `rel_path` in a project that has not opted in, with the old-catalog row the old
+/// indexer makes for it (a `doc create` needs an opted-in checkout, E7c-1, and makes no row there):
+/// the tests of the old catalog's key door run over such a project. Returns `{"id": <hex id>}`.
+fn seeded_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_json::Value {
+    let full = work.join(rel_path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(
+        &full,
+        format!("---\nkind: note\ntitle: {rel_path}\nstatus: draft\n---\n\nbody\n"),
+    )
+    .unwrap();
+    let cat = codescout::librarian::catalog::Catalog::open(&tmp.path().join("cat.db")).unwrap();
+    codescout::librarian::indexer::index_repo_sync(
+        &cat,
+        &[],
+        work,
+        &globset::GlobSet::empty(),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
+    serde_json::json!({"id": codescout::librarian::ids::artifact_id_from_abs(&full)})
+}
+
 fn stderr_of(a: &assert_cmd::assert::Assert) -> String {
     String::from_utf8_lossy(&a.get_output().stderr).into_owned()
 }
@@ -757,6 +806,7 @@ fn stderr_of(a: &assert_cmd::assert::Assert) -> String {
 fn doc_get_by_key_works_through_the_cli() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     let created = create_note(&tmp, &work, "docs/conventions.md");
     assert_eq!(created["key"], "conventions", "{created}");
 
@@ -770,13 +820,14 @@ fn doc_get_by_key_works_through_the_cli() {
 fn doc_update_by_key_works_through_the_cli() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     let created = create_note(&tmp, &work, "docs/conventions.md");
     opt_in(&work);
 
     // Refused before this change: the CLI sent the key to `update::call` as if it were an id.
     let updated = doc_json(&tmp, &work, &["update", "conventions", "--status", "done"]);
     assert_eq!(updated["key"], "conventions", "{updated}");
-    let got = doc_json(&tmp, &work, &["get", created["id"].as_str().unwrap()]);
+    let got = doc_json(&tmp, &work, &["get", reference(&created).as_str().unwrap()]);
     assert_eq!(got["status"], "done", "{got}");
 }
 
@@ -784,6 +835,7 @@ fn doc_update_by_key_works_through_the_cli() {
 fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     create_note(&tmp, &work, "docs/alpha.md");
     create_note(&tmp, &work, "docs/beta.md");
     // Every write below needs a checkout that has opted in (E7c-1); the documents keep their ids.
@@ -859,7 +911,8 @@ fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
 fn doc_event_create_and_augment_send_the_mcp_shape() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
-    let id = create_note(&tmp, &work, "docs/shape.md")["id"]
+    opt_in(&work);
+    let id = reference(&create_note(&tmp, &work, "docs/shape.md"))
         .as_str()
         .unwrap()
         .to_owned();
@@ -909,9 +962,10 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
 fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
-    let a = create_note(&tmp, &work, "docs/a/notes.md");
-    create_note(&tmp, &work, "docs/b/notes.md");
-    let a_id = a["id"].as_str().unwrap();
+    let a = seeded_note(&tmp, &work, "docs/a/notes.md");
+    seeded_note(&tmp, &work, "docs/b/notes.md");
+    let a_id = id_at(&work, "docs/a/notes.md");
+    let a_id = a_id.as_str();
 
     // Each case: the verb's arguments and the field the refusal must name (`id` where the verb
     // reads one document, `src_id` / `dst_id` for the two ends of a link).
@@ -981,7 +1035,7 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     }
     // The id of one of them is not ambiguous.
     let got = doc_json(&tmp, &work, &["get", a_id]);
-    assert_eq!(got["id"], a["id"]);
+    assert_eq!(got["id"], a_id, "{got} (made as {a})");
     // And nothing the refused verbs name was written: no status change, no augmentation, no event.
     assert_ne!(got["status"], "done", "{got}");
     let all =
@@ -996,8 +1050,9 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
 fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
-    let held = create_note(&tmp, &work, "docs/held.md");
-    let held_id = held["id"].as_str().unwrap();
+    let held = seeded_note(&tmp, &work, "docs/held.md");
+    let held_id = id_at(&work, "docs/held.md");
+    let held_id = held_id.as_str();
 
     for (args, field) in [
         (vec!["get", "nobody-holds-this"], "id"),
@@ -1090,6 +1145,7 @@ fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
 fn doc_link_prints_ok_in_human_mode_and_json_shows_the_landed_path() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     create_note(&tmp, &work, "docs/alpha.md");
     create_note(&tmp, &work, "docs/beta.md");
     // A `doc` write needs an opted-in checkout (E7c-1); the documents keep their ids.
@@ -1135,8 +1191,10 @@ fn doc_link_prints_ok_in_human_mode_and_json_shows_the_landed_path() {
 fn doc_and_call_doc_give_the_same_key_set_and_values_for_get_and_find() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     let created = create_note(&tmp, &work, "docs/twin.md");
-    let id = created["id"].as_str().unwrap();
+    let id = id_at(&work, "docs/twin.md");
+    let id = id.as_str();
 
     let call = |input: serde_json::Value| -> serde_json::Value {
         let out = run_cmd(&tmp)
@@ -1417,40 +1475,68 @@ fn cli_in_a_repository_that_is_not_opted_in_reads_the_old_catalog_and_creates_no
     let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
     let no_git = keyed_project(&tmp);
     for work in [&plain_repo, &no_git] {
-        let created = create_note(&tmp, work, "docs/old.md");
-        let found = doc_json(&tmp, work, &["find"]);
-        let item = &items_of(&found)[0];
-        assert_eq!(item["id"], created["id"], "{found}");
-        // The old catalog's `find` item: today's key set, no `key`, no `rel_path`.
-        let keys: std::collections::BTreeSet<&str> = item
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            keys,
-            std::collections::BTreeSet::from([
-                "abs_path",
-                "id",
-                "kind",
-                "status",
-                "title",
-                "updated_at"
-            ]),
-            "{found}"
+        // A `create` is refused before it writes anything (E7c-1, R1).
+        let refused = doc_in(
+            &tmp,
+            work,
+            &[
+                "create",
+                "--kind",
+                "note",
+                "--title",
+                "Old",
+                "--rel-path",
+                "docs/old.md",
+                "--body",
+                "body",
+            ],
+        )
+        .failure();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&refused.get_output().stdout),
+            String::from_utf8_lossy(&refused.get_output().stderr)
         );
-        let got = doc_json(&tmp, work, &["get", created["id"].as_str().unwrap()]);
         assert!(
-            got.get("rel_path").is_none() && got.get("key").is_none(),
-            "{got}"
+            !work.join("docs/old.md").exists(),
+            "{}: a refused create writes nothing: {said}",
+            work.display()
         );
+        // A read answers from the old catalog: nothing in it, and no `derived.db` made.
+        let found = doc_json(&tmp, work, &["find"]);
+        assert!(items_of(&found).is_empty(), "{found}");
         assert!(
             !derived_db(work).exists(),
             "{} is not opted in: no derived.db",
             work.display()
         );
     }
+    // The plain repository's refusal is the guard's, with the line to commit.
+    let refused = doc_in(
+        &tmp,
+        &plain_repo,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            "Old",
+            "--rel-path",
+            "docs/old.md",
+            "--body",
+            "body",
+        ],
+    )
+    .failure();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.get_output().stdout),
+        String::from_utf8_lossy(&refused.get_output().stderr)
+    );
+    assert!(
+        said.contains("has not opted in") && said.contains("/.codescout/derived.db*"),
+        "{said}"
+    );
 }
 
 /// A CLI call from a subfolder of the repository answers for the repository: the process cwd

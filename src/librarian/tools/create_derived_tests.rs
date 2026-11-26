@@ -21,7 +21,7 @@ use crate::librarian::lifecycle::testkit::BOX;
 use crate::librarian::tools::row_upkeep::old_rows_maintained;
 use crate::librarian::tools::testfixture::{
     break_derived_index, catalog_snapshot, derived_ctx, id_at, in_mixed_umbrella, mixed_umbrella,
-    old_arm_legs, plain, sibling_repo,
+    plain, sibling_repo,
 };
 use crate::librarian::workspace::{Root, Umbrella};
 
@@ -658,23 +658,6 @@ async fn a_derived_create_with_augment_writes_the_augmentation() {
     assert_eq!(aug.prompt, "refresh me");
 }
 
-/// R24: `repo` can name another repository, so a create that names one takes the old arm: the
-/// frontmatter carries the row's id.
-#[tokio::test]
-async fn a_create_with_repo_takes_the_old_arm() {
-    let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let mut args = plain_args("docs/x.md", "X");
-    args["repo"] = json!("r");
-    create(&ctx, args).await.unwrap();
-
-    let id = id_at(&root, "docs/x.md");
-    assert_eq!(frontmatter_id(&root.join("docs/x.md")), Some(id.clone()));
-    let row = row_of(&ctx, &root, "docs/x.md").unwrap();
-    assert_eq!(row.id, id);
-}
-
 /// The old indexer's rules a subproject create is classified by: a tag only a path below the git
 /// root matches.
 const SUB_RULES: &str =
@@ -1048,82 +1031,244 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
     assert_eq!(count(&ctx, "artifact_link"), 1);
 }
 
-/// A checkout that has not opted in, and an opted-in one with the rollback switch set, create as
-/// the old arm did, plain, entry and collection: the file carries the row's `id:` (plain), the
-/// collection row keeps the create's status, the catalogs are equal, and each answer is named as
-/// that checkout names a write result. A linked worktree with the switch set writes the old arm's
-/// row at the worktree path.
-#[tokio::test]
-async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
-    let [not_opted, switch, worktree] = old_arm_legs(&[(BOX_README, BOX), (LEDGER_README, LEDGER)]);
+// ---- E7c-1 Task 6: the write guard (R1) and `repo` (R8) ----
 
-    let mut written = Vec::new();
-    for leg in [&not_opted, &switch] {
-        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-        let opted = !std::ptr::eq(leg, &not_opted);
-        let answers = [
-            (
-                create(ctx, plain_args("docs/new.md", "New")).await,
-                "docs/new.md",
-                "new",
-                None,
-            ),
-            (create(ctx, entry_args()).await, PICK_X, "pick-x", Some("d")),
-            (
-                create(ctx, collection_args()).await,
-                FRICTIONS,
-                "d-frictions",
-                Some("d/frictions"),
-            ),
-        ];
-        for (out, rel, key, collection) in answers {
-            let out = out.unwrap_or_else(|e| panic!("{label} {rel}: {e:#}"));
-            let mut expected = if opted {
-                json!({"key": key, "rel_path": rel})
-            } else {
-                json!({
-                    "id": id_at(root, rel),
-                    "abs_path": crate::util::fs::to_forward_slash(&root.join(rel)),
-                    "key": key,
-                    "rel_path": rel,
-                })
-            };
-            if let Some(c) = collection {
-                expected["collection"] = json!(c);
-            }
-            assert_eq!(out, expected, "{label} {rel}");
-        }
-        assert_eq!(
-            frontmatter_id(&root.join("docs/new.md")),
-            Some(id_at(root, "docs/new.md")),
-            "{label}: the old arm writes the id"
-        );
-        assert_eq!(
-            row_of(ctx, root, FRICTIONS).unwrap().status,
-            "active",
-            "{label}: the old arm's collection status"
-        );
-        // The plain file declares its own id, the hash of its path, so its content hash differs
-        // between the legs by that alone.
-        let new_sha = sha_of(&root.join("docs/new.md"));
-        written.push(catalog_snapshot(ctx, root).replace(&new_sha, "<sha of docs/new.md>"));
-    }
-    assert_eq!(written[0], written[1], "the two legs write alike");
-
-    let wt = worktree
-        .ctx
-        .current_project
-        .as_deref()
-        .unwrap()
-        .git_root
-        .clone();
-    create(&worktree.ctx, plain_args("docs/new.md", "New"))
-        .await
+/// A context that reads `root`'s derived index although `root` has not opted in, the old catalog
+/// holding the row the old indexer makes for each of `rows`: what a write guard test needs, where
+/// [`derived_ctx`] insists on an opted-in checkout.
+fn not_opted_ctx(root: &Path, rows: &[&str]) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for rel in rows {
+        artifact::upsert(
+            &cat,
+            &crate::librarian::tools::testfixture::indexed_row(root, rel),
+        )
         .unwrap();
-    assert_eq!(
-        frontmatter_id(&wt.join("docs/new.md")),
-        Some(id_at(&wt, "docs/new.md")),
-        "the old arm writes the worktree path's id"
+    }
+    TestToolContextBuilder::new(cat)
+        .with_root(Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(Arc::new(plain(root)))
+        .with_derived_reads()
+        .build()
+}
+
+/// Every file below `dir` outside `.git`, one line per file with its content hash, sorted.
+fn tree_listing(dir: &Path) -> String {
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            // The checkout write lock's own files are made by the call's gate, not by the call.
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name == ".git" || name.starts_with("checkout.lock") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, base, out);
+            } else {
+                out.push(format!(
+                    "{} {}",
+                    path.strip_prefix(base).unwrap().display(),
+                    sha_of(&path)
+                ));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out.join("\n")
+}
+
+/// A box create at `docs/boxes/e/readme.md`.
+fn box_args() -> Value {
+    json!({"kind": "box", "rel_path": "docs/boxes/e/readme.md", "title": "E"})
+}
+
+/// The four ways a call creates: plain, entry, collection, box.
+fn the_four_creates() -> [(&'static str, Value); 4] {
+    [
+        ("plain", plain_args("docs/new.md", "New")),
+        ("entry", entry_args()),
+        ("collection", collection_args()),
+        ("box", box_args()),
+    ]
+}
+
+/// Every refusal of `messages` is the write guard's: its own text, the line to commit and the file
+/// that takes it, and no absolute path.
+fn assert_guard_refusals(messages: &[String], root: &Path) {
+    assert!(!messages.is_empty());
+    for msg in messages {
+        assert!(msg.contains("has not opted in"), "{msg}");
+        assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
+        assert!(msg.contains(".gitignore"), "{msg}");
+        assert!(
+            !msg.contains(&root.display().to_string()),
+            "names an absolute path: {msg}"
+        );
+    }
+}
+
+/// R1 (E7c-1): a create in a checkout that has not opted in is refused with the line to commit,
+/// whichever way it creates (plain, entry, collection, box), with `repo` naming the session's own
+/// root or without it: no file, no directory and no old-catalog row appears, and the files and
+/// the catalog are as they were. The old catalog holds a row for each document, so a write that
+/// ran anyway would have found it.
+#[tokio::test]
+async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    crate::librarian::derived::testkit::committed_checkout(
+        &root,
+        &[
+            (ALPHA, ALPHA_TEXT),
+            (BOX_README, BOX),
+            (LEDGER_README, LEDGER),
+        ],
     );
-    assert!(row_of(&worktree.ctx, &wt, "docs/new.md").is_some());
+    let ctx = not_opted_ctx(&root, &[ALPHA, BOX_README, LEDGER_README]);
+    let files_before = tree_listing(&root);
+    let catalog_before = catalog_snapshot(&ctx, &root);
+    assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
+
+    let mut messages = Vec::new();
+    for (_, args) in the_four_creates() {
+        let mut with_repo = args.clone();
+        with_repo["repo"] = json!("r");
+        messages.push(refusal(create(&ctx, args).await));
+        messages.push(refusal(create(&ctx, with_repo).await));
+    }
+    // Into the verb, past the dispatcher.
+    for (_, args) in the_four_creates() {
+        messages.push(refusal(super::create::call(&ctx, args).await));
+    }
+    assert_guard_refusals(&messages, &root);
+
+    assert_eq!(tree_listing(&root), files_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    assert_eq!(count(&ctx, "artifact"), 3);
+}
+
+/// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
+/// (the committed `.gitignore` lacks the line), although the derived index can be read there: the
+/// write guard refuses it with its own text, for the plain create and for the lifecycle creates,
+/// where the resolver of a derived write would accept it.
+/// Mutation: replace `derived_checkout_for_write(ctx)?` in `create::write_project` by
+/// `ctx.current_project` -> the files are written.
+#[tokio::test]
+async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_by_the_guard() {
+    let (_tmp, root) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[
+        (BOX_README, BOX),
+        (LEDGER_README, LEDGER),
+    ]);
+    let ctx = not_opted_ctx(&root, &[]);
+    let files_before = tree_listing(&root);
+    let catalog_before = catalog_snapshot(&ctx, &root);
+
+    let mut messages = Vec::new();
+    for (_, args) in the_four_creates() {
+        messages.push(refusal(create(&ctx, args).await));
+    }
+    assert_guard_refusals(&messages, &root);
+
+    assert_eq!(tree_listing(&root), files_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+}
+
+/// R1 (E7c-1): a create with no project is refused with its own text, before any change.
+#[tokio::test]
+async fn a_create_with_no_project_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: tmp.path().to_path_buf(),
+        })
+        .build();
+
+    for (label, args) in the_four_creates() {
+        let msg = refusal(create(&ctx, args).await);
+        assert!(msg.contains("no project is active"), "{label}: {msg}");
+    }
+    assert_eq!(count(&ctx, "artifact"), 0);
+    assert!(std::fs::read_dir(tmp.path()).unwrap().next().is_none());
+}
+
+/// A context over the opted-in checkout at `root` whose workspace holds a second root, `other`,
+/// at `other_path`: a root the session's checkout is not.
+fn two_root_ctx(root: &Path, other_path: &Path) -> ToolContext {
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_root(Root {
+            name: "other".into(),
+            path: other_path.to_path_buf(),
+        })
+        .with_current_project(Arc::new(plain(root)))
+        .with_derived_reads()
+        .build()
+}
+
+/// R8 (E7c-1): `repo` names the session's own root, and nothing else. A `repo` naming another root
+/// of the workspace, or none, is refused with the remedy (`workspace=<that repository>`), for the
+/// plain create and the lifecycle creates, and no file appears in either checkout.
+#[tokio::test]
+async fn a_repo_naming_another_root_is_refused_with_the_workspace_remedy() {
+    let files = [(BOX_README, BOX), (LEDGER_README, LEDGER)];
+    let (_tmp, root) = opted_in(&files);
+    let (_other_tmp, other) = opted_in(&files);
+    let ctx = two_root_ctx(&root, &other);
+    let (root_before, other_before) = (tree_listing(&root), tree_listing(&other));
+
+    let mut messages = Vec::new();
+    for (_, args) in the_four_creates() {
+        for name in ["other", "nowhere"] {
+            let mut args = args.clone();
+            args["repo"] = json!(name);
+            messages.push(refusal(create(&ctx, args).await));
+        }
+    }
+    for msg in &messages {
+        assert!(msg.contains("workspace=<"), "{msg}");
+        assert!(msg.contains("`repo`"), "{msg}");
+    }
+    assert_names_no_path(&messages, &[&root, &other]);
+    assert_eq!(tree_listing(&root), root_before);
+    assert_eq!(tree_listing(&other), other_before);
+    assert_eq!(count(&ctx, "artifact"), 0);
+}
+
+/// R8 (E7c-1): `repo` naming the session's own root writes as the same call without `repo`: the
+/// same answer, the same file bytes (no `id:` in the frontmatter) and the same old catalog.
+#[tokio::test]
+async fn a_repo_naming_the_sessions_own_root_writes_as_without_repo() {
+    let files = [(BOX_README, BOX), (LEDGER_README, LEDGER)];
+    let mut runs = Vec::new();
+    for with_repo in [false, true] {
+        let (_tmp, root) = opted_in(&files);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let mut answers = Vec::new();
+        for (label, mut args) in the_four_creates() {
+            if with_repo {
+                args["repo"] = json!("r");
+            }
+            let out = create(&ctx, args)
+                .await
+                .unwrap_or_else(|e| panic!("{label}, repo={with_repo}: {e:#}"));
+            answers.push(out);
+        }
+        runs.push((
+            answers,
+            tree_listing(&root),
+            catalog_snapshot(&ctx, &root),
+            frontmatter_id(&root.join("docs/new.md")),
+        ));
+    }
+    assert_eq!(runs[0], runs[1], "repo naming the own root changes nothing");
+    assert_eq!(runs[1].3, None, "the derived arm writes no `id:`");
 }

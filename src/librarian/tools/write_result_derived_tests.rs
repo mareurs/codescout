@@ -4,23 +4,20 @@
 //! `link`'s `superseded` names its document the same way.
 //! Each keeps the 16-hex `id` exactly where the key cannot address the document (E4c2-R3): the
 //! key is null, another document of the checkout holds it, the document is in another repository,
-//! or the holders of the key could not be counted. A `create` in a project that is not opted in
-//! answers as before (R5).
+//! or the holders of the key could not be counted. A write in a project that is not opted in is
+//! refused by the write guard (E7c-1, R1) and answers nothing of the kind.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{artifact::Artifact, create, update, TestToolContextBuilder, Tool, ToolContext};
+use super::{artifact::Artifact, create, update, Tool, ToolContext};
 use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
-use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree, opted_in};
+use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
-use crate::librarian::workspace::Root;
 
 fn spec(rel_path: &str) -> Value {
     json!({"rel_path": rel_path, "kind": "spec", "title": "T", "body": "body"})
@@ -47,37 +44,6 @@ fn row(root: &Path, rel: &str, kind: &str) -> ArtifactRow {
         .with_abs_path(root.join(rel))
         .with_kind(kind)
         .build()
-}
-
-/// A temp project that is its own git repository with `files` committed and no opt-in line, so
-/// a context that reads derived indexes reads the old catalog here.
-fn not_opted_in(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
-    committed_checkout(&root, files);
-    (tmp, root)
-}
-
-/// The production context (derived reads on) of `project`, in a repository that has not opted
-/// in, its old catalog holding `rows`.
-fn old_path_ctx(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: project.git_root.clone(),
-        })
-        .with_current_project(Arc::new(project))
-        .with_derived_reads()
-        .build();
-    assert!(
-        super::derived_checkout(&ctx).unwrap().is_none(),
-        "precondition: the old path"
-    );
-    ctx
 }
 
 const TRACKER_REL: &str = "docs/trackers/t.md";
@@ -143,7 +109,7 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_p
         artifact::get(&ctx.catalog.lock(), &id_at(&root, "docs/specs/my-spec.md"))
             .unwrap()
             .is_some(),
-        "the row is written as on the old path"
+        "the row is written"
     );
 
     let listed = key_listings_of(&root);
@@ -265,67 +231,6 @@ async fn create_in_a_sub_project_lists_the_git_root_and_reports_a_git_root_relat
         (1, 0),
         "the git root is listed once, the project folder never"
     );
-}
-
-/// R3 (c): `create(repo=...)` into a workspace root that is another repository. A key there
-/// addresses nothing from this session, so the result keeps `id`; nothing is listed.
-#[tokio::test]
-async fn create_into_another_repository_keeps_id() {
-    let (_tmp, root) = opted_in(&[]);
-    let (_other_tmp, other) = opted_in(&[]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.clone(),
-        })
-        .with_root(Root {
-            name: "other".into(),
-            path: other.clone(),
-        })
-        .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
-        .build();
-    assert!(super::derived_checkout(&ctx).unwrap().is_some());
-    let listed = (key_listings_of(&root), key_listings_of(&other));
-
-    let mut args = spec("docs/far.md");
-    args["repo"] = json!("other");
-    let v = create::call(&ctx, args).await.unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
-    assert_eq!(v["id"], json!(id_at(&other, "docs/far.md")), "{v}");
-    assert_eq!(v["key"], json!("far"), "{v}");
-    assert_eq!(v["rel_path"], json!("docs/far.md"), "{v}");
-    assert_eq!(
-        (key_listings_of(&root), key_listings_of(&other)),
-        listed,
-        "a foreign document keeps its id without a count"
-    );
-}
-
-/// R5: a project that has not opted in answers `{abs_path, id, key, rel_path}` for every name,
-/// a shared key and a null key among them, and lists nothing.
-#[tokio::test]
-async fn create_on_the_old_path_is_unchanged() {
-    let (_tmp, root) = not_opted_in(&[("docs/a/x.md", "# x\n")]);
-    let ctx = old_path_ctx(plain(&root), &[]);
-    let listed = key_listings_of(&root);
-
-    for rel in ["docs/specs/my-spec.md", "docs/b/x.md", "docs/Spec Notes.md"] {
-        let v = create::call(&ctx, spec(rel)).await.unwrap();
-        assert_eq!(
-            sorted_keys(&v),
-            ["abs_path", "id", "key", "rel_path"],
-            "{rel}: {v}"
-        );
-        assert_eq!(v["id"], json!(id_at(&root, rel)), "{rel}: {v}");
-        assert_eq!(
-            v["abs_path"],
-            json!(crate::util::fs::to_forward_slash(&root.join(rel))),
-            "{rel}: {v}"
-        );
-        assert_eq!(v["rel_path"], json!(rel), "{rel}: {v}");
-    }
-    assert_eq!(key_listings_of(&root), listed, "the old path lists nothing");
 }
 
 /// `update` names no path (so the guide router keeps it on `librarian`): `{key, updated}` for a

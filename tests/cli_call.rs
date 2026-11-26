@@ -184,6 +184,7 @@ fn hold_the_lock(project: &Path, holder: &str) -> std::fs::File {
 #[test]
 fn a_read_action_prints_the_tools_json_and_exits_0() {
     let fx = fixture(1);
+    opt_in(&fx);
     create_spec(&fx, "docs/one.md", "Door One");
     let out = door(&fx, &json!({"action": "find", "kind": "spec"}));
     assert_eq!(out.status.code(), Some(0));
@@ -266,6 +267,7 @@ fn a_failed_call_whose_answer_cannot_be_written_still_says_so() {
 #[test]
 fn create_then_get_round_trips_through_the_door() {
     let fx = fixture(1);
+    opt_in(&fx);
     let id = create_spec(&fx, "docs/round.md", "Round Trip Title");
     assert!(
         fx.project.path().join("docs/round.md").is_file(),
@@ -285,6 +287,7 @@ fn create_then_get_round_trips_through_the_door() {
 #[test]
 fn append_entry_through_the_door_allocates_an_id() {
     let fx = fixture(5);
+    opt_in(&fx);
     let anchor = "## Template for new entries";
     let created = door(
         &fx,
@@ -362,6 +365,7 @@ fn input_that_is_not_an_object_is_refused() {
 #[test]
 fn a_workspace_argument_is_refused_with_a_hint_naming_project() {
     let fx = fixture(1);
+    opt_in(&fx);
     create_spec(&fx, "docs/pinned.md", "Pinned");
     for workspace in [
         json!("/definitely/not/here"),
@@ -393,6 +397,7 @@ fn a_workspace_argument_is_refused_with_a_hint_naming_project() {
 #[test]
 fn a_recoverable_error_carries_its_hint() {
     let fx = fixture(1);
+    opt_in(&fx);
     let id = create_spec(&fx, "docs/hint.md", "Hint");
     let out = door(&fx, &json!({"action": "update", "id": id, "dry_run": true}));
     assert_eq!(out.status.code(), Some(1));
@@ -412,6 +417,7 @@ fn a_recoverable_error_carries_its_hint() {
 #[test]
 fn a_scoped_miss_carries_scoped_miss_tier_like_the_mcp_body() {
     let fx = fixture(1);
+    opt_in(&fx);
     let created = door(
         &fx,
         &json!({"action": "create", "kind": "spec", "title": "Edits",
@@ -453,6 +459,7 @@ fn a_scoped_miss_carries_scoped_miss_tier_like_the_mcp_body() {
 #[test]
 fn query_is_an_alias_of_semantic() {
     let fx = fixture(1);
+    opt_in(&fx);
     create_spec(&fx, "docs/alias.md", "Alias");
     let by_query = door(&fx, &json!({"action": "find", "query": "x"}));
     let by_semantic = door(&fx, &json!({"action": "find", "semantic": "x"}));
@@ -541,6 +548,8 @@ fn newest_artifact_audit(fx: &Fixture) -> (Option<String>, String) {
 #[test]
 fn a_write_records_the_doc_action_audit_verb() {
     let fx = fixture(1);
+    opt_in(&fx);
+    keep_rows(&fx);
     create_spec(&fx, "docs/audit.md", "Audit");
     let (verb, _) = newest_artifact_audit(&fx);
     assert_eq!(verb.as_deref(), Some("doc.create"));
@@ -550,6 +559,8 @@ fn a_write_records_the_doc_action_audit_verb() {
 #[test]
 fn a_write_records_the_session_actor() {
     let fx = fixture(1);
+    opt_in(&fx);
+    keep_rows(&fx);
     let dir = fx.project.path().to_str().unwrap().to_owned();
     let input = json!({"action": "create", "kind": "spec", "title": "Actor",
                        "rel_path": "docs/actor.md", "body": "b"})
@@ -683,10 +694,15 @@ fn git(dir: &Path, args: &[&str]) {
 #[test]
 fn a_write_from_a_linked_worktree_lands_in_that_worktree() {
     let fx = fixture(5);
+    opt_in(&fx);
     let main = fx.project.path();
     std::fs::remove_dir_all(main.join(".git")).unwrap();
     git(main, &["init", "-q", "-b", "main"]);
-    std::fs::write(main.join(".gitignore"), ".codescout/\n").unwrap();
+    std::fs::write(
+        main.join(".gitignore"),
+        ".codescout/\n/.codescout/derived.db*\n",
+    )
+    .unwrap();
     git(main, &["add", ".gitignore"]);
     git(main, &["commit", "-q", "-m", "init"]);
 
@@ -795,6 +811,7 @@ fn a_call_with_no_resolved_project_answers_and_writes_no_row() {
 #[test]
 fn a_door_call_leaves_one_call_doc_row() {
     let fx = fixture(1);
+    opt_in(&fx);
     with_usage_db(&fx);
     let id = create_spec(&fx, "docs/usage.md", "Usage");
     let out = door(&fx, &json!({"action": "get", "id": id}));
@@ -938,6 +955,7 @@ fn a_broken_usage_db_does_not_change_the_answer() {
 #[test]
 fn eight_doors_at_once_answer_and_every_row_is_written_or_reported() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let id = create_spec(&fx, "docs/many.md", "Many");
     let outs: Vec<Output> = std::thread::scope(|s| {
@@ -1250,6 +1268,7 @@ fn a_door_call_from_a_worktree_subdirectory_lands_in_the_main_checkout() {
 #[test]
 fn a_project_without_a_usage_db_gets_none() {
     let fx = fixture(1);
+    opt_in(&fx);
     let id = create_spec(&fx, "docs/none.md", "None");
     let ok = door(&fx, &json!({"action": "get", "id": id}));
     assert_eq!(ok.status.code(), Some(0));
@@ -1359,15 +1378,33 @@ fn door_with(fx: &Fixture, args: &[&str], stdin: &[u8]) -> Output {
     out
 }
 
-/// Opts the checkout in to the derived index (a committed root `.gitignore` line), once the
-/// documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their hex ids.
+/// Opts the checkout in to the derived index (a committed root `.gitignore` line): a `doc` write
+/// needs it (E7c-1). Documents made before it keep the ids they were made with.
 fn opt_in(fx: &Fixture) {
     let root = fx.project.path();
+    // Already opted in: the committed `.gitignore` holds the line.
+    let committed = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", "HEAD:.gitignore"])
+        .output()
+        .unwrap();
+    if committed.status.success()
+        && String::from_utf8_lossy(&committed.stdout)
+            .lines()
+            .any(|l| l.trim_end() == "/.codescout/derived.db*")
+    {
+        return;
+    }
     if !root.join(".git/HEAD").exists() {
         std::fs::remove_dir_all(root.join(".git")).unwrap();
         git(root, &["init", "-q"]);
     }
     std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    // The checkout write lock's own files stay out of `git status`.
+    let exclude = root.join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, "/.codescout/checkout.lock*\n").unwrap();
     git(root, &["add", "-A"]);
     git(
         root,
@@ -1384,6 +1421,20 @@ fn opt_in(fx: &Fixture) {
             "opt in",
         ],
     );
+}
+
+/// Keeps the old-catalog rows of the fixture project: an umbrella that holds it and a member with
+/// no git repository (`old_rows_maintained`), so a `doc` write on the opted-in checkout rows its
+/// document, which the audit stamp of a write needs (E7c-1).
+fn keep_rows(fx: &Fixture) {
+    std::fs::write(
+        fx.state.path().join("workspace.toml"),
+        format!(
+            "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",
+            fx.project.path().display().to_string()
+        ),
+    )
+    .unwrap();
 }
 
 /// The text of `rel` in the fixture project.
@@ -1409,6 +1460,7 @@ fn body_of(stored: &str) -> &str {
 #[test]
 fn the_taught_create_form_writes_a_hostile_body_byte_for_byte_through_a_shell() {
     let fx = fixture(5);
+    opt_in(&fx);
     let body =
         "Run `ls` and echo $HOME.\nHe said \"hi\" and it's C:\\temp\\new\n\tindented with a TAB";
     let script = format!(
@@ -1446,6 +1498,7 @@ fn the_taught_create_form_writes_a_hostile_body_byte_for_byte_through_a_shell() 
 #[test]
 fn a_stdin_input_takes_a_file_text_source() {
     let fx = fixture(5);
+    opt_in(&fx);
     let sources = tempfile::tempdir().unwrap();
     let source = sources.path().join("body.md");
     let body = "from a file: `x` $Y \\ \t end\n";
@@ -1471,6 +1524,7 @@ fn a_stdin_input_takes_a_file_text_source() {
 #[test]
 fn a_body_from_stdin_is_written_byte_for_byte() {
     let fx = fixture(5);
+    opt_in(&fx);
     let id = create_spec(&fx, "docs/raw.md", "Raw");
     opt_in(&fx);
     let body = "Run `ls` in C:\\temp\\new and $HOME.\nIt's \"fine\".\n\tindented\n";
@@ -1499,13 +1553,14 @@ fn a_body_from_stdin_is_written_byte_for_byte() {
 #[test]
 fn two_body_edits_from_two_files_land_in_one_call() {
     let fx = fixture(5);
+    opt_in(&fx);
     let created = door(
         &fx,
         &json!({"action": "create", "kind": "spec", "title": "Two", "rel_path": "docs/two.md",
                 "body": "## A\n\nold a\n\n## B\n\nold b\n"}),
     );
     assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
-    let id = printed(&created)["id"].as_str().unwrap().to_owned();
+    let id = named(&printed(&created));
     opt_in(&fx);
     let sources = tempfile::tempdir().unwrap();
     let (a, b) = (sources.path().join("a.md"), sources.path().join("b.md"));
@@ -1569,6 +1624,7 @@ fn a_mis_escaped_backslash_is_refused_and_names_the_field() {
 #[test]
 fn encoded_input_passes_a_real_tab() {
     let fx = fixture(5);
+    opt_in(&fx);
     let out = door_with(
         &fx,
         &["call", "doc", "-", "--encoded"],
@@ -1649,6 +1705,7 @@ fn an_alias_key_from_text_reaches_its_field() {
 #[test]
 fn an_empty_stdin_gives_an_empty_field() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let out = door_with(
         &fx,
@@ -1796,6 +1853,7 @@ fn input_stage_failures_leave_a_usage_row() {
 #[test]
 fn a_text_call_records_its_fields_and_encoded() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let out = door_with(
         &fx,
@@ -1976,6 +2034,7 @@ fn recorded_door(rows: &[(String, String, Option<String>, String)], n: usize) ->
 #[test]
 fn short_form_get_equals_the_door_answer() {
     let fx = fixture(5);
+    opt_in(&fx);
     let id = create_spec(&fx, "docs/g.md", "G");
     let short_out = short(&fx, &["get", &id, "--full"], b"");
     assert_eq!(
@@ -1997,6 +2056,7 @@ fn short_form_get_equals_the_door_answer() {
 #[test]
 fn short_form_find_equals_the_door_answer() {
     let fx = fixture(5);
+    opt_in(&fx);
     create_spec(&fx, "docs/f.md", "F");
     let short_out = short(&fx, &["find", "--kind", "spec"], b"");
     assert_eq!(
@@ -2020,6 +2080,7 @@ fn short_form_find_equals_the_door_answer() {
 #[test]
 fn short_form_body_from_stdin_keeps_the_bytes() {
     let fx = fixture(5);
+    opt_in(&fx);
     let first = "a `b` $c\r\nend";
     let second = "x `y` $z\r\nlast";
     let out = short(
@@ -2043,7 +2104,7 @@ fn short_form_body_from_stdin_keeps_the_bytes() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    let id = named(&printed(&out));
     opt_in(&fx);
     let read = || {
         let got = door(&fx, &json!({"action": "get", "id": id, "full": true}));
@@ -2064,6 +2125,7 @@ fn short_form_body_from_stdin_keeps_the_bytes() {
 #[test]
 fn short_form_rows_name_their_form() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let out = short(
         &fx,
@@ -2081,7 +2143,7 @@ fn short_form_rows_name_their_form() {
         b"body",
     );
     assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
-    let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    let id = named(&printed(&out));
     opt_in(&fx);
     for args in [
         vec!["get", id.as_str()],
@@ -2196,6 +2258,7 @@ fn short_form_get_with_a_non_hex_missing_id_is_refused_as_a_key() {
 #[test]
 fn short_form_first_call_carries_the_guide() {
     let fx = fixture(5);
+    opt_in(&fx);
     let id = create_spec(&fx, "docs/guide.md", "Guide");
     let dir = fx.project.path().to_str().unwrap().to_owned();
     let call = || {
@@ -2218,7 +2281,10 @@ fn short_form_first_call_carries_the_guide() {
             .is_some_and(|g| !g.trim().is_empty()),
         "the first call carries a guide: {first}"
     );
-    assert!(first.get("id").is_some(), "the answer is still there");
+    assert!(
+        first.get("id").is_some() || first.get("key").is_some(),
+        "the answer is still there"
+    );
     let second = call();
     assert!(
         second.get("_guide").is_none(),
@@ -2230,6 +2296,8 @@ fn short_form_first_call_carries_the_guide() {
 #[test]
 fn short_form_create_stamps_doc_create() {
     let fx = fixture(5);
+    opt_in(&fx);
+    keep_rows(&fx);
     let out = short(
         &fx,
         &[

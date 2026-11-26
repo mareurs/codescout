@@ -5,8 +5,8 @@
 //! `rel_path` make a box readme from a title, an optional `summary` in `extra` and a body. Each
 //! way the new document's key
 //! is checked against every key of the checkout before anything is written, and the file is made
-//! through [`write_new`] in exclusive mode, so every guard `create` has applies and a second
-//! writer never harms the first.
+//! through [`write_new`], so every guard `create` has applies and a second writer never harms the
+//! first. The checkout is [`super::create::write_project`]'s: one that has opted in (E7c-1, R1).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,10 +15,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
-use super::create::{
-    is_iso_date, resolve_base_dir, validate_rel_path, write_new, Args, Content, NewArtifact,
-    WriteMode,
-};
+use super::create::{is_iso_date, validate_rel_path, write_new, Args, Content, NewArtifact};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{key_of, Key, KeyError};
@@ -243,19 +240,22 @@ fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<
 
 /// Create an entry in the collection `a.collection` names: load the collection from the
 /// session's checkout, render the entry with `new_entry`, check its key, then write it with
-/// [`write_new`] in exclusive mode. Returns `{"id", "abs_path", "rel_path", "key", "collection"}`
-/// (on the derived path `{"key", "rel_path", "collection"}`, plus `id` where the key cannot
-/// address the entry; no holders are counted, `check_key` refused them all);
+/// [`write_new`]. Returns `{"key", "rel_path", "collection"}`, plus `id` where the key cannot
+/// address the entry; no holders are counted, `check_key` refused them all;
 /// the `collection` field also keeps the flat-tracker guide sections from matching the entry.
-pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
+pub(super) async fn entry_mode(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    a: &Args,
+) -> Result<Value> {
     let Some(collection) = a.collection.as_deref() else {
         return Err(anyhow::anyhow!(
             "entry_mode is called only for a create that names a collection"
         ));
     };
     let input = entry_args(collection, a)?;
-    let root = resolve_base_dir(ctx, a.repo.as_deref())?;
-    let loaded = load_collection(&root, input.collection).map_err(|e| refuse(e.to_string()))?;
+    let root = project.abs_path.as_path();
+    let loaded = load_collection(root, input.collection).map_err(|e| refuse(e.to_string()))?;
     let today = chrono::Utc::now().date_naive();
     let entry = new_entry(
         loaded.schema(),
@@ -275,7 +275,7 @@ pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
         &crate::librarian::catalog::audit::resolve_actor(),
     )
     .map_err(|problems| problems_refusal(&problems))?;
-    check_key(&root, &entry.rel_path, &entry.key, KeyOwner::Entry)?;
+    check_key(root, &entry.rel_path, &entry.key, KeyOwner::Entry)?;
 
     // The body the entry carries, chosen as `new_entry` chooses it: a blank body takes the
     // template.
@@ -306,7 +306,7 @@ pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
         // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
         key_is_unique: true,
     };
-    let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
+    let mut result = write_new(ctx, project, art).await?;
     result["key"] = json!(entry.key.as_str());
     result["collection"] = json!(collection);
     Ok(result)
@@ -398,7 +398,7 @@ fn readme_args<'a>(a: &'a Args, noun: &str, at: &str) -> Result<CollectionArgs<'
     .collect();
     if !refused.is_empty() {
         // The readme is rendered from the title, `extra` and the body alone, so a tag given here
-        // would reach the catalog row and not the file.
+        // would be dropped.
         let tags_remedy = if refused.contains(&"tags") {
             ", and set the tags afterwards with doc(update)"
         } else {
@@ -603,21 +603,25 @@ pub(crate) fn check_collection(root: &Path, args: &Value) -> Result<()> {
     checked_collection(root, &a).map(|_| ())
 }
 
-/// Create a collection: run [`checked_collection`], then write the readme with [`write_new`] in
-/// exclusive mode. The catalog row has kind `collection` and status `active`; the file carries no
-/// `id:`. Returns `{"id", "abs_path", "rel_path", "key", "collection"}`, on the derived path
-/// `{"key", "rel_path", "collection"}` plus `id` where the key cannot address the readme. `key` is
+/// Create a collection: run [`checked_collection`], then write the readme with [`write_new`]. The
+/// file carries no `id:`, and its old-catalog row, on a checkout that keeps rows, is the one the
+/// indexer derives from the file. Returns `{"key", "rel_path", "collection"}` plus `id` where the
+/// key cannot address the readme. `key` is
 /// the readme's key `<box>-<collection>` and `collection` the address `<box>/<collection>`. The
 /// readme names its own collection, as an entry does, so the flat-tracker guide sections (which
 /// describe augmentations and prefix ledgers) do not match it.
-pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
+pub(super) async fn collection_mode(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    a: &Args,
+) -> Result<Value> {
     let input = collection_args(a)?;
-    let root = resolve_base_dir(ctx, a.repo.as_deref())?;
+    let root = project.abs_path.as_path();
     let CheckedCollection {
         placement,
         rel_path,
         text,
-    } = checked_collection(&root, a)?;
+    } = checked_collection(root, a)?;
     let art = NewArtifact {
         rel_path,
         content: Content::Rendered(text),
@@ -635,7 +639,7 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
         // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
         key_is_unique: true,
     };
-    let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
+    let mut result = write_new(ctx, project, art).await?;
     result["key"] = json!(placement.address.readme_key().as_str());
     result["collection"] = json!(placement.address.to_string());
     Ok(result)
@@ -672,14 +676,19 @@ fn box_readme(
 
 /// Create a box readme: validate `rel_path` as `docs/boxes/<box>/readme.md` of a box with no readme,
 /// render it from `title`, an optional `summary` in `extra` and the prose in `body`, check the box
-/// key against every key of the checkout, then write it with [`write_new`] in exclusive mode. The
-/// catalog row has kind `box` and status `active`; the file carries no `id:`. Returns what
+/// key against every key of the checkout, then write it with [`write_new`]. The file carries no
+/// `id:`, and its old-catalog row, on a checkout that keeps rows, is the one the indexer derives
+/// from the file. Returns what
 /// [`write_new`] returns (`key` is the box key), and `box`, the box key.
-pub(super) async fn box_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
+pub(super) async fn box_mode(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    a: &Args,
+) -> Result<Value> {
     let input = box_args(a)?;
     let (key, rel_path) = place_box_readme(input.rel_path)?;
-    let root = resolve_base_dir(ctx, a.repo.as_deref())?;
-    refuse_old_layout(&root).map_err(|e| refuse(e.to_string()))?;
+    let root = project.abs_path.as_path();
+    refuse_old_layout(root).map_err(|e| refuse(e.to_string()))?;
     if has_readme(&root.join(BOXES_DIR).join(key.as_str())) {
         return Err(refuse(format!(
             "the box {key} has a readme already; change that readme, or give another box name"
@@ -687,7 +696,7 @@ pub(super) async fn box_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     }
     let body = a.body.as_deref().unwrap_or("");
     let text = box_readme(&key, input.title, &a.extra, body)?;
-    check_key(&root, &rel_path, &key, KeyOwner::Box)?;
+    check_key(root, &rel_path, &key, KeyOwner::Box)?;
     let art = NewArtifact {
         rel_path,
         content: Content::Rendered(text),
@@ -705,7 +714,7 @@ pub(super) async fn box_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
         // parallel create, as for a collection).
         key_is_unique: true,
     };
-    let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
+    let mut result = write_new(ctx, project, art).await?;
     result["box"] = json!(key.as_str());
     Ok(result)
 }

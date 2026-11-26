@@ -13,13 +13,11 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::create::call;
-use super::{TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::Catalog;
+use super::ToolContext;
 use crate::librarian::lifecycle::checks::{CheckPolicy, Finding};
 use crate::librarian::lifecycle::collection::load_collection;
 use crate::librarian::lifecycle::hot_view::hot_view;
 use crate::librarian::lifecycle::scan::lifecycle_findings;
-use crate::librarian::workspace::Root;
 
 const README: &str = "docs/boxes/d/d/readme.md";
 const BOX_README: &str = "docs/boxes/d/readme.md";
@@ -31,11 +29,10 @@ fn readme(extra: &str) -> String {
     )
 }
 
-/// A temp directory that is the top level of a fresh git checkout holding the readme of the
-/// collection `d/d` and the readme of its box `d`.
+/// A temp directory that is the top level of an opted-in checkout (E7c-1, R1) holding the readme
+/// of the collection `d/d` and the readme of its box `d`.
 fn checkout(readme_text: &str) -> TempDir {
     let tmp = TempDir::new().unwrap();
-    git2::Repository::init(tmp.path()).unwrap();
     let path = tmp.path().join(README);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, readme_text).unwrap();
@@ -44,16 +41,21 @@ fn checkout(readme_text: &str) -> TempDir {
         crate::librarian::lifecycle::testkit::BOX,
     )
     .unwrap();
+    crate::librarian::derived::testkit::committed_checkout(
+        tmp.path(),
+        &[(
+            ".gitignore",
+            &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+        )],
+    );
     tmp
 }
 
 fn mk_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .build()
+    crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(root),
+        &[],
+    )
 }
 
 fn today() -> NaiveDate {
@@ -68,7 +70,7 @@ async fn an_extra_readme_key_is_ignored_by_every_lifecycle_reader() {
 
     let v = call(
         &ctx,
-        json!({"repo": "r", "collection": "d", "kind": "decision", "title": "Pick X", "extra": {}}),
+        json!({"collection": "d", "kind": "decision", "title": "Pick X", "extra": {}}),
     )
     .await
     .unwrap();

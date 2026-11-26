@@ -695,9 +695,15 @@ refused with a message that names the key and no absolute path. So is a 16-hex i
 old catalog holds: the refusal is led by the field (`id`) and says to name the document by its
 key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and stores the
 augmentation in the main checkout's row; a linked worktree refuses it. A repository that has not
-opted in is refused by `update`, `delete`, `augment` and the box writes before anything changes:
-the refusal says to commit the line `/.codescout/derived.db*` in `.gitignore` and repeat the call.
-`delete` refuses an id whose file is gone.
+opted in is refused by `create`, `update`, `delete`, `augment` and the box writes before anything
+changes: the refusal says to commit the line `/.codescout/derived.db*` in `.gitignore` and repeat
+the call. `delete` refuses an id whose file is gone.
+
+`doc(create)` writes the new file in the session's own checkout: from a linked worktree that is the
+worktree's folder, and the main checkout's files and rows are not touched. It answers `{key, rel_path}`, with `id`
+only where the key cannot name the file, and no `abs_path`. A `repo` names the session's own root
+and nothing else: any other root is refused, and the refusal says to repeat the call with
+`workspace=<that repository>`. The same holds for the entry, collection and box creates.
 
 `doc(append_entry)` resolves its `id` over the derived index the same way and allocates the entry
 id from the ledger's file. A repository that has not opted in is refused with the same line to

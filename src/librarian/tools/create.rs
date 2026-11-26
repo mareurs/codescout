@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::artifact::{self, ArtifactRow};
+use crate::librarian::catalog::artifact;
 use crate::librarian::frontmatter::Frontmatter;
 
 pub(super) fn validate_rel_path(rel: &str) -> Result<()> {
@@ -387,14 +387,20 @@ pub(super) fn is_iso_date(v: &Value) -> bool {
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
+    // E7c-1, R1 and R8: the write guard and `repo` ([`write_project`]) are asked before a mode
+    // reads or writes anything, so a refusal comes before any file or catalog work. The refusals
+    // of the call's own arguments (params, below) come first: they hold whatever the checkout.
     if a.collection.is_some() {
-        return super::create_lifecycle::entry_mode(ctx, &a).await;
+        let project = write_project(ctx, a.repo.as_deref())?;
+        return super::create_lifecycle::entry_mode(ctx, project, &a).await;
     }
     if a.kind.as_deref() == Some("collection") {
-        return super::create_lifecycle::collection_mode(ctx, &a).await;
+        let project = write_project(ctx, a.repo.as_deref())?;
+        return super::create_lifecycle::collection_mode(ctx, project, &a).await;
     }
     if a.kind.as_deref() == Some("box") {
-        return super::create_lifecycle::box_mode(ctx, &a).await;
+        let project = write_project(ctx, a.repo.as_deref())?;
+        return super::create_lifecycle::box_mode(ctx, project, &a).await;
     }
 
     // E7b-2: no write of params. The refusal sits above every arm, before any file or catalog work;
@@ -424,6 +430,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     }
 
+    let project = write_project(ctx, a.repo.as_deref())?;
+
     // `parse_args` refused a plain call missing any of the four, so this `else` is not reached.
     let (Some(rel_path), Some(kind), Some(title), Some(body)) = (
         a.rel_path.take(),
@@ -449,7 +457,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         augment: a.augment.as_ref(),
         key_is_unique: false,
     };
-    let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Plain).await?;
+    let mut result = write_new(ctx, project, art).await?;
     if kind == "tracker" && a.augment.is_none() {
         result["tracker_hint"] = json!(
             "Tracker created without augmentation. \
@@ -460,64 +468,53 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     Ok(result)
 }
 
-/// Where a create's `rel_path` is resolved: the named workspace root when `repo` is given (legacy
-/// compatibility), otherwise the current project's root.
-pub(super) fn resolve_base_dir(
-    ctx: &ToolContext,
+/// The checkout a create writes into (E7c-1, R1, R8): [`derived_checkout_for_write`] first, so a
+/// checkout that has not opted in is refused with the line to commit before anything else is read,
+/// then `repo`, which names the session's own root and nothing else. A `repo` that names another
+/// root of the workspace, or no root, is refused with the remedy: the derived index belongs to one
+/// checkout, and another repository is written with `workspace=<that repository>`. The create's
+/// `rel_path` is resolved below the returned project's folder (`abs_path`).
+///
+/// [`derived_checkout_for_write`]: super::derived_checkout_for_write
+pub(super) fn write_project<'a>(
+    ctx: &'a ToolContext,
     repo: Option<&str>,
-) -> Result<std::path::PathBuf> {
-    match repo {
-        Some(r) => {
-            let root = ctx
-                .workspace
-                .roots
-                .iter()
-                .find(|root| root.name == r)
-                .ok_or_else(|| {
-                    let valid = ctx
-                        .workspace
-                        .roots
-                        .iter()
-                        .map(|root| root.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    LibrarianRecoverableError::with_hint(
-                        format!("unknown repo `{r}`"),
-                        format!("Valid repo names: {valid}"),
-                    )
-                })?;
-            Ok(root.path.clone())
+) -> Result<&'a crate::librarian::current_project::CurrentProject> {
+    let project = super::derived_checkout_for_write(ctx)?;
+    if let Some(name) = repo {
+        let is_own_root = ctx
+            .workspace
+            .roots
+            .iter()
+            .find(|root| root.name == name)
+            .is_some_and(|root| same_folder(&root.path, &project.abs_path));
+        if !is_own_root {
+            return Err(LibrarianRecoverableError::new(format!(
+                "this call writes into the session's checkout, and `repo` names `{name}`, which \
+                 is not that checkout; the derived index belongs to one checkout; to write into \
+                 another repository repeat the call with `workspace=<that repository>`, or leave \
+                 `repo` out"
+            )));
         }
-        None => ctx
-            .current_project
-            .as_ref()
-            .map(|p| p.abs_path.clone())
-            .ok_or_else(|| {
-                LibrarianRecoverableError::with_hint(
-                    "no active project — cannot resolve rel_path",
-                    "Pass repo=<name> or activate a project via workspace(action='activate', ...)",
-                )
-            }),
     }
+    Ok(project)
 }
 
-/// How [`write_new`] puts the row and the file down.
-pub(super) enum WriteMode {
-    /// `create` with an upsert: `upsert_and_mint_slug`, then a no-clobber file publish inside the
-    /// same transaction. A file that appears at the path first makes the publish fail, and the
-    /// transaction rolls back.
-    Plain,
-    /// The first writer of a path wins and is never harmed by a second: see
-    /// [`insert_and_create_exclusive`].
-    Exclusive,
+/// Whether `a` and `b` are one folder: equal as written, or equal once links are resolved.
+fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
 }
 
 /// The bytes [`write_new`] writes.
 pub(super) enum Content {
     /// The file's bytes, given whole; they carry no `id:` (entry and collection create).
     Rendered(String),
-    /// `write_new` builds the frontmatter from the [`NewArtifact`] fields plus `id: Some(id)` on the
-    /// old arm (none on the derived arm, O-1), and appends `body` (plain create).
+    /// `write_new` builds the frontmatter from the [`NewArtifact`] fields (it carries no `id:`,
+    /// O-1) and appends `body` (plain create).
     Compose { body: String },
 }
 
@@ -551,7 +548,7 @@ fn finalize_in_tx(
     cat: &crate::librarian::catalog::Catalog,
     id: &str,
     augment: Option<&AugmentSpec>,
-    current_project: Option<&crate::librarian::current_project::CurrentProject>,
+    project: &crate::librarian::current_project::CurrentProject,
 ) -> Result<()> {
     if let Some(aug_spec) = augment {
         let now_ts = chrono::Utc::now()
@@ -583,47 +580,26 @@ fn finalize_in_tx(
     }
     // A worktree-born artifact has no main-checkout twin to fork — just make
     // sure the worktree session itself is durably registered.
-    if let Some(cp) = current_project {
-        super::worktree::ensure_registration(cat, cp)?;
-    }
+    super::worktree::ensure_registration(cat, project)?;
     Ok(())
 }
 
-/// Write one new document and its catalog row: the one write path of `doc(action="create")`,
-/// entry create and collection create, so every guard below applies to all three.
+/// Write one new document into `project`'s checkout: the one write path of `doc(action="create")`,
+/// entry create, collection create and box create, so every guard below applies to all four.
+/// `project` is [`write_project`]'s answer, an opted-in checkout (E7c-1, R1).
 ///
-/// Returns `{"id", "abs_path", "rel_path", "key"}`: `rel_path` is relative to the first managed
-/// root that holds the file (the git root in an ordinary session; see `written_location`) and
-/// `key` is the file's key, `null` when its name and the key space give none. On an opted-in
-/// checkout, unless `repo` is given, the derived arm writes ([`write_new_derived`]: the file first,
-/// then its row through `ensure_old_row`, E6b-R24). On the derived path
-/// (`derived_checkout_for_result`) the answer is `{"key", "rel_path"}`, with `id` only where the
-/// key cannot address the file (`written_names`, E4c2-R6).
+/// The file is written first, then its old-catalog row where the checkout keeps rows
+/// ([`write_new_derived`], through `ensure_old_row`, E6b-R24). Returns `{"key", "rel_path"}`:
+/// `rel_path` is relative to the first managed root that holds the file (the git root in an
+/// ordinary session; see `written_location`) and `key` is the file's key, `null` when its name and
+/// the key space give none; `id` is there only where the key cannot address the file
+/// (`written_names`, E4c2-R6).
 pub(super) async fn write_new(
     ctx: &ToolContext,
-    repo: Option<&str>,
+    project: &crate::librarian::current_project::CurrentProject,
     art: NewArtifact<'_>,
-    mode: WriteMode,
 ) -> Result<Value> {
-    let base_dir = resolve_base_dir(ctx, repo)?;
-    // E6b-R24: an opted-in checkout takes the derived arm, unless `repo` names the root, which can
-    // be another repository (the old arm, as E6a-R2).
-    let derived = match repo {
-        None => super::derived_writes_open(ctx)?,
-        Some(_) => None,
-    };
-    // Prevention: refuse writing a temp-dir-rooted artifact into the real shared
-    // catalog. See docs/issues/archive/2026-07-17-tmp-probe-artifacts-pollute-global-catalog.md.
-    // The old arm only: on the derived arm `ensure_old_row` runs this guard before every row it
-    // inserts (I-4), and a create that writes no row (E6b-R15) puts nothing in the catalog.
-    if derived.is_none() {
-        super::temp_write_guard::guard_temp_workspace_write(
-            &base_dir,
-            &ctx.catalog.lock().conn,
-            &ctx.temp_guard,
-        )?;
-    }
-
+    let base_dir = project.abs_path.as_path();
     // Normalise FIRST: the validator must see the path that will be joined. It used to run on the
     // raw string, and on Unix `a\..\..\escaped.md` (a backslash is an ordinary name character)
     // passed it and became `a/../../escaped.md` one line later.
@@ -632,11 +608,10 @@ pub(super) async fn write_new(
     let key_is_unique = art.key_is_unique;
     let full = base_dir.join(&rel_path);
     if full.exists() {
-        // The derived arm names no absolute path (E4a-R10).
-        return Err(LibrarianRecoverableError::new(match (&mode, derived) {
-            (WriteMode::Plain, None) => format!("path exists: {}", full.display()),
-            _ => format!("path exists: {rel_path}"),
-        }));
+        // No refusal names an absolute path (E4a-R10).
+        return Err(LibrarianRecoverableError::new(format!(
+            "path exists: {rel_path}"
+        )));
     }
     // `exists()` follows a link and answers `false` for a DANGLING one, which used to send a
     // create on to `fs::write` — that follows the link too and CREATES its target, wherever the
@@ -657,25 +632,17 @@ pub(super) async fn write_new(
         &full,
         "create",
     )?;
-    let id = crate::librarian::ids::artifact_id_from_abs(&full);
     reject_reserved_extra_keys(art.extra, ExtraKeySurface::Create)?;
     // One owner per prefix per repository. Checked before anything is written, so a refusal
-    // leaves no second owner on disk for the next reindex to catalog. The derived arm reads the
-    // owners from the checkout's index, so a file the catalog has no row for still owns its prefix.
+    // leaves no second owner on disk for the next reindex to catalog. The owners are read from the
+    // checkout's index, so a file the catalog has no row for still owns its prefix.
     let prefixes = crate::librarian::catalog::augmentation::claimed_prefixes(art.extra);
-    match derived {
-        None => crate::librarian::catalog::augmentation::refuse_taken_prefixes(
-            &ctx.catalog.lock().conn,
-            &full,
-            &prefixes,
-        )?,
-        Some(project) => refuse_taken_prefixes_in_index(project, &full, &prefixes).await?,
-    }
+    refuse_taken_prefixes_in_index(project, &full, &prefixes).await?;
     reject_body_leading_frontmatter(art.body_for_checks)?;
     // The project's own write-time requirements (`.codescout/requirements.toml`). Checked here, with the
     // other validators and BEFORE the file and the catalog row are written, so a refusal leaves neither.
     crate::librarian::requirements::enforce_on_create(
-        &base_dir,
+        base_dir,
         &art.kind,
         &art.tags,
         art.body_for_checks,
@@ -702,8 +669,8 @@ pub(super) async fn write_new(
                 }
             }
             let fm = Frontmatter {
-                // O-1: the derived arm writes no `id:`, in the main checkout and in a worktree.
-                id: derived.is_none().then(|| id.clone()),
+                // O-1: the file carries no `id:`, in the main checkout and in a worktree.
+                id: None,
                 kind: Some(art.kind.clone()),
                 status: Some(art.status.clone()),
                 title: Some(art.title.clone()),
@@ -723,122 +690,22 @@ pub(super) async fn write_new(
     // row exists. Measured: `rel_path = ".codescout/project.toml"` was written.
     crate::config::protected_files::check_write(&full, &content)
         .map_err(|msg| anyhow::anyhow!(msg))?;
-    if let Some(project) = derived {
-        return write_new_derived(
-            ctx,
-            project,
-            &full,
-            &rel_path,
-            &content,
-            art.augment,
-            key_is_unique,
-        );
-    }
-    let now = chrono::Utc::now().timestamp_millis();
-    let row = ArtifactRow {
-        id: id.clone(),
-        abs_path: full.clone(),
-        kind: art.kind,
-        status: art.status,
-        title: Some(art.title),
-        owners: art.owners,
-        tags: art.tags,
-        topic: art.topic,
-        time_scope: art.time_scope,
-        source: Some("generated".into()),
-        created_at: now,
-        updated_at: now,
-        file_mtime: now,
-        file_sha256: crate::librarian::util::sha_of_bytes(content.as_bytes()),
-        confidence: 1.0,
-    };
-    match mode {
-        WriteMode::Plain => {
-            // The catalog rows and the file go down together. The file is published INSIDE the open
-            // transaction with a no-clobber step, and the transaction commits only after the
-            // publish. A document that appeared at `full` after the check above makes the publish
-            // fail with `AlreadyExists`; the dropped transaction rolls back, so the winner's row is
-            // untouched. That matters because the row id is `sha256(abs_path)` and the upsert is
-            // `ON CONFLICT(id) DO UPDATE`: a loser that committed first would overwrite the winner's
-            // row and augmentation. A failed write leaves no row, so a full disk or a quota error
-            // cannot leave a row for a missing or empty file.
-            // Nothing inside the transaction reads `full`, opens a second connection or takes the
-            // catalog lock again (it is not re-entrant): `cat` is held to the end of this arm.
-            //
-            // `write_new_utf8` builds the parent directory and not an earlier step, so every
-            // validator above can still refuse without leaving an empty directory behind.
-            // docs/issues/archive/2026-10-31-a-refused-doc-create-leaves-the-empty-parent-directory-it-already-made.md
-            // docs/issues/2026-11-14-doc-create-plain-fs-write-after-exists-check-overwrites-a-document-that-appears-between.md
-            let cat = ctx.catalog.lock();
-            let tx = cat.conn.unchecked_transaction()?;
-            artifact::upsert_and_mint_slug(&cat, &row)?;
-            finalize_in_tx(&cat, &id, art.augment, ctx.current_project.as_deref())?;
-            if let Err(e) = crate::util::fs::write_new_utf8(&full, &content) {
-                // `tx` is dropped on return, and the drop rolls the catalog writes back.
-                if e.kind() == std::io::ErrorKind::AlreadyExists && full.symlink_metadata().is_ok()
-                {
-                    return Err(LibrarianRecoverableError::new(format!(
-                        "path exists: {}",
-                        full.display()
-                    )));
-                }
-                return Err(anyhow::Error::from(e).context(format!(
-                    "could not write {}; nothing was catalogued",
-                    full.display()
-                )));
-            }
-            if let Err(e) = tx.commit() {
-                // The file is this call's own: `write_new_utf8` published it only because the path
-                // was free. It goes, so a failed commit leaves neither row nor file; a file that
-                // cannot go is part of the error ([`commit_failed`]).
-                return Err(commit_failed(e.into(), &full, &full.display().to_string()));
-            }
-        }
-        WriteMode::Exclusive => {
-            // The lock is held across the insert, the file create and any take-back, so no other
-            // in-process writer sees the row between them.
-            let cat = ctx.catalog.lock();
-            let cp = ctx.current_project.as_deref();
-            if let Err(e) = insert_and_create_exclusive_with(&cat, &row, &full, &content, |cat| {
-                finalize_in_tx(cat, &id, art.augment, cp)
-            }) {
-                return Err(exclusive_refusal(e, &full, &rel_path));
-            }
-        }
-    }
-
-    // The derived path names the file by key, and keeps `id` only where the key cannot address it
-    // (E4c2-R3, R6). Asked after the write: neither answer can refuse it.
-    if let Some(names) = super::derived_checkout_for_result(ctx)
-        .and_then(|project| super::written_names(ctx, project, &full, key_is_unique))
-    {
-        let mut out = serde_json::Map::new();
-        out.insert("id".into(), json!(id));
-        names.put(&mut out);
-        return Ok(Value::Object(out));
-    }
-    let mut out = json!({"id": id, "abs_path": crate::util::fs::to_forward_slash(&row.abs_path)});
-    // The names a reader needs once `abs_path` is gone (E4c1-R3, R4, R5): the path below the
-    // first managed root that holds the file (`written_location`), and the key the scanner will
-    // give the file, `null` when its name or the key space gives none. A write that has landed
-    // is never refused for either, so an unreadable location leaves `rel_path` out and the key
-    // `null`.
-    out["key"] = Value::Null;
-    if let Some((root, rel)) = super::written_location(ctx, &full) {
-        if let Some(key) = super::key_below(&root, &rel) {
-            out["key"] = json!(key);
-        }
-        out["rel_path"] = json!(rel);
-    }
-    Ok(out)
+    write_new_derived(
+        ctx,
+        project,
+        &full,
+        &rel_path,
+        &content,
+        art.augment,
+        key_is_unique,
+    )
 }
 
 /// The error of a create whose catalog write failed with `cause` after `write_new_utf8` published
 /// `full`. The file is this call's own, so it is removed here; `cause` stays the error. A file that
 /// is already gone (`NotFound`) needs no word. Any other failure of the removal leaves the file on
 /// disk with no catalog row, where nothing lists, records or commits it, so the message says so,
-/// names the file as `shown` (its absolute path on the old arm, its `rel_path` on the derived arm)
-/// and carries the io error.
+/// names the file as `shown` (its `rel_path`) and carries the io error.
 fn commit_failed(cause: anyhow::Error, full: &std::path::Path, shown: &str) -> anyhow::Error {
     match std::fs::remove_file(full) {
         Ok(()) => cause,
@@ -850,9 +717,9 @@ fn commit_failed(cause: anyhow::Error, full: &std::path::Path, shown: &str) -> a
     }
 }
 
-/// The derived arm of [`write_new`] (E6b-R24), once every refusal that needs no row has run: the
-/// file is published first with `write_new_utf8` (no clobber, in both write modes, so the first
-/// writer of a path wins and a loser writes no row), then rowed by [`record_created_row`] under the
+/// The write of [`write_new`] (E6b-R24), once every refusal that needs no row has run: the
+/// file is published first with `write_new_utf8` (no clobber, so the first writer of a path wins
+/// and a loser writes no row), then rowed by [`record_created_row`] under the
 /// catalog lock when the checkout keeps old-catalog rows or `augment` needs one (E6b-R15, R18); a
 /// create on a checkout whose rows are not kept writes the file alone. A failure after the publish
 /// removes the call's own file with no catalog lock held ([`commit_failed`]) and refuses naming
@@ -951,7 +818,7 @@ fn record_created_row(
     let ensured = super::old_row::ensure_old_row(cat, ctx, facts)?;
     let finalized = (|| -> Result<()> {
         let tx = cat.conn.unchecked_transaction()?;
-        finalize_in_tx(cat, &ensured.id, augment, Some(project))?;
+        finalize_in_tx(cat, &ensured.id, augment, project)?;
         tx.commit()?;
         Ok(())
     })();
@@ -968,7 +835,7 @@ fn record_created_row(
     Err(e)
 }
 
-/// [`crate::librarian::catalog::augmentation::refuse_taken_prefixes`] for the derived arm
+/// [`crate::librarian::catalog::augmentation::refuse_taken_prefixes`] over the checkout's index
 /// (E6b-R24): the owners are the documents of `project`'s index that declare a prefix, read from
 /// their files under the git root (`prefix_owners_among`), so a file the old catalog has no row
 /// for still owns its prefix; each owner is named below the git root. A claim of the shared family
@@ -996,192 +863,50 @@ async fn refuse_taken_prefixes_in_index(
     })
 }
 
-/// Shape an exclusive create's failure for the caller. A clash with an existing row, or a file
-/// already at the path (this call's row then taken back), is `path exists: <rel_path>`; every
-/// other failure is returned as it is.
-fn exclusive_refusal(e: anyhow::Error, full: &std::path::Path, rel_path: &str) -> anyhow::Error {
-    let row_exists = matches!(
-        e.downcast_ref::<artifact::InsertError>(),
-        Some(artifact::InsertError::Exists)
-    );
-    // `create_dir_all` also answers `AlreadyExists` when a file sits where a directory is needed,
-    // so only a leaf that is there is "path exists".
-    let file_exists = e
-        .downcast_ref::<std::io::Error>()
-        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists)
-        && full.symlink_metadata().is_ok();
-    if row_exists || file_exists {
-        LibrarianRecoverableError::new(format!("path exists: {rel_path}"))
-    } else {
-        e
-    }
-}
-
-/// The race-critical step of an exclusive create, with no pre-check of its own: insert the row
-/// with a plain `INSERT` and mint its slug in one transaction, then create the file with
-/// `create_new`. See [`insert_and_create_exclusive_with`].
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the race tests call it directly; write_new calls the _with form"
-    )
-)]
-pub(super) fn insert_and_create_exclusive(
-    cat: &crate::librarian::catalog::Catalog,
-    row: &ArtifactRow,
-    full: &std::path::Path,
-    content: &str,
-) -> Result<(), anyhow::Error> {
-    insert_and_create_exclusive_with(cat, row, full, content, |_| Ok(()))
-}
-
-/// Where an exclusive create's file step failed.
-#[derive(Clone, Copy, PartialEq)]
-enum FileStep {
-    /// Making the parent directory: no file of this call's exists.
-    Dir,
-    /// `create_new`: no file of this call's exists. `AlreadyExists` here means another writer's
-    /// file is at the path.
-    Create,
-    /// Writing the bytes into the file this call created: that partial file remains.
-    Write,
-}
-
-/// [`insert_and_create_exclusive`] with `in_tx`, the further catalog writes (augmentation,
-/// worktree registration) that ride in the row's transaction.
-///
-/// The row id is `sha256(abs_path)`, so a second create of one path computes the first one's id.
-/// Hence: the row goes in with [`artifact::insert_new`] (no `ON CONFLICT`), and an existing row
-/// is [`artifact::InsertError::Exists`] with nothing written. Once the row is committed it is this
-/// call's own, and a failed file step takes back that row only ([`artifact::delete_inserted`]),
-/// never a file: `remove_file` is not called on any path, because the file at `full` may be
-/// another writer's.
-fn insert_and_create_exclusive_with(
-    cat: &crate::librarian::catalog::Catalog,
-    row: &ArtifactRow,
-    full: &std::path::Path,
-    content: &str,
-    in_tx: impl FnOnce(&crate::librarian::catalog::Catalog) -> Result<()>,
-) -> Result<(), anyhow::Error> {
-    {
-        let tx = cat.conn.unchecked_transaction()?;
-        artifact::insert_new(cat, row).map_err(|e| match e {
-            artifact::InsertError::Other(e) => e,
-            exists @ artifact::InsertError::Exists => anyhow::Error::new(exists),
-        })?;
-        // In the same transaction, so an entry reaches the entry graph or is not created at all.
-        artifact::ensure_slug(&cat.conn, &row.id)?;
-        in_tx(cat)?;
-        tx.commit()?;
-    }
-    if let Some(parent) = full.parent() {
-        if let Err(e) = std::fs::create_dir_all(parent) {
-            return Err(take_back_inserted_row(cat, row, full, e, FileStep::Dir));
-        }
-    }
-    let mut file = match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(full)
-    {
-        Ok(file) => file,
-        Err(e) => return Err(take_back_inserted_row(cat, row, full, e, FileStep::Create)),
-    };
-    if let Err(e) = std::io::Write::write_all(&mut file, content.as_bytes()) {
-        return Err(take_back_inserted_row(cat, row, full, e, FileStep::Write));
-    }
-    Ok(())
-}
-
-/// Take back the row an exclusive create inserted after its file step failed with `cause`, and
-/// build the error. The row is deleted only while it is still the inserted one
-/// ([`artifact::delete_inserted`]); no file is removed.
-///
-/// `AlreadyExists` from `create_new` with the row handled comes back as the bare `io::Error`, so
-/// [`exclusive_refusal`] can call it "path exists". A failed take-back comes back as a message of
-/// its own, never as that `io::Error`: a caller must not read it as a clean refusal.
-fn take_back_inserted_row(
-    cat: &crate::librarian::catalog::Catalog,
-    row: &ArtifactRow,
-    full: &std::path::Path,
-    cause: std::io::Error,
-    step: FileStep,
-) -> anyhow::Error {
-    let path = full.display();
-    let taken_back = match artifact::delete_inserted(cat, row) {
-        Ok(taken_back) => taken_back,
-        Err(del) => {
-            tracing::warn!(id = %row.id, error = %del, "could not take back the catalog row of a failed exclusive create");
-            return match step {
-                FileStep::Create if cause.kind() == std::io::ErrorKind::AlreadyExists => {
-                    anyhow::anyhow!(
-                        "{path} already exists ({cause}) and could not take back the catalog row \
-                         this call inserted ({del:#}); remove that row, not the file, which is \
-                         another writer's"
-                    )
-                }
-                FileStep::Dir | FileStep::Create => anyhow::anyhow!(
-                    "could not create {path} ({cause}) and could not take back the catalog row \
-                     this call inserted ({del:#}); remove that row before retrying"
-                ),
-                FileStep::Write => anyhow::anyhow!(
-                    "could not write {path} ({cause}) and could not take back the catalog row \
-                     this call inserted ({del:#}); remove that row and the partial file before \
-                     retrying"
-                ),
-            };
-        }
-    };
-    if step == FileStep::Create && cause.kind() == std::io::ErrorKind::AlreadyExists {
-        return anyhow::Error::from(cause);
-    }
-    let row_note = if taken_back {
-        "the catalog row this call inserted was taken back"
-    } else {
-        "the catalog row this call inserted has since been changed by another writer and was \
-         left in place"
-    };
-    let context = match (step, taken_back) {
-        (FileStep::Dir | FileStep::Create, true) => {
-            format!("could not create {path}; {row_note}, so the create can be retried")
-        }
-        (FileStep::Dir | FileStep::Create, false) => format!("could not create {path}; {row_note}"),
-        (FileStep::Write, _) => format!(
-            "could not write {path}; {row_note}, and the partial file remains: delete it before \
-             retrying"
-        ),
-    };
-    anyhow::Error::from(cause).context(context)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::librarian::catalog::artifact::ArtifactRow;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, in_mixed_umbrella, plain};
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
     use std::sync::Arc;
     use tempfile::TempDir;
 
-    fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: tmp_root,
-            })
-            .build()
+    /// Make the temp directory `root` an opted-in checkout: its own git repository whose committed
+    /// `.gitignore` holds the derived catalog's ignore line (E7c-1, R1). Whatever the test planted
+    /// there before is committed with it.
+    fn opt_in(root: &std::path::Path) {
+        let ignore = format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE);
+        crate::librarian::derived::testkit::committed_checkout(root, &[(".gitignore", &ignore)]);
+    }
+
+    /// A context over the opted-in checkout `root`, as a session in a stopped checkout (every
+    /// member of its umbrellas has opted in, so a create writes no old-catalog row unless
+    /// `augment` needs one).
+    fn mk_ctx(root: std::path::PathBuf) -> ToolContext {
+        opt_in(&root);
+        derived_ctx(plain(&root), &[])
+    }
+
+    /// [`mk_ctx`] in an umbrella whose other member has not opted in, so the checkout's
+    /// old-catalog rows are kept and a create writes its row. The returned temp dir holds that
+    /// member and lives as long as the test.
+    fn mk_rowed_ctx(root: std::path::PathBuf) -> (TempDir, ToolContext) {
+        opt_in(&root);
+        in_mixed_umbrella(plain(&root), &[])
     }
 
     #[tokio::test]
     async fn creates_file_and_row() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/specs/x.md",
+                "rel_path": "docs/specs/x.md",
                 "kind": "spec", "title": "X", "body": "hello"
             }),
         )
@@ -1192,8 +917,11 @@ mod tests {
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(content.starts_with("---\n"));
         assert!(content.contains("title: X"));
-        let id = v["id"].as_str().unwrap();
-        assert!(artifact::get(&ctx.catalog.lock(), id).unwrap().is_some());
+        assert_eq!(v["rel_path"], json!("docs/specs/x.md"), "{v}");
+        let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), "docs/specs/x.md"))
+            .unwrap()
+            .expect("the row is at the id the path gives");
+        assert_eq!(row.title.as_deref(), Some("X"));
     }
 
     async fn assert_failed_catalog_finalization_is_atomic(
@@ -1204,11 +932,11 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let mut ctx = mk_ctx(root.clone());
-        let keeper = call(
+        let (_member, mut ctx) = mk_rowed_ctx(root.clone());
+        call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "existing/keeper.md", "kind": "spec",
+                "rel_path": "existing/keeper.md", "kind": "spec",
                 "title": "Keeper", "body": "preserve this existing document"
             }),
         )
@@ -1222,13 +950,16 @@ mod tests {
                     abs_path: root.clone(),
                     git_root: root.clone(),
                     main_root: Some(tmp.path().join("main")),
-                    umbrella: None,
+                    umbrella: ctx
+                        .current_project
+                        .as_deref()
+                        .and_then(|p| p.umbrella.clone()),
                 },
             ));
         }
         ctx.catalog.lock().conn.execute_batch(trigger).unwrap();
         let args = json!({
-            "repo": "r", "rel_path": "pending/new.md", "kind": "tracker",
+            "rel_path": "pending/new.md", "kind": "tracker",
             "title": "New tracker", "body": "new body",
             "augment": {"prompt": "maintain this tracker"}
         });
@@ -1257,18 +988,22 @@ mod tests {
             0,
             "no half-created augmentation after {marker}"
         );
+        // A worktree session's registration is committed with the row's making (`ensure_old_row`),
+        // before the augmentation is written: a failed augmentation takes the row back and leaves
+        // the registration, which the retry below finds. A failure inside the row's own transaction
+        // (the slug, the registration) rolls it back.
         assert_eq!(
             count("worktree_registration"),
-            0,
-            "failed admission must not register a worktree"
+            i64::from(worktree && marker.contains("augmentation")),
+            "the registration of a failed admission"
         );
         assert!(
-            !root.join("pending").exists(),
-            "failure must precede directory/file creation"
+            !root.join("pending/new.md").exists(),
+            "the call's own file is removed when its catalog write fails"
         );
         assert_eq!(std::fs::read(&keeper_path).unwrap(), keeper_bytes);
         assert!(
-            artifact::get(&ctx.catalog.lock(), keeper["id"].as_str().unwrap())
+            artifact::get(&ctx.catalog.lock(), &id_at(&root, "existing/keeper.md"))
                 .unwrap()
                 .is_some()
         );
@@ -1278,22 +1013,22 @@ mod tests {
             .conn
             .execute_batch("DROP TRIGGER fail_finalization")
             .unwrap();
-        let result = call(&ctx, args).await.unwrap();
+        call(&ctx, args).await.unwrap();
         assert!(root.join("pending/new.md").is_file());
         assert_eq!(count("artifact"), 2);
         assert_eq!(count("artifact_augmentation"), 1);
         assert_eq!(count("worktree_registration"), i64::from(worktree));
-        let id = result["id"].as_str().unwrap();
+        let id = id_at(&root, "pending/new.md");
         let slug: Option<String> = ctx
             .catalog
             .lock()
             .conn
-            .query_row("SELECT slug FROM artifact WHERE id = ?1", [id], |row| {
+            .query_row("SELECT slug FROM artifact WHERE id = ?1", [&id], |row| {
                 row.get(0)
             })
             .unwrap();
         assert_eq!(slug.as_deref(), Some("new-tracker"));
-        let augmentation = crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)
+        let augmentation = crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .unwrap();
         assert_eq!(augmentation.prompt, "maintain this tracker");
@@ -1362,7 +1097,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/issues/2026-10-31-x.md",
+                "rel_path": "docs/issues/2026-10-31-x.md",
                 "kind": "bug", "title": "X", "body": "# BUG: x"
             }),
         )
@@ -1388,7 +1123,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/issues/2026-10-31-y.md",
+                "rel_path": "docs/issues/2026-10-31-y.md",
                 "kind": "bug", "title": "Y", "body": "# BUG: y",
                 "extra": {"opened": "2026-01-02"}
             }),
@@ -1413,7 +1148,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/specs/z.md",
+                "rel_path": "docs/specs/z.md",
                 "kind": "spec", "title": "Z", "body": "hello"
             }),
         )
@@ -1448,7 +1183,7 @@ mod tests {
             let result = call(
                 &ctx,
                 json!({
-                    "repo": "r", "rel_path": rel,
+                    "rel_path": rel,
                     "kind": "bug", "title": "B", "body": "# BUG: b",
                     "extra": {"opened": bad}
                 }),
@@ -1471,7 +1206,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/specs/w.md",
+                "rel_path": "docs/specs/w.md",
                 "kind": "spec", "title": "W", "body": "hello",
                 "extra": {"opened": "soon"}
             }),
@@ -1505,7 +1240,6 @@ mod tests {
         for (name, mut args) in cases {
             let tmp = TempDir::new().unwrap();
             let ctx = mk_ctx(tmp.path().to_path_buf());
-            args["repo"] = json!("r");
             args["title"] = json!("T");
             args["rel_path"] = json!(format!("fresh-{name}/deeper/x.md"));
             let result = call(&ctx, args).await;
@@ -1537,7 +1271,7 @@ mod tests {
 
         let err = call(
             &ctx,
-            json!({"repo": "r", "rel_path": "dangling.md", "kind": "spec",
+            json!({"rel_path": "dangling.md", "kind": "spec",
                    "title": "T", "body": "CREATED-BY-DOC-CREATE"}),
         )
         .await
@@ -1568,7 +1302,7 @@ mod tests {
 
         let err = call(
             &ctx,
-            json!({"repo": "r", "rel_path": "outward.md", "kind": "spec",
+            json!({"rel_path": "outward.md", "kind": "spec",
                    "title": "T", "body": "b"}),
         )
         .await
@@ -1578,7 +1312,7 @@ mod tests {
 
         call(
             &ctx,
-            json!({"repo": "r", "rel_path": "fresh.md", "kind": "spec",
+            json!({"rel_path": "fresh.md", "kind": "spec",
                    "title": "T", "body": "b"}),
         )
         .await
@@ -1595,11 +1329,11 @@ mod tests {
         let outside = TempDir::new().unwrap();
         let root = TempDir::new().unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("esc")).unwrap();
-        let ctx = mk_ctx(root.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(root.path().to_path_buf());
 
         let err = call(
             &ctx,
-            json!({"repo": "r", "rel_path": "esc/new.md", "kind": "spec",
+            json!({"rel_path": "esc/new.md", "kind": "spec",
                    "title": "T", "body": "CREATED-OUTSIDE"}),
         )
         .await
@@ -1635,7 +1369,7 @@ mod tests {
 
         let err = call(
             &ctx,
-            json!({"repo": "r", "rel_path": "esc/sub/deeper/new.md", "kind": "spec",
+            json!({"rel_path": "esc/sub/deeper/new.md", "kind": "spec",
                    "title": "T", "body": "CREATED-OUTSIDE"}),
         )
         .await
@@ -1671,7 +1405,7 @@ mod tests {
         ] {
             call(
                 &ctx,
-                json!({"repo": "r", "rel_path": rel, "kind": "spec", "title": "T", "body": "b"}),
+                json!({"rel_path": rel, "kind": "spec", "title": "T", "body": "b"}),
             )
             .await
             .unwrap_or_else(|e| panic!("{rel} must still be created: {e:#}"));
@@ -1694,7 +1428,7 @@ mod tests {
 
         call(
             &ctx,
-            json!({"repo": "r", "rel_path": "docs/new/a.md", "kind": "spec",
+            json!({"rel_path": "docs/new/a.md", "kind": "spec",
                    "title": "T", "body": "b"}),
         )
         .await
@@ -1715,7 +1449,7 @@ mod tests {
 
         let err = call(
             &ctx,
-            json!({"repo": "r", "rel_path": "a\\..\\..\\escaped.md", "kind": "spec",
+            json!({"rel_path": "a\\..\\..\\escaped.md", "kind": "spec",
                    "title": "T", "body": "b"}),
         )
         .await
@@ -1754,22 +1488,22 @@ mod tests {
     #[tokio::test]
     async fn create_mints_a_slug_for_the_new_artifact() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = call(
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
+        call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/specs/x.md",
+                "rel_path": "docs/specs/x.md",
                 "kind": "spec", "title": "X Spec", "body": "hello"
             }),
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap();
+        let id = id_at(tmp.path(), "docs/specs/x.md");
         let slug: Option<String> = ctx
             .catalog
             .lock()
             .conn
-            .query_row("SELECT slug FROM artifact WHERE id = ?1", [id], |r| {
+            .query_row("SELECT slug FROM artifact WHERE id = ?1", [&id], |r| {
                 r.get(0)
             })
             .unwrap();
@@ -1787,23 +1521,25 @@ mod tests {
     #[tokio::test]
     async fn new_bug_defaults_to_open_and_a_new_tracker_still_defaults_to_draft() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
 
-        let bug = call(
+        call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/issues/2026-01-01-x.md",
+                "rel_path": "docs/issues/2026-01-01-x.md",
                 "kind": "bug", "title": "B", "body": "b"
             }),
         )
         .await
         .unwrap();
-        let bug_id = bug["id"].as_str().unwrap().to_string();
 
         // Read back through the catalog, which is what the triage query reads.
-        let row = artifact::get(&ctx.catalog.lock(), &bug_id)
-            .unwrap()
-            .expect("bug row present");
+        let row = artifact::get(
+            &ctx.catalog.lock(),
+            &id_at(tmp.path(), "docs/issues/2026-01-01-x.md"),
+        )
+        .unwrap()
+        .expect("bug row present");
         assert_eq!(
             row.status, "open",
             "a new bug must be `open`, not the tracker default"
@@ -1811,18 +1547,21 @@ mod tests {
 
         // Over-match guard: the tracker default is unchanged. Without this the fix could
         // have been \"default everything to open\", which breaks the tracker vocabulary.
-        let tracker = call(
+        call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/trackers/t.md",
+                "rel_path": "docs/trackers/t.md",
                 "kind": "tracker", "title": "T", "body": "t"
             }),
         )
         .await
         .unwrap();
-        let trow = artifact::get(&ctx.catalog.lock(), tracker["id"].as_str().unwrap())
-            .unwrap()
-            .expect("tracker row present");
+        let trow = artifact::get(
+            &ctx.catalog.lock(),
+            &id_at(tmp.path(), "docs/trackers/t.md"),
+        )
+        .unwrap()
+        .expect("tracker row present");
         assert_eq!(trow.status, "draft", "tracker default must not change");
     }
 
@@ -1836,7 +1575,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/issues/2026-01-01-y.md",
+                "rel_path": "docs/issues/2026-01-01-y.md",
                 "kind": "bug", "title": "Y", "body": "y", "status": "draft"
             }),
         )
@@ -1852,7 +1591,7 @@ mod tests {
             call(
                 &ctx,
                 json!({
-                    "repo": "r", "rel_path": format!("docs/issues/2026-01-01-ok-{i}.md"),
+                    "rel_path": format!("docs/issues/2026-01-01-ok-{i}.md"),
                     "kind": "bug", "title": "OK", "body": "ok", "status": s
                 }),
             )
@@ -1877,13 +1616,13 @@ mod tests {
         )
         .unwrap();
         std::fs::write(tmp.path().join("ledger.md"), "**Slug:** `cluster/alpha`\n").unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
         let rel = "docs/issues/2026-10-16-x.md";
 
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": rel, "kind": "bug", "title": "X",
+                "rel_path": rel, "kind": "bug", "title": "X",
                 "body": "# BUG: x\n\n## Summary\n\ns\n", "tags": ["cluster/alpha"]
             }),
         )
@@ -1910,7 +1649,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": rel, "kind": "bug", "title": "X",
+                "rel_path": rel, "kind": "bug", "title": "X",
                 "body": body, "tags": ["cluster/alpha"]
             }),
         )
@@ -1922,7 +1661,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/trackers/t.md",
+                "rel_path": "docs/trackers/t.md",
                 "kind": "tracker", "title": "T", "body": "t"
             }),
         )
@@ -1947,7 +1686,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/x.md",
+                "rel_path": "docs/x.md",
                 "kind": "doc", "title": "X", "body": "hi"
             }),
         )
@@ -1958,12 +1697,11 @@ mod tests {
 
     #[tokio::test]
     async fn create_does_not_leave_orphan_file_when_upsert_fails() {
-        // BUG-058: if the artifact upsert fails after the file has been
-        // written, future create calls bail with "path exists" even though
-        // the artifact is not in the DB. Disk write must come AFTER all
-        // catalog writes so a DB error leaves the disk untouched.
+        // BUG-058: if the artifact upsert fails after the file has been written, future create
+        // calls bail with "path exists" even though the artifact is not in the DB. The file is
+        // published first and rowed after, so a failed row write must take the file back.
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
 
         // Force every artifact INSERT to abort, simulating the constraint
         // violation that BUG-058 reported under partial v6 migration state.
@@ -1979,7 +1717,7 @@ mod tests {
         let result = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/orphan.md",
+                "rel_path": "docs/orphan.md",
                 "kind": "doc", "title": "X", "body": "hi"
             }),
         )
@@ -2014,7 +1752,7 @@ mod tests {
         let result = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/ro.md",
+                "rel_path": "docs/ro.md",
                 "kind": "tracker", "title": "X", "body": "hi",
                 "augment": { "prompt": "p" }
             }),
@@ -2040,21 +1778,21 @@ mod tests {
         assert!(!docs.join("ro.md").exists());
     }
 
-    /// A failed disk write leaves no catalog row: the file is published inside the open
-    /// transaction, so the transaction rolls back and nothing was catalogued.
+    /// A failed disk write leaves no catalog row: the file is published before any row is written,
+    /// so the failure comes before the catalog is touched, and the refusal says nothing was written.
     #[tokio::test]
-    async fn a_failed_disk_write_leaves_no_row_and_says_nothing_was_catalogued() {
+    async fn a_failed_disk_write_leaves_no_row_and_says_nothing_was_written() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         // A regular file cannot be a parent directory, even for root. The path validators admit
-        // this in-root spelling; the directory step fails only after the catalog writes ran.
+        // this in-root spelling; the directory step fails before any catalog write.
         let blocker = tmp.path().join("blocked");
         std::fs::write(&blocker, "keep me").unwrap();
 
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "blocked/new.md",
+                "rel_path": "blocked/new.md",
                 "kind": "tracker", "title": "X", "body": "hi",
                 "augment": { "prompt": "p" }
             }),
@@ -2062,10 +1800,6 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert!(
-            err.downcast_ref::<std::io::Error>().is_some(),
-            "the original disk error must remain the cause: {err:#}"
-        );
         let count = |table: &str| -> i64 {
             ctx.catalog
                 .lock()
@@ -2076,11 +1810,20 @@ mod tests {
         assert_eq!(count("artifact"), 0);
         assert_eq!(count("artifact_augmentation"), 0);
         assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "keep me");
-        // Fatal MCP rendering exposes this outer Display, not its sources.
-        let message = err.to_string();
+        // The refusal names the document by its `rel_path`, says nothing was written, and names no
+        // absolute path (E4a-R10).
+        let message = format!("{err:#}");
         assert!(
-            message.contains("nothing was catalogued"),
-            "the message must say that no row was written: {message}"
+            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{message}"
+        );
+        assert!(
+            message.contains("could not write blocked/new.md; nothing was written"),
+            "{message}"
+        );
+        assert!(
+            !message.contains(&tmp.path().display().to_string()),
+            "{message}"
         );
     }
 
@@ -2099,7 +1842,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/x.md",
+                "rel_path": "docs/x.md",
                 "kind": "tracker", "title": "LOSER", "body": "hi",
                 "augment": { "prompt": "p" }
             }),
@@ -2124,14 +1867,14 @@ mod tests {
         assert_eq!(count("artifact_augmentation"), 0);
     }
 
-    /// The row id is `sha256(abs_path)` and the upsert is `ON CONFLICT(id) DO UPDATE`, so a loser
-    /// that committed its row first would overwrite the winner's. The winner's row is compared
+    /// The row id is `sha256(abs_path)`, so a loser that wrote its row would land on the winner's
+    /// id. The loser's publish is refused first and it writes no row; the winner's row is compared
     /// field by field after the refused call.
     #[tokio::test]
     async fn the_loser_of_a_race_does_not_touch_the_winners_row() {
         use crate::librarian::catalog::artifact;
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
         let full = tmp.path().join("docs/x.md");
         let mut winner = exclusive_row(&full, "WINNER BYTES", 1);
         winner.title = Some("WINNER".into());
@@ -2143,7 +1886,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/x.md",
+                "rel_path": "docs/x.md",
                 "kind": "tracker", "title": "LOSER", "body": "hi"
             }),
         )
@@ -2166,7 +1909,7 @@ mod tests {
     #[tokio::test]
     async fn a_commit_failure_removes_the_file_this_call_published() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
         ctx.catalog
             .lock()
             .conn
@@ -2184,7 +1927,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/x.md",
+                "rel_path": "docs/x.md",
                 "kind": "tracker", "title": "X", "body": "hi"
             }),
         )
@@ -2305,7 +2048,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "../escape.md",
+                "rel_path": "../escape.md",
                 "kind": "doc", "title": "X", "body": "hi"
             }),
         )
@@ -2321,7 +2064,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "/etc/passwd",
+                "rel_path": "/etc/passwd",
                 "kind": "doc", "title": "X", "body": "hi"
             }),
         )
@@ -2336,10 +2079,9 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
 
-        let result = call(
+        call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "trackers/my-tracker.md",
                 "kind": "tracker",
                 "title": "My Tracker",
@@ -2353,7 +2095,7 @@ mod tests {
         .await
         .unwrap();
 
-        let id = result["id"].as_str().unwrap().to_string();
+        let id = id_at(tmp.path(), "trackers/my-tracker.md");
         let cat = ctx.catalog.lock();
         let aug = augmentation::get(&cat, &id).unwrap();
         assert!(aug.is_some(), "augmentation row must be created");
@@ -2376,10 +2118,9 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
 
-        let result = call(
+        call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "trackers/full.md",
                 "kind": "tracker",
                 "title": "Full",
@@ -2397,7 +2138,7 @@ mod tests {
         .await
         .unwrap();
 
-        let id = result["id"].as_str().unwrap().to_string();
+        let id = id_at(tmp.path(), "trackers/full.md");
         let cat = ctx.catalog.lock();
         let aug = augmentation::get(&cat, &id)
             .unwrap()
@@ -2424,7 +2165,6 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "trackers/typo.md",
                 "kind": "tracker",
                 "title": "Typo",
@@ -2457,7 +2197,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "trackers/params-path.md", "kind": "tracker",
+                "rel_path": "trackers/params-path.md", "kind": "tracker",
                 "title": "Params path", "body": "b",
                 "augment": { "prompt": "p", "params_path": "/abs/p.json" }
             }),
@@ -2480,12 +2220,11 @@ mod tests {
     #[tokio::test]
     async fn create_with_explicit_status_active() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
 
         call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "trackers/active.md",
                 "kind": "tracker",
                 "title": "Active",
@@ -2509,12 +2248,11 @@ mod tests {
     #[tokio::test]
     async fn create_with_time_scope_persists_to_row_and_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
 
         call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "trackers/scoped.md",
                 "kind": "tracker",
                 "title": "Scoped",
@@ -2542,12 +2280,11 @@ mod tests {
     #[tokio::test]
     async fn create_with_topic_persists_to_row_and_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
 
         call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "trackers/topical.md",
                 "kind": "tracker",
                 "title": "Topical",
@@ -2581,7 +2318,6 @@ mod tests {
         call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "trackers/custom.md",
                 "kind": "tracker",
                 "title": "Custom",
@@ -2607,17 +2343,15 @@ mod tests {
     }
 
     /// `doc(create)` refuses a ledger whose `entry_prefix` another ledger in the repository
-    /// already owns — the wiring half of `refuse_taken_prefixes`, whose own tests pin the
+    /// already owns — the wiring half of `refuse_taken_prefixes_among`, whose own tests pin the
     /// policy. Asserts the EFFECT too: a refusal that still wrote the file would leave a
     /// second owner on disk for the next reindex to catalog.
     #[tokio::test]
     async fn create_refuses_a_ledger_whose_prefix_is_already_taken() {
         let tmp = TempDir::new().unwrap();
-        std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let ledger = |rel: &str| {
             json!({
-                "repo": "r",
                 "rel_path": rel,
                 "kind": "tracker",
                 "title": "Ledger",
@@ -2641,17 +2375,16 @@ mod tests {
     }
 
     /// `doc(create)` refuses a ledger declaring a prefix the token grammar cannot express —
-    /// the wiring half at this site; `refuse_taken_prefixes`' own tests pin the policy. The
+    /// the wiring half at this site; `refuse_taken_prefixes_among`'s own tests pin the policy. The
     /// prefix is free, so only the citability refusal can fire, and the effect is asserted:
     /// a refused create that still wrote the file would leave the uncitable ledger on disk.
     #[tokio::test]
     async fn create_refuses_a_ledger_whose_prefix_cannot_be_cited() {
         let tmp = TempDir::new().unwrap();
-        std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let ledger = |rel: &str, prefix: &str| {
             json!({
-                "repo": "r", "rel_path": rel, "kind": "tracker", "title": "Ledger", "body": "",
+                "rel_path": rel, "kind": "tracker", "title": "Ledger", "body": "",
                 "extra": {"entry_prefix": prefix}
             })
         };
@@ -2679,7 +2412,6 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "issues/x.md",
                 "kind": "bug",
                 "title": "X",
@@ -2726,7 +2458,6 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "repo": "r",
                 "rel_path": "issues/x.md",
                 "kind": "bug",
                 "title": "X",
@@ -2789,7 +2520,7 @@ mod tests {
             call(
                 &ctx,
                 json!({
-                    "repo": "r", "rel_path": rel,
+                    "rel_path": rel,
                     "kind": "bug", "title": "X", "body": body
                 }),
             )
@@ -2860,7 +2591,6 @@ mod tests {
         let result = call(
             &ctx,
             serde_json::json!({
-                "repo": "r",
                 "rel_path": "docs/trackers/my-tracker.md",
                 "kind": "tracker",
                 "title": "My Tracker",
@@ -2882,7 +2612,6 @@ mod tests {
         let result = call(
             &ctx,
             serde_json::json!({
-                "repo": "r",
                 "rel_path": "docs/trackers/augmented-tracker.md",
                 "kind": "tracker",
                 "title": "Augmented Tracker",
@@ -2905,7 +2634,6 @@ mod tests {
         let result = call(
             &ctx,
             serde_json::json!({
-                "repo": "r",
                 "rel_path": "docs/plans/my-plan.md",
                 "kind": "plan",
                 "title": "My Plan",
@@ -2924,13 +2652,7 @@ mod tests {
     async fn creates_with_inferred_repo() {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().to_path_buf();
-        let mut ctx = mk_ctx(path.clone());
-        ctx.current_project = Some(Arc::new(CurrentProject {
-            abs_path: path.clone(),
-            git_root: path.clone(),
-            main_root: None,
-            umbrella: None,
-        }));
+        let ctx = mk_ctx(path.clone());
         let result = call(
             &ctx,
             json!({
@@ -2942,14 +2664,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let abs = result["abs_path"].as_str().unwrap();
-        assert!(abs.ends_with("docs/inferred.md"), "got: {abs}");
-        // abs_path is forward-slash normalized (crate::util::fs::to_forward_slash);
-        // path is a raw TempDir PathBuf, native-separator on Windows, so it must be
-        // normalized the same way before the prefix comparison.
+        assert!(path.join("docs/inferred.md").is_file());
+        assert_eq!(result["rel_path"], json!("docs/inferred.md"), "{result}");
         assert!(
-            abs.starts_with(&crate::util::fs::to_forward_slash(&path)),
-            "got: {abs}"
+            result.get("abs_path").is_none(),
+            "the answer names no absolute path: {result}"
         );
     }
 
@@ -2977,61 +2696,48 @@ mod tests {
         )
         .await
         .unwrap();
-        let abs = result["abs_path"].as_str().unwrap();
-        let expected = proj_path.join("docs/foo.md");
-        // abs_path is forward-slash normalized (crate::util::fs::to_forward_slash);
-        // PathBuf::join + to_string_lossy stays native-separator on Windows, so
-        // `expected` needs the same normalization before comparing.
-        assert_eq!(abs, crate::util::fs::to_forward_slash(&expected));
+        assert!(proj_path.join("docs/foo.md").is_file());
+        assert_eq!(result["rel_path"], json!("myproj/docs/foo.md"), "{result}");
     }
 
-    #[tokio::test]
-    async fn wrong_repo_error_lists_valid_names() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let err = call(
-            &ctx,
-            json!({
-                "repo": "no-such-repo",
-                "rel_path": "docs/x.md",
-                "kind": "spec",
-                "title": "X",
-                "body": ""
-            }),
-        )
-        .await
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("no-such-repo"), "should name the bad repo");
-        assert!(
-            msg.contains('"') || msg.contains('r'),
-            "should list valid repos"
-        );
-    }
-
+    /// The temp-workspace guard keeps temp rows out of a shared catalog. The real pollution shape:
+    /// catalog outside the guard's temp root, workspace under it, and a checkout whose rows are
+    /// kept (an umbrella with a member that has not opted in), so the create writes its row
+    /// through `ensure_old_row`, which asks the guard before it inserts. The refusal comes after
+    /// the file is published, so the file is taken back and no row is left.
     #[tokio::test]
     async fn create_refuses_temp_workspace_into_real_catalog() {
-        // The real pollution shape: catalog outside the guard's temp root, workspace under
-        // it. Both are physically under the OS temp dir — `synthetic_temp` explains why
-        // that is deliberate, and why deriving "outside" from `current_dir()` (what this
-        // test used to do) inverts silently from a cwd under /tmp.
+        // Both are physically under the OS temp dir — `synthetic_temp` explains why that is
+        // deliberate, and why deriving "outside" from `current_dir()` (what this test used to do)
+        // inverts silently from a cwd under /tmp.
         let (_scratch, env, inside, outside) =
             crate::librarian::tools::temp_write_guard::synthetic_temp();
         let cat = Catalog::open(&outside.join("catalog.db")).unwrap();
         let ws = inside.join("ws");
-        std::fs::create_dir_all(&ws).unwrap();
+        opt_in(&ws);
+        let (_member, sibling) = crate::librarian::tools::testfixture::sibling_repo();
         let ctx = TestToolContextBuilder::new(cat)
             .with_root(Root {
                 name: "r".into(),
-                path: ws,
+                path: ws.clone(),
             })
+            .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+                name: "u".into(),
+                members: vec![ws.clone(), sibling],
+            }])
+            .with_current_project(Arc::new(plain(&ws)))
+            .with_derived_reads()
             .with_temp_guard(env)
             .build();
+        assert!(
+            crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &ws),
+            "precondition: the checkout's rows are kept"
+        );
 
         let err = call(
             &ctx,
             json!({
-                "repo": "r", "rel_path": "docs/specs/x.md",
+                "rel_path": "docs/specs/x.md",
                 "kind": "spec", "title": "X", "body": "hi",
             }),
         )
@@ -3041,10 +2747,15 @@ mod tests {
             err.to_string().contains("temp dir"),
             "unexpected error: {err}"
         );
+        assert!(
+            !ws.join("docs/specs/x.md").exists(),
+            "the refused create leaves no file"
+        );
+        assert_eq!(artifact_count(&ctx.catalog.lock()), 0);
     }
 
-    /// A row for `full` as an exclusive create would make it, stamped `created_at` so a test can
-    /// tell one writer's row from another's.
+    /// A row for `full` as an old indexer would make it, stamped `created_at` so a test can tell
+    /// one writer's row from another's.
     fn exclusive_row(full: &std::path::Path, content: &str, created_at: i64) -> ArtifactRow {
         ArtifactRow {
             id: crate::librarian::ids::artifact_id_from_abs(full),
@@ -3065,13 +2776,6 @@ mod tests {
         }
     }
 
-    /// A row at another path that no exclusive create may touch.
-    fn neighbour(cat: &Catalog, dir: &std::path::Path) -> ArtifactRow {
-        let row = exclusive_row(&dir.join("neighbour.md"), "neighbour", 5);
-        artifact::upsert_and_mint_slug(cat, &row).unwrap();
-        row
-    }
-
     fn artifact_count(cat: &Catalog) -> i64 {
         cat.conn
             .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
@@ -3084,136 +2788,6 @@ mod tests {
                 r.get(0)
             })
             .unwrap()
-    }
-
-    /// The race path, reached with no pre-check: a file is at `full` and no row is. The call must
-    /// fail with `AlreadyExists`, leave the file's bytes alone and take back only the row it made.
-    #[test]
-    fn insert_and_create_exclusive_on_a_planted_file_leaves_the_file_and_deletes_only_its_row() {
-        let tmp = TempDir::new().unwrap();
-        let full = tmp.path().join("docs/boxes/d/d/pick-x.md");
-        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-        std::fs::write(&full, "planted bytes").unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        let other = neighbour(&cat, tmp.path());
-        let row = exclusive_row(&full, "racer bytes", 2000);
-
-        let err = insert_and_create_exclusive(&cat, &row, &full, "racer bytes").unwrap_err();
-
-        assert_eq!(
-            err.downcast_ref::<std::io::Error>().map(|e| e.kind()),
-            Some(std::io::ErrorKind::AlreadyExists),
-            "{err:#}"
-        );
-        assert_eq!(std::fs::read(&full).unwrap(), b"planted bytes");
-        assert!(artifact::get(&cat, &row.id).unwrap().is_none());
-        assert_eq!(artifact::get(&cat, &other.id).unwrap(), Some(other));
-        assert_eq!(artifact_count(&cat), 1);
-    }
-
-    /// The first writer's file and row exist. A second exclusive create of the same path fails and
-    /// changes neither: not the bytes, not `created_at`, not `file_sha256`, not the slug.
-    #[test]
-    fn insert_and_create_exclusive_on_an_existing_row_leaves_file_and_row_untouched() {
-        let tmp = TempDir::new().unwrap();
-        let full = tmp.path().join("docs/boxes/d/d/pick-x.md");
-        let cat = Catalog::open_in_memory().unwrap();
-        let first = exclusive_row(&full, "winner bytes", 1000);
-        insert_and_create_exclusive(&cat, &first, &full, "winner bytes").unwrap();
-        let first_slug = slug_of(&cat, &first.id);
-
-        let second = exclusive_row(&full, "racer bytes", 2000);
-        let err = insert_and_create_exclusive(&cat, &second, &full, "racer bytes").unwrap_err();
-
-        assert!(
-            matches!(
-                err.downcast_ref::<artifact::InsertError>(),
-                Some(artifact::InsertError::Exists)
-            ),
-            "{err:#}"
-        );
-        assert_eq!(std::fs::read(&full).unwrap(), b"winner bytes");
-        let kept = artifact::get(&cat, &first.id).unwrap().unwrap();
-        assert_eq!(kept.created_at, 1000);
-        assert_eq!(kept.file_sha256, first.file_sha256);
-        assert_eq!(kept, first);
-        assert_eq!(slug_of(&cat, &first.id), first_slug);
-        assert_eq!(artifact_count(&cat), 1);
-    }
-
-    /// A row with no file (a stale row): the insert refuses, so no file is made either.
-    #[test]
-    fn insert_and_create_exclusive_on_a_row_without_a_file_creates_no_file() {
-        let tmp = TempDir::new().unwrap();
-        let full = tmp.path().join("docs/boxes/d/d/pick-x.md");
-        let cat = Catalog::open_in_memory().unwrap();
-        let stale = exclusive_row(&full, "old bytes", 1000);
-        artifact::upsert(&cat, &stale).unwrap();
-
-        let row = exclusive_row(&full, "new bytes", 2000);
-        let err = insert_and_create_exclusive(&cat, &row, &full, "new bytes").unwrap_err();
-
-        assert!(
-            matches!(
-                err.downcast_ref::<artifact::InsertError>(),
-                Some(artifact::InsertError::Exists)
-            ),
-            "{err:#}"
-        );
-        assert!(!full.exists());
-        assert!(!tmp.path().join("docs").exists(), "no directory either");
-        assert_eq!(artifact::get(&cat, &stale.id).unwrap(), Some(stale));
-    }
-
-    /// A write error other than `AlreadyExists` on the file (here the parent is a file, so no
-    /// directory can be made): only this call's row is taken back, and the blocking file is left
-    /// alone.
-    #[test]
-    fn insert_and_create_exclusive_whose_create_fails_takes_back_only_its_row() {
-        let tmp = TempDir::new().unwrap();
-        let blocker = tmp.path().join("blocker");
-        std::fs::write(&blocker, "a file where a directory should be").unwrap();
-        let full = blocker.join("pick-x.md");
-        let cat = Catalog::open_in_memory().unwrap();
-        let other = neighbour(&cat, tmp.path());
-        let row = exclusive_row(&full, "racer bytes", 2000);
-
-        let err = insert_and_create_exclusive(&cat, &row, &full, "racer bytes").unwrap_err();
-
-        let text = format!("{err:#}");
-        assert!(text.contains("could not create"), "{text}");
-        assert!(text.contains("taken back"), "{text}");
-        assert_eq!(
-            std::fs::read(&blocker).unwrap(),
-            b"a file where a directory should be"
-        );
-        assert!(artifact::get(&cat, &row.id).unwrap().is_none());
-        assert_eq!(artifact::get(&cat, &other.id).unwrap(), Some(other));
-    }
-
-    /// The take-back itself fails: the error says so, is not shaped as a plain `AlreadyExists`
-    /// (which `write_new` would report as a clean "path exists"), and the planted file is intact.
-    #[test]
-    fn insert_and_create_exclusive_that_cannot_take_back_its_row_says_so_and_keeps_the_file() {
-        let tmp = TempDir::new().unwrap();
-        let full = tmp.path().join("pick-x.md");
-        std::fs::write(&full, "planted bytes").unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        cat.conn
-            .execute_batch(
-                "CREATE TRIGGER no_delete BEFORE DELETE ON artifact
-                 BEGIN SELECT RAISE(ABORT, 'simulated delete failure'); END;",
-            )
-            .unwrap();
-        let row = exclusive_row(&full, "racer bytes", 2000);
-
-        let err = insert_and_create_exclusive(&cat, &row, &full, "racer bytes").unwrap_err();
-
-        let text = format!("{err:#}");
-        assert!(text.contains("could not take back"), "{text}");
-        assert!(text.contains("simulated delete failure"), "{text}");
-        assert!(err.downcast_ref::<std::io::Error>().is_none(), "{text}");
-        assert_eq!(std::fs::read(&full).unwrap(), b"planted bytes");
     }
 
     fn rendered_artifact<'a>(
@@ -3241,129 +2815,55 @@ mod tests {
     const ENTRY_BYTES: &str = "---\nkind: decision\nstatus: open\ntitle: Pick X\n---\n\nthe body\n";
 
     #[tokio::test]
-    async fn exclusive_write_mints_a_slug() {
+    async fn a_rendered_write_mints_a_slug() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
+        let project = crate::librarian::tools::derived_checkout_for_write(&ctx).unwrap();
         let extra = Default::default();
         let rel = "docs/boxes/d/d/pick-x.md";
 
-        let v = write_new(
-            &ctx,
-            Some("r"),
-            rendered_artifact(rel, ENTRY_BYTES, &extra),
-            WriteMode::Exclusive,
-        )
-        .await
-        .unwrap();
+        write_new(&ctx, project, rendered_artifact(rel, ENTRY_BYTES, &extra))
+            .await
+            .unwrap();
 
-        let id = v["id"].as_str().unwrap();
         assert_eq!(
             std::fs::read_to_string(tmp.path().join(rel)).unwrap(),
             ENTRY_BYTES,
             "Rendered bytes are written as given, with no `id:` added"
         );
-        assert_eq!(slug_of(&ctx.catalog.lock(), id).as_deref(), Some("pick-x"));
+        assert_eq!(
+            slug_of(&ctx.catalog.lock(), &id_at(tmp.path(), rel)).as_deref(),
+            Some("pick-x")
+        );
     }
 
-    /// `write_new` in `Exclusive` mode names the refused path by its `rel_path`. The first half
-    /// (a row, no file) reaches `insert_new` and its `Exists` mapping; the second half (a file, no
-    /// row) is caught by the `exists` pre-check before the race path. The race path's mapping is
-    /// `exclusive_refusal_maps_only_a_present_leaf_or_an_existing_row_to_path_exists`.
+    /// `write_new` names the refused path by its `rel_path`, and leaves the file that is there
+    /// and the catalog as they were.
     #[tokio::test]
-    async fn exclusive_write_refuses_an_existing_file_or_row_naming_the_rel_path() {
+    async fn a_rendered_write_refuses_an_existing_file_naming_the_rel_path() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
+        let project = crate::librarian::tools::derived_checkout_for_write(&ctx).unwrap();
         let extra = Default::default();
         let rel = "docs/boxes/d/d/pick-x.md";
         let full = tmp.path().join(rel);
-        let stale = exclusive_row(&full, "old bytes", 1000);
-        artifact::upsert(&ctx.catalog.lock(), &stale).unwrap();
-
-        let err = write_new(
-            &ctx,
-            Some("r"),
-            rendered_artifact(rel, ENTRY_BYTES, &extra),
-            WriteMode::Exclusive,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.to_string(), format!("path exists: {rel}"));
-        assert!(!full.exists());
-        assert_eq!(
-            artifact::get(&ctx.catalog.lock(), &stale.id).unwrap(),
-            Some(stale.clone())
-        );
-
-        // The pre-check refuses this one: the file is there before the call starts.
-        artifact::delete(&ctx.catalog.lock(), &stale.id).unwrap();
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
         std::fs::write(&full, "planted bytes").unwrap();
-        let err = write_new(
-            &ctx,
-            Some("r"),
-            rendered_artifact(rel, ENTRY_BYTES, &extra),
-            WriteMode::Exclusive,
-        )
-        .await
-        .unwrap_err();
+
+        let err = write_new(&ctx, project, rendered_artifact(rel, ENTRY_BYTES, &extra))
+            .await
+            .unwrap_err();
+
         assert_eq!(err.to_string(), format!("path exists: {rel}"));
         assert_eq!(std::fs::read(&full).unwrap(), b"planted bytes");
         assert_eq!(artifact_count(&ctx.catalog.lock()), 0);
     }
 
-    /// The race path's mapping, called directly: the pre-check in `write_new` hides it, since a
-    /// file that is there before the call never reaches `create_new`. An `AlreadyExists` with the
-    /// leaf present (a racer's file) and an `InsertError::Exists` are the recoverable
-    /// `path exists: <rel_path>`; an `AlreadyExists` with no leaf (`create_dir_all` meeting a file
-    /// where a directory belongs) passes through unchanged.
-    #[test]
-    fn exclusive_refusal_maps_only_a_present_leaf_or_an_existing_row_to_path_exists() {
-        let tmp = TempDir::new().unwrap();
-        let rel = "d/pick-x.md";
-        let is_path_exists = |e: &anyhow::Error| {
-            e.downcast_ref::<LibrarianRecoverableError>()
-                .is_some_and(|r| r.message == format!("path exists: {rel}"))
-        };
-
-        let leaf = tmp.path().join("d/pick-x.md");
-        std::fs::create_dir_all(leaf.parent().unwrap()).unwrap();
-        std::fs::write(&leaf, "a racer's bytes").unwrap();
-        let racer_file = exclusive_refusal(
-            anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
-            &leaf,
-            rel,
-        );
-        assert!(is_path_exists(&racer_file), "{racer_file:#}");
-
-        let blocker = tmp.path().join("blocker");
-        std::fs::write(&blocker, "a file where a directory should be").unwrap();
-        let no_leaf = blocker.join("pick-x.md");
-        let passed = exclusive_refusal(
-            anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
-            &no_leaf,
-            rel,
-        );
-        assert!(!is_path_exists(&passed), "{passed:#}");
-        assert_eq!(
-            passed.downcast_ref::<std::io::Error>().map(|e| e.kind()),
-            Some(std::io::ErrorKind::AlreadyExists),
-            "passed through unchanged: {passed:#}"
-        );
-
-        let row_exists = exclusive_refusal(
-            anyhow::Error::new(artifact::InsertError::Exists),
-            &no_leaf,
-            rel,
-        );
-        assert!(is_path_exists(&row_exists), "{row_exists:#}");
-    }
-
-    /// A slug failure inside the exclusive transaction rolls the row back before any directory or
-    /// file exists.
+    /// A slug failure while the row is written takes the call's own file back and leaves no row.
     #[tokio::test]
-    async fn a_failed_exclusive_finalization_leaves_no_row_and_no_file() {
+    async fn a_failed_row_write_of_a_rendered_create_leaves_no_row_and_no_file() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path().to_path_buf());
         ctx.catalog
             .lock()
             .conn
@@ -3372,23 +2872,20 @@ mod tests {
                  BEGIN SELECT RAISE(ABORT, 'simulated slug failure'); END;",
             )
             .unwrap();
+        let project = crate::librarian::tools::derived_checkout_for_write(&ctx).unwrap();
         let extra = Default::default();
+        let rel = "docs/boxes/d/d/pick-x.md";
 
-        let err = write_new(
-            &ctx,
-            Some("r"),
-            rendered_artifact("docs/boxes/d/d/pick-x.md", ENTRY_BYTES, &extra),
-            WriteMode::Exclusive,
-        )
-        .await
-        .unwrap_err();
+        let err = write_new(&ctx, project, rendered_artifact(rel, ENTRY_BYTES, &extra))
+            .await
+            .unwrap_err();
 
         assert!(
             format!("{err:#}").contains("simulated slug failure"),
             "{err:#}"
         );
         assert_eq!(artifact_count(&ctx.catalog.lock()), 0);
-        assert!(!tmp.path().join("docs").exists());
+        assert!(!tmp.path().join(rel).exists());
     }
 
     #[test]

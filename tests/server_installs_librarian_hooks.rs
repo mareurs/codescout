@@ -68,16 +68,47 @@ impl Server {
         let root = std::fs::canonicalize(scratch.path()).unwrap();
         let project = root.join("proj");
         std::fs::create_dir_all(project.join(".codescout")).unwrap();
+        // An opted-in git checkout: a `doc` write needs one (E7c-1).
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&project)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        std::fs::write(project.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "opt in",
+        ]);
         let ws = root.join("workspace.toml");
-        // The legacy `[[roots]]` form: it is what `doc(create, repo=…)` resolves a root from.
+        // The legacy `[[roots]]` form: it is what `doc(create, repo=…)` resolves a root from. An
+        // umbrella with a member that has no git repository keeps the checkout's old-catalog
+        // rows, so the create below rows its document: the frontmatter sync moves that row.
         std::fs::write(
             &ws,
             format!(
                 // A TOML literal string (single quotes): a Windows path holds backslashes,
                 // which a basic string reads as escapes, so the file would not parse and the
                 // server would start without the librarian (`unknown tool: 'doc'`).
-                "[[roots]]\nname = \"r\"\npath = '{}'\n",
-                project.display()
+                "[[roots]]\nname = \"r\"\npath = '{p}'\n\n[[umbrella]]\nname = \"u\"\nmembers = ['{p}', '/no-such-member-of-an-umbrella']\n",
+                p = project.display()
             ),
         )
         .unwrap();
@@ -192,8 +223,9 @@ impl Server {
             .unwrap_or_else(|| resp.to_string())
     }
 
-    /// `doc(create)` a stamped artifact, then strip its `id:` line so the file is the plain
-    /// catalogued kind the hooks are for. Returns `(catalog id, absolute path)`.
+    /// `doc(create)` an artifact: its file carries no `id:` line (the plain catalogued kind the
+    /// hooks are for) and its old-catalog row, kept by the workspace's umbrella, is at the id the
+    /// path gives. Returns `(catalog id, absolute path)`.
     async fn create_unstamped(
         &mut self,
         rel_path: &str,
@@ -210,26 +242,17 @@ impl Server {
         let text = self.call("doc", args).await;
         let created: serde_json::Value = serde_json::from_str(&text)
             .unwrap_or_else(|_| panic!("doc(create) did not return JSON: {text}"));
-        let id = created["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("doc(create) returned no id: {text}"))
-            .to_string();
-
+        assert!(
+            created["rel_path"].is_string(),
+            "premise: doc(create) answers by key and rel_path: {text}"
+        );
         let path = self.project.join(rel_path);
         let content = std::fs::read_to_string(&path).expect("created file must exist");
-        // The YAML writer quotes an id that would parse as a number (`id: '9ac1…'`) and leaves
-        // the rest bare, so match the key and the id separately rather than the exact text.
-        let is_id_line = |l: &str| l.starts_with("id:") && l.contains(&id);
         assert!(
-            content.lines().any(is_id_line),
-            "premise: doc(create) stamps the id into the frontmatter, got:\n{content}"
+            !content.lines().any(|l| l.starts_with("id:")),
+            "premise: doc(create) stamps no id into the frontmatter, got:\n{content}"
         );
-        let stripped: String = content
-            .lines()
-            .filter(|l| !is_id_line(l))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        std::fs::write(&path, stripped).unwrap();
+        let id = codescout::librarian::ids::artifact_id_from_abs(&path);
         (id, path)
     }
 

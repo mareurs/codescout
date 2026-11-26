@@ -4332,6 +4332,35 @@ mod tests {
         }
         let project =
             crate::librarian::current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        // The entries are filed on an opted-in checkout (a `doc` write needs one, E7c-1), which
+        // reads its derived index; the query below runs on the old catalog's index, as a session
+        // of a checkout that has not opted in reads it. Two contexts over one tree: the writer's
+        // `box_add` makes the files, the reader's reindex rows them.
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
+        let writer = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project.clone()))
+            .with_derived_reads()
+            .build();
+        let writer_door = LibrarianDoor::new(&writer).unwrap();
+        for (key, title) in [
+            ("probe", "Retry budget runs out"),
+            ("probe", "Backoff is too short"),
+            ("other", "Elsewhere"),
+        ] {
+            box_add(&writer_door, key, "finding", title, "Body.\n", None)
+                .await
+                .unwrap_or_else(|e| panic!("adding {title}: {e:#}"));
+        }
         let store = Arc::new(InMemoryArtifactStore::default());
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
@@ -4342,16 +4371,17 @@ mod tests {
             .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
             .with_artifact_store(store.clone())
             .build();
+        crate::librarian::indexer::index_repo_sync(
+            &ctx.catalog.lock(),
+            &ctx.rules,
+            &root,
+            &globset::GlobSet::empty(),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let door = LibrarianDoor::new(&ctx).unwrap();
-        for (key, title) in [
-            ("probe", "Retry budget runs out"),
-            ("probe", "Backoff is too short"),
-            ("other", "Elsewhere"),
-        ] {
-            box_add(&door, key, "finding", title, "Body.\n", None)
-                .await
-                .unwrap_or_else(|e| panic!("adding {title}: {e:#}"));
-        }
         // Chunk and embed every catalog row, as a reindex with an embedder does.
         let rows: Vec<(String, String)> = {
             let cat = ctx.catalog.lock();

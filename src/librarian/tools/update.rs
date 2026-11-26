@@ -1311,35 +1311,57 @@ mod tests {
 
     /// A context over `tmp_root` made an opted-in git checkout (the committed opt-in line), reading
     /// its derived index: the only fixture a `doc(update)` can run on (E7c-1). The catalog is empty
-    /// and the one root is `r`, the git root.
+    /// and the one root is `r`, the git root. A stopped checkout: no old-catalog row is kept, so a
+    /// `create` writes none.
     fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
-        mk_ctx_with(tmp_root, Catalog::open_in_memory().unwrap())
+        mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), false)
     }
 
-    /// [`mk_ctx`] over `catalog`, for a test whose instrument is the catalog itself (an on-disk
-    /// one a second connection can lock).
+    /// [`mk_ctx`] in an umbrella with a member that has not opted in, so the old-catalog rows of
+    /// the checkout are kept and a `create` writes its row (`rows_kept_umbrella`).
+    fn mk_rowed_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
+        mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), true)
+    }
+
+    /// [`mk_rowed_ctx`] over `catalog`, for a test whose instrument is the catalog itself (an
+    /// on-disk one a second connection can lock).
     fn mk_ctx_with(tmp_root: std::path::PathBuf, catalog: Catalog) -> ToolContext {
+        mk_ctx_in(tmp_root, catalog, true)
+    }
+
+    fn mk_ctx_in(tmp_root: std::path::PathBuf, catalog: Catalog, rows_kept: bool) -> ToolContext {
         use crate::librarian::derived::guard::IGNORE_LINE;
         let root = std::fs::canonicalize(&tmp_root).unwrap();
         crate::librarian::derived::testkit::committed_checkout(
             &root,
             &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
         );
-        let ctx = TestToolContextBuilder::new(catalog)
+        let mut project = crate::librarian::tools::testfixture::plain(&root);
+        let mut builder = TestToolContextBuilder::new(catalog)
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
             })
-            .with_current_project(std::sync::Arc::new(
-                crate::librarian::tools::testfixture::plain(&root),
-            ))
-            .with_derived_reads()
+            .with_derived_reads();
+        if rows_kept {
+            project.umbrella = Some("u".into());
+            builder = builder.with_umbrellas(
+                crate::librarian::tools::testfixture::rows_kept_umbrella(&root),
+            );
+        }
+        let ctx = builder
+            .with_current_project(std::sync::Arc::new(project))
             .build();
         assert!(
             crate::librarian::tools::derived_checkout(&ctx)
                 .unwrap()
                 .is_some(),
             "precondition: the context reads the checkout's derived index"
+        );
+        assert_eq!(
+            crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            rows_kept,
+            "precondition: whether the checkout's rows are kept"
         );
         ctx
     }
@@ -1363,7 +1385,7 @@ mod tests {
     #[tokio::test]
     async fn update_title_roundtrips() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -1884,7 +1906,7 @@ mod tests {
     #[tokio::test]
     async fn a_doc_update_leaves_its_new_content_embeddable_by_an_ordinary_run() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = mk_doc(&ctx).await;
 
         call(
@@ -1947,7 +1969,7 @@ mod tests {
     #[tokio::test]
     async fn top_level_status_is_lifted_when_no_patch_is_supplied() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = mk_doc(&ctx).await;
 
         let v = call(&ctx, serde_json::json!({"id": id, "status": "fixed"}))
@@ -1983,7 +2005,7 @@ mod tests {
     #[tokio::test]
     async fn patch_null_is_treated_as_absent_and_lifts_still_run() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = mk_doc(&ctx).await;
 
         let v = call(
@@ -2056,7 +2078,7 @@ mod tests {
     #[tokio::test]
     async fn commit_refresh_alone_is_a_legitimate_empty_patch() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = mk_doc(&ctx).await;
 
         // Mutation control: dropping `&& !a.commit_refresh` from the guard refuses this.
@@ -2131,7 +2153,7 @@ mod tests {
     #[tokio::test]
     async fn update_status_archived_persisted() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2293,7 +2315,7 @@ text
     #[tokio::test]
     async fn update_lifts_top_level_status_into_the_patch() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2327,7 +2349,7 @@ text
     #[tokio::test]
     async fn update_top_level_status_reaches_the_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2368,7 +2390,7 @@ text
     #[tokio::test]
     async fn writing_back_an_unchanged_body_is_a_fixed_point() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2424,7 +2446,7 @@ text
     #[tokio::test]
     async fn a_body_that_already_leads_with_a_blank_line_does_not_gain_a_second() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2458,7 +2480,7 @@ text
     #[tokio::test]
     async fn update_top_level_status_agreeing_with_patch_is_not_flagged() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2490,7 +2512,7 @@ text
     #[tokio::test]
     async fn update_conflicting_status_sources_are_refused() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2683,7 +2705,7 @@ text
     #[tokio::test]
     async fn update_extra_merges_preserves_and_deletes() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2752,7 +2774,7 @@ text
         // The create path is not the only way in: an update carrying the same
         // colliding key would corrupt an artifact that was created correctly.
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2807,7 +2829,7 @@ text
     async fn update_refuses_claiming_a_prefix_another_ledger_owns() {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let make = |rel: &str, extra: serde_json::Value| {
             serde_json::json!({
                 "repo": "r", "rel_path": rel, "kind": "tracker", "title": "T", "body": "b",
@@ -2864,7 +2886,7 @@ text
     async fn update_refuses_declaring_a_prefix_that_cannot_be_cited() {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let made = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -2913,7 +2935,7 @@ text
     #[tokio::test]
     async fn update_refuses_a_full_body_replacement_that_opens_a_frontmatter_block() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -3058,7 +3080,7 @@ text
     #[tokio::test]
     async fn body_patch_preserves_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -3095,7 +3117,7 @@ text
     #[tokio::test]
     async fn a_body_patch_on_a_file_without_frontmatter_adds_no_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -3124,7 +3146,7 @@ text
     #[tokio::test]
     async fn a_body_patch_that_sets_a_field_on_a_file_without_frontmatter_writes_the_block() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
@@ -3157,7 +3179,7 @@ text
     async fn update_with_commit_refresh_increments_refresh_count() {
         use crate::librarian::catalog::augmentation;
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
 
         // Create artifact via ArtifactCreate so the file exists on disk
         let v = crate::librarian::tools::create::call(
@@ -3644,7 +3666,7 @@ text
     #[tokio::test]
     async fn append_mode_prepends_dated_section() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b1.md", true, None).await;
 
         call(
@@ -3666,7 +3688,7 @@ text
     #[tokio::test]
     async fn second_append_newest_first() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b2.md", true, None).await;
 
         call(
@@ -3694,7 +3716,7 @@ text
     #[tokio::test]
     async fn history_cap_drops_oldest_section() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b3.md", true, Some(2)).await;
 
         for entry in &["entry 1", "entry 2", "entry 3"] {
@@ -3715,7 +3737,7 @@ text
     #[tokio::test]
     async fn no_append_mode_replace_unchanged() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b4.md", false, None).await;
 
         call(
@@ -3975,7 +3997,7 @@ text
         // augmented) file — so a preamble correction had no write surface at all.
         // `heading: "^"` is the reserved sentinel for that region.
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "docs/trackers/vt.md", false, None).await;
 
         call(
@@ -4048,7 +4070,7 @@ text
     #[tokio::test]
     async fn body_edits_whitespace_miss_on_augmented_does_not_nudge_params() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "docs/trackers/vt.md", false, None).await;
         call(
             &ctx,
@@ -4143,7 +4165,7 @@ text
     async fn archiving_a_fixed_or_mitigated_bug_with_no_fix_anchor_is_refused_and_writes_nothing() {
         for status in ["fixed", "mitigated"] {
             let tmp = TempDir::new().unwrap();
-            let ctx = mk_ctx(tmp.path().to_path_buf());
+            let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
             let id = mk_bug(&ctx, "bug", status, "## Summary\n\nNo pointer here.\n").await;
             let path = artifact::get(&ctx.catalog.lock(), &id)
                 .unwrap()
@@ -4185,7 +4207,7 @@ text
     #[tokio::test]
     async fn archiving_passes_when_the_same_update_adds_the_provenance_section() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = mk_bug(&ctx, "bug", "fixed", "## Summary\n\nFixed.\n").await;
 
         call(
@@ -4205,7 +4227,7 @@ text
     async fn closing_an_unanchored_bug_returns_the_advisory_and_still_writes() {
         for status in ["fixed", "mitigated"] {
             let tmp = TempDir::new().unwrap();
-            let ctx = mk_ctx(tmp.path().to_path_buf());
+            let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
             let id = mk_bug(&ctx, "bug", "open", "## Summary\n\nNo pointer.\n").await;
             let v = call(
                 &ctx,
@@ -4330,7 +4352,7 @@ text
     #[tokio::test]
     async fn archiving_a_bug_with_a_sha_and_no_patch_id_is_refused_with_its_own_hint() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = mk_bug(
             &ctx,
             "bug",
@@ -4390,7 +4412,7 @@ text
     #[tokio::test]
     async fn a_non_empty_no_fix_commit_discharges_the_archive_guard_and_an_empty_one_does_not() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let id = mk_bug(&ctx, "bug", "mitigated", "## Summary\n\nA doc note.\n").await;
 
         // Empty counts as absent, matching doctor: presence is what a reader queries.

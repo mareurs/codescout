@@ -998,9 +998,24 @@ async fn the_failed_reload_notice_rides_a_held_destructive_response() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
     std::fs::write(project_toml(&dir), BASE_TOML).unwrap();
+    // An opted-in checkout whose old-catalog rows are kept: a `doc` write needs the first, and
+    // `doc(move)` the second (E7c-1).
+    crate::librarian::derived::testkit::committed_checkout(
+        dir.path(),
+        &[(
+            ".gitignore",
+            &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+        )],
+    );
+    let librarian = crate::server::test_support::librarian_env(dir.path());
+    std::fs::write(
+        dir.path().join("librarian-workspace.toml"),
+        crate::server::test_support::rows_kept_workspace(dir.path()),
+    )
+    .unwrap();
     let env = ServerEnv {
         session_id_explicit: Some("conv-R26".to_string()),
-        librarian: crate::server::test_support::librarian_env(dir.path()),
+        librarian,
         ..super::test_support::test_env(dir.path())
     };
     let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
@@ -1018,8 +1033,8 @@ async fn the_failed_reload_notice_rides_a_held_destructive_response() {
         created.split("\n<!--").next().unwrap_or(&created),
     )
     .ok()
-    .and_then(|v| v["id"].as_str().map(str::to_string))
-    .unwrap_or_else(|| panic!("no id: {created}"));
+    .and_then(|v| v["id"].as_str().or(v["key"].as_str()).map(str::to_string))
+    .unwrap_or_else(|| panic!("no id or key: {created}"));
     save(&dir, &with_security(BAD_ENTRY));
     let (_, text) = call(
         &server,

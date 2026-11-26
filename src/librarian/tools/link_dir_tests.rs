@@ -273,13 +273,10 @@ async fn doc_move_refuses_a_destination_through_a_symlinked_directory_that_leave
     std::fs::create_dir_all(root.path().join(".git")).unwrap();
     std::os::unix::fs::symlink(outside.path(), root.path().join("esc")).unwrap();
     let ctx = mk_ctx(root.path());
-    let v = create::call(
-        &ctx,
-        json!({"repo": "r", "rel_path": "doc.md", "kind": "spec", "title": "T", "body": "b"}),
-    )
-    .await
-    .unwrap();
-    let id = v["id"].as_str().unwrap();
+    // A document with its old-catalog row, as the old indexer makes them: `doc(create)` needs an
+    // opted-in checkout and writes no row there.
+    std::fs::write(root.path().join("doc.md"), DOC).unwrap();
+    let id = catalog_row(&ctx, &root.path().join("doc.md"));
 
     let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "esc/sub/moved.md"}))
         .await
@@ -304,13 +301,8 @@ async fn doc_move_still_moves_through_a_directory_link_that_stays_inside() {
     std::fs::create_dir_all(root.path().join("docs/real")).unwrap();
     std::os::unix::fs::symlink(root.path().join("docs/real"), root.path().join("alias")).unwrap();
     let ctx = mk_ctx(root.path());
-    let v = create::call(
-        &ctx,
-        json!({"repo": "r", "rel_path": "doc.md", "kind": "spec", "title": "T", "body": "b"}),
-    )
-    .await
-    .unwrap();
-    let id = v["id"].as_str().unwrap();
+    std::fs::write(root.path().join("doc.md"), DOC).unwrap();
+    let id = catalog_row(&ctx, &root.path().join("doc.md"));
 
     mv::call(&ctx, json!({"id": id, "new_rel_path": "alias/moved.md"}))
         .await
@@ -701,13 +693,8 @@ fn monorepo() -> (TempDir, ToolContext) {
 #[tokio::test]
 async fn a_row_moved_below_an_in_repo_link_survives_a_reindex_of_the_project() {
     let (mono, ctx) = monorepo();
-    let v = create::call(
-        &ctx,
-        json!({"repo": "r", "rel_path": "doc.md", "kind": "spec", "title": "T", "body": "b"}),
-    )
-    .await
-    .unwrap();
-    let id = v["id"].as_str().unwrap();
+    std::fs::write(mono.path().join("pkg/doc.md"), DOC).unwrap();
+    let id = catalog_row(&ctx, &mono.path().join("pkg/doc.md"));
     let moved = mv::call(&ctx, json!({"id": id, "new_rel_path": "pkg/docs/x.md"}))
         .await
         .expect("a link that stays inside the git root is a legitimate destination");
@@ -839,13 +826,8 @@ async fn doc_move_in_a_project_reached_through_a_link_completes() {
     std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
     let project = home.join("proj");
     let ctx = mk_ctx(&project);
-    let v = create::call(
-        &ctx,
-        json!({"repo": "r", "rel_path": "doc.md", "kind": "spec", "title": "T", "body": "b"}),
-    )
-    .await
-    .unwrap();
-    let id = v["id"].as_str().unwrap();
+    std::fs::write(data.join("proj/doc.md"), DOC).unwrap();
+    let id = catalog_row(&ctx, &project.join("doc.md"));
 
     mv::call(&ctx, json!({"id": id, "new_rel_path": "docs/moved.md"}))
         .await
@@ -1490,6 +1472,24 @@ mod door_table {
 
     fn git(p: &Path) {
         std::fs::create_dir_all(p.join(".git")).unwrap();
+    }
+    /// A real git repository at `p` that has opted in to the derived index: what a `doc(create)`
+    /// needs (E7c-1). The paths the test writes after this are untracked files of it.
+    fn opted_in_git(p: &Path) {
+        crate::librarian::derived::testkit::committed_checkout(
+            p,
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
+    }
+    /// The session of a `doc(create)` in the opted-in repository `root`.
+    fn create_ctx(root: &Path) -> ToolContext {
+        crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(root),
+            &[],
+        )
     }
     fn ln(target: impl AsRef<Path>, link: &Path) {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -2494,17 +2494,18 @@ mod door_table {
         let base = canon(bt.path());
         let (home, data) = (base.join("home"), base.join("data"));
         std::fs::create_dir_all(&home).unwrap();
-        git(&data.join("proj"));
+        opted_in_git(&data.join("proj"));
         file(&data.join("proj/docs/m.md"));
         ln(data.join("proj"), &home.join("proj"));
         let ctx = mk_ctx(&data.join("proj"));
+        let create_ctx = create_ctx(&data.join("proj"));
         let row = |f: &str| catalog_row(&ctx, &home.join(format!("proj/docs/{f}.md")));
         let m = row("m");
 
         let mvd = mv::call(&ctx, json!({"id": m, "new_rel_path": "docs/moved.md"})).await;
         let crt = create::call(
-            &ctx,
-            json!({"repo": "r", "rel_path": "docs/new.md", "kind": "spec", "title": "T", "body": "b"}),
+            &create_ctx,
+            json!({"rel_path": "docs/new.md", "kind": "spec", "title": "T", "body": "b"}),
         )
         .await;
 
@@ -2521,13 +2522,14 @@ mod door_table {
     async fn every_verb_refuses_a_path_below_a_nested_repositorys_link_into_its_superproject() {
         let ft = tempfile::tempdir().unwrap();
         let fp = canon(ft.path());
-        git(&fp);
+        opted_in_git(&fp);
         for f in ["docs/u.md", "plain.md"] {
             file(&fp.join(f));
         }
         git(&fp.join("sub"));
         ln(fp.join("docs"), &fp.join("sub/linkdir"));
         let ctx = mk_ctx(&fp);
+        let create_ctx = create_ctx(&fp);
         let plain = catalog_row(&ctx, &fp.join("plain.md"));
 
         let mvd = mv::call(
@@ -2536,8 +2538,8 @@ mod door_table {
         )
         .await;
         let crt = create::call(
-            &ctx,
-            json!({"repo": "r", "rel_path": "sub/linkdir/new.md", "kind": "spec", "title": "T", "body": "b"}),
+            &create_ctx,
+            json!({"rel_path": "sub/linkdir/new.md", "kind": "spec", "title": "T", "body": "b"}),
         )
         .await;
 
@@ -2821,13 +2823,15 @@ mod door_table {
 
     /// The production shape of Z2: active project W plus a `[[roots]]` entry `p` whose path is
     /// spelled `W/Z/../P`. `doc(create, repo=p, rel_path=lq/new.md)` landed in `W/Q/docs/new.md`
-    /// and `doc(update)` of the row `W/Z/../P/lq/x.md` wrote Q's file.
+    /// and `doc(update)` of the row `W/Z/../P/lq/x.md` wrote Q's file. A `repo` names the session's
+    /// own root and nothing else (E7c-1, R8): `p` is not the session's root, so the create is
+    /// refused with the workspace remedy and nothing is written.
     #[tokio::test]
     async fn a_dotdot_in_a_workspace_root_cannot_reach_a_sibling_nested_repository() {
         let wt = tempfile::tempdir().unwrap();
         let w = canon(wt.path());
         let (p, q) = (w.join("P"), w.join("Q"));
-        git(&w);
+        opted_in_git(&w);
         git(&p);
         git(&q);
         file(&q.join("docs/x.md"));
@@ -2839,6 +2843,7 @@ mod door_table {
                 path: w.join("Z/../P"),
             })
             .with_current_project(cp(&w))
+            .with_derived_reads()
             .build();
         let _id = catalog_row(&ctx, &w.join("Z/../P/lq/x.md"));
 
@@ -2848,7 +2853,11 @@ mod door_table {
         )
         .await;
 
-        assert!(crt.is_err(), "create: {crt:?}");
+        let refusal = msg(&crt.expect_err("create"));
+        assert!(
+            refusal.contains("`repo` names `p`") && refusal.contains("workspace=<"),
+            "the refusal is R8's, not the opt-in guard's: {refusal}"
+        );
         assert!(!q.join("docs/new.md").exists(), "nothing was created in Q");
         assert_eq!(std::fs::read_to_string(q.join("docs/x.md")).unwrap(), DOC);
     }
@@ -2894,17 +2903,28 @@ mod door_table {
     /// root is the git root, round 3 H2) and the file lands inside the repository.
     #[tokio::test]
     async fn create_in_a_monorepo_subproject_admits_a_link_that_stays_inside_the_git_root() {
-        let (mono, ctx) = monorepo();
+        // The monorepo of `monorepo()`, on an opted-in checkout: a `doc(create)` needs one.
+        let (_tmp, mono) = crate::librarian::derived::testkit::opted_in(&[]);
+        std::fs::create_dir_all(mono.join("pkg")).unwrap();
+        std::fs::create_dir_all(mono.join("shared/docs")).unwrap();
+        std::os::unix::fs::symlink("../shared/docs", mono.join("pkg/docs")).unwrap();
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::current_project::CurrentProject {
+                abs_path: mono.join("pkg"),
+                ..crate::librarian::tools::testfixture::plain(&mono)
+            },
+            &[],
+        );
 
         let v = create::call(
             &ctx,
-            json!({"repo": "r", "rel_path": "docs/new.md", "kind": "spec", "title": "T", "body": "b"}),
+            json!({"rel_path": "docs/new.md", "kind": "spec", "title": "T", "body": "b"}),
         )
         .await
         .expect("a link that stays inside the git root is a legitimate destination");
 
-        assert!(v["id"].is_string(), "{v}");
-        assert!(mono.path().join("shared/docs/new.md").is_file());
+        assert_eq!(v["rel_path"], json!("pkg/docs/new.md"), "{v}");
+        assert!(mono.join("shared/docs/new.md").is_file());
     }
 
     /// LOW-5: a row no managed root contains is a recoverable refusal for `doc(move)` too, with

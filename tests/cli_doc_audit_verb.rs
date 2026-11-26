@@ -77,8 +77,8 @@ fn doc(fx: &Fixture, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line), once
-/// the documents a test updates exist: a `doc` write needs it (E7c-1). The documents keep their ids.
+/// Opts the checkout at `root` in to the derived index (a committed root `.gitignore` line): a
+/// `doc` write needs it (E7c-1).
 fn opt_in(root: &std::path::Path) {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -113,6 +113,19 @@ fn opt_in(root: &std::path::Path) {
     ]);
 }
 
+/// Keeps the old-catalog rows of the fixture project: an umbrella that holds it and a member with
+/// no git repository (`old_rows_maintained`), so a `doc` write rows its document.
+fn keep_rows(fx: &Fixture) {
+    std::fs::write(
+        fx.state.path().join("workspace.toml"),
+        format!(
+            "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",
+            fx.project.path().display().to_string()
+        ),
+    )
+    .unwrap();
+}
+
 fn create(fx: &Fixture, rel_path: &str) -> String {
     let out = doc(
         fx,
@@ -129,9 +142,12 @@ fn create(fx: &Fixture, rel_path: &str) -> String {
     );
     let v: serde_json::Value = serde_json::from_str(&out)
         .unwrap_or_else(|e| panic!("create --json prints JSON ({e}):\n{out}"));
+    // A derived create names the document by its key, and by its id only where the key cannot
+    // address it.
     v["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("create --json names the document id:\n{v}"))
+        .or(v["key"].as_str())
+        .unwrap_or_else(|| panic!("create --json names the document by id or key:\n{v}"))
         .to_owned()
 }
 
@@ -154,10 +170,13 @@ fn audited(fx: &Fixture, verb: &str, tbl: &str, op: &str) -> bool {
 #[test]
 fn every_cli_doc_write_verb_leaves_its_doc_action_in_the_audit_trail() {
     let fx = fixture();
+    // An opted-in checkout whose old-catalog rows are kept: a `doc` write needs the first, and
+    // the audit trail of the row-based verbs (`move`) the second (E7c-1).
+    opt_in(fx.project.path());
+    keep_rows(&fx);
 
     let a = create(&fx, "docs/a.md");
     let b = create(&fx, "docs/b.md");
-    opt_in(fx.project.path());
     doc(&fx, &["update", &a, "--status", "done"]);
     doc(
         &fx,

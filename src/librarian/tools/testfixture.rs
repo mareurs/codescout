@@ -399,6 +399,22 @@ pub(crate) fn sibling_repo() -> (TempDir, PathBuf) {
     (tmp, sibling)
 }
 
+/// An umbrella `u` of the checkout at `root` and a second member that has no git repository (a path
+/// that does not exist), so the checkout's old-catalog rows are kept (`old_rows_maintained`: a
+/// member with no repository keeps them, E6b-R18), with no directory to hold. For a test that has
+/// no temp dir to give [`in_mixed_umbrella`]'s sibling.
+pub(crate) fn rows_kept_umbrella(
+    root: &std::path::Path,
+) -> Vec<crate::librarian::workspace::Umbrella> {
+    vec![crate::librarian::workspace::Umbrella {
+        name: "u".into(),
+        members: vec![
+            root.to_path_buf(),
+            PathBuf::from("/no-such-member-of-an-umbrella"),
+        ],
+    }]
+}
+
 /// [`derived_ctx`] in an umbrella `u` whose other member ([`sibling_repo`], in the returned temp
 /// dir) has not opted in, so the checkout's old-catalog rows are kept (E6b-R18), as in
 /// [`mixed_umbrella`]. The member is the main checkout of a linked-worktree `project`, else its git

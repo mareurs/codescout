@@ -1088,17 +1088,33 @@ mod tests {
             .build()
     }
 
-    /// Create `rel` (kind note) and return its id.
+    /// Write `rel` (kind note) in the session's checkout with the old-catalog row the old indexer
+    /// makes for it (`ensure_old_row`: in a linked-worktree session its own row at the worktree
+    /// path), and return its id. These sessions have not opted in, so the door resolves a key over
+    /// old-catalog rows; a `doc(create)` needs an opted-in checkout and writes no row there.
     async fn make(ctx: &ToolContext, rel: &str, body: &str) -> String {
-        let made = Artifact
-            .call(
-                ctx,
-                json!({"action": "create", "repo": "r", "rel_path": rel, "kind": "note",
-                       "title": rel, "body": body}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("create {rel}: {e:#}"));
-        made["id"].as_str().unwrap().to_string()
+        let root = ctx.current_project.as_deref().unwrap().git_root.clone();
+        let full = root.join(rel);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        let fm = crate::librarian::frontmatter::Frontmatter {
+            kind: Some("note".into()),
+            status: Some("draft".into()),
+            title: Some(rel.into()),
+            ..Default::default()
+        };
+        std::fs::write(
+            &full,
+            crate::librarian::frontmatter::write(
+                &fm,
+                &crate::librarian::frontmatter::render_body(body),
+            ),
+        )
+        .unwrap_or_else(|e| panic!("write {rel}: {e}"));
+        let facts = super::super::old_row::OldRowFacts::read(ctx, &full, rel, "generated")
+            .unwrap_or_else(|e| panic!("read {rel}: {e:#}"));
+        super::super::old_row::ensure_old_row(&mut ctx.catalog.lock(), ctx, &facts)
+            .unwrap_or_else(|e| panic!("row of {rel}: {e:#}"))
+            .id
     }
 
     fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
@@ -1852,30 +1868,33 @@ mod tests {
     /// as the same call without the stray field.
     #[tokio::test]
     async fn a_stray_key_on_an_action_that_does_not_read_it_changes_nothing() {
-        let (_a, root_a, ctx_a) = fixture();
-        let (_b, root_b, ctx_b) = fixture();
-        let made_a = make(&ctx_a, "probe.md", "## Probe\n\noriginal\n").await;
-        let made_b = Artifact
-            .call(
-                &ctx_b,
-                json!({"action": "create", "repo": "r", "rel_path": "probe.md", "kind": "note",
-                       "title": "probe.md", "body": "## Probe\n\noriginal\n", "id": "my-plan"}),
-            )
+        // `create`, on two opted-in checkouts: the answer and the file's bytes are the same.
+        let (_c, root_c) = crate::librarian::derived::testkit::opted_in(&[]);
+        let (_d, root_d) = crate::librarian::derived::testkit::opted_in(&[]);
+        let ctx_c = crate::librarian::tools::testfixture::derived_ctx(plain(&root_c), &[]);
+        let ctx_d = crate::librarian::tools::testfixture::derived_ctx(plain(&root_d), &[]);
+        let create = json!({"action": "create", "rel_path": "probe.md", "kind": "note",
+                            "title": "probe.md", "body": "## Probe\n\noriginal\n"});
+        let mut stray = create.clone();
+        stray["id"] = json!("my-plan");
+        let without = Artifact
+            .call(&ctx_c, create)
+            .await
+            .unwrap_or_else(|e| panic!("create: {e:#}"));
+        let with = Artifact
+            .call(&ctx_d, stray)
             .await
             .unwrap_or_else(|e| panic!("create with a stray key in id: {e:#}"));
-        assert!(is_hex16(made_b["id"].as_str().unwrap()), "{made_b}");
-        let without_id = |text: String| {
-            text.lines()
-                .filter(|line| !line.starts_with("id:"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
+        assert_eq!(with, without, "create answer");
         assert_eq!(
-            without_id(std::fs::read_to_string(root_b.join("probe.md")).unwrap()),
-            without_id(std::fs::read_to_string(root_a.join("probe.md")).unwrap()),
+            std::fs::read_to_string(root_d.join("probe.md")).unwrap(),
+            std::fs::read_to_string(root_c.join("probe.md")).unwrap(),
             "create bytes"
         );
 
+        // `find`, over a session whose door reads old-catalog rows.
+        let (_a, _root_a, ctx_a) = fixture();
+        let made_a = make(&ctx_a, "probe.md", "## Probe\n\noriginal\n").await;
         let plain = find_probe(&ctx_a, json!({})).await;
         let stray = find_probe(&ctx_a, json!({"id": "nothing-has-this-key"})).await;
         assert_eq!(stray, plain, "find");

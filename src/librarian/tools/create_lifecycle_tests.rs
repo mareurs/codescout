@@ -8,12 +8,11 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::create::{call, preflight};
-use super::testfixture::repo_with_worktree;
-use super::{TestToolContextBuilder, Tool as _, ToolContext};
-use crate::librarian::catalog::{artifact, Catalog};
+use super::testfixture::{derived_ctx, id_at, plain};
+use super::{Tool as _, ToolContext};
+use crate::librarian::catalog::artifact;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::frontmatter;
-use crate::librarian::workspace::Root;
 
 const DIR: &str = "docs/boxes/d/d";
 const README: &str = "docs/boxes/d/d/readme.md";
@@ -55,23 +54,42 @@ fn write(root: &Path, rel: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-/// A temp directory that is the top level of a fresh git checkout, holding `files`.
+/// A temp directory that is the top level of an opted-in checkout (E7c-1, R1): its own git
+/// repository whose committed `.gitignore` holds the derived catalog's ignore line, with `files`
+/// committed beside it.
 fn checkout(files: &[(&str, &str)]) -> TempDir {
     let tmp = TempDir::new().unwrap();
-    git2::Repository::init(tmp.path()).unwrap();
     for (rel, text) in files {
         write(tmp.path(), rel, text);
     }
+    let ignore = format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE);
+    crate::librarian::derived::testkit::committed_checkout(tmp.path(), &[(".gitignore", &ignore)]);
     tmp
 }
 
+/// The session in the opted-in checkout `root`, reading its derived index. The checkout is
+/// stopped: every member of its umbrellas has opted in, so a create writes no old-catalog row.
 fn mk_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .build()
+    derived_ctx(plain(root), &[])
+}
+
+/// The session in the folder `sub` below the opted-in checkout `root`: its project folder is
+/// `sub` and its git root is `root` (a monorepo subproject).
+fn mk_ctx_below(root: &Path, sub: &Path) -> ToolContext {
+    derived_ctx(
+        CurrentProject {
+            abs_path: sub.to_path_buf(),
+            ..plain(root)
+        },
+        &[],
+    )
+}
+
+/// [`mk_ctx`] in an umbrella whose other member has not opted in, so the checkout's old-catalog
+/// rows are kept and a create writes its row. The returned temp dir holds that member and lives
+/// as long as the test.
+fn mk_rowed_ctx(root: &Path) -> (TempDir, ToolContext) {
+    super::testfixture::in_mixed_umbrella(plain(root), &[])
 }
 
 fn artifact_count(ctx: &ToolContext) -> i64 {
@@ -100,7 +118,7 @@ fn assert_nothing_written(root: &Path, ctx: &ToolContext) {
 
 fn pick_x(extra: Value) -> Value {
     json!({
-        "repo": "r", "collection": "d", "kind": "decision", "title": "Pick X", "extra": extra
+        "collection": "d", "kind": "decision", "title": "Pick X", "extra": extra
     })
 }
 
@@ -111,25 +129,17 @@ async fn refusal(ctx: &ToolContext, args: Value) -> String {
 #[tokio::test]
 async fn creates_an_entry_from_the_schema_and_template() {
     let tmp = checkout(&[(README, &ledger())]);
-    let ctx = mk_ctx(tmp.path());
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
 
     let v = call(&ctx, pick_x(json!({}))).await.unwrap();
 
     let rel = pick_x_rel();
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(
-        keys,
-        ["abs_path", "collection", "id", "key", "rel_path"],
-        "{v}"
-    );
+    assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
     assert_eq!(v["collection"], json!("d"));
     assert_eq!(v["key"], json!(pick_x_key()));
     assert_eq!(v["rel_path"], json!(rel));
-    assert!(
-        v["abs_path"].as_str().unwrap().ends_with(&rel),
-        "{v} should name {rel}"
-    );
     let text = std::fs::read_to_string(tmp.path().join(&rel)).unwrap();
     let (fm, body) = frontmatter::parse(&text).unwrap();
     let fm = fm.unwrap();
@@ -141,8 +151,8 @@ async fn creates_an_entry_from_the_schema_and_template() {
     assert_eq!(fm.extra.get("entry_kind"), Some(&json!("decision")));
     assert_eq!(body.trim(), TEMPLATE);
 
-    let id = v["id"].as_str().unwrap();
-    let row = artifact::get(&ctx.catalog.lock(), id).unwrap().unwrap();
+    let id = id_at(tmp.path(), &rel);
+    let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
     assert_eq!(row.kind, "entry");
     assert_eq!(row.status, "open");
     assert_eq!(row.title.as_deref(), Some("Pick X"));
@@ -150,7 +160,7 @@ async fn creates_an_entry_from_the_schema_and_template() {
         .catalog
         .lock()
         .conn
-        .query_row("SELECT slug FROM artifact WHERE id = ?1", [id], |r| {
+        .query_row("SELECT slug FROM artifact WHERE id = ?1", [&id], |r| {
             r.get(0)
         })
         .unwrap();
@@ -176,15 +186,14 @@ async fn collection_takes_an_address_and_refuses_a_bare_name_two_boxes_hold() {
         .exists());
 }
 
-/// The derived-path twin of [`creates_an_entry_from_the_schema_and_template`] (E4c2-R6): in an
-/// opted-in checkout the entry's result is `{collection, key, rel_path}`, with no `abs_path` and,
+/// The entry's result names it by `{collection, key, rel_path}` (E4c2-R6), with no `abs_path` and,
 /// the key being unique by construction (`check_key` refused any holder), no `id`, and the call
-/// asks `key_holders_in_checkout` nothing. The file and the row are the ones the old path writes.
+/// asks `key_holders_in_checkout` nothing. The checkout is stopped, so no old-catalog row is
+/// written ([`creates_an_entry_from_the_schema_and_template`] has the row).
 #[tokio::test]
 async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id() {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::scan::key_listings_of;
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     let readme = ledger();
     let (_tmp, root) = opted_in(&[(README, readme.as_str())]);
     let ctx = derived_ctx(plain(&root), &[]);
@@ -211,12 +220,7 @@ async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id
     assert_eq!(fm.kind.as_deref(), Some("entry"));
     assert_eq!(fm.status.as_deref(), Some("open"), "the initial_status");
     assert_eq!(body.trim(), TEMPLATE);
-    let row = artifact::get(&ctx.catalog.lock(), &id_at(&root, &rel))
-        .unwrap()
-        .expect("the row is at the id the path gives");
-    assert_eq!(row.kind, "entry");
-    assert_eq!(row.status, "open");
-    assert_eq!(row.title.as_deref(), Some("Pick X"));
+    assert_eq!(artifact_count(&ctx), 0, "a stopped checkout keeps no row");
 }
 /// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
 /// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
@@ -227,7 +231,6 @@ async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id
 async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing() {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     let sorted_keys = |v: &Value| {
         let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort_unstable();
@@ -317,21 +320,21 @@ async fn kind_collection_and_collection_together_are_refused() {
 #[tokio::test]
 async fn a_blocked_entry_takes_revisit_by_from_extra() {
     let tmp = checkout(&[(README, &ledger())]);
-    let ctx = mk_ctx(tmp.path());
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
     let date = today().checked_add_days(Days::new(7)).unwrap();
     let mut args = pick_x(json!({
         "revisit_by": date.to_string(), "valid": "dated 2026-11-14", "area": "core"
     }));
     args["status"] = json!("waiting");
 
-    let v = call(&ctx, args).await.unwrap();
+    call(&ctx, args).await.unwrap();
 
     let text = std::fs::read_to_string(tmp.path().join(pick_x_rel())).unwrap();
     assert!(text.contains("\nstatus: waiting\n"), "{text}");
     assert!(text.contains(&format!("\nrevisit_by: {date}\n")), "{text}");
     assert!(text.contains("\nvalid: dated 2026-11-14\n"), "{text}");
     assert!(text.contains("\narea: core\n"), "{text}");
-    let row = artifact::get(&ctx.catalog.lock(), v["id"].as_str().unwrap())
+    let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), &pick_x_rel()))
         .unwrap()
         .unwrap();
     assert_eq!(row.status, "waiting", "the entry's own status word");
@@ -353,14 +356,14 @@ async fn a_past_revisit_by_is_refused() {
 }
 
 /// The second call is refused by the key check (the first file is listed), and, with the key
-/// check blind to the first file (git ignores it), by the exclusive create. Either way the first
+/// check blind to the first file (git ignores it), by the no-clobber publish. Either way the first
 /// file, its row, its `created_at` and its `file_sha256` stay as they were.
 #[tokio::test]
 async fn a_second_create_of_the_same_title_on_the_same_day_is_refused_and_leaves_the_first() {
     let tmp = checkout(&[(README, &ledger())]);
-    let ctx = mk_ctx(tmp.path());
-    let first = call(&ctx, pick_x(json!({}))).await.unwrap();
-    let id = first["id"].as_str().unwrap().to_string();
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    call(&ctx, pick_x(json!({}))).await.unwrap();
+    let id = id_at(tmp.path(), &pick_x_rel());
     let full = tmp.path().join(pick_x_rel());
     let bytes = std::fs::read(&full).unwrap();
     let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
@@ -412,10 +415,10 @@ async fn a_key_equal_to_another_collections_readme_folder_is_refused() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_failed_file_write_undoes_the_row() {
+async fn a_failed_file_write_leaves_no_row() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = checkout(&[(README, &ledger())]);
-    let ctx = mk_ctx(tmp.path());
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
     let dir = tmp.path().join(DIR);
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     if std::fs::write(dir.join("probe.md"), "x").is_ok() {
@@ -524,23 +527,14 @@ async fn a_requirements_toml_rule_is_enforced_on_entry_create() {
 }
 
 /// The readme exists only in the worktree's checkout: the session reads the schema there and
-/// writes the entry there.
+/// writes the entry there. The worktree is a linked worktree of an opted-in repository, and the
+/// main checkout is left as it was.
 #[tokio::test]
 async fn creates_in_a_worktree_session_from_the_worktrees_schema() {
-    let (_tmp, main, worktree) = repo_with_worktree();
+    let (_tmp, main, worktree, project) = crate::librarian::derived::testkit::linked_worktree(&[]);
     write(&worktree, README, &ledger());
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: main.clone(),
-        })
-        .with_current_project(std::sync::Arc::new(CurrentProject {
-            abs_path: worktree.clone(),
-            git_root: worktree.clone(),
-            main_root: Some(main.clone()),
-            umbrella: None,
-        }))
-        .build();
+    let main_before = std::fs::read_dir(&main).unwrap().count();
+    let ctx = derived_ctx(project, &[]);
 
     let v = call(
         &ctx,
@@ -552,11 +546,9 @@ async fn creates_in_a_worktree_session_from_the_worktrees_schema() {
     assert!(worktree.join(pick_x_rel()).is_file());
     assert!(!main.join(pick_x_rel()).exists());
     assert!(!main.join(DIR).exists());
-    let abs = v["abs_path"].as_str().unwrap();
-    assert!(
-        abs.starts_with(&crate::util::fs::to_forward_slash(&worktree)),
-        "{abs}"
-    );
+    assert_eq!(std::fs::read_dir(&main).unwrap().count(), main_before);
+    assert_eq!(v["rel_path"], json!(pick_x_rel()), "{v}");
+    assert!(v.get("abs_path").is_none(), "{v}");
 }
 
 /// The key check lists the checkout from its top level; a project root below it is refused
@@ -566,7 +558,7 @@ async fn a_root_below_the_git_top_level_is_refused() {
     let tmp = checkout(&[]);
     let sub = tmp.path().join("sub");
     write(&sub, README, &ledger());
-    let ctx = mk_ctx(&sub);
+    let ctx = mk_ctx_below(tmp.path(), &sub);
 
     let text = refusal(&ctx, pick_x(json!({}))).await;
 
@@ -617,7 +609,7 @@ fn ledger_schema() -> Value {
 /// A collection create at `rel_path` with `extra` as the schema keys.
 fn collection_at(rel_path: &str, extra: Value) -> Value {
     json!({
-        "repo": "r", "kind": "collection", "rel_path": rel_path, "title": "Frictions",
+        "kind": "collection", "rel_path": rel_path, "title": "Frictions",
         "extra": extra, "body": "What goes wrong while we work.\n"
     })
 }
@@ -643,17 +635,13 @@ fn assert_one_remedy(text: &str) {
 async fn creates_a_ledger_collection_that_load_collection_reads() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
     let tmp = checkout(&[]);
-    let ctx = mk_ctx(tmp.path());
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
 
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
 
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(
-        keys,
-        ["abs_path", "collection", "id", "key", "rel_path"],
-        "{v}"
-    );
+    assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
     assert_eq!(
         v["key"],
         json!("work-frictions"),
@@ -669,35 +657,40 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
         &v,
         "docs/trackers/"
     ));
-    assert!(v["abs_path"].as_str().unwrap().ends_with(NEW_README), "{v}");
+    assert_eq!(v["rel_path"], json!(NEW_README), "{v}");
     let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
     assert_eq!(loaded.address.collection.as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
-    let row = artifact::get(&ctx.catalog.lock(), v["id"].as_str().unwrap())
+    let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), NEW_README))
         .unwrap()
         .unwrap();
     assert_eq!(row.kind, "collection");
-    assert_eq!(row.status, "active", "P-R8");
+    // The row is the one the indexer makes of the file, so its status is not the create's
+    // (`a_derived_collection_create_rows_the_status_reindex_writes`).
     assert_eq!(row.title.as_deref(), Some("Frictions"));
 
     // The collection takes an entry at once, by its key.
     let entry = call(
         &ctx,
-        json!({"repo": "r", "collection": "frictions", "kind": "friction", "title": "Slow gate"}),
+        json!({"collection": "frictions", "kind": "friction", "title": "Slow gate"}),
     )
     .await
     .unwrap();
-    assert!(entry["abs_path"].as_str().unwrap().contains(NEW_DIR));
+    assert!(
+        entry["rel_path"].as_str().unwrap().contains(NEW_DIR),
+        "{entry}"
+    );
 }
-/// The derived-path twin of [`creates_a_ledger_collection_that_load_collection_reads`]
-/// (E4c2-R6): the readme's result is `{key, rel_path, collection}`, the entry made in it at once names its
-/// path by `rel_path` and not `abs_path`, and neither call asks `key_holders_in_checkout`.
+
+/// The readme's result is `{key, rel_path, collection}` (E4c2-R6), the entry made in it at once
+/// names its path by `rel_path` and not `abs_path`, and neither call asks
+/// `key_holders_in_checkout`. The checkout is stopped, so neither call writes a row
+/// ([`creates_a_ledger_collection_that_load_collection_reads`] has the row).
 #[tokio::test]
 async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_path() {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::collection::load_collection_dir;
     use crate::librarian::lifecycle::scan::key_listings_of;
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
     let listed = key_listings_of(&root);
@@ -709,7 +702,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
     assert_eq!(v["key"], json!("work-frictions"));
     assert_eq!(v["rel_path"], json!(NEW_README));
-    // As on the legacy path: the readme names its own collection by its address.
+    // The readme names its own collection by its address.
     assert_eq!(v["collection"], json!("work/frictions"));
     assert!(!crate::util::librarian_response::names_path_containing(
         &v,
@@ -718,16 +711,11 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     let loaded = load_collection_dir(&root, NEW_DIR).unwrap();
     assert_eq!(loaded.address.collection.as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
-    let row = artifact::get(&ctx.catalog.lock(), &id_at(&root, NEW_README))
-        .unwrap()
-        .expect("the row is at the id the path gives");
-    assert_eq!(row.kind, "collection");
-    assert_eq!(row.status, "active", "P-R8");
-    assert_eq!(row.title.as_deref(), Some("Frictions"));
+    assert_eq!(artifact_count(&ctx), 0, "a stopped checkout keeps no row");
 
     let entry = call(
         &ctx,
-        json!({"repo": "r", "collection": "frictions", "kind": "friction", "title": "Slow gate"}),
+        json!({"collection": "frictions", "kind": "friction", "title": "Slow gate"}),
     )
     .await
     .unwrap();
@@ -761,8 +749,8 @@ async fn a_collection_create_accepts_hot_cap() {
 }
 
 /// A `rel_path` spelled with a `.` component or a doubled separator is written and catalogued at
-/// the canonical path: the row's id and `abs_path` are the ones a reindex of the file gives, so
-/// no second row is ever made for it.
+/// the canonical path: the answer names it, and the row's id and `abs_path` are the ones a reindex
+/// of the file gives, so no second row is ever made for it.
 #[tokio::test]
 async fn a_non_canonical_rel_path_writes_and_catalogues_the_canonical_path() {
     for spelled in [
@@ -770,7 +758,7 @@ async fn a_non_canonical_rel_path_writes_and_catalogues_the_canonical_path() {
         "docs/boxes//work/frictions/readme.md",
     ] {
         let tmp = checkout(&[]);
-        let ctx = mk_ctx(tmp.path());
+        let (_member, ctx) = mk_rowed_ctx(tmp.path());
 
         let v = call(&ctx, collection_at(spelled, ledger_schema()))
             .await
@@ -778,16 +766,12 @@ async fn a_non_canonical_rel_path_writes_and_catalogues_the_canonical_path() {
 
         let canonical = tmp.path().join(NEW_README);
         assert!(canonical.is_file(), "{spelled}");
-        let abs = v["abs_path"].as_str().unwrap();
-        assert!(
-            !abs.contains("/./") && !abs.contains("//"),
-            "{spelled}: {abs}"
-        );
-        assert!(abs.ends_with(NEW_README), "{spelled}: {abs}");
+        assert_eq!(v["rel_path"], json!(NEW_README), "{spelled}: {v}");
+        let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), NEW_README)).unwrap();
         assert_eq!(
-            v["id"],
-            json!(crate::librarian::ids::artifact_id_from_abs(&canonical)),
-            "{spelled}"
+            row.map(|row| row.abs_path),
+            Some(canonical),
+            "{spelled}: the row is at the canonical path"
         );
         assert_eq!(artifact_count(&ctx), 1, "{spelled}");
     }
@@ -941,7 +925,7 @@ const READMES_AT: &str = "docs/boxes/<box>/<collection>/readme.md";
 const BOX_README: &str = "docs/boxes/work/readme.md";
 
 fn new_box(extra: Value) -> Value {
-    json!({"repo": "r", "kind": "box", "rel_path": BOX_README, "title": "Work", "extra": extra})
+    json!({"kind": "box", "rel_path": BOX_README, "title": "Work", "extra": extra})
 }
 
 // mutation: drop the old-layout check from `checked_collection` or `box_mode`.
@@ -970,7 +954,7 @@ async fn creates_a_box_readme_that_the_box_tree_reads() {
     use crate::librarian::identity::key::Key;
     use crate::librarian::lifecycle::box_folder::parse_box_readme;
     let tmp = checkout(&[]);
-    let ctx = mk_ctx(tmp.path());
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
 
     let v = call(&ctx, new_box(json!({"summary": "What we do."})))
         .await
@@ -978,14 +962,14 @@ async fn creates_a_box_readme_that_the_box_tree_reads() {
 
     assert_eq!(v["key"], json!("work"), "{v}");
     assert_eq!(v["box"], json!("work"), "{v}");
-    assert!(v["abs_path"].as_str().unwrap().ends_with(BOX_README), "{v}");
+    assert_eq!(v["rel_path"], json!(BOX_README), "{v}");
     let text = std::fs::read_to_string(tmp.path().join(BOX_README)).unwrap();
     let parsed = parse_box_readme(Key::parse("work").unwrap(), &text)
         .unwrap_or_else(|e| panic!("{e}: {text}"));
     assert_eq!(parsed.title, "Work");
     assert_eq!(parsed.summary.as_deref(), Some("What we do."));
     assert!(!text.contains("\nid:"), "{text}");
-    let row = artifact::get(&ctx.catalog.lock(), v["id"].as_str().unwrap())
+    let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), BOX_README))
         .unwrap()
         .unwrap();
     assert_eq!(row.kind, "box");
@@ -1275,7 +1259,7 @@ async fn a_root_below_the_git_top_level_refuses_a_collection() {
     let tmp = checkout(&[]);
     let sub = tmp.path().join("sub");
     std::fs::create_dir_all(&sub).unwrap();
-    let ctx = mk_ctx(&sub);
+    let ctx = mk_ctx_below(tmp.path(), &sub);
 
     let text = refusal(&ctx, new_ledger(ledger_schema())).await;
 
@@ -1304,7 +1288,6 @@ async fn a_collection_with_tags_is_refused_and_names_doc_update() {
 #[tokio::test]
 async fn doc_update_sets_tags_on_a_created_collection() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
     call(&ctx, new_ledger(ledger_schema())).await.unwrap();

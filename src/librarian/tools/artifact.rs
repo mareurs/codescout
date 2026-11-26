@@ -281,9 +281,9 @@ impl Tool for Artifact {
                 "start_line": { "type": "integer", "description": "get: 1-indexed FILE line to start at" },
                 "end_line": { "type": "integer", "description": "get: 1-indexed inclusive FILE end line" },
                 "new_rel_path": { "type": "string", "description": "move: repo-relative destination; must not exist; parents are created. A move mints a new id: read `id` and `previous_id` from the response and re-point the listed citations." },
-                "rel_path": { "type": "string", "description": "create: relative path for new file, e.g. 'docs/plans/my-plan.md' — relative to repo root, and NOT including the repo name (use the `repo` field for that). Also accepted on find as a shorthand, where it is lifted to filter={\"rel_path\": {\"contains\": <value>}} and the lift is reported under `corrections`." },
+                "rel_path": { "type": "string", "description": "create: relative path for new file, e.g. 'docs/plans/my-plan.md', below the active project's folder. Also accepted on find as a shorthand, where it is lifted to filter={\"rel_path\": {\"contains\": <value>}} and the lift is reported under `corrections`." },
                 "collection": { "type": "string", "description": "create: a lifecycle collection's address <box>/<collection>, or its bare name; makes an entry in it (kind = entry kind, no rel_path)" },
-                "repo": { "type": "string", "description": "create: workspace root name (git repo basename). Omit to infer from active project — rel_path is then treated as project-relative and the subdir prefix is prepended automatically." },
+                "repo": { "type": "string", "description": "create: the name of the active project's own workspace root; leave it out. Another repository is written with `workspace=<repository>`, and any other `repo` is refused." },
                 "title": { "type": "string", "description": "create: artifact title. append_entry: the new entry's title — with `body` + `anchor_heading`, the server writes the section itself." },
                 "body": { "type": "string", "description": "create: markdown body. append_entry: the new entry's section body — see `anchor_heading`." },
                 "owners": {
@@ -744,12 +744,17 @@ pub(crate) mod tests {
     /// A context with a real root, so a test can create a document, send a call that must be
     /// refused, and read the file back.
     fn rooted_ctx(root: std::path::PathBuf) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(crate::librarian::workspace::Root {
-                name: "r".into(),
-                path: root,
-            })
-            .build()
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
+        crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        )
     }
 
     /// `dry_run` is a parameter of `librarian(merge_worktree)`, not of `doc`. `doc` dropped it, so
@@ -764,13 +769,18 @@ pub(crate) mod tests {
         let made = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
-                "repo": "r", "rel_path": "probe.md",
+                "rel_path": "probe.md",
                 "kind": "note", "title": "probe", "body": "## Probe\n\noriginal\n"
             }),
         )
         .await
         .unwrap();
-        let id = made["id"].as_str().unwrap().to_string();
+        // A derived create names the document by its key.
+        let id = made["id"]
+            .as_str()
+            .or(made["key"].as_str())
+            .unwrap()
+            .to_string();
         let path = tmp.path().join("probe.md");
         let before = std::fs::read_to_string(&path).unwrap();
 

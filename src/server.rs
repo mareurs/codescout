@@ -11102,7 +11102,9 @@ mod tests {
         // rows (fails silent-wrong). A pinned find must scope to the pinned
         // workspace, not the default.
         let dir_a = tempdir().unwrap();
-        let (_dir_b, server) = make_server().await; // default (session) workspace B
+        // The default (session) workspace B is an opted-in checkout: a `doc` write needs one
+        // (E7c-1).
+        let (_dir_b, server) = crate::server::test_support::make_opted_in_server().await;
         std::fs::create_dir_all(dir_a.path().join(".codescout")).unwrap();
         let root_a = std::fs::canonicalize(dir_a.path()).unwrap();
 
@@ -11205,6 +11207,14 @@ mod tests {
         let dir_a = tempdir().unwrap();
         let (dir_b, server) = make_server().await; // default (session) workspace B
         std::fs::create_dir_all(dir_a.path().join(".codescout")).unwrap();
+        // The pinned workspace A is an opted-in checkout: a `doc` write needs one (E7c-1).
+        crate::librarian::derived::testkit::committed_checkout(
+            dir_a.path(),
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
         let root_a = std::fs::canonicalize(dir_a.path()).unwrap();
 
         let create = CallToolRequestParams::new("doc").with_arguments(
@@ -13010,19 +13020,27 @@ pub(crate) mod test_support {
         project_toml: Option<&str>,
         root_name: Option<&str>,
     ) -> (tempfile::TempDir, CodeScoutServer) {
-        make_server_in_root_with(project_toml, root_name, false).await
+        make_server_in_root_with(project_toml, root_name, false, false).await
     }
 
     /// `make_server`, with the project root an opted-in git checkout (the opt-in line committed):
     /// a `doc` write needs one (E7c-1). A `doc(create)` there answers by `key`, and keeps no old row.
     pub(crate) async fn make_opted_in_server() -> (tempfile::TempDir, CodeScoutServer) {
-        make_server_in_root_with(None, None, true).await
+        make_server_in_root_with(None, None, true, false).await
+    }
+
+    /// [`make_opted_in_server`] in an umbrella with a member that has not opted in, so the
+    /// checkout's old-catalog rows are kept: a `doc(create)` rows its file, which the row-based
+    /// verbs (`move`) need.
+    pub(crate) async fn make_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
+        make_server_in_root_with(None, None, true, true).await
     }
 
     async fn make_server_in_root_with(
         project_toml: Option<&str>,
         root_name: Option<&str>,
         opted_in: bool,
+        rows_kept: bool,
     ) -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempdir().unwrap();
         let root = match root_name {
@@ -13041,7 +13059,15 @@ pub(crate) mod test_support {
         let codescout_dir = root.join(".codescout");
         std::fs::create_dir_all(&codescout_dir).unwrap();
         let ws_path = codescout_dir.join("librarian-workspace.toml");
-        std::fs::write(&ws_path, "").unwrap();
+        std::fs::write(
+            &ws_path,
+            if rows_kept {
+                rows_kept_workspace(&root)
+            } else {
+                String::new()
+            },
+        )
+        .unwrap();
         if let Some(project_toml) = project_toml {
             std::fs::write(codescout_dir.join("project.toml"), project_toml).unwrap();
         }
@@ -13059,6 +13085,16 @@ pub(crate) mod test_support {
         let lsp = LspManager::new_arc();
         let server = CodeScoutServer::from_parts_with_env(agent, lsp, false, env).await;
         (dir, server)
+    }
+
+    /// The workspace file of an umbrella `u` over the checkout at `root` and a second member that has
+    /// no git repository (a path that does not exist), so the checkout's old-catalog rows are kept
+    /// (`old_rows_maintained`: a member with no repository keeps them, E6b-R18).
+    pub(crate) fn rows_kept_workspace(root: &std::path::Path) -> String {
+        format!(
+            "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",
+            root.display().to_string()
+        )
     }
 
     pub(crate) async fn make_server_no_project() -> (tempfile::TempDir, CodeScoutServer) {
@@ -13244,6 +13280,36 @@ mod guide_hint_tests {
             .unwrap();
         let lsp = LspManager::new_arc();
         let server = CodeScoutServer::from_parts_with_env(agent, lsp, false, env).await;
+        (dir, server)
+    }
+
+    /// [`make_server`] over an opted-in checkout in an umbrella with a member that has not opted in,
+    /// so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
+    /// `doc(move)` needs (E7c-1).
+    async fn make_keyed_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
+        let dir = tempfile::Builder::new().prefix(".tmp").tempdir().unwrap();
+        opt_in(dir.path());
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let ws_path = dir.path().join("librarian-workspace.toml");
+        std::fs::write(
+            &ws_path,
+            crate::server::test_support::rows_kept_workspace(dir.path()),
+        )
+        .unwrap();
+        let env = ServerEnv {
+            session_id_explicit: Some(uuid::Uuid::new_v4().to_string()),
+            librarian: crate::librarian::LibrarianEnv {
+                workspace: Some(ws_path),
+                db: Some(dir.path().join("librarian.db")),
+                ..Default::default()
+            },
+            ..test_env(dir.path())
+        };
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let server =
+            CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
         (dir, server)
     }
 
@@ -13568,6 +13634,7 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn an_artifact_call_naming_a_tracker_path_delivers_the_tracker_guide() {
         let (_dir, server) = make_server().await;
+        opt_in(_dir.path());
         let ctx = shared_ctx(&server);
         warm_ledger(&ctx);
         let tool = tool_by_name(&server, "doc");
@@ -16676,6 +16743,32 @@ mod guide_hint_tests {
         (dir, server)
     }
 
+    /// [`gate_server`] over an opted-in checkout in an umbrella with a member that has not opted
+    /// in, so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
+    /// `doc(move)` needs (E7c-1).
+    async fn gate_server_rowed() -> (tempfile::TempDir, CodeScoutServer) {
+        let dir = tempfile::tempdir().unwrap();
+        opt_in(dir.path());
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let librarian = crate::server::test_support::librarian_env(dir.path());
+        std::fs::write(
+            dir.path().join("librarian-workspace.toml"),
+            crate::server::test_support::rows_kept_workspace(dir.path()),
+        )
+        .unwrap();
+        let env = ServerEnv {
+            session_id_explicit: Some("conv-A".to_string()),
+            librarian,
+            ..test_env(dir.path())
+        };
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let server =
+            CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
+        (dir, server)
+    }
+
     /// Commit the opt-in line in the git checkout at `root` (made one here): the checkout reads
     /// and writes `doc` through its derived index (E7c-1). The opt-in is read on every call, so a
     /// server built before this call sees it.
@@ -16712,6 +16805,18 @@ mod guide_hint_tests {
             .to_string()
     }
 
+    /// The id, else the key, that a `doc(create)` answer (its primary block's `text`) names the new
+    /// document by: a derived create names it by `key` and keeps `id` only where the key cannot
+    /// address it.
+    fn created_id(primary_text: &str) -> String {
+        let body: Value = serde_json::from_str(primary_text).expect("primary block is JSON");
+        body["id"]
+            .as_str()
+            .or(body["key"].as_str())
+            .expect("create response carries an id or a key")
+            .to_string()
+    }
+
     /// Review finding 2026-10-16 (MED, confirmed): the gate was keyed on the guide
     /// SECTION, so of two parallel first `doc(move)` calls on different docs one was
     /// held and the other ran (`a: held, moved=false; b: held=false, moved=true`).
@@ -16721,7 +16826,7 @@ mod guide_hint_tests {
     /// Asserted on the files.
     #[tokio::test]
     async fn parallel_first_destructive_calls_are_all_held() {
-        let (dir, server) = gate_server().await;
+        let (dir, server) = gate_server_rowed().await;
         let id_a = gate_create_doc(&server, "docs/specs/par-a.md").await;
         let id_b = gate_create_doc(&server, "docs/specs/par-b.md").await;
         let mv_a = json!({"action": "move", "id": id_a, "new_rel_path": "docs/specs/par-a2.md"});
@@ -16767,7 +16872,7 @@ mod guide_hint_tests {
     /// section is acknowledged and nothing else is held.
     #[tokio::test]
     async fn a_different_call_is_held_until_one_reissue_has_run() {
-        let (dir, server) = gate_server().await;
+        let (dir, server) = gate_server_rowed().await;
         let id_a = gate_create_doc(&server, "docs/specs/seq-a.md").await;
         let id_b = gate_create_doc(&server, "docs/specs/seq-b.md").await;
         let mv_a = json!({"action": "move", "id": id_a, "new_rel_path": "docs/specs/seq-a2.md"});
@@ -16874,7 +16979,7 @@ mod guide_hint_tests {
     /// topic-level key is the same case.
     #[tokio::test]
     async fn a_caller_who_read_the_whole_guide_is_not_held() {
-        let (dir, server) = gate_server().await;
+        let (dir, server) = gate_server_rowed().await;
         let id = gate_create_doc(&server, "docs/specs/whole-a.md").await;
         server.live_ledger().lock().insert("librarian".to_string());
         server
@@ -16903,18 +17008,7 @@ mod guide_hint_tests {
     /// alongside a completed move would pass any shape check.
     #[tokio::test]
     async fn the_first_destructive_call_is_held_and_serves_its_guide_before_the_side_effect() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-        let env = ServerEnv {
-            session_id_explicit: Some("conv-A".to_string()),
-            librarian: crate::server::test_support::librarian_env(dir.path()),
-            ..test_env(dir.path())
-        };
-        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
-            .await
-            .unwrap();
-        let server =
-            CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
+        let (dir, server) = gate_server_rowed().await;
 
         let created = call_tool_checked(
             &server,
@@ -16929,12 +17023,15 @@ mod guide_hint_tests {
             "create",
         )
         .await;
-        let id = serde_json::from_str::<Value>(
+        let created_body = serde_json::from_str::<Value>(
             &created[0].as_text().expect("primary block is text").text,
         )
-        .unwrap()["id"]
+        .unwrap();
+        // A derived create (an opted-in checkout) names the document by its key.
+        let id = created_body["id"]
             .as_str()
-            .expect("create response carries an id")
+            .or(created_body["key"].as_str())
+            .expect("create response carries an id or a key")
             .to_string();
         let old = dir.path().join("docs/specs/gate-fixture.md");
         let new = dir.path().join("docs/specs/gate-fixture-moved.md");
@@ -17586,6 +17683,7 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn a_second_differently_shaped_call_delivers_a_different_section() {
         let (_dir, server) = make_server().await;
+        opt_in(_dir.path());
         // See the rel_path comment in the append_entry test above — a docs/trackers/
         // path here would route to `tracker-conventions` (no declared sections) and
         // starve both calls of a section-grain hint.
@@ -17639,6 +17737,7 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn a_declared_section_still_arrives_once_the_content_topic_is_spent() {
         let (_dir, server) = make_server().await;
+        opt_in(_dir.path());
 
         // 1 — a create under docs/trackers/ must still route to the tracker guide
         //     first: the result-based topic goes first and claims the call, shipping its
@@ -17666,11 +17765,7 @@ mod guide_hint_tests {
                 .take(300)
                 .collect::<String>()
         );
-        let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
-            .expect("primary block is JSON")["id"]
-            .as_str()
-            .expect("create returns an id")
-            .to_string();
+        let id = created_id(&created[0].as_text().unwrap().text).to_string();
 
         // 2 — a `get` on that same tracker. Its result names a tracker path, so the
         //     result-based topic is tried first and finds itself spent by the create;
@@ -18132,6 +18227,7 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn a_forced_status_update_is_held_behind_the_anti_wipe_sections_and_then_runs() {
         let (_dir, server) = make_server().await;
+        opt_in(_dir.path());
         let primary_text = |out: &[rmcp::model::Content]| -> String {
             out[0]
                 .as_text()
@@ -18151,11 +18247,7 @@ mod guide_hint_tests {
             }),
         )
         .await;
-        let bug_id = serde_json::from_str::<Value>(&primary_text(&bug)).expect("primary is JSON")
-            ["id"]
-            .as_str()
-            .expect("create id")
-            .to_string();
+        let bug_id = created_id(&primary_text(&bug));
         let forced = json!({
             "action": "update", "id": bug_id, "force": true,
             "patch": {"status": "wontfix",
@@ -18210,6 +18302,7 @@ mod guide_hint_tests {
         });
 
         let (_dir, server) = make_server().await;
+        opt_in(_dir.path());
         let created = call_tool(&server, "doc", create.clone()).await;
         let guide = guide_blocks(&created).join("");
         assert!(
@@ -18228,11 +18321,7 @@ mod guide_hint_tests {
             !guide.contains("NOT auto-injected"),
             "a body is not a pointer"
         );
-        let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
-            .expect("primary block is JSON")["id"]
-            .as_str()
-            .expect("create returns an id")
-            .to_string();
+        let id = created_id(&created[0].as_text().unwrap().text).to_string();
 
         let got = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let guide = guide_blocks(&got).join("");
@@ -18252,6 +18341,7 @@ mod guide_hint_tests {
 
         // A stamp of a section key (an older build's ledger) does not retire the topic.
         let (_dir, seeded) = make_server().await;
+        opt_in(_dir.path());
         seeded
             .live_ledger()
             .lock()
@@ -18284,7 +18374,7 @@ mod guide_hint_tests {
         /// `(guide text served with the hold, guide text served after the executed move,
         /// text of the create call's guide)`.
         async fn create_then_move(kind: &str, from: &str, to: &str) -> (String, String, String) {
-            let (_dir, server) = make_server().await;
+            let (_dir, server) = make_keyed_rowed_server().await;
             let created = call_tool(
                 &server,
                 "doc",
@@ -18297,11 +18387,7 @@ mod guide_hint_tests {
                 }),
             )
             .await;
-            let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
-                .expect("primary block is JSON")["id"]
-                .as_str()
-                .expect("create returns an id")
-                .to_string();
+            let id = created_id(&created[0].as_text().unwrap().text).to_string();
             let move_call = json!({"action": "move", "id": id, "new_rel_path": to});
 
             let held = call_tool(&server, "doc", move_call.clone()).await;
@@ -18420,6 +18506,7 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn a_bug_file_is_not_routed_to_tracker_conventions() {
         let (_dir, server) = make_server().await;
+        opt_in(_dir.path());
         let created = call_tool(
             &server,
             "doc",
@@ -18432,11 +18519,7 @@ mod guide_hint_tests {
             }),
         )
         .await;
-        let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
-            .expect("primary block is JSON")["id"]
-            .as_str()
-            .expect("create returns an id")
-            .to_string();
+        let id = created_id(&created[0].as_text().unwrap().text).to_string();
         let got = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let found = call_tool(&server, "doc", json!({"action": "find", "kind": "bug"})).await;
         for (what, blocks) in [("create", &created), ("get", &got), ("find", &found)] {
@@ -18466,6 +18549,7 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn list_stale_on_an_augmented_tracker_ships_the_refresh_cycle_not_a_preamble() {
         let (_dir, server) = make_server().await;
+        opt_in(_dir.path());
         let created = call_tool(
             &server,
             "doc",
@@ -18479,11 +18563,12 @@ mod guide_hint_tests {
             }),
         )
         .await;
-        let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
-            .expect("primary block is JSON")["id"]
-            .as_str()
-            .expect("create returns an id")
-            .to_string();
+        // The item names the document by the hex id of its file, which a derived create does not
+        // answer.
+        let _ = created_id(&created[0].as_text().unwrap().text);
+        let id = crate::librarian::ids::artifact_id_from_abs(
+            &_dir.path().join("docs/trackers/stale-probe.md"),
+        );
 
         let listed = call_tool(
             &server,
@@ -18614,18 +18699,39 @@ mod guide_hint_tests {
 
     #[tokio::test]
     async fn an_unmatched_shape_receives_the_preamble_not_the_whole_topic() {
-        let (_dir, server) = make_server().await;
+        // Rows are kept: `state_at` reads the old catalog's history of a row.
+        let (_dir, server) = make_keyed_rowed_server().await;
         // `state_at` is a real, low-volume action that genuinely succeeds
         // against a real artifact id; Task 6 declares nothing for it (only
         // `graft` and `state_at` are undeclared actions on `artifact`, and
         // `graft` additionally needs a SECOND real artifact to succeed —
         // `state_at` only needs one, plus a bare timestamp, since a missing
         // `commit`/`timestamp` short-circuits before the guide logic runs).
-        let id = create_tracker(&server, "docs/trackers/fixture-c.md").await;
+        create_tracker(&server, "docs/trackers/fixture-c.md").await;
+        let id = crate::librarian::ids::artifact_id_from_abs(
+            &_dir.path().join("docs/trackers/fixture-c.md"),
+        );
+        // The checkout is a git repository, and `state_at` reads the document's history: commit it.
+        let root = _dir.path();
+        crate::librarian::derived::testkit::git(root, &["add", "-A"]);
+        crate::librarian::derived::testkit::git(
+            root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                "probe",
+            ],
+        );
         let out = call_tool(
             &server,
             "doc",
-            json!({"action": "state_at", "artifact_id": id, "timestamp": 1_700_000_000_000i64}),
+            json!({"action": "state_at", "artifact_id": id,
+                   "timestamp": chrono::Utc::now().timestamp_millis()}),
         )
         .await;
         let guide = guide_blocks(&out).join("");

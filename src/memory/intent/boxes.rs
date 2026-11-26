@@ -2004,12 +2004,11 @@ mod tests {
         }
     }
 
+    /// The fixture of a test whose instrument is the box route: an opted-in checkout (E7c-1, R1)
+    /// in an umbrella whose other member has not opted in, so `create` rows its files
+    /// ([`mixed_derived_fixture`]).
     async fn fixture() -> Fixture {
-        let tmp = TempDir::new().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
-        std::fs::create_dir_all(root.join(".codescout")).unwrap();
-        git2::Repository::init(&root).unwrap();
-        assemble(tmp, root, false, vec![]).await
+        mixed_derived_fixture().await
     }
 
     /// [`fixture`] over a checkout that has opted in to the derived read (a committed root
@@ -2308,7 +2307,7 @@ mod tests {
         let repo = git2::Repository::open(&fx.root).unwrap();
         let rel = path
             .strip_prefix(&format!("{}/", fx.root.display()))
-            .unwrap();
+            .unwrap_or(&path);
         assert_eq!(
             repo.status_file(Path::new(rel)).unwrap(),
             git2::Status::WT_NEW,
@@ -3042,7 +3041,9 @@ mod tests {
         let after = files_in(&fx, "notes");
         assert_eq!(after.len(), before.len() + 1, "{after:?} after {before:?}");
         assert!(
-            std::path::Path::new(answer["abs_path"].as_str().expect("an abs_path")).exists(),
+            fx.root
+                .join(answer["rel_path"].as_str().expect("a rel_path"))
+                .exists(),
             "the entry file exists: {answer}"
         );
     }
@@ -3684,7 +3685,12 @@ mod tests {
             .map(|e| e["path"].as_str().unwrap())
             .collect();
         got.sort_unstable();
-        let mut want: Vec<&str> = paths.iter().map(String::as_str).collect();
+        // The add answers name the entries by `rel_path`; the query lists the box folder.
+        let absolute: Vec<String> = paths
+            .iter()
+            .map(|p| fx.root.join(p).display().to_string())
+            .collect();
+        let mut want: Vec<&str> = absolute.iter().map(String::as_str).collect();
         want.sort_unstable();
         assert_eq!(got, want, "each entry once: {answer}");
         assert_eq!(answer["count"], json!(3), "{answer}");
@@ -4587,17 +4593,14 @@ mod tests {
         path
     }
 
-    /// Asserts the precondition the tests of an entry file without a catalog row name: `doc`
-    /// knows no artifact with the id the catalog would give the file.
-    async fn assert_no_catalog_row(fx: &Fixture, path: &str) {
+    /// Asserts the precondition the tests of an entry file without a catalog row name: the old
+    /// catalog holds no row for the file, which the box functions see all the same.
+    fn assert_no_catalog_row(fx: &Fixture, path: &str) {
         let id = crate::librarian::ids::artifact_id_from_abs(Path::new(path));
-        let got = fx
-            .doc
-            .call(json!({ "action": "get", "id": id }), &fx.ctx)
-            .await;
+        let got = crate::librarian::catalog::artifact::get(&fx.lib.catalog.lock(), &id).unwrap();
         assert!(
-            got.is_err(),
-            "the catalog must have no row for {path}: {got:?}"
+            got.is_none(),
+            "the old catalog must have no row for {path}: {got:?}"
         );
     }
 
@@ -4606,7 +4609,7 @@ mod tests {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path).await;
+        assert_no_catalog_row(&fx, &path);
         let door = door(&fx).await;
         let bx = open_box(&door, "probe", Opening::Write).await.unwrap();
 
@@ -4628,7 +4631,7 @@ mod tests {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path).await;
+        assert_no_catalog_row(&fx, &path);
 
         let answer = box_list(&door(&fx).await, "probe").await.unwrap();
 
@@ -4642,7 +4645,7 @@ mod tests {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path).await;
+        assert_no_catalog_row(&fx, &path);
         let before = files_in(&fx, "probe");
 
         let err = err_text(
@@ -4931,32 +4934,24 @@ mod tests {
         );
     }
 
+    /// A box write on an entry file the old catalog has no row for runs on the derived arm, which
+    /// reads the file and needs no row: the change is written to the file.
     #[tokio::test]
-    async fn a_write_on_an_entry_file_with_no_catalog_row_names_the_catalog() {
+    async fn a_write_on_an_entry_file_with_no_old_catalog_row_writes_it() {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path).await;
+        assert_no_catalog_row(&fx, &path);
         let before = read(&path);
 
-        let err = box_now(&door(&fx).await, "probe", "Written by hand", "x")
+        let answer = box_now(&door(&fx).await, "probe", "Written by hand", "x")
             .await
-            .unwrap_err();
+            .unwrap_or_else(|e| panic!("a write on an entry file with no row: {e:#}"));
 
-        let refusal = err
-            .downcast_ref::<RecoverableError>()
-            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
-        assert!(
-            refusal.message.contains(&path)
-                && refusal.message.contains("probe")
-                && refusal.message.contains("no catalog row"),
-            "the refusal names the file, the box and the missing row: {refusal:?}"
-        );
-        assert!(
-            refusal.hint().is_some_and(|h| h.contains("reindex")),
-            "{refusal:?}"
-        );
-        assert_eq!(read(&path), before, "nothing was written");
+        assert_eq!(answer["box"], json!("probe"), "{answer}");
+        let after = read(&path);
+        assert_ne!(after, before, "the file was written");
+        assert!(after.contains('x'), "{after}");
     }
 
     /// `doc` as the derived path answers once a key can address every document (E4c-2): the same

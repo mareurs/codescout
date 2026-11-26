@@ -161,6 +161,8 @@ fn the_root_reports_the_branch_the_head_and_the_dirty_count_of_a_real_repository
     // Replace the fixture's empty `.git` folder by a real repository: one commit, one dirty file.
     std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
     git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    // A `doc` write needs an opted-in checkout (E7c-1).
+    opt_in(&fx);
     with_skeleton(&fx);
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "first"]);
@@ -457,6 +459,7 @@ fn a_verb_runs_with_the_address_as_its_key() {
 #[test]
 fn a_verb_add_through_the_helper_reenters_with_the_address() {
     let fx = fixture();
+    opt_in(&fx);
     identity_repo(&fx);
     collection_at(&fx, "quality/bugs", BUGS);
     collection_at(&fx, "legacy/bugs", BUGS);
@@ -483,6 +486,7 @@ fn a_verb_add_through_the_helper_reenters_with_the_address() {
 #[test]
 fn a_bare_name_two_boxes_hold_refuses_add_and_names_both() {
     let fx = fixture();
+    opt_in(&fx);
     identity_repo(&fx);
     let inbox = "---\ntitle: Inbox\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
     collection_at(&fx, "quality/inbox", inbox);
@@ -563,6 +567,7 @@ fn state_written_by_a_verb_leaves_git_status_clean() {
 #[test]
 fn doc_create_records_the_created_file() {
     let fx = fixture();
+    opt_in(&fx);
     box_with_verb(
         &fx,
         "mk",
@@ -729,6 +734,7 @@ fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
 #[test]
 fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entry_once() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box(&fx);
     std::fs::write(
         fx.root.join(".codescout/box/scripts/l/l/mk.py"),
@@ -799,6 +805,7 @@ fn committing_box_as(fx: &Fixture, mode: &str) {
 #[test]
 fn frictions_note_style_verb_records_and_flush_commits() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box_as(&fx, "batched");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed_in(&fx, Some("s-batch"), &["l", "mk"]);
@@ -862,6 +869,7 @@ fn frictions_note_style_verb_records_and_flush_commits() {
 #[test]
 fn a_verb_that_files_an_entry_commits_exactly_that_entry() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box(&fx);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed(&fx, &["l", "mk"]);
@@ -889,6 +897,7 @@ fn a_verb_that_files_an_entry_commits_exactly_that_entry() {
 #[test]
 fn a_hook_that_refuses_leaves_the_entry_uncommitted_and_the_exit_non_zero() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box(&fx);
     let hook = fx.root.join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
@@ -910,6 +919,7 @@ fn a_hook_that_refuses_leaves_the_entry_uncommitted_and_the_exit_non_zero() {
 #[test]
 fn a_refused_commit_step_leaves_an_error_row_that_says_why() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box(&fx);
     let hook = fx.root.join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
@@ -1913,6 +1923,8 @@ fn repo_fixture() -> Fixture {
 #[test]
 fn a_subfolder_gitignore_that_undoes_the_line_is_named_not_hidden_behind_a_promise() {
     let fx = bare_repo_fixture();
+    // Opted in, with no `.hidden/` line yet: the `box new` adds it.
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
     std::fs::create_dir_all(fx.root.join("docs")).unwrap();
     std::fs::write(fx.root.join("docs/.gitignore"), "!.hidden/\n").unwrap();
     let out = boxed(&fx, &["new", "worklog", "one", "--title", "One"]);
@@ -1928,6 +1940,8 @@ fn a_subfolder_gitignore_that_undoes_the_line_is_named_not_hidden_behind_a_promi
 #[test]
 fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
     let fx = bare_repo_fixture();
+    // Opted in, with no `.hidden/` line yet: the `box new` adds it.
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
     let first = boxed(&fx, &["new", "worklog", "one", "--title", "One"]);
     let shown = text(&first.stdout);
     assert_eq!(first.status.code(), Some(0), "{shown}");
@@ -1942,7 +1956,7 @@ fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
         "{shown}"
     );
     let ignore = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
-    assert_eq!(ignore, ".hidden/\n");
+    assert_eq!(ignore, "/.codescout/derived.db*\n.hidden/\n");
 
     let second = boxed(&fx, &["new", "worklog", "two", "--title", "Two"]);
     let shown = text(&second.stdout);
@@ -1972,6 +1986,7 @@ fn rows_of(fx: &Fixture, tool: &str) -> i64 {
 #[test]
 fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = boxed(
         &fx,
         &["new", "worklog", "my-stream", "--title", "My stream"],
@@ -2084,6 +2099,7 @@ fn box_check_guides_helper_scripts_to_entry_files_and_reports_invalid_entries() 
 #[test]
 fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_entry() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = boxed(&fx, &["new", "issues", "bugs", "--title", "Bugs"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
@@ -2127,6 +2143,7 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
 #[test]
 fn box_new_runtime_makes_the_root_ledger() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = boxed(&fx, &["new", "runtime", "--title", "Runtime"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
@@ -2159,6 +2176,7 @@ fn front_of(fx: &Fixture, rel: &str) -> serde_json::Value {
 #[test]
 fn new_with_an_address_makes_the_box_too() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "Notes"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
@@ -2210,6 +2228,7 @@ fn new_with_an_address_makes_the_box_too() {
 #[test]
 fn new_with_a_bare_name_makes_a_box_of_one() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = boxed(&fx, &["new", "worklog", "notes", "--title", "My notes"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
@@ -2238,6 +2257,7 @@ fn new_with_a_bare_name_makes_a_box_of_one() {
 #[test]
 fn new_into_an_existing_box_keeps_its_readme() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let box_readme = fx.root.join("docs/boxes/work/readme.md");
     std::fs::create_dir_all(box_readme.parent().unwrap()).unwrap();
     let mine = "---\nkind: box\ntitle: Our work\nsummary: What we do.\n---\n\nThe body.\n";
@@ -2259,6 +2279,7 @@ fn new_into_an_existing_box_keeps_its_readme() {
 #[test]
 fn new_of_a_collection_name_another_box_holds_says_so() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let first = boxed(&fx, &["new", "worklog", "work/notes", "--title", "N"]);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let out = boxed(&fx, &["new", "worklog", "notes", "--title", "N"]);
@@ -2312,6 +2333,7 @@ fn new_of_a_collection_name_the_runtime_box_holds_says_the_bare_name_goes_there(
 #[test]
 fn a_collection_the_door_would_refuse_is_refused_before_anything_is_written() {
     let fx = repo_fixture();
+    opt_in(&fx);
     with_usage_db(&fx);
     // `a-b/c` takes the readme key `a-b-c`, the key `a/b-c` would take too.
     let first = boxed(&fx, &["new", "worklog", "a-b/c", "--title", "C"]);
@@ -2380,6 +2402,7 @@ fn a_collection_the_door_would_refuse_is_refused_before_anything_is_written() {
 #[test]
 fn new_of_an_address_whose_collection_name_a_box_of_one_holds_says_so() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let first = boxed(&fx, &["new", "worklog", "notes", "--title", "N"]);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "N"]);
@@ -2398,6 +2421,7 @@ fn new_of_an_address_whose_collection_name_a_box_of_one_holds_says_so() {
 #[test]
 fn new_of_a_box_whose_key_a_collection_readme_holds_is_refused() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let first = boxed(&fx, &["new", "worklog", "a/b", "--title", "B"]);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let out = boxed(&fx, &["new", "worklog", "a-b/c", "--title", "C"]);
@@ -2439,6 +2463,7 @@ fn new_refuses_a_reserved_collection_name() {
 #[test]
 fn the_root_check_finds_no_problem_after_a_make() {
     let fx = repo_fixture();
+    opt_in(&fx);
     for args in [
         &["new", "runtime", "--title", "Runtime"][..],
         &["new", "worklog", "work/notes", "--title", "N"],
@@ -2489,6 +2514,7 @@ fn new_refuses_a_box_named_like_a_root_verb() {
 #[test]
 fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
     let fx = repo_fixture();
+    opt_in(&fx);
     assert_eq!(
         boxed(&fx, &["new", "worklog", "s", "--title", "One"])
             .status
@@ -2585,6 +2611,7 @@ fn a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when() {
 #[test]
 fn a_repository_singleton_template_makes_its_one_ledger() {
     let fx = repo_fixture();
+    opt_in(&fx);
     singleton_notes_template(&fx);
     std::fs::write(
         fx.root.join(".codescout/key-space.toml"),
@@ -2628,6 +2655,7 @@ fn a_repository_singleton_template_makes_its_one_ledger() {
 #[test]
 fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_remedy() {
     let fx = repo_fixture();
+    opt_in(&fx);
     singleton_notes_template(&fx);
     let out = boxed(&fx, &["new", "notes", "--title", "N"]);
     let shown = text(&out.stdout);
@@ -2685,6 +2713,7 @@ fn run_printed_add(words: &[String], dir: &std::path::Path) -> std::process::Out
 #[test]
 fn the_printed_commit_line_runs_from_a_subdirectory() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let sub = fx.root.join("src/deep");
     std::fs::create_dir_all(&sub).unwrap();
     let out = boxed_at(
@@ -2736,6 +2765,7 @@ fn the_printed_commit_line_runs_from_a_subdirectory() {
 #[test]
 fn the_printed_commit_line_names_the_repository_given_by_project() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let outside = fx.state.path();
     let root = fx.root.canonicalize().unwrap();
     let out = boxed_at(
@@ -2793,6 +2823,7 @@ fn the_printed_commit_line_names_the_repository_given_by_project() {
 #[test]
 fn project_after_the_template_name_is_read_as_before_it_and_makes_the_box() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = boxed(
         &fx,
         &[
@@ -2818,6 +2849,7 @@ fn project_after_the_template_name_is_read_as_before_it_and_makes_the_box() {
 #[test]
 fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_from_outside() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let outside = tempfile::tempdir().unwrap();
     let root = fx.root.to_str().unwrap();
     let equals = format!("--project={root}");
@@ -2863,6 +2895,7 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
 #[test]
 fn a_broken_worklog_folder_is_listed_as_broken_only_and_another_template_still_makes() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let dir = fx.root.join(".codescout/box/templates");
     std::fs::create_dir_all(dir.join("worklog")).unwrap();
     std::fs::create_dir_all(dir.join("ledgerish")).unwrap();
@@ -2957,6 +2990,7 @@ const STRAY_REMEDY: &str = "a template is a folder; run mkdir -p .codescout/box/
 #[test]
 fn a_stray_file_beside_a_good_template_folder_does_not_disable_the_folder() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let dir = fx.root.join(".codescout/box/templates");
     std::fs::create_dir_all(dir.join("notes")).unwrap();
     std::fs::write(dir.join("notes/readme.md"), BUNDLE_README).unwrap();
@@ -3100,6 +3134,7 @@ const RECON_TEST: &str = ".codescout/box/scripts/recon/recon/tests/test_note.py"
 #[test]
 fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
@@ -3151,6 +3186,7 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
 #[test]
 fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let out = new_recon(&fx, &bundle);
     assert_eq!(
@@ -3194,6 +3230,7 @@ fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
 #[test]
 fn the_test_that_travels_in_a_bundle_passes_where_the_make_put_it() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let out = new_recon(&fx, &bundle);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
@@ -3278,6 +3315,7 @@ fn a_key_that_is_a_path_is_refused_as_no_key_before_a_folder_is_read() {
 #[test]
 fn a_verb_name_with_a_control_character_is_never_printed_raw() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     std::fs::write(bundle.join("e\u{1b}sc.py"), "x = 1\n").unwrap();
     std::fs::write(
@@ -3322,6 +3360,7 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
     let note = "note: read ./recon as the template folder";
     // The bare name and `./recon` make the same box, with the same answer but for the note.
     let by_path = repo_fixture();
+    opt_in(&by_path);
     let by_path_out = new_in_dir(
         &by_path,
         &bundles,
@@ -3331,6 +3370,7 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
     assert_eq!(by_path_out.status.code(), Some(0), "{by_path_shown}");
     assert!(!by_path_shown.contains("note:"), "{by_path_shown}");
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
@@ -3349,6 +3389,7 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
     }
     // The JSON answer carries the same text in its notes.
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = new_in_dir(
         &fx,
         &bundles,
@@ -3370,6 +3411,7 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
 #[test]
 fn a_bare_name_that_a_template_has_is_the_template_and_says_nothing() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let tmp = tempfile::tempdir().unwrap();
     bundle_in(tmp.path(), "worklog");
     let out = new_in_dir(&fx, tmp.path(), &["worklog", "k", "--title", "K"]);
@@ -3498,6 +3540,7 @@ fn box_new_from_a_path_written_another_way_is_the_same_bundle() {
         ),
     ] {
         let fx = repo_fixture();
+        opt_in(&fx);
         let out = new_in_dir(&fx, &bundles, &[&arg, "recon", "--title", "Recon"]);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{what}: {shown}");
@@ -3514,6 +3557,7 @@ fn box_new_from_a_path_written_another_way_is_the_same_bundle() {
 #[test]
 fn a_relative_path_is_read_from_the_folder_inside_the_repository_the_call_runs_in() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let sub = fx.root.join("sub/deeper");
     std::fs::create_dir_all(&sub).unwrap();
     // The folder of the bundle is not the key of the box: a readme in the repository has its key.
@@ -3571,6 +3615,7 @@ fn box_new_by_path_to_the_repositorys_own_template_is_not_a_clash() {
         "./.codescout/box/templates/adr/",
     ] {
         let fx = repo_fixture();
+        opt_in(&fx);
         let adr = fx.root.join(".codescout/box/templates/adr");
         std::fs::create_dir_all(&adr).unwrap();
         std::fs::write(adr.join("readme.md"), ADR_README).unwrap();
@@ -3748,6 +3793,7 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
 #[test]
 fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let first = new_recon(&fx, &bundle);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
@@ -3818,6 +3864,7 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
 #[test]
 fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let holder = fx.root.join("docs/notes/recon.md");
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
@@ -3865,6 +3912,7 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
 #[test]
 fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let holder = fx.root.join("docs/notes/recon.md");
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
@@ -3902,6 +3950,7 @@ fn porcelain_without_the_lock(fx: &Fixture) -> String {
 #[test]
 fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     // A file stands where the folder of the box `recon` goes: no check of the make looks at it.
     std::fs::create_dir_all(fx.root.join("docs/boxes")).unwrap();
@@ -3910,7 +3959,8 @@ fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — could not create ") && shown.contains("was taken back"),
+        shown.starts_with("NOT DONE — could not write docs/boxes/recon/readme.md")
+            && shown.contains("nothing was written"),
         "the door failed at its file step: {shown}"
     );
     assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
@@ -3923,6 +3973,7 @@ fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
 #[test]
 fn box_new_says_when_a_bundle_has_no_version() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let readme = std::fs::read_to_string(bundle.join("readme.md")).unwrap();
     assert!(readme.contains("version: 1\n"));
@@ -3943,6 +3994,7 @@ fn box_new_says_when_a_bundle_has_no_version() {
 #[test]
 fn box_new_names_at_most_five_files_a_bundle_leaves_out() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     for n in 1..=7 {
         std::fs::write(bundle.join(format!("notes-{n}.txt")), "x").unwrap();
@@ -3968,6 +4020,7 @@ fn box_new_names_at_most_five_files_a_bundle_leaves_out() {
 #[test]
 fn box_new_json_names_the_verbs_and_the_files_it_copied() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
     let out = boxed(
         &fx,
@@ -4012,6 +4065,7 @@ fn box_new_lists_a_broken_template_by_its_entry() {
 #[test]
 fn the_key_space_hint_is_a_json_key_under_json() {
     let fx = repo_fixture();
+    opt_in(&fx);
     singleton_notes_template(&fx);
     let out = boxed(&fx, &["new", "notes", "--title", "N", "--json"]);
     let shown = text(&out.stdout);
@@ -4037,6 +4091,7 @@ fn the_key_space_hint_is_a_json_key_under_json() {
 #[test]
 fn a_title_with_braces_quotes_and_a_dollar_is_written_as_typed() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let title = "A {title} of \"quotes\" and $HOME";
     let out = boxed(&fx, &["new", "worklog", "tt", "--title", title]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
@@ -4106,6 +4161,7 @@ fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
         ("untracked", &with_key_space),
     ] {
         let fx = notes_repo_with_key_space(state);
+        opt_in(&fx);
         let out = boxed(&fx, &["new", "notes", "--title", "N"]);
         assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
         assert_eq!(&text(&out.stdout), want, "{state}");
@@ -4116,6 +4172,7 @@ fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
 fn json_names_the_key_space_file_only_when_it_is_not_committed() {
     for (state, also) in [("clean", None), ("modified", Some(KEY_SPACE_TOML))] {
         let fx = notes_repo_with_key_space(state);
+        opt_in(&fx);
         let out = boxed(&fx, &["new", "notes", "--title", "N", "--json"]);
         assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
         let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
@@ -4147,6 +4204,7 @@ fn the_printed_commit_passes_the_key_gate_and_the_readme_alone_does_not() {
         )
     };
     let fx = notes_repo_with_key_space("modified");
+    opt_in(&fx);
     let out = boxed(&fx, &["new", "notes", "--title", "N"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
@@ -4175,6 +4233,7 @@ fn the_printed_commit_passes_the_key_gate_and_the_readme_alone_does_not() {
 #[test]
 fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let sub = fx.root.join("src/deep");
     std::fs::create_dir_all(&sub).unwrap();
     let out = boxed_at(
@@ -4274,6 +4333,7 @@ fn a_help_flag_in_the_place_of_the_title_value_makes_nothing() {
 #[test]
 fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
     let fx = repo_fixture();
+    opt_in(&fx);
     with_usage_db(&fx);
     let out = boxed_in(
         &fx,
@@ -4360,6 +4420,7 @@ fn door(fx: &Fixture, input: &serde_json::Value) -> Output {
 #[test]
 fn a_file_that_is_not_utf8_does_not_close_the_box_to_readers_and_writers_stay_strict() {
     let fx = fixture();
+    opt_in(&fx);
     let dir = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
@@ -4470,16 +4531,36 @@ fn superseded_on(created: &str, on: &str) -> String {
 /// Opts the checkout in to the derived index (the committed root `.gitignore` line): a `doc` write
 /// needs it (E7c-1). Keeps the `.hidden/` line a box `new` would otherwise add, and commits both.
 fn opt_in(fx: &Fixture) {
+    opt_in_with(fx, ".hidden/\n/.codescout/derived.db*\n");
+}
+
+/// [`opt_in`] with the committed `.gitignore` text `gitignore`, which holds the opt-in line.
+fn opt_in_with(fx: &Fixture, gitignore: &str) {
+    // Already opted in: the committed `.gitignore` holds the line.
+    let committed = Command::new("git")
+        .arg("-C")
+        .arg(&fx.root)
+        .args(["show", "HEAD:.gitignore"])
+        .output()
+        .unwrap();
+    if committed.status.success()
+        && String::from_utf8_lossy(&committed.stdout)
+            .lines()
+            .any(|l| l.trim_end() == "/.codescout/derived.db*")
+    {
+        return;
+    }
     // `fixture()` marks its root with an empty `.git` directory: make it a repository.
     if !fx.root.join(".git/HEAD").exists() {
         std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
         git(&fx.root, &["init", "-q"]);
     }
-    std::fs::write(
-        fx.root.join(".gitignore"),
-        ".hidden/\n/.codescout/derived.db*\n",
-    )
-    .unwrap();
+    std::fs::write(fx.root.join(".gitignore"), gitignore).unwrap();
+    // The checkout write lock's files are the lock's own (a repository ignores them in its
+    // `.gitignore`); here they stay out of `git status` without touching the committed file.
+    let exclude = fx.root.join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, "/.codescout/checkout.lock*\n").unwrap();
     git(&fx.root, &["add", ".gitignore"]);
     git(
         &fx.root,
@@ -5646,6 +5727,7 @@ fn core_add_over_the_cap_files_the_children_and_commits_them_with_the_index() {
 #[test]
 fn core_add_files_an_entry_in_residuals_and_commits_it() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     // The JSON that `residuals add` takes, on stdin, as `codescout box residuals add < entry.json`;
@@ -5689,6 +5771,7 @@ fn core_add_files_an_entry_in_residuals_and_commits_it() {
 #[test]
 fn a_core_write_is_recorded_as_a_call_box_row_with_its_verb() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     with_usage_db(&fx);
     let body = body_file(&fx, "b\n");
@@ -5746,6 +5829,7 @@ fn a_core_write_is_recorded_as_a_call_box_row_with_its_verb() {
 #[test]
 fn core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let body = body_file(&fx, "b\n");
     let args = [
@@ -5789,6 +5873,7 @@ fn core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one() {
 #[test]
 fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let dir = fx.root.join("docs/boxes/residuals/residuals");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
@@ -5832,6 +5917,7 @@ fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
 #[test]
 fn core_add_files_a_title_that_only_the_readme_of_the_box_has() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     // The readme of `residuals` is titled `Residuals`: it is the schema, not an entry.
     let out = boxed_stdin(
@@ -6122,6 +6208,7 @@ fn assert_a_held_lock_refuses(fx: &Fixture, args: &[&str]) {
 #[test]
 fn core_now_waits_for_the_write_lock_and_names_its_holder() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
     let body = body_file(&fx, "fresh state\n");
@@ -6132,6 +6219,7 @@ fn core_now_waits_for_the_write_lock_and_names_its_holder() {
 #[test]
 fn core_edit_waits_for_the_write_lock_and_names_its_holder() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
     assert_a_held_lock_refuses(
@@ -6151,6 +6239,7 @@ fn core_edit_waits_for_the_write_lock_and_names_its_holder() {
 #[test]
 fn core_close_waits_for_the_write_lock_and_names_its_holder() {
     let fx = fixture();
+    opt_in(&fx);
     residuals_box(&fx);
     let key = residual_with_body(&fx, "Cache policy", SECTIONS);
     let body = body_file(&fx, "shipped\n");
@@ -6564,6 +6653,7 @@ fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
 #[test]
 fn core_promote_to_a_box_that_refuses_the_kind_leaves_the_source_and_the_target_folder_unchanged() {
     let fx = fixture();
+    opt_in(&fx);
     let source = promote_boxes(&fx);
     let source_rel = fx.root.join(format!("docs/boxes/notes/notes/{source}.md"));
     let lessons = fx.root.join("docs/boxes/lessons/lessons");
@@ -6601,6 +6691,7 @@ fn core_promote_to_a_box_that_refuses_the_kind_leaves_the_source_and_the_target_
 #[test]
 fn core_promote_refuses_a_source_box_that_does_not_declare_promoted_terminal() {
     let fx = fixture();
+    opt_in(&fx);
     promote_boxes(&fx);
     let key = residual_with_body(&fx, "Retry budget", "## Goal\n\ng\n");
     let before = std::fs::read(fx.root.join(entry_rel(&key))).unwrap();
@@ -8046,6 +8137,7 @@ fn age(file: &std::path::Path) {
 #[test]
 fn the_views_show_pending_records_and_stuck_paths_through_the_binary() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box_as(&fx, "batched");
     let record = batched_entry_by(&fx, "s-view");
     let entry = std::fs::read_to_string(&record).unwrap();
@@ -8096,6 +8188,7 @@ fn the_views_show_pending_records_and_stuck_paths_through_the_binary() {
 #[test]
 fn a_root_view_sweeps_a_dead_sessions_old_records_before_it_is_built() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box_as(&fx, "batched");
     with_skeleton(&fx);
     let record = batched_entry_by(&fx, "s-dead");
@@ -8132,6 +8225,7 @@ fn a_root_view_sweeps_a_dead_sessions_old_records_before_it_is_built() {
 #[test]
 fn a_call_that_is_not_a_view_gets_its_sweep_lines_on_stderr_only() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box_as(&fx, "batched");
     age(&batched_entry_by(&fx, "s-dead"));
     let out = boxed(&fx, &["l", "list", "--all", "--json"]);
@@ -8240,6 +8334,7 @@ fn work_stream(fx: &Fixture, status: &str) {
 #[test]
 fn core_end_writes_ended_into_a_finished_streams_readme_and_prints_its_commit_line() {
     let fx = fixture();
+    opt_in(&fx);
     work_stream(&fx, "done");
     with_skeleton(&fx);
     // The root view offers it.
@@ -8295,6 +8390,7 @@ fn core_end_writes_ended_into_a_finished_streams_readme_and_prints_its_commit_li
 #[test]
 fn core_end_refuses_a_stream_with_an_open_entry_and_moves_nothing() {
     let fx = fixture();
+    opt_in(&fx);
     work_stream(&fx, "open");
     with_skeleton(&fx);
     let root = text(&boxed(&fx, &[]).stdout);
@@ -8331,6 +8427,8 @@ fn core_end_refuses_a_stream_with_an_open_entry_and_moves_nothing() {
 /// with it.
 fn runtime_box(fx: &Fixture, scripts: &[(&str, &str)]) {
     identity_repo(fx);
+    // A `doc` write needs an opted-in checkout (E7c-1).
+    opt_in(fx);
     let out = boxed(fx, &["new", "runtime", "--title", "Runtime"]);
     assert_eq!(
         out.status.code(),
@@ -8363,6 +8461,7 @@ fn runtime_entries(fx: &Fixture) -> Vec<String> {
 #[test]
 fn keyless_add_files_an_entry_in_runtime() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let out = boxed_stdin(
         &fx,
@@ -8389,6 +8488,7 @@ fn keyless_add_files_an_entry_in_runtime() {
 #[test]
 fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
     let fx = fixture();
+    opt_in(&fx);
     opt_in(&fx);
     runtime_box(&fx, &[]);
     let filed = |title: &str| {
@@ -8433,6 +8533,7 @@ fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
 #[test]
 fn runtime_add_is_the_same_write() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let body = body_file(&fx, "b\n");
     let add = |words: &[&str]| {
@@ -8479,6 +8580,7 @@ fn runtime_add_is_the_same_write() {
 #[test]
 fn keyless_add_takes_json_and_a_trailing_json_flag() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let out = boxed(
         &fx,
@@ -8521,6 +8623,7 @@ fn keyless_add_takes_json_and_a_trailing_json_flag() {
 #[test]
 fn keyless_add_takes_a_leading_json_flag() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let body = body_file(&fx, "b\n");
     let out = boxed(
@@ -8544,6 +8647,7 @@ fn keyless_add_takes_a_leading_json_flag() {
 #[test]
 fn the_project_flag_names_the_repository_before_and_after_the_keyless_verb() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let root = fx.root.to_str().unwrap();
     let body = body_file(&fx, "b\n");
@@ -8683,6 +8787,7 @@ fn old_forms_are_unchanged() {
 fn a_root_script_runs_without_a_key() {
     // With the root ledger.
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[("hello", "print('hi')\n")]);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed(&fx, &["hello"]);
@@ -8714,6 +8819,7 @@ fn a_root_script_runs_without_a_key() {
 #[test]
 fn a_keyless_root_script_is_a_root_verb_and_the_runtime_form_is_a_verb_of_the_ledger() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(
         &fx,
         &[(
@@ -8747,6 +8853,7 @@ fn a_keyless_root_script_is_a_root_verb_and_the_runtime_form_is_a_verb_of_the_le
 #[test]
 fn the_runtime_form_of_a_root_script_commits_its_entry_and_the_keyless_form_does_not() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(
         &fx,
         &[(
@@ -8871,6 +8978,7 @@ fn aa_box_with_a_lock_entry(fx: &Fixture) {
 #[test]
 fn keyless_find_searches_every_box_and_runtime_find_only_the_ledger() {
     let fx = fixture();
+    opt_in(&fx);
     aa_box_with_a_lock_entry(&fx);
 
     let out = boxed(&fx, &["find", "lock"]);
@@ -9042,6 +9150,7 @@ fn regression_box_flush_refuses_ambiguous_native_roots() {
 #[test]
 fn runtime_find_searches_only_runtime() {
     let fx = fixture();
+    opt_in(&fx);
     aa_box_with_a_lock_entry(&fx);
 
     let out = boxed(&fx, &["runtime", "find", "lock"]);
@@ -9061,6 +9170,7 @@ fn runtime_find_searches_only_runtime() {
 #[test]
 fn keyless_find_meaning_refuses_with_the_remedy() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let out = boxed(&fx, &["find", "--meaning", "lock wait"]);
     let shown = text(&out.stdout);
@@ -9117,6 +9227,7 @@ fn new_refuses_a_reserved_word_as_key() {
 #[test]
 fn the_usage_row_key_is_null_for_the_keyless_form() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     with_usage_db(&fx);
     let body = body_file(&fx, "b\n");
@@ -9164,6 +9275,7 @@ fn write_ledger(fx: &Fixture, key: &str) {
 #[test]
 fn the_runtime_alias_never_runs_a_root_script_that_a_box_key_names() {
     let fx = fixture();
+    opt_in(&fx);
     write_ledger(&fx, "frictions");
     runtime_box(
         &fx,
@@ -9224,6 +9336,7 @@ fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_
 #[test]
 fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
     let fx = fixture();
+    opt_in(&fx);
     write_ledger(&fx, "list");
     write_ledger(&fx, "show");
     write_ledger(&fx, "add");
@@ -9283,6 +9396,7 @@ fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
 #[test]
 fn runtime_list_lists_the_ledger_when_a_box_is_named_list() {
     let fx = fixture();
+    opt_in(&fx);
     write_ledger(&fx, "list");
     runtime_box(&fx, &[]);
     let body = body_file(&fx, "b\n");
@@ -9318,6 +9432,7 @@ fn runtime_list_lists_the_ledger_when_a_box_is_named_list() {
 #[test]
 fn keyless_flags_after_the_first_argument_are_taken_by_box() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(
         &fx,
         &[("hello", "\"\"\"Say hi.\"\"\"\nprint('the script ran')\n")],
@@ -9369,6 +9484,7 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
 #[test]
 fn a_root_verb_sees_a_flag_that_box_does_not_know() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(
         &fx,
         &[(
@@ -9387,6 +9503,7 @@ fn a_root_verb_sees_a_flag_that_box_does_not_know() {
 #[test]
 fn root_check_reports_findings_and_candidates() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[("frictions", "print('f')\n")]);
     let ledger = fx.root.join("docs/boxes/runtime/runtime");
     let entry = |name: &str, extra: &str| {
@@ -9519,6 +9636,7 @@ fn root_check_reports_findings_and_candidates() {
 #[test]
 fn root_check_names_the_move_of_an_old_folder() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let out = boxed(&fx, &["check"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
@@ -9565,6 +9683,7 @@ fn root_check_names_the_move_of_an_old_folder() {
 #[test]
 fn root_check_says_to_remove_an_old_folder_of_cache_files_and_a_link() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let root_problems = |fx: &Fixture| -> Vec<String> {
         let out = boxed(fx, &["check", "--json"]);
@@ -9707,6 +9826,7 @@ fn the_root_view_names_the_old_folders() {
 #[test]
 fn root_check_with_candidates_only_exits_0() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_box(&fx, &[]);
     let ledger = fx.root.join("docs/boxes/runtime/runtime");
     for i in 1..=5 {
@@ -10353,6 +10473,7 @@ fn entries_in(fx: &Fixture, rel: &str) -> Vec<String> {
 #[test]
 fn add_on_a_box_routes_by_kind() {
     let fx = fixture();
+    opt_in(&fx);
     runtime_of(
         &fx,
         &[
@@ -10625,6 +10746,8 @@ fn with_skeleton(fx: &Fixture) {
 #[test]
 fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
     let fx = repo_fixture();
+    opt_in(&fx);
+    let head_before = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed(&fx, &[]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
@@ -10665,13 +10788,11 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
         status.lines().all(|l| l.starts_with("?? ")),
         "nothing is staged: {status}"
     );
-    let head = Command::new("git")
-        .arg("-C")
-        .arg(&fx.root)
-        .args(["rev-parse", "--verify", "-q", "HEAD"])
-        .output()
-        .unwrap();
-    assert!(!head.status.success(), "the step made no commit");
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        head_before,
+        "the step made no commit"
+    );
     let again = boxed(&fx, &[]);
     let shown = text(&again.stdout);
     assert_eq!(again.status.code(), Some(0), "{shown}");
@@ -10686,6 +10807,7 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
 fn an_existing_skeleton_index_is_never_touched() {
     for bytes in ["mine\n", ""] {
         let fx = repo_fixture();
+        opt_in(&fx);
         let index = fx.root.join(".codescout/harness.md");
         std::fs::write(&index, bytes).unwrap();
         let out = boxed(&fx, &[]);
@@ -10710,6 +10832,7 @@ fn an_existing_skeleton_index_is_never_touched() {
 #[test]
 fn a_skeleton_with_a_box_and_no_root_ledger_gets_the_ledger_only() {
     let fx = repo_fixture();
+    opt_in(&fx);
     std::fs::write(fx.root.join(".codescout/harness.md"), "mine\n").unwrap();
     let dir = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&dir).unwrap();
@@ -10760,6 +10883,7 @@ fn a_skeleton_in_a_linked_worktree_makes_nothing_and_names_the_main_checkout() {
 #[test]
 fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
     let fx = flush_fixture();
+    opt_in(&fx);
     // The worktree is made first, so its checkout lacks the skeleton that main commits after.
     let wt = fx.state.path().join("wt");
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
@@ -10777,6 +10901,7 @@ fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
 #[test]
 fn a_linked_worktree_that_has_the_skeleton_is_silent_when_the_main_checkout_lacks_it_on_disk() {
     let fx = flush_fixture();
+    opt_in(&fx);
     with_skeleton(&fx);
     let wt = fx.state.path().join("wt");
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
@@ -10821,6 +10946,7 @@ fn a_refused_skeleton_ledger_leaves_the_view_and_the_old_line() {
 #[test]
 fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignore_is_unchanged() {
     let fx = repo_fixture();
+    opt_in(&fx);
     std::fs::write(fx.root.join(".gitignore"), "/.codescout/*\n").unwrap();
     let out = boxed(&fx, &[]);
     let shown = text(&out.stdout);
@@ -10889,6 +11015,7 @@ fn only_the_bare_call_makes_the_skeleton() {
 #[test]
 fn the_json_skeleton_view_carries_the_lines_in_one_object() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let out = boxed(&fx, &["--json"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
@@ -10906,6 +11033,7 @@ fn the_json_skeleton_view_carries_the_lines_in_one_object() {
 #[test]
 fn a_project_flag_makes_the_skeleton_in_the_named_repository() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let root = fx.root.to_str().unwrap();
     let elsewhere = fx.state.path().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
@@ -10928,6 +11056,7 @@ fn a_project_flag_makes_the_skeleton_in_the_named_repository() {
 #[test]
 fn two_skeleton_calls_at_once_leave_one_valid_skeleton() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let (a, b) = std::thread::scope(|s| {
         let a = s.spawn(|| box_command(&fx, &fx.root, None, &[]).output().unwrap());
         let b = s.spawn(|| box_command(&fx, &fx.root, None, &[]).output().unwrap());

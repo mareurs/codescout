@@ -183,8 +183,8 @@ pub enum DerivedSource {
 ///
 /// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
 /// for any other reason is a recoverable refusal that names no absolute path, never a switch to
-/// the old catalog; a write result ([`derived_checkout_for_result`]) and a semantic read
-/// ([`derived_checkout_for_semantic`]) read that error as the old path instead. Takes no catalog
+/// the old catalog; a semantic read ([`derived_checkout_for_semantic`]) reads that error as the
+/// old path instead. Takes no catalog
 /// lock. The opt-in itself is [`opted_in`], which the members of a wider scope share (E4b2-R9).
 ///
 /// [`IGNORE_LINE`]: crate::librarian::derived::guard::IGNORE_LINE
@@ -719,21 +719,6 @@ pub(crate) fn key_below(root: &std::path::Path, rel_path: &str) -> Option<String
         return None;
     }
     key_of(rel_path).ok().map(|k| k.as_str().to_owned())
-}
-/// The project whose derived path a write result follows (E4c2-R6): [`derived_checkout`], asked
-/// after the write has landed. An error (git cannot open the repository, or read its `HEAD` or
-/// committed `.gitignore`) is logged and read as the old path: a landed write is never refused for
-/// its answer, and the old names (`id`, `abs_path`) stay true when the rule cannot be applied.
-pub(crate) fn derived_checkout_for_result(
-    ctx: &ToolContext,
-) -> Option<&crate::librarian::current_project::CurrentProject> {
-    match derived_checkout(ctx) {
-        Ok(project) => project,
-        Err(e) => {
-            tracing::warn!("a write result names its document the old way: {e:#}");
-            None
-        }
-    }
 }
 
 /// The project a `doc` write of `ctx` changes (E7c-1, R1): [`derived_checkout`] when it is `Some`,

@@ -3168,12 +3168,24 @@ mod tests {
     /// `LibrarianAdapter::new_for_test` constructor — this mirrors the construction
     /// the `derive_ctx_*` tests above already use.
     fn adapter_for_test() -> LibrarianAdapter {
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
+        adapter_over(false)
+    }
+
+    /// [`adapter_for_test`] over a context that reads the derived index, as production builds it:
+    /// a `doc` write runs on an opted-in checkout only (E7c-1).
+    fn derived_adapter_for_test() -> LibrarianAdapter {
+        adapter_over(true)
+    }
+
+    fn adapter_over(derived: bool) -> LibrarianAdapter {
+        let builder = crate::librarian::tools::TestToolContextBuilder::new(
+            crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
         );
+        let ctx = Arc::new(if derived {
+            builder.with_derived_reads().build()
+        } else {
+            builder.build()
+        });
         LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()
@@ -3321,11 +3333,18 @@ mod tests {
     async fn doc_mutation_allowed_after_explicit_activate() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("main");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
+        // An opted-in checkout: a `doc` write needs one (E7c-1).
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
         seed_linked_worktree_for_guard(&root, "feat");
         let ctx = core_ctx_for_guard(&root).await;
         ctx.agent.activate(root.clone(), None).await.unwrap();
-        let adapter = adapter_for_test();
+        let adapter = derived_adapter_for_test();
 
         let input = json!({
             "action": "create",

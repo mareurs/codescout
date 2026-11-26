@@ -31,7 +31,7 @@ from the catalog and says so. `status` shows derived progress as rows with
 ## Writes round-trip
 
 `doc(create)` and `doc(update)` write the file first, then re-index; `reindex` rebuilds the
-catalog from disk, never the reverse. On an opted-in checkout `update`, `delete` and box
+catalog from disk, never the reverse. On an opted-in checkout `create`, `update`, `delete` and box
 writes edit files in the session's own checkout (box writes there too, and a batched box
 records in that worktree's own state folder): get_guide("librarian") § *Opted-in checkout*.
 Every `doc` write there holds `.codescout/checkout.lock` for the whole call.

@@ -1061,13 +1061,6 @@ mod tests {
             "audit shard I/O is out of this fix's scope: an fsync of a directory, no content",
         ),
         (
-            "tools/create.rs",
-            "std::fs::OpenOptions::new()",
-            1,
-            "the exclusive create of a new artifact's file (write side, create_new; no content is \
-             read)",
-        ),
-        (
             "derived/seed.rs",
             "std::fs::OpenOptions::new()",
             1,

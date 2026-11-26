@@ -27,6 +27,7 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         tmp_root,
         codescout::librarian::tools::DerivedSource::Absent,
         None,
+        vec![],
     )
 }
 
@@ -36,6 +37,7 @@ fn ctx_over(
     tmp_root: std::path::PathBuf,
     derived: codescout::librarian::tools::DerivedSource,
     current_project: Option<Arc<codescout::librarian::current_project::CurrentProject>>,
+    umbrellas: Vec<codescout::librarian::workspace::Umbrella>,
 ) -> ToolContext {
     ToolContext {
         catalog,
@@ -46,7 +48,7 @@ fn ctx_over(
             }],
             ignore: vec![],
             rules: vec![],
-            umbrellas: vec![],
+            umbrellas,
         }),
         rules: Arc::new(vec![]),
         embedding: None,
@@ -72,8 +74,10 @@ fn ctx_over(
 /// Opt the checkout at `root` in to the derived index: a git repository whose committed root
 /// `.gitignore` holds the derived catalog's line, with the files made so far committed. Returns a
 /// session of that checkout over `ctx`'s catalog, as production builds one (`DerivedSource::Checkout`
-/// and a current project): what `event_create` and `link` need to write (E7c-1). The reads below
-/// stay on `ctx`, which reads the old catalog this test asserts on.
+/// and a current project): what `create`, `event_create` and `link` need to write (E7c-1). Its
+/// workspace holds an umbrella with a member that has no git repository, so the checkout's
+/// old-catalog rows are kept (`old_rows_maintained`) and a `create` rows its document, which the
+/// reads below find. They stay on `ctx`, which reads the old catalog this test asserts on.
 fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -112,16 +116,28 @@ fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
                 abs_path: root.to_path_buf(),
                 git_root: root.to_path_buf(),
                 main_root: None,
-                umbrella: None,
+                umbrella: Some("u".into()),
             },
         )),
+        vec![codescout::librarian::workspace::Umbrella {
+            name: "u".into(),
+            members: vec![root.to_path_buf(), "/no-such-member-of-an-umbrella".into()],
+        }],
     )
 }
 
-/// Helper: create an artifact and return its id string.
-async fn create_artifact(ctx: &ToolContext, rel_path: &str, kind: &str, title: &str) -> String {
-    let v = create::call(
-        ctx,
+/// Helper: create an artifact through `writer` (an opted-in session of the checkout at `root`) and
+/// return its id: the hash of its path, which its old-catalog row carries. A derived create names
+/// the document by its key.
+async fn create_artifact(
+    writer: &ToolContext,
+    root: &std::path::Path,
+    rel_path: &str,
+    kind: &str,
+    title: &str,
+) -> String {
+    create::call(
+        writer,
         json!({
             "repo": "r",
             "rel_path": rel_path,
@@ -132,10 +148,7 @@ async fn create_artifact(ctx: &ToolContext, rel_path: &str, kind: &str, title: &
     )
     .await
     .expect("artifact_create should succeed");
-    v["id"]
-        .as_str()
-        .expect("artifact_create must return an id")
-        .to_string()
+    codescout::librarian::ids::artifact_id_from_abs(&root.join(rel_path))
 }
 
 #[tokio::test]
@@ -145,7 +158,7 @@ async fn timemachine_full_chain() {
     let ctx = mk_ctx(root.clone());
 
     // -----------------------------------------------------------------------
-    // SETUP — seed two artifacts, then opt the checkout in: the writes below go through `writer`
+    // SETUP — opt the checkout in, then seed two artifacts: the writes go through `writer`
     // -----------------------------------------------------------------------
     // The tracker is a root `CLAUDE.md`, a document a harness reads by its content: an event on it
     // records its rows and writes no text twin, so the file keeps the mtime the review is judged
@@ -154,9 +167,9 @@ async fn timemachine_full_chain() {
     // document the twin of an event is written after the event's timestamp, so the file can be
     // newer than the `reviewed` event written with it and the document read `stale`. The test
     // `a_plain_document_reads_stale_after_its_review_known_wrong` below pins that answer.
-    let tracker_id = create_artifact(&ctx, "CLAUDE.md", "tracker", "Pivot Tracker").await;
-    let spec_id = create_artifact(&ctx, "spec.md", "spec", "Design Spec").await;
     let writer = opted_in_session(&ctx, &root);
+    let tracker_id = create_artifact(&writer, &root, "CLAUDE.md", "tracker", "Pivot Tracker").await;
+    let spec_id = create_artifact(&writer, &root, "spec.md", "spec", "Design Spec").await;
 
     // -----------------------------------------------------------------------
     // 1. note event on tracker → assert event_id returned
@@ -624,7 +637,7 @@ async fn timemachine_full_chain() {
     //     → ALSO creates artifact_link rel=supersedes from foo→spec.
     //     Verify by querying artifact_links tool.
     // -----------------------------------------------------------------------
-    let foo_id = create_artifact(&ctx, "foo.md", "tracker", "Foo Tracker").await;
+    let foo_id = create_artifact(&writer, &root, "foo.md", "tracker", "Foo Tracker").await;
 
     event_create::call(
         &writer,
@@ -682,8 +695,8 @@ async fn a_plain_document_reads_stale_after_its_review_known_wrong() {
     let tmp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let ctx = mk_ctx(root.clone());
-    let id = create_artifact(&ctx, "plain.md", "spec", "Plain Spec").await;
     let writer = opted_in_session(&ctx, &root);
+    let id = create_artifact(&writer, &root, "plain.md", "spec", "Plain Spec").await;
 
     event_create::call(
         &writer,
