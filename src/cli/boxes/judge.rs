@@ -57,25 +57,33 @@ pub(super) fn judge_box_with(
     if !holds_judged(loaded) {
         return Ok(Vec::new());
     }
+    Ok(judge_in(&load_set()?, loaded, hash))
+}
+
+/// The entries in force of the box `loaded` that it judges, judged in `set`: the documents of that
+/// box and what they cite, already loaded.
+fn judge_in(
+    set: &DocSet,
+    loaded: &LoadedCollection,
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Vec<Judged> {
     let kinds = loaded.schema().judged();
-    let set = load_set()?;
     let only: Only = (loaded.address.collection.clone(), loaded.dir.clone());
-    let views = box_views(&set, Some(&only), &kinds);
+    let views = box_views(set, Some(&only), &kinds);
     let Some(view) = views.first() else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    Ok(view
-        .held
+    view.held
         .iter()
         .filter(|h| judge::in_force(h.meta))
         .map(|h| Judged {
             key: h.doc.key.clone(),
             rel_path: h.doc.rel_path.clone(),
-            reasons: match judge_held(&set, h, hash) {
+            reasons: match judge_held(set, h, hash) {
                 State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
                 State::Fresh | State::Unanchored => Vec::new(),
             },
-            live_targets: live_supersessions(&set, h)
+            live_targets: live_supersessions(set, h)
                 .into_iter()
                 .filter_map(|target| {
                     let holder = set
@@ -89,7 +97,7 @@ pub(super) fn judge_box_with(
                 })
                 .collect(),
         })
-        .collect())
+        .collect()
 }
 
 /// The first reason of each suspect entry of `judged`, by entry key: what the hot view flags.
@@ -117,4 +125,36 @@ pub fn decision_counts(loaded: &LoadedCollection, judged: &[Judged]) -> Option<(
     }
     let suspect = judged.iter().filter(|j| !j.reasons.is_empty()).count();
     Some((judged.len(), suspect))
+}
+
+/// [`suspect_reasons`] of several boxes, by folder, from one repository listing: the views that
+/// show many boxes (the root and a whole box) judge each box that holds a judged entry from the
+/// one set of documents. A box that holds none is absent, and when the documents cannot be read
+/// every box is absent: each box's own view names the cause.
+pub fn suspects_by_box(
+    root: &Path,
+    boxes: &[&LoadedCollection],
+) -> BTreeMap<String, BTreeMap<Key, String>> {
+    let judged: Vec<&LoadedCollection> = boxes
+        .iter()
+        .copied()
+        .filter(|loaded| holds_judged(loaded))
+        .collect();
+    if judged.is_empty() {
+        return BTreeMap::new();
+    }
+    let dirs: Vec<String> = judged.iter().map(|loaded| loaded.dir.clone()).collect();
+    let Ok(set) = load::load_for_box(root, &dirs) else {
+        return BTreeMap::new();
+    };
+    let hash = memoised(|target| load::hash_in_worktree(root, target));
+    judged
+        .into_iter()
+        .map(|loaded| {
+            (
+                loaded.dir.clone(),
+                reasons_of(&judge_in(&set, loaded, &hash)),
+            )
+        })
+        .collect()
 }

@@ -1,5 +1,6 @@
 //! The two views of `codescout box`: the root box and the box of one collection.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::core::CORE;
 use super::end;
-use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons};
+use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons, suspects_by_box};
 use super::names::{
     aim, collection_targets, folders, root_ledger_address, script, shadowed, target_name, verbs,
     Aim, Verb, SCRIPTS_DIR, STATE_DIR,
@@ -360,10 +361,11 @@ fn open_whole_box(
     json: bool,
 ) -> Result<Outcome> {
     let readme = box_readme(root, key);
-    let lines: Vec<CollectionLine> = collections
-        .iter()
-        .filter_map(|a| collection_line(root, a.to_string(), a.clone(), today))
-        .collect();
+    let lines = collection_lines(
+        root,
+        collections.iter().map(|a| (a.to_string(), a.clone())),
+        today,
+    );
     let body = readme_body(root, &format!("{BOXES_DIR}/{key}")).unwrap_or_default();
     let stdout = if json {
         let value = json!({
@@ -551,10 +553,40 @@ fn count_files(n: usize) -> String {
 /// Every live collection, by address, each under the shortest target that names it. A folder with
 /// no readme is no collection, and an ended collection is no longer listed.
 fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
-    collection_targets(root)
+    collection_lines(root, collection_targets(root), today)
         .into_iter()
-        .filter_map(|(key, address)| collection_line(root, key, address, today))
         .filter(|c| c.ended.is_none())
+        .collect()
+}
+
+/// The line of each target `(key, address)`. The collections are loaded first and the boxes that
+/// judge a kind are judged from one repository listing, not one each.
+fn collection_lines(
+    root: &Path,
+    targets: impl IntoIterator<Item = (String, Address)>,
+    today: NaiveDate,
+) -> Vec<CollectionLine> {
+    let loaded: Vec<_> = targets
+        .into_iter()
+        .map(|(key, address)| {
+            let loaded = load_collection_lenient(root, &address.to_string());
+            (key, address, loaded)
+        })
+        .collect();
+    let boxes: Vec<&LoadedCollection> = loaded
+        .iter()
+        .filter_map(|(_, _, loaded)| loaded.as_ref().ok())
+        .collect();
+    let suspects = suspects_by_box(root, &boxes);
+    loaded
+        .into_iter()
+        .filter_map(|(key, address, loaded)| {
+            let flags = match &loaded {
+                Ok(l) => suspects.get(&l.dir).cloned().unwrap_or_default(),
+                Err(_) => BTreeMap::new(),
+            };
+            collection_line(root, key, address, today, loaded, &flags)
+        })
         .collect()
 }
 
@@ -565,15 +597,15 @@ fn collection_line(
     key: String,
     address: Address,
     today: NaiveDate,
+    loaded: Result<LoadedCollection, CollectionLoadError>,
+    suspects: &BTreeMap<Key, String>,
 ) -> Option<CollectionLine> {
-    match load_collection_lenient(root, &address.to_string()) {
+    match loaded {
         Ok(loaded) => Some(CollectionLine {
             stream: (!loaded.node().ended)
                 .then(|| end::stream_view(root, &loaded))
                 .flatten(),
-            hot: build_hot_view(&loaded, today, &suspect_reasons(root, &loaded))
-                .ok()
-                .map(|v| v.hot),
+            hot: build_hot_view(&loaded, today, suspects).ok().map(|v| v.hot),
             lifecycle: lifecycle_word(loaded.schema().lifetime),
             unread: loaded.unread.len(),
             summary: readme_body(root, &loaded.dir)
