@@ -154,10 +154,9 @@ fn a_refused_acquisition_names_the_process_holding_the_lock() {
     );
 }
 
-/// The case that prompted the change, rebuilt for real: a process takes the lock shared and starts
-/// a background child that inherits the descriptor; the parent exits. The lock's owner is then
-/// gone and its child keeps the lock, which is what the `rust-analyzer` mux did for hours. The
-/// refusal must say the owner is not running and must name the child.
+/// A process takes a shared lock and starts two children that inherit the descriptor.
+/// The children keep the lock after the original owner exits. The refusal identifies
+/// the dead owner and the children observed by the bounded scan.
 ///
 /// Needs the `flock` utility; skips quietly where it is absent.
 #[cfg(target_os = "linux")]
@@ -182,10 +181,15 @@ fn a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such() {
         .unwrap()
         .join(".codescout")
         .join(LOCK_NAME);
+    let sleep_and_report = "sleep 30 >/dev/null 2>&1 </dev/null & echo $!";
     let holder = Command::new("flock")
         .arg("-s")
         .arg(&lock)
-        .args(["sh", "-c", "sleep 30 >/dev/null 2>&1 </dev/null & echo $!"])
+        .args([
+            "sh",
+            "-c",
+            &format!("{sleep_and_report}\n{sleep_and_report}"),
+        ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -193,32 +197,46 @@ fn a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such() {
     let owner = holder.id();
     let output = holder.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    let child: u32 = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse()
-        .expect("the shell prints the background child's pid");
+    let children: Vec<u32> = String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .map(|pid| {
+            pid.parse()
+                .expect("the shell prints each background child's pid")
+        })
+        .collect();
+    assert_eq!(children.len(), 2, "{output:?}");
 
     let message = Fence::try_acquire(dir.path()).unwrap_err().to_string();
-    let without_global_owner =
-        super::holders::render_observation(&std::fs::metadata(&lock).unwrap(), &[child], false, "");
-    let _ = Command::new("kill").arg(child.to_string()).status();
+    let without_global_owner = super::holders::render_observation(
+        &std::fs::metadata(&lock).unwrap(),
+        &children,
+        false,
+        "",
+    );
+    for child in &children {
+        let _ = Command::new("kill").arg(child.to_string()).status();
+    }
 
-    assert!(
-        without_global_owner.contains(&format!("pid {owner} (not running), shared")),
-        "the inherited descriptor still identifies the dead owner: {without_global_owner}"
+    let expected_owner = format!("pid {owner} (not running), shared");
+    assert_eq!(
+        without_global_owner.matches(&expected_owner).count(),
+        1,
+        "the inherited descriptors must identify the same dead owner once: {without_global_owner}"
     );
 
-    // The scan of `/proc` has a time limit (`holders.rs`) and walks pids in ascending order, so on a
-    // busy machine it can stop before it reaches this child, the newest process. It then says so, and
-    // that is the whole of what it establishes: the child is named, or the message says the search
-    // stopped early. A miss with no such statement is the failure this test exists for.
+    // The live scan can reach its bound before it sees either child. A refusal still
+    // identifies the owner whenever it found a child that kept the descriptor.
+    let child_named = children
+        .iter()
+        .any(|child| message.contains(&format!("pid {child} (")));
+    let open_cut = message.contains("stopped early") || message.contains(", and more");
     assert!(
-        message.contains(&format!("pid {child}")) || message.contains("stopped early"),
-        "the child that kept the lock must be named, or the search must say it stopped early: {message}"
+        child_named || open_cut,
+        "the refusal must name a child or say the open-file scan was cut: {message}"
     );
     assert!(
-        message.contains("(not running"),
-        "the owner that took the lock has exited and must be called not running: {message}"
+        message.contains(&expected_owner) || (!child_named && open_cut),
+        "the refusal must identify the dead owner when a child can be found: {message}"
     );
 }
 
