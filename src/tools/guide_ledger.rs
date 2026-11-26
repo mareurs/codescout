@@ -151,6 +151,12 @@ pub enum RearmCause {
     SubagentRearm,
     /// The anonymous tier's idle TTL.
     IdleTtl,
+    /// `rekey`: the ledger now serves a different conversation (a `/clear`, a resume,
+    /// a new session id from the rendezvous), and the old one's keys are gone.
+    Rekey,
+    /// `adopt`: a principal re-adopted with the history on disk, and a key the ledger
+    /// held is not in it.
+    Adopt,
 }
 
 impl RearmCause {
@@ -162,6 +168,8 @@ impl RearmCause {
             Self::ProjectSwitch => "project_switch",
             Self::SubagentRearm => "subagent_rearm",
             Self::IdleTtl => "idle_ttl",
+            Self::Rekey => "rekey",
+            Self::Adopt => "adopt",
         }
     }
 }
@@ -398,7 +406,11 @@ impl GuideLedger {
             self.path = repointed;
         }
         self.key = Some(session.to_string());
+        let dropped = !self.emitted.is_empty();
         self.emitted.clear();
+        if dropped {
+            self.note_rearm(RearmCause::Rekey);
+        }
         // Notices re-arm with the guides, for the same reason `clear` re-arms
         // them: the model on the other end has never been told.
         self.notices.clear();
@@ -444,7 +456,12 @@ impl GuideLedger {
             .as_deref()
             .and_then(Path::parent)
             .map(|dir| dir.join(format!("{}.json", sanitize(session))));
-        self.emitted = repointed.as_deref().map(read_entries).unwrap_or_default();
+        let restored = repointed.as_deref().map(read_entries).unwrap_or_default();
+        let dropped = self.emitted.keys().any(|k| !restored.contains_key(k));
+        self.emitted = restored;
+        if dropped {
+            self.note_rearm(RearmCause::Adopt);
+        }
         if repointed.is_some() {
             self.path = repointed;
         }
@@ -1076,6 +1093,36 @@ mod tests {
         l.backdate_for_test("librarian", chrono::Duration::hours(6));
         assert_eq!(l.expire_idle(Duration::from_secs(2 * 60 * 60)), 1);
         assert_eq!(causes(&mut l), vec!["idle_ttl"]);
+
+        // A conversation change drops what the old one held, and says why.
+        l.insert("librarian".to_string());
+        l.rekey("conv-b");
+        assert_eq!(causes(&mut l), vec!["rekey"]);
+
+        // Nothing held, nothing dropped: no cause.
+        l.rekey("conv-c");
+        assert!(causes(&mut l).is_empty());
+
+        // An adopt with no history to restore drops the held keys, and says why.
+        l.insert("librarian".to_string());
+        l.adopt("conv-d");
+        assert_eq!(causes(&mut l), vec!["adopt"]);
+    }
+
+    #[test]
+    fn adopt_records_no_cause_when_the_restored_history_holds_every_key_it_replaced() {
+        let dir = tempdir().unwrap();
+        let mut l = GuideLedger::load("conv-a", Some(dir.path().to_path_buf()));
+        l.insert("librarian".to_string());
+
+        // The same conversation re-read from its own file: nothing was forgotten.
+        l.adopt("conv-a");
+
+        assert!(l.contains("librarian"));
+        assert!(
+            l.take_rearm_causes().is_empty(),
+            "a key that survived the adopt must not be reported as re-armed"
+        );
     }
 
     #[test]

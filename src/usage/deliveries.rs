@@ -44,8 +44,8 @@ pub(crate) struct DeliveryRecord {
     /// causes recorded since the previous delivery. Set on the first delivery of
     /// a response only, and omitted from the JSON when empty so a row with no
     /// re-arm keeps its earlier byte shape. A repeat of a `ledger_keys` entry that
-    /// has no `rearm` is the ledger failing to remember, or a re-arm path that
-    /// records nothing (`rekey`, `adopt`).
+    /// has no `rearm` is the ledger failing to remember: every path that removes
+    /// keys records its cause.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rearm: Vec<&'static str>,
 }
