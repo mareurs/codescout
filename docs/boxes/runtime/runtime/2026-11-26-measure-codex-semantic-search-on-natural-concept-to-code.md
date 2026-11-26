@@ -36,3 +36,9 @@ Read native searches from the transcript. Use `.codescout/usage.db` for MCP outc
 **Next step:** Score the first qualifying cohort and report the denominator, median calls to the first relevant file among resolved episodes, unresolved count, first-tool choices, and representative verifiable misses. Compare the same rubric on a pre-rollout natural sample if enough comparable episodes exist. Use the controlled pilot values as context. If first-tool adoption increases but reaching source takes the same number of calls, examine the observed misses before proposing another wording change.
 
 **Done when:** At least 15 eligible natural treated episodes have been graded, the comparison and exposure limits are recorded, and the next decision follows from those observations. Collect through 20 when available.
+
+## Exposure checkpoint at 23:20 UTC
+
+The operator's first observed root session with an explicit startup exposure marker was `01a21a22-d9db-71e3-b93e-de430d02c373`. The developer instruction appears at rollout line 5 and the operator asks to resolve frictions at line 14. The agent opened the two friction records at line 48. The records provided literal CLI errors for `box add` and `box find --tag`; at line 124 the agent made a lexical search using those literal errors. This is an exact-text lookup after exposure. It is outside the concept-to-code sample, which remained 0 at this checkpoint.
+
+The active and archived transcript roots were inspected separately. For the window starting 2026-10-27 UTC, the local active root scan matched seven non-subagent, non-guardian rollouts to this checkout or a linked worktree, including the exposed session. The archived root held one JSONL file and yielded no match for that project scope. The historical tool-call totals use a different denominator from eligible concept episodes. Omit a historical adoption rate until comparable historical episodes can be graded from their starting context.
