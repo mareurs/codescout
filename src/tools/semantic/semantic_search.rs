@@ -365,10 +365,11 @@ pub(crate) fn worktree_hint_for(delta_present: bool, delta_id: &str) -> Option<S
 /// Main-only query for a linked worktree that has no delta index: main's index with the
 /// worktree's changed files excluded (see `retrieval::worktree_changes`).
 pub(crate) struct ApproximateMainPlan {
-    /// Paths main must not serve: the worktree changed them.
+    /// Paths main must not serve: the worktree or main changed them.
     pub exclude: Vec<String>,
-    /// Caveat for the response; `None` when nothing changed and the answer is exact.
-    pub note: Option<String>,
+    /// Caveat for the response. Always present: main's index is built from main's working
+    /// tree, so the answer is never exact.
+    pub note: String,
 }
 
 /// `Some(plan)` when main can answer for this worktree, `None` when the caller must return the
@@ -378,7 +379,7 @@ pub(crate) fn approximate_main_plan(
     main_has_chunks: bool,
 ) -> Option<ApproximateMainPlan> {
     let exclude = changed.filter(|_| main_has_chunks)?;
-    let note = (!exclude.is_empty()).then(|| worktree_approximate_note(exclude.len()));
+    let note = worktree_approximate_note(exclude.len());
     Some(ApproximateMainPlan { exclude, note })
 }
 
@@ -386,15 +387,25 @@ pub(crate) fn approximate_main_plan(
 pub(crate) fn worktree_approximate_note(excluded: usize) -> String {
     format!(
         "This worktree has no delta index, so results come from the main checkout's index. \
-         {excluded} file(s) changed here are not searched, and line numbers may differ from \
-         this tree: the result is approximate. Run index(action=\"build\") here to search them."
+         {excluded} file(s) changed here or in main are not searched, and line numbers may \
+         differ from this tree: the result is approximate. Run index(action=\"build\") here to \
+         search them."
     )
 }
 
 /// Copies the plan's note onto the response as `approximate_note`.
 pub(crate) fn apply_approximate_note(out: &mut Value, plan: &ApproximateMainPlan) {
-    if let Some(note) = &plan.note {
-        out["approximate_note"] = serde_json::json!(note);
+    out["approximate_note"] = serde_json::json!(plan.note);
+}
+
+/// The query options for the main-only search: the caller's options plus the plan's exclusions.
+pub(crate) fn approximate_main_opts(
+    base: &crate::retrieval::search::SearchOpts,
+    plan: &ApproximateMainPlan,
+) -> crate::retrieval::search::SearchOpts {
+    crate::retrieval::search::SearchOpts {
+        exclude_paths: plan.exclude.clone(),
+        ..base.clone()
     }
 }
 
@@ -655,6 +666,9 @@ impl Tool for SemanticSearch {
                  - `main_never_indexed_note`: main has no indexed chunks at all, so every result\n\
                    below comes only from this worktree's own delta. Run `index(action=\"build\")`\n\
                    in the main checkout.\n\
+                 - `approximate_note`: the worktree has no delta index, so the results come from\n\
+                   main's index with the files changed in the worktree or in main left out. The note\n\
+                   names how many. Run `index(action=\"build\")` here to search them.\n\
                  \n\
                  Each is an informational string, present only when its condition applies. None is\n\
                  an error — the query still ran.\n\
@@ -890,10 +904,7 @@ impl Tool for SemanticSearch {
                         None
                     };
                     if let Some(plan) = approximate_main_plan(changed, main_has_chunks) {
-                        let main_opts = crate::retrieval::search::SearchOpts {
-                            exclude_paths: plan.exclude.clone(),
-                            ..opts.clone()
-                        };
+                        let main_opts = approximate_main_opts(&opts, &plan);
                         let mut hits = client
                             .search_code(&main_project_id, query, main_opts)
                             .await
@@ -2189,7 +2200,7 @@ mod worktree_search_tests {
         let plan = approximate_main_plan(Some(vec!["a.rs".into(), "b.rs".into()]), true)
             .expect("main has chunks and the changed set is known");
         assert_eq!(plan.exclude, vec!["a.rs".to_string(), "b.rs".to_string()]);
-        assert!(plan.note.expect("two files excluded").contains('2'));
+        assert!(plan.note.contains('2'), "{}", plan.note);
     }
 
     #[test]
@@ -2203,29 +2214,47 @@ mod worktree_search_tests {
     }
 
     #[test]
-    fn approximate_plan_has_no_note_when_nothing_changed() {
-        let plan = approximate_main_plan(Some(Vec::new()), true).expect("main answers exactly");
+    fn approximate_plan_carries_a_note_even_when_nothing_changed() {
+        let plan = approximate_main_plan(Some(Vec::new()), true).expect("main answers");
         assert!(plan.exclude.is_empty());
-        assert!(plan.note.is_none());
+        assert!(
+            plan.note.contains("approximate"),
+            "main's index is built from main's working tree, so never exact: {}",
+            plan.note
+        );
     }
 
     #[test]
-    fn apply_approximate_note_sets_the_key_only_when_there_is_a_note() {
-        let with = ApproximateMainPlan {
-            exclude: vec!["a.rs".into()],
-            note: Some("APPROX-TEXT".into()),
+    fn approximate_main_opts_keeps_the_base_options_and_sets_the_exclusions() {
+        let base = crate::retrieval::search::SearchOpts {
+            limit: 7,
+            overfetch: 14,
+            rerank: false,
+            exclude_languages: vec!["markdown".to_string()],
+            exclude_paths: Vec::new(),
         };
-        let mut out = serde_json::json!({});
-        apply_approximate_note(&mut out, &with);
-        assert_eq!(out["approximate_note"], "APPROX-TEXT");
+        let plan = ApproximateMainPlan {
+            exclude: vec!["a.rs".into(), "dir/b.rs".into()],
+            note: "N".into(),
+        };
+        let opts = approximate_main_opts(&base, &plan);
+        assert_eq!(
+            opts.exclude_paths, plan.exclude,
+            "the exclusions reach the query"
+        );
+        assert_eq!(opts.limit, 7);
+        assert_eq!(opts.exclude_languages, vec!["markdown".to_string()]);
+    }
 
-        let without = ApproximateMainPlan {
+    #[test]
+    fn apply_approximate_note_sets_the_key() {
+        let plan = ApproximateMainPlan {
             exclude: Vec::new(),
-            note: None,
+            note: "APPROX-TEXT".into(),
         };
         let mut out = serde_json::json!({});
-        apply_approximate_note(&mut out, &without);
-        assert!(out.get("approximate_note").is_none());
+        apply_approximate_note(&mut out, &plan);
+        assert_eq!(out["approximate_note"], "APPROX-TEXT");
     }
 
     #[test]
@@ -2240,6 +2269,24 @@ mod worktree_search_tests {
             out.contains("APPROX-MARKER"),
             "the agent must see the note: {out}"
         );
+    }
+
+    #[test]
+    fn long_docs_names_every_worktree_response_field() {
+        let docs = SemanticSearch
+            .long_docs()
+            .expect("semantic_search has long docs");
+        for field in [
+            "drift_note",
+            "worktree_state_warning",
+            "main_never_indexed_note",
+            "approximate_note",
+        ] {
+            assert!(
+                docs.contains(field),
+                "long_docs must name the worktree response field `{field}`"
+            );
+        }
     }
 
     /// Exhaustive over the meaningful combinations (sidecar-absent collapses the

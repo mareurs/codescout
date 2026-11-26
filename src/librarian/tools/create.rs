@@ -56,14 +56,9 @@ pub struct AugmentSpec {
     #[serde(default)]
     pub append_mode: bool,
     pub history_cap: Option<i64>,
-    /// F4 (2026-09-02 fix round): `doc`'s shared `augment` schema object advertises
-    /// `params_path` (it is honored by `doc(action="augment")`), so a caller following
-    /// that schema against `create` got a raw serde "unknown field" error before this
-    /// field existed — a schema promising acceptance while the deserializer refused it.
-    /// Accepted here (so the error is ours to shape) and explicitly rejected in `call`
-    /// with a `RecoverableError` naming why: `create`'s augmentation is written from
-    /// `params` inline, in the same call as the file write, and there is no natural
-    /// point to read a caller-supplied path from disk in that sequence.
+    /// F4: `doc`'s shared `augment` schema object advertises `params_path`, so a caller
+    /// following that schema against `create` got a raw serde "unknown field" error. Accepted
+    /// here (so the error is ours to shape) and rejected in `call` with a `RecoverableError`.
     pub params_path: Option<String>,
 }
 
@@ -402,20 +397,29 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         return super::create_lifecycle::box_mode(ctx, &a).await;
     }
 
-    // F4: `params_path` is advertised on the shared `augment` schema object (honored
-    // by `doc(action="augment")`) but not meaningful here — `create` writes the
-    // augmentation from `augment.params` inline, in the same call as the artifact
-    // file write, and there is no natural point in that sequence to read a
-    // caller-supplied path from disk. Reject fast, before any filesystem or catalog
-    // work, with a clean message naming the reason rather than letting serde's
-    // `deny_unknown_fields` produce a raw "unknown field" error for a field the
-    // schema said was fine.
+    // E7b-2: no write of params. The refusal sits above every arm, before any file or catalog work;
+    // `augment.prompt`, `params_schema` and `render_template` are unchanged. The new document is
+    // named by its `rel_path`, which the caller passed.
+    if let Some(aug) = &a.augment {
+        if aug.params.is_some() || aug.entry_collection.is_some() {
+            return Err(super::params_refusal::params_write_refusal(
+                a.rel_path.as_deref().unwrap_or("the new document"),
+            )
+            .into());
+        }
+    }
+
+    // F4: `params_path` is advertised on the shared `augment` schema object but writes params,
+    // which nothing does now. Reject fast, before any filesystem or catalog work, with a clean
+    // message rather than letting serde's `deny_unknown_fields` produce a raw "unknown field"
+    // error for a field the schema said was fine.
     if let Some(aug) = &a.augment {
         if aug.params_path.is_some() {
             return Err(LibrarianRecoverableError::with_hint(
-                "doc(action=\"create\") augment.params_path is not supported",
-                "params_path is only honored by doc(action=\"augment\") — for create, pass \
-                 augment.params inline instead of a file path.",
+                "doc(action=\"create\") augment.params_path is not supported: codescout writes no \
+                 augmentation params",
+                "Params ledgers live in boxes: record entries with codescout box <key> add. \
+                 Nothing has been written.",
             ));
         }
     }
@@ -550,12 +554,6 @@ fn finalize_in_tx(
     current_project: Option<&crate::librarian::current_project::CurrentProject>,
 ) -> Result<()> {
     if let Some(aug_spec) = augment {
-        let params_str = aug_spec
-            .params
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?
-            .unwrap_or_else(|| "{}".to_string());
         let now_ts = chrono::Utc::now()
             .format("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string();
@@ -564,7 +562,7 @@ fn finalize_in_tx(
             &crate::librarian::catalog::augmentation::AugmentationRow {
                 artifact_id: id.to_string(),
                 prompt: aug_spec.prompt.clone(),
-                params: params_str,
+                params: "{}".to_string(),
                 last_refreshed_at: None,
                 refresh_count: 0,
                 created_at: now_ts.clone(),
@@ -577,7 +575,7 @@ fn finalize_in_tx(
                     .transpose()?,
                 append_mode: aug_spec.append_mode,
                 history_cap: aug_spec.history_cap,
-                entry_collection: aug_spec.entry_collection.clone(),
+                entry_collection: None,
                 // Server-computed provenance: never caller-supplied.
                 refreshed_at_commit: None,
             },
@@ -1232,7 +1230,7 @@ mod tests {
         let args = json!({
             "repo": "r", "rel_path": "pending/new.md", "kind": "tracker",
             "title": "New tracker", "body": "new body",
-            "augment": {"prompt": "maintain this tracker", "params": {"entries": []}}
+            "augment": {"prompt": "maintain this tracker"}
         });
         let err = call(&ctx, args.clone()).await.unwrap_err();
         assert!(
@@ -1299,10 +1297,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(augmentation.prompt, "maintain this tracker");
-        assert_eq!(
-            serde_json::from_str::<Value>(&augmentation.params).unwrap(),
-            json!({"entries": []})
-        );
         assert_eq!(std::fs::read(&keeper_path).unwrap(), keeper_bytes);
     }
 
@@ -2022,7 +2016,7 @@ mod tests {
             json!({
                 "repo": "r", "rel_path": "docs/ro.md",
                 "kind": "tracker", "title": "X", "body": "hi",
-                "augment": { "prompt": "p", "params": {} }
+                "augment": { "prompt": "p" }
             }),
         )
         .await;
@@ -2062,7 +2056,7 @@ mod tests {
             json!({
                 "repo": "r", "rel_path": "blocked/new.md",
                 "kind": "tracker", "title": "X", "body": "hi",
-                "augment": { "prompt": "p", "params": {} }
+                "augment": { "prompt": "p" }
             }),
         )
         .await
@@ -2107,7 +2101,7 @@ mod tests {
             json!({
                 "repo": "r", "rel_path": "docs/x.md",
                 "kind": "tracker", "title": "LOSER", "body": "hi",
-                "augment": { "prompt": "p", "params": {} }
+                "augment": { "prompt": "p" }
             }),
         )
         .await
@@ -2352,8 +2346,7 @@ mod tests {
                 "body": "initial body",
                 "status": "active",
                 "augment": {
-                    "prompt": "Keep this tracker up to date.",
-                    "params": {"threshold": 5}
+                    "prompt": "Keep this tracker up to date."
                 }
             }),
         )
@@ -2366,8 +2359,6 @@ mod tests {
         assert!(aug.is_some(), "augmentation row must be created");
         let aug = aug.unwrap();
         assert_eq!(aug.prompt, "Keep this tracker up to date.");
-        let params: serde_json::Value = serde_json::from_str(&aug.params).unwrap();
-        assert_eq!(params["threshold"], 5);
     }
 
     /// BL-18. `augment` accepted only `prompt` + `params`; the other five
@@ -2396,10 +2387,8 @@ mod tests {
                 "status": "active",
                 "augment": {
                     "prompt": "p",
-                    "params": {"rows": []},
                     "render_template": "| {{ rows|length }} |",
                     "params_schema": {"type": "object"},
-                    "entry_collection": "rows",
                     "append_mode": true,
                     "history_cap": 12
                 }
@@ -2418,7 +2407,6 @@ mod tests {
             aug.render_template.as_deref(),
             Some("| {{ rows|length }} |")
         );
-        assert_eq!(aug.entry_collection.as_deref(), Some("rows"));
         assert!(aug.params_schema.is_some(), "params_schema must persist");
         assert!(aug.append_mode, "append_mode must persist");
         assert_eq!(aug.history_cap, Some(12));

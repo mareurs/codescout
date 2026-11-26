@@ -8,7 +8,7 @@ usage notes on demand via the `doc://codescout-tool-guide` resource.
 
 Claude Code 2.1.328 defers MCP tools: its first request lists only their names,
 and `ToolSearch` loads a tool's description and schema on demand (measured
-2026-11-19, see `docs/trackers/claude-code-tool-schema-wire-measurements.md`).
+2026-11-19, see `docs/research/2026-11-19-claude-code-tool-schema-wire-measurements.md`).
 After a tool loads, its bytes travel in later requests. Bloated descriptions waste
 context tokens with prose that is only occasionally useful. This feature separates
 *what the tool does* (short, always paid) from *how to use it well* (long, paid

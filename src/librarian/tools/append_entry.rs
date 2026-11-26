@@ -7,11 +7,10 @@ use serde_json::{json, Value};
 #[derive(Deserialize)]
 struct Args {
     id: String,
-    /// Omit for a PROSE ledger — one whose entries live as `## PREFIX-N` body
-    /// sections rather than params rows. The call then allocates an id, and either
-    /// writes the section itself (when `title` + `body` + `anchor_heading` are
-    /// given) or reserves the id and writes nothing. See
-    /// `augmentation::allocate_entry_id`.
+    /// Refused when present: codescout does not write augmentation params. The call allocates an
+    /// id on a PROSE ledger — one whose entries live as `## PREFIX-N` body sections — and either
+    /// writes the section itself (when `title` + `body` + `anchor_heading` are given) or reserves
+    /// the id and writes nothing. See `augmentation::allocate_entry_id`.
     #[serde(default)]
     entry_collection: Option<String>,
     id_prefix: String,
@@ -19,8 +18,7 @@ struct Args {
     entry: Value,
     #[serde(default)]
     cites: Vec<String>,
-    /// Section writing. All three or none on a prose ledger, and all three required on a
-    /// params ledger (its entry is written into the markdown too): the server formats the
+    /// Section writing. All three or none: the server formats the
     /// heading as `<level> <ID> — <title>` and inserts it before `anchor_heading`,
     /// in the same file write that records the high-water mark.
     ///
@@ -59,7 +57,7 @@ fn default_entry() -> Value {
 /// first, and [`preflight`] runs it alone so the worktree write guard can sit behind it.
 fn parse_args(args: Value) -> Result<Args> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "append_entry", "doc(action=\"append_entry\") requires 'id' and 'id_prefix'", "Name the ledger and its id namespace, e.g. doc(action=\"append_entry\", id=\"<key>\", id_prefix=\"R\"). For a PROSE ledger pass anchor_heading + title + body TOGETHER and the section is written for you; for a params ledger pass entry_collection + entry + title + body + anchor_heading (the entry is written into the markdown too).")
+        super::deser_error(e, "append_entry", "doc(action=\"append_entry\") requires 'id' and 'id_prefix'", "Name the ledger and its id namespace, e.g. doc(action=\"append_entry\", id=\"<key>\", id_prefix=\"R\"). Pass anchor_heading + title + body TOGETHER and the section is written for you.")
     })?;
     if !a.entry.is_object() {
         return Err(LibrarianRecoverableError::new(
@@ -75,13 +73,12 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Refuses an id allocation that does not key to the main checkout's ledger, on both the prose
-/// and the params path.
+/// Refuses an id allocation that does not key to the main checkout's ledger.
 ///
 /// An entry id is a LEDGER-WIDE fact, and a worktree is by definition not the ledger. A write
 /// from a worktree forks a shadow whose distinct `artifact_id` misses the reservation and the
-/// committed mark, so main and the worktree both issue the same id. Both paths write the entry
-/// into the document's markdown as well, so the two `## PREFIX-N` sections then merge into one
+/// committed mark, so main and the worktree both issue the same id. The entry
+/// is written into the document's markdown, so the two `## PREFIX-N` sections then merge into one
 /// file and give the token two definers (`doctor`'s `entry_defined_twice`), and no tool
 /// renumbers an entry in both stores afterwards
 /// (docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md).
@@ -128,28 +125,15 @@ fn refuse_allocation_off_the_main_ledger(ctx: &ToolContext, cat: &Catalog, id: &
     Ok(())
 }
 
-/// The refusal of a params call (one that names an `entry_collection`) that lacks the section
-/// fields. An entry on a params ledger is written into the markdown as well as the catalog, and
-/// the markdown needs a title, a body and a placement.
-fn params_section_refusal(missing: &[&str]) -> anyhow::Error {
-    LibrarianRecoverableError::with_hint(
-        format!(
-            "append_entry: an entry on a params ledger is written into the markdown too, so the \
-             call needs `title`, `body` and `anchor_heading` together — missing: {}",
-            missing.join(", ")
-        ),
-        "Pass all three. The server writes the entry as a `<ID> — <title>` section before \
-         `anchor_heading` and records the ledger's high-water mark in the same file write; \
-         `entry` keeps the structured fields. Nothing has been allocated."
-            .to_string(),
-    )
-}
-
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
-    // Above the branch, so the params path and the prose path refuse alike: the params
-    // allocator checks no declaration at all, so this is the only place both reach. A
-    // ledger can still carry such a prefix — hand-written, or declared before the write
+    // Above every branch, so the derived arm and the old arm refuse alike, before any row is
+    // ensured, any worktree forked or any byte written.
+    if a.entry_collection.is_some() {
+        return Err(super::params_refusal::params_write_refusal(&a.id).into());
+    }
+    // A prefix no citation can address: refused for the prose path alike, whatever the ledger
+    // declares. A ledger can still carry such a prefix — hand-written, or declared before the write
     // paths refused it — and allocating under it is exactly the uncitable-id defect.
     if !crate::util::librarian_guard::is_citable_entry_prefix(&a.id_prefix) {
         return Err(LibrarianRecoverableError::with_hint(
@@ -168,23 +152,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ),
         ));
     }
-    // SECTION CONSTRUCTION, HOISTED ABOVE THE BRANCH — and the hoist is the fix, not a
-    // tidy-up. These three steps used to live INSIDE the prose branch, which is this
-    // defect stated as code: the routine that honours `title`/`body`/`anchor_heading`/
-    // `index_row` sat inside the arm that excluded the params path, so a params caller
-    // passing them got `Ok`, no section, no row and no diagnostic
-    // (docs/issues/archive/2026-09-12-append-entry-drops-section-and-index-row-on-the-params-path.md).
-    //
-    // ALL THREE move together, not just the construction. The two refusals are what keep
-    // the params path from gaining a way to write a row whose id nothing defines — the
-    // dangling-citation shape the second refusal exists to prevent, arriving through the
-    // branch that was supposed to be getting safer.
-    //
-    // Built ONCE and shared rather than constructed per-branch: a second copy reproduces
-    // the original defect the moment either drifts.
-    //
-    // Built BEFORE `a.entry` is moved into `augmentation::append_entry` below, so the
-    // params call can pass `section.as_ref()` without restructuring for the borrow.
+    // SECTION CONSTRUCTION, above the derived/old branch: built once and shared by both arms, so
+    // the five fields (`title`/`body`/`anchor_heading`/`index_row`/`index_after_line`) are honoured
+    // alike. The two refusals below keep a row whose id nothing defines from being written — the
+    // dangling-citation shape.
     //
     // Both-or-neither, refused at the boundary rather than half-applied. Named
     // separately from the section triple because the missing half must be NAMED:
@@ -263,9 +234,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .filter(|(_, absent)| *absent)
             .map(|(name, _)| name)
             .collect();
-            if a.entry_collection.is_some() {
-                return Err(params_section_refusal(&missing));
-            }
             return Err(LibrarianRecoverableError::with_hint(
                 format!(
                     "append_entry: writing a prose entry needs `title`, `body` and \
@@ -279,14 +247,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ));
         }
     };
-    // A params entry is written into the markdown too (spec requirement 1: no entry exists
-    // only in params), so a params call without its section is refused here, before any
-    // catalog access. The library `augmentation::append_entry` still takes `None` (tests, and
-    // Plan D's export), which is why the requirement lives in the tool (C1-R16).
-    if a.entry_collection.is_some() && section.is_none() {
-        return Err(params_section_refusal(&["title", "body", "anchor_heading"]));
-    }
-
     // E6b (R9, R21, R23, R26): with the write gate open, `id` is the text the caller typed (the
     // door left it) and the checkout's derived index names the ledger: the derived arm allocates
     // from the file, or applies a params entry to the row `ensure_old_row` gives it. A refusal there
@@ -296,7 +256,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let request = super::append_entry_derived::Request {
             id: &a.id,
             id_prefix: &a.id_prefix,
-            entry_collection: a.entry_collection.as_deref(),
             entry: a.entry.clone(),
             cites: &a.cites,
             section: section.as_ref(),
@@ -323,144 +282,121 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // under a transaction and hands it back; the caller writes the body. The
     // reservation is what makes the split safe (a lookup alone would only move
     // the race) — see `augmentation::allocate_entry_id`.
-    if a.entry_collection.is_none() {
-        if a.entry.as_object().is_some_and(|o| !o.is_empty()) {
-            return Err(entry_without_collection_refusal());
-        }
-        let mut cat = ctx.catalog.lock();
-        let _armed = super::arm_write_roots(ctx, &cat);
-        // BEFORE `resolve_write_target`, which would fork a shadow for a refused call.
-        refuse_allocation_off_the_main_ledger(ctx, &cat, &a.id)?;
-        // `cites` are written into the section, so a call without one has nowhere to put them.
-        // After the worktree refusal, which wins, and before any allocation.
-        if !a.cites.is_empty() && section.is_none() {
-            return Err(cites_without_section_refusal());
-        }
-        //
-        // ALLOCATE OPTIMISTICALLY — this used to refuse when `ledger_unpushed_commits`
-        // found unpushed commits touching the ledger. Removed 2026-09-11: the refusal's
-        // only remedy ("push this ledger's commits") named an action every session's
-        // standing instruction forbids performing unasked, so the guard was a certain
-        // block traded for a mitigation its own doc comment called "PARTIAL BY
-        // CONSTRUCTION" — it never prevented the underlying collision (a peer at
-        // origin allocates from origin's mark regardless of whether this caller is
-        // refused), only converted an invisible divergence into a pushed one.
-        //
-        // The collision this guarded against is now caught where it is actually
-        // publishable and where the party facing it has real agency: at `pre-push`,
-        // on the merge commit that resolves a rejected push (`scripts/pre-push-
-        // foreign-session-guard.sh`), not at allocate time, where the competing
-        // allocation is by definition still invisible.
-        // docs/issues/archive/2026-08-31-append-entry-high-water-mark-collides-across-hosts.md
-        // docs/issues/archive/2026-09-10-append-entry-refuses-on-unpushed-commits-with-a-remedy-no-session-may-perform.md
-        // All three or none. A partial trio is an incomplete intent, and the two
-        // halves fail differently: without `anchor_heading` the server would have to
-        // GUESS placement, and this project's input-handling law is that a write
-        // accepts an explicit target and never infers one — a wrong guess on a write
-        // needs manual repair (docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
-        // Without `title` there is no `— <title>` to format, which is the entire
-        // reason this path exists.
-        let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
-        let outcome = augmentation::allocate_entry_id_with_cites(
-            &mut cat,
-            &target,
-            &a.id_prefix,
-            section.as_ref(),
-            &a.cites,
-        )?;
-        // Phrase the hint in the LEDGER'S shape (see `prose_next_step`).
-        // Which input governed is the diagnostic the caller could not see. Only one
-        // relation earns words: the committed mark leading BOTH the live body and this
-        // machine's reservation table, so the mark alone accounts for the number.
-        //
-        // `frontmatter_max > body_max` on its own does NOT mean compaction — it is also
-        // true immediately after any ordinary reservation, which is why the strict
-        // comparison is against both other inputs.
-        //
-        // Stated as fact in the guidance prose and deliberately NOT under `warning`:
-        // that register means "off-golden-path, reconsider before proceeding"
-        // (PROGRESSIVE_DISCOVERABILITY Pattern 5a), and a compacted ledger is a CORRECT
-        // state the archive cadence produced on purpose. Tagging it would train agents
-        // to repair it. The cause is left as alternatives rather than asserted, because
-        // the three integers cannot tell compaction from a fresh clone (Anti-Pattern 5).
-        // docs/issues/archive/2026-08-17-allocate-outcome-frontmatter-max-dropped-at-the-mcp-boundary.md
-        let compaction_note = match outcome.frontmatter_max {
-            Some(fm)
-                if fm > outcome.body_max.unwrap_or(0) && fm > outcome.reserved_max.unwrap_or(0) =>
-            {
-                format!(
-                    " The committed frontmatter mark ({fm}) alone accounts for this id — it \
-                     leads both the live body ({body}) and this machine's reservation table. \
-                     Expected where entries were compacted out to an archive companion, or \
-                     where the reservation table postdates them (a fresh clone, or an \
-                     doc(move)); neither is drift.",
-                    body = outcome
-                        .body_max
-                        .map_or_else(|| "none".to_string(), |b| b.to_string()),
-                )
-            }
-            _ => String::new(),
-        };
-        let next_step = prose_next_step(
-            &outcome.id,
-            outcome.heading_level,
-            outcome.adopted,
-            outcome.section_written,
-            &compaction_note,
-        );
-        let mut out = json!({
-            "id": outcome.id,
-            "artifact_id": target,
-            "reserved": !outcome.section_written,
-            "section_written": outcome.section_written,
-            "body_max": outcome.body_max,
-            "reserved_max": outcome.reserved_max,
-            "frontmatter_max": outcome.frontmatter_max,
-            "next_step": next_step,
-        });
-        if outcome.adopted {
-            out["adopted"] = json!(true);
-        }
-        // What was written into the section, so the caller sees the text twin of each edge.
-        if !outcome.cites.is_empty() {
-            out["cites"] = json!(outcome.cites);
-        }
-        if let Some(note) = outcome.key_note {
-            out["key_note"] = json!(note);
-        }
-        return Ok(out);
+    if a.entry.as_object().is_some_and(|o| !o.is_empty()) {
+        return Err(entry_without_collection_refusal());
     }
-
     let mut cat = ctx.catalog.lock();
     let _armed = super::arm_write_roots(ctx, &cat);
-    // BEFORE `resolve_write_target`: a refused call must not fork a shadow row, an
-    // augmentation, a `worktree_fork` event and a lineage link (the 2026-07-17 regression).
+    // BEFORE `resolve_write_target`, which would fork a shadow for a refused call.
     refuse_allocation_off_the_main_ledger(ctx, &cat, &a.id)?;
+    // `cites` are written into the section, so a call without one has nowhere to put them.
+    // After the worktree refusal, which wins, and before any allocation.
+    if !a.cites.is_empty() && section.is_none() {
+        return Err(cites_without_section_refusal());
+    }
+    //
+    // ALLOCATE OPTIMISTICALLY — this used to refuse when `ledger_unpushed_commits`
+    // found unpushed commits touching the ledger. Removed 2026-09-11: the refusal's
+    // only remedy ("push this ledger's commits") named an action every session's
+    // standing instruction forbids performing unasked, so the guard was a certain
+    // block traded for a mitigation its own doc comment called "PARTIAL BY
+    // CONSTRUCTION" — it never prevented the underlying collision (a peer at
+    // origin allocates from origin's mark regardless of whether this caller is
+    // refused), only converted an invisible divergence into a pushed one.
+    //
+    // The collision this guarded against is now caught where it is actually
+    // publishable and where the party facing it has real agency: at `pre-push`,
+    // on the merge commit that resolves a rejected push (`scripts/pre-push-
+    // foreign-session-guard.sh`), not at allocate time, where the competing
+    // allocation is by definition still invisible.
+    // docs/issues/archive/2026-08-31-append-entry-high-water-mark-collides-across-hosts.md
+    // docs/issues/archive/2026-09-10-append-entry-refuses-on-unpushed-commits-with-a-remedy-no-session-may-perform.md
+    // All three or none. A partial trio is an incomplete intent, and the two
+    // halves fail differently: without `anchor_heading` the server would have to
+    // GUESS placement, and this project's input-handling law is that a write
+    // accepts an explicit target and never infers one — a wrong guess on a write
+    // needs manual repair (docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
+    // Without `title` there is no `— <title>` to format, which is the entire
+    // reason this path exists.
     let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
-    let outcome = augmentation::append_entry(
+    let outcome = augmentation::allocate_entry_id_with_cites(
         &mut cat,
         &target,
-        a.entry_collection
-            .as_deref()
-            .expect("the None case returned above"),
         &a.id_prefix,
-        a.entry,
-        &a.cites,
-        // The wiring this hoist existed for. `section` is built once above the branch,
-        // so the params path honours the same five fields the prose path does and a
-        // params caller no longer gets `Ok` with nothing written.
         section.as_ref(),
+        &a.cites,
     )?;
-    Ok(params_answer(outcome, &target))
+    // Phrase the hint in the LEDGER'S shape (see `prose_next_step`).
+    // Which input governed is the diagnostic the caller could not see. Only one
+    // relation earns words: the committed mark leading BOTH the live body and this
+    // machine's reservation table, so the mark alone accounts for the number.
+    //
+    // `frontmatter_max > body_max` on its own does NOT mean compaction — it is also
+    // true immediately after any ordinary reservation, which is why the strict
+    // comparison is against both other inputs.
+    //
+    // Stated as fact in the guidance prose and deliberately NOT under `warning`:
+    // that register means "off-golden-path, reconsider before proceeding"
+    // (PROGRESSIVE_DISCOVERABILITY Pattern 5a), and a compacted ledger is a CORRECT
+    // state the archive cadence produced on purpose. Tagging it would train agents
+    // to repair it. The cause is left as alternatives rather than asserted, because
+    // the three integers cannot tell compaction from a fresh clone (Anti-Pattern 5).
+    // docs/issues/archive/2026-08-17-allocate-outcome-frontmatter-max-dropped-at-the-mcp-boundary.md
+    let compaction_note = match outcome.frontmatter_max {
+        Some(fm)
+            if fm > outcome.body_max.unwrap_or(0) && fm > outcome.reserved_max.unwrap_or(0) =>
+        {
+            format!(
+                " The committed frontmatter mark ({fm}) alone accounts for this id — it \
+                 leads both the live body ({body}) and this machine's reservation table. \
+                 Expected where entries were compacted out to an archive companion, or \
+                 where the reservation table postdates them (a fresh clone, or an \
+                 doc(move)); neither is drift.",
+                body = outcome
+                    .body_max
+                    .map_or_else(|| "none".to_string(), |b| b.to_string()),
+            )
+        }
+        _ => String::new(),
+    };
+    let next_step = prose_next_step(
+        &outcome.id,
+        outcome.heading_level,
+        outcome.adopted,
+        outcome.section_written,
+        &compaction_note,
+    );
+    let mut out = json!({
+        "id": outcome.id,
+        "artifact_id": target,
+        "reserved": !outcome.section_written,
+        "section_written": outcome.section_written,
+        "body_max": outcome.body_max,
+        "reserved_max": outcome.reserved_max,
+        "frontmatter_max": outcome.frontmatter_max,
+        "next_step": next_step,
+    });
+    if outcome.adopted {
+        out["adopted"] = json!(true);
+    }
+    // What was written into the section, so the caller sees the text twin of each edge.
+    if !outcome.cites.is_empty() {
+        out["cites"] = json!(outcome.cites);
+    }
+    if let Some(note) = outcome.key_note {
+        out["key_note"] = json!(note);
+    }
+    Ok(out)
 }
 
-/// The refusal of `entry` fields on a prose ledger (no `entry_collection`): both arms give it.
+/// The refusal of `entry` fields, which have no params to go to: both arms give it.
 pub(super) fn entry_without_collection_refusal() -> anyhow::Error {
     LibrarianRecoverableError::with_hint(
-        "append_entry: `entry` fields cannot be stored without an `entry_collection`".to_string(),
-        "This ledger has no params collection, so those fields would be silently \
-         dropped. Omit `entry` to reserve an id, then write the fields into the \
-         markdown body yourself."
+        "append_entry: `entry` fields cannot be stored: codescout does not write augmentation params"
+            .to_string(),
+        "Those fields would be silently dropped. Omit `entry` to reserve an id, then write \
+         the fields into the markdown body yourself; record structured entries in a box \
+         (codescout box <key> add)."
             .to_string(),
     )
 }
@@ -542,59 +478,6 @@ pub(super) fn prose_next_step(
              failure mode entirely.{compaction_note}"
         )
     }
-}
-
-/// The answer of a params append (`augmentation::append_entry`'s `outcome`) on the row
-/// `artifact_id`, on both arms.
-pub(super) fn params_answer(outcome: augmentation::AppendOutcome, artifact_id: &str) -> Value {
-    // `section_written` mirrors the prose path's field, and it is what tells a caller the
-    // server already wrote the heading. Without it the fix is invisible to exactly the
-    // caller it serves: the two hints below tell you to write a section and a row, and a
-    // caller who did ask for them has no way to know the request was honoured rather than
-    // dropped — which is the shape of the bug this wiring closes.
-    let mut out = json!({
-        "id": outcome.id,
-        "artifact_id": artifact_id,
-        "section_written": outcome.section_written,
-    });
-    if let Some(w) = outcome.warning {
-        out["warning"] = json!(w);
-    }
-    if outcome.adopted {
-        // Present only when set. The params path returns no `next_step` otherwise, so this one
-        // is what tells the caller the section needs no second write.
-        out["adopted"] = json!(true);
-        out["next_step"] = json!(format!(
-            "{id} was already in the file under this title, body and cites, so it is now recorded and \
-             no second section was written. Do NOT write the section again.",
-            id = outcome.id
-        ));
-    }
-    if !outcome.snapshot_missing.is_empty() {
-        out["snapshot_missing"] = json!(outcome.snapshot_missing);
-        out["snapshot_hint"] = json!(format!(
-            "This tracker keeps a rendered snapshot in its body, and {} row(s) are not in it. \
-             The entry's section is in the markdown, but its table row and structured fields \
-             live in the catalog, which is machine-local and git-ignored — a row absent from \
-             the body is in no repo. Add the row(s) to the body's table/section \
-             via doc(action=\"update\", patch={{body_edits: [...]}}).",
-            outcome.snapshot_missing.len()
-        ));
-    }
-    // Separate from snapshot_missing on purpose: that one is satisfied by an index row,
-    // and a row defines no citable token. Both can be present at once, and they ask for
-    // different things — a row, and a heading.
-    if let Some(note) = outcome.undefined_in_body {
-        out["undefined_in_body"] = json!(note);
-    }
-    // What was written into the section, so the caller sees the text twin of each edge.
-    if !outcome.cites.is_empty() {
-        out["cites"] = json!(outcome.cites);
-    }
-    if let Some(note) = outcome.key_note {
-        out["key_note"] = json!(note);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -704,271 +587,14 @@ mod tests {
         path
     }
 
-    /// Seed a tracker whose markdown file really exists, so the body-reading
-    /// half of `append_entry` has something to read. The default `seed` points
-    /// at `/test/<id>.md`, which does not exist — fine for id allocation,
-    /// useless for snapshot checks.
-    fn seed_with_body(
-        ctx: &ToolContext,
-        id: &str,
-        path: &std::path::Path,
-        body: &str,
-        rows: &[&str],
-    ) {
-        std::fs::write(path, ledger_text(body)).unwrap();
-        let now = chrono::Utc::now().timestamp_millis();
-        let cat = ctx.catalog.lock();
-        art_upsert(
-            &cat,
-            &ArtifactRow {
-                id: id.to_string(),
-                abs_path: path.to_path_buf(),
-                kind: "tracker".to_string(),
-                status: "active".to_string(),
-                title: Some("T".to_string()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: now,
-                updated_at: now,
-                file_mtime: now,
-                file_sha256: "x".to_string(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-        let entries: Vec<Value> = rows
-            .iter()
-            .map(|r| json!({"id": r, "status": "open"}))
-            .collect();
-        aug_upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: id.to_string(),
-                prompt: "test".to_string(),
-                params: json!({ "failures": entries }).to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                // None on purpose: the signal must NOT depend on
-                // `render_template`, whose job is to project params into
-                // `librarian(context)` so the body can stay prose-only.
-                render_template: None,
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some("failures".to_string()),
-                refreshed_at_commit: None,
-            },
-        )
-        .unwrap();
-    }
-
-    /// docs/issues/archive/2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal.md
-    ///
-    /// The append succeeds and the row lands in the catalog, which is
-    /// machine-local and git-ignored. Without this the response was a bare
-    /// `{id, artifact_id}` — indistinguishable from a row that reached git.
-    ///
-    /// The body carries a MAJORITY of the rows (3 of 5 after the append), which
-    /// is what a maintained snapshot lagging at the tail looks like; below that
-    /// the tracker is treated as params-canonical and stays silent (see
-    /// `body_keeps_snapshot`).
-    #[tokio::test]
-    async fn append_names_the_rows_the_body_snapshot_is_missing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
-        let ctx = mk_ctx();
-        // Body renders F-1..F-3; params already ran ahead with F-4.
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &path,
-            "# Q\n\n| ID |\n| F-1 |\n| F-2 |\n| F-3 |\n",
-            &["F-1", "F-2", "F-3", "F-4"],
-        );
-
-        let result = call(
-            &ctx,
-            with_section(
-                json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"}}),
-            ),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["id"], "F-5");
-        let missing: Vec<String> = serde_json::from_value(result["snapshot_missing"].clone())
-            .expect("snapshot_missing must be present when the body is behind");
-        assert_eq!(
-            missing,
-            vec!["F-4".to_string(), "F-5".to_string()],
-            "F-4 was already adrift and F-5 was just created; F-1..F-3 are rendered"
-        );
-        assert!(result["snapshot_hint"].as_str().unwrap().contains("git"));
-        let hint = result["snapshot_hint"].as_str().unwrap();
-        assert!(
-            hint.contains("section is in the markdown") && hint.contains("table row"),
-            "the entry's section is committed; only its table row and fields are not: {hint}"
-        );
-    }
     // mutation: restore "Entry rows live in the catalog ..." as the snapshot hint's first
     // sentence → the `section is in the markdown` assertion is red.
 
-    /// `append_entry` refuses an `id_prefix` the token grammar cannot express. The PARAMS
-    /// path is the load-bearing one: its allocator checks no declaration at all, so nothing
-    /// but this refusal stands between `DCTX` and a committed uncitable id. On the prose path
-    /// the allocator's own "not declared" refusal would shadow it, and a test there would
-    /// stay green with this check deleted.
-    ///
-    /// The `DCX` control proves the fixture is otherwise admissible, so the refusal is the
-    /// prefix's and not the ledger's.
-    #[tokio::test]
-    async fn append_refuses_an_id_prefix_that_cannot_be_cited() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
-        let ctx = mk_ctx();
-        seed_with_body(&ctx, "a000000000000001", &path, "# Q\n", &[]);
-
-        let err = call(
-            &ctx,
-            with_section(
-                json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "DCTX", "entry": {"status": "fail"}}),
-            ),
-        )
-        .await
-        .expect_err("an uncitable id_prefix must be refused on the params path");
-        assert!(err.to_string().contains("cannot be cited"), "got: {err}");
-
-        let ok = call(
-            &ctx,
-            with_section(
-                json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "DCX", "entry": {"status": "fail"}}),
-            ),
-        )
-        .await
-        .expect("a three-letter prefix on the same ledger must allocate");
-        assert_eq!(
-            ok["id"], "DCX-1",
-            "and nothing was allocated under the refused one"
-        );
-    }
-
-    /// docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md
-    ///
-    /// The params path used to leave the new id uncitable (an index row defines no token) and
-    /// said so in `undefined_in_body`. The tool now writes the `## <ID> — <title>` heading in
-    /// the same call, so the id is defined and the note is absent, while the row-snapshot half
-    /// (`snapshot_missing`) still reports on its own: the two facts stay independent.
-    #[tokio::test]
-    async fn append_defines_the_new_id_so_it_reports_no_citation_gap() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
-        let ctx = mk_ctx();
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &path,
-            "# Q\n\n| ID |\n| F-1 |\n| F-2 |\n| F-3 |\n",
-            &["F-1", "F-2", "F-3"],
-        );
-
-        let result = call(
-            &ctx,
-            with_section(
-                json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"}}),
-            ),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["id"], "F-4");
-        assert!(
-            result.get("undefined_in_body").is_none(),
-            "a params entry is written as a `## F-4 — <title>` section, so the new id is \
-             defined and citable: {result}"
-        );
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("## F-4 — entry"),
-            "the heading that defines the token is on disk"
-        );
-        assert!(
-            result["snapshot_missing"].is_array(),
-            "and the row half still reports independently: {result}"
-        );
-    }
     // The wiring of `undefined_in_body` at this call site cannot fire through the tool any more
     // (a params call always writes its heading); the library keeps `None` and its test is
     // `append_entry_does_not_claim_a_snapshot_when_the_body_is_headings_only`.
     // mutation: pass `None` for the section in `call`'s `augmentation::append_entry` → the
     // heading assertion is red.
-
-    /// The gate. A tracker whose body anchors no ids keeps its rows in params
-    /// deliberately — flagging it would fire on every append forever.
-    #[tokio::test]
-    async fn append_says_nothing_about_snapshots_for_a_prose_only_tracker() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("prose.md");
-        let ctx = mk_ctx();
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &path,
-            "# Notes\n\nprose only.\n",
-            &["F-1"],
-        );
-
-        let result = call(
-            &ctx,
-            with_section(
-                json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"}}),
-            ),
-        )
-        .await
-        .unwrap();
-
-        assert!(
-            result.get("snapshot_missing").is_none(),
-            "no body snapshot means nothing can be behind, got: {result}"
-        );
-    }
-
-    #[tokio::test]
-    async fn call_assigns_and_returns_next_id() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx();
-        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
-
-        let result = call(
-            &ctx,
-            with_section(json!({
-                "id": "a000000000000001",
-                "entry_collection": "failures",
-                "id_prefix": "F",
-                "entry": {"status": "fail"}
-            })),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["id"], "F-1");
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("entry_high_water_F: 1"),
-            "the entry is in the markdown under the committed mark"
-        );
-    }
 
     /// A prose ledger: augmented (so it is declared) but with NO
     /// `entry_collection`, because its entries are `## R-N` body sections.
@@ -1313,73 +939,6 @@ mod tests {
     // the first half's `unwrap_err` panics.
 
     #[tokio::test]
-    async fn call_warns_when_params_lags_the_body() {
-        // Regression: docs/issues/archive/2026-07-20-append-entry-id-drift-params-vs-body.md
-        // Skipping the colliding id is only half the repair — params is still
-        // missing the rows the body documents, so say so.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tracker.md");
-        std::fs::write(
-            &path,
-            ledger_text(&format!("## F-8 — body-only entry\n\n{ANCHOR}\n")),
-        )
-        .unwrap();
-
-        let ctx = mk_ctx();
-        seed(&ctx, "a000000000000001");
-        {
-            let cat = ctx.catalog.lock();
-            cat.conn
-                .execute(
-                    "UPDATE artifact SET abs_path = ?1 WHERE id = 'a000000000000001'",
-                    [path.to_str().unwrap()],
-                )
-                .unwrap();
-        }
-
-        let result = call(
-            &ctx,
-            with_section(json!({
-                "id": "a000000000000001",
-                "entry_collection": "failures",
-                "id_prefix": "F",
-                "entry": {"status": "fail"}
-            })),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["id"], "F-9");
-        let warning = result["warning"].as_str().expect("expected a warning");
-        assert!(
-            warning.contains("F-8"),
-            "warning should name the body's max: {warning}"
-        );
-    }
-
-    #[tokio::test]
-    async fn call_omits_warning_when_params_is_current() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx();
-        seed_on_disk(&ctx, "a000000000000001", dir.path());
-
-        let result = call(
-            &ctx,
-            with_section(json!({
-                "id": "a000000000000001",
-                "entry_collection": "failures",
-                "id_prefix": "F",
-                "entry": {"status": "fail"}
-            })),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["id"], "F-1");
-        assert!(result.get("warning").is_none());
-    }
-
-    #[tokio::test]
     async fn call_rejects_non_object_entry() {
         let ctx = mk_ctx();
         seed(&ctx, "a000000000000001");
@@ -1403,253 +962,10 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn call_missing_artifact_returns_recoverable_error() {
-        let ctx = mk_ctx();
-
-        let err = call(
-            &ctx,
-            with_section(json!({
-                "id": "0000000000000bad",
-                "entry_collection": "failures",
-                "id_prefix": "F",
-                "entry": {}
-            })),
-        )
-        .await
-        .unwrap_err();
-
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        let text = format!("{err:#}");
-        assert!(
-            text.contains("has no augmentation") && !text.contains("written into the markdown too"),
-            "the not-found refusal this test names, and not the missing-section one: {text}"
-        );
-    }
-    // mutation: drop the `with_section(...)` wrap from the call → the section refusal answers
-    // first and the message pin is red (the error type alone would still hold).
-    /// A params call without its section fields is refused in the TOOL, before any catalog
-    /// access: nothing is allocated, nothing is written, and the refusal names every missing
-    /// field. A partial trio names only what is absent. The library keeps accepting `None`.
-    #[tokio::test]
-    async fn a_params_append_without_a_section_is_refused_and_allocates_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx();
-        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
-        let before = std::fs::read_to_string(&path).unwrap();
-
-        let err = call(
-            &ctx,
-            json!({"id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F", "entry": {}}),
-        )
-        .await
-        .unwrap_err();
-        let text = format!("{err:#}");
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            text.contains("written into the markdown too")
-                && text.contains("title, body, anchor_heading"),
-            "the refusal says why and names the missing fields: {text}"
-        );
-
-        let partial = call(
-            &ctx,
-            json!({"id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F", "entry": {},
-                   "title": "t"}),
-        )
-        .await
-        .unwrap_err();
-        let text = format!("{partial:#}");
-        assert!(
-            text.contains("written into the markdown too")
-                && text.contains("missing: body, anchor_heading"),
-            "a partial trio on a params ledger gets the params refusal, naming only what is \
-             absent: {text}"
-        );
-
-        let params = augmentation::get(&ctx.catalog.lock(), "a000000000000001")
-            .unwrap()
-            .unwrap()
-            .params;
-        assert_eq!(params, r#"{"failures":[]}"#, "nothing was allocated");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-
-        // Before any catalog access: an id the catalog has never seen gets the same refusal,
-        // not the not-found one.
-        let unknown = call(
-            &ctx,
-            json!({"id": "0000000000000bad", "entry_collection": "failures", "id_prefix": "F", "entry": {}}),
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            format!("{unknown:#}").contains("written into the markdown too"),
-            "{unknown:#}"
-        );
-    }
-    /// The hint on a call that cannot even be parsed says what a params call needs NOW: the
-    /// section fields too, or the caller follows it into the section refusal.
-    #[tokio::test]
-    async fn the_parse_hint_says_a_params_call_needs_the_section_fields() {
-        let ctx = mk_ctx();
-        let err = call(&ctx, json!({"entry_collection": "failures"}))
-            .await
-            .unwrap_err();
-        let text = format!("{err:?}");
-        assert!(
-            text.contains(
-                "for a params ledger pass entry_collection + entry + title + body + anchor_heading"
-            ),
-            "{text}"
-        );
-    }
     // mutation: restore "for a params ledger pass entry_collection + entry." in `parse_args` → red.
 
     // mutation: remove the `a.entry_collection.is_some() && section.is_none()` refusal in `call`
     // → the first call returns Ok.
-
-    #[tokio::test]
-    async fn params_allocation_is_refused_from_a_worktree() {
-        let ctx = crate::librarian::tools::worktree::test_support::wt_ctx(
-            Catalog::open_in_memory().unwrap(),
-        );
-        let main_id = {
-            let c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::test_support::seed_main_tracker(&c)
-        };
-
-        let err = call(
-            &ctx,
-            json!({
-                "id": main_id,
-                "entry_collection": "items",
-                "id_prefix": "F",
-                "title": "t",
-                "body": "b",
-                "anchor_heading": "## Template for new entries"
-            }),
-        )
-        .await
-        .unwrap_err();
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        let text = format!("{err:#}");
-        assert!(
-            text.contains("not supported from a worktree")
-                && text.contains("workspace=")
-                && text.contains("main row's id"),
-            "expected the shared refusal naming the main-checkout route and the main row's id, got: {text}"
-        );
-        assert_nothing_forked(&ctx, 1);
-        let c = ctx.catalog.lock();
-        let main_aug = augmentation::get(&c, &main_id).unwrap().unwrap();
-        assert!(
-            main_aug.params.contains("F-1") && !main_aug.params.contains("F-2"),
-            "main untouched"
-        );
-    }
-
-    /// The refusal fires BEFORE `resolve_write_target`, so a refused call leaves no shadow
-    /// artifact row, no `worktree_fork` event and no `worktree_of` lineage link (the
-    /// 2026-07-17 regression). `artifacts` is the number of artifact rows the fixture seeded.
-    fn assert_nothing_forked(ctx: &ToolContext, artifacts: i64) {
-        let cat = ctx.catalog.lock();
-        let count = |sql: &str| -> i64 { cat.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
-        assert_eq!(
-            count("SELECT COUNT(*) FROM artifact"),
-            artifacts,
-            "must refuse before resolve_write_target forks a shadow artifact row"
-        );
-        assert_eq!(
-            count("SELECT COUNT(*) FROM events WHERE kind = 'worktree_fork'"),
-            0,
-            "must refuse before resolve_write_target emits a worktree_fork event"
-        );
-        assert_eq!(
-            count("SELECT COUNT(*) FROM artifact_link WHERE rel = 'worktree_of'"),
-            0,
-            "must refuse before resolve_write_target inserts a worktree_of lineage link"
-        );
-    }
-
-    /// The shadow arm of the shared guard on the PARAMS path: a main-checkout session
-    /// (`main_root: None`, so neither the main-checkout nor the session-bound shadow test
-    /// holds) names a worktree's fork. Only `has_fork_record` refuses it. The shadow holds a
-    /// params collection, so the unchanged-file and unchanged-params assertions have teeth:
-    /// mutation: call `refuse_allocation_off_the_main_ledger` AFTER
-    /// `augmentation::append_entry` (below `resolve_write_target` and the write) and the
-    /// refusal text still matches, but the shadow's params and file have changed.
-    #[tokio::test]
-    async fn params_allocation_is_refused_on_a_shadow_from_a_main_checkout_session() {
-        use crate::librarian::current_project::CurrentProject;
-        use std::sync::Arc;
-
-        let (dir, mut ctx, _main_id, shadow_id) = forked_shadow();
-        let main_root = dir.path().join("repo");
-        ctx.current_project = Some(Arc::new(CurrentProject {
-            abs_path: main_root.clone(),
-            git_root: main_root,
-            main_root: None,
-            umbrella: None,
-        }));
-        let (shadow_abs, shadow_before) = {
-            let c = ctx.catalog.lock();
-            // The shadow carries a params collection, so an allocation that got past the
-            // refusal WOULD write an entry and a section.
-            augmentation::upsert(
-                &c,
-                &augmentation::AugmentationRow {
-                    artifact_id: shadow_id.clone(),
-                    prompt: "p".into(),
-                    params: r#"{"items":[]}"#.into(),
-                    last_refreshed_at: None,
-                    refresh_count: 0,
-                    created_at: "2026-01-01T00:00:00.000Z".into(),
-                    updated_at: "2026-01-01T00:00:00.000Z".into(),
-                    render_template: None,
-                    params_schema: None,
-                    append_mode: false,
-                    history_cap: None,
-                    entry_collection: Some("items".into()),
-                    refreshed_at_commit: None,
-                },
-            )
-            .unwrap();
-            let abs = artifact::get(&c, &shadow_id).unwrap().unwrap().abs_path;
-            let text = std::fs::read_to_string(&abs).unwrap();
-            (abs, text)
-        };
-        let err = call(
-            &ctx,
-            json!({
-                "id": shadow_id, "entry_collection": "items", "id_prefix": "HY",
-                "title": "from main", "body": "b", "anchor_heading": "# Ledger"
-            }),
-        )
-        .await
-        .expect_err("allocated on a worktree shadow");
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        let text = format!("{err:#}");
-        assert!(
-            text.contains("worktree") && text.contains("workspace="),
-            "expected the shadow arm of the shared guard, got: {text}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&shadow_abs).unwrap(),
-            shadow_before,
-            "a refused call leaves the shadow file untouched"
-        );
-        let c = ctx.catalog.lock();
-        let artifacts: i64 = c
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(artifacts, 2, "main row + the one shadow, nothing new");
-        assert_eq!(
-            augmentation::get(&c, &shadow_id).unwrap().unwrap().params,
-            r#"{"items":[]}"#,
-            "the refused call wrote no entry into the shadow's params"
-        );
-    }
 
     /// The regression guard for
     /// `docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md`.
@@ -2169,52 +1485,6 @@ mod tests {
         assert_prose_allocation_refused_as_shadow(&ctx, &wt_id, &wt_abs).await;
     }
 
-    #[tokio::test]
-    async fn append_with_cites_writes_entry_cite_and_not_artifact_link() {
-        let dir = tempfile::tempdir().unwrap();
-        // A repository: the cite's grammar text is named against the ledger's git root.
-        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-        let ctx = mk_ctx();
-        // an augmented tracker with entry_collection "failures" and a real file
-        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
-        seed_on_disk(&ctx, "a000000000000002", dir.path());
-        let out = call(
-            &ctx,
-            with_section(json!({
-                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
-                "entry": {"status": "fail"}, "cites": ["art2.md"]
-            })),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out["id"], "F-1");
-        assert_eq!(
-            out["cites"],
-            json!(["[[art2]]"]),
-            "the response names the grammar text written"
-        );
-        assert!(out.get("key_note").is_none(), "{out}");
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("prose\n\n**Cites:** [[art2]]\n"), "{text}");
-        let cat = ctx.catalog.lock();
-        // slug minted on art1; one entry_cite row; zero artifact_link rows.
-        let slug: String = cat
-            .conn
-            .query_row(
-                "SELECT slug FROM artifact WHERE id='a000000000000001'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let ec = crate::librarian::catalog::entry_cite::outgoing(&cat, &slug).unwrap();
-        assert_eq!(ec.len(), 1);
-        assert_eq!(ec[0].dst_ref, "a000000000000002");
-        let al: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact_link", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(al, 0, "cites must not touch artifact_link");
-    }
     // mutation: skip `with_cites` in `append_entry` → the `**Cites:**` assertion is red.
 
     #[tokio::test]
@@ -2249,39 +1519,6 @@ mod tests {
             "nor may the section or the mark reach the file for a refused cite"
         );
     }
-    /// A ledger whose own file name is not a canonical key still takes the entry, and the tool
-    /// response says so by file name.
-    #[tokio::test]
-    async fn the_response_carries_a_key_note_when_the_ledger_name_is_not_a_key() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-        let ctx = mk_ctx();
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &dir.path().join("Ledger_One.md"),
-            "# Ledger\n",
-            &[],
-        );
-
-        let out = call(
-            &ctx,
-            with_section(json!({
-                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
-                "entry": {"status": "fail"}
-            })),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(out["id"], "F-1");
-        let note = out["key_note"]
-            .as_str()
-            .expect("the response carries a key_note");
-        assert!(note.contains("Ledger_One.md"), "{note}");
-        assert!(out.get("cites").is_none(), "no cites were given: {out}");
-    }
-
     // mutation: drop the `out["key_note"]` assignment in `call` → `expect` panics.
 
     /// The prose branch of the tool returns the same note by file name. Without `.git` at the
@@ -2323,288 +1560,7 @@ mod tests {
     // mutation: drop the `out["key_note"]` assignment in the prose branch of `call` → `expect`
     // panics.
 
-    /// A context rooted at `root` (a git root), for a call that appends and then scans.
-    fn scan_ctx(root: &std::path::Path) -> ToolContext {
-        use crate::librarian::current_project::CurrentProject;
-        use crate::librarian::workspace::Root;
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: root.to_path_buf(),
-            })
-            .with_current_project(std::sync::Arc::new(CurrentProject {
-                abs_path: root.to_path_buf(),
-                git_root: root.to_path_buf(),
-                main_root: None,
-                umbrella: None,
-            }))
-            .build()
-    }
-
-    /// A target document at `path` holding `text`, with `slug`, whose params carry entry `F-3`.
-    fn seed_target(ctx: &ToolContext, id: &str, slug: &str, path: &std::path::Path, text: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-        seed(ctx, id);
-        let cat = ctx.catalog.lock();
-        cat.conn
-            .execute(
-                "UPDATE artifact SET abs_path = ?1, slug = ?2 WHERE id = ?3",
-                rusqlite::params![path.to_str().unwrap(), slug, id],
-            )
-            .unwrap();
-        cat.conn
-            .execute(
-                "UPDATE artifact_augmentation SET params = ?1 WHERE artifact_id = ?2",
-                rusqlite::params![r#"{"failures":[{"id":"F-3"}]}"#, id],
-            )
-            .unwrap();
-    }
-
-    /// `(dst_ref, origin)` of every `entry_cite` row whose source entry is `local`.
-    fn rows_for(ctx: &ToolContext, local: &str) -> Vec<(String, String)> {
-        let cat = ctx.catalog.lock();
-        let mut stmt = cat
-            .conn
-            .prepare(
-                "SELECT dst_ref, origin FROM entry_cite WHERE src_local = ?1 \
-                 ORDER BY dst_ref, origin",
-            )
-            .unwrap();
-        stmt.query_map([local], |r| Ok((r.get(0)?, r.get(1)?)))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
-    }
-
-    /// The old scanner beside the write row: it reads `target:F-3` inside `[[target:F-3]]` and
-    /// derives the same `<slug>:F-3` the write row holds, and `entry_cite`'s key leaves `origin`
-    /// out, so its insert is ignored.
-    #[tokio::test]
-    async fn a_write_scan_after_a_cited_append_keeps_one_write_row() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("mine");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let ctx = scan_ctx(&root);
-        seed_on_disk(&ctx, "a000000000000001", &root);
-        seed_target(
-            &ctx,
-            "a000000000000002",
-            "target-slug",
-            &root.join("target.md"),
-            "## F-3 — t\n\nbody\n",
-        );
-        let out = call(
-            &ctx,
-            with_section(json!({
-                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
-                "entry": {}, "cites": ["target-slug:F-3"]
-            })),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out["cites"], json!(["[[target:F-3]]"]));
-        let new_id = out["id"].as_str().unwrap().to_string();
-
-        let scan = crate::librarian::tools::link_scan::call(&ctx, json!({ "write": true }))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            scan["counts"]["entry_edges"]["skipped_existing"],
-            json!(1),
-            "{scan:#}"
-        );
-        assert_eq!(
-            scan["counts"]["entry_edges"]["written"],
-            json!(0),
-            "{scan:#}"
-        );
-        assert_eq!(
-            rows_for(&ctx, &new_id),
-            vec![("target-slug:F-3".to_string(), "write".to_string())]
-        );
-    }
     // mutation: insert the write row with dst_ref `target:F-3` (key, not slug) → written 1.
-
-    /// A cite into ANOTHER repository is written `[[foreign/key:F-3]]`, and the old scanner
-    /// still reads `key:F-3` out of it and looks `key` up as a file STEM of the repository it
-    /// scans. With no such file there it reports a cross-repository reference and makes no edge.
-    #[tokio::test]
-    async fn a_write_scan_of_a_cross_repository_cite_makes_no_edge_when_no_local_file_has_the_stem()
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("mine");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let ctx = scan_ctx(&root);
-        seed_on_disk(&ctx, "a000000000000001", &root);
-        let (foreign, new_id) = cross_repository_append(&ctx, tmp.path()).await;
-        assert!(foreign.join("docs/xtarget.md").exists());
-
-        let scan = crate::librarian::tools::link_scan::call(&ctx, json!({ "write": true }))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            scan["counts"]["entry_edges"]["written"],
-            json!(0),
-            "{scan:#}"
-        );
-        assert_eq!(
-            rows_for(&ctx, &new_id),
-            vec![("xslug:F-3".to_string(), "write".to_string())],
-            "only the write row"
-        );
-    }
-
-    /// `[[foreign/key:F-3]]` names a document of another repository. When the repository being
-    /// scanned holds a DIFFERENT file whose stem equals the foreign key and that file defines the
-    /// token, the old scanner must still make no edge to it: the write row alone points at the cited
-    /// foreign document.
-    #[tokio::test]
-    async fn a_write_scan_of_a_cross_repository_cite_makes_no_edge_to_a_local_file_that_shares_the_stem(
-    ) {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("mine");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let ctx = scan_ctx(&root);
-        seed_on_disk(&ctx, "a000000000000001", &root);
-        seed_target(
-            &ctx,
-            "art3",
-            "local-namesake",
-            &root.join("docs/xtarget.md"),
-            "## F-3 — a different entry\n",
-        );
-        let (_foreign, new_id) = cross_repository_append(&ctx, tmp.path()).await;
-
-        let scan = crate::librarian::tools::link_scan::call(&ctx, json!({ "write": true }))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            scan["counts"]["entry_edges"]["written"],
-            json!(0),
-            "{scan:#}"
-        );
-        assert_eq!(
-            rows_for(&ctx, &new_id),
-            vec![("xslug:F-3".to_string(), "write".to_string())],
-            "the scan must not edge to the local namesake of the foreign key"
-        );
-    }
-
-    /// Appends to `art1` an entry that cites `F-3` of `xtarget.md` in a committed-name
-    /// repository `foreign` (slug `xslug`) beside the ledger's repository; returns that
-    /// repository's root and the new entry's id.
-    async fn cross_repository_append(
-        ctx: &ToolContext,
-        base: &std::path::Path,
-    ) -> (std::path::PathBuf, String) {
-        let foreign = base.join("foreign");
-        std::fs::create_dir_all(foreign.join(".git")).unwrap();
-        std::fs::create_dir_all(foreign.join(".codescout")).unwrap();
-        std::fs::write(
-            foreign.join(".codescout/repo.toml"),
-            "name = \"foreign-repo\"\n",
-        )
-        .unwrap();
-        seed_target(
-            ctx,
-            "a000000000000002",
-            "xslug",
-            &foreign.join("docs/xtarget.md"),
-            "## F-3 — t\n",
-        );
-        let out = call(
-            ctx,
-            with_section(json!({
-                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
-                "entry": {}, "cites": ["xslug:F-3"]
-            })),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out["cites"], json!(["[[foreign-repo/xtarget:F-3]]"]));
-        (foreign, out["id"].as_str().unwrap().to_string())
-    }
-
-    #[tokio::test]
-    async fn append_with_cites_from_worktree_is_refused() {
-        let ctx = crate::librarian::tools::worktree::test_support::wt_ctx(
-            Catalog::open_in_memory().unwrap(),
-        );
-        let main_id = {
-            let c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::test_support::seed_main_tracker(&c)
-        };
-        // Cite the main tracker's own id — resolvable via the 16-hex branch, so
-        // WITHOUT the worktree guard this append would succeed. This makes the
-        // guard the only possible source of the error (discriminating test).
-        let err = call(
-            &ctx,
-            json!({
-                "id": main_id, "entry_collection": "items", "id_prefix": "F",
-                "entry": {"t": "x"}, "cites": [main_id.clone()],
-                "title": "t", "body": "b", "anchor_heading": "## Template for new entries"
-            }),
-        )
-        .await
-        .unwrap_err();
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            err.to_string().contains("not supported from a worktree")
-                && format!("{err:#}").contains("workspace="),
-            "expected the shared worktree refusal, got: {err:#}"
-        );
-        let c = ctx.catalog.lock();
-        let n: i64 = c
-            .conn
-            .query_row("SELECT COUNT(*) FROM entry_cite", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            n, 0,
-            "guard must refuse before any entry_cite row is written"
-        );
-        // 2026-07-17 regression: the refusal used to fire AFTER
-        // resolve_write_target had already forked and committed a shadow row
-        // for the worktree — the entry write is atomic, but the shadow fork
-        // wasn't gated on it. Assert the guard now refuses BEFORE any shadow
-        // materializes at all: exactly the one seeded main artifact, no
-        // worktree_fork event, no worktree_of lineage link.
-        let n_artifacts: i64 = c
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            n_artifacts, 1,
-            "guard must refuse before resolve_write_target forks a shadow artifact row"
-        );
-        let n_fork_events: i64 = c
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM events WHERE kind = 'worktree_fork'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            n_fork_events, 0,
-            "guard must refuse before resolve_write_target emits a worktree_fork event"
-        );
-        let n_lineage_links: i64 = c
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM artifact_link WHERE rel = 'worktree_of'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            n_lineage_links, 0,
-            "guard must refuse before resolve_write_target inserts a worktree_of lineage link"
-        );
-    }
 
     fn commit_all(repo: &git2::Repository, msg: &str) {
         let mut idx = repo.index().unwrap();
@@ -2758,112 +1714,110 @@ mod tests {
         let _ = tmp;
     }
 
-    /// The PARAMS-path twin of `the_tool_writes_the_index_row_in_the_same_call`, and the
-    /// discriminating test for
-    /// `docs/issues/archive/2026-09-12-append-entry-drops-section-and-index-row-on-the-params-path.md`.
+    /// The prose ledger declared where its index block is (`snapshot_anchor`), so a call passing
+    /// `index_row` with no `index_after_line` has its row land at the block's TAIL.
     ///
-    /// **Asserts against the FILE, never against the response.** The response carries an
-    /// allocated id whether or not anything was written — that IS the defect being fixed:
-    /// the call returned `Ok` with an id, no section, no row and no diagnostic. A test that
-    /// asserts on `result["id"]` passes under the mutation it exists to catch while feeling
-    /// like a test of the write, which is the shape that let this ship.
-    ///
-    /// The `snapshot_missing` assertion is the second half and is not decoration. That list
-    /// is derived from a body read taken BEFORE the write, so left alone it names the id
-    /// whose row this very call just added — asking the caller to do by hand the exact
-    /// thing that was just done for them. That is this bug re-appearing one field over.
+    /// Asserts POSITION (`R-1` before `R-2`, both below the separator), not presence: a row
+    /// spliced under the separator is the wrong end of a newest-last table. Mutation: make
+    /// `RowAnchor::Declared` resolve to the separator line -> `R-2` lands above `R-1`.
     #[tokio::test]
-    async fn a_params_append_writes_its_section_and_index_row_in_the_same_call() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
+    async fn a_declared_snapshot_anchor_places_the_prose_row_at_the_blocks_tail() {
+        let (tmp, work) = repo_with_upstream();
+        let ledger = work.join("ledger.md");
+        std::fs::write(
+            &ledger,
+            "---\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
+        )
+        .unwrap();
         let ctx = mk_ctx();
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &path,
-            "# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n",
-            &["F-1"],
-        );
+        seed_prose(&ctx, "1ed0000000000001", &ledger);
 
-        let result = call(
+        let out = call(
             &ctx,
-            json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"},
-                   "anchor_heading": "## Template", "title": "t", "body": "b",
-                   "index_row": "| {id} |", "index_after_line": "|----|"}),
+            json!({
+                "id": "1ed0000000000001", "id_prefix": "R",
+                "anchor_heading": "## L", "title": "t", "body": "b",
+                "index_row": "| {id} |"
+            }),
         )
         .await
         .unwrap();
-        assert_eq!(result["id"], "F-2");
+        assert_eq!(out["id"], "R-2");
 
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let sep = text.find("|----|").unwrap();
+        let r1 = text.find("| R-1 |").unwrap();
+        let r2 = text.find("| R-2 |").expect("the row must land");
         assert!(
-            text.contains("## F-2 — t"),
-            "the section must land on the PARAMS path too — an id with no heading defines \
-             no citable token: {text}"
+            sep < r1 && r1 < r2,
+            "the row lands at the block's tail: {text}"
         );
-        assert!(
-            text.contains("| F-2 |"),
-            "the index row must land in the SAME call; a second call is the capture window \
-             this closes: {text}"
-        );
-        assert_eq!(
-            result["section_written"], true,
-            "the caller must be told the server wrote the section, or the hint sends them \
-             to write it again: {result}"
-        );
-        let missing: Vec<String> =
-            serde_json::from_value(result["snapshot_missing"].clone()).unwrap_or_default();
-        assert!(
-            !missing.contains(&"F-2".to_string()),
-            "`snapshot_missing` is derived from a body read taken BEFORE the write, so it \
-             must not ask for the row this call just added: {missing:?}"
-        );
+        let _ = tmp;
     }
-    /// A retry of a call that failed after its section reached disk. The oracle is the FILE
-    /// (one section, not two) and the response's own words: `adopted` is present only when set,
-    /// and the `next_step` must not describe an adoption as a write.
+
+    /// An explicit `index_after_line` still wins over the declaration. Mutation: make the
+    /// declaration unconditional -> `R-2` lands below `R-1`.
     #[tokio::test]
-    async fn an_adopted_params_retry_says_the_section_was_already_in_the_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
+    async fn an_explicit_after_line_overrides_the_declared_snapshot_anchor() {
+        let (tmp, work) = repo_with_upstream();
+        let ledger = work.join("ledger.md");
+        std::fs::write(
+            &ledger,
+            "---\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
+        )
+        .unwrap();
         let ctx = mk_ctx();
-        seed_with_body(
+        seed_prose(&ctx, "1ed0000000000002", &ledger);
+
+        call(
             &ctx,
-            "a000000000000001",
-            &path,
-            "# Q\n\n## F-1 — t\n\n**Valid:** dated 2026-01-01\n\nb\n\n## Template\n",
-            &[],
-        );
-        let args = || {
-            json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"},
-                   "anchor_heading": "## Template", "title": "t", "body": "b"})
-        };
+            json!({
+                "id": "1ed0000000000002", "id_prefix": "R",
+                "anchor_heading": "## L", "title": "t", "body": "b",
+                "index_row": "| {id} |", "index_after_line": "|----|"
+            }),
+        )
+        .await
+        .unwrap();
 
-        let result = call(&ctx, args()).await.unwrap();
-
-        assert_eq!(result["id"], "F-1");
-        assert_eq!(result["adopted"], true, "{result}");
-        assert_eq!(result["section_written"], true, "{result}");
-        let step = result["next_step"].as_str().unwrap();
-        assert!(
-            step.contains("already in the file")
-                && step.contains("no second section was written")
-                && !step.contains("nothing new was written"),
-            "an adoption may still raise the mark, so it must not claim it wrote nothing: {step}"
-        );
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.matches("## F-").count(), 1, "{text}");
-
-        // The same call again is no longer an adoption: params now record F-1.
-        let again = call(&ctx, args()).await.unwrap();
-        assert_eq!(again["id"], "F-2");
-        assert!(
-            again.get("adopted").is_none() && again.get("next_step").is_none(),
-            "`adopted` is present only when set: {again}"
-        );
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let sep = text.find("|----|").unwrap();
+        let r1 = text.find("| R-1 |").unwrap();
+        let r2 = text.find("| R-2 |").expect("the row must land");
+        assert!(sep < r2 && r2 < r1, "the explicit anchor wins: {text}");
+        let _ = tmp;
     }
+
+    /// A ledger that declares no `snapshot_anchor` is refused by name when `index_row` comes with
+    /// no `index_after_line`, and the file is left byte-identical. Mutation: guess a placement
+    /// instead of refusing -> the call succeeds and the file changes.
+    #[tokio::test]
+    async fn an_undeclared_snapshot_anchor_refuses_the_prose_row_by_name_and_writes_nothing() {
+        let (tmp, work) = repo_with_upstream();
+        let ledger = work.join("ledger.md");
+        let before = "---\nentry_prefix: R\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n";
+        std::fs::write(&ledger, before).unwrap();
+        let ctx = mk_ctx();
+        seed_prose(&ctx, "1ed0000000000003", &ledger);
+
+        let err = call(
+            &ctx,
+            json!({
+                "id": "1ed0000000000003", "id_prefix": "R",
+                "anchor_heading": "## L", "title": "t", "body": "b",
+                "index_row": "| {id} |"
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{err}").contains("snapshot_anchor"),
+            "names the missing declaration: {err}"
+        );
+        assert_eq!(std::fs::read_to_string(&ledger).unwrap(), before);
+        let _ = tmp;
+    }
+
     // mutation: never set `out["adopted"]` / `out["next_step"]` on the params path → the first
     // block red.
 
@@ -2949,174 +1903,7 @@ mod tests {
     // mutation: append `{compaction_note}` to the adopted arm of the prose `next_step` → the
     // "accounts for this id" assertion red.
 
-    /// An adopted section adds no index row in this call, so `snapshot_missing` keeps naming the
-    /// row the orphan never got: the retry must not claim a row it did not write.
-    #[tokio::test]
-    async fn an_adopted_retry_does_not_claim_an_index_row_it_did_not_write() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
-        let ctx = mk_ctx();
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &path,
-            "# Q\n\n| ID |\n| F-1 |\n| F-2 |\n| F-3 |\n\n## F-4 — t\n\n\
-             **Valid:** dated 2026-01-01\n\nb\n\n## Template\n",
-            &["F-1", "F-2", "F-3"],
-        );
-
-        let result = call(
-            &ctx,
-            json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"},
-                   "anchor_heading": "## Template", "title": "t", "body": "b",
-                   "index_row": "| {id} |", "index_after_line": "| ID |"}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            (result["id"].as_str(), result["adopted"].as_bool()),
-            (Some("F-4"), Some(true))
-        );
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            !text.contains("| F-4 |"),
-            "an adoption writes nothing, so no row appears: {text}"
-        );
-        let missing: Vec<String> =
-            serde_json::from_value(result["snapshot_missing"].clone()).unwrap_or_default();
-        assert_eq!(missing, vec!["F-4".to_string()], "{result}");
-    }
     // mutation: drop `&& !adopted` from the `snapshot_missing.retain` guard → `missing` is empty.
-
-    /// The point of the whole `snapshot_anchor` mechanism: a caller passes `index_row`
-    /// with NO `index_after_line`, and the row lands at the block's TAIL because the
-    /// artifact declared where its block is.
-    ///
-    /// **Asserts on POSITION, not merely presence.** `text.contains("| F-2 |")` would
-    /// pass with the row spliced under the header, which is the wrong end of a
-    /// newest-last ledger and the exact mistake a caller naming the separator by hand
-    /// makes. The index comparison against `| F-1 |` is what discriminates, and it is
-    /// why this test cannot be collapsed into the `contains` style of its siblings.
-    ///
-    /// Fixture detail that is load-bearing: `## Template` after the table. It gives the
-    /// walk a non-table line to stop at, so a locator that ran to EOF would still place
-    /// the row correctly here and pass — without it this test is monotone under that
-    /// mutation.
-    #[tokio::test]
-    async fn a_declared_snapshot_anchor_places_the_row_at_the_blocks_tail() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
-        let ctx = mk_ctx();
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &path,
-            "---\nkind: tracker\nsnapshot_anchor: '| ID |'\n---\n\n# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n",
-            &["F-1"],
-        );
-
-        let result = call(
-            &ctx,
-            json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"},
-                   "anchor_heading": "## Template", "title": "t", "body": "b",
-                   "index_row": "| {id} |"}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(result["id"], "F-2");
-
-        let text = std::fs::read_to_string(&path).unwrap();
-        let f1 = text.find("| F-1 |").expect("the seeded row must survive");
-        let f2 = text
-            .find("| F-2 |")
-            .unwrap_or_else(|| panic!("the row must land with no index_after_line: {text}"));
-        assert!(
-            f2 > f1,
-            "the row must land AFTER the last existing row, not under the header: {text}"
-        );
-        assert_eq!(
-            result["section_written"], true,
-            "the section still lands on this path: {result}"
-        );
-    }
-
-    /// The negative control, and the reason the mechanism does not quietly guess: an
-    /// artifact that declares no `snapshot_anchor` is REFUSED by name, and the ledger is
-    /// left byte-identical.
-    ///
-    /// Most trackers are this shape on purpose — measured 2026-09-13, only 3 of the 15
-    /// codescout artifacts with a `render_template` render a table into the body at all
-    /// — so this path is the common one, not an edge case.
-    #[tokio::test]
-    async fn an_undeclared_anchor_refuses_by_name_and_writes_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
-        let ctx = mk_ctx();
-        let before = "---\nkind: tracker\n---\n\n# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n";
-        seed_with_body(&ctx, "a000000000000001", &path, before, &["F-1"]);
-
-        let err = call(
-            &ctx,
-            json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"},
-                   "anchor_heading": "## Template", "title": "t", "body": "b",
-                   "index_row": "| {id} |"}),
-        )
-        .await
-        .unwrap_err();
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("snapshot_anchor"),
-            "the refusal must NAME the missing declaration, or the reader cannot act on \
-             it: {msg}"
-        );
-        // Byte-identical: the abort happens before any write, so the promise the error
-        // text makes ("nothing was written") is checked rather than trusted.
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            before,
-            "a refused placement must leave the ledger untouched"
-        );
-    }
-
-    /// An explicit `index_after_line` still wins when passed, so the new path is
-    /// additive. Without this, a change that made `Declared` unconditional would pass
-    /// every other test here.
-    #[tokio::test]
-    async fn an_explicit_after_line_still_overrides_the_declaration() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("queue.md");
-        let ctx = mk_ctx();
-        seed_with_body(
-            &ctx,
-            "a000000000000001",
-            &path,
-            "---\nkind: tracker\nsnapshot_anchor: '| ID |'\n---\n\n# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n",
-            &["F-1"],
-        );
-
-        call(
-            &ctx,
-            json!({"id": "a000000000000001", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"},
-                   "anchor_heading": "## Template", "title": "t", "body": "b",
-                   "index_row": "| {id} |", "index_after_line": "|----|"}),
-        )
-        .await
-        .unwrap();
-
-        let text = std::fs::read_to_string(&path).unwrap();
-        let sep = text.find("|----|").unwrap();
-        let f1 = text.find("| F-1 |").unwrap();
-        let f2 = text.find("| F-2 |").unwrap();
-        assert!(
-            f2 > sep && f2 < f1,
-            "the explicitly named separator must win over the declared tail: {text}"
-        );
-    }
 
     /// A row with no anchor ANYWHERE — none passed per call, none declared on the
     /// artifact — is refused at the boundary, and the refusal must name the field the
@@ -3128,7 +1915,7 @@ mod tests {
     /// than reporting an incomplete pair. Rationale updated rather than the test
     /// deleted: the contract outlived the rule that motivated it.
     ///
-    /// Pairs with `an_undeclared_anchor_refuses_by_name_and_writes_nothing`, which pins
+    /// Pairs with `an_undeclared_snapshot_anchor_refuses_the_prose_row_by_name_and_writes_nothing`, which pins
     /// the OTHER addressee — that the same refusal also names `snapshot_anchor`. One
     /// test per route, because a message naming only one of the two leaves half the
     /// readers with no next step, and neither assertion reds for the other's deletion.
@@ -3774,15 +2561,13 @@ mod taxonomy_recipes {
         }
         out
     }
-    /// Each recipe shape the scanner must find; a shape it lost is named, one at a time.
+    /// Each recipe shape the scanner must find; a shape it lost is named, one at a time. The params
+    /// shape is not required: no row of the table prescribes a params call.
     fn missing_shapes(recipes: &[Recipe]) -> Vec<&'static str> {
         let has = |want: fn(&Shape) -> bool| recipes.iter().any(|r| want(&r.shape));
         let mut out = Vec::new();
         if !has(|s| matches!(s, Shape::Prose)) {
             out.push("prose");
-        }
-        if !has(|s| matches!(s, Shape::Params { .. })) {
-            out.push("params");
         }
         if !has(|s| matches!(s, Shape::Template)) {
             out.push("template");
@@ -4228,10 +3013,10 @@ mod taxonomy_recipes {
                 collection: "c".into(),
             },
         );
-        assert_eq!(missing_shapes(&[p.clone(), t.clone()]), vec!["params"]);
+        assert!(missing_shapes(&[p.clone(), t.clone()]).is_empty());
         assert_eq!(missing_shapes(&[p, m.clone()]), vec!["template"]);
         assert_eq!(missing_shapes(&[m, t]), vec!["prose"]);
-        assert_eq!(missing_shapes(&[]).len(), 3);
+        assert_eq!(missing_shapes(&[]).len(), 2);
     }
 
     #[test]
@@ -5612,19 +4397,6 @@ mod taxonomy_recipes {
         // The prose path has its own all-or-none rule; the new condition reads params calls only.
         let scan = scan_of("entry_prefix: [R, W]\n", SIDECAR_R_CALL, None);
         assert!(scan.failures.is_empty(), "{:?}", scan.failures);
-    }
-
-    #[test]
-    fn the_gates_section_arguments_are_the_ones_the_refusal_names() {
-        // Ties `SECTION_ARGS` to the refusal text of `params_section_refusal`, the message an
-        // agent meets when a params call lacks its section. What the call does with each field
-        // is covered by `a_params_append_without_a_section_is_refused_and_allocates_nothing`.
-        // Mutation: drop `body` from the refusal's "needs `title`, `body` and
-        // `anchor_heading`" sentence, or add a field to `SECTION_ARGS` -> the lists differ.
-        let text = super::params_section_refusal(&[]).to_string();
-        let message = text.split(" (hint:").next().unwrap_or(&text);
-        let named: Vec<&str> = message.split('`').skip(1).step_by(2).collect();
-        assert_eq!(named, SECTION_ARGS, "{text}");
     }
 
     #[test]

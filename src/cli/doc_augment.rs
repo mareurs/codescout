@@ -16,7 +16,7 @@ pub struct AugmentArgs {
     /// Persistent prompt loaded from file path. Mutually exclusive with --prompt.
     #[arg(long = "prompt-file")]
     pub prompt_file: Option<std::path::PathBuf>,
-    /// Params JSON (`@<file>` / `-` / literal JSON).
+    /// Refused: codescout writes no augmentation params. Records live in a box.
     #[arg(long)]
     pub params: Option<String>,
     /// Params JSON Schema (`@<file>` / `-` / literal JSON).
@@ -25,7 +25,7 @@ pub struct AugmentArgs {
     /// MiniJinja render template (or `@<file>` / `-`).
     #[arg(long = "render-template")]
     pub render_template: Option<String>,
-    /// RFC 7396 merge-patch on params only. Requires prior augmentation.
+    /// Patch only the fields you pass (prompt, schema, template). Requires prior augmentation.
     #[arg(long)]
     pub merge: bool,
     /// Append-mode: prepend dated section to body instead of replacing.

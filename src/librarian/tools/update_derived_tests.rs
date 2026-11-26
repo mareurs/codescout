@@ -244,10 +244,11 @@ async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
     );
 }
 
-/// R13 in a worktree: `params`, `commit_refresh` and an entry-prefix claim refuse naming the
+/// R13 in a worktree: `commit_refresh` and an entry-prefix claim refuse naming the
 /// main checkout, before anything is written, with and without a shadow row.
 #[tokio::test]
-async fn params_in_a_worktree_update_are_refused_naming_the_main_checkout() {
+async fn commit_refresh_and_a_prefix_claim_in_a_worktree_update_are_refused_naming_the_main_checkout(
+) {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
     for shadow in [false, true] {
@@ -258,7 +259,6 @@ async fn params_in_a_worktree_update_are_refused_naming_the_main_checkout() {
         let ctx = derived_ctx(project.clone(), &rows);
         let before = std::fs::read(wt.join(ALPHA)).unwrap();
         for args in [
-            json!({"action": "update", "id": "alpha", "patch": {"params": {"a": 1}}}),
             json!({"action": "update", "id": "alpha", "commit_refresh": true}),
             json!({"action": "update", "id": "alpha",
                    "patch": {"status": "fixed", "extra": {"entry_prefix": "Q"}}}),
@@ -297,11 +297,11 @@ fn augmentation_row(id: &str) -> AugmentationRow {
     }
 }
 
-/// R13 in the main checkout: `params`, `commit_refresh` and a prefix claim apply to the old row at
-/// the document's path; a document with no row refuses each, with the file unchanged; a row with no
-/// augmentation refuses `params` rather than drop them.
+/// R13 in the main checkout: `commit_refresh` and a prefix claim apply to the old row at the
+/// document's path; a document with no row refuses each, with the file unchanged.
 #[tokio::test]
-async fn params_in_a_main_update_apply_to_the_existing_row_and_refuse_without_one() {
+async fn commit_refresh_and_a_prefix_claim_in_a_main_update_apply_to_the_existing_row_and_refuse_without_one(
+) {
     let solo = spec_text("Solo");
     let (_tmp, root) = opted_in(&[
         (TRACKER_REL, TRACKER),
@@ -318,26 +318,20 @@ async fn params_in_a_main_update_apply_to_the_existing_row_and_refuse_without_on
     let tracker = id_at(&root, TRACKER_REL);
     augmentation::upsert(&ctx.catalog.lock(), &augmentation_row(&tracker)).unwrap();
 
-    // With a row that has an augmentation: all three apply.
+    // With a row that has an augmentation: both apply.
     let out = Artifact
         .call(
             &ctx,
             json!({"action": "update", "id": "t", "commit_refresh": true,
-                   "patch": {"params": {"note": "new"}, "extra": {"entry_prefix": "Q"}}}),
+                   "patch": {"extra": {"entry_prefix": "Q"}}}),
         )
         .await
         .unwrap();
     assert_eq!(out["updated"], json!(true), "{out}");
     assert_eq!(out["committed"], json!(true), "{out}");
-    assert_eq!(out["entries_before"], json!(1), "{out}");
     let stored = augmentation::get(&ctx.catalog.lock(), &tracker)
         .unwrap()
         .unwrap();
-    assert!(
-        stored.params.contains("\"note\":\"new\""),
-        "{}",
-        stored.params
-    );
     assert_eq!(stored.refresh_count, 1);
     assert!(std::fs::read_to_string(root.join(TRACKER_REL))
         .unwrap()
@@ -349,15 +343,9 @@ async fn params_in_a_main_update_apply_to_the_existing_row_and_refuse_without_on
     assert!(msg.contains("already taken"), "{msg}");
     assert_eq!(std::fs::read(root.join("docs/bare.md")).unwrap(), before);
 
-    // A row with no augmentation: `params` would be dropped, so they are refused.
-    let msg = refusal(update(&ctx, "bare", json!({"status": "fixed", "params": {"a": 1}})).await);
-    assert!(msg.contains("no augmentation"), "{msg}");
-    assert_eq!(std::fs::read(root.join("docs/bare.md")).unwrap(), before);
-
     // No row at all: each is refused and the file stays.
     let before = std::fs::read(root.join("docs/solo.md")).unwrap();
     for args in [
-        json!({"action": "update", "id": "solo", "patch": {"params": {"a": 1}}}),
         json!({"action": "update", "id": "solo", "commit_refresh": true}),
         json!({"action": "update", "id": "solo", "patch": {"extra": {"entry_prefix": "Z"}}}),
     ] {

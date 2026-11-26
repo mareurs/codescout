@@ -1,44 +1,47 @@
-# Constitution Trackers
+# Constitution
 
 > ⚠ **Unreleased — on the `experiments` branch only.** Not in v0.15.0 and not on
 > crates.io; the API may change without notice. The full cohort is listed under
 > `[Unreleased]` in
 > [CHANGELOG.md](https://github.com/mareurs/codescout/blob/experiments/CHANGELOG.md).
 
-A tracker archetype for rules the agent must follow no matter what — enforced
+A box collection for rules the agent must follow no matter what — enforced
 mechanically by hooks rather than by trusting prose.
 
 ## What it is not
 
 Not a place for advisory guidance. "Prefer X over Y", "consider Z" belong in a
-regular tracker or a memory. A constitution rule is one whose violation should
+regular box or a memory. A constitution rule is one whose violation should
 *stop* a tool call, which means it has to be phrased tightly enough that a hook
 can act on it without judgement.
 
 ## Enabling enforcement
 
-Two things are required, and the archetype shape is only one of them:
+Make the collection once, from the built-in `constitution` template:
 
-1. The tracker uses the `constitution` archetype — call
-   `librarian(action="tracker_design")` for the full shape.
-2. The artifact's `tags` **include `"constitution"`**.
+```bash
+codescout box new constitution --title "Constitution"
+```
 
-Without the tag, codescout-companion's hooks cannot find the tracker and the
-rules are inert prose. This is the single most common way a constitution ends up
-doing nothing.
+The hooks of codescout-companion read the collection `constitution`
+(`docs/boxes/constitution/constitution/`). A repository without it has no rules,
+and the hooks do nothing.
 
 ## Rule shape
 
-Rules live in the `rules` entry collection:
+One entry is one rule:
 
-```json
-{
-  "id": "C-1",
-  "paths": ["**/solver/**", "**/*Constraint*.kt"],
-  "title": "Never disable a constraint via weight 0",
-  "rule": "A constraint_profiles weight of 0 or 1 is a sentinel, not disabled — read the lambda before touching it.",
-  "status": "active"
-}
+- the **title** names the rule;
+- the **body** is the rule text a hook shows;
+- the optional list field **`paths`** holds the globs that scope it;
+- the **status** is `active` or `superseded`.
+
+```bash
+codescout box constitution add \
+  '{"title":"Never disable a constraint via weight 0","kind":"rule","fields":{"paths":["**/solver/**"]}}' \
+  --text body - <<'EOF'
+A constraint_profiles weight of 0 or 1 is a sentinel, not disabled — read the lambda before touching it.
+EOF
 ```
 
 `paths` is what splits the two enforcement modes:
@@ -48,7 +51,7 @@ Rules live in the `rules` entry collection:
 | `paths` present | `PreToolUse` deny — the call against a matching path is blocked |
 | `paths` absent | `UserPromptSubmit` injection — the rule is put in front of the agent every turn |
 
-`status` is `active` or `superseded`.
+Only an `active` rule counts.
 
 ## The CLI the hooks call
 
@@ -57,32 +60,34 @@ codescout constitution-check --path src/solver/Foo.kt   # path-scoped rules
 codescout constitution-check                            # global, path-less rules
 ```
 
+It prints a JSON array of `{id, tracker_id, title, rule}`. `id` is the key of the
+entry and `tracker_id` the key of the collection.
+
 Read-only and fast, because it runs on every tool call. It **always exits 0** and
 prints `[]` on any internal error — a hook that could fail closed would make a
-catalog hiccup look like a policy violation and block legitimate work.
+read hiccup look like a policy violation and block legitimate work.
 
 `--project` overrides the project root, which otherwise defaults to the working
-directory.
+directory. The command reads the entry files of the git root at or above it, so it
+needs no catalog.
 
 ## Maintaining a constitution
 
-- Add rules with [`append_entry`](entry-citations.md), never by hand-picking the
-  next integer.
-- **Never delete a rule.** Supersede it: set `status: "superseded"` and point at
-  its replacement. A denied tool call cites a `C-N`, and that citation has to
-  keep resolving to something after the rule changes.
-- When a call is denied citing `C-N`, read that rule's body section before
-  retrying — the `## C-N` sections carry the why, the how-to-apply, and the
-  evidence that the one-line `rule` field cannot.
+- Add rules with `codescout box constitution add`.
+- **Never delete a rule.** Supersede it:
+  `codescout box constitution supersede <old> --title T --text body -` files the
+  new rule and closes the old one. A denied tool call cites the key of a rule, and
+  that citation has to keep resolving to something after the rule changes.
+- When a call is denied citing a rule, read that rule's entry before retrying
+  (`codescout box constitution show <key> --full`).
 
 ## Where this lives
 
-`src/librarian/tools/tracker_design.rs` (`archetype_constitution`),
+`src/cli/boxes/templates/constitution/readme.md` (the template),
 `src/librarian/tools/constitution_check.rs` (`find_matching_rules`,
 `find_global_rules`), and `src/cli/constitution_check.rs` for the subcommand.
 
 ## Related
 
-- [tracker_design](tracker-design.md)
 - [Entry Citations](entry-citations.md)
 - [Routing Plugin](routing-plugin.md) — where the hooks live

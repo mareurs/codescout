@@ -1077,7 +1077,7 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         return Ok(found);
     }
 
-    // Create the tracker file on disk first (create::call needs the parent dir)
+    // The tracker is created through `create::call`, which refuses the params it carries.
     let project_root = ctx
         .current_project
         .as_ref()
@@ -1089,9 +1089,7 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         .abs_path
         .clone();
     let trackers_dir = project_root.join("docs/trackers");
-    std::fs::create_dir_all(&trackers_dir)?;
 
-    // create::call writes the file itself — we just need the parent dir to exist.
     let create_args = json!({
         "action": "create",
         "kind": "tracker",
@@ -1104,7 +1102,10 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
             "params": { "issues": [], "scan_meta": {}, "parse_warnings": [] }
         }
     });
+    // The tracker keeps its state as augmentation params, which `create` refuses (E7b-2): the
+    // refusal is the answer and nothing, not even the directory, has been written.
     let created = crate::librarian::tools::create::call(ctx, create_args).await?;
+    std::fs::create_dir_all(&trackers_dir)?;
     // The tracker's augmentation lives in the old catalog, so the scan needs the old id, which the
     // result names (or the path it gives yields, once the derived path leaves `id` out).
     let id =
@@ -2247,7 +2248,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn smoke_creates_tracker_when_absent() {
+    async fn smoke_tracker_is_refused_because_it_is_params_and_writes_nothing() {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("foo.py"), "x = 1\n").unwrap();
         std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
@@ -2264,34 +2265,31 @@ mod tests {
         .await
         .unwrap();
 
+        assert!(result["tracker_id"].is_null(), "{result}");
+        let error = result["tracker_error"]
+            .as_str()
+            .expect("the refusal is the answer");
         assert!(
-            result["tracker_id"].as_str().is_some(),
-            "tracker_id should be set when emit_tracker=true, got: {result}"
+            error.contains(
+                "docs/trackers/doc-ref-audit.md keeps its entries in augmentation params"
+            ),
+            "{error}"
         );
         assert!(
-            tmp.path().join("docs/trackers/doc-ref-audit.md").exists(),
-            "tracker md file should be created on disk"
+            !tmp.path().join("docs/trackers").exists(),
+            "no tracker file and no directory is written"
         );
-    }
-
-    #[tokio::test]
-    async fn smoke_tracker_idempotent_on_second_run() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
-        std::fs::write(tmp.path().join("docs/spec.md"), "See `foo.py`.\n").unwrap();
-
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        let args = serde_json::json!({
-            "emit_tracker": true,
-            "paths": ["docs/**/*.md"],
-        });
-
-        let r1 = call(&ctx, args.clone()).await.unwrap();
-        let r2 = call(&ctx, args).await.unwrap();
-
-        let id1 = r1["tracker_id"].as_str().unwrap();
-        let id2 = r2["tracker_id"].as_str().unwrap();
-        assert_eq!(id1, id2, "second run should reuse same tracker id");
+        let rows: i64 = ctx
+            .catalog
+            .lock()
+            .conn
+            .query_row(
+                "SELECT count(*) FROM artifact WHERE kind = 'tracker'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0, "no tracker row");
     }
 
     #[tokio::test]
@@ -2532,120 +2530,6 @@ mod tests {
         assert_eq!(r["exit_code"], 1, "{r}");
     }
 
-    #[tokio::test]
-    async fn truncation_reaches_the_persisted_tracker_and_its_rendering() {
-        // The merger never opens an issue from an `unknown` verdict, so on a truncated scan a
-        // newly broken bare-basename ref is ABSENT from the tracker. The only thing that tells a
-        // reader of the tracker is `scan_meta.basename_index_truncated`, rendered in its header.
-        let tmp = TempDir::new().unwrap();
-        std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
-        std::fs::create_dir_all(tmp.path().join("y")).unwrap();
-        std::fs::write(tmp.path().join("y/b.py"), "x = 1\n").unwrap();
-        std::fs::write(tmp.path().join("docs/spec.md"), "See `b.py`.\n").unwrap();
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        let args = serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"]});
-        let render = |p: &TrackerParams| {
-            crate::librarian::tools::render::render_params(
-                include_str!("./render_template.j2"),
-                &serde_json::to_value(p).unwrap(),
-            )
-            .unwrap()
-        };
-
-        let capped = call_with_index_cap(&ctx, args.clone(), 1).await.unwrap();
-        let id = capped["tracker_id"].as_str().unwrap().to_string();
-        let params = load_tracker_params(&ctx, &id).await.unwrap().unwrap();
-        assert!(
-            params.scan_meta.basename_index_truncated,
-            "the persisted scan_meta must record the truncation: {params:?}"
-        );
-        assert!(!params.scan_meta.degraded, "`degraded` stays LSP-only");
-        assert!(
-            params.issues.is_empty(),
-            "no issue is opened from an unknown verdict, which is why the flag matters"
-        );
-        assert!(
-            render(&params).contains("basename index truncated"),
-            "the tracker header must say the scan was incomplete: {}",
-            render(&params)
-        );
-
-        // A later complete scan overwrites the flag, so the warning does not outlive its cause.
-        call_with_index_cap(&ctx, args, MAX_INDEXED_FILES_DEFAULT)
-            .await
-            .unwrap();
-        let params = load_tracker_params(&ctx, &id).await.unwrap().unwrap();
-        assert!(!params.scan_meta.basename_index_truncated);
-        assert!(!render(&params).contains("basename index truncated"));
-    }
-    /// The default tracker's params as the old catalog stores them (raw JSON text).
-    fn stored_tracker_params(ctx: &ToolContext, id: &str) -> String {
-        crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)
-            .unwrap()
-            .expect("the tracker has an augmentation")
-            .params
-    }
-
-    /// C1 (E4a fix wave): a `get` or `find` that fails on the derived path is not "no tracker yet".
-    /// Before the fix `load_tracker_params` read the error as empty params, and the merge that
-    /// followed rewrote the issues' history from nothing; `ensure_default_tracker` fell through to
-    /// `create`, which refused with "path exists: <absolute path>". The upsert's failure is still
-    /// only a warning of the audit (its findings are returned), so the call itself succeeds.
-    // mutation: `load_tracker_params` maps the `get` error to `Ok(None)`; `ensure_default_tracker`
-    // reads a failed `find` as no hit.
-    #[tokio::test]
-    async fn a_failed_derived_read_keeps_the_tracker_params() {
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{
-            break_derived_index, derived_ctx, plain, BROKEN_INDEX_REFUSAL,
-        };
-
-        let (_tmp, root) = opted_in(&[("docs/spec.md", "See `gone/missing.py`.\n")]);
-        let ctx = derived_ctx(plain(&root), &[]);
-        let args = serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"]});
-        let first = call(&ctx, args).await.unwrap();
-        let id = first["tracker_id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("no tracker_id: {first}"))
-            .to_string();
-        let tracker = root.join("docs/trackers/doc-ref-audit.md");
-        let bytes = std::fs::read(&tracker).unwrap();
-        let params = stored_tracker_params(&ctx, &id);
-        assert!(
-            params.contains("gone/missing.py"),
-            "precondition: the tracker holds an issue's history: {params}"
-        );
-
-        break_derived_index(&root);
-
-        let err = load_tracker_params(&ctx, &id)
-            .await
-            .expect_err("a failed get must not read as empty params");
-        assert!(err.to_string().contains(BROKEN_INDEX_REFUSAL), "{err:#}");
-
-        let err = ensure_default_tracker(&ctx)
-            .await
-            .expect_err("a failed find must fail");
-        assert!(
-            err.to_string().contains(BROKEN_INDEX_REFUSAL),
-            "the find's refusal, not a fall-through to create: {err:#}"
-        );
-
-        for args in [
-            serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"]}),
-            serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"], "tracker_id": id}),
-        ] {
-            let out = call(&ctx, args.clone()).await.unwrap();
-            assert!(out["tracker_id"].is_null(), "the upsert succeeded: {out}");
-            assert_eq!(
-                stored_tracker_params(&ctx, &id),
-                params,
-                "the params were rewritten by {args}"
-            );
-            assert_eq!(std::fs::read(&tracker).unwrap(), bytes);
-        }
-    }
-
     /// C1: a tracker that the derived index holds but the old catalog this audit writes does not is
     /// refused naming `reindex` (E4a-R10) on a checkout whose rows are kept (a mixed umbrella's
     /// member); on one whose rows are not kept it gets its row (E6b-R25). Before the fix its id was
@@ -2679,57 +2563,6 @@ mod tests {
                 .is_some()
         );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
-    }
-
-    /// E4c-2: the derived path leaves `id` and `abs_path` out of a `find` item where a key can
-    /// address the document. The tracker is still found: its old id is the one the session gives
-    /// the document at the item's `rel_path`, and the answer is the one an item with an `id` gives.
-    // mutation: `old_id_of_item` reads only the item's `id`.
-    #[tokio::test]
-    async fn audit_doc_refs_finds_its_tracker_from_an_item_without_id() {
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-
-        let rel = "docs/trackers/doc-ref-audit.md";
-        let (_tmp, root) = opted_in(&[]);
-        let ctx = derived_ctx(plain(&root), &[]);
-        let (created_id, created_rel) = ensure_default_tracker(&ctx).await.unwrap();
-        assert_eq!(
-            (created_id.as_str(), created_rel.as_str()),
-            (id_at(&root, rel).as_str(), rel)
-        );
-        let found = crate::librarian::tools::find::call(
-            &ctx,
-            json!({
-                "action": "find",
-                "filter": { "rel_path": { "contains": rel } },
-                "include_archived": true
-            }),
-        )
-        .await
-        .unwrap();
-        assert!(
-            found["items"][0].get("id").is_none() && found["items"][0].get("abs_path").is_none(),
-            "precondition: the tracker's key is unique, so the derived item names it by key and \
-             rel_path only (E4c2-R3): {found}"
-        );
-        // The shape of an item that keeps its id (a shared key, or the old catalog's item).
-        let mut with_old_id = found.clone();
-        with_old_id["items"][0]["id"] = json!(created_id);
-
-        let with_id = tracker_of_hit(&ctx, &with_old_id, rel).unwrap();
-        let without_id = tracker_of_hit(&ctx, &found, rel).unwrap();
-
-        assert_eq!(with_id, Some((created_id.clone(), rel.to_string())));
-        assert_eq!(
-            without_id, with_id,
-            "the item's key and rel_path find it too"
-        );
-        assert_eq!(
-            ensure_default_tracker(&ctx).await.unwrap(),
-            (created_id, rel.to_string()),
-            "the next run finds the tracker it made"
-        );
     }
 
     /// E6b final review I-2: in a monorepo subproject (the project below its git root) on a stopped

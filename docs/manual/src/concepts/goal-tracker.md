@@ -1,6 +1,8 @@
 # Goal-Tracker Archetype
 
 > **Status:** experimental — see [Experimental Features](../experimental/index.md).
+>
+> Codescout writes no augmentation params, so a goal-tracker cannot be created or updated: `augment.params` is refused. The description below is read-only history.
 
 A **goal-tracker** is a tracker artifact (`kind=tracker`, `tags: ["goal"]`)
 that names a single completion criterion and aggregates the state of typed

@@ -1,35 +1,24 @@
 ---
 id: '5086e3c7c0b9d83c'
-kind: tracker
+kind: research
 status: active
-title: Research Index
-expects_augmentation: docs/augmentations/docs-research-README.yaml
+title: Research folder guide
 ---
 
+# Research
 
-# Research Index
+This folder holds the research artifacts of the codescout repo. There is no index file: the frontmatter of each file is its index entry (`title`, `date`, `topic`, `summary`, `status`; § C-7).
 
-This folder catalogs every research artifact in the codescout repo.
-
-**Where the index actually lives — read this before concluding it is missing.**
-It is *not* a table in this file. The index is the librarian **augmentation** on
-this file (`5086e3c7c0b9d83c`): an `entries` array projected through a
-`render_template` into the `[LIVE]` block that appears above this body in
-`librarian(action="context")` output. **Nothing writes that table to disk.**
-Opening this file in an editor and seeing no table is the expected, healthy state
-— it is not evidence that the index was lost. (A 2026-08-23 session read exactly
-that absence as repo-wide augmentation loss and filed it high-severity; see
-`docs/issues/archive/2026-08-23-research-index-tracker-has-no-augmentation.md`.)
-
-To read the index:
+To find research, filter on the frontmatter and open the file before you cite it:
 
 ```
-librarian(action="context", anchor_id="5086e3c7c0b9d83c")
-doc(action="get", id="5086e3c7c0b9d83c",
-    entry_filter={"topic": {"eq": "retrieval-quality"}})
+grep -l '^topic: retrieval-quality' docs/research/*.md
+grep -ril '<words>' docs/research/
 ```
 
-Do not hand-write a table into this file.
+`topic` is freeform with no fixed list, so a miss means no file carries that tag, not that no research exists. Search the text before you conclude nothing exists. `summary` is a pointer of at most 200 characters that helps you choose a file. It is never a citable finding: § C-3 requires the source.
+
+Read `status` and `date` together. A `superseded` file stays in place on purpose (§ C-6). Read it for history and cite the file that superseded it.
 
 ## How to save a research
 
@@ -62,27 +51,7 @@ the error.
 
    Then a blank line, then the H1, then the body.
 
-4. **Refresh the index.** Rebuild the whole `entries` array from every file's
-   frontmatter and write it to the augmentation on this file:
-
-   ```
-   doc(action="augment", id="5086e3c7c0b9d83c", merge=true,
-       augment={params_path: "<abs path to the rebuilt entries JSON>"})
-   ```
-
-   **Send every entry, every time.** A params write REPLACES the collection
-   rather than merging into it, so a patch carrying only the new row deletes all
-   the others — and the catalog is not in git, so nothing recovers them. Rebuild
-   from the files; their frontmatter is the source of truth and this array is
-   only a projection of it. The rebuild is by hand: this tracker has no gather
-   source, so `doc(action="gather")` returns an empty `context` for it and
-   cannot enumerate `docs/research/`. See § Suspected stragglers.
-
-   If librarian is unavailable, the file is still saved correctly with its
-   frontmatter, and the next librarian-equipped session picks it up. Never
-   hand-write a table into this file.
-
-5. **Bootstrap migration** (only on explicit user request, not autonomous):
+4. **Bootstrap migration** (only on explicit user request, not autonomous):
    scan `docs/**/research-*.md` and `docs/observations.md` for stragglers.
    Propose `git mv` candidates in § Suspected stragglers, wait for user
    confirmation, then move + add frontmatter.
@@ -173,8 +142,7 @@ When superseding, add a blockquote below the H1:
 > **Superseded** by [YYYY-MM-DD-slug.md](./YYYY-MM-DD-slug.md) —
 > one-line reason.
 
-Do not delete the superseded file. The index renders superseded entries
-last.
+Do not delete the superseded file.
 
 ### C-7 — Frontmatter discipline
 
@@ -198,11 +166,7 @@ status: complete          # draft | complete | superseded
 
 ## Suspected stragglers
 
-*(Maintained by hand during an index rebuild — see the augmentation prompt's
-straggler pass. This tracker has no gather source: the `gather_from` list is a
-params value, params are catalog-local and do not travel through git, and the
-committed sidecar `docs/augmentations/docs-research-README.yaml` carries none,
-so `doc(action="gather")` returns nothing here. None at index creation time.)*
+*(Maintained by hand. Candidates that step 4 proposes go here until the user confirms.)*
 
 ## History
 
@@ -213,3 +177,7 @@ Tracker artifact created from spec
 research files indexed; 2 stragglers migrated from `docs/` root with frontmatter
 (`research-progressive-disclosure.md`, `research-validation.md`) — both with
 `date: unknown`. Quality criteria authored via Hamsa session.
+
+### 2026-11-26 — Index retired
+
+The index was a librarian augmentation on this file: an `entries` array of 15 rows, a view of the frontmatter of 15 files. A read-only check found the 15 rows identical to those files' frontmatter on all five fields, and 92 of the 107 files in this folder were never indexed. Codescout writes no augmentation params since E7b-2, so the array could not be refreshed. The augmentation and its sidecar are removed. The frontmatter of the files stays the index.

@@ -449,10 +449,7 @@ impl CodeScoutServer {
             if let Some(lib_ctx) =
                 crate::librarian::try_build_runtime_with(lsp.clone(), &env.librarian).await
             {
-                // The markdown guard needs the catalog to recognise augmented
-                // artifacts whose frontmatter carries no id. BL-33.
-                crate::librarian::install_augmentation_guard_oracle(&lib_ctx);
-                // The write-side twin: a direct frontmatter edit moves catalog-indexed
+                // The catalog frontmatter sync: a direct frontmatter edit moves catalog-indexed
                 // columns, and nothing else brings the row back into step. BL-48.
                 crate::librarian::install_catalog_frontmatter_sync(&lib_ctx);
                 let adapters = crate::librarian::adapters_for(lib_ctx);
@@ -17385,7 +17382,7 @@ mod guide_hint_tests {
         .await;
         let guide = guide_blocks(&out).join("");
         assert!(
-            guide.contains("don't hand-maintain the table"),
+            guide.contains("keeps its records in a box"),
             "expected the append_entry section, got: {}",
             guide.chars().take(400).collect::<String>()
         );
@@ -17525,8 +17522,8 @@ mod guide_hint_tests {
     /// tracker has already shipped the whole `tracker-conventions` guide, so each write below
     /// finds that topic spent and falls through to the librarian's declaration for its shape
     /// (see `the_fallback_for_every_routed_write_is_the_librarians_declaration`): the entry
-    /// section for `append_entry`, § Augmentation Lifecycle for `augment`, § Changing ONE entry
-    /// for `update_entry` and § graph for `link`, each asserted by a sentence of its body. A
+    /// section for `append_entry`, § Augmentation Lifecycle for `augment`
+    /// and § graph for `link`, each asserted by a sentence of its body. A
     /// session's FIRST augment is the exception, and is pinned in
     /// `the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section`.
     ///
@@ -17558,7 +17555,7 @@ mod guide_hint_tests {
         assert!(
             guide_blocks(&out)
                 .join("")
-                .contains("don't hand-maintain the table")
+                .contains("keeps its records in a box")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
             "the first append_entry after the create falls through to the librarian, got: {}",
             render_content(&out)
@@ -17571,7 +17568,7 @@ mod guide_hint_tests {
             json!({
                 "action": "augment",
                 "id": tracker,
-                "augment": {"prompt": "probe", "entry_collection": "tasks", "params": {"tasks": []}}
+                "augment": {"prompt": "probe"}
             }),
         )
         .await;
@@ -17590,51 +17587,6 @@ mod guide_hint_tests {
                 .contains("Augmentation attaches a persistent prompt to any artifact.")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
             "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
-            render_content(&out)
-        );
-
-        // update_entry -> names the tracker, and ships § Changing ONE entry.
-        let out = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "append_entry",
-                "id": tracker,
-                "entry_collection": "tasks",
-                "id_prefix": "T",
-                "entry": {"title": "probe task", "status": "open"},
-                "title": "probe task",
-                "body": "the probe entry",
-                "anchor_heading": "## Template for new entries"
-            }),
-        )
-        .await;
-        let entry_id = primary(&out)["id"].as_str().unwrap_or("T-1").to_string();
-        let out = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "update_entry",
-                "id": tracker,
-                "entry_collection": "tasks",
-                "entry_id": entry_id,
-                "fields": {"status": "done"}
-            }),
-        )
-        .await;
-        assert!(
-            primary(&out)["abs_path"]
-                .as_str()
-                .unwrap_or("")
-                .contains("docs/trackers/"),
-            "update_entry must name the tracker it wrote, got {:?}",
-            primary(&out)
-        );
-        assert!(
-            guide_blocks(&out).join("").contains(
-                "A params patch replaces an entry collection; it does not merge into it."
-            ) && !content_carries_guide_body(&out, "tracker-conventions"),
-            "update_entry ships the librarian's § Changing ONE entry, got: {}",
             render_content(&out)
         );
 
@@ -17748,7 +17700,7 @@ mod guide_hint_tests {
         let augment = json!({
             "action": "augment",
             "id": id,
-            "augment": {"prompt": "probe", "entry_collection": "tasks", "params": {"tasks": []}}
+            "augment": {"prompt": "probe"}
         });
 
         let first = call_tool(&server, "doc", augment.clone()).await;

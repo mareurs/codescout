@@ -74,9 +74,9 @@ Classify by message prefix in ad-hoc queries.
 
 ## Resume
 
-Found by the 2026-10 friction deep dive (`docs/trackers/friction-deep-dive-2026-10.md`, group G8). A related open bug covers a different NULL head: `docs/issues/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown…`. Fix not started.
+Found by the 2026-10 friction deep dive (`docs/research/2026-10-26-friction-deep-dive.md`, group G8). A related open bug covers a different NULL head: `docs/issues/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown…`. Fix not started.
 
 ## References
 
 - `src/usage/db.rs` (`ERR_FAMILIES`, `normalize_err_family`)
-- `docs/trackers/friction-deep-dive-2026-10.md`
+- `docs/research/2026-10-26-friction-deep-dive.md`

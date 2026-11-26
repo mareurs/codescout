@@ -1125,30 +1125,6 @@ async fn read_door_deny_child() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Decision D5: `params_path` is an agent-named path and gets `read_file`'s deny list, NOT a
-/// containment check, because its documented use is a JSON file the agent wrote to a scratch or
-/// temp directory. A pin: green before the fix, and it must stay green after it.
-#[tokio::test]
-async fn params_path_still_reads_a_json_file_outside_the_repository() {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
-    let fx = (layouts()[0].build)(&base);
-    let scratch = base.join("scratch");
-    std::fs::create_dir_all(&scratch).unwrap();
-    std::fs::write(scratch.join("params.json"), "{\"rows\": [1, 2, 3]}").unwrap();
-    let (ctx, _) = ctx_for(&fx, None);
-    let id = control_row(&ctx, &fx, json!({}));
-    super::augment::call(
-        &ctx,
-        json!({"id": id, "prompt": "p",
-               "params_path": scratch.join("params.json").to_string_lossy()}),
-    )
-    .await
-    .expect("a params file outside the repository and off the deny list is accepted");
-    let got = get::call(&ctx, json!({"id": id})).await.unwrap();
-    assert_eq!(got["augmentation"]["params"]["rows"], json!([1, 2, 3]));
-}
-
 // ---------------------------------------------------------------------------------------------
 // Repository configuration files (#25): fixed names under the project root.
 // ---------------------------------------------------------------------------------------------

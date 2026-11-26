@@ -66,10 +66,6 @@ path = "docs/issues/archive/2026-08-27-cargo-test-fails-from-bash-passes-via-run
 hash = "9ff489c4b06459e7fdbf069383889eaa81818f85c875e8ff66b1b9010cbe29fd"
 
 [[anchors]]
-path = "docs/trackers/tool-usage-patterns.md"
-hash = "09a3be82cd9bf9f1a2a398ddcdd6dc91eb5f133c27d894692af1f80a9c01fdfe"
-
-[[anchors]]
 path = "docs/conventions/cross-machine-catalog-resume.md"
 hash = "269784319cf01108584e60ce4106700f7ecbeb12af131b0bdee631fcb08916be"
 

@@ -22,7 +22,7 @@ number, and this set is the corpus against which that number gets derived.
 
 **Substrate:** the self-corrections committed by one session on 2026-09-21
 (sessionId `571eb3d6-c879-43f6-b3f9-5a51e744e1af`), across two artifacts —
-`docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md` and
+`docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md` and
 `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`. Each case is a
 claim that was **published**, **caught**, and **corrected in a commit**, so the diff is the
 label. Nothing here is hypothetical.

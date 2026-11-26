@@ -1,70 +1,23 @@
-# Retrofitting a Tracker for Filtering
+# Making a Tracker's Entries Filterable
 
-Converts a **prose tracker** (entries as `## X-N` sections + `**Key:** value`
-lines — the `reflective` archetype shape) into a **filterable tracker**
-(entries as a structured array in augmentation `params` — the `failure_table`
-shape), so `doc(get, id, entry_filter={…})` can query its rows.
-
-This is an agent-readable procedure, not a tool. There is no `retrofit`
-command — you follow these steps by hand using the existing
-`doc`/`doc(action="augment")` tools.
-
-## When to retrofit
-
-- The tracker has repeating numbered entries (`F-N`, `U-N`, `W-N`, roadmap items).
-- You want to query them by metadata (status, category, severity, …) via
-  `doc(get, entry_filter=…)`.
-- It is currently prose-only — no `entry_collection` declared on its augmentation.
-
-If a tracker is already structured (entries live in a params array, e.g. the
-`failure_table` archetype's `failures`), you only need step 5 — just declare
-the `entry_collection` pointer.
+Entries that repeat (`F-N`, `U-N`, `W-N`, roadmap items) are queried by metadata (status,
+category, severity, …). Codescout does not write augmentation params, so `params`, `params_path`
+and `entry_collection` are refused on every write, and a structured array in `params` is not a way
+to make a tracker filterable.
 
 ## Procedure
 
-1. **Read the tracker.** `doc(action="get", id="<id>", full=true)`.
-   Identify the repeating `## X-N — …` sections and the `**Key:** value` lines
-   under each.
-2. **Derive the schema.** Each `**Key:**` becomes a field. Pin types: enums for
-   `status` / `severity`, strings for dates/titles, integers for counts. Use the
-   `failure_table` archetype's `params_schema_example` (from
-   `librarian(action="tracker_design")`) as the template.
-3. **Build the array.** Populate `params.<collection> = [{id, …fields…}]` — one
-   object per `## X-N` section. Keep `id` on every object so a filtered row is
-   traceable back to its section.
-4. **Write a `render_template`** (MiniJinja) that reproduces the existing
-   `## X-N` prose from the params array, so a human reading the rendered body
-   sees no change. (See the `failure_table` archetype's `render_template_example`.)
-5. **Declare the pointer.**
-   ```
-   doc(
-       action="augment",
-       id="<id>",
-       merge=false,
-       augment={
-         prompt: "<existing prompt>",
-         params: { "<collection>": [ …objects… ] },
-         params_schema: { … },
-         render_template: "…",
-         entry_collection: "<collection>",
-       },
-   )
-   ```
-   `merge=false` overwrites ALL caller-controlled fields, so pass `prompt` /
-   `render_template` / `params_schema` back in the same call — omitting one
-   resets it to `None`.
-   **Size note:** a params array ≳9 KB cannot be passed inline (the MCP result
-   buffer caps round-trips) — write the JSON to a file and pass
-   `params_path="/abs/path.json"` instead of `params` (read server-side;
-   mutually exclusive). An 11-row table with prose-heavy cells already grazes
-   the cap (measured 8.8 KB on the prompt-hamsa audit-log retrofit, 2026-07-05).
-6. **Verify.** `doc(action="get", id="<id>", full=true)` — the rendered body
-   must match the original section-for-section. Then test a filter:
-   ```
-   doc(action="get", id="<id>", entry_filter={"status": {"eq": "open"}})
-   ```
-   The returned `entries` are the matching rows; `entry_total` is the count of
-   object entries considered.
+1. **Put the entries in a box.** A box entry carries its fields in frontmatter and is created with
+   `codescout box <key> add`. `codescout box <key> find "<words>"` and the box's filter verbs query
+   it; `codescout box` shows the boxes and `codescout box <key>` the rules of one.
+2. **Move an existing ledger** with `codescout trackers` (the `migrating-trackers` skill), which
+   turns each `## X-N` section into one entry file.
+3. **A tracker that is still prose** keeps `## X-N — <title>` sections: `append_entry` (no
+   `entry_collection`, with `anchor_heading` + `title` + `body`) allocates the id and writes the
+   section.
+
+A tracker whose augmentation still holds params from before is read with
+`doc(get, id, entry_filter={…})`; the filter syntax below applies to that read.
 
 ## Filter syntax
 
@@ -83,11 +36,6 @@ exclude the row. Keep `not` over fields your entries always carry.)
 
 ## Notes
 
-- **Never delete prose in the same step you add params.** Mutate the body via
-  `doc(action="update", patch={body_edits: […]})`, never a wholesale
-  `body` overwrite — the 50% body-shrink guard exists to catch exactly this.
-- **Keep `id` on every entry object** so filtered rows map back to their
-  `## X-N` section.
-- Only `params`-based shapes are filterable. A `reflective` tracker whose body
-  *is* the content (no structured params) must be retrofit per the steps above
-  before `entry_filter` will work on it.
+- Mutate a body with `doc(action="update", patch={body_edits: […]})`, never a wholesale `body`
+  overwrite; the 50% body-shrink guard exists to catch exactly that.
+- Keep the `## X-N — <title>` heading on every entry: it is what a citation binds to.

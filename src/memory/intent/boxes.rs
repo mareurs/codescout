@@ -2968,13 +2968,13 @@ mod tests {
     }
 
     /// Rewrites the readme of the box `key` so it declares the kinds `finding` and `note`, and lets
-    /// `finding` share an anchor (`shared_anchor_kinds`). `finding` is also in `anchored_kinds`, the
-    /// configuration a CLI `add --anchor` reaches.
+    /// `finding` share an anchor (`shared_anchor_kinds`). `finding` and `note` are both in
+    /// `anchored_kinds`, the configuration a CLI `add --anchor` reaches.
     fn let_findings_share_anchors(fx: &Fixture, key: &str) {
         std::fs::write(
             format!("{}/readme.md", box_dir(fx, key)),
             "---\nkind: collection\ntitle: Box notes\nlifetime: ledger\nentry_kinds: [finding, note]\n\
-         anchored_kinds: [finding]\n\
+         anchored_kinds: [finding, note]\n\
          statuses: {open: open, parked: blocked, done: terminal, dropped: terminal}\n\
          initial_status: open\nshared_anchor_kinds: [finding]\n---\nA box.\n",
         )
@@ -3129,6 +3129,9 @@ mod tests {
             related[0]["key"], keys[3],
             "the best word match leads: {answer}"
         );
+        // `Policy cache` and `Retry budget` tie on two shared words; the tie order is pinned.
+        assert_eq!(related[1]["key"], keys[2], "first of the tie: {answer}");
+        assert_eq!(related[2]["key"], keys[4], "second of the tie: {answer}");
     }
 
     #[tokio::test]

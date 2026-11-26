@@ -451,7 +451,7 @@ pub struct CreateArgs {
     /// Persistent augmentation prompt (or `@<file>` / `-`).
     #[arg(long = "augment-prompt")]
     pub augment_prompt: Option<String>,
-    /// Augmentation params JSON (`@<file>` / `-` / literal JSON string).
+    /// Refused: codescout writes no augmentation params. Records live in a box.
     #[arg(long = "augment-params")]
     pub augment_params: Option<String>,
     /// Temporal scope tag written to frontmatter and the catalog (e.g.
@@ -460,7 +460,6 @@ pub struct CreateArgs {
     pub time_scope: Option<String>,
     /// Custom frontmatter keys as a JSON object (`@<file>`, `-`, or literal).
     ///
-    /// Distinct from `--augment-params`, which seeds AUGMENTATION params.
     /// `extra` is plain YAML frontmatter — where `unverified:`, `opened:` and
     /// `entry_prefix` live.
     #[arg(long)]
@@ -609,7 +608,7 @@ pub struct UpdateArgs {
     /// Body content: `@<file>`, `-`, or literal.
     #[arg(long)]
     pub body: Option<String>,
-    /// RFC 7396 merge-patch on augmentation params (`@<file>`, `-`, or literal JSON).
+    /// Refused: codescout writes no augmentation params. Records live in a box.
     #[arg(long = "patch-params")]
     pub patch_params: Option<String>,
     /// Record a completed refresh cycle atomically.
@@ -629,7 +628,6 @@ pub struct UpdateArgs {
     pub time_scope: Option<String>,
     /// Custom frontmatter keys as a JSON object (`@<file>`, `-`, or literal).
     ///
-    /// Distinct from `--patch-params`, which merge-patches AUGMENTATION params.
     /// `extra` is plain YAML frontmatter — where `unverified:`, `closed:` and
     /// `entry_prefix` live. Each key is upserted; a `null` value deletes it.
     #[arg(long)]

@@ -1,11 +1,9 @@
-//! Wiring proof for the two process-wide hooks the server installs when it builds a librarian
-//! runtime — `install_catalog_frontmatter_sync` (BL-48) and `install_augmentation_guard_oracle`
-//! (BL-33), both in `CodeScoutServer::from_parts_with_env`.
+//! Wiring proof for the process-wide hook the server installs when it builds a librarian
+//! runtime — `install_catalog_frontmatter_sync` (BL-48), in `CodeScoutServer::from_parts_with_env`.
 //!
 //! ## What was uncovered, and why
 //!
-//! Each hook has unit tests on the object it installs (`CatalogFrontmatterSyncer`,
-//! `CatalogAugmentationOracle`) and `tests/edit_markdown_catalog_sync.rs` proves `edit_file`
+//! The hook has unit tests on the object it installs (`CatalogFrontmatterSyncer`) and `tests/edit_markdown_catalog_sync.rs` proves `edit_file`
 //! calls whatever hook is installed. Nothing proved the SERVER installs the real one:
 //! deleting the install line leaves every one of those green, because each installs its own
 //! recorder or builds the object directly. A guard that is written, tested and never plugged
@@ -16,7 +14,7 @@
 //!
 //! ## Why a spawned binary and not `CodeScoutServer::from_parts_with_env`
 //!
-//! Both hooks live in process-global slots with last-writer-wins semantics. A unit test in
+//! The hook lives in a process-global slot with last-writer-wins semantics. A unit test in
 //! `src/server.rs` would race every other server-building test in that binary (the reason
 //! `tests/edit_markdown_catalog_sync.rs` is its own binary). An in-process integration test
 //! has no such race but has no way in either: `ServerEnv` is constructible from here, but
@@ -30,12 +28,10 @@
 //!
 //! ## How a file reaches the hooks
 //!
-//! `doc(create)` STAMPS an `id:` into the frontmatter, and the markdown guard refuses direct
-//! frontmatter writes on a stamped file — so a freshly created artifact never reaches the sync
-//! hook, and (being stamped) is refused regardless of the oracle. The population both hooks
-//! exist for is the catalogued file whose frontmatter carries NO id, so each test creates the
-//! artifact through `doc` and then strips the `id:` line from the file, leaving the catalog row
-//! (its identity is the path, not the stamp).
+//! The markdown guard refuses only a file that declares an `entry_prefix`, so a catalogued
+//! file reaches the sync hook whether or not its frontmatter carries an `id:`. The test
+//! creates the artifact through `doc` and strips the `id:` line, the plain shape of a
+//! hand-authored file, leaving the catalog row (its identity is the path, not the stamp).
 //!
 //! Run with: `cargo test --test server_installs_librarian_hooks`
 
@@ -291,54 +287,5 @@ async fn the_server_wires_a_frontmatter_write_through_to_the_catalog_row() {
         Some("fixed"),
         "the file now says `fixed`; the catalog row must follow it. A row still saying \
          `open` means the server never installed the catalog write-through (BL-48)"
-    );
-}
-
-/// BL-33, through the server: an AUGMENTED artifact whose frontmatter carries no id is
-/// protected only by the oracle that asks the catalog — the stamp check cannot see it. With
-/// `install_augmentation_guard_oracle` removed from `from_parts_with_env`, a direct edit lands
-/// on what is only a rendered snapshot, and the next refresh silently overwrites it.
-///
-/// The plain artifact is the positive twin: the same edit on a catalogued file that is NOT
-/// augmented must go through, so the refusal below is attributable to augmentation and not to
-/// some other reason `edit_file` would refuse a `.md` here.
-#[tokio::test]
-async fn the_server_wires_the_augmentation_oracle_into_the_markdown_guard() {
-    let mut server = Server::start().await;
-    let edit = |p: &str| {
-        serde_json::json!({
-            "path": p, "old_string": "body text", "new_string": "changed text"
-        })
-    };
-
-    let (_, plain) = server
-        .create_unstamped("docs/plain.md", "spec", serde_json::json!({}))
-        .await;
-    let (_, augmented) = server
-        .create_unstamped(
-            "docs/tracked.md",
-            "tracker",
-            serde_json::json!({ "augment": { "prompt": "keep this fresh" } }),
-        )
-        .await;
-
-    let reply = server.call("edit_file", edit("docs/plain.md")).await;
-    assert!(
-        std::fs::read_to_string(&plain)
-            .unwrap()
-            .contains("changed text"),
-        "positive twin: a catalogued file that is not augmented stays directly editable.\nreply: {reply}"
-    );
-
-    let reply = server.call("edit_file", edit("docs/tracked.md")).await;
-    let after = std::fs::read_to_string(&augmented).unwrap();
-    assert!(
-        after.contains("body text") && !after.contains("changed text"),
-        "an augmented artifact's file is a rendered snapshot and must refuse a direct edit — \
-         if it landed, the server never installed the augmentation oracle (BL-33).\nreply: {reply}\nfile:\n{after}"
-    );
-    assert!(
-        reply.contains("augmented"),
-        "the refusal must say why, so the caller reaches for `doc(update)`: {reply}"
     );
 }

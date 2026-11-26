@@ -337,52 +337,29 @@ Watch for decoy tables: that same file has `| BL-` rows at six other line ranges
 all inside `## History` sections. Diff against the *live* snapshot, not the first
 table that matches.
 
-**Do not restore every tracker to full params.** A params-rendered index is not a tracker's body:
-`render_template` projects params into `librarian(action="context")` only and writes nothing to
-disk, and a table row defines no citable token (`get_guide("librarian")` § *Reach for
-augmentation*). Restore
-in two tiers:
+**Restore the prompt only.** Codescout does not write augmentation params, so no tracker is
+restored to full params: `params`, `params_path` and `entry_collection` are refused, and a tracker's
+records live in a box (`codescout box <key> add`; the `migrating-trackers` skill moves an old ledger
+into one). `render_template` projects params into `librarian(action="context")` only and writes
+nothing to disk, and a table row defines no citable token (`get_guide("librarian")` § *Repeating
+rows live in a box*). Restore, per tracker:
 
-- **Tier 0 — the augmentation is CODE. Restore it verbatim; check for this first.**
-  A tracker written by a codescout action carries its augmentation in the binary via
-  `include_str!`, so the prompt and template are in the repo and recoverable
-  byte-for-byte with zero authoring. `legibility-backlog` is the known case —
-  `src/librarian/tools/legibility_scan/render_prompt.md` and `render_template.j2`,
-  `entry_collection: "candidates"`. Attach those exact bytes, then re-run the action
-  that owns it (`librarian(action="legibility_scan", write=true)`) to repopulate
-  params from the live engine.
+- **A tracker written by a codescout action carries its augmentation in the binary** via
+  `include_str!`, so its prompt and template are in the repo and recoverable byte-for-byte.
+  `legibility-backlog` is the known case: `src/librarian/tools/legibility_scan/render_prompt.md`
+  and `render_template.j2`. Attach the prompt and template exactly (`doc(action="augment",
+  id=…, augment={prompt, render_template})`). The owning action (`legibility_scan`) writes its
+  backlog as params and is refused, so it cannot repopulate it. **Verify byte-identity rather than
+  asserting it**: read both source files and the stored augmentation out of `catalog.db` and
+  compare.
+- **Every other tracker: `prompt` only.** Restores the `[LIVE]` standing-instruction block in
+  `librarian(action="context")` and clears the doctor check.
 
-  **The owning action does not self-heal**, so it will not do this for you: run
-  against an existing-but-unaugmented tracker, `legibility_scan` returns
-  `ok: true` *with* `tracker_error: "no augmentation for artifact … — call
-  doc(action=\"augment\") first"`. The create-and-augment path only fires when the tracker
-  does not exist.
+`merge=false` replaces the five shape fields (`prompt`, `params_schema`, `render_template`,
+`append_mode`, `history_cap`) and keeps the row's params and `entry_collection`: pass every shape
+field you want in the *same* call, since an omitted one silently resets.
 
-  **Verify byte-identity rather than asserting it** — read both source files and the
-  stored augmentation out of `catalog.db` and compare. That is what makes it
-  restoration instead of a close paraphrase.
-
-- **Tier A — `prompt` + `params` + `entry_collection`.** Only for trackers with a
-  *documented* `entry_filter` workflow. Find them by evidence, not memory:
-  ```
-  grep -rn 'entry_filter' docs/ CLAUDE.md --include='*.md'
-  ```
-  then intersect with the `augmentation_declared_but_absent` list.
-- **Tier B — `prompt` only.** Everything else. Restores the `[LIVE]` standing-instruction
-  block in `librarian(action="context")` and clears the doctor check.
-
-Follow `docs/conventions/retrofitting-trackers-for-filtering.md` for the Tier-A
-mechanics. Two constraints bite every time:
-
-- `merge=false` overwrites **all seven** caller-controlled fields. Pass `prompt`,
-  `params`/`params_path`, `params_schema`, `render_template` and `entry_collection`
-  in the *same* call — an omitted field silently resets to `None`.
-- Params ≳9 KB **cannot** be passed inline; the MCP result buffer caps the
-  round-trip, so it cannot be read back to re-emit either. Write the JSON to a file
-  and pass `params_path=` (read server-side). A prose-heavy 11-row table already
-  measured 8.8 KB in 2026-07.
-
-**Say so in your report when a Tier-B prompt is newly authored rather than
+**Say so in your report when a prompt is newly authored rather than
 recovered.** It is reconstruction from the body, not restoration of the original,
 and the distinction is not visible in the result.
 
@@ -430,7 +407,7 @@ Do not trust the steps; check the outcomes.
 index(action="verify")                 # git_sync.status, memories.missing_count → 0
 librarian(action="link_scan")          # edges_missing[0], edges_stale[0]
 librarian(action="doctor")             # augmentation_declared_but_absent → 0
-doc(action="get", id="<a Tier-A tracker>", entry_filter={"status":{"eq":"open"}})
+codescout box <key> find "<words>"          # an entry of a migrated ledger answers
 ```
 
 The last one is the real test: it is the call CLAUDE.md documents for browsing
@@ -499,7 +476,7 @@ and the **catalog**. Both bit during the 2026-08-28 pass.
 ## Related
 
 - `get_guide("tracker-conventions")` — what a box is, the citation grammar, the two entry lines (`**Valid:**`, `**Rests on:**`)
-- `get_guide("librarian")` — augmentation lifecycle, `merge` semantics, `params_path`
-- `docs/conventions/retrofitting-trackers-for-filtering.md` — Tier-A mechanics
+- `get_guide("librarian")` — augmentation lifecycle, `merge` semantics
+- `docs/conventions/retrofitting-trackers-for-filtering.md` — making entries filterable (a box)
 - `docs/issues/archive/2026-07-02-tool-usage-patterns-augmentation-lost.md` — the precedent restore
 - `docs/trackers/archive/bug-ledger-resume-2026-08-28-2026-10-30.md` — the handoff this process was derived from

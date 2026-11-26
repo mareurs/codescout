@@ -447,9 +447,8 @@ async fn update_on_the_old_path_is_unchanged() {
     );
 }
 
-/// The writes routed through `name_the_target` (`link`, `augment`, `update_entry`) name the file
-/// they wrote by `key` and `rel_path`, without `abs_path`, and `update_entry`'s ledger
-/// `artifact_id` goes because the key addresses the tracker.
+/// The writes routed through `name_the_target` (`link`, `augment`) name the file they wrote by
+/// `key` and `rel_path`, without `abs_path`.
 #[tokio::test]
 async fn name_the_target_on_the_derived_path_adds_key_and_rel_path_and_drops_abs_path_and_artifact_id(
 ) {
@@ -474,54 +473,11 @@ async fn name_the_target_on_the_derived_path_adds_key_and_rel_path_and_drops_abs
     let out = Artifact
         .call(
             &ctx,
-            json!({"action": "augment", "id": tracker, "merge": true,
-                   "augment": {"params": {"note": "x"}}}),
+            json!({"action": "augment", "id": tracker, "augment": {"prompt": "p"}}),
         )
         .await
         .unwrap();
     assert_eq!(out, named, "augment: {out}");
-
-    let out = Artifact
-        .call(
-            &ctx,
-            json!({"action": "update_entry", "id": tracker, "entry_collection": "items",
-                   "entry_id": "F-1", "fields": {"t": "b"}}),
-        )
-        .await
-        .unwrap();
-    assert!(
-        out.get("artifact_id").is_none() && out.get("abs_path").is_none(),
-        "update_entry: {out}"
-    );
-    assert_eq!(out["key"], json!("t"), "{out}");
-    assert_eq!(out["rel_path"], json!(TRACKER_REL), "{out}");
-    assert_eq!(
-        out["entry_id"],
-        json!("F-1"),
-        "the entry token stays: {out}"
-    );
-}
-
-/// `update_entry`'s `artifact_id` follows the reference rule as `append_entry`'s does: gone where
-/// the key addresses the tracker, kept (hex) where another file holds the key.
-#[tokio::test]
-async fn update_entry_artifact_id_follows_the_reference_rule() {
-    let args = |tracker: &str| {
-        json!({"action": "update_entry", "id": tracker, "entry_collection": "items",
-               "entry_id": "F-1", "fields": {"t": "b"}})
-    };
-
-    let (_tmp, _root, ctx, tracker) = ledger_checkout(&[]);
-    let out = Artifact.call(&ctx, args(&tracker)).await.unwrap();
-    assert!(out.get("artifact_id").is_none(), "unique key: {out}");
-    assert_eq!(out["key"], json!("t"), "{out}");
-
-    let (_tmp, _root, ctx, tracker) = ledger_checkout(&[("docs/elsewhere/t.md", "# t\n")]);
-    let out = Artifact.call(&ctx, args(&tracker)).await.unwrap();
-    assert_eq!(out["artifact_id"], json!(tracker), "shared key: {out}");
-    assert_eq!(out["key"], json!("t"), "{out}");
-    assert_eq!(out["rel_path"], json!(TRACKER_REL), "{out}");
-    assert!(out.get("abs_path").is_none(), "{out}");
 }
 
 /// A write routed through `name_the_target` (`augment`, a plain `link`) to a file whose key

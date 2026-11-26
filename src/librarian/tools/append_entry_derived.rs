@@ -4,7 +4,7 @@
 //! the checkout's derived index, with its cites, in one index read. A ledger the index does not hold
 //! (a hex id only the old catalog holds) takes the old arm unchanged.
 //!
-//! **A prose ledger** (no `entry_collection`) allocates from its file alone
+//! **A prose ledger** allocates from its file alone
 //! ([`entry_alloc::allocate`]: one past the largest of the body's ids and the committed mark;
 //! `entry_reservation` is neither read nor written). Every refusal runs first; then one file write
 //! carries the section, its index row and the mark (or the mark alone for a reserve-only call, I-7),
@@ -16,22 +16,13 @@
 //! nothing is written (O-2). The checkout write lock `Artifact::call` holds (R22, R27) is what
 //! keeps two writers of one ledger from reading the same maximum.
 //!
-//! **A params ledger** (`entry_collection`) keeps its params in the old catalog (R21, R16): in the
-//! main checkout `ensure_old_row` gives the ledger its row (and a declared sidecar's augmentation),
-//! an augmentation is required, and the old catalog's `augmentation::append_entry` runs unchanged on
-//! that row, its file write under the catalog lock (R21's named exception); in a linked worktree the
-//! call is refused naming the main checkout.
-//!
 //! The answer names the ledger by `key` and `rel_path`, with `artifact_id` only where the key
 //! cannot address it ([`super::written_names`]). No refusal names an absolute path or `reindex`.
 
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::old_row::{
-    ensure_old_row, refresh_old_row_if_present, refuse_catalog_only_in_worktree,
-    refuse_without_augmentation, OldRowFacts,
-};
+use super::old_row::{ensure_old_row, refresh_old_row_if_present, OldRowFacts};
 use super::write_target::{resolve_in, resolve_many, WriteResolution, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::augmentation::{self, PendingSection};
@@ -55,7 +46,6 @@ pub(super) struct Request<'a> {
     /// The ledger's key field, as typed.
     pub id: &'a str,
     pub id_prefix: &'a str,
-    pub entry_collection: Option<&'a str>,
     pub entry: Value,
     pub cites: &'a [String],
     pub section: Option<&'a PendingSection>,
@@ -83,13 +73,7 @@ pub(super) async fn call(
     let Some(WriteResolution::Derived(target)) = resolved.pop() else {
         return Ok(None);
     };
-    match req.entry_collection {
-        Some(collection) => {
-            drop(fresh);
-            append_params(ctx, project, &target, collection, req).map(Some)
-        }
-        None => append_prose(ctx, project, fresh, &target, req).map(Some),
-    }
+    append_prose(ctx, project, fresh, &target, req).map(Some)
 }
 
 /// Resolve the cite `raw` over the index read `fresh` (R23), in the order the old arm tries its
@@ -377,55 +361,6 @@ fn undone(twin: &TwinWrite, e: anyhow::Error) -> anyhow::Error {
         }),
         Err(e) => twin.undo(&WHAT, format!("{e:#}")),
     }
-}
-
-/// The params path (R21, R16): refused in a linked worktree; in the main checkout the ledger's row
-/// through [`ensure_old_row`], an augmentation required, then the old catalog's
-/// `augmentation::append_entry` on that row, unchanged.
-fn append_params(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    target: &WriteTarget,
-    collection: &str,
-    req: Request<'_>,
-) -> Result<Value> {
-    let rel = target.rel_path.as_str();
-    if project.main_root.is_some() {
-        return Err(refuse_catalog_only_in_worktree(
-            "append_entry",
-            rel,
-            "a params entry",
-        ));
-    }
-    let facts = OldRowFacts::read(ctx, &target.abs_path, rel, "repo")?;
-    let (row_id, outcome) = {
-        let mut cat = ctx.catalog.lock();
-        let ensured = ensure_old_row(&mut cat, ctx, &facts)?;
-        if augmentation::get(&cat, &ensured.id)?.is_none() {
-            return Err(refuse_without_augmentation(
-                "append_entry",
-                target,
-                "an augmentation with an entry_collection",
-            ));
-        }
-        let _armed = super::arm_write_roots(ctx, &cat);
-        let outcome = augmentation::append_entry(
-            &mut cat,
-            &ensured.id,
-            collection,
-            req.id_prefix,
-            req.entry,
-            req.cites,
-            req.section,
-        )?;
-        (ensured.id, outcome)
-    };
-    let mut out = super::append_entry::params_answer(outcome, &row_id);
-    if let Some(obj) = out.as_object_mut() {
-        obj.remove("artifact_id");
-    }
-    name_ledger(ctx, project, target, &row_id, &mut out);
-    Ok(out)
 }
 
 /// Name the ledger in `out` by `key` and `rel_path`, and by `artifact_id` (`id`) only where the key

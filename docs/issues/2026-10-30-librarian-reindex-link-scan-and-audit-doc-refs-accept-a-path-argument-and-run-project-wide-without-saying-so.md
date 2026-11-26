@@ -22,7 +22,7 @@ Three `librarian` actions accepted `path="<one file>"` without an error and then
 ## Symptom (Effect)
 All three observed on 2026-10-30, branch `experiments`, in one session:
 
-- `librarian(action="reindex", path="docs/trackers/friction-deep-dive-2026-10.md")` ran for more than 120 seconds (the harness moved it to the background). Its result: `"added": 11, "updated": 14, "removed": 39, "unchanged": 2176`, `"scope": "project"`, and `"rel_path": "docs/trackers/friction-deep-dive-2026-10.md"` echoed. The 39 removals equal the 39 `missing_file` findings that `doctor` had listed for stale `.claude/worktrees/agent-*` rows.
+- `librarian(action="reindex", path="docs/research/2026-10-26-friction-deep-dive.md")` ran for more than 120 seconds (the harness moved it to the background). Its result: `"added": 11, "updated": 14, "removed": 39, "unchanged": 2176`, `"scope": "project"`, and `"rel_path": "docs/research/2026-10-26-friction-deep-dive.md"` echoed. The 39 removals equal the 39 `missing_file` findings that `doctor` had listed for stale `.claude/worktrees/agent-*` rows.
 - `librarian(action="link_scan", path="docs/trackers/archive/resume-tool-surface-structural-mechanisms.md")` returned the project-wide counts: `ambiguous[50 of 664]`, `dangling[50 of 702]`, `cross_repo[50 of 96]`, the same as the unscoped run.
 - `librarian(action="audit_doc_refs", path="docs/trackers/archive/resume-queue-index.md")` returned `n_files_scanned=2901`, `n_refs_found=90458`, and the hint "narrow with paths=[...]".
 

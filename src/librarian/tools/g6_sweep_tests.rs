@@ -8,7 +8,7 @@
 //! `get`, structured `find` (its items and the claim hint), `graph` (citations, an event node and
 //! a `mutates` edge), `state_at` (a `**Supersedes:**` relation), `workspace_state_at` (through
 //! the `librarian` tool), `event_create` and `event_list` (an event with `also_mutates`), and the
-//! writes `create`, `update`, `augment`, `append_entry`, `update_entry` and `link` (a
+//! writes `create`, `update`, `augment`, `append_entry` and `link` (a
 //! `supersedes` link), and last the derived `link_scan` report over a document that quotes a
 //! 16-hex id in prose. `get` also runs by the hex id, so its `id_note` echo is reached, and on
 //! the created document, whose frontmatter holds its hex id.
@@ -140,8 +140,6 @@ const OWNED: &[&str] = &[
     "/augment/abs_path",
     "/append_entry/artifact_id",
     "/append_entry/abs_path",
-    "/update_entry/artifact_id",
-    "/update_entry/abs_path",
     "/link/id",
     "/link/abs_path",
     "/link/superseded/id",
@@ -387,8 +385,7 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
         "augment",
         doc(
             ctx,
-            json!({"action": "augment", "id": "ledger", "merge": true,
-                   "augment": {"params": {"note": "x"}}}),
+            json!({"action": "augment", "id": "ledger", "augment": {"prompt": "p"}}),
         )
         .await,
     );
@@ -398,15 +395,6 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
             ctx,
             json!({"action": "append_entry", "id": "ledger", "id_prefix": "R",
                    "anchor_heading": "## Template", "title": "second", "body": "b"}),
-        )
-        .await,
-    );
-    put(
-        "update_entry",
-        doc(
-            ctx,
-            json!({"action": "update_entry", "id": "ledger", "entry_collection": "items",
-                   "entry_id": "F-1", "fields": {"t": "b"}}),
         )
         .await,
     );
@@ -614,7 +602,6 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
         ("/update/key", "gamma"),
         ("/augment/key", "ledger"),
         ("/append_entry/key", "ledger"),
-        ("/update_entry/key", "ledger"),
         ("/link/superseded/key", "prior-plan"),
         ("/doctor_row/key", "open-bug"),
         ("/doctor_row/path", BUG),

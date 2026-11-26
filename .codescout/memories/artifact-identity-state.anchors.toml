@@ -10,10 +10,6 @@ path = "docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md"
 hash = "571d3dd838bd3347520266d1438ab29c98dc98a2c3db84fa704fa43295726cc3"
 
 [[anchors]]
-path = "docs/trackers/claim-decay.md"
-hash = "044dfdddaba5eddc51e91236df176da9509ad3e2ba77d9aa0a315d52fbc656dd"
-
-[[anchors]]
 path = "src/librarian/util.rs"
 hash = "97c6c4f8cd654640de965e3bb80fabd791065002eb308e6c162948b2b76d0e81"
 

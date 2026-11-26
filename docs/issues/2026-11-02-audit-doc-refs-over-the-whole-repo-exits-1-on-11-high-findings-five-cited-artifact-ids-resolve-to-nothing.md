@@ -34,8 +34,8 @@ A gate that runs the audit over the whole repository fails, and the failing find
 |---|---|
 | `1fb2cb7b4614e8b5` | `docs/evals/phase1b-local-classifier-preregistration.md:210` (as "bug `1fb2…`"), `docs/trackers/review-catches.md:89` |
 | `626ce2d3fa74dd7c`, `fb7592ff7c344255` | `docs/superpowers/plans/2026-09-09-doctor-per-project-isolation.md:1219` |
-| `82973a1e83aa069f` | `docs/trackers/archive/2026-09-21-codex-telemetry-research-handoff-2026-11-24.md:92`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md:97,112,148` |
-| `0ca7439866e8f2b6` | `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md:112,123,150` |
+| `82973a1e83aa069f` | `docs/trackers/archive/2026-09-21-codex-telemetry-research-handoff-2026-11-24.md:92`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md:97,112,148` |
+| `0ca7439866e8f2b6` | `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md:112,123,150` |
 
 The six files were last committed between 2026-09-28 and 2026-10-06 (`git log -1` per file). The prose around two of the ids calls them bugs.
 
@@ -69,7 +69,7 @@ The `jq` output above, five `doc(get)` answers, and `git log -S` results (empty)
 
 ## Fix
 
-Done for the three traced ids, on 2026-11-02, through the catalog: `doc(update_entry)` for the `RC-39` row of `docs/trackers/review-catches.md` (its `bug` field; the Index row resynced by itself), and `doc(update, body_edits)` with the new id in `docs/evals/phase1b-local-classifier-preregistration.md`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md` and `docs/trackers/archive/2026-09-21-codex-telemetry-research-handoff-2026-11-24.md`. A whole-repository `audit-doc-refs --fail-on high` then reports 2 high findings instead of 11, both for the untraced ids. Not done: those two. Options, none chosen: fence the list of ids in the plan as a deliberate mention (the audit then reports it at medium), or delete the two ids from the sentence. Both change prose of a dated plan, so I left it.
+Done for the three traced ids, on 2026-11-02, through the catalog: `doc(update_entry)` for the `RC-39` row of `docs/trackers/review-catches.md` (its `bug` field; the Index row resynced by itself), and `doc(update, body_edits)` with the new id in `docs/evals/phase1b-local-classifier-preregistration.md`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md` and `docs/trackers/archive/2026-09-21-codex-telemetry-research-handoff-2026-11-24.md`. A whole-repository `audit-doc-refs --fail-on high` then reports 2 high findings instead of 11, both for the untraced ids. Not done: those two. Options, none chosen: fence the list of ids in the plan as a deliberate mention (the audit then reports it at medium), or delete the two ids from the sentence. Both change prose of a dated plan, so I left it.
 
 ## Tests added
 

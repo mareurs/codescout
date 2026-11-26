@@ -1003,7 +1003,7 @@ jobs:
       # The one job that DOES install a toolchain, because it must not use the pinned
       # one. `rust-version = "1.99"` in Cargo.toml is the promise; this job is the only
       # thing that checks it. Policy 2026-11-05: the project tracks the newest stable
-      # (docs/trackers/rust-toolchain-upgrade.md), so the MSRV is the current minor and
+      # (docs/research/2026-11-05-rust-toolchain-upgrade.md), so the MSRV is the current minor and
       # moves with the pin. The job name is a required-check name on GitHub if branch
       # protection lists it: renaming it there is the operator's step, not this file's.
       - uses: dtolnay/rust-toolchain@master

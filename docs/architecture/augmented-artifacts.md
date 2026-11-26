@@ -6,7 +6,7 @@ auto-maintained synthesis between them. Used by `audit_doc_refs`,
 state I cannot summarize in prose" surface.
 
 This page is the mental model. The implementation lives in
-`src/librarian/catalog/augmentation.rs` (catalog DB row, merge_params
+`src/librarian/catalog/augmentation.rs` (catalog DB row, schema
 validation) and `src/cli/mod.rs::artifact_augment` (CLI entry); the tool
 surfaces are `doc(action="augment")`, `doc(action="gather")` / `doc(action="list_stale")`, and
 `doc(action="update", commit_refresh=true)`.
@@ -71,8 +71,8 @@ An augmented artifact has **three controllable channels**:
 | Channel | Where it lives | Lifecycle | Edited by |
 |---|---|---|---|
 | **Body** | The `.md` file on disk | Written by whoever edits it — **never auto-rendered from params** | Auto-render OR human via `edit_file` |
-| **Params** | Catalog DB row (`augmentations.params`) | Mutated via `doc(action="augment", merge=true, augment={params: ...})` or by the producing tool | Programmatic only — never hand-edit a managed file's params via filesystem |
-| **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction for `doc(action="gather")` | `doc(action="augment", merge=false, augment={prompt: ..., params: ...})` to replace |
+| **Params** | Catalog DB row (`augmentations.params`) | Not written: codescout does not write augmentation params; the params an older ledger holds are read-only | Read with `doc(get)` |
+| **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction for `doc(action="gather")` | `doc(action="augment", merge=false, augment={prompt: ...})` to replace |
 
 Plus four optional fields stored alongside the prompt:
 
@@ -84,30 +84,21 @@ Plus four optional fields stored alongside the prompt:
 - `history_cap` — max number of `## YYYY-MM-DD` sections to retain in
   append-mode bodies.
 
-## Why some markdown is "managed" (refuses direct read/edit)
+## Which markdown refuses a direct edit
 
-When an artifact has an augmentation, `read_file` and `edit_file`
-refuse to touch the file directly. The rationale: the body is **not the
-source of truth** — params are. A direct edit would either be silently
-overwritten by the next refresh, or would create a body that doesn't
-match the params (leading to confusion about which is canonical).
-
-The error redirects to the artifact tools:
+`edit_file` refuses a **ledger**: a document that declares an `entry_prefix`, whose `PREFIX-N` counter
+the server allocates. An augmented document with no `entry_prefix` is read and edited directly,
+and the catalog follows the file. The refusal redirects to the artifact tools:
 
 ```
-'docs/trackers/doc-ref-audit.md' is a librarian-managed artifact —
-do not read or edit it directly
-
 Use artifact tools instead:
 • Read:   doc(action="get", id="<id>")
-• Find:   doc(action="find", semantic="<topic>")
 • Edit:   doc(action="update", id="<id>", patch={...})
 ```
 
-The gate is intentional friction — it forces you through a path that
-respects the params/body distinction.
-
-
+A tracker's repeating records live in a box (`codescout box <key> add`), not in params: codescout
+does not write augmentation params, and the params an older ledger still holds stay readable
+(`doc(get)`, `entry_filter`) until that ledger is moved.
 
 ## Body editing surfaces — `body_edits` vs. `body`
 
@@ -207,9 +198,8 @@ the file or from `git show <sha>:<path>`.
 
 | Call shape | What happens |
 |---|---|
-| `doc(action="augment", id, augment={prompt: ..., params: ...})` (merge=false, default) | **Full replace.** Overwrites ALL six caller-controlled fields: prompt, params, render_template, params_schema, append_mode, history_cap. Fields you omit silently reset to None / false. |
-| `doc(action="augment", id, merge=true, augment={params: {...}})` | **Params-only patch.** RFC 7396 merge-patch into existing params. Prompt and other fields unchanged. |
-| `doc(action="augment", id, merge=true, augment={params: {key: null}})` | **Delete a params key.** RFC 7396 semantics: null deletes. |
+| `doc(action="augment", id, augment={prompt: ...})` (merge=false, default) | **Replace the shape.** Overwrites the five shape fields: prompt, render_template, params_schema, append_mode, history_cap. Fields you omit silently reset to None / false; the row's params and `entry_collection` are kept. |
+| `doc(action="augment", id, merge=true, augment={render_template: ...})` | **Sibling patch.** Only the fields you pass change; the rest are kept. `params`, `params_path` and `entry_collection` are refused. |
 | `doc(action="gather", id)` | **Read-only gather** — collects context for an LLM to synthesize. Does NOT write. The caller must follow up with `doc(update, commit_refresh=true)`. |
 | `doc(update, id, commit_refresh=true)` | Records that a refresh cycle completed. Updates `last_refreshed_at` and optionally bumps body. |
 
@@ -264,7 +254,7 @@ disk or on a git host. Never make `params` the canonical home for entries that
 are cited by id: `link_scan` derives an entry token's definition from a
 **heading** and nothing else, so a params row defines no token. Params are for
 lifecycle state; the body heading is the entry's identity. See
-`get_guide("librarian")` § *Reach for augmentation* and
+`get_guide("librarian")` § *Repeating rows live in a box* and
 `docs/manual/src/concepts/entry-citations.md`.
 
 ## Worked examples
@@ -289,11 +279,9 @@ read_file("@tool_*", json_path="$.augmentation.params")
 
 ### `tool-usage-patterns` — id `f2ecdd76a6189efb`
 
-- **Body** (`docs/trackers/tool-usage-patterns.md`): full markdown prose,
-  ~200+ lines. Per-observation analysis.
-- **Params**: structured `observations` array — id, tool, verdict, prompt
-  gap, status — per T-N entry.
-- **Prompt**: refreshes the top-of-body table from `observations`.
+Its observations are entries of the box `tool-usage-patterns` (`docs/boxes/quality/tool-usage-patterns/`),
+one file per T-N, with the verdict as a line of the entry. The params that the augmentation held stay
+readable in the catalog; codescout writes no params.
 - **`render_template`**: projects `observations[]` into a table that appears in
   the `librarian(action="context")` bundle. **It is not in the file.**
 
@@ -311,9 +299,9 @@ instead of headings contributed roughly thirty.
 
 ## Common gotchas
 
-- **Silent param wipe** (the `merge=false` foot-gun) — see lifecycle table
+- **Silent shape reset** (the `merge=false` foot-gun: omitted `render_template` and `params_schema` reset) — see lifecycle table
   above. Always prefer `merge=true` when patching.
-- **The body file looks unchanged after a params update** — that is the designed
+- **The body file looks unchanged after the stored data changes** — that is the designed
   behaviour, not a stale render. The stored `render_template` is projected into
   `librarian(action="context")`, never into the file, and the refresh path does
   not consume it at all. A refresh cycle cannot fix this because there is nothing
@@ -354,9 +342,8 @@ Do NOT augment when:
 ## Pointers
 
 - Tool surfaces: `doc(action="augment")`, `doc(action="gather")` / `doc(action="list_stale")`, `doc(update, commit_refresh=true)`
-- Implementation: `src/librarian/catalog/augmentation.rs` (row + merge + schema validation)
-- Schema: `params_schema` is enforced on every merge via `merge_params`
-  (see `src/librarian/catalog/augmentation.rs::merge_params`)
+- Implementation: `src/librarian/catalog/augmentation.rs` (row + schema validation)
+- Schema: `params_schema` is checked against the row's params on every merge and replace
 - Templates: MiniJinja syntax with `params` as the sole top-level binding
 - Two reference artifacts: `f1312ba0f324b049` (doc-ref-audit),
   `f2ecdd76a6189efb` (tool-usage-patterns)

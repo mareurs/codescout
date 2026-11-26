@@ -12,18 +12,15 @@ status_since: 2026-11-25
 **What is open.** Three commits of plan `docs/superpowers/plans/2026-11-25-help-ranking-and-size-line.md` passed their Opus reviews with no Critical or Important finding and left these Minor findings.
 
 **Task 1 (`ea20833aa`, help text, ranked `related`, reachable tests).**
-- The tie order of the ranked `related` list (newest first, then key ascending, from `listing::rows`) is not pinned: add `related[1] == keys[2]` and `related[2] == keys[4]` to the ranking test in `boxes.rs`.
-- In a default box, an add whose `distinct_from` names two or more holders now lists them by word score, not in box order: an improvement, not pinned, not in the commit message.
-- Wording: the `add` summary in `core.rs` says "the anchor matches that were filed", which reads as if this add filed the holders, and the `distinct_from` clause now trails the shared-kind case; the doc comment of `file_decision` (`decisions.rs` about 726-728) reads as if `NearDuplicate` were the related item.
-- The fixture `let_findings_share_anchors` has `anchored_kinds: [finding]` only; the refusal test adds a `note` with an anchor, which a CLI add refuses earlier. Use `[finding, note]`.
-- The CLI test of a shared-kind add does not assert that the second file exists.
+- Done in `147917bf1` and `b18c1509b`: the tie order of the ranked `related` list is pinned (`related[1] == keys[2]`, `related[2] == keys[4]`: key ascending, not newest first); the fixture `let_findings_share_anchors` lists `note` in `anchored_kinds`; the CLI shared-kind add test asserts the second file exists; the `add` summary in `core.rs` and the doc comment of `file_decision` are reworded.
+- Open: in a default box, an add whose `distinct_from` names two or more holders lists them by word score, not in box order: an improvement, not pinned by a test.
 
 **Task 2 (`4d70004f4`, `b27a612d7`, the size line).**
-- The size line sits before the `attached:` lines in `add` and after them in `now` and `edit` (`with_files`): two orders for one line.
-- Test gaps: the `edit` text test uses `starts_with`; the no-commit branch of `changed()`, `Step::NotRecorded`, a capped `add` in a batched box and any capped call with `--attach` are untested; the assertion in `tests/cli_box.rs` checks only the prefix `bytes: ` and the suffix ` of 200`, never the number.
+- Done in `b18c1509b`: the size line follows the key before the `attached:` lines in `add`, `now` and `edit`, with a test for `edit --attach` in a capped box.
+- Test gaps, open: the `edit` text test uses `starts_with`; the no-commit branch of `changed()`, `Step::NotRecorded`, a capped `add` in a batched box and a capped `add --attach` are untested; the assertion in `tests/cli_box.rs` checks only the prefix `bytes: ` and the suffix ` of 200`, never the number.
 - `close` and `edit --title/--field` print no size line (the domain carries the fields for `close`, `boxes.rs` about 1393): a one-token gate change if wanted.
 - Test-only visibility widened: `FakeDoor::split`, `capped_box_k`.
 
 **Process.** The gate caught an integration test (`tests/cli_box.rs`) that the first round of Task 2 never ran, because the brief named lib tests only. A change to a CLI answer needs `--test cli_box` in the brief and in the reviewer's checks.
 
-**What would close it.** One small change for the first two Task 1 bullets and the file-count assertion, or a ruling that the rest stay as noted.
+**What would close it.** The test gaps of Task 2 and the one unpinned `distinct_from` ordering, or a ruling that they stay as noted; the `close` and `edit --title/--field` size line and the widened test visibility need a ruling.

@@ -716,6 +716,59 @@ gate_rustflags_apply() {
     echo "$who: CARGO_ENCODED_RUSTFLAGS is set once from .cargo/config.toml, so a checkout under another one builds the same artifact hashes as the main checkout (CODESCOUT_GATE_RUSTFLAGS=off keeps the merge of the config files)" >&2
 }
 
+# disk_budget_admit <who> <pool> — admit the disk lease that is held now (SLOT, SLOT_FD) against the pool
+# budget. In MiB: committed = the size of every slot of the pool + for each HELD slot (the new lease
+# included) max(0, COLD - its size), the growth a cold build still owes. It fits when committed <=
+# CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 32768).
+# 25 Nov 2026: four held slots grew 26 to 99 GiB in 34 minutes, and no rule looked at the other leases.
+# When it does not fit, FREE slots other than the new one are emptied, largest first, each under its own
+# lock and whatever its age or number, until it fits. A held slot is never touched. BUDGET=0 turns the rule
+# off. Returns 0 admitted, 1 over budget (says so on stderr), 2 a setting that is not a whole number.
+disk_budget_admit() {
+    local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-32768}"
+    local pair name val lock n fd dir size committed=0 held=0 free=""
+    for pair in "CODESCOUT_GATE_DISK_BUDGET_MB:$budget" "CODESCOUT_GATE_DISK_COLD_MB:$cold"; do
+        name="${pair%%:*}"; val="${pair#*:}"
+        case "$val" in ''|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*)
+            echo "$who: $name must be a whole number of MiB with at most 12 digits, got '$val'; nothing was run" >&2
+            return 2 ;;
+        esac
+    done
+    budget=$((10#$budget)); cold=$((10#$cold))
+    [ "$budget" -gt 0 ] || return 0
+    for lock in "$pool/slot-"[0-9]*.lock; do
+        [ -e "$lock" ] || continue
+        n="${lock##*/slot-}"; n="${n%.lock}"; dir="$pool/slot-$n"
+        size=0; [ ! -d "$dir" ] || size=$(du -sm "$dir" 2>/dev/null | cut -f1)
+        size="${size:-0}"; committed=$((committed + size))
+        if [ "$n" = "$SLOT" ]; then :
+        else
+            exec {fd}>"$lock" || continue
+            if flock -n "$fd"; then exec {fd}>&-; [ ! -d "$dir" ] || free="$free$size:$n"$'\n'; continue; fi
+            exec {fd}>&-
+        fi
+        held=$((held + 1))
+        [ "$size" -ge "$cold" ] || committed=$((committed + cold - size))
+    done
+    if [ "$committed" -gt "$budget" ]; then
+        while IFS=: read -r size n; do
+            [ -n "$n" ] || continue
+            [ "$committed" -gt "$budget" ] || break
+            exec {fd}>"$pool/slot-$n.lock" || continue
+            if flock -n "$fd"; then
+                echo "$who: the disk pool is over its budget; reclaimed free slot slot-$n (${size}M) (CODESCOUT_GATE_DISK_BUDGET_MB)" >&2
+                slot_remove_dir "$pool/slot-$n"
+                committed=$((committed - size))
+            fi
+            exec {fd}>&-
+        done < <(printf '%s' "$free" | sort -t: -k1,1nr)
+    fi
+    [ "$committed" -gt "$budget" ] || return 0
+    echo "$who: the disk pool needs ${committed}M (slot sizes, and the growth $held held slot(s) still owe at ${cold}M per cold build), over the ${budget}M budget (CODESCOUT_GATE_DISK_BUDGET_MB, CODESCOUT_GATE_DISK_COLD_MB); no free slot is left to empty; nothing was run" >&2
+    gate_pool_event disk_refused who="$who" committed_mb="$committed" budget_mb="$budget" held="$held"
+    return 1
+}
+
 # lease_gate_target <who> [slot] — lease a cargo target dir and export CARGO_TARGET_DIR. Sets
 # GATE_POOL and GATE_TIER (ram|disk). <slot> is:
 #   (none)   the lowest free RAM slot when the opt-in RAM tier is configured and admitted,
@@ -730,7 +783,9 @@ gate_rustflags_apply() {
 # another checkout. An UNNAMED RAM lease is then admitted against the pool budget (ram_pool_fits), idle
 # RAM slots being emptied oldest lease first to make room; when it still does not fit, it releases the
 # RAM slot and goes to disk, saying why. A named ram-N slot is never budgeted, never empties a
-# neighbour and is never refused for budget. Whether the RAM tier is configured is read off the RETURN CODES of
+# neighbour and is never refused for budget. An UNNAMED disk lease is admitted against the pool budget
+# (disk_budget_admit): free slots are emptied to make room, and when the pool still does not fit the
+# lease returns 2, running nothing. A named disk slot N is never budgeted. Whether the RAM tier is configured is read off the RETURN CODES of
 # ram_tier_load_config and ram_tier_admit, never off the RAM_* globals: after a refusal they
 # keep stale values.
 lease_gate_target() {
@@ -798,6 +853,15 @@ lease_gate_target() {
         # Three is the most concurrent gate runs observed on this machine.
         slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 3 "$SLOT_DIR" slot_remove_dir || return 2
         lease_evict_lessee "$who"
+        # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
+        if [ -z "$slot" ]; then
+            rc=0; disk_budget_admit "$who" "$GATE_POOL" || rc=$?
+            if [ "$rc" -ne 0 ]; then
+                exec {SLOT_FD}>&-
+                unset SLOT SLOT_DIR SLOT_FD
+                return 2
+            fi
+        fi
     fi
     # Build settings of a KEPT RAM lease (spec 5): they halve a slot and drop `incremental`, the main
     # source of slot growth. They come AFTER the pool block, so a RAM lease given up above never carries

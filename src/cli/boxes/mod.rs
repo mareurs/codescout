@@ -2595,10 +2595,11 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["issues", "runtime", "worklog"]);
+        assert_eq!(names, ["constitution", "issues", "runtime", "worklog"]);
         assert_eq!(v["templates"][0]["origin"], "builtin");
         assert_eq!(v["templates"][1]["origin"], "builtin");
         assert_eq!(v["templates"][2]["origin"], "builtin");
+        assert_eq!(v["templates"][3]["origin"], "builtin");
         assert_eq!(v["broken"], serde_json::json!([]));
     }
 

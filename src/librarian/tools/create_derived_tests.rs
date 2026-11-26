@@ -644,7 +644,7 @@ async fn a_derived_create_with_augment_writes_the_augmentation() {
     create(
         &ctx,
         json!({"rel_path": "docs/t.md", "kind": "tracker", "title": "T", "body": "b",
-               "augment": {"prompt": "refresh me", "params": {"items": []}}}),
+               "augment": {"prompt": "refresh me"}}),
     )
     .await
     .unwrap();
@@ -656,7 +656,6 @@ async fn a_derived_create_with_augment_writes_the_augmentation() {
     .unwrap()
     .expect("the augmentation is on the row");
     assert_eq!(aug.prompt, "refresh me");
-    assert_eq!(aug.params, r#"{"items":[]}"#);
 }
 
 /// R24: `repo` can name another repository, so a create that names one takes the old arm: the

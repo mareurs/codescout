@@ -118,11 +118,11 @@ title: 'IL-3 retirement: run to completion, pipe the capture, return a handle to
 
 ### Task 6: Prompt surfaces, trackers, spec status
 
-**Files:** `src/prompts/` (and `.codescout/system-prompt.md`), `docs/PROGRESSIVE_DISCOVERABILITY.md`, `docs/trackers/run-command-pipeline.md`, the spec, `docs/architecture/companion-plugin.md`.
+**Files:** `src/prompts/` (and `.codescout/system-prompt.md`), `docs/PROGRESSIVE_DISCOVERABILITY.md`, `docs/research/2026-05-18-run-command-pipeline.md`, the spec, `docs/architecture/companion-plugin.md`.
 
 - [ ] **Step 1: Find every statement of the old rule** — `grep -rn "unbounded run_command\|IL-3\|IL3" src/prompts .codescout/system-prompt.md docs/PROGRESSIVE_DISCOVERABILITY.md docs/manual docs/architecture/companion-plugin.md`. Rewrite each: foreground pipes ending in a terminal filter are allowed and return `unfiltered_output`; background pipes keep the refusal.
 - [ ] **Step 2: Apply `src/prompts/README.md`** — bump `ONBOARDING_VERSION` if its rule says so; run `scripts/with-slot.sh cargo test --lib prompts`; expected PASS.
-- [ ] **Step 3: Record it** — add a "Tracker updates" entry in `docs/trackers/run-command-pipeline.md` (one-tap case of R3; gate retired for foreground); set the spec's status to implemented.
+- [ ] **Step 3: Record it** — add a "Tracker updates" entry in `docs/research/2026-05-18-run-command-pipeline.md` (one-tap case of R3; gate retired for foreground); set the spec's status to implemented.
 - [ ] **Step 4: Commit** — `docs: IL-3 is retired for foreground pipes`.
 - **Not in this plan (separate repo, shared-checkout rules apply):** the companion plugin's SessionStart text ("Never pipe unbounded run_command output") and the header of the parked `il3-deny-hook.sh`. Tell marius.
 

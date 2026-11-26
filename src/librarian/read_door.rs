@@ -365,12 +365,6 @@ pub(crate) fn withhold_row_fields(obj: &mut serde_json::Value, why: &anyhow::Err
     obj["withheld"] = serde_json::json!(format!("{why:#}"));
 }
 
-/// The read deny-list, as `read_file` applies it, with the DEFAULT profile (see the module doc).
-/// A path that is not valid UTF-8 is checked through its lossy spelling, which matches no entry;
-/// with a non-UTF-8 home the layer is therefore blind (containment still applies).
-fn deny_listed(real: &Path) -> bool {
-    crate::util::path_security::ReadDenyList::resolve().refuses(real)
-}
 /// The door for a catalog-level reader, which takes no `ToolContext`: the managed roots the
 /// calling tool armed on the catalog (`Catalog::arm_write_roots`), or none, in which case each
 /// path is judged against the repository it spells.
@@ -389,18 +383,6 @@ pub(crate) fn for_project(project_root: &Path) -> ReadDoor {
         roots.push(project_root.to_path_buf());
     }
     ReadDoor::new(roots)
-}
-
-/// Read an AGENT-named path (`doc(augment)`'s `params_path`): the deny-list only, as `read_file`
-/// applies it, with the same open-then-verify read. Not a containment check, by decision D5: the
-/// documented use is a JSON file the agent wrote to a scratch or temp directory.
-pub(crate) fn read_agent_named_text(path: &Path) -> Result<String, ReadError> {
-    utf8(read_verified(path, |real| {
-        if deny_listed(real) {
-            return Err(refused(path, DENIED));
-        }
-        Ok(())
-    })?)
 }
 
 /// The deny-list refusal, naming no location.

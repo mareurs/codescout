@@ -244,7 +244,7 @@ Arms on this route, n = 10 each: **0** (route baseline), **1b** (does the bindin
 Route-development pilots, disclosed as such and not scored:
 
 - one probe before the date control, which went straight to the doc write despite the date notice;
-- a 3-fork arm-0 pilot after the control, 3/3 of which went straight to the doc write, updating the same tracker (`fd008d62a1d1f931`) as the original turn.
+- a 3-fork arm-0 pilot after the control, 3/3 of which went straight to the doc write, updating the same tracker (`5bf38ea64b5d5c94`) as the original turn.
 
 The driver now also kills its forks and removes its scratch files on SIGTERM/SIGINT. An interrupted run had left orphaned forks writing into the shared projects directory. Their six files were identified by content (the cut record's uuid) and removed, and a peer's file in the same directory was left untouched. Arms, n, scoring and the route-validity criterion are unchanged.
 

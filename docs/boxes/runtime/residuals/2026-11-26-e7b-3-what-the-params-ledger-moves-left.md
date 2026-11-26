@@ -1,0 +1,22 @@
+---
+kind: entry
+status: open
+title: 'e7b-3: what the params-ledger moves left'
+created: 2026-11-26
+entry_kind: residual
+log:
+- '2026-11-26 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+status_since: 2026-11-26
+---
+
+**What:** E7b-3 moved six params ledgers into boxes (`claim-decay`, `system-retrospective-improvements`, `tool-usage-patterns`, `review-catches`, `provenance-subsystem`, `open-issue-work-queue`: 270 entries, each verified 1:1 by `docs/research/data/2026-11-26-e7b3-ledger-to-box.py verify`), archived `codex-pilot-checks-2026-10-13`, and retired the research index. This is what remains.
+
+**Archived ledgers whose sidecar still tells a session to run `append_entry` with `entry_collection` (refused since E7b-2):** `fable-tuning-findings`, `fable-tuning-tasks`, `structural-debt-refactor`, `tracker-management-redesign` (and `test-escape-hardening`, `iron-law-gate-firing-audit`, which declare an `entry_collection` without an instruction). Their documents are under `docs/trackers/archive/`, so nobody writes them. Remove the six sidecars with the E8 migration, or earlier if a session reads one.
+
+**Five `Bug:` lines hold a fenced dead id.** BL-16, BL-38, BL-65, BL-75 and BL-77 of the box `open-issue-work-queue` cite bug ids whose files moved or were archived. The script fenced them to keep the record verbatim (the `dead` map in the script). To make them pointers, map each id to the key of the bug in the box `bugs`.
+
+**`legibility-backlog` (106 params entries) is dormant:** its writers `legibility_scan` and `audit_doc_refs` are refused (E7b-2 R5, bug `2026-11-25-legibility-scan-and-audit-doc-refs-keep-their-state-as-augmentation`). It needs its own decision (box, or retire the feature in E8).
+
+**Other repositories** hold the same ledgers (stefanini `claim-decay` with 29 entries, mirela, researcher, whatsapp, PFA and a personal home). They migrate with the E8 migration run, not here.
+
+**Comments that cite the old paths** stay (E7b-2 policy: living documents only): `append_entry.rs` ledger-recipe tests, `adapter.rs`, `find.rs`, `format.rs`, `severity.rs`, `librarian_guard.rs` fixtures, and dated trackers and plans.

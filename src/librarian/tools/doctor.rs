@@ -6822,17 +6822,11 @@ fn scan_params_behind_body(
                 "{n} of {total} `{coll}` ids are anchored in the body but have no row in \
                      `params`: {shown}{suffix}. The body ran ahead of the catalog, so these \
                      entries are absent from `entry_filter` and every params-based query, and \
-                     the committed body is their only record. Neither `append_entry` nor \
-                     `update_entry` can repair it: the first always allocates the next free id \
-                     (folding the body's max in), so it mints a NEW row rather than the missing \
-                     ones, and the second only patches a row that already exists. Write the \
-                     whole collection instead — `doc(action=\"augment\", id=…, merge=true, \
-                     augment={{params: {{\"{coll}\": [ …every row… ]}}}})`, or the CLI's \
-                     `--params @<file>` past the inline budget — and note a params patch \
-                     REPLACES the array, so a partial one drops the rest. Read the collection \
-                     back first and check the row count after writing. Do NOT re-render the \
-                     body from `params`: that is `snapshot_drift`'s remedy and here it would \
-                     delete the newer record.",
+                     the committed body is their only record. Codescout does not write \
+                     params, so the missing rows cannot be added here: move the ledger into a \
+                     box (the `migrating-trackers` skill), where each of these entries becomes a \
+                     record. Do NOT re-render the body from `params`: that is \
+                     `snapshot_drift`'s remedy and here it would delete the newer record.",
                 n = unrowed.len(),
                 total = in_body.len(),
                 coll = ledger.collection,
@@ -7065,9 +7059,9 @@ fn scan_params_status_drift(
                  region does not state: {shown}{suffix}. The two representations of these \
                  entries disagree, so `entry_filter` and the committed markdown answer \
                  the same question differently — and only the body is in git. Read the \
-                 body and decide which side is right, then repair the other: \
-                 `doc(action=\"update_entry\", …)` for the `params` side, a \
-                 `body_edits` patch for the body. This check is a HEURISTIC and both \
+                 body and decide which side is right. Codescout does not write `params`, so \
+                 repair the body with a `body_edits` patch, or move the ledger into a box (the \
+                 `migrating-trackers` skill). This check is a HEURISTIC and both \
                  directions of error are possible: it is silent on ~8.6% of real \
                  disagreements (measured), and a status region whose prose merely \
                  mentions another enum word is reported here despite being correct — it \
@@ -18635,9 +18629,9 @@ mod tests {
         let v = scan_params_behind_body(&mut ds, &cat.conn).unwrap();
         let detail = &v[0].detail;
         assert!(
-            detail.contains("doc(action=\"augment\""),
-            "must name the wholesale params write — the only surface that can create a row \
-                 at a GIVEN id: {detail}"
+            detail.contains("migrating-trackers") && !detail.contains("update_entry"),
+            "codescout writes no params, so the only repair named is moving the ledger into a \
+                 box, and no tool that reports success and repairs nothing: {detail}"
         );
         assert!(
             !detail.contains("re-render the snapshot section from params"),

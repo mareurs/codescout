@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'The trusted formatter byte-checks 13 helpers but runs 3 more it imports: observation_store, operation_observations and observation_contract are not verified'
+closed: 2026-11-25
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
+- '2026-11-25 open -> fixed codescout:8fe4d13e-d7a1-48d0-a84e-ff46954307f9'
 related:
 - '2026-11-23-the-packaged-crate-does-not-compile-18-scripts-files-are'
 severity: high
-status_since: 2026-11-23
+status_since: 2026-11-25
 unverified: whether a repository change to one of the three can alter what fmt-mine.sh does or reads; only the import chain and the list were read, no planted-file run
 ---
 
@@ -35,3 +37,12 @@ The first prints `file-provenance.py:106` (`observation_store`), `:107` (`operat
 **Tests added:** none yet.
 
 **Resume:** plant a changed `observation_store.py` in a scratch checkout and show that `verify` still returns `Ok`; then fix as above.
+
+## Fix provenance
+
+- **SHA:** `5bac5ad3bedfb22fa988e90149e027287d1ff6fe` (`experiments`)
+- **patch-id:** `75606a53f1027c9b3cef5458d6a2c4be51366295`
+
+## Closed
+
+Fixed by 5bac5ad3b: SCRIPTS now byte-checks observation_store, operation_observations and observation_contract; test every_local_helper_imported_by_a_shipped_script_is_verified pins the import closure (red before, green after). Not established: the unverified field's question whether a change to one of the three could alter what fmt-mine.sh does or reads.

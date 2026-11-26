@@ -14,7 +14,7 @@ ranking both together as a single result page.
 
 Yes, on `experiments`. Without a delta index, `semantic_search` from the
 worktree searches the main checkout's index and leaves out the files the
-worktree changed. The response carries an `approximate_note` that names how
+worktree changed and the files main changed since its index commit. The response carries an `approximate_note` that names how
 many files it left out. To search those files as well, run
 `index(action="build")` inside the worktree. Nothing triggers that call for
 you — there is no hook or auto-index path that notices you switched into a

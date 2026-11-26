@@ -20,7 +20,7 @@ entry_high_water_DCS: 15
 
 # Deep-agent workflow observations and session coverage
 
-**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless extended by the user. Companion: [context timing observations](deep-agent-context-observations.md). Design: [codescout deep agent](local-semantic-evaluator-design.md). Starting evidence: [baseline measurement](../research/2026-09-18-deep-agent-observation-baseline.md).
+**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless extended by the user. Companion: [context timing observations](deep-agent-context-observations.md). Design: [codescout deep agent](../research/2026-09-18-local-semantic-evaluator-design.md). Starting evidence: [baseline measurement](../research/2026-09-18-deep-agent-observation-baseline.md).
 
 ## Question and scope
 
@@ -622,7 +622,7 @@ No new DWF or DCX was opened: this was follow-on work, not first-eligible. **One
 **Trajectory, as recorded:**
 - read the Codex doc;
 - grep for System 1 and Jev mentions;
-- read the design tracker `d16552e9981f521e` and its 20-September amendment;
+- read the design tracker `414c02bfe0bf456d` and its 20-September amendment;
 - read the Jev notes, the rule-tell scoring doc, the phase 1 and phase 1b pre-registrations and the RTD corpus header;
 - verify that `emit_pre` is absent from `src/`;
 - check git log for the recent evals commits.

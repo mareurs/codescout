@@ -8,22 +8,20 @@
 //! bootstrap both prescribe, reports a value the file contradicts.
 //!
 //! The divergence is silent by construction, and the population is the one the guard lets
-//! through on purpose. `librarian_guard` refuses augmented artifacts, stamped ids and
-//! declared ledgers; a plain bug file is none of those, so it passes — correctly, per the
-//! guard's own pinned `a_catalogued_but_unaugmented_file_stays_directly_editable`. Measured
-//! 2026-08-30: **4 of 19** live files under `docs/issues/` carry a stamped `id:`, so 15 are
-//! editable and every one of them can desync. See
+//! through on purpose. `librarian_guard` refuses a declared ledger (an `entry_prefix`) and
+//! nothing else; a plain bug file declares none, so it passes — pinned by the guard's
+//! `a_document_with_a_hex_id_and_no_entry_prefix_is_writable`. A file that
+//! carries a stamped `id:` is editable too, and every editable file can desync. See
 //! `docs/issues/archive/2026-08-29-edit-markdown-frontmatter-desyncs-catalog-status.md` and
 //! `open-issue-work-queue:BL-48`.
 //!
 //! ## Why a hook rather than a call
 //!
 //! `edit_file` is a core tool; the catalog belongs to the librarian (`crate::librarian`).
-//! A direct call would couple the core tool to the catalog's types and lifetime. So this mirrors
-//! [`super::librarian_guard`]'s oracle: a trait, a process-wide slot the librarian runtime
-//! fills at startup, and a no-op when unset. The two modules are siblings on purpose —
-//! same resolution, same lifetime, opposite directions (the guard reads the catalog to
-//! refuse a write; this writes the catalog after one).
+//! A direct call would couple the core tool to the catalog's types and lifetime. So this is
+//! a trait, a process-wide slot the librarian runtime fills at startup, and a no-op when
+//! unset. The guard (`librarian_guard`) reads the text alone to refuse a write; this
+//! writes the catalog after one the guard allowed.
 
 /// Writes a file's catalog row back into step with its on-disk frontmatter.
 ///
@@ -41,7 +39,7 @@ pub trait CatalogFrontmatterSync: Send + Sync {
 /// semantics without touching the process-wide [`HOOK`].
 type HookSlot = std::sync::RwLock<Option<std::sync::Arc<dyn CatalogFrontmatterSync>>>;
 
-/// Last-writer-wins, for the reason `librarian_guard::ORACLE` documents: a test binary
+/// Last-writer-wins: a test binary
 /// builds many servers, and a first-writer-wins `OnceLock` would pin whichever ran first
 /// and make behaviour depend on test ordering (`bug-fix-session-log:F-51`).
 static HOOK: HookSlot = std::sync::RwLock::new(None);

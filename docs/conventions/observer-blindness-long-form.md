@@ -40,7 +40,7 @@ prevented none of the four. A standing policy caught one.
    property, not a measurement**, wherever a property will carry the argument: a property holds on
    every corpus and cannot expire, while a dated count expires with its credential intact — the
    date, the method and the word *verified* are the most quotable part of the sentence, so they
-   survive copying and foreclose the re-check (`docs/trackers/claim-decay.md` DC-6: a test's
+   survive copying and foreclose the re-check (box `claim-decay`, entry `DC-6`: a test's
    justification counted a corpus, and the corpus moved 38 hours later). And for any published
    claim, ship its **derivation** rather than its value, so a reader re-checks it instead of
    re-deriving it under a counting rule of their own choosing. **And ship its POPULATION in the

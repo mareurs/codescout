@@ -1,6 +1,18 @@
-use crate::librarian::catalog::{augmentation, find, Catalog};
+//! The rules of a repository's constitution: the live entries of its `constitution` box collection.
+//!
+//! One entry is one rule. The entry's title is the rule's title, its body is the rule text, and its
+//! optional list field `paths` holds the globs that scope it. An entry whose status is `active`
+//! counts; every other status (`superseded`) does not. A repository with no `constitution`
+//! collection has no rules.
+
+use std::path::Path;
+
 use anyhow::Result;
 use serde_json::Value;
+
+use crate::librarian::frontmatter;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, CollectionLoadError};
+use crate::librarian::read_door;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MatchedRule {
@@ -13,79 +25,25 @@ pub struct MatchedRule {
 /// Finds active, path-scoped constitution rules whose `paths` glob-match
 /// `path`. Path-less (global) rules are never returned — they're surfaced
 /// through a different channel (UserPromptSubmit), not this one.
-pub fn find_matching_rules(cat: &Catalog, path: &str) -> Result<Vec<MatchedRule>> {
-    let opts = find::FindOpts {
-        filter: Some(serde_json::from_value(serde_json::json!({
-            "and": [
-                {"kind": {"eq": "tracker"}},
-                {"status": {"eq": "active"}},
-                {"tags": {"contains": "constitution"}}
-            ]
-        }))?),
-        limit: 500,
-        offset: 0,
-    };
-    let cutoff_ms = crate::librarian::catalog::gc::visibility_cutoff_ms(
-        &cat.conn,
-        chrono::Utc::now().timestamp_millis(),
-    )?;
-    let trackers = find::find(cat, &opts, cutoff_ms)?;
-    let target = std::path::Path::new(path);
-
-    let mut matches = Vec::new();
-    for t in trackers {
-        let Some(aug) = augmentation::get(cat, &t.id)? else {
-            continue;
-        };
-        if aug.entry_collection.as_deref() != Some("rules") {
-            continue;
-        }
-        let params: Value = serde_json::from_str(&aug.params).unwrap_or(Value::Null);
-        let Some(rules) = params.get("rules").and_then(|v| v.as_array()) else {
-            continue;
-        };
-        for r in rules {
-            if r.get("status").and_then(|v| v.as_str()) != Some("active") {
-                continue;
-            }
-            let Some(pattern_strs) = r.get("paths").and_then(|v| v.as_array()) else {
-                continue; // global rule — not this channel's concern
-            };
+pub fn find_matching_rules(root: &Path, path: &str) -> Result<Vec<MatchedRule>> {
+    let target = Path::new(path);
+    Ok(active_rules(root)?
+        .into_iter()
+        .filter_map(|r| {
+            let patterns = r.paths?; // global rule — not this channel's concern
             let mut builder = globset::GlobSetBuilder::new();
-            for p in pattern_strs {
-                if let Some(s) = p.as_str() {
-                    if let Ok(g) = globset::Glob::new(s) {
-                        builder.add(g);
-                    }
+            for p in &patterns {
+                if let Ok(g) = globset::Glob::new(p) {
+                    builder.add(g);
                 }
             }
             let is_match = builder
                 .build()
                 .map(|set| set.is_match(target))
                 .unwrap_or(false);
-            if is_match {
-                matches.push(MatchedRule {
-                    id: r
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    tracker_id: t.id.clone(),
-                    title: r
-                        .get("title")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    rule: r
-                        .get("rule")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                });
-            }
-        }
-    }
-    Ok(matches)
+            is_match.then_some(r.rule)
+        })
+        .collect())
 }
 
 /// Finds active, path-less (global) constitution rules — the companion of
@@ -94,288 +52,175 @@ pub fn find_matching_rules(cat: &Catalog, path: &str) -> Result<Vec<MatchedRule>
 /// surfaced through a session-level channel (UserPromptSubmit), not a
 /// tool-call-targeted one, so this function ignores `paths` entirely and
 /// returns every active rule that *lacks* it.
-pub fn find_global_rules(cat: &Catalog) -> Result<Vec<MatchedRule>> {
-    let opts = find::FindOpts {
-        filter: Some(serde_json::from_value(serde_json::json!({
-            "and": [
-                {"kind": {"eq": "tracker"}},
-                {"status": {"eq": "active"}},
-                {"tags": {"contains": "constitution"}}
-            ]
-        }))?),
-        limit: 500,
-        offset: 0,
-    };
-    let cutoff_ms = crate::librarian::catalog::gc::visibility_cutoff_ms(
-        &cat.conn,
-        chrono::Utc::now().timestamp_millis(),
-    )?;
-    let trackers = find::find(cat, &opts, cutoff_ms)?;
+pub fn find_global_rules(root: &Path) -> Result<Vec<MatchedRule>> {
+    Ok(active_rules(root)?
+        .into_iter()
+        .filter(|r| r.paths.is_none())
+        .map(|r| r.rule)
+        .collect())
+}
 
-    let mut matches = Vec::new();
-    for t in trackers {
-        let Some(aug) = augmentation::get(cat, &t.id)? else {
-            continue;
-        };
-        if aug.entry_collection.as_deref() != Some("rules") {
+/// The `constitution` collection a repository's rules live in: a bare collection name.
+const COLLECTION: &str = "constitution";
+/// The status of a rule in force. Any other status keeps it out.
+const STATUS_ACTIVE: &str = "active";
+/// The list field that scopes a rule to globs. A rule without it is global.
+const FIELD_PATHS: &str = "paths";
+
+/// An active rule and its scope: `None` is a global rule, `Some` a path-scoped one.
+struct ActiveRule {
+    rule: MatchedRule,
+    paths: Option<Vec<String>>,
+}
+
+/// The active entries of the `constitution` collection under `root`. A repository with no such
+/// collection has none. An entry file that cannot be read gives no rule.
+fn active_rules(root: &Path) -> Result<Vec<ActiveRule>> {
+    let loaded = match load_collection_lenient(root, COLLECTION) {
+        Ok(loaded) => loaded,
+        Err(CollectionLoadError::NotFound(_)) => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut rules = Vec::new();
+    let door = read_door::for_project(root);
+    for node in &loaded.node().entries {
+        if node.archived || node.meta.status != STATUS_ACTIVE {
             continue;
         }
-        let params: Value = serde_json::from_str(&aug.params).unwrap_or(Value::Null);
-        let Some(rules) = params.get("rules").and_then(|v| v.as_array()) else {
+        let Ok(text) = door.text(&root.join(&node.rel_path)) else {
             continue;
         };
-        for r in rules {
-            if r.get("status").and_then(|v| v.as_str()) != Some("active") {
-                continue;
-            }
-            if r.get("paths").and_then(|v| v.as_array()).is_some() {
-                continue; // path-scoped — not this channel's concern
-            }
-            matches.push(MatchedRule {
-                id: r
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                tracker_id: t.id.clone(),
-                title: r
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                rule: r
-                    .get("rule")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
+        let body = frontmatter::parse(&text)
+            .map(|(_, body)| body.trim().to_string())
+            .unwrap_or_default();
+        let paths = node
+            .meta
+            .fields
+            .get(FIELD_PATHS)
+            .and_then(Value::as_array)
+            .map(|globs| {
+                globs
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
             });
-        }
+        rules.push(ActiveRule {
+            rule: MatchedRule {
+                id: node.key.to_string(),
+                tracker_id: loaded.address.readme_key().to_string(),
+                title: node.meta.title.clone(),
+                rule: body,
+            },
+            paths,
+        });
     }
-    Ok(matches)
+    Ok(rules)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{
-        upsert as art_upsert, ArtifactRow, TestArtifactRowBuilder,
-    };
-    use crate::librarian::catalog::augmentation::{upsert as aug_upsert, AugmentationRow};
 
-    fn sample_art(id: &str, tags: Vec<String>) -> ArtifactRow {
-        let now = chrono::Utc::now().timestamp_millis();
-        TestArtifactRowBuilder::new(id)
-            .with_abs_path(format!("/test/{id}.md"))
-            .with_kind("tracker")
-            .with_title("T")
-            .with_tags(tags)
-            .with_created_at(now)
-            .with_updated_at(now)
-            .with_file_mtime(now)
-            .with_file_sha256("x")
-            .build()
-    }
+    const README: &str = "---\ntitle: Constitution\nlifetime: ledger\nentry_kinds: [rule]\nfields:\n  paths:\n    type: list\nstatuses: {active: open, superseded: terminal}\ninitial_status: active\n---\n";
 
-    fn aug(id: &str, params: &str) -> AugmentationRow {
-        AugmentationRow {
-            artifact_id: id.to_string(),
-            prompt: "test".to_string(),
-            params: params.to_string(),
-            last_refreshed_at: None,
-            refresh_count: 0,
-            created_at: "2026-01-01T00:00:00.000Z".to_string(),
-            updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-            render_template: None,
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: Some("rules".to_string()),
-            refreshed_at_commit: None,
+    /// A repository root holding the `constitution` collection with these entries:
+    /// `(stem, status, the extra frontmatter lines, the body)`.
+    fn repo(entries: &[(&str, &str, &str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let coll = dir.path().join("docs/boxes/constitution/constitution");
+        std::fs::create_dir_all(&coll).unwrap();
+        std::fs::write(coll.join("readme.md"), README).unwrap();
+        for (stem, status, extra, body) in entries {
+            std::fs::write(
+                coll.join(format!("{stem}.md")),
+                format!("---\nentry_kind: rule\ntitle: Title of {stem}\nstatus: {status}\nstatus_since: 2026-11-26\ncreated: 2026-11-26\n{extra}---\n\n{body}\n"),
+            )
+            .unwrap();
         }
+        dir
     }
 
     #[test]
     fn matches_path_scoped_rule_on_glob_hit() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[{"id":"C-1","paths":["**/solver/**"],"title":"T","rule":"R","status":"active"}]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_matching_rules(&cat, "src/solver/PinningEngine.kt").unwrap();
+        let dir = repo(&[(
+            "c-1",
+            "active",
+            "paths: ['**/solver/**']\n",
+            "Never disable a constraint via weight 0.",
+        )]);
+        let hits = find_matching_rules(dir.path(), "src/solver/PinningEngine.kt").unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].id, "C-1");
-        assert_eq!(hits[0].tracker_id, "c1");
+        assert_eq!(hits[0].id, "c-1");
+        assert_eq!(hits[0].title, "Title of c-1");
+        assert_eq!(hits[0].rule, "Never disable a constraint via weight 0.");
     }
 
     #[test]
     fn skips_non_matching_path() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[{"id":"C-1","paths":["**/solver/**"],"title":"T","rule":"R","status":"active"}]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_matching_rules(&cat, "src/ui/Button.kt").unwrap();
-        assert!(hits.is_empty());
+        let dir = repo(&[("c-1", "active", "paths: ['**/solver/**']\n", "R")]);
+        assert!(find_matching_rules(dir.path(), "src/ui/Button.kt")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
     fn skips_global_path_less_rules() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[{"id":"C-2","title":"Never commit secrets","rule":"R","status":"active"}]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_matching_rules(&cat, "anything.txt").unwrap();
-        assert!(
-            hits.is_empty(),
-            "global rules must never surface via path matching"
-        );
+        let dir = repo(&[("c-1", "active", "", "R")]);
+        assert!(find_matching_rules(dir.path(), "anything.txt")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
-    fn matches_only_path_scoped_rule_when_tracker_has_mixed_rules() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[
-                    {"id":"C-1","paths":["**/solver/**"],"title":"T1","rule":"R1","status":"active"},
-                    {"id":"C-2","title":"Never commit secrets","rule":"R2","status":"active"}
-                ]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_matching_rules(&cat, "src/solver/PinningEngine.kt").unwrap();
+    fn matches_only_path_scoped_rule_when_the_collection_has_mixed_rules() {
+        let dir = repo(&[
+            ("c-1", "active", "paths: ['**/solver/**']\n", "R1"),
+            ("c-2", "active", "", "R2"),
+        ]);
+        let hits = find_matching_rules(dir.path(), "src/solver/x.kt").unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].id, "C-1");
+        assert_eq!(hits[0].id, "c-1");
     }
 
     #[test]
     fn malformed_glob_in_one_rule_does_not_panic_or_match() {
-        // Defense-in-depth: data written before the write-time glob guard
-        // (or any path bypassing it) must still degrade to "no match" here,
-        // not panic — and must not suppress sibling rules with valid globs.
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[
-                    {"id":"C-1","paths":["[invalid"],"title":"T1","rule":"R1","status":"active"},
-                    {"id":"C-2","paths":["src/**/*.kt"],"title":"T2","rule":"R2","status":"active"}
-                ]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_matching_rules(&cat, "src/solver/PinningEngine.kt").unwrap();
+        let dir = repo(&[
+            ("c-1", "active", "paths: ['[invalid']\n", "R1"),
+            ("c-2", "active", "paths: ['src/**/*.kt']\n", "R2"),
+        ]);
+        let hits = find_matching_rules(dir.path(), "src/solver/PinningEngine.kt").unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].id, "C-2");
+        assert_eq!(hits[0].id, "c-2");
     }
 
     #[test]
     fn skips_superseded_rules() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[{"id":"C-1","paths":["**/solver/**"],"title":"T","rule":"R","status":"superseded"}]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_matching_rules(&cat, "src/solver/x.kt").unwrap();
-        assert!(hits.is_empty());
-    }
-
-    #[test]
-    fn skips_trackers_without_constitution_tag() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["some-other-tag".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[{"id":"C-1","paths":["**/solver/**"],"title":"T","rule":"R","status":"active"}]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_matching_rules(&cat, "src/solver/x.kt").unwrap();
-        assert!(
-            hits.is_empty(),
-            "trackers not tagged `constitution` must never match"
-        );
+        let dir = repo(&[("c-1", "superseded", "paths: ['**/solver/**']\n", "R")]);
+        assert!(find_matching_rules(dir.path(), "src/solver/x.kt")
+            .unwrap()
+            .is_empty());
+        assert!(find_global_rules(dir.path()).unwrap().is_empty());
     }
 
     #[test]
     fn find_global_rules_returns_only_path_less_rules() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[
-                    {"id":"C-1","paths":["**/solver/**"],"title":"T1","rule":"R1","status":"active"},
-                    {"id":"C-2","title":"Never commit secrets","rule":"R2","status":"active"}
-                ]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_global_rules(&cat).unwrap();
+        let dir = repo(&[
+            ("c-1", "active", "paths: ['**/solver/**']\n", "R1"),
+            ("c-2", "active", "", "Never commit secrets."),
+        ]);
+        let hits = find_global_rules(dir.path()).unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].id, "C-2");
+        assert_eq!(hits[0].id, "c-2");
+        assert_eq!(hits[0].rule, "Never commit secrets.");
     }
 
     #[test]
-    fn find_global_rules_skips_superseded_and_untagged() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("c1", vec!["constitution".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c1",
-                r#"{"rules":[{"id":"C-2","title":"T","rule":"R","status":"superseded"}]}"#,
-            ),
-        )
-        .unwrap();
-        art_upsert(&cat, &sample_art("c2", vec!["some-other-tag".to_string()])).unwrap();
-        aug_upsert(
-            &cat,
-            &aug(
-                "c2",
-                r#"{"rules":[{"id":"C-3","title":"T","rule":"R","status":"active"}]}"#,
-            ),
-        )
-        .unwrap();
-
-        let hits = find_global_rules(&cat).unwrap();
-        assert!(hits.is_empty());
+    fn a_repository_without_a_constitution_collection_has_no_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(find_matching_rules(dir.path(), "src/x.kt")
+            .unwrap()
+            .is_empty());
+        assert!(find_global_rules(dir.path()).unwrap().is_empty());
     }
 }

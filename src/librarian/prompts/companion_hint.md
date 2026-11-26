@@ -28,14 +28,14 @@ ephemeral session state (don't persist).
 | BFS around a node (depth 1–3)                 | `doc` with `action=graph` |
 | Topic → packed markdown bundle                | `librarian` with `action=context` |
 | Write new artifact                            | `doc` with `action=create` |
-| Write tracker artifact with augmentation      | `doc` with `action=create`, `kind=tracker`, `status=active`, `augment={prompt,params}` |
+| Write tracker artifact with augmentation      | `doc` with `action=create`, `kind=tracker`, `status=active`, `augment={prompt}` (params are refused; records go to a box) |
 | Patch frontmatter or body                     | `doc` with `action=update` |
 | Patch frontmatter + record refresh in one call | `doc` with `action=update`, `commit_refresh=true` |
 | Add relation edge (supersedes, implements …)  | `doc` with `action=link`  |
 | Append observation note                       | `doc` with `action=event_create`, `kind=note` |
 | Manual re-scan                                | `librarian` with `action=reindex` |
-| Attach/replace prompt+params on artifact      | `doc` with `action=augment`      |
-| Merge-patch params on existing augmentation   | `doc` with `action=augment`, `merge=true`, or `doc(update, patch={params:{...}})` |
+| Attach/replace prompt on artifact             | `doc` with `action=augment`      |
+| Patch sibling fields of an augmentation       | `doc` with `action=augment`, `merge=true` |
 | Gather context for refresh (read-only)        | `doc` with `action=gather` |
 | List/find augmented artifacts                 | `doc` with `action=find`, `augmented: true` |
 | Discover stale augmented artifacts            | `doc` with `action=list_stale` |

@@ -33,7 +33,7 @@ contents. The headline additions:
 | `append_entry` + `entry_cite` (schema v9) | [Entry Citations](../concepts/entry-citations.md) |
 | `librarian(action="link_scan")` | [link_scan](../concepts/link-scan.md) |
 | `doc(action="graft")` | [artifact (action="graft")](../concepts/artifact-graft.md) |
-| Constitution trackers + `codescout constitution-check` | [Constitution Trackers](../concepts/constitution-trackers.md) |
+| Constitution box + `codescout constitution-check` | [Constitution](../concepts/constitution-trackers.md) |
 | `edit_file` miss diagnostics | [Miss Diagnostics](../tools/edit-markdown-miss-diagnostics.md) |
 | `**Valid:**` decay classes + four `doctor` checks | [Statement Validity](../concepts/statement-validity.md) |
 

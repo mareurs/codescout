@@ -63,7 +63,7 @@ fn flatten_augment_args(args: &Value) -> Result<Value> {
         _ => {
             return Err(LibrarianRecoverableError::with_hint(
                 "doc(action=\"augment\") requires an `augment` object",
-                "augment={prompt: \"…\", params: {…}, …}",
+                "augment={prompt: \"…\", …}",
             ))
         }
     };
@@ -344,7 +344,7 @@ impl Tool for Artifact {
     }
 
     fn description(&self) -> &'static str {
-        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt + params); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section (a params row with entry_collection, prose without); update_entry patches one row in place, because patch={params:…} replaces arrays whole (JSON Merge Patch). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced wholesale, so fields you omit silently reset; merge=true patches only what you pass."
+        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced, so fields you omit silently reset (the five shape fields; the params and entry_collection the row holds are kept); merge=true patches only what you pass."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -468,19 +468,19 @@ impl Tool for Artifact {
                 },
                 "augment": {
                     "type": "object",
-                    "description": "augment: attach or replace a persistent prompt + params on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically, so a tracker needs no follow-up call. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
+                    "description": "augment: attach or replace a persistent prompt on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically, so a tracker needs no follow-up call. `params`, `params_path` and `entry_collection` are refused: codescout writes no augmentation params. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
                     "properties": {
                         "prompt": {
                             "type": "string",
-                            "description": "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params/render_template/etc. and leave the existing prompt untouched. Persistent instruction: what to maintain and how to format it."
+                            "description": "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only render_template/params_schema/etc. and leave the existing prompt untouched. Persistent instruction: what to maintain and how to format it."
                         },
                         "params": {
                             "type": "object",
-                            "description": "The data params payload on the augmentation row. On merge=false (default — create/replace), fully replaces existing params. On merge=true, RFC 7396 merge-patched into existing params. NOT gather config — gather behavior is controlled by gather_from/format/max_tokens fields written into the params payload itself by callers that need them."
+                            "description": "Refused: codescout writes no augmentation params. Records live in a box (codescout box <key> add)."
                         },
                         "params_path": {
                             "type": "string",
-                            "description": "Filesystem path to a JSON file holding the params payload, read server-side (absolute path recommended). Mutually exclusive with params. Use when params are too large to pass inline (≳9 KB) — see get_guide(\"librarian\") § Augmentation Lifecycle."
+                            "description": "Refused: codescout writes no augmentation params."
                         },
                         "render_template": {
                             "type": "string",
@@ -488,11 +488,11 @@ impl Tool for Artifact {
                         },
                         "params_schema": {
                             "type": "object",
-                            "description": "Optional JSON Schema validating params on every merge. Initial params are also validated."
+                            "description": "Optional JSON Schema the row's params must satisfy, checked on every merge and replace. The params themselves are kept as they are."
                         },
                         "entry_collection": {
                             "type": "string",
-                            "description": "Names the params array whose objects are this tracker's filterable entry rows (e.g. \"failures\"). Enables doc(get, entry_filter=...)."
+                            "description": "Refused: codescout writes no augmentation params, so no params array is declared. Existing params stay readable with doc(get, entry_filter=...)."
                         },
                         "append_mode": {
                             "type": "boolean",
@@ -509,11 +509,11 @@ impl Tool for Artifact {
                 },
                 "merge": {
                     "type": "boolean",
-                    "description": "augment: when true, patch only the fields you provide onto the existing augmentation: params is RFC 7396 merge-patched, any sibling field you pass is overlaid, omitted fields are preserved. prompt is not required. Requires an existing augmentation."
+                    "description": "augment: when true, patch only the fields you provide onto the existing augmentation: any sibling field you pass is overlaid, omitted fields are preserved. prompt is not required. Requires an existing augmentation."
                 },
                 "patch": {
                     "type": "object",
-                    "description": "update: fields to change: status, title, owners, tags, topic, time_scope, extra, body, body_edits, params; any other key is refused, and so is an update that changes nothing. body_edits: edit_file's markdown items, applied atomically (each needs `heading`; `\"^\"` = preamble, action `edit` only). body: whole overwrite, shrink-guarded (force=true at top level). body and body_edits are exclusive. params: JSON Merge Patch into the augmentation params; arrays are replaced whole, so change one row with update_entry."
+                    "description": "update: fields to change: status, title, owners, tags, topic, time_scope, extra, body, body_edits; any other key is refused (`params` included), and so is an update that changes nothing. body_edits: edit_file's markdown items, applied atomically (each needs `heading`; `\"^\"` = preamble, action `edit` only). body: whole overwrite, shrink-guarded (force=true at top level). body and body_edits are exclusive."
                 },
                 "force": {
                     "type": "boolean",
@@ -553,15 +553,7 @@ impl Tool for Artifact {
                 },
                 "entry_collection": {
                     "type": "string",
-                    "description": "append_entry/update_entry: the augmentation's entry_collection array to write into (must match the artifact's declared entry_collection). append_entry writes the params row and the `## PREFIX-N — <title>` section together, so `title`, `body` and `anchor_heading` are required. OMIT it for a PROSE ledger (entries live only as body sections): pass the same three to have the section written, or none to only reserve the id. Required for update_entry."
-                },
-                "entry_id": {
-                    "type": "string",
-                    "description": "update_entry: the id of the entry to patch (e.g. 'T-7'), or the `key` of a row with no `id`. An unknown one is refused with the list that exists, never a silent no-op."
-                },
-                "fields": {
-                    "type": "object",
-                    "description": "update_entry: JSON Merge Patch of that one entry (null deletes a key); other entries are untouched. It takes `fields`, not append_entry's `entry`. `id` cannot change here."
+                    "description": "append_entry: refused. Codescout writes no augmentation params; omit it. A prose ledger (entries live as body sections) takes `title`, `body` and `anchor_heading` together to have the section written, or none to only reserve the id."
                 },
                 "from": {
                     "type": "string",
@@ -730,15 +722,11 @@ pub(crate) mod tests {
         const SHADOW: &str = "/repo/.worktrees/feat/docs/trackers/t.md";
 
         type BuildArgs = fn(&str, &str) -> Value;
-        let cases: [(&str, BuildArgs); 3] = [
-            ("update_entry", |id, _| {
-                json!({"action": "update_entry", "id": id, "entry_collection": "items",
-                       "entry_id": "F-1", "fields": {"t": "b"}})
-            }),
-            ("augment", |id, _| {
-                json!({"action": "augment", "id": id, "merge": true,
-                       "augment": {"params": {"note": "x"}}})
-            }),
+        let cases: [(&str, BuildArgs); 2] = [
+            (
+                "augment",
+                |id, _| json!({"action": "augment", "id": id, "augment": {"prompt": "p"}}),
+            ),
             (
                 "link",
                 |id, dst| json!({"action": "link", "src_id": id, "dst_id": dst, "rel": "implements"}),
@@ -1560,7 +1548,8 @@ pub(crate) mod tests {
             "doc",
             &Artifact.input_schema(),
             &probe_spec(),
-            100,
+            // Read 97 on 2026-11-26: `update_entry` takes no labelled key (it only refuses).
+            97,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],
@@ -1802,9 +1791,6 @@ pub(crate) mod tests {
             }
             "update_entry" => {
                 m.insert("id".into(), json!(PROBE_NO_SUCH_ID));
-                m.insert("entry_collection".into(), json!("nope"));
-                m.insert("entry_id".into(), json!("ZZ-1"));
-                m.insert("fields".into(), json!({}));
             }
             // Must fail AFTER deserialisation, like every arm here: the id resolves to
             // nothing, so `rekey_prefix` reaches its unknown-artifact path rather than a
@@ -1959,7 +1945,7 @@ pub(crate) mod tests {
         let err = Artifact
             .call(
                 &ctx,
-                json!({"action": "augment", "id": id, "augment": {"params": {"a": 1}}}),
+                json!({"action": "augment", "id": id, "augment": {"render_template": "x"}}),
             )
             .await
             .unwrap_err();
@@ -1969,7 +1955,7 @@ pub(crate) mod tests {
             "expected the refusal to name the merge=true escape hatch: {msg}"
         );
 
-        // merge=true, no prompt: succeeds (patches params only).
+        // merge=true, no prompt: succeeds (patches the sibling fields only).
         Artifact
             .call(
                 &ctx,
@@ -1977,11 +1963,11 @@ pub(crate) mod tests {
                     "action": "augment",
                     "id": id,
                     "merge": true,
-                    "augment": {"params": {"a": 1}}
+                    "augment": {"render_template": "x"}
                 }),
             )
             .await
-            .expect("merge=true without prompt must succeed — it patches params only");
+            .expect("merge=true without prompt must succeed — it patches the siblings only");
     }
 
     /// The doc half of
@@ -2177,7 +2163,7 @@ pub(crate) mod tests {
             .call(
                 &ctx,
                 json!({"action": "augment", "id": id, "merge": true,
-                               "augment": {"params": {"n": 1}}}),
+                               "augment": {"render_template": "{{ n }}"}}),
             )
             .await
             .expect("merge");
@@ -2189,8 +2175,7 @@ pub(crate) mod tests {
             aug.prompt, "keep me",
             "merge=true must not touch the prompt"
         );
-        let params: Value = serde_json::from_str(&aug.params).unwrap();
-        assert_eq!(params["n"], 1);
+        assert_eq!(aug.render_template.as_deref(), Some("{{ n }}"));
     }
 
     /// Inverted guard: pins the ABSENCE of a refuted intervention.
@@ -2265,15 +2250,6 @@ pub(crate) mod tests {
                 .unwrap_or_default()
                 .contains("omitted fields are preserved"),
             "the `merge` property must still state the rule once"
-        );
-        // Rule B is a different rule and the one with a real incident behind it.
-        assert!(
-            props["params"]["description"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("RFC 7396"),
-            "`params` must keep its RFC 7396 sentence — array replacement is the rule \
-                 that actually caused data loss, and A-27 did not test it"
         );
     }
 
@@ -2464,20 +2440,18 @@ pub(crate) mod tests {
                  still be accepted — a typo in a struct field name reds here and nowhere else",
             );
 
-        // `augment`, same question. `params_path` is omitted on purpose: it is declared
-        // mutually exclusive with `params`, so sending both is refused for a reason that
-        // has nothing to do with unknown fields.
+        // `augment`, same question. `params`, `params_path` and `entry_collection` are omitted on
+        // purpose: every write of params is refused, for a reason that has nothing to do with
+        // unknown fields.
         Artifact
             .call(
                 &ctx,
                 json!({"action": "augment", "id": PROBE_ID, "merge": false, "augment": {
                     "prompt": "p",
-                    "params": {"k": 1},
                     "render_template": "{{ k }}",
                     "params_schema": {"type": "object"},
                     "append_mode": false,
-                    "history_cap": 3,
-                    "entry_collection": "rows"
+                    "history_cap": 3
                 }}),
             )
             .await

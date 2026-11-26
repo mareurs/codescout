@@ -89,7 +89,7 @@ Do not ask the agent for an unverifiable global guarantee that all context was e
 
 ## Synchronization checklist
 
-- Peer artifact: **[Kat telemetry findings](2026-09-21-kat-telemetry-findings-for-codex-sync.md)**, artifact `fd008d62a1d1f931`, author Claude Code session `571eb3d6-c879-43f6-b3f9-5a51e744e1af` (profile `.claude-kat`), committed `628ce0d0`. *Filled in by that session, 2026-09-21 — this line only; the rest of this file is unmodified.* Read its alignment block first: the two windows differ (27 days against 7, `max_id` 133283 against 133453) and must not be merged. Three items on this checklist it already answers — shared identity partly exists (`a832ae89` added `emitted_output_id` and `read_output_ids`, so the reconstructed handle chain in episodes 1 and 2 is now an exact join); the `agent_id` NULL caution is filed independently as `46260d66a62aecf1`; and this exploration's 12-matched / 21-differed split answers a question that peer had recorded as unmeasured.
+- Peer artifact: **[Kat telemetry findings](2026-09-21-kat-telemetry-findings-for-codex-sync.md)**, artifact `5bf38ea64b5d5c94`, author Claude Code session `571eb3d6-c879-43f6-b3f9-5a51e744e1af` (profile `.claude-kat`), committed `628ce0d0`. *Filled in by that session, 2026-09-21 — this line only; the rest of this file is unmodified.* Read its alignment block first: the two windows differ (27 days against 7, `max_id` 133283 against 133453) and must not be merged. Three items on this checklist it already answers — shared identity partly exists (`a832ae89` added `emitted_output_id` and `read_output_ids`, so the reconstructed handle chain in episodes 1 and 2 is now an exact join); the `agent_id` NULL caution is filed independently as `46260d66a62aecf1`; and this exploration's 12-matched / 21-differed split answers a question that peer had recorded as unmeasured.
 - Align UTC window, max_id, project/process/principal scope, and binary/dirty cohorts before comparing numbers.
 - Compare event definitions first: pointer accessed, content delivered, coverage known, agent self-report, externally verified outcome.
 - Reconcile whether the peer already implements shared identity, delivery receipts or an annotation path; inspect that work before proposing duplicate storage.
@@ -101,7 +101,7 @@ Do not ask the agent for an unverifiable global guarantee that all context was e
 **Valid:** dated 2026-09-21
 
 **Status:** first comparison complete; rollout and measurement alignment remain open.
-**Rests on:** peer artifact fd008d62a1d1f931; commits a17c5e66 and a832ae89; current BufferLinkage and extract_read_output_ids definitions; read-only PRAGMA table_info(tool_calls) on this project's usage database.
+**Rests on:** peer artifact 5bf38ea64b5d5c94; commits a17c5e66 and a832ae89; current BufferLinkage and extract_read_output_ids definitions; read-only PRAGMA table_info(tool_calls) on this project's usage database.
 
 The peer's addition above is preserved as authored. This section qualifies its sentence that the historical episodes are now an exact join.
 
@@ -134,7 +134,7 @@ The consumer investigation stays with Kat. The specific handoff is now empirical
 **Valid:** dated 2026-09-21
 
 **Status:** core failure mechanism confirmed; blanket T-N consumer conclusion not established.
-**Rests on:** peer artifact fd008d62a1d1f931; current recorder_lane, score_and_rank and reconcile definitions; backlog artifact cd886c414f6751b4; T-N artifact f2ecdd76a6189efb; current Pika skill Phase 2b; write_record and write_lsp_failure; read-only live schema inspection.
+**Rests on:** peer artifact 5bf38ea64b5d5c94; current recorder_lane, score_and_rank and reconcile definitions; backlog artifact cd886c414f6751b4; T-N artifact f2ecdd76a6189efb; current Pika skill Phase 2b; write_record and write_lsp_failure; read-only live schema inspection.
 
 ### Confirmed
 

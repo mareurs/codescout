@@ -16,7 +16,7 @@ topic: deep-agent-observation
 
 **Status: awaiting pickup, 20 September 2026.** Temporary. Delete this file once the
 question below is answered and the answer is folded into
-[the deep-agent design](local-semantic-evaluator-design.md) (`d16552e9981f521e`).
+[the deep-agent design](local-semantic-evaluator-design.md) (`414c02bfe0bf456d`).
 Nothing here authorizes implementation.
 
 ## The question, in one sentence

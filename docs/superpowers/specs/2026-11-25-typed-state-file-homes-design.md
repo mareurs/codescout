@@ -149,9 +149,11 @@ Order (each step lands before the next):
    `2026-11-25-prompt-hamsa-records-its-audits-as-augmentation-params-which` (it also migrates
    claude-plugins' own `prompt-hamsa-audit-log`). Step 1 uses the box key that entry settles.
    Step 3 does not land in a release before that entry's fix (D10).
-3. **Refuse params.** `append_entry` with params on a document that declares `entry_collection`,
-   `update_entry`, and `doc(augment)` setting `params` or `entry_collection` are refused, both
-   arms, before any write. The refusal names the document by `rel_path` and says: params ledgers
+3. **Refuse params.** Five writers: `append_entry` with `entry_collection`, `update_entry`,
+   `doc(augment)` setting `params`, `params_path` or `entry_collection`, `doc(update)` with
+   `patch.params`, and `doc(create)` with `augment.params` or `augment.entry_collection` are
+   refused, both arms, before any write. The refusal names the document by the `id` the caller
+   passed (`rel_path` for a create) and says: params ledgers
    are migrated into boxes with `codescout trackers` (the `migrating-trackers` skill); new
    records go to a box. `doc(augment)` without params (prompt, schema, render template on the
    sidecar) is unchanged.

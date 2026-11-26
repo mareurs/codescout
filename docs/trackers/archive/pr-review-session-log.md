@@ -26,7 +26,7 @@ This section is an additional reading surface. It was written when the log was a
 | Entry | Status now | Evidence |
 |---|---|---|
 | F-1, F-2 | wontfix-false-alarm | PRs #7 and #8 merged on 2026-07-19T22:05:20Z (`gh pr view`, 2026-10-30). Their descriptions cannot be amended any more. |
-| F-4 | pinned-as-eval-baseline | PR #9 is still open and unmerged. Its code exists only on `remotes/pr/9` (commit `09170aeba`). `docs/research/2026-09-18-deep-agent-observation-baseline.md:157` and `docs/trackers/local-semantic-evaluator-design.md:203` cite F-4 as open eval material, and the pin keeps them accurate. |
+| F-4 | pinned-as-eval-baseline | PR #9 is still open and unmerged. Its code exists only on `remotes/pr/9` (commit `09170aeba`). `docs/research/2026-09-18-deep-agent-observation-baseline.md:157` and `docs/research/2026-09-18-local-semantic-evaluator-design.md:203` cite F-4 as open eval material, and the pin keeps them accurate. |
 | F-3, F-5, F-6 | fixed-verified | F-5 and F-6 were superseded by branch `feat/local-onnx-query-path`. PR #13 merged on 2026-08-19. |
 | W-1, W-2, W-3, W-4 | validated, unfired | Criteria below. |
 

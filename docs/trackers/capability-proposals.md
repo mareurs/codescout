@@ -354,7 +354,7 @@ or not at all. Items (2) and (3) matter because a long `cargo test` or a full re
 the call most likely to exceed a client timeout, and knowing which layer owns that failure decides
 whether we fix it here or rely on the client.
 
-**Prior art to check before designing (not yet read).** `docs/trackers/run-command-pipeline.md`
+**Prior art to check before designing (not yet read).** `docs/research/2026-05-18-run-command-pipeline.md`
 and `mcp-integration-ideas-2026-04.md` §5 ("Lifecycle resilience / kill the `/mcp` restart dance")
 both touch long-running-call behaviour and may already record decisions this entry would otherwise
 rediscover.
@@ -1674,7 +1674,7 @@ against total fires before writing any code. The base arm is a query.
 > | `resume-embedding-transport-stages-1-3.md` | yes — `> **HISTORICAL — T6 shipped 2026-08-30** … read *Resume — what is left*` | no |
 > | `bistriceanu/agent-behavior-analysis.md` | yes — *"Both promotion candidates SHIPPED 2026-08-16 — no longer pending"* | no |
 > | `release-promotion-session-log.md` | yes — `## Resume — round 9, written 2026-08-07. Supersedes rounds 2-8` | dated, so legible even if facts moved |
-> | `run-command-pipeline.md` | **no** | **yes** — routed to a rejected strategy (`design-backlog-session-log:F-3`) |
+> | `../research/2026-05-18-run-command-pipeline.md` | **no** | **yes** — routed to a rejected strategy (`design-backlog-session-log:F-3`) |
 > | `capability-proposals.md` (CAP-7) | **no** | **yes** — *"Next: check 1"* while its own status block shows check 1 shipped |
 > | `gate-contract-consolidation-2026-11-24.md` | **no** | **yes** — step 1 routes to `codescout-ae` at `uds:…/803654.sock`; **pid 803654 is dead** |
 > | `archive/output-form-text-compaction.md` | n/a — archived; historical by location | n/a |
@@ -1714,7 +1714,7 @@ that reports a `Resume` section older than the artifact's newest dated content.
 
 **Two measured instances, one day apart, in opposite orientations.**
 
-- `docs/trackers/run-command-pipeline.md` § *Resume* read *"write `run_pipeline_inner` per
+- `docs/research/2026-05-18-run-command-pipeline.md` § *Resume* read *"write `run_pipeline_inner` per
   strategy A"* while § *Architectural review*, appended **above** it, rejected Strategy A
   outright. **Harmful** — the file's entry point routed an implementer to discarded work.
   Repaired `89b07961`; see `design-backlog-session-log:F-3`.

@@ -27,7 +27,7 @@
 //! The 2026-09-16 architecture scout recommended **against** threading a resolved
 //! request object through the 95 resolution call sites, and **for** this guard: the
 //! defect class has zero live instances, so what is worth buying is that a NEW site
-//! cannot join it silently. Derivation: `docs/trackers/architecture-boundary-measurement.md`
+//! cannot join it silently. Derivation: `docs/research/2026-09-13-architecture-boundary-measurement.md`
 //! § *Slice 3 — scouted 2026-09-16*.
 //!
 //! # The population, and why it is file-level

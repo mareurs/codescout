@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: An interactive `run_command` kills only the leader with SIGKILL, and a cancelled call does not stop the child at all
+closed: 2026-11-25
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-25 open -> fixed codescout:8fe4d13e-d7a1-48d0-a84e-ff46954307f9'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-11-25
 unverified: 'Read, not run: the interactive path was not exercised (it needs an MCP client with elicitation). Whether the dropped Child is reaped or killed by some other layer was not checked.'
 ---
 
@@ -59,3 +61,12 @@ Reproduce first (the proposed steps), to settle `unverified`. Then write the red
 ## References
 
 - `docs/issues/2026-11-19-a-run-command-timeout-sigkills-a-git-commit-and-leaves-index-lock-that-blocks-every-later-git-write.md`
+
+## Fix provenance
+
+- **SHA:** `f6e710de35953eded4da9b11530a40d127e6f0c2` (`experiments`)
+- **patch-id:** `9dbd1dc7a2c1101048777f88f8cb1465dd69ef91`
+
+## Closed
+
+Fixed by f6e710de3: an interactive call arms a PgidKillGuard after spawn and stop_child ends the whole process group (SIGTERM, then SIGKILL after 2 s) at the four former child.kill() sites; test an_interactive_cancel_leaves_no_descendant_of_the_command_alive (red before, green after). Not covered: cancel during elicitation (guard drop only), Windows build.

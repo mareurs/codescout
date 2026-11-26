@@ -253,7 +253,11 @@ Every write tool writes files, then reindexes what it wrote:
   row and skip the line (removed with the old arm in E7c). The cutover reports the links of a
   shared source `unrecoverable`.
 - `doc(update)` writes frontmatter or body; git records the change.
-- `doc(augment)` writes the committed sidecar.
+- `doc(augment)` writes the committed sidecar. Amended 2026-11-25 (same reference, § E7b-2 step 3):
+  no tool writes augmentation params. `append_entry` with `entry_collection`, `update_entry`,
+  `doc(augment)` with `params`, `params_path` or `entry_collection`, `doc(update)` with
+  `patch.params` and `doc(create)` with `augment.params` or `augment.entry_collection` are refused
+  on both arms before any write; params ledgers live in boxes.
 
 ### Moves and renames
 

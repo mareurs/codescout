@@ -369,7 +369,7 @@ pub(crate) fn refuse_catalog_only_in_worktree(
 
 /// The refusal of a typed write in the main checkout whose state lives in an augmentation the
 /// document `target` does not have (E6b-R21): `action` is the `doc` action, `needs` what it needs
-/// (`an augmentation with an entry_collection`). Named by `rel_path`; the hint addresses the
+/// (`an augmentation to merge into`). Named by `rel_path`; the hint addresses the
 /// document by key, else by its old id. Nothing has been written to the file when it is returned.
 pub(crate) fn refuse_without_augmentation(
     action: &str,
@@ -383,9 +383,9 @@ pub(crate) fn refuse_without_augmentation(
             target.rel_path
         ),
         format!(
-            "Give it one: doc(action=\"augment\", id=\"{address}\", augment={{\"prompt\": \"…\", \
-             \"entry_collection\": \"…\"}}), or declare a committed sidecar with \
-             expects_augmentation: <path>.yaml. Nothing has been written."
+            "Give it one: doc(action=\"augment\", id=\"{address}\", augment={{\"prompt\": \"…\"}}), or \
+             declare a committed sidecar with expects_augmentation: <path>.yaml. Nothing has been \
+             written."
         ),
     )
 }

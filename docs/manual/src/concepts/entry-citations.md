@@ -9,6 +9,11 @@ Trackers whose entries carry monotonic ids — `F-1`, `W-7`, `T-21` — can allo
 the next id atomically and cite each other at entry grain rather than only at
 file grain.
 
+> Codescout writes no augmentation params: `append_entry` with `entry_collection` is refused,
+> and a tracker's repeating records live in a box (`codescout box <key> add`). The
+> `entry_collection` forms below describe the params rows a ledger may still hold, and are
+> read-only history; the prose-ledger forms are the ones that write.
+
 ## The allocation problem
 
 A tracker's ids live in two places at once: the structured rows in the
@@ -21,8 +26,6 @@ ahead of params reissues an id that a heading already claims.
 doc(action="append_entry",
          id="<tracker-id>",
          id_prefix="F",
-         entry_collection="frictions",
-         entry={title: "...", status: "open"},
          title="...", body="...", anchor_heading="## History")
 ```
 
@@ -114,8 +117,6 @@ Pass `cites` alongside the entry:
 doc(action="append_entry",
          id="<tracker-id>",
          id_prefix="W",
-         entry_collection="wins",
-         entry={title: "..."},
          title="...", body="...", anchor_heading="## History",
          cites=["F-12", "a1b2c3d4e5f60718", "docs/issues/2026-08-01-foo.md"])
 ```
