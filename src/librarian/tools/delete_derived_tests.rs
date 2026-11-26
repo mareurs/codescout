@@ -20,8 +20,7 @@ use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, old_arm_legs, plain,
-    BROKEN_INDEX_REFUSAL,
+    break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
 
 fn spec_text(title: &str) -> String {
@@ -651,118 +650,57 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
     assert_eq!(count(&ctx, "artifact"), 1, "its row stays");
 }
 
-/// A checkout that has not opted in, and an opted-in one with the rollback switch set, delete as
-/// the old arm did, alike: the full answer (the hex id and the absolute path of the file), the old
-/// row and its cascade gone, the vectors gone, equal catalogs; their dry runs differ only in the
-/// sentence on where scan citations are rebuilt. A linked worktree with the switch set is refused
-/// the main checkout's row.
+/// R1 (E7c-1): a delete in a checkout that has not opted in is refused with the line to commit,
+/// before any change, dry run and force alike: the file's bytes, the old row, its vectors and the
+/// catalog are as they were.
 #[tokio::test]
-async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
+async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let alpha = spec_text("Alpha");
-    let [not_opted, switch, worktree] =
-        old_arm_legs(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
+    // One old row for the document, with its vectors, so "nothing changes" can go red.
+    let cat = Catalog::open_in_memory().unwrap();
+    artifact::upsert(&cat, &row(&root, ALPHA)).unwrap();
+    let store = Arc::new(InMemoryArtifactStore::default());
+    let a = id_at(&root, ALPHA);
+    vectors(&store, &a).await;
+    let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .with_artifact_store(store.clone())
+        .with_derived_reads()
+        .build();
+    let file_before = std::fs::read(root.join(ALPHA)).unwrap();
+    let catalog_before = catalog_snapshot(&ctx, &root);
+    assert!(
+        catalog_before.contains("status=active"),
+        "precondition: the snapshot holds the old row: {catalog_before}"
+    );
 
-    let mut written = Vec::new();
-    for leg in [&not_opted, &switch] {
-        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-        let (a, b) = (id_at(root, ALPHA), id_at(root, BETA));
-        ctx_vectors(ctx, &a).await;
-        ctx_vectors(ctx, &b).await;
-        give_history(ctx, &a, "alpha-slug", &b);
-
-        // A key is the door's to resolve, from the old catalog's row; the id is what the old arm names.
-        let dry = delete(ctx, &a, false).await.unwrap();
-        assert_eq!(dry["id"], json!(a), "{label}: {dry}");
-        assert_eq!(
-            dry["would_delete_abs_path"],
-            json!(root.join(ALPHA).display().to_string()),
-            "{label}: {dry}"
-        );
+    // By id through the dispatcher, and by key straight into the verb (the dispatcher resolves a
+    // key itself from the old catalog while the gate is closed, which is harmless: it refuses too).
+    let mut messages = Vec::new();
+    for force in [false, true] {
+        messages.push(refusal(delete(&ctx, &a, force).await));
+        messages.push(refusal(
+            super::delete::call(&ctx, json!({"id": "alpha", "force": force})).await,
+        ));
+    }
+    for msg in messages {
+        assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
+        assert!(msg.contains(".gitignore"), "{msg}");
         assert!(
-            dry.get("rel_path").is_none() && dry.get("old_catalog_row").is_none(),
-            "{label}: {dry}"
-        );
-
-        let out = delete(ctx, &a, true).await.unwrap();
-        assert_eq!(
-            out,
-            json!({"id": a, "deleted_abs_path": root.join(ALPHA).display().to_string(),
-                   "deleted": true, "vectors_deleted": true}),
-            "{label}: {out}"
-        );
-        assert!(!root.join(ALPHA).exists(), "{label}");
-        assert_eq!(count(ctx, "artifact"), 1, "{label}");
-        assert_eq!(count(ctx, "events"), 0, "{label}: the cascade");
-        assert_eq!(ctx_chunks(ctx, &a).await, 0, "{label}");
-        assert_eq!(ctx_chunks(ctx, &b).await, 2, "{label}");
-        let masked = |v: &Value| {
-            let mut v = v.clone();
-            // The sentence on the scan citations names where each checkout rebuilds them from.
-            if let Some(fields) = v.as_object_mut() {
-                fields.remove("recoverable");
-            }
-            v.to_string()
-                .replace(&a, "<alpha>")
-                .replace(&root.display().to_string(), "<root>")
-        };
-        written.push((masked(&dry), masked(&out), catalog_snapshot(ctx, root)));
-    }
-    assert_eq!(written[0], written[1], "the two legs delete alike");
-
-    let wt = worktree
-        .ctx
-        .current_project
-        .as_deref()
-        .unwrap()
-        .git_root
-        .clone();
-    let msg = refusal(delete(&worktree.ctx, &id_at(&worktree.root, ALPHA), true).await);
-    assert!(msg.contains("belongs to the main checkout"), "{msg}");
-    assert!(worktree.root.join(ALPHA).exists() && wt.join(ALPHA).exists());
-}
-
-/// M-1: the old arm resolves its `id` on entry, so a key that reaches it unresolved (the gate
-/// closed between the door and the verb, or a caller of `delete::call`) answers as the
-/// door-resolved call does, never "unknown id".
-#[tokio::test]
-async fn delete_resolves_a_key_that_reaches_its_old_arm_unresolved() {
-    let alpha = spec_text("Alpha");
-    for leg in old_arm_legs(&[(ALPHA, alpha.as_str())]).iter().take(2) {
-        let by_door = delete(&leg.ctx, "alpha", false).await.unwrap();
-        let direct = super::delete::call(&leg.ctx, json!({"action": "delete", "id": "alpha"}))
-            .await
-            .unwrap_or_else(|e| panic!("{}: {e:#}", leg.label));
-        assert_eq!(direct, by_door, "{}", leg.label);
-        assert_eq!(
-            by_door["id"],
-            json!(id_at(&leg.root, ALPHA)),
-            "{}",
-            leg.label
+            !msg.contains(&root.display().to_string()),
+            "names an absolute path: {msg}"
         );
     }
-}
-
-/// Two chunk vectors under `id` in the context's vector store.
-async fn ctx_vectors(ctx: &ToolContext, id: &str) {
-    let store = ctx.artifact_store.as_ref().expect("a vector store");
-    for chunk in ["c1", "c2"] {
-        store
-            .upsert("p", &format!("{id}-{chunk}"), id, &[1.0, 0.0])
-            .await
-            .unwrap();
-    }
-}
-
-/// How many chunk vectors [`ctx_vectors`] stored under `id` are left.
-async fn ctx_chunks(ctx: &ToolContext, id: &str) -> usize {
-    let store = ctx.artifact_store.as_ref().expect("a vector store");
-    store
-        .knn(None, &[1.0, 0.0], 1000)
-        .await
-        .unwrap()
-        .iter()
-        .filter(|(chunk, _)| chunk.starts_with(&format!("{id}-")))
-        .count()
+    assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    assert_eq!(store.chunks_under(&a), 2, "the vectors stay");
 }
 
 /// E6b-R25, the stale-row repair: a committed document the working tree deleted, whose old row is

@@ -2077,40 +2077,6 @@ async fn graft_preview_prints_nothing_of_a_pre_fix_row_after_one_reindex() {
     assert!(!has(&v), "{v}");
 }
 
-/// R3-5: `doc(delete, force)` copies the whole row into the trail. After ONE reindex the row holds
-/// nothing of the target. The one value it keeps is the slug (Deviation 8, kept rows keep their
-/// slug, operator decision open), so the delete image's `slug` is set aside here.
-#[tokio::test]
-async fn delete_of_a_pre_fix_row_after_one_reindex_copies_nothing_of_it() {
-    let (_tmp, ctx, id, _p, _v) = kept_after_one_reindex().await;
-    super::delete::call(&ctx, json!({"id": id, "force": true}))
-        .await
-        .unwrap();
-    let cat = ctx.catalog.lock();
-    let rows: Vec<(String, String)> = cat
-        .conn
-        .prepare(
-            "SELECT op, payload FROM catalog_audit WHERE tbl = 'artifact' AND row_id = ?1 \
-             AND payload IS NOT NULL",
-        )
-        .unwrap()
-        .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .map(|r| r.unwrap())
-        .collect();
-    assert!(
-        rows.iter().any(|(op, _)| op == "delete"),
-        "precondition: the delete wrote its image: {rows:?}"
-    );
-    for (op, payload) in &rows {
-        let mut v: serde_json::Value = serde_json::from_str(payload).unwrap();
-        if op == "delete" {
-            v.as_object_mut().unwrap().remove("slug");
-        }
-        assert!(!has(&v), "{op} {v}");
-    }
-}
-
 /// R3-3: a worktree session's write to a MAIN row forks it: a shadow row seeded from the main
 /// row, and a `worktree_fork` event carrying its fields (events are never elided). After ONE
 /// reindex of the main checkout the main row is cleared, so the fork copies nothing of the target.

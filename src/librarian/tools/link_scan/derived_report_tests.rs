@@ -482,21 +482,29 @@ async fn agent_texts(ctx: &ToolContext, root: &Path) -> (String, String) {
     let preview = crate::librarian::tools::delete::call(ctx, json!({"id": id}))
         .await
         .unwrap();
+    (
+        rekey_next_step(ctx, root).await,
+        preview["recoverable"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// What `rekey_prefix` (apply) tells the caller to do next, over `ctx` whose checkout holds
+/// [`LEDGER`] at `docs/ledger.md` under `root`.
+async fn rekey_next_step(ctx: &ToolContext, root: &Path) -> String {
+    let id = id_at(root, "docs/ledger.md");
     let rekeyed = crate::librarian::tools::rekey_prefix::call(
         ctx,
         json!({"id": id, "from": "T", "to": "SRI", "force": true}),
     )
     .await
     .unwrap();
-    (
-        rekeyed["next_step"].as_str().unwrap().to_owned(),
-        preview["recoverable"].as_str().unwrap().to_owned(),
-    )
+    rekeyed["next_step"].as_str().unwrap().to_owned()
 }
 
 /// E4d-R1: on a checkout that reads its derived index, the agent texts of `rekey_prefix` and the
 /// `delete` preview no longer send the caller to a write-mode `link_scan`, which is refused there;
-/// a repository that has not opted in keeps both texts as they were.
+/// a repository that has not opted in keeps the text of `rekey_prefix` as it was (`delete` has no
+/// such repository any more: it refuses a checkout that has not opted in, E7c-1).
 // mutation: send the derived path to `link_scan(write=true)` again in either text.
 #[tokio::test]
 async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link_scan() {
@@ -516,18 +524,11 @@ async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link
     let old_root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
     committed_checkout(&old_root, &[("docs/ledger.md", LEDGER)]);
     let old_ctx = checkout_ctx(&old_root, &[row(&old_root, "docs/ledger.md")]);
-    let (old_next, old_recoverable) = agent_texts(&old_ctx, &old_root).await;
+    let old_next = rekey_next_step(&old_ctx, &old_root).await;
     assert_eq!(
         old_next,
         "Citing files outside this ledger were not touched. Repoint them, then run \
          librarian(action=\"link_scan\", write=true) to re-derive the citation edges."
-    );
-    assert!(
-        old_recoverable.contains(
-            "Of the outgoing entry citations, origin='scan' rows are re-derived by a write-mode \
-             link_scan; the entry_cite_out_unrebuildable ones are rebuilt by nothing"
-        ),
-        "{old_recoverable}"
     );
 }
 

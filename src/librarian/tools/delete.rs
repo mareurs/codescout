@@ -9,7 +9,8 @@ use crate::util::git_env::GIT_REDIRECTING_ENV;
 #[derive(Deserialize)]
 struct Args {
     id: String,
-    /// Omitted or false = dry run. See the gate in `call`.
+    /// Omitted or false = dry run: the answer reports what a delete would remove and removes
+    /// nothing.
     #[serde(default)]
     force: Option<bool>,
 }
@@ -33,197 +34,40 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Delete an artifact: remove its file from disk, its catalog row, and its
-/// chunk vectors.
+/// Delete a document: remove its file from the session's checkout, and the old catalog's row at
+/// that path with its cascade and its chunk vectors.
 ///
-/// The catalog delete cascades (FK `ON DELETE CASCADE`, with
-/// `PRAGMA foreign_keys = ON`) to the artifact's augmentation, links,
-/// observations, and events — so no orphaned catalog rows remain (closes
-/// metadata-filtering F-6, which noted that `rm` + `reindex` left the
-/// catalog-only augmentation behind). The artifact must live under a managed
-/// workspace root; out-of-tree paths are refused. On the old arm (a checkout that has
-/// not opted in, the rollback switch, or a 16-hex id only the old catalog holds) a missing
-/// file is not fatal — the catalog row is still dropped, so `delete` also repairs a
-/// stale entry for an already-removed file. On an opted-in checkout the derived arm
-/// resolves the target over the index first; a document whose working-tree file is gone has its
-/// row at that path dropped (the stale-row repair, E6b-R25), and one with no row there is refused.
-/// A file that vanishes between the resolution and the removal is tolerated, and the row at the
-/// target's path is dropped.
+/// The checkout must have opted in to the derived index ([`super::derived_checkout_for_write`]
+/// refuses one that has not, before any change). `id` is the text the caller typed (the door leaves
+/// it, E6a-R2) and the derived index names the document: a key, or the 16-hex id of a document the
+/// index holds; a hex id only the old catalog holds is refused (E7c-1, R2). The target must live
+/// under a managed root, and out-of-tree paths are refused ([`call_derived`]). A document whose
+/// working-tree file is gone has its row at that path dropped (the stale-row repair, E6b-R25,
+/// [`call_gone`]), and one with no row there is refused. A file that vanishes between the
+/// resolution and the removal is tolerated, and the row at the target's path is dropped.
 ///
-/// **The vectors need an explicit delete, and only on Qdrant.** This comment
-/// claimed until 2026-09-04 that "the `artifact_vec` trigger drops its embedding
-/// — so no orphaned rows remain". That was true of the sqlite backend and false
-/// of the default one: `artifact_chunk`'s cascade plus
-/// `artifact_vec_v2_cascade_delete` do handle sqlite, while Qdrant has no
-/// foreign keys and kept every point. The claim was correct about the backend
-/// the tests exercise, which is why it read as complete.
+/// **The vectors need an explicit delete, and only on Qdrant.** The catalog delete cascades
+/// (FK `ON DELETE CASCADE`) to the row's augmentation, links, observations and events, and on
+/// sqlite `artifact_chunk`'s cascade plus `artifact_vec_v2_cascade_delete` take the vectors too.
+/// Qdrant has no foreign keys and keeps every point, so the vector store is asked after the
+/// catalog delete. The claim "the trigger drops the embedding" was correct about the backend the
+/// tests exercise, which is why it read as complete until 2026-09-04.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let mut a = parse_args(args)?;
+    let a = parse_args(args)?;
+    let force = a.force.unwrap_or(false);
 
-    // E6a: with the write gate open, `id` is the text the caller typed (the door left it, E6a-R2)
-    // and the derived index names the document. A refusal here is the answer: the old arm is never
-    // tried, so the two stores are never mixed (E6a-R1).
-    if let Some(project) = super::derived_writes_open(ctx)? {
-        use super::write_target::{resolve_for_delete, DeleteResolution};
-        match resolve_for_delete(ctx, project, "id", &a.id).await? {
-            DeleteResolution::Write(target) => {
-                return call_derived(ctx, a.force.unwrap_or(false), target).await;
-            }
-            DeleteResolution::Gone { rel_path, key } => {
-                return call_gone(ctx, project, a.force.unwrap_or(false), &rel_path, key).await;
-            }
+    // `id` is the text the caller typed (the door leaves it, E6a-R2) and the derived index names
+    // the document. A refusal of the guard or the resolver is the answer: the write goes to the
+    // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2).
+    let project = super::derived_checkout_for_write(ctx)?;
+    match super::write_target::resolve_for_delete(ctx, project, "id", &a.id).await? {
+        super::write_target::DeleteResolution::Write(target) => {
+            call_derived(ctx, force, target).await
+        }
+        super::write_target::DeleteResolution::Gone { rel_path, key } => {
+            call_gone(ctx, project, force, &rel_path, key).await
         }
     }
-    // The old arm resolves its own `id` (E6b-R26): a hex id is only trimmed, so the id the door
-    // resolved is unchanged, and a key that reached here unresolved (a hex id only the old catalog
-    // holds, the gate closed since the door, a direct caller) gets the old resolver's answer. It
-    // keeps its refusal of the main checkout's row from a worktree session.
-    a.id = super::doc_ref::resolve_one(
-        ctx,
-        "id",
-        &a.id,
-        crate::librarian::catalog::cite_text::KeyUse::Write,
-    )?;
-
-    // The catalog guard lives in an EXPLICIT BLOCK, and the block is the fix rather
-    // than a tidy-up. The vector delete below is `async`, and this guard is a
-    // `parking_lot::MutexGuard` -- not `Send`, so holding it across that `.await` does
-    // not compile. `drop(cat)` does NOT satisfy that: the binding stays in scope for
-    // the generator's state machine even once moved, so only ending the scope works.
-    // The `Send` error is the surface symptom; the substance is that
-    // `SqliteVecArtifactStore::delete` re-acquires THIS mutex and parking_lot's is not
-    // reentrant. Same shape as `mv` (`049c6c97`); see the note on
-    // `SqliteVecArtifactStore` for the two ways this enforcement disappears silently.
-    let (abs_path, existed) = {
-        let cat = ctx.catalog.lock();
-        let row = artifact::get(&cat, &a.id)?.ok_or_else(|| {
-            super::LibrarianRecoverableError::new(format!("unknown id `{}`", a.id))
-        })?;
-
-        // Fork-on-first-write gate: a worktree session may not delete an artifact
-        // that belongs to the main checkout — that would delete the shared row/file
-        // out from under the main checkout. Merge first, or run from the main
-        // checkout.
-        if let Some(cp) = ctx.current_project.as_deref() {
-            if super::worktree::is_main_checkout_artifact(cp, &row.abs_path) {
-                return Err(super::LibrarianRecoverableError::new(
-                "refused from a worktree session: this artifact belongs to the main checkout. \
-                 Merge the worktree (librarian action=\"merge_worktree\") or run this from the main checkout.",
-            ));
-            }
-        }
-
-        // Guard: only delete artifacts under a managed root — a workspace
-        // `[[roots]]` entry or the active project. See `super::managed_roots`. The root is named
-        // by `util::managed_base`, the function the door uses, not the lexical `containing_root`:
-        // that one did not know a row spelled through a link to the project, which `doc(update)`
-        // wrote and `doc(delete)` called "outside every managed root".
-        let abs_path = row.abs_path.clone();
-        let roots = super::managed_roots(ctx);
-        if crate::librarian::util::managed_base(&roots, &abs_path).is_none() {
-            return Err(super::LibrarianRecoverableError::new(format!(
-                "artifact '{}' is outside every managed root — refusing to delete {}",
-                a.id,
-                abs_path.display()
-            )));
-        }
-        // `remove_file` on a path whose PARENT is a link out of the managed root deletes the
-        // OUTSIDE file, and the guard above names a root but does not resolve links, so it cannot see
-        // that. A row born through
-        // `force_include` on a symlinked anchor, or a directory swapped for a link after indexing,
-        // is exactly this shape. The check is on the parent so that a LEAF link (an outward-link
-        // row) still deletes: unlinking drops the link and never touches its target. It is the
-        // SAME decision `doc(update)`, `doc(create)` and `doc(move)` make
-        // (`refuse_catalogued_dir_outside_repo`), so the four verbs cannot disagree about what
-        // is outside.
-        if let Some(parent) = abs_path.parent() {
-            crate::librarian::util::refuse_catalogued_dir_outside_repo(
-                &roots,
-                parent,
-                "delete from",
-            )?;
-        }
-
-        // Dry-run gate. The catalog delete cascades to this artifact's augmentation, links,
-        // observations, events and outgoing entry citations — and those are CATALOG-ONLY.
-        // `reindex` rebuilds the row from the file, but nothing rebuilds an augmentation's
-        // params, an event log or an `origin='write'` entry citation, and none is in git.
-        // So the FILE is recoverable and the HISTORY is not, which is the asymmetry a
-        // caller cannot see from the id alone.
-        //
-        // Preview first; `force=true` applies. Modelled on `librarian(doctor, fix=…)`, which
-        // is a dry run until `confirm=true`. Measured 2026-09-03: `delete` runs ~15 times per
-        // 30 days, so the round-trip is cheap — that frequency is why this gate is here and
-        // not on `update` (2,555 calls).
-        if !a.force.unwrap_or(false) {
-            let cascades = cascades_of(&cat, Some(&a.id))?;
-            // The FILE half of `recoverable` is measured, not asserted — see `file_git_state`.
-            let git_state = file_git_state(&abs_path);
-            let file_half = file_half(git_state);
-            let scan_half = if matches!(super::derived_checkout(ctx), Ok(Some(_))) {
-                "origin='scan' rows are not rebuilt on this checkout, whose derived index reads \
-                 citations from the files"
-            } else {
-                "origin='scan' rows are re-derived by a write-mode link_scan"
-            };
-            return Ok(json!({
-                "dry_run": true,
-                "deleted": false,
-                "id": a.id,
-                "would_delete_abs_path": abs_path.display().to_string(),
-                "file_git_state": git_state,
-                "cascades": cascades,
-                "recoverable": recoverable_sentence(file_half, scan_half),
-                "hint": format!("re-run with force=true to apply: doc(action=\"delete\", id=\"{}\", force=true)", a.id),
-            }));
-        }
-
-        // Remove the file. A missing file is not fatal — still drop the catalog row
-        // so a stale entry for an already-deleted file is cleaned up.
-        match std::fs::remove_file(&abs_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(anyhow::anyhow!(
-                    "failed to remove {}: {e}",
-                    abs_path.display()
-                ))
-            }
-        }
-
-        let existed = artifact::delete(&cat, &a.id)?;
-
-        (abs_path, existed)
-    };
-
-    // Drop the artifact's chunk vectors. Only Qdrant needs this: on sqlite the
-    // catalog delete above already cascaded through `artifact_chunk` and its
-    // `artifact_vec_v2_cascade_delete` trigger. Qdrant has no foreign keys, so
-    // the same delete left every point behind — answering KNN, resolving to
-    // nothing at hydration, forever.
-    //
-    // AFTER the catalog delete, not before: if the vector delete fails, the
-    // caller gets an error and the artifact is already gone from the catalog,
-    // which is recoverable by re-running. The other order can delete vectors
-    // for a row that then survives, which reindex would have to notice and
-    // does not.
-    let vectors_deleted = match ctx.artifact_store.as_ref() {
-        Some(store) => {
-            store.delete(&a.id).await?;
-            true
-        }
-        // No backend reachable. Reported rather than silently skipped, because
-        // "no store to ask" and "asked, nothing there" are different facts and
-        // this response is the only place a caller can tell them apart.
-        None => false,
-    };
-
-    Ok(json!({
-        "id": a.id,
-        "deleted_abs_path": abs_path.display().to_string(),
-        "deleted": existed,
-        "vectors_deleted": vectors_deleted,
-    }))
 }
 
 /// What the catalog delete of the row `id` cascades through, as the dry run reports it; `None` (no
@@ -700,15 +544,26 @@ mod tests {
         mk_ctx_in(tmp, Catalog::open_in_memory().unwrap(), store)
     }
 
-    /// [`mk_ctx_with_store`] over the catalog `cat`, so a test can give it an on-disk one.
+    /// [`mk_ctx_with_store`] over the catalog `cat`, so a test can give it an on-disk one. The
+    /// context is the only one a `doc(delete)` can run on (E7c-1): `tmp` is an opted-in git
+    /// checkout (the committed opt-in line) that reads its derived index, and the document
+    /// `docs/trackers/doomed.md` (key `doomed`) is in its working tree, uncommitted. The old
+    /// catalog holds the row `ID` at that path, with an augmentation.
     fn mk_ctx_in(
         tmp: &std::path::Path,
         cat: Catalog,
         store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
     ) -> ToolContext {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        let root = std::fs::canonicalize(tmp).unwrap();
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
+        );
+        let src = root.join("docs/trackers/doomed.md");
         let row = ArtifactRow {
             id: ID.into(),
-            abs_path: tmp.join("docs/trackers/doomed.md"),
+            abs_path: src.clone(),
             kind: "tracker".into(),
             status: "active".into(),
             title: Some("Doomed Tracker".into()),
@@ -746,7 +601,6 @@ mod tests {
         )
         .unwrap();
 
-        let src = tmp.join("docs/trackers/doomed.md");
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
         std::fs::write(
             &src,
@@ -754,98 +608,24 @@ mod tests {
         )
         .unwrap();
 
-        let builder = TestToolContextBuilder::new(cat).with_root(Root {
-            name: "test-repo".into(),
-            path: tmp.to_path_buf(),
-        });
-        match store {
+        let builder = TestToolContextBuilder::new(cat)
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(crate::librarian::tools::testfixture::plain(&root)))
+            .with_derived_reads();
+        let ctx = match store {
             Some(s) => builder.with_artifact_store(s).build(),
             None => builder.build(),
-        }
-    }
-
-    #[tokio::test]
-    async fn delete_removes_file_catalog_row_and_augmentation() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        let file = tmp.path().join("docs/trackers/doomed.md");
-        assert!(file.exists());
-
-        let result = delete::call(
-            &ctx,
-            serde_json::json!({"action": "delete", "id": ID, "force": true}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(result["deleted"], true);
-        assert!(result["deleted_abs_path"]
-            .as_str()
-            .unwrap()
-            .ends_with("docs/trackers/doomed.md"));
-
-        assert!(!file.exists(), "file should be removed");
-        let cat = ctx.catalog.lock();
+        };
         assert!(
-            artifact::get(&cat, ID).unwrap().is_none(),
-            "catalog row should be gone"
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_some(),
+            "precondition: the context reads the checkout's derived index"
         );
-        assert!(
-            augmentation::get(&cat, ID).unwrap().is_none(),
-            "augmentation should cascade-delete"
-        );
-    }
-
-    /// `delete` drops the artifact's chunk vectors, not only its catalog row.
-    ///
-    /// The pre-2026-09-04 behaviour was correct on sqlite and wrong on the default
-    /// backend, which is why it read as complete for so long: sqlite's
-    /// `artifact_chunk` FK cascade plus `artifact_vec_v2_cascade_delete` already took
-    /// the vectors, so a test on that path passes either way. Qdrant has no foreign
-    /// keys and kept every point — answering KNN, resolving to nothing at hydration.
-    /// The fixture here is backend-agnostic on purpose: it asserts the STORE was told,
-    /// which is the fact both backends need and only one of them got.
-    ///
-    /// The surviving second artifact is load-bearing. `delete` fans out over every
-    /// collection filtering on `artifact_id`, and a fan-out that dropped the filter
-    /// would satisfy an assertion that only checked the target was gone.
-    #[tokio::test]
-    async fn delete_drops_the_artifacts_chunk_vectors() {
-        use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-        use crate::librarian::artifact_store::ArtifactVectorStore;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let store = Arc::new(InMemoryArtifactStore::default());
-        // Three chunks: a per-chunk bug removing only the first is invisible against
-        // a single-chunk fixture, which behaves identically under both.
-        for c in ["c1", "c2", "c3"] {
-            store.upsert("p", c, ID, &[1.0, 0.0]).await.unwrap();
-        }
-        store
-            .upsert("p", "c9", "other-art", &[1.0, 0.0])
-            .await
-            .unwrap();
-
-        let ctx = mk_ctx_with_store(tmp.path(), Some(store.clone()));
-
-        let v = delete::call(&ctx, serde_json::json!({"id": ID, "force": true}))
-            .await
-            .unwrap();
-
-        assert_eq!(v["deleted"], true);
-        assert_eq!(
-            v["vectors_deleted"], true,
-            "reported so a caller can tell 'no store to ask' from 'asked, nothing there'"
-        );
-        assert_eq!(
-            store.chunks_under(ID),
-            0,
-            "chunk vectors survived their artifact -- the Qdrant-shaped orphan"
-        );
-        assert_eq!(
-            store.chunks_under("other-art"),
-            1,
-            "the fan-out dropped its artifact_id filter and took a bystander"
-        );
+        ctx
     }
 
     /// With no vector backend reachable, `delete` still succeeds and says so.
@@ -858,71 +638,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path()); // no store attached
 
-        let v = delete::call(&ctx, serde_json::json!({"id": ID, "force": true}))
+        let v = delete::call(&ctx, serde_json::json!({"id": "doomed", "force": true}))
             .await
             .unwrap();
 
         assert_eq!(v["deleted"], true);
+        assert!(
+            artifact::get(&ctx.catalog.lock(), ID).unwrap().is_none(),
+            "the row went with the file"
+        );
         assert_eq!(
             v["vectors_deleted"], false,
             "no backend was asked, so the response must not claim vectors were dropped"
-        );
-    }
-
-    #[tokio::test]
-    async fn delete_missing_file_still_drops_catalog_row() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        std::fs::remove_file(tmp.path().join("docs/trackers/doomed.md")).unwrap();
-
-        let result = delete::call(&ctx, serde_json::json!({"id": ID, "force": true}))
-            .await
-            .unwrap();
-        assert_eq!(result["deleted"], true);
-        let cat = ctx.catalog.lock();
-        assert!(artifact::get(&cat, ID).unwrap().is_none());
-    }
-
-    /// The gate, asserted on the EFFECT rather than on the flag.
-    ///
-    /// A dry run that reported `dry_run: true` and deleted anyway would satisfy a
-    /// flag-only assertion, so the load-bearing checks here are that the file is still on
-    /// disk and the catalog row still resolves. The flag is asserted too, but it is the
-    /// weaker half.
-    ///
-    /// The preview must also report the augmentation, because `reindex` cannot rebuild
-    /// it — whether the FILE is restorable depends on its git state (`file_git_state`), but an
-    /// augmentation's params are catalog-only and never are. It is not the ONLY such casualty:
-    /// outgoing `origin='write'` entry citations are another, covered separately below.
-    #[tokio::test]
-    async fn delete_without_force_is_a_dry_run_and_destroys_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        let file = tmp.path().join("docs/trackers/doomed.md");
-        assert!(file.exists());
-
-        let result = delete::call(&ctx, serde_json::json!({"id": ID}))
-            .await
-            .unwrap();
-
-        assert_eq!(result["dry_run"], true);
-        assert_eq!(result["deleted"], false);
-        assert_eq!(
-            result["cascades"]["augmentation"], true,
-            "this fixture carries an augmentation, and reindex cannot rebuild one — a preview \
-             that omits it hides an irreversible casualty (origin='write' entry citations are \
-             the other, pinned by the test below)"
-        );
-
-        assert!(file.exists(), "dry run must not remove the file");
-        let cat = ctx.catalog.lock();
-        assert!(
-            artifact::get(&cat, ID).unwrap().is_some(),
-            "dry run must not drop the catalog row"
-        );
-        assert!(
-            augmentation::get(&cat, ID).unwrap().is_some(),
-            "dry run must not cascade-delete the augmentation"
         );
     }
 
@@ -987,7 +714,7 @@ mod tests {
             .unwrap();
         }
 
-        let v = delete::call(&ctx, serde_json::json!({"id": ID}))
+        let v = delete::call(&ctx, serde_json::json!({"id": "doomed"}))
             .await
             .unwrap();
 
@@ -1080,12 +807,13 @@ mod tests {
     /// sentence is what a caller reads before authorising.
     #[tokio::test]
     async fn delete_preview_does_not_call_a_never_committed_file_restorable() {
-        let (tmp, _f) = repo_with_file("untracked");
+        // `mk_ctx`'s checkout commits only the opt-in line: the document is untracked.
+        let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path());
         let doomed = tmp.path().join("docs/trackers/doomed.md");
         assert!(doomed.exists(), "mk_ctx writes the artifact file");
 
-        let v = delete::call(&ctx, serde_json::json!({"id": ID}))
+        let v = delete::call(&ctx, serde_json::json!({"id": "doomed"}))
             .await
             .unwrap();
         assert_eq!(v["file_git_state"], "not_committed", "{v}");
@@ -1278,42 +1006,6 @@ mod tests {
         assert_eq!(super::file_git_state(&f), "committed_clean");
     }
 
-    /// The reported case through `call`, not just through the sentence builder: a catalog row whose
-    /// file is gone from disk and was never tracked says there is nothing to restore.
-    #[tokio::test]
-    async fn a_dry_run_of_a_missing_never_tracked_file_says_there_is_nothing_to_restore_through_call(
-    ) {
-        let (tmp, _f) = repo_with_file("missing");
-        let ctx = mk_ctx(tmp.path());
-        let doomed = tmp.path().join("docs/trackers/doomed.md");
-        std::fs::remove_file(&doomed).unwrap();
-        assert!(!doomed.exists());
-
-        let v = delete::call(&ctx, serde_json::json!({"id": ID}))
-            .await
-            .unwrap();
-        assert_eq!(v["file_git_state"], "missing", "{v}");
-        let rec = v["recoverable"].as_str().unwrap();
-        assert!(
-            rec.contains("no file at this path"),
-            "names the absence: {rec}"
-        );
-        assert!(
-            !rec.contains("restore it exactly"),
-            "must not say git can restore a file that does not exist: {rec}"
-        );
-    }
-
-    #[tokio::test]
-    async fn delete_unknown_id_is_recoverable_error() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        let err = delete::call(&ctx, serde_json::json!({"id": "ffffffffffffffff"}))
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("unknown id"), "got: {err}");
-    }
-
     #[tokio::test]
     async fn delete_succeeds_for_active_project_absent_from_legacy_roots() {
         // Regression for docs/issues/archive/2026-06-03-artifact-delete-refuses-in-workspace-artifact.md:
@@ -1328,20 +1020,12 @@ mod tests {
             rules: vec![],
             umbrellas: vec![],
         });
-        ctx.current_project = Some(Arc::new(
-            crate::librarian::current_project::CurrentProject {
-                abs_path: tmp.path().to_path_buf(),
-                git_root: tmp.path().to_path_buf(),
-                main_root: None,
-                umbrella: None,
-            },
-        ));
 
         let file = tmp.path().join("docs/trackers/doomed.md");
         assert!(file.exists());
 
         // Before the fix this returned "outside every workspace root".
-        let result = delete::call(&ctx, serde_json::json!({"id": ID, "force": true}))
+        let result = delete::call(&ctx, serde_json::json!({"id": "doomed", "force": true}))
             .await
             .unwrap();
         assert_eq!(result["deleted"], true);
@@ -1350,112 +1034,6 @@ mod tests {
         assert!(artifact::get(&cat, ID).unwrap().is_none());
     }
 
-    #[tokio::test]
-    async fn delete_refuses_artifact_outside_all_managed_roots() {
-        // Safety property preserved: with neither a legacy root nor an active
-        // project covering the path, delete must refuse and leave the file intact.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ctx = mk_ctx(tmp.path());
-        ctx.workspace = Arc::new(WorkspaceConfig {
-            roots: vec![],
-            ignore: vec![],
-            rules: vec![],
-            umbrellas: vec![],
-        });
-        ctx.current_project = None;
-
-        let err = delete::call(&ctx, serde_json::json!({"id": ID}))
-            .await
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("outside every managed root"),
-            "got: {err}"
-        );
-        assert!(
-            tmp.path().join("docs/trackers/doomed.md").exists(),
-            "refused delete must not remove the file"
-        );
-    }
-
-    #[tokio::test]
-    async fn delete_of_main_artifact_from_worktree_is_refused() {
-        let ctx = crate::librarian::tools::worktree::test_support::wt_ctx(
-            Catalog::open_in_memory().unwrap(),
-        );
-        let main_id = {
-            let c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::test_support::seed_main_tracker(&c)
-        };
-
-        let err = delete::call(&ctx, serde_json::json!({"id": main_id}))
-            .await
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("worktree"),
-            "refusal names the worktree overlay: {err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn delete_of_worktree_born_artifact_is_allowed() {
-        // /repo/.worktrees/feat is the worktree's OWN root — an artifact born
-        // there is not a main-checkout artifact and must not be refused, even
-        // though its path also starts with /repo (main_root).
-        let tmp = tempfile::tempdir().unwrap();
-        let main_root = tmp.path().to_path_buf();
-        let wt_root = main_root.join(".worktrees/feat");
-        std::fs::create_dir_all(wt_root.join("docs")).unwrap();
-        let file_path = wt_root.join("docs/new.md");
-        std::fs::write(
-            &file_path,
-            "---\nid: abcabcabcabcabc1\nkind: tracker\n---\n# New\n",
-        )
-        .unwrap();
-
-        let id = "abcabcabcabcabc1";
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(
-            &cat,
-            &ArtifactRow {
-                id: id.into(),
-                abs_path: file_path.clone(),
-                kind: "tracker".into(),
-                status: "active".into(),
-                title: Some("Worktree-born".into()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: 0,
-                updated_at: 0,
-                file_mtime: 0,
-                file_sha256: String::new(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: wt_root.clone(),
-                    git_root: wt_root.clone(),
-                    main_root: Some(main_root.clone()),
-                    umbrella: None,
-                },
-            ))
-            .build();
-
-        let result = delete::call(&ctx, serde_json::json!({"id": id, "force": true}))
-            .await
-            .unwrap();
-        assert_eq!(result["deleted"], true);
-        assert!(
-            !file_path.exists(),
-            "worktree-born artifact must actually be deleted, not refused"
-        );
-    }
     /// The derived arm keeps the old arm's guard against a link in the PARENT of the file: a target
     /// whose directory is a link out of the repository is refused, naming `rel_path`, and the file
     /// behind the link survives (E6a Task 3). The resolver already drops such a document from the

@@ -3513,7 +3513,9 @@ mod tests {
 
     /// docs/issues/archive/2026-10-06-the-worktree-write-guard-keys-on-the-doc-action-name-and-refuses-previews-and-malformed-calls.md
     /// A dry-run `delete`/`graft` writes nothing, so the guard must let it reach the tool.
-    /// The id does not exist, so the tool's own `unknown id` refusal is what proves it ran.
+    /// The id does not exist, so the tool's own refusal is what proves it ran: `graft`'s
+    /// `unknown from_id`, and for `delete` (which needs a checkout that has opted in to the
+    /// derived index, and this one has not) the write guard's refusal.
     #[tokio::test]
     async fn doc_dry_run_previews_reach_the_tool_in_an_unactivated_worktree_repo() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3526,15 +3528,15 @@ mod tests {
         for (input, tool_text) in [
             (
                 json!({"action": "delete", "id": "0000000000000000"}),
-                "unknown id",
+                "has not opted in to the derived index",
             ),
             (
                 json!({"action": "delete", "id": "0000000000000000", "force": false}),
-                "unknown id",
+                "has not opted in to the derived index",
             ),
             (
                 json!({"action": "delete", "id": "0000000000000000", "force": null}),
-                "unknown id",
+                "has not opted in to the derived index",
             ),
             (
                 json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111"}),
@@ -3610,7 +3612,7 @@ mod tests {
                 "a pinned call must never be refused by the worktree guard: {input} -> {text}"
             );
             assert!(
-                text.contains("unknown id"),
+                text.contains("has not opted in to the derived index"),
                 "a pinned call must reach the tool: {input} -> {text}"
             );
         }

@@ -16794,6 +16794,8 @@ mod guide_hint_tests {
     async fn a_forced_delete_is_held_and_an_unforced_one_is_not() {
         // (a) The first thing a session does is a FORCED delete: held, then runs.
         let (dir, server) = gate_server().await;
+        // A `doc` write needs an opted-in checkout (E7c-1); the opt-in is read per call.
+        opt_in(dir.path());
         let id = gate_create_doc(&server, "docs/specs/del-a.md").await;
         let file = dir.path().join("docs/specs/del-a.md");
         let forced = json!({"action": "delete", "id": id, "force": true});
@@ -16814,6 +16816,7 @@ mod guide_hint_tests {
         // delete, so the forced one then runs at once. That is the section arriving
         // ahead of the damage, which is all the gate is for.
         let (dir, server) = gate_server().await;
+        opt_in(dir.path());
         let id = gate_create_doc(&server, "docs/specs/del-b.md").await;
         let file = dir.path().join("docs/specs/del-b.md");
         let dry = server

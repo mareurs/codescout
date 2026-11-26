@@ -184,20 +184,23 @@ async fn doc_update_refuses_a_row_below_a_link_to_another_repository() {
     );
 }
 
-/// `doc(delete, force=true)` unlinks `row.abs_path`; `remove_file` on a path whose PARENT is a
-/// link to an outside directory deletes the outside file. (The leaf case unlinks the link
-/// itself, which is the supported way to drop an outward-link row.)
+/// `doc(delete, force=true)` unlinks the target's file; `remove_file` on a path whose PARENT is a
+/// link to an outside directory deletes the outside file. On an opted-in checkout the index never
+/// holds such a path, so the hex id of an old row below the link is refused before the file is
+/// touched (E7c-1); the guard for a target built by hand is
+/// `delete::tests::the_derived_arm_refuses_a_target_behind_a_link_out_of_the_repository`.
 #[tokio::test]
 async fn doc_delete_force_refuses_a_row_below_a_symlinked_directory_that_leaves_the_repo() {
-    let (outside, root, ctx) = repo_with_dir_link("linkdir");
-    let id = catalog_row(&ctx, &root.path().join("linkdir/x.md"));
+    let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
+    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
 
     let err = delete::call(&ctx, json!({"id": id, "force": true}))
         .await
         .expect_err("deleting through a link to an outside directory must be refused");
 
     assert!(
-        msg(&err).contains("outside the repository root"),
+        msg(&err).contains("not among this checkout")
+            || msg(&err).contains("name the document by its key"),
         "{}",
         msg(&err)
     );
@@ -208,23 +211,45 @@ async fn doc_delete_force_refuses_a_row_below_a_symlinked_directory_that_leaves_
     assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some());
 }
 
+/// A committed document replaced by a link to a file outside the repository: `doc(delete)` refuses
+/// it (the index cannot hold a link), and neither the link nor its target is touched. (The old
+/// arm unlinked the link; the derived arm has no such path: a link is removed with `rm`.)
 #[tokio::test]
-async fn doc_delete_force_still_deletes_a_leaf_link_row_and_leaves_its_target() {
+async fn doc_delete_force_refuses_a_leaf_link_and_leaves_it_and_its_target() {
     let outside = tempfile::tempdir().unwrap();
     let victim = outside.path().join("elsewhere.md");
     std::fs::write(&victim, DOC).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join(".git")).unwrap();
-    std::os::unix::fs::symlink(&victim, root.path().join("outward.md")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("outward.md"));
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("outward.md", DOC)]);
+    let link = root.join("outward.md");
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&root),
+        &[],
+    );
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
 
-    delete::call(&ctx, json!({"id": id, "force": true}))
-        .await
-        .expect("dropping an outward-link row is supported");
+    for id in [
+        "outward".to_string(),
+        crate::librarian::tools::testfixture::id_at(&root, "outward.md"),
+    ] {
+        let err = delete::call(&ctx, json!({"id": id, "force": true}))
+            .await
+            .expect_err("a link is not a document the index can hold");
+        assert!(
+            !msg(&err).contains(&root.display().to_string()),
+            "{}",
+            msg(&err)
+        );
+    }
 
-    assert!(victim.exists(), "unlink removes the link, never its target");
-    assert!(std::fs::symlink_metadata(root.path().join("outward.md")).is_err());
+    assert!(victim.exists(), "the link's target is never touched");
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the refused delete leaves the link"
+    );
 }
 
 // ---- move ---------------------------------------------------------------------------------
@@ -1930,8 +1955,10 @@ mod door_table {
         );
     }
 
-    /// B1 end to end: the same layout through the three verbs. `doc(update)` and `doc(delete)`
-    /// refuse, and the sibling repository's file is untouched.
+    /// B1 end to end: the same layout through `doc(move)`: it refuses, and the sibling repository's
+    /// file is untouched. (`doc(delete)` has no leg here: it refuses every row of the old catalog
+    /// that is not a document of the index, and the index never holds a path behind a link out of
+    /// the repository: `delete_derived_tests::a_document_behind_a_link_out_of_the_repository_is_not_deleted`.)
     #[tokio::test]
     async fn a_link_to_the_parent_cannot_reach_a_sibling_repository_through_any_verb() {
         let wt0 = tempfile::tempdir().unwrap();
@@ -1946,10 +1973,8 @@ mod door_table {
             .build();
         let id = catalog_row(&ctx, &pp.join("up/S/docs/x.md"));
 
-        let del = delete::call(&ctx, json!({"id": id, "force": true})).await;
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"})).await;
 
-        assert!(del.is_err(), "delete must refuse: {del:?}");
         assert!(mvd.is_err(), "move must refuse: {mvd:?}");
         assert_eq!(std::fs::read_to_string(s.join("docs/x.md")).unwrap(), DOC);
         assert!(!pp.join("moved.md").exists());
@@ -2441,10 +2466,8 @@ mod door_table {
         let id = catalog_row(&ctx, &p.join("../Q/docs/x.md"));
 
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "stolen.md"})).await;
-        let del = delete::call(&ctx, json!({"id": id, "force": true})).await;
 
         assert!(mvd.is_err(), "move: {mvd:?}");
-        assert!(del.is_err(), "delete: {del:?}");
         assert_eq!(std::fs::read_to_string(q.join("docs/x.md")).unwrap(), DOC);
         assert!(!p.join("stolen.md").exists());
     }
@@ -2460,16 +2483,13 @@ mod door_table {
         let (home, data) = (base.join("home"), base.join("data"));
         std::fs::create_dir_all(&home).unwrap();
         git(&data.join("proj"));
-        for f in ["m", "d"] {
-            file(&data.join(format!("proj/docs/{f}.md")));
-        }
+        file(&data.join("proj/docs/m.md"));
         ln(data.join("proj"), &home.join("proj"));
         let ctx = mk_ctx(&data.join("proj"));
         let row = |f: &str| catalog_row(&ctx, &home.join(format!("proj/docs/{f}.md")));
-        let (m, d) = (row("m"), row("d"));
+        let m = row("m");
 
         let mvd = mv::call(&ctx, json!({"id": m, "new_rel_path": "docs/moved.md"})).await;
-        let del = delete::call(&ctx, json!({"id": d, "force": true})).await;
         let crt = create::call(
             &ctx,
             json!({"repo": "r", "rel_path": "docs/new.md", "kind": "spec", "title": "T", "body": "b"}),
@@ -2477,10 +2497,8 @@ mod door_table {
         .await;
 
         assert!(mvd.is_ok(), "move: {:?}", mvd.err().map(|e| msg(&e)));
-        assert!(del.is_ok(), "delete: {:?}", del.err().map(|e| msg(&e)));
         assert!(crt.is_ok(), "create: {:?}", crt.err().map(|e| msg(&e)));
         assert!(data.join("proj/docs/moved.md").is_file());
-        assert!(!data.join("proj/docs/d.md").exists());
         assert!(data.join("proj/docs/new.md").is_file());
     }
 
@@ -2499,7 +2517,6 @@ mod door_table {
         git(&fp.join("sub"));
         ln(fp.join("docs"), &fp.join("sub/linkdir"));
         let ctx = mk_ctx(&fp);
-        let d = catalog_row(&ctx, &fp.join("sub/linkdir/d.md"));
         let plain = catalog_row(&ctx, &fp.join("plain.md"));
 
         let mvd = mv::call(
@@ -2507,18 +2524,13 @@ mod door_table {
             json!({"id": plain, "new_rel_path": "sub/linkdir/moved.md"}),
         )
         .await;
-        let del = delete::call(&ctx, json!({"id": d, "force": true})).await;
         let crt = create::call(
             &ctx,
             json!({"repo": "r", "rel_path": "sub/linkdir/new.md", "kind": "spec", "title": "T", "body": "b"}),
         )
         .await;
 
-        for (verb, r) in [
-            ("move", mvd.map(|_| ())),
-            ("delete", del.map(|_| ())),
-            ("create", crt.map(|_| ())),
-        ] {
+        for (verb, r) in [("move", mvd.map(|_| ())), ("create", crt.map(|_| ()))] {
             let e = r.expect_err(verb);
             assert!(
                 msg(&e).contains("outside the repository root"),
