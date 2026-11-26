@@ -19,6 +19,16 @@ Seen 2026-11-23, in the adr box. I added a marker to `scripts/in-canon-ns.sh`, w
 
 Box `edit` verb, all boxes, retained window: 177 calls, 20 refusals (11%), of which 7 are `old_string` was not found in the entry (4% of calls), in 2 conversations; one is this entry's own session, so one independent conversation. The other 13 are key refusals (`fields` is not a key of `edit`: 6; empty `title` and `fields`: 2; a write lock: 1; others). Not known: how many of the 7 were an append at the end of a body. Too thin to design `edit --append` from; re-count when more sessions use `edit` on anchored decisions. The counts are from SQL on the stored error text (`exit code 2: ...`), not from command_exit; the 13 non-body refusals were listed from the top 12 messages only.
 
+## Seen again, 2026-11-27 (the probes move)
+
+I edited `docs/boxes/runtime/probes/readme.md`, which seven laws anchor. `codescout box knowledge/laws decisions` then listed them as suspect. `reaffirm` refused each one with "the file differs from HEAD (staged or unstaged changes); commit it first, so that the hash matches committed code". I had run it in a loop over eight entries, so it failed eight times with the same text.
+
+The order is edit, commit, reaffirm, commit. Nothing says so when the file is edited: the notice shown after the edit lists the titles of the anchored entries and does not say that they become suspect or what comes next.
+
+Cost: 9 failed `call:box knowledge/laws/reaffirm` rows in one session.
+
+Idea: end the edit-time notice with the order, or let `reaffirm` hash a staged file.
+
 ## Evidence (auto)
 
 - row 424593 · call:box adr/edit · - · 2026-11-23 08:58:14.022 · exit code 2: in entry `<project>/docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md` of box `adr` (line 1 of its body is line 1
