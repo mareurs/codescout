@@ -10455,7 +10455,6 @@ fn end_in_a_linked_worktree_of_an_opted_in_checkout_writes_ended_in_the_worktree
 
 // `end` has no `doc` call: it splices the readme through the catalogued write, so the opt-in is
 // not asked and a linked worktree of a checkout that has not opted in takes it like any other.
-// Pins what is true today (the box reads that still go to the old catalog are E7e's).
 // mutation: refuse `end` in a linked worktree of a checkout that has not opted in; it then exits 2.
 #[test]
 fn end_in_a_worktree_without_the_opt_in_writes_only_the_worktrees_readme() {

@@ -1227,8 +1227,8 @@ mod tests {
     }
 
     // The same run in a worktree of a checkout that has not opted in: the run and the record ask no
-    // opt-in. Pins what is true today; the box reads that still go to the old catalog are E7e's.
-    // mutation: refuse a batched box's script verb in a worktree of a checkout that has not opted in.
+    // opt-in.
+    // mutation: refuse a batched box's script verb in a worktree of a checkout without the opt-in.
     #[test]
     fn a_script_verb_of_a_batched_box_runs_in_a_worktree_without_the_opt_in_and_records_there() {
         a_batched_script_verb_runs_in_a_worktree_and_records_there(false);

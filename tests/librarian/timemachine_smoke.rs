@@ -74,10 +74,10 @@ fn ctx_over(
 /// `.gitignore` holds the derived catalog's line, with the files made so far committed. Returns a
 /// session of that checkout over `ctx`'s catalog, as production builds one
 /// (`DerivedSource::Checkout` and a current project): what `create`, `event_create` and `link`
-/// need to write (E7c-1). Its
-/// workspace holds an umbrella with a member that has no git repository, so the checkout's
-/// old-catalog rows are kept (`old_rows_maintained`) and a `create` rows its document, which the
-/// reads below find. They stay on `ctx`, which reads the old catalog this test asserts on.
+/// need to write (E7c-1). Its workspace holds an umbrella with a member that has no git
+/// repository, so the checkout's old-catalog rows are kept (`old_rows_maintained`) and a
+/// `create` rows its document, which the reads below find. They stay on `ctx`, which reads the
+/// old catalog this test asserts on.
 fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")

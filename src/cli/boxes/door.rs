@@ -490,7 +490,7 @@ mod tests {
     /// write inserts no catalog row. `add --anchor` files the decision (its handle is the key
     /// because the derived answer has no `id`); `reaffirm` re-writes the list by the key `find`
     /// lists.
-    // mutation: `created_anchor_handle` returns the hex id of the file whatever the door says.
+    // mutation: `created_anchor_handle` returns the hex id of the file, not the key.
     #[tokio::test]
     async fn the_door_writes_anchors_by_key_on_an_opted_in_checkout() {
         use crate::memory::intent::boxes::{created_anchor_handle, file_entry, NewBoxEntry};

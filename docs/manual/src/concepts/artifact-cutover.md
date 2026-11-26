@@ -695,13 +695,15 @@ hold is refused with a message that names the key and no absolute path. So is a 
 only the old catalog holds: the refusal is led by the field (`id`) and says to name the
 document by its key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and
 stores the augmentation in the main checkout's row; a linked worktree refuses it. A repository
-that has not opted in is refused by every `doc` write (`create`, `update`, `delete`, `augment`,
-`append_entry`, `event_create` and `link`) and so by the box writes that go through `doc`, and
-nothing is left changed: the refusal of one of those seven `doc` writes says to commit the line
-`/.codescout/derived.db*` in `.gitignore` and repeat the call. (`codescout box new` copies the
-scripts of its template first and removes the copy when the door refuses.) `delete` of a
-document whose file is gone drops its old-catalog row at that path, and is refused when there
-is none.
+that has not opted in is refused by `create`, `update`, `delete`, `augment`, `append_entry`,
+`event_create` and `link`, by the anchor write of `add --anchor`, `supersede` and `reaffirm`,
+and so by the box writes `add`, `now`, `edit`, `close`, `supersede`, `reaffirm`, `promote` and
+`new`, which call them; `end` calls none of them. Nothing is left changed: the refusal of one
+of those `doc` writes says to commit the line `/.codescout/derived.db*` in `.gitignore` and
+repeat the call. `move`, `graft` and `rekey_prefix` still write the old catalog and ask no
+opt-in. (`codescout box new` copies the scripts of its template first and removes the copy when
+the door refuses.) `delete` of a document whose file is gone drops its old-catalog row at that
+path, and is refused when there is none.
 
 `doc(create)` writes the new file in the session's own checkout: from a linked worktree that is
 the worktree's folder, and the main checkout's files and rows are not touched. It answers
@@ -736,10 +738,10 @@ Typed events, links, `params` and citations keep old-catalog rows, made on deman
 `append_entry` allocates its id from the file. A write of an event, a link or a citation in a
 linked worktree forks the main checkout's row of each document it names that has one (a
 citation names its ledger), and makes a row at the worktree path for one that has none.
-`merge_worktree` folds a fork's events, links and observations onto the main row; the
-`entry_cite` rows of a citation hang on the fork and go with it. A worktree refuses `params`
-(any action), `commit_refresh` and an entry-prefix claim; in the main checkout `update` applies
-them only to an existing row.
+`merge_worktree` folds a fork's events, links and observations onto the main row, then deletes
+the fork: the `entry_cite` rows of a citation are deleted with it and are not folded. A
+worktree refuses `params` (any action), `commit_refresh` and an entry-prefix claim; in the main
+checkout `update` applies them only to an existing row.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
 skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and
@@ -750,8 +752,9 @@ the worktree's own folder, whatever the box's `commit` mode. An unbatched `commi
 add made in a worktree commits on the worktree's branch. A `commit: batched` box records in
 that worktree's own state folder, and `codescout box flush` there commits on the worktree's
 branch. `codescout box <box> end` and a script verb run from a linked worktree whether or not
-the checkout has opted in: neither asks for the opt-in. An `--attach --hidden` edit, and a
-`promote` of an entry with local files, are refused in a linked worktree.
+the checkout has opted in: neither asks for the opt-in. An `add` or an `edit` with
+`--attach --hidden`, and a `promote` of an entry with local files, are refused in a linked
+worktree.
 
 ## The CLI and `rel_path`
 

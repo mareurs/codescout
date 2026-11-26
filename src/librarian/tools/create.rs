@@ -2180,10 +2180,11 @@ mod tests {
         );
     }
 
-    /// The shared `augment` schema object advertises `params_path`, which `create`'s struct
-    /// (`deny_unknown_fields`) once refused with a raw serde "unknown field" error. It is
-    /// accepted at deserialization and refused with the params refusal that `params` and
-    /// `entry_collection` get: one text for every params write, not a bare parse failure.
+    /// The shared `augment` schema object advertises `params_path`, and `create`'s struct
+    /// (`deny_unknown_fields`) would answer an undeclared field with serde's raw "unknown field"
+    /// error. The field is declared, so it is accepted at deserialization and refused with the
+    /// params refusal that `params` and `entry_collection` get: one text for every params write,
+    /// not a bare parse failure.
     #[tokio::test]
     async fn create_augment_refuses_params_path_with_the_params_refusal() {
         let tmp = TempDir::new().unwrap();

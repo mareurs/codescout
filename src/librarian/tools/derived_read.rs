@@ -634,7 +634,16 @@ mod tests {
             Read::OldCatalog(outside.clone()),
             "a row outside both roots is the old catalog's"
         );
-        for hex in [gone.as_str(), unknown] {
+        for (hex, instead) in [
+            (
+                gone.as_str(),
+                crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD,
+            ),
+            (
+                unknown,
+                crate::librarian::tools::doc_ref::HEX_NOT_HELD_WHERE_INSTEAD,
+            ),
+        ] {
             let err = with_subject(&ctx, hex, |_, _, _| Ok(()))
                 .await
                 .expect_err("the checkout does not hold it");
@@ -645,8 +654,7 @@ mod tests {
                 refusal.message,
                 format!(
                     "`id`: the document with id `{hex}` is not among this checkout's committed \
-                     files and working tree; {}",
-                    crate::librarian::tools::doc_ref::HEX_NOT_HELD_WHERE_INSTEAD
+                     files and working tree; {instead}"
                 )
             );
         }

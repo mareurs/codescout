@@ -274,19 +274,18 @@ or as `entry_defined_twice` at two. `create`, `update`, `delete`, `augment`, `ap
 `event_create` and `link` in a checkout that has not opted in are refused, with the line to
 commit; so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
 holds, which is named by its key or its path instead. A `create` writes the session's own
-checkout. Every `doc` write there holds `.codescout/checkout.lock` for the whole call. Typed
-events, links and citations keep old rows, made on demand. A worktree write of an event, a link
-or a citation (an `append_entry` with `cites`, not one without) forks the main checkout's row
-of each document it names that has one, makes a row at the worktree path for one that has none,
-and `merge_worktree` folds a fork's events, links and observations (a citation's `entry_cite`
-rows go with the fork). A worktree refuses `commit_refresh` and an entry-prefix claim, and in
-the main checkout `update` applies them only to an existing row. Once every checkout of its
-umbrellas has opted in, `reindex` and `create` make no rows (`create` with `augment` does).
-`delete` of a document whose file is gone drops its row at that path, and is refused when there
-is no row there.
+checkout. A worktree write of an event, a link or a citation (an `append_entry` with `cites`)
+forks the main checkout's row of each document it names that has one, makes a row at the
+worktree path for one that has none, and `merge_worktree` folds a fork's events, links and
+observations onto the main row, then deletes the fork and its `entry_cite` rows, which are not
+folded. A worktree refuses `commit_refresh` and an entry-prefix claim, and in the main checkout
+`update` applies them only to an existing row. Once every checkout of its umbrellas has opted
+in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document
+whose file is gone drops its row at that path, and is refused when there is no row there.
 
 Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever
-the box's `commit` mode. An unbatched `commit: new-entries` add commits on the worktree's
+the box's `commit` mode, but not `add` or `edit` with `--attach --hidden` or a `promote` of an
+entry with local files. An unbatched `commit: new-entries` add commits on the worktree's
 branch. A `commit: batched` box records in that worktree's own state folder
 (`.codescout/box/state/batched/`), and a flush there commits on the worktree's branch. A
 pending entry is not in that branch until the flush: run `codescout box flush` before you merge

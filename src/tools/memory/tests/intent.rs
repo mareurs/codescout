@@ -1835,7 +1835,8 @@ mod with_a_doc_tool {
             ),
             (
                 json!({
-                    "action": "edit", "box": "notes", "subject": "Lock wait", "new_title": "Lock timing"
+                    "action": "edit", "box": "notes", "subject": "Lock wait",
+                    "new_title": "Lock timing"
                 }),
                 false,
                 "no catalogued document",

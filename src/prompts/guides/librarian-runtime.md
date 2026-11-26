@@ -35,9 +35,10 @@ catalog from disk, never the reverse. `create`, `update`, `delete`, `append_entr
 `event_create` and `link` edit files in the session's own checkout (box writes there too, and a
 batched box records in that worktree's own state folder). `augment` stores in the main
 checkout's row, and a linked worktree refuses it. On a checkout that has not committed the
-opt-in line those seven `doc` writes are refused with the line to commit:
-get_guide("librarian") § *Opted-in checkout*. Every `doc` write on an opted-in checkout holds
-`.codescout/checkout.lock` for the whole call.
+opt-in line those writes and `augment` are refused with the line to commit:
+get_guide("librarian") § *Opted-in checkout*. `move`, `graft` and `rekey_prefix` ask no
+opt-in. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
+whole call.
 
 ## Augmentation runtime details
 

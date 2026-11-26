@@ -375,8 +375,8 @@ pub(crate) async fn box_supersede_tracked(
             })?;
     // From here on a write was made.
     // The derived path of an opted-in checkout names the file by `rel_path` and leaves out `id`
-    // and `abs_path` where the key addresses it (E4c-2); the anchors are written by the key (or the
-    // id the answer gives a keyless document), else by the old catalog's id.
+    // and `abs_path` where the key addresses it (E4c-2); the anchors are written by the key, or by
+    // the id the answer gives a document no key addresses.
     let abs = super::boxes::created_path(root, &created);
     let new_rel = rel_of(root, &abs);
     written.new = Some((box_key.to_string(), new_rel.clone()));
@@ -754,8 +754,8 @@ pub(crate) async fn file_decision(
     };
     let mut created = super::boxes::file_entry_in(door, box_key, entry, &ctx).await?;
     if !hashed.is_empty() {
-        // The key (or the id of a keyless document) where the door addresses by key; else the old
-        // catalog's id: the derived path may leave `id` out (E4c-2).
+        // The key, or the id of a document no key addresses: the derived path leaves `id` out
+        // where the key addresses the document (E4c-2).
         let id = super::boxes::created_anchor_handle(&created);
         let key = created["key"].as_str().unwrap_or_default().to_string();
         door.set_anchors(&id, &hashed).await.map_err(|e| {
