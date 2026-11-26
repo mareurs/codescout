@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'semantic_search returns chunks of archived documents: files under archive/ and status archived are never filtered'
 anchors:
 - src/tools/semantic/semantic_search.rs sha256:04ad07a468ab3c474449b8940525d961a14bb6d3c0cf6da5d39a3da96bddcba8
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 edited:severity codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 open -> landed codescout:4d587796-97c7-4017-a03b-fa6004d082db'
+- '2026-11-26 landed -> fixed codescout:4d587796-97c7-4017-a03b-fa6004d082db'
 severity: high
 status_since: 2026-11-26
 ---
@@ -39,4 +41,8 @@ status_since: 2026-11-26
 
 **Tests added:** `retrieval::archived::tests::archived_path_rule`; in `retrieval::search::archived_filter_tests`: the drop keeps order, `include_archived` keeps all, a short page is refetched, an exhausted store ends the loop, the round bound stops an endless store, the overlay is filtered, limit-with-offset is cut after the drop; in `tools::semantic`: the option copies keep `include_archived`, the schema lists it, `apply_archived_note`, the compact formatter shows the hint; `retrieval::sqlite_code_store::tests::exclusions_that_dominate_the_neighbourhood_still_fill_the_page`.
 
-**Resume:** the fix is in the tree and the gate is green. Not yet done: re-run the Reproduction on a release build (before: 4 of 8 results archived) and close this entry `fixed` with the result. Residual: the positive end-to-end test of the no-delta worktree fallback needs a client seam (see the residual entry, item 6).
+**Verified (2026-11-26, restarted server on the fix build):** the Reproduction returns 8 results, 0 under `archive/` (before: 4 of 8), with `hidden_archived: 10` and `include_archived_hint` in the response. Fix commits (SHA, patch-id): `e7a0d9c5c` 0b050239f158; `2e05345b2` 71a800e004ab; `986857161` 515fb18d2a9c; `294b33c2a` 35f668200149; `986db8d58` 96e1b7d2512d (review fixes: sqlite `k` ceiling, the hidden count, no useless refetch). Residual: the positive end-to-end test of the no-delta worktree fallback needs a client seam (residual entry, item 6); a short page can show `truncated: false` when over 15/16 of the fetch window is archived (rare; the hint is present then).
+
+## Closed
+
+Fixed by e7a0d9c5c, 2e05345b2, 986857161, 294b33c2a, 986db8d58. The repro query returns 0 archived results of 8 on the fix build (before: 4 of 8) and reports hidden_archived.
