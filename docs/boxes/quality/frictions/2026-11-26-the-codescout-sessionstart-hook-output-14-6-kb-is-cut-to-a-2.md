@@ -25,3 +25,5 @@ tool: SessionStart hook
 **Fix direction:** put the POST-COMPACT and rules blocks first on source=compact, and shrink the hot view; or spill the tail to a file with an explicit pointer as buddy does.
 
 **Worth keeping:** put the load-bearing lines first, or shrink the output under the cap; do not rely on the tail.
+
+**Fix landed for the compact block (not yet verified live):** claude-plugins:c39b164 (patch-id 2a9815f6d020) — POST-COMPACT now leads the payload on compact; session-start.test.sh has a failing-first test for the position. Not changed: the CODESCOUT RULES block still ends the payload (it repeats the Iron Laws of the MCP server instructions, so its loss is cheap), and the 14 KB size itself (hot view, memory list) is untouched. Verify after release: the first call after a compaction should be workspace(post_compact=true).

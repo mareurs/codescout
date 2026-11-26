@@ -37,3 +37,5 @@ tool: SessionStart:compact hook
 - Safer fix: let the model decide where the truth is visible. Keep the pointer and change its instruction to "Read the file only if the reconnaissance skill body is not already in your context (for example in the invoked skills above)". No ledger, no transcript parsing; the 12.5 KB body is then paid only when it is really missing.
 
 **Worth keeping:** a plugin hook that copies a skill body duplicates Claude Code's own carry-forward; check the carrier before adding a reload.
+
+**Fix landed (not yet verified live):** claude-plugins:917a815 (patch-id 2cea81f63487) — the spilled pointer now orders the Read only when the skill instructions are not already in context. Verify on the first compaction after the buddy plugin is released: the model should skip the Read when invoked_skills holds reconnaissance, and make it when it does not. Not changed: the arrival-line instruction still treats reconnaissance as a persona (`The Debugging Yeti arrives`); and a payload under INLINE_CAP would still be inlined unconditionally.

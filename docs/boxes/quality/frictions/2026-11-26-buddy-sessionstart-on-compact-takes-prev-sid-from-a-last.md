@@ -30,3 +30,5 @@ tool: SessionStart:compact hook
 **Fix direction (verified):** on source=compact use the event's own session_id as the previous session. A probe with Claude Code 2.1.332 (`claude -p`, then `claude -p "/compact" --resume <id>`) showed that the compact event carries the same session_id as the session that compacted, plus a matching transcript_path.
 
 **Worth keeping:** the recon skill already warns that `.current_session_id` is last-writer and can name a peer; the SessionStart handler does not follow that rule.
+
+**Fix landed:** claude-plugins:917a815 (patch-id 2cea81f63487) — on source=compact the previous session is the event's own session id. Tested by a new python test (peer in the pointer: notice names own specialist, parent_sid stays empty, peer state untouched) and by an end-to-end dispatcher run in a temp project. Not changed: resume and fork still read BUDDY_PREV_SID, where a peer can also be named when sessions resume concurrently (not measured). The shell test that covers the compact path does not run (see the bug filed in claude-plugins on 2026-11-26).
