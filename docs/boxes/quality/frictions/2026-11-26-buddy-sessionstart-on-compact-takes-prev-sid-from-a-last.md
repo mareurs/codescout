@@ -23,9 +23,10 @@ tool: SessionStart:compact hook
 
 **Effects:**
 - Observed: the `from=` marker and the `parent_sid` field of `.buddy/<sid>/state.json` hold a peer sid (state.json of e3d5a776 says parent 4d587796).
-- By code reading, not observed: when prev_sid differs from the incoming sid, the hook copies `active_specialists` from the PEER's state.json into this session and builds the dismissal list from it.
+- Reproduced in a controlled test (buddy handle_session_start in an empty temp project, BUDDY_PREV_SID naming a peer): session A held architecture-snow-lion, peer P held debugging-yeti and prompt-hamsa. On source=compact for A the dismissal notice said "released: debugging-yeti, prompt-hamsa", A's own specialist was not named, and A's state got parent_sid = P and active_specialists emptied.
+- Not observed in real transcripts: only one dismissal notice exists in the 48 h window (session ff325b62, naming architecture-snow-lion, with from= a peer that had also summoned it), so that case cannot tell the two apart. Real frequency is low because most compactions have no carried specialists.
 - Measured: a ledger looked up by prev_sid matches Claude Code's invoked_skills in only 19 of 30 events; the current sid's ledger matches in 35 of 36.
 
-**Fix direction:** on source=compact use the event's own session_id as the previous session.
+**Fix direction (verified):** on source=compact use the event's own session_id as the previous session. A probe with Claude Code 2.1.332 (`claude -p`, then `claude -p "/compact" --resume <id>`) showed that the compact event carries the same session_id as the session that compacted, plus a matching transcript_path.
 
 **Worth keeping:** the recon skill already warns that `.current_session_id` is last-writer and can name a peer; the SessionStart handler does not follow that rule.

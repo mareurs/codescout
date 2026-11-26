@@ -21,6 +21,7 @@ tool: SessionStart hook
 
 **Why it matters:** the buddy plugin hit the same wall on 2026-09-01 (hook stdout over the inline cap is replaced by a preview with no handle) and fixed it with a spill file plus an explicit pointer (`reload.py` INLINE_CAP). The companion hook has no such pointer, so what the model sees depends on what happens to be in the first 2 KB.
 
-**Unverified:** what the full 14.6 KB holds beyond the parts I saw (memory list, bootstrap line, skills line, index state, hot view); which of it a session needs.
+**Verified later in the session:** the full text of the compact event is 14,260 chars; the model sees the first 2,270. The compaction-specific block starts at char 13,292 (`POST-COMPACT: Context was just compacted. Call workspace(post_compact=true) as your FIRST action ...`) and the `CODESCOUT RULES (compression-resilient reminder)` block at 13,699, so the truncation cuts exactly the part written for compaction. In session e3d5a776 the model did not read the saved file and made no workspace(post_compact=true) call afterwards (its first calls were a Read of the buddy payload and a read_file).
+**Fix direction:** put the POST-COMPACT and rules blocks first on source=compact, and shrink the hot view; or spill the tail to a file with an explicit pointer as buddy does.
 
 **Worth keeping:** put the load-bearing lines first, or shrink the output under the cap; do not rely on the tail.

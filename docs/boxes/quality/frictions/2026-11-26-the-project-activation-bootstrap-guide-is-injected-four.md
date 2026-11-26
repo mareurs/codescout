@@ -20,6 +20,6 @@ tool: get_guide auto-injection
 
 **Measured:** the block is 1.2 to 1.5 KB each time. In the same session `progressive-disclosure` was injected as three sections in one result (row 130) and `symbol-navigation` once.
 
-**Unverified:** why rows 731 and 2394 re-inject (an MCP restart or reconnect is a guess, not checked).
+**Measured later:** the four injections follow a grep (row 38), a run_command (731), a read_file (2394) and a read_file (2549). The gap since the previous tool result was 7.75 h, 2.8 min and 0.7 s for rows 731, 2394 and 2549, so idle time does not explain them. The cause is still unknown: the guide state may live per server process and a process restart (the diagnostic logs show a rebuilt binary replacing a running server on this day) would reset it, but no restart was matched to these rows.
 
 **Worth keeping:** a once-per-session injection should be keyed so a restart does not repeat it, or it should be dropped before compaction only.

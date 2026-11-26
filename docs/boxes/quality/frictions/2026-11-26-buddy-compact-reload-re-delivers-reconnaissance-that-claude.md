@@ -30,6 +30,10 @@ tool: SessionStart:compact hook
 
 **Candidate rule (tested):** skip the reload when the ledger `.buddy/<current sid>/loaded_skills.json` lists reconnaissance. Agreement with invoked_skills: 35 of 36 events. The one miss is 0bed4486 (invoked before the attachment existed). Do NOT use the previous sid for this (see the prev_sid friction): its ledger agrees in only 19 of 30.
 
-**Unverified:** that the ledger of the current sid is complete at the moment the hook runs; whether Claude Code sends transcript_path on SessionStart (no raw event is captured in the repo; buddy reads only timestamp, session_id, source, agent_id, cwd).
+**Verified later in the session (supersedes the candidate rule above):**
+- Claude Code 2.1.332 sends `session_id`, `transcript_path`, `cwd`, `hook_event_name` and `source` on SessionStart, for startup, resume and compact (probe: a `claude -p` session with a hook that dumped stdin; on `/compact` the event carried the same session id and a matching transcript_path). Buddy reads none of transcript_path there.
+- Ledger at hook time (the ledger is scanned only on UserPromptSubmit): buddy's own scan_transcript run on each transcript cut at the last user prompt before the boundary gives 35 of 36 events in agreement with invoked_skills (auto 24 of 25, manual 11 of 11). The one miss is 0bed4486, whose reconnaissance call predates the attachment.
+- The ledger rule is still UNSAFE in principle: Claude Code drops old skills over its cap while the ledger keeps them. Observed: in 7 of 36 events at least one ledger skill is absent from invoked_skills (brainstorming dropped in e92f6828 over 3 events; coordinating-sessions in ef7129b4 over 3 events, cause unknown). Reconnaissance was never dropped in this window, but it can be.
+- Safer fix: let the model decide where the truth is visible. Keep the pointer and change its instruction to "Read the file only if the reconnaissance skill body is not already in your context (for example in the invoked skills above)". No ledger, no transcript parsing; the 12.5 KB body is then paid only when it is really missing.
 
 **Worth keeping:** a plugin hook that copies a skill body duplicates Claude Code's own carry-forward; check the carrier before adding a reload.
