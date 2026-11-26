@@ -1,4 +1,4 @@
-//! The derived arm of `doc(event_create)` (E6b Task 10: R10, R17, R26). On an opted-in checkout
+//! `doc(event_create)` over the derived index (E6b Task 10: R10, R17, R26). On an opted-in checkout
 //! the document, each `also_mutates` target and a `superseded_by` target resolve over the derived
 //! index in one read; every refusal that needs no row runs first; then each foreign-key end gets its
 //! row through `ensure_old_row`; then the file writes (a `status_change` or `field_patch`, or the
@@ -39,7 +39,7 @@ const ENTRY: &str = "docs/boxes/bugs/bugs/2026-01-01-broken.md";
 const ENTRY_KEY: &str = "2026-01-01-broken";
 const ENTRY_TEXT: &str = "---\nkind: bug\ntitle: Broken\nstatus: open\n---\n\n# Broken\n";
 
-/// The keys of the old arm's answer (`event_create.rs`), which the derived answer has too.
+/// The keys of the answer of `event_create` (`event_create::answer`).
 const ANSWER_KEYS: [&str; 5] = [
     "anchor_commit",
     "event_id",
@@ -190,7 +190,7 @@ fn make_writable(path: &Path) {
 }
 
 /// Review Focus 6: an event by key on a document the old catalog has no row for is recorded, on a
-/// row made at the document's own path; the answer has the old arm's keys.
+/// row made at the document's own path; the answer has `ANSWER_KEYS`.
 #[tokio::test]
 async fn event_create_by_key_on_a_document_with_no_row_records_the_event_and_rows_it_at_its_path() {
     let (_tmp, root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
@@ -913,7 +913,7 @@ async fn a_failed_row_write_restores_every_file_written() {
     assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`.
+/// E4a-R10: no refusal names an absolute path or `reindex`.
 #[tokio::test]
 async fn refusals_name_no_absolute_path() {
     let (tmp, root, ctx) = derived(&[

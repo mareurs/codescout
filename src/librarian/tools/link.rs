@@ -44,8 +44,8 @@ pub(super) enum Twin {
 
 /// The relation line `**<label>:** <form>` spliced into the document at `path`, named `shown` in
 /// every error, without writing anything: [`Twin::Skip`] when the identical line is there already.
-/// A document that cannot be read, or whose text cannot take the line, is an error. Both arms of
-/// `call` plan their line here.
+/// A document that cannot be read, or whose text cannot take the line, is an error. `link_derived::plan_line`
+/// plans the line here.
 pub(super) fn splice_line(
     ctx: &ToolContext,
     path: &std::path::Path,

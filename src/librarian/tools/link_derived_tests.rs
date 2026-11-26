@@ -1,4 +1,4 @@
-//! The derived arm of `doc(link)` (E6b Task 11: R12, R17, R26). On an opted-in checkout both ends
+//! `doc(link)` over the derived index (E6b Task 11: R12, R17, R26). On an opted-in checkout both ends
 //! resolve over the derived index in one read; every refusal that needs no row runs first; then the
 //! files (a `supersedes` link's destination status, then the relation line in the source) with no
 //! catalog lock held; then each end of the `artifact_link` row gets its row through
@@ -482,7 +482,7 @@ async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
 
 /// R17: a row write that fails after the files puts the source back and says so naming its
 /// `rel_path`; a `supersedes` link also says the destination was already changed (its status write
-/// stays, as on the old arm). No edge is recorded; the rows `ensure_old_row` made stay.
+/// stays). No edge is recorded; the rows `ensure_old_row` made stay.
 #[tokio::test]
 async fn a_failed_row_write_restores_the_source_and_says_the_destination_changed() {
     let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
@@ -572,7 +572,7 @@ async fn a_broken_index_refuses_and_writes_nothing() {
     assert_eq!(count(&ctx, "artifact_link"), 0);
 }
 
-/// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`.
+/// E4a-R10: no refusal names an absolute path or `reindex`.
 #[tokio::test]
 async fn refusals_name_no_absolute_path() {
     const FENCED: &str = "docs/fenced.md";
@@ -629,7 +629,7 @@ async fn refusals_name_no_absolute_path() {
 }
 
 /// A document inside the checkout that the key space keeps out of the derived index: only the old
-/// catalog holds it, so its hex id resolves to the old arm (R2).
+/// catalog holds it, so its hex id is refused (R2).
 const VENDOR: &str = "contrib/vendor.md";
 const VENDOR_TEXT: &str = "---\nkind: spec\ntitle: Vendor\nstatus: active\n---\n\n# Vendor\n";
 const KEY_SPACE: (&str, &str) = (".codescout/key-space.toml", "exclude = [\"contrib\"]\n");

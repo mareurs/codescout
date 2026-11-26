@@ -4,16 +4,17 @@ status: accepted
 title: A write response names the path it wrote
 anchors:
 - src/tools/core/types.rs#annotate_write_path sha256:24a6d9184e26c75be8ff42017c0eb88de7e91ad84ef1e0ad635371181b166204
-- src/librarian/tools/artifact.rs#name_the_target sha256:85029fd61386350ccbdbf240fb773e17bdff45b995bad03d0bf9c09eb2dcc923
-- src/librarian/tools/artifact.rs#write_target_id sha256:70d025ed64a4936644b53a433ea5356801e20e8e5b31eaa0d6e8d80ac09d8370
-- src/util/librarian_response.rs sha256:1a608b4fd3f5fa987fa61c9f56cb60a3b55278811906e3617e40d2d642894921
+- src/librarian/tools/write_target.rs#name_answer sha256:4f84910f56ba5591d69103cae2c92552fd8c6e60aa4b46e6c311803d5d26b1fb
+- src/librarian/tools/append_entry_derived.rs#name_ledger sha256:8b9b0e316013f6f69e663f2073f00636885b667b702bc159de9173db94a13679
+- src/util/librarian_response.rs sha256:2d5fb0d46e51b55024d2fa2e4af996a1993a4e06e6976ee082bd17bbef98d04b
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-26 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 source: migrated from docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-26
 ---
 
 **Decision:** A write response names the path it wrote: `annotate_write_path` in `call_content` adds `abs_path` (an absolute path) or `rel_path` (otherwise) to the answer of every non-exempt write, promoting a bare `"ok"` to `{"status":"ok", …}`; this is a bounded widening of the no-echo convention, not its repeal, and the written content is never echoed.
@@ -48,3 +49,5 @@ status_since: 2026-11-23
 **2026-10-17: the `doc` tool names the row it wrote, taking the path from the catalog.** `doc` names its target by `id`, so four `doc` writes answered with no file and the guide router, which reads the result, could not pick the section written for a tracker write (`docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`). A second mechanism, `name_the_target` in the `doc` dispatcher, resolves the id in the catalog and puts `abs_path` on the result, promoting a bare `"ok"` the same way. What holds: the path named is the row the write landed on (in a worktree session, the overlay shadow, computed by `peek_write_target` without forking); the scope is `append_entry`, `update_entry`, `augment`, `link` and `move`, and not `update`, because naming a status change delayed the librarian's anti-wipe sections (measured), so any further action needs the same measurement; input-threading stays rejected; the row is looked up after the write, under a second catalog lock, so a concurrent `merge_worktree` can make the advisory name the main row or none, which is cosmetic. A `link` names the row whose file it wrote: the source for a plain edge, the destination for `supersedes`.
 
 **2026-10-24: a `supersedes` destination goes through the overlay, and is named through it.** `link::call` now resolves a `supersedes` destination with `resolve_write_target` before it writes, as it does the source, so from a worktree session `status: superseded` goes to the destination's shadow and the main checkout's file is untouched until `merge_worktree`; the result names the shadow path. The link edge, the `superseded_by` event and `superseded.id` still carry the `dst_id` the caller passed. This corrects item 5 of the 2026-10-17 amendment, which named the destination as passed.
+
+**2026-11-26: every derived `doc` write names itself.** The `doc` dispatcher's second mechanism (`name_the_target` with `write_target_id`) is gone. `append_entry`, `augment` and `link` run on the checkout's derived index and answer with the `key` and `rel_path` of the document whose file they wrote, built where the write is made: `write_target::name_answer` (`augment`, `link`, which promotes a bare `"ok"` to `{"status":"ok", …}`) and `append_entry_derived::name_ledger` (`append_entry`); `update_entry` always refuses. The answer carries the 16-hex `id` only where the key cannot address the file, and no `abs_path` or `requested_id`. The decision is unchanged: the guide router still reads a path from the result, now `rel_path`. The 2026-10-17 and 2026-10-24 amendments describe the retired mechanism and the old arm's overlay behaviour.

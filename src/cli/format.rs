@@ -495,8 +495,9 @@ mod tests {
         );
     }
     // A `link` or `augment` names its document by `key` and `rel_path` (E4c2-R3, R6):
-    // `{status:"ok", key, rel_path}` is still only an acknowledgement and prints `ok`. Where the key cannot address the file the answer also carries `id`, which says
-    // more, and prints as JSON.
+    // `{status:"ok", key, rel_path}` is still only an acknowledgement and prints `ok`. Where the
+    // key cannot address the file the answer also carries `id`, which says more, and prints as
+    // JSON.
     #[test]
     fn a_derived_named_ok_prints_ok_in_human_mode() {
         let v = json!({"status": "ok", "key": "2026-11-19-a-thing", "rel_path": "docs/a.md"});

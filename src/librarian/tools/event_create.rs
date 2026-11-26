@@ -556,7 +556,7 @@ pub(super) fn observe(
     }
 }
 
-/// The answer of `event_create`, on either arm.
+/// The answer of `event_create`.
 pub(super) fn answer(a: &Args, id: &str, parent: Option<String>, text_twin: String) -> Value {
     json!({
         "event_id": id,

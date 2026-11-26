@@ -4,8 +4,8 @@
 //! `link`'s `superseded` names its document the same way.
 //! Each keeps the 16-hex `id` exactly where the key cannot address the document (E4c2-R3): the
 //! key is null, another document of the checkout holds it, the document is in another repository,
-//! or the holders of the key could not be counted. A project that is not opted in answers as
-//! before (R5).
+//! or the holders of the key could not be counted. A `create` in a project that is not opted in
+//! answers as before (R5).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

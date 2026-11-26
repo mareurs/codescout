@@ -776,9 +776,10 @@ pub(crate) fn librarian_content_topic(result: &Value) -> &'static str {
 ///
 /// **`append_entry`, `augment` and `link` answer with the `key` and `rel_path` of the document
 /// whose file they wrote**, so their results reach here with a path
-/// (`write_target::name_answer`, `append_entry_derived::name_ledger`). Still unnamed, and so still `librarian`'s: EVERY `update`, status change included
-/// (naming one delayed librarian's § *Choosing a mode* and § *The shrink guard*, the warnings
-/// against wiping a body), `delete`, `rekey_prefix`, `state_at`, `event_*`, `graph`, `gather`. See
+/// (`write_target::name_answer`, `append_entry_derived::name_ledger`). Still unnamed, and so still
+/// `librarian`'s: EVERY `update`, status change included (naming one delayed librarian's
+/// § *Choosing a mode* and § *The shrink guard*, the warnings against wiping a body), `delete`,
+/// `rekey_prefix`, `state_at`, `event_*`, `graph`, `gather`. See
 /// `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`.
 ///
 /// Each shape is enumerated explicitly because a missing one fails as a *wrong guide*

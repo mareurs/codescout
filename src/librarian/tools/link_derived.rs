@@ -44,7 +44,7 @@ use crate::librarian::catalog::link_text::{is_superseding, label_for_rel};
 use crate::librarian::catalog::{events, links};
 use crate::librarian::current_project::CurrentProject;
 
-/// The derived arm of `link` on `project`'s checkout. Both ends are documents of the index: an id
+/// `link` on `project`'s checkout. Both ends are documents of the index: an id
 /// only the old catalog holds is refused by the resolver (R2).
 pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) -> Result<Value> {
     let superseding = is_superseding(&a.rel);
