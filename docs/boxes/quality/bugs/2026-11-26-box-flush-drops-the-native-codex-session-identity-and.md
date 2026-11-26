@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Box flush drops the native Codex session identity and refuses the caller
 anchors:
 - src/cli/boxes/core.rs sha256:b9b6a688f822be2c2d8a82b6bc60777aa06aa0417451824e0cf6d0d672df50ee
 - src/cli/boxes/flush.rs sha256:c267efa8cf89f9c92a62e4e25eb645a390c6cfe85b47316229396b83aa95aec5
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> fixed codescout:3cd6fb7f-6114-4f00-ab36-14fac1c335e4'
 severity: medium
 status_since: 2026-11-26
 ---
@@ -46,3 +48,7 @@ Live CLI reproduction recorded above. A regression test belongs with the fix.
 ## Resume
 
 Check the recording and flushing paths together with native Codex and Claude roots, a missing identity, and an explicit flag naming a different owner.
+
+## Closed
+
+Fixed in 16704e431 (patch-id 7bdd12c9027d4f962ad734909926dac607f1f65f): `Session::from_env` in `src/cli/boxes/core.rs` now reads `CODEX_SESSION_ID` beside `CLAUDE_CODE_SESSION_ID` (two simultaneous roots give no owner), and `session_for` in `src/cli/boxes/flush.rs` names both variables in its refusal. Verified 2026-11-26 on HEAD: `regression_box_flush_uses_the_native_codex_root_for_a_batched_write` and `regression_box_flush_refuses_ambiguous_native_roots` pass (`cargo nextest run --test cli_box -E 'test(regression_box_flush)'`: 2 passed). Not re-run live from a native Codex session.
