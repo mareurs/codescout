@@ -1,5 +1,5 @@
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::{artifact, augmentation, Catalog};
+use crate::librarian::catalog::augmentation;
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -10,7 +10,7 @@ struct Args {
     /// Refused when present: codescout does not write augmentation params. The call allocates an
     /// id on a PROSE ledger — one whose entries live as `## PREFIX-N` body sections — and either
     /// writes the section itself (when `title` + `body` + `anchor_heading` are given) or reserves
-    /// the id and writes nothing. See `augmentation::allocate_entry_id`.
+    /// the id and writes nothing. See [`super::append_entry_derived`].
     #[serde(default)]
     entry_collection: Option<String>,
     id_prefix: String,
@@ -73,68 +73,20 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Refuses an id allocation that does not key to the main checkout's ledger.
-///
-/// An entry id is a LEDGER-WIDE fact, and a worktree is by definition not the ledger. A write
-/// from a worktree forks a shadow whose distinct `artifact_id` misses the reservation and the
-/// committed mark, so main and the worktree both issue the same id. The entry
-/// is written into the document's markdown, so the two `## PREFIX-N` sections then merge into one
-/// file and give the token two definers (`doctor`'s `entry_defined_twice`), and no tool
-/// renumbers an entry in both stores afterwards
-/// (docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md).
-///
-/// Two halves:
-/// - a WORKTREE session naming a main-checkout row, or the session's own shadow of one
-///   (a ledger born in the worktree is neither, and has no main twin to collide with);
-/// - any session at all naming a worktree's shadow, which the row's own fork records tell
-///   (a main-checkout session, a call with no current project, or a session in another
-///   worktree). docs/issues/2026-11-08-is-worktree-shadow-guard-covers-worktree-sessions-only.md
-///
-/// Called BEFORE `resolve_write_target`, which would fork a shadow, an augmentation, a
-/// `worktree_fork` event and a lineage link for a refused call (the 2026-07-17 regression).
-/// An unknown id is left to the caller's own error. The hint names the call pinned to the main
-/// checkout, whose working tree then holds the entry as an uncommitted ledger change.
-fn refuse_allocation_off_the_main_ledger(ctx: &ToolContext, cat: &Catalog, id: &str) -> Result<()> {
-    let Some(row) = artifact::get(cat, id)? else {
-        return Ok(());
-    };
-    if let Some(cp) = ctx.current_project.as_deref() {
-        if super::worktree::is_main_checkout_artifact(cp, &row.abs_path)
-            || super::worktree::is_worktree_shadow(cat, cp, &row)?
-        {
-            return Err(LibrarianRecoverableError::with_hint(
-                "append_entry: id allocation is not supported from a worktree checkout".to_string(),
-                "An entry id is ledger-wide state and must key to the main tracker. Repeat this \
-                 call with the main row's id and `workspace=<main root>`: the entry is written \
-                 into the main checkout's working tree, where peers see it as an uncommitted \
-                 change to the ledger."
-                    .to_string(),
-            ));
-        }
-    }
-    if super::worktree::has_fork_record(cat, &row)? {
-        return Err(LibrarianRecoverableError::with_hint(
-            "append_entry: id allocation is not supported on a worktree's copy of a ledger"
-                .to_string(),
-            "This id names a worktree shadow of a main ledger. An entry id is ledger-wide state \
-             and must key to the main tracker: pass the main row's id with \
-             `workspace=<main root>`."
-                .to_string(),
-        ));
-    }
-    Ok(())
-}
-
+/// `doc(action="append_entry")`. The checkout's derived index names the ledger
+/// ([`derived_checkout_for_write`](super::derived_checkout_for_write) opens it, and refuses a
+/// checkout that has not opted in); [`super::append_entry_derived`] allocates the id from the
+/// ledger's file and writes the entry.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let mut a = parse_args(args)?;
-    // Above every branch, so the derived arm and the old arm refuse alike, before any row is
-    // ensured, any worktree forked or any byte written.
+    let a = parse_args(args)?;
+    // Above the guard and the resolver, so the call is refused before any row is ensured, any
+    // worktree forked or any byte written.
     if a.entry_collection.is_some() {
         return Err(super::params_refusal::params_write_refusal(&a.id).into());
     }
-    // A prefix no citation can address: refused for the prose path alike, whatever the ledger
-    // declares. A ledger can still carry such a prefix — hand-written, or declared before the write
-    // paths refused it — and allocating under it is exactly the uncitable-id defect.
+    // A prefix no citation can address, whatever the ledger declares. A ledger can still carry such
+    // a prefix — hand-written, or declared before the write paths refused it — and allocating under
+    // it is exactly the uncitable-id defect.
     if !crate::util::librarian_guard::is_citable_entry_prefix(&a.id_prefix) {
         return Err(LibrarianRecoverableError::with_hint(
             format!(
@@ -152,9 +104,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ),
         ));
     }
-    // SECTION CONSTRUCTION, above the derived/old branch: built once and shared by both arms, so
-    // the five fields (`title`/`body`/`anchor_heading`/`index_row`/`index_after_line`) are honoured
-    // alike. The two refusals below keep a row whose id nothing defines from being written — the
+    // SECTION CONSTRUCTION: built once, so the five fields
+    // (`title`/`body`/`anchor_heading`/`index_row`/`index_after_line`) are honoured alike. The
+    // two refusals below keep a row whose id nothing defines from being written — the
     // dangling-citation shape.
     //
     // Both-or-neither, refused at the boundary rather than half-applied. Named
@@ -247,149 +199,21 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ));
         }
     };
-    // E6b (R9, R21, R23, R26): with the write gate open, `id` is the text the caller typed (the
-    // door left it) and the checkout's derived index names the ledger: the derived arm allocates
-    // from the file, or applies a params entry to the row `ensure_old_row` gives it. A refusal there
-    // is the answer; only a ledger the index does not hold (a hex id only the old catalog holds)
-    // comes back here for the old arm.
-    if let Some(project) = super::derived_writes_open(ctx)? {
-        let request = super::append_entry_derived::Request {
-            id: &a.id,
-            id_prefix: &a.id_prefix,
-            entry: a.entry.clone(),
-            cites: &a.cites,
-            section: section.as_ref(),
-        };
-        if let Some(out) = super::append_entry_derived::call(ctx, project, request).await? {
-            return Ok(out);
-        }
-    }
-    // The old arm resolves its own `id` (R26): a hex id is only trimmed, so the id the door
-    // resolved is unchanged, and a key that reached here unresolved (the gate closed since the
-    // door, a direct caller) gets the old resolver's answer.
-    a.id = super::doc_ref::resolve_one(
-        ctx,
-        "id",
-        &a.id,
-        crate::librarian::catalog::cite_text::KeyUse::Write,
-    )?;
-
-    // PROSE-LEDGER PATH. Nine of the ten numeric prefixes in `docs/TAXONOMY.md`
-    // keep entries as `## PREFIX-N` body sections, not params rows, and so could
-    // not reach the allocator at all — which is why they were allocated by hand,
-    // and why R-N reused nine ids for unrelated lessons. Omitting
-    // `entry_collection` declares this shape: the server reserves the next id
-    // under a transaction and hands it back; the caller writes the body. The
-    // reservation is what makes the split safe (a lookup alone would only move
-    // the race) — see `augmentation::allocate_entry_id`.
-    if a.entry.as_object().is_some_and(|o| !o.is_empty()) {
-        return Err(entry_without_collection_refusal());
-    }
-    let mut cat = ctx.catalog.lock();
-    let _armed = super::arm_write_roots(ctx, &cat);
-    // BEFORE `resolve_write_target`, which would fork a shadow for a refused call.
-    refuse_allocation_off_the_main_ledger(ctx, &cat, &a.id)?;
-    // `cites` are written into the section, so a call without one has nowhere to put them.
-    // After the worktree refusal, which wins, and before any allocation.
-    if !a.cites.is_empty() && section.is_none() {
-        return Err(cites_without_section_refusal());
-    }
-    //
-    // ALLOCATE OPTIMISTICALLY — this used to refuse when `ledger_unpushed_commits`
-    // found unpushed commits touching the ledger. Removed 2026-09-11: the refusal's
-    // only remedy ("push this ledger's commits") named an action every session's
-    // standing instruction forbids performing unasked, so the guard was a certain
-    // block traded for a mitigation its own doc comment called "PARTIAL BY
-    // CONSTRUCTION" — it never prevented the underlying collision (a peer at
-    // origin allocates from origin's mark regardless of whether this caller is
-    // refused), only converted an invisible divergence into a pushed one.
-    //
-    // The collision this guarded against is now caught where it is actually
-    // publishable and where the party facing it has real agency: at `pre-push`,
-    // on the merge commit that resolves a rejected push (`scripts/pre-push-
-    // foreign-session-guard.sh`), not at allocate time, where the competing
-    // allocation is by definition still invisible.
-    // docs/issues/archive/2026-08-31-append-entry-high-water-mark-collides-across-hosts.md
-    // docs/issues/archive/2026-09-10-append-entry-refuses-on-unpushed-commits-with-a-remedy-no-session-may-perform.md
-    // All three or none. A partial trio is an incomplete intent, and the two
-    // halves fail differently: without `anchor_heading` the server would have to
-    // GUESS placement, and this project's input-handling law is that a write
-    // accepts an explicit target and never infers one — a wrong guess on a write
-    // needs manual repair (docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
-    // Without `title` there is no `— <title>` to format, which is the entire
-    // reason this path exists.
-    let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
-    let outcome = augmentation::allocate_entry_id_with_cites(
-        &mut cat,
-        &target,
-        &a.id_prefix,
-        section.as_ref(),
-        &a.cites,
-    )?;
-    // Phrase the hint in the LEDGER'S shape (see `prose_next_step`).
-    // Which input governed is the diagnostic the caller could not see. Only one
-    // relation earns words: the committed mark leading BOTH the live body and this
-    // machine's reservation table, so the mark alone accounts for the number.
-    //
-    // `frontmatter_max > body_max` on its own does NOT mean compaction — it is also
-    // true immediately after any ordinary reservation, which is why the strict
-    // comparison is against both other inputs.
-    //
-    // Stated as fact in the guidance prose and deliberately NOT under `warning`:
-    // that register means "off-golden-path, reconsider before proceeding"
-    // (PROGRESSIVE_DISCOVERABILITY Pattern 5a), and a compacted ledger is a CORRECT
-    // state the archive cadence produced on purpose. Tagging it would train agents
-    // to repair it. The cause is left as alternatives rather than asserted, because
-    // the three integers cannot tell compaction from a fresh clone (Anti-Pattern 5).
-    // docs/issues/archive/2026-08-17-allocate-outcome-frontmatter-max-dropped-at-the-mcp-boundary.md
-    let compaction_note = match outcome.frontmatter_max {
-        Some(fm)
-            if fm > outcome.body_max.unwrap_or(0) && fm > outcome.reserved_max.unwrap_or(0) =>
-        {
-            format!(
-                " The committed frontmatter mark ({fm}) alone accounts for this id — it \
-                 leads both the live body ({body}) and this machine's reservation table. \
-                 Expected where entries were compacted out to an archive companion, or \
-                 where the reservation table postdates them (a fresh clone, or an \
-                 doc(move)); neither is drift.",
-                body = outcome
-                    .body_max
-                    .map_or_else(|| "none".to_string(), |b| b.to_string()),
-            )
-        }
-        _ => String::new(),
+    // `id` is the text the caller typed (the door leaves it) and the checkout's derived index names
+    // the ledger. A refusal of the guard or of the resolver is the answer, returned before any row
+    // is ensured, any worktree forked or any byte written (E7c-1, R1, R2).
+    let project = super::derived_checkout_for_write(ctx)?;
+    let request = super::append_entry_derived::Request {
+        id: &a.id,
+        id_prefix: &a.id_prefix,
+        entry: a.entry.clone(),
+        cites: &a.cites,
+        section: section.as_ref(),
     };
-    let next_step = prose_next_step(
-        &outcome.id,
-        outcome.heading_level,
-        outcome.adopted,
-        outcome.section_written,
-        &compaction_note,
-    );
-    let mut out = json!({
-        "id": outcome.id,
-        "artifact_id": target,
-        "reserved": !outcome.section_written,
-        "section_written": outcome.section_written,
-        "body_max": outcome.body_max,
-        "reserved_max": outcome.reserved_max,
-        "frontmatter_max": outcome.frontmatter_max,
-        "next_step": next_step,
-    });
-    if outcome.adopted {
-        out["adopted"] = json!(true);
-    }
-    // What was written into the section, so the caller sees the text twin of each edge.
-    if !outcome.cites.is_empty() {
-        out["cites"] = json!(outcome.cites);
-    }
-    if let Some(note) = outcome.key_note {
-        out["key_note"] = json!(note);
-    }
-    Ok(out)
+    super::append_entry_derived::call(ctx, project, request).await
 }
 
-/// The refusal of `entry` fields, which have no params to go to: both arms give it.
+/// The refusal of `entry` fields, which have no params to go to.
 pub(super) fn entry_without_collection_refusal() -> anyhow::Error {
     LibrarianRecoverableError::with_hint(
         "append_entry: `entry` fields cannot be stored: codescout does not write augmentation params"
@@ -401,8 +225,7 @@ pub(super) fn entry_without_collection_refusal() -> anyhow::Error {
     )
 }
 
-/// The refusal of `cites` on a prose ledger without a section to write them into: both arms give
-/// it.
+/// The refusal of `cites` on a prose ledger without a section to write them into.
 pub(super) fn cites_without_section_refusal() -> anyhow::Error {
     LibrarianRecoverableError::with_hint(
         "append_entry: `cites` on a prose ledger is written into the entry's section, so \
@@ -415,9 +238,9 @@ pub(super) fn cites_without_section_refusal() -> anyhow::Error {
     )
 }
 
-/// The `next_step` of a prose allocation of `id`, on both arms: an adopted section, a written
-/// section, or a reserved id the caller writes. `compaction_note` is the arm's note that the
-/// committed mark alone accounts for the id (empty when it does not).
+/// The `next_step` of a prose allocation of `id`: an adopted section, a written section, or a
+/// reserved id the caller writes. `compaction_note` is the note that the committed mark alone
+/// accounts for the id (empty when it does not).
 ///
 /// Phrased in the LEDGER'S shape, never in one we picked: `heading_level` is the level the
 /// ledger's existing entries use. The hard-coded `##` here told the `###` U-N ledger to write H2 —
@@ -482,183 +305,55 @@ pub(super) fn prose_next_step(
 
 #[cfg(test)]
 mod tests {
+    //! The entry grammar and the answers of `append_entry` through the verb, on an opted-in
+    //! checkout (E7c-1). The refusals of the write guard, the cites and the arm's own behaviour
+    //! (one file write, the cite rows, worktrees) are in `append_entry_derived_tests.rs`.
+
     use super::*;
-    use crate::librarian::catalog::artifact::{upsert as art_upsert, ArtifactRow};
-    use crate::librarian::catalog::augmentation::{upsert as aug_upsert, AugmentationRow};
-    use crate::librarian::catalog::Catalog;
-    use crate::librarian::tools::TestToolContextBuilder;
+    use crate::librarian::derived::testkit::{git, opted_in};
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    use std::path::{Path, PathBuf};
 
-    fn mk_ctx() -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
+    /// Where the ledger of a test lives: its key is `ledger`.
+    const LEDGER: &str = "docs/trackers/ledger.md";
+
+    /// An opted-in checkout holding `files`, and a session in it whose old catalog is empty.
+    fn checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
+        let (tmp, root) = opted_in(files);
+        let ctx = derived_ctx(plain(&root), &[]);
+        (tmp, root, ctx)
     }
 
-    fn seed(ctx: &ToolContext, id: &str) {
-        let now = chrono::Utc::now().timestamp_millis();
-        let cat = ctx.catalog.lock();
-        art_upsert(
-            &cat,
-            &ArtifactRow {
-                id: id.to_string(),
-                abs_path: std::path::PathBuf::from(format!("/test/{id}.md")),
-                kind: "tracker".to_string(),
-                status: "active".to_string(),
-                title: Some("T".to_string()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: now,
-                updated_at: now,
-                file_mtime: now,
-                file_sha256: "x".to_string(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-        aug_upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: id.to_string(),
-                prompt: "test".to_string(),
-                params: r#"{"failures":[]}"#.to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                render_template: None,
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some("failures".to_string()),
-                refreshed_at_commit: None,
-            },
-        )
-        .unwrap();
+    /// An opted-in checkout whose ledger `LEDGER` holds `text`.
+    fn ledger(text: &str) -> (tempfile::TempDir, PathBuf, ToolContext) {
+        checkout(&[(LEDGER, text)])
     }
 
-    /// The anchor heading every params fixture below carries, and the section fields a params
-    /// call must now pass (an entry on a params ledger is written into the markdown too).
-    const ANCHOR: &str = "## Template for new entries";
-
-    /// `args` with the three section fields a params call needs.
-    fn with_section(mut args: Value) -> Value {
-        args["title"] = json!("entry");
-        args["body"] = json!("prose");
-        args["anchor_heading"] = json!(ANCHOR);
+    /// `args` that name the ledger by its key.
+    fn on_ledger(mut args: Value) -> Value {
+        args["id"] = json!("ledger");
         args
     }
 
-    /// A ledger file that carries what a params write needs: a frontmatter block to hold the
-    /// high-water mark, and an anchor heading (`## Template…`) the section is placed before. Each
-    /// is added only when `body` lacks it.
-    fn ledger_text(body: &str) -> String {
-        let head = if body.starts_with("---") {
-            ""
-        } else {
-            "---\nkind: tracker\nentry_prefix: F\n---\n\n"
-        };
-        let tail = if body.contains("## Template") {
-            String::new()
-        } else {
-            format!("\n{ANCHOR}\n\nboilerplate\n")
-        };
-        format!("{head}{body}{tail}")
+    fn read(root: &Path, rel: &str) -> String {
+        std::fs::read_to_string(root.join(rel)).unwrap()
     }
 
-    /// `seed` for a test whose call reaches the section write: the row points at a real ledger
-    /// file in `dir` (frontmatter and anchor heading), returned. The file of the test id
-    /// `a00000000000000<N>` is `art<N>.md`, so a cite can name it by a path whose key is `art<N>`.
-    fn seed_on_disk(ctx: &ToolContext, id: &str, dir: &std::path::Path) -> std::path::PathBuf {
-        let stem = id
-            .strip_prefix("a00000000000000")
-            .map_or_else(|| id.to_string(), |n| format!("art{n}"));
-        let path = dir.join(format!("{stem}.md"));
-        std::fs::write(&path, ledger_text("# Ledger\n")).unwrap();
-        seed(ctx, id);
+    fn count(ctx: &ToolContext, table: &str) -> i64 {
         ctx.catalog
             .lock()
             .conn
-            .execute(
-                "UPDATE artifact SET abs_path = ?1 WHERE id = ?2",
-                rusqlite::params![path.to_str().unwrap(), id],
-            )
-            .unwrap();
-        path
-    }
-
-    // mutation: restore "Entry rows live in the catalog ..." as the snapshot hint's first
-    // sentence → the `section is in the markdown` assertion is red.
-
-    // The wiring of `undefined_in_body` at this call site cannot fire through the tool any more
-    // (a params call always writes its heading); the library keeps `None` and its test is
-    // `append_entry_does_not_claim_a_snapshot_when_the_body_is_headings_only`.
-    // mutation: pass `None` for the section in `call`'s `augmentation::append_entry` → the
-    // heading assertion is red.
-
-    /// A prose ledger: augmented (so it is declared) but with NO
-    /// `entry_collection`, because its entries are `## R-N` body sections.
-    fn seed_prose(ctx: &ToolContext, id: &str, abs_path: &std::path::Path) {
-        let now = chrono::Utc::now().timestamp_millis();
-        let cat = ctx.catalog.lock();
-        art_upsert(
-            &cat,
-            &ArtifactRow {
-                id: id.to_string(),
-                abs_path: abs_path.to_path_buf(),
-                kind: "tracker".to_string(),
-                status: "active".to_string(),
-                title: Some("Prose ledger".to_string()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: now,
-                updated_at: now,
-                file_mtime: now,
-                file_sha256: "x".to_string(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-        aug_upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: id.to_string(),
-                prompt: "prose ledger".to_string(),
-                params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                render_template: None,
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                // Left in place deliberately: the allocator no longer consults the
-                // augmentation at all — the declaration is `entry_prefix` in
-                // frontmatter — so an augmentation being present must not change
-                // the outcome. This fixture is the control for that.
-                entry_collection: None,
-                refreshed_at_commit: None,
-            },
-        )
-        .unwrap();
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
     }
 
     #[tokio::test]
     async fn omitting_entry_collection_reserves_an_id_and_writes_no_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
         let original =
             "---\nkind: tracker\nentry_prefix: R\n---\n\n# Ledger\n\n## R-41 — an entry\n";
-        std::fs::write(&md, original).unwrap();
+        let (_tmp, root, ctx) = ledger(original);
 
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
-
-        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
+        let result = call(&ctx, on_ledger(json!({"id_prefix": "R"})))
             .await
             .unwrap();
 
@@ -679,7 +374,7 @@ mod tests {
         // byte fails here — a normalizing frontmatter rewrite would change several
         // (BL-34), and that is the failure mode this guards.
         assert_eq!(
-            std::fs::read_to_string(&md).unwrap(),
+            read(&root, LEDGER),
             "---\nkind: tracker\nentry_prefix: R\nentry_high_water_R: 42\n---\n\n# Ledger\n\n## R-41 — an entry\n",
             "the reservation must add exactly the high-water line"
         );
@@ -687,13 +382,13 @@ mod tests {
         // The reservation has to survive the read, or the tool re-issues the
         // same id to the next caller — which is the collision this exists to
         // prevent.
-        let again = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
+        let again = call(&ctx, on_ledger(json!({"id_prefix": "R"})))
             .await
             .unwrap();
         assert_eq!(again["id"], "R-43");
         // ...and the committed mark advances with it, in place rather than duplicated.
         assert_eq!(
-            std::fs::read_to_string(&md).unwrap(),
+            read(&root, LEDGER),
             "---\nkind: tracker\nentry_prefix: R\nentry_high_water_R: 43\n---\n\n# Ledger\n\n## R-41 — an entry\n",
             "the second reservation must splice the existing line, not append a second"
         );
@@ -707,18 +402,11 @@ mod tests {
     /// two other lies fixed today: a tool stating a convention it never looked up.
     #[tokio::test]
     async fn reservation_hint_uses_the_ledgers_own_heading_level() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        std::fs::write(
-            &md,
+        let (_tmp, _root, ctx) = ledger(
             "---\nkind: tracker\nentry_prefix: U\n---\n\n# Ledger\n\n### U-38 — a\n\n### U-39 — b\n",
-        )
-        .unwrap();
+        );
 
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
-
-        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "U"}))
+        let result = call(&ctx, on_ledger(json!({"id_prefix": "U"})))
             .await
             .unwrap();
         let hint = result["next_step"].as_str().unwrap();
@@ -736,18 +424,11 @@ mod tests {
     /// cannot tell you which of those it is doing is the original bug at one remove.
     #[tokio::test]
     async fn reservation_hint_admits_when_the_heading_level_is_a_default() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        std::fs::write(
-            &md,
+        let (_tmp, _root, ctx) = ledger(
             "---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n\n| ID | Title |\n|----|-------|\n| F-7 | a row |\n",
-        )
-        .unwrap();
+        );
 
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
-
-        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "F"}))
+        let result = call(&ctx, on_ledger(json!({"id_prefix": "F"})))
             .await
             .unwrap();
         let hint = result["next_step"].as_str().unwrap();
@@ -763,49 +444,6 @@ mod tests {
         );
     }
 
-    /// `AllocateOutcome` carries three derivation inputs and the prose branch reported
-    /// one. Which input governed is the diagnostic — the caller saw `body_max` with
-    /// nothing to compare it against. These are facts about the allocation, so they go
-    /// out as data rather than under a severity-tagged guidance key.
-    /// `docs/issues/archive/2026-08-17-allocate-outcome-frontmatter-max-dropped-at-the-mcp-boundary.md`
-    #[tokio::test]
-    async fn reservation_reports_all_three_derivation_inputs() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        std::fs::write(
-            &md,
-            "---\nkind: tracker\nentry_prefix: R\n---\n\n# Ledger\n\n## R-41 — an entry\n",
-        )
-        .unwrap();
-
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
-
-        let first = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
-            .await
-            .unwrap();
-        assert_eq!(first["body_max"], 41);
-        assert!(
-            first.get("reserved_max").is_some(),
-            "reserved_max must be present even when null, or absent reads as zero: {first}"
-        );
-        assert!(
-            first.get("frontmatter_max").is_some(),
-            "frontmatter_max must be present even when null: {first}"
-        );
-        assert!(first["frontmatter_max"].is_null(), "no mark existed yet");
-
-        // The second call is where all three are populated: the first wrote the
-        // committed mark and recorded the reservation.
-        let second = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
-            .await
-            .unwrap();
-        assert_eq!(second["id"], "R-43");
-        assert_eq!(second["body_max"], 41, "the body did not move");
-        assert_eq!(second["reserved_max"], 42);
-        assert_eq!(second["frontmatter_max"], 42);
-    }
-
     /// The one state worth naming in words: the committed mark leads the body, which
     /// means entries were compacted out to an archive companion. It is a CORRECT state
     /// produced by the archive cadence, so it must not arrive under `warning` — that
@@ -813,19 +451,12 @@ mod tests {
     /// agents to repair a ledger that policy deliberately shaped this way.
     #[tokio::test]
     async fn reservation_names_compaction_without_calling_it_a_warning() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        std::fs::write(
-            &md,
+        let (_tmp, _root, ctx) = ledger(
             "---\nkind: tracker\nentry_prefix: HY\nentry_high_water_HY: 11\n---\n\n\
              # Ledger\n\nEntries through HY-11 live in the archive companion.\n",
-        )
-        .unwrap();
+        );
 
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
-
-        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "HY"}))
+        let result = call(&ctx, on_ledger(json!({"id_prefix": "HY"})))
             .await
             .unwrap();
 
@@ -836,7 +467,7 @@ mod tests {
         let next_step = result["next_step"].as_str().unwrap();
         assert!(
             next_step.contains("compact"),
-            "the governing input must be named in words, not left as three integers \
+            "the governing input must be named in words, not left as two integers \
              for the caller to compare: {next_step}"
         );
         assert!(
@@ -847,15 +478,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_prose_ledger_refuses_entry_fields_it_would_silently_drop() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        std::fs::write(&md, "---\nentry_prefix: R\n---\n\n## R-1 — x\n").unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
+        let (_tmp, root, ctx) = ledger("---\nkind: tracker\nentry_prefix: R\n---\n\n## R-1 — x\n");
+        let before = read(&root, LEDGER);
 
         let err = call(
             &ctx,
-            json!({"id": "a000000000000001", "id_prefix": "R", "entry": {"status": "open"}}),
+            on_ledger(json!({"id_prefix": "R", "entry": {"status": "open"}})),
         )
         .await
         .unwrap_err();
@@ -864,25 +492,27 @@ mod tests {
             err.to_string().contains("cannot be stored"),
             "dropping the caller's fields silently would be worse than refusing: {err}"
         );
+        assert_eq!(read(&root, LEDGER), before, "nothing is written");
     }
 
+    // mutation: skip `with_cites` in `append_entry_derived::append_prose` → the `**Cites:**`
+    // assertion is red.
     #[tokio::test]
     async fn a_prose_ledger_takes_cites_with_a_section_and_refuses_them_without() {
-        let dir = tempfile::tempdir().unwrap();
-        // A repository: the cite's grammar text is named against the ledger's git root.
-        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-        let md = dir.path().join("ledger.md");
-        let before = "---\nentry_prefix: R\n---\n\n## R-1 — x\n\n## Template for new entries\n";
-        std::fs::write(&md, before).unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
-        seed_on_disk(&ctx, "a000000000000002", dir.path());
+        let before = "---\nkind: tracker\nentry_prefix: R\n---\n\n## R-1 — x\n\n## Template for new entries\n";
+        let (_tmp, root, ctx) = checkout(&[
+            (LEDGER, before),
+            (
+                "docs/trackers/art2.md",
+                "---\nkind: tracker\nentry_prefix: F\n---\n\n# Art\n",
+            ),
+        ]);
 
         // Without a section the cites have no place to land: refused, naming the fields to add,
         // and nothing is reserved or written.
         let err = call(
             &ctx,
-            json!({"id": "a000000000000001", "id_prefix": "R", "cites": ["art2.md"]}),
+            on_ledger(json!({"id_prefix": "R", "cites": ["art2.md"]})),
         )
         .await
         .unwrap_err();
@@ -895,31 +525,26 @@ mod tests {
             "{msg}"
         );
         assert!(
-            !msg.contains(&dir.path().display().to_string()) && !msg.contains("a000000000000002"),
+            !msg.contains(&root.display().to_string())
+                && !msg.contains(&id_at(&root, "docs/trackers/art2.md")),
             "no path and no id: {msg}"
         );
-        assert_eq!(std::fs::read_to_string(&md).unwrap(), before);
-        let reserved: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT COUNT(*) FROM entry_reservation", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(reserved, 0, "nothing was reserved");
+        assert_eq!(read(&root, LEDGER), before);
+        assert_eq!(count(&ctx, "entry_cite"), 0, "nothing was recorded");
 
         // With the section the same cite is written into it as grammar text.
         let out = call(
             &ctx,
-            json!({
-                "id": "a000000000000001", "id_prefix": "R", "cites": ["art2.md"],
+            on_ledger(json!({
+                "id_prefix": "R", "cites": ["art2.md"],
                 "title": "t", "body": "b", "anchor_heading": "## Template for new entries"
-            }),
+            })),
         )
         .await
         .unwrap();
         assert_eq!(out["id"], "R-2", "{out}");
         assert_eq!(out["cites"], json!(["[[art2]]"]));
-        let text = std::fs::read_to_string(&md).unwrap();
+        let text = read(&root, LEDGER);
         assert!(text.contains("b\n\n**Cites:** [[art2]]\n"), "{text}");
         let rows: i64 = ctx
             .catalog
@@ -933,24 +558,14 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 1);
     }
-    // mutation: restore the unconditional `cites` refusal on the prose path (`if !a.cites.is_empty()`
-    // with no section test) → the second half's `unwrap` panics. Drop the refusal in `call` → the
-    // library's own refusal (it also names the three fields) keeps the first half green; drop both →
-    // the first half's `unwrap_err` panics.
 
     #[tokio::test]
     async fn call_rejects_non_object_entry() {
-        let ctx = mk_ctx();
-        seed(&ctx, "a000000000000001");
+        let (_tmp, _root, ctx) = ledger("---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n");
 
         let err = call(
             &ctx,
-            with_section(json!({
-                "id": "a000000000000001",
-                "entry_collection": "failures",
-                "id_prefix": "F",
-                "entry": "not an object"
-            })),
+            on_ledger(json!({"id_prefix": "F", "entry": "not an object"})),
         )
         .await
         .unwrap_err();
@@ -958,589 +573,27 @@ mod tests {
         assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
         assert!(
             err.to_string().contains("`entry` must be a JSON object"),
-            "the refusal this test names, and not the missing-section one: {err:#}"
+            "the refusal this test names: {err:#}"
         );
     }
 
-    // mutation: restore "for a params ledger pass entry_collection + entry." in `parse_args` → red.
+    // mutation: drop the `out["key_note"]` assignment in `append_entry_derived::append_prose` →
+    // `expect` panics.
 
-    // mutation: remove the `a.entry_collection.is_some() && section.is_none()` refusal in `call`
-    // → the first call returns Ok.
-
-    /// The regression guard for
-    /// `docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md`.
-    ///
-    /// Both branches refuse alike now (`params_allocation_is_refused_from_a_worktree` is the
-    /// params twin), through one guard: an entry id is ledger-wide state and must key to
-    /// the main tracker. The prose branch could never inherit the fork's repair —
-    /// `merge_worktree`'s renumber runs inside `if let Some(coll_name) = &coll` over params
-    /// rows, and the `worktree_fork` event snapshots `base_params` with no body counterpart
-    /// to diff a prose section against. Measured before the guard existed: main issued
-    /// `HY-11`, the worktree issued `HY-11` again, and `merge_worktree` reported
-    /// `entries_renumbered: 0`. The params branch writes its `## F-N` heading into the
-    /// file too, so a worktree allocation there would define one token twice as well.
-    ///
-    /// Own fixture rather than `wt_ctx` / `seed_main_tracker`: those seed
-    /// `/repo/docs/trackers/t.md`, a path with no file behind it, and the prose branch
-    /// reads the ledger body off disk. The worktree root is nested inside the repo,
-    /// matching this project's own layout (`.claude/worktrees/`, `.worktrees/`);
-    /// `is_main_checkout_artifact` discriminates by `under(main) && !under(worktree)`,
-    /// so the nesting resolves correctly.
-    #[tokio::test]
-    async fn prose_allocation_is_refused_from_a_worktree() {
-        use crate::librarian::current_project::CurrentProject;
-        use crate::librarian::ids;
-        use std::sync::Arc;
-
-        let dir = tempfile::tempdir().unwrap();
-        let main_root = dir.path().join("repo");
-        let wt_root = main_root.join(".worktrees/feat");
-        let rel = "docs/trackers/ledger.md";
-        let body = "---\nkind: tracker\nentry_prefix: HY\n---\n\n# Ledger\n\n## HY-10 — the newest entry\n";
-
-        // Both checkouts hold the same file at fork time — what git gives a fresh
-        // worktree, and why both trees would otherwise derive the same body_max.
-        for root in [&main_root, &wt_root] {
-            std::fs::create_dir_all(root.join("docs/trackers")).unwrap();
-            std::fs::write(root.join(rel), body).unwrap();
-        }
-
-        let main_abs = main_root.join(rel);
-        let main_id = ids::artifact_id_from_abs(&main_abs);
-
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(Arc::new(CurrentProject {
-                abs_path: wt_root.clone(),
-                git_root: wt_root.clone(),
-                main_root: Some(main_root.clone()),
-                umbrella: None,
-            }))
-            .build();
-
-        // A prose ledger: catalogued, frontmatter-declared, NO augmentation and no
-        // entry_collection. Nine of the ten prefixes in TAXONOMY.md are this shape.
-        let now = chrono::Utc::now().timestamp_millis();
-        {
-            let cat = ctx.catalog.lock();
-            art_upsert(
-                &cat,
-                &ArtifactRow {
-                    id: main_id.clone(),
-                    abs_path: main_abs.clone(),
-                    kind: "tracker".to_string(),
-                    status: "active".to_string(),
-                    title: Some("Ledger".to_string()),
-                    owners: vec![],
-                    tags: vec![],
-                    topic: None,
-                    time_scope: None,
-                    source: None,
-                    created_at: now,
-                    updated_at: now,
-                    file_mtime: now,
-                    file_sha256: "x".to_string(),
-                    confidence: 1.0,
-                },
-            )
-            .unwrap();
-        }
-
-        // Discriminating half: the SAME ledger allocates fine from the main checkout.
-        // Without this the test could pass because the fixture refuses everything.
-        let main_alloc = {
-            let mut cat = ctx.catalog.lock();
-            augmentation::allocate_entry_id(&mut cat, &main_id, "HY", None)
-                .unwrap()
-                .id
-        };
-        assert_eq!(main_alloc, "HY-11", "the main checkout must still allocate");
-
-        let err = call(&ctx, json!({"id": main_id, "id_prefix": "HY", "entry": {}}))
-            .await
-            .unwrap_err();
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            err.to_string().contains("worktree"),
-            "expected the worktree guard, got: {err}"
-        );
-
-        // The guard must refuse BEFORE resolve_write_target forks. The 2026-07-17
-        // regression was a refusal that fired after, so a refused call still
-        // materialized a shadow row, an augmentation, a fork event and a lineage link —
-        // contradicting the "writes nothing" contract. Same assertions as
-        // `append_with_cites_from_worktree_is_refused`.
-        let cat = ctx.catalog.lock();
-        let artifacts: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            artifacts, 1,
-            "must refuse before resolve_write_target forks a shadow artifact row"
-        );
-        let fork_events: i64 = cat
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM events WHERE kind = 'worktree_fork'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            fork_events, 0,
-            "must refuse before resolve_write_target emits a worktree_fork event"
-        );
-        let lineage: i64 = cat
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM artifact_link WHERE rel = 'worktree_of'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            lineage, 0,
-            "must refuse before resolve_write_target inserts a worktree_of lineage link"
-        );
-    }
-    /// A worktree session over a prose ledger that both checkouts hold at fork time:
-    /// returns the tempdir guard, the context, and the (main, worktree) ledger paths.
-    /// The ledger carries `entry_prefix: HY` and a newest entry `HY-10`.
-    fn worktree_prose_fixture() -> (
-        tempfile::TempDir,
-        ToolContext,
-        std::path::PathBuf,
-        std::path::PathBuf,
-    ) {
-        use crate::librarian::current_project::CurrentProject;
-        use std::sync::Arc;
-
-        let dir = tempfile::tempdir().unwrap();
-        let main_root = dir.path().join("repo");
-        let wt_root = main_root.join(".worktrees/feat");
-        let rel = "docs/trackers/ledger.md";
-        let body = "---\nkind: tracker\nentry_prefix: HY\n---\n\n# Ledger\n\n## HY-10 — the newest entry\n";
-        for root in [&main_root, &wt_root] {
-            std::fs::create_dir_all(root.join("docs/trackers")).unwrap();
-            std::fs::write(root.join(rel), body).unwrap();
-        }
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(Arc::new(CurrentProject {
-                abs_path: wt_root.clone(),
-                git_root: wt_root.clone(),
-                main_root: Some(main_root.clone()),
-                umbrella: None,
-            }))
-            .build();
-        (dir, ctx, main_root.join(rel), wt_root.join(rel))
-    }
-
-    fn catalogue_ledger(ctx: &ToolContext, id: &str, abs_path: &std::path::Path) {
-        let now = chrono::Utc::now().timestamp_millis();
-        let cat = ctx.catalog.lock();
-        art_upsert(
-            &cat,
-            &ArtifactRow {
-                id: id.to_string(),
-                abs_path: abs_path.to_path_buf(),
-                kind: "tracker".to_string(),
-                status: "active".to_string(),
-                title: Some("Ledger".to_string()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: now,
-                updated_at: now,
-                file_mtime: now,
-                file_sha256: "x".to_string(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-    }
-
-    /// `docs/issues/archive/2026-11-05-append-entry-worktree-override-bypasses-main-only-rule.md`.
-    ///
-    /// `prose_allocation_is_refused_from_a_worktree` covers a caller that names the
-    /// MAIN row. A caller that names the worktree's own SHADOW of that ledger (the
-    /// `artifact_id` an earlier write returned) passed the same guard, because a row
-    /// under the worktree root is not a "main checkout artifact" — and the allocator
-    /// then ran against the shadow's id, missing main's reservation: the collision the
-    /// guard's own comment describes.
-    #[tokio::test]
-    async fn prose_allocation_is_refused_on_a_worktree_shadow_of_a_main_ledger() {
-        use crate::librarian::ids;
-
-        let (_dir, ctx, main_abs, wt_abs) = worktree_prose_fixture();
-        let main_id = ids::artifact_id_from_abs(&main_abs);
-        catalogue_ledger(&ctx, &main_id, &main_abs);
-
-        // Fork main's ledger into the worktree overlay, exactly as any worktree write
-        // to the main row does.
-        let shadow_id = {
-            let mut cat = ctx.catalog.lock();
-            crate::librarian::tools::worktree::resolve_write_target(&mut cat, &ctx, &main_id)
-                .unwrap()
-        };
-        assert_ne!(shadow_id, main_id, "the fork must have produced a shadow");
-        assert_eq!(
-            artifact::get(&ctx.catalog.lock(), &shadow_id)
-                .unwrap()
-                .unwrap()
-                .abs_path,
-            wt_abs
-        );
-        let before = std::fs::read_to_string(&wt_abs).unwrap();
-
-        let err = call(
-            &ctx,
-            json!({
-                "id": shadow_id, "id_prefix": "HY",
-                "title": "from the shadow", "body": "b", "anchor_heading": "# Ledger"
-            }),
-        )
-        .await
-        .unwrap_err();
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            err.to_string().contains("worktree"),
-            "expected the worktree guard, got: {err}"
-        );
-
-        // Writes nothing: no section, no high-water mark, no extra artifact row.
-        assert_eq!(
-            std::fs::read_to_string(&wt_abs).unwrap(),
-            before,
-            "a refused call must leave the shadow file untouched"
-        );
-        let artifacts: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(artifacts, 2, "main row + the one shadow, nothing new");
-    }
-
-    /// Control for the test above: a ledger BORN in the worktree has no catalog lineage (no
-    /// `worktree_of` link, no `worktree_fork` event), so the guard has no record of a main
-    /// row it shadows, and it must keep allocating. (The fixture writes the same ledger file
-    /// under both roots, so a main twin exists on disk; only the catalog says it is not a fork.)
-    #[tokio::test]
-    async fn prose_allocation_is_allowed_on_a_worktree_born_ledger() {
-        use crate::librarian::ids;
-
-        let (_dir, ctx, _main_abs, wt_abs) = worktree_prose_fixture();
-        let wt_id = ids::artifact_id_from_abs(&wt_abs);
-        catalogue_ledger(&ctx, &wt_id, &wt_abs);
-
-        let out = call(
-            &ctx,
-            json!({
-                "id": wt_id, "id_prefix": "HY",
-                "title": "born here", "body": "b", "anchor_heading": "# Ledger"
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out["id"], "HY-11");
-    }
-
-    /// Fork main's ledger into the worktree overlay and return `(ctx, main_id, shadow_id)`,
-    /// with `ctx` already holding the shadow. Shared by the residual-case probes below.
-    fn forked_shadow() -> (tempfile::TempDir, ToolContext, String, String) {
-        use crate::librarian::ids;
-
-        let (dir, ctx, main_abs, _wt_abs) = worktree_prose_fixture();
-        let main_id = ids::artifact_id_from_abs(&main_abs);
-        catalogue_ledger(&ctx, &main_id, &main_abs);
-        let shadow_id = {
-            let mut cat = ctx.catalog.lock();
-            crate::librarian::tools::worktree::resolve_write_target(&mut cat, &ctx, &main_id)
-                .unwrap()
-        };
-        assert_ne!(shadow_id, main_id, "the fork must have produced a shadow");
-        (dir, ctx, main_id, shadow_id)
-    }
-
-    /// `docs/issues/2026-11-08-is-worktree-shadow-guard-covers-worktree-sessions-only.md`,
-    /// case (ii): a call with no current project names the worktree shadow. The worktree
-    /// guard sits inside `if let Some(cp)`, so it cannot catch this call.
-    #[tokio::test]
-    async fn prose_allocation_is_refused_on_a_shadow_with_no_current_project() {
-        let (_dir, mut ctx, _main_id, shadow_id) = forked_shadow();
-        ctx.current_project = None;
-        let out = call(
-            &ctx,
-            json!({
-                "id": shadow_id, "id_prefix": "HY",
-                "title": "no project", "body": "b", "anchor_heading": "# Ledger"
-            }),
-        )
-        .await;
-        let err = out.expect_err("allocated on a worktree shadow");
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            err.to_string().contains("worktree"),
-            "expected the shadow guard, got: {err}"
-        );
-    }
-
-    /// Same bug, case (i): a main-checkout session (`main_root: None`) names the worktree
-    /// shadow.
-    #[tokio::test]
-    async fn prose_allocation_is_refused_on_a_shadow_from_a_main_checkout_session() {
-        use crate::librarian::current_project::CurrentProject;
-        use std::sync::Arc;
-
-        let (dir, mut ctx, _main_id, shadow_id) = forked_shadow();
-        let main_root = dir.path().join("repo");
-        ctx.current_project = Some(Arc::new(CurrentProject {
-            abs_path: main_root.clone(),
-            git_root: main_root,
-            main_root: None,
-            umbrella: None,
-        }));
-        let out = call(
-            &ctx,
-            json!({
-                "id": shadow_id, "id_prefix": "HY",
-                "title": "from main", "body": "b", "anchor_heading": "# Ledger"
-            }),
-        )
-        .await;
-        let err = out.expect_err("allocated on a worktree shadow");
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            err.to_string().contains("worktree"),
-            "expected the shadow guard, got: {err}"
-        );
-    }
-
-    /// Same bug, case (iii): a session in worktree A names the shadow that worktree B forked,
-    /// where B lies OUTSIDE `main_root` (a sibling directory, like `~/.codex/worktrees/...`).
-    /// B's shadow is not under `main_root`, so `is_main_checkout_artifact` is false, and it
-    /// is not under A's root, so the session-bound shadow test is false too.
-    #[tokio::test]
-    async fn prose_allocation_is_refused_on_another_worktrees_shadow_outside_main_root() {
-        use crate::librarian::current_project::CurrentProject;
-        use crate::librarian::ids;
-        use std::sync::Arc;
-
-        let (dir, mut ctx, main_abs, _wt_abs) = worktree_prose_fixture();
-        let main_root = dir.path().join("repo");
-        let main_id = ids::artifact_id_from_abs(&main_abs);
-        catalogue_ledger(&ctx, &main_id, &main_abs);
-
-        // Worktree B, outside `main_root`, forks main's ledger.
-        let wt_b = dir.path().join("wt-b");
-        std::fs::create_dir_all(wt_b.join("docs/trackers")).unwrap();
-        std::fs::copy(&main_abs, wt_b.join("docs/trackers/ledger.md")).unwrap();
-        ctx.current_project = Some(Arc::new(CurrentProject {
-            abs_path: wt_b.clone(),
-            git_root: wt_b.clone(),
-            main_root: Some(main_root.clone()),
-            umbrella: None,
-        }));
-        let shadow_id = {
-            let mut cat = ctx.catalog.lock();
-            crate::librarian::tools::worktree::resolve_write_target(&mut cat, &ctx, &main_id)
-                .unwrap()
-        };
-        assert_ne!(shadow_id, main_id, "the fork must have produced a shadow");
-        let shadow_abs = artifact::get(&ctx.catalog.lock(), &shadow_id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
-        assert!(
-            shadow_abs.starts_with(&wt_b) && !shadow_abs.starts_with(&main_root),
-            "B's shadow must lie outside main_root: {shadow_abs:?}"
-        );
-
-        // A session in worktree A (also outside `main_root`) names B's shadow.
-        let wt_a = dir.path().join("wt-a");
-        std::fs::create_dir_all(&wt_a).unwrap();
-        ctx.current_project = Some(Arc::new(CurrentProject {
-            abs_path: wt_a.clone(),
-            git_root: wt_a,
-            main_root: Some(main_root),
-            umbrella: None,
-        }));
-        let out = call(
-            &ctx,
-            json!({
-                "id": shadow_id, "id_prefix": "HY",
-                "title": "from worktree A", "body": "b", "anchor_heading": "# Ledger"
-            }),
-        )
-        .await;
-        let err = out.expect_err("allocated on another worktree's shadow");
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            err.to_string().contains("worktree"),
-            "expected the shadow guard, got: {err}"
-        );
-    }
-
-    /// Prose allocation on `wt_id` must be refused by the worktree guard and leave the
-    /// file untouched. Shared by the two single-record shadow tests below.
-    async fn assert_prose_allocation_refused_as_shadow(
-        ctx: &ToolContext,
-        wt_id: &str,
-        wt_abs: &std::path::Path,
-    ) {
-        let before = std::fs::read_to_string(wt_abs).unwrap();
-        let err = call(
-            ctx,
-            json!({
-                "id": wt_id, "id_prefix": "HY",
-                "title": "from the shadow", "body": "b", "anchor_heading": "# Ledger"
-            }),
-        )
-        .await
-        .unwrap_err();
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        assert!(
-            err.to_string().contains("worktree"),
-            "expected the worktree guard, got: {err}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(wt_abs).unwrap(),
-            before,
-            "a refused call must leave the shadow file untouched"
-        );
-    }
-
-    /// `is_worktree_shadow`'s LINEAGE half alone: a row under the worktree root that the
-    /// catalog records with a `worktree_of` link and NO `worktree_fork` event (the legacy
-    /// shape `merge_worktree`'s tests build) is still a shadow. Deleting the link check
-    /// leaves the event check, which sees nothing here, so this fails only if the link
-    /// half is gone.
-    #[tokio::test]
-    async fn prose_allocation_is_refused_on_a_lineage_only_worktree_shadow() {
-        use crate::librarian::catalog::links;
-        use crate::librarian::ids;
-
-        let (_dir, ctx, main_abs, wt_abs) = worktree_prose_fixture();
-        let main_id = ids::artifact_id_from_abs(&main_abs);
-        let wt_id = ids::artifact_id_from_abs(&wt_abs);
-        catalogue_ledger(&ctx, &main_id, &main_abs);
-        catalogue_ledger(&ctx, &wt_id, &wt_abs);
-        links::insert(
-            &ctx.catalog.lock(),
-            &links::LinkRow {
-                src_id: wt_id.clone(),
-                dst_id: main_id,
-                rel: crate::librarian::tools::worktree::LINEAGE_REL.to_string(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        let fork_events: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(fork_events, 0, "precondition: no event of any kind");
-
-        assert_prose_allocation_refused_as_shadow(&ctx, &wt_id, &wt_abs).await;
-    }
-
-    /// `is_worktree_shadow`'s EVENT half alone: a row under the worktree root with a
-    /// `worktree_fork` event and NO `worktree_of` link is still a shadow. Replacing the
-    /// event count's verdict with `false` leaves the link check, which sees nothing here.
-    #[tokio::test]
-    async fn prose_allocation_is_refused_on_an_event_only_worktree_shadow() {
-        use crate::librarian::catalog::events;
-        use crate::librarian::ids;
-
-        let (_dir, ctx, _main_abs, wt_abs) = worktree_prose_fixture();
-        let wt_id = ids::artifact_id_from_abs(&wt_abs);
-        catalogue_ledger(&ctx, &wt_id, &wt_abs);
-        events::insert(
-            &ctx.catalog.lock(),
-            &events::EventRow {
-                id: ulid::Ulid::new().to_string(),
-                artifact_id: wt_id.clone(),
-                kind: crate::librarian::tools::worktree::FORK_EVENT_KIND.to_string(),
-                payload: "{}".to_string(),
-                anchor_commit: None,
-                head_commit: None,
-                author: Some("worktree-overlay".to_string()),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        let links: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact_link", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(links, 0, "precondition: no lineage link");
-
-        assert_prose_allocation_refused_as_shadow(&ctx, &wt_id, &wt_abs).await;
-    }
-
-    // mutation: skip `with_cites` in `append_entry` → the `**Cites:**` assertion is red.
-
-    #[tokio::test]
-    async fn append_with_unresolvable_cite_writes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-        let ctx = mk_ctx();
-        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
-        let before = std::fs::read_to_string(&path).unwrap();
-        let err = call(
-            &ctx,
-            with_section(json!({
-                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
-                "entry": {"status": "fail"}, "cites": ["no-such-target"]
-            })),
-        )
-        .await
-        .unwrap_err();
-        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-        let cat = ctx.catalog.lock();
-        // atomic: entry NOT appended.
-        let aug = augmentation::get(&cat, "a000000000000001")
-            .unwrap()
-            .unwrap();
-        assert!(
-            !aug.params.contains("F-1"),
-            "entry must not be written when a cite is bad"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            before,
-            "nor may the section or the mark reach the file for a refused cite"
-        );
-    }
-    // mutation: drop the `out["key_note"]` assignment in `call` → `expect` panics.
-
-    /// The prose branch of the tool returns the same note by file name. Without `.git` at the
-    /// root the ledger has no git root to judge the name against, so the first half runs in a
-    /// repository, and a ledger whose name is a key gets no note.
+    /// The prose branch of the tool returns the note by file name: a ledger whose name is not a key
+    /// gets it, and one whose name is a key gets none. A keyless document is named by its hex id.
     #[tokio::test]
     async fn the_prose_response_carries_a_key_note_when_the_ledger_name_is_not_a_key() {
         for (name, expect_note) in [("Ledger_One.md", true), ("ledger-one.md", false)] {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-            let md = dir.path().join(name);
-            std::fs::write(
-                &md,
+            let rel = format!("docs/trackers/{name}");
+            let (_tmp, root, ctx) = checkout(&[(
+                rel.as_str(),
                 "---\nkind: tracker\nentry_prefix: R\n---\n\n# Ledger\n\n## Template\n",
-            )
-            .unwrap();
-            let ctx = mk_ctx();
-            seed_prose(&ctx, "a000000000000001", &md);
+            )]);
 
             let out = call(
                 &ctx,
-                json!({"id": "a000000000000001", "id_prefix": "R", "anchor_heading": "## Template",
+                json!({"id": id_at(&root, &rel), "id_prefix": "R", "anchor_heading": "## Template",
                        "title": "t", "body": "b"}),
             )
             .await
@@ -1557,110 +610,62 @@ mod tests {
             }
         }
     }
-    // mutation: drop the `out["key_note"]` assignment in the prose branch of `call` → `expect`
-    // panics.
 
-    // mutation: insert the write row with dst_ref `target:F-3` (key, not slug) → written 1.
-
-    fn commit_all(repo: &git2::Repository, msg: &str) {
-        let mut idx = repo.index().unwrap();
-        idx.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        idx.write().unwrap();
-        let tree = repo.find_tree(idx.write_tree().unwrap()).unwrap();
-        let sig = git2::Signature::now("t", "t@e").unwrap();
-        let parents: Vec<git2::Commit> = repo
-            .head()
-            .ok()
-            .and_then(|h| h.peel_to_commit().ok())
-            .into_iter()
-            .collect();
-        let refs: Vec<&git2::Commit> = parents.iter().collect();
-        repo.commit(Some("HEAD"), &sig, &sig, msg, &tree, &refs)
-            .unwrap();
-    }
-
-    fn commit_path(root: &std::path::Path, rel: &str, msg: &str) {
-        let repo = git2::Repository::open(root).unwrap();
-        let mut idx = repo.index().unwrap();
-        idx.add_path(std::path::Path::new(rel)).unwrap();
-        idx.write().unwrap();
-        let tree = repo.find_tree(idx.write_tree().unwrap()).unwrap();
-        let sig = git2::Signature::now("t", "t@e").unwrap();
-        let parents: Vec<git2::Commit> = repo
-            .head()
-            .ok()
-            .and_then(|h| h.peel_to_commit().ok())
-            .into_iter()
-            .collect();
-        let refs: Vec<&git2::Commit> = parents.iter().collect();
-        repo.commit(Some("HEAD"), &sig, &sig, msg, &tree, &refs)
-            .unwrap();
-    }
-
-    /// Bare origin + a clone whose branch tracks it, both holding `ledger.md`, `other.md`,
-    /// and a nested `docs/trackers/ledger.md`. TWO repos is the load-bearing detail: with
-    /// one, the per-file and per-branch implementations are indistinguishable and both
-    /// pass. The NESTED ledger is equally load-bearing: with only a top-level `ledger.md`,
-    /// a ledger's basename and its repo-relative path are the same string, so an
-    /// implementation that keys off `file_name()` instead of the real repo-relative path
-    /// is indistinguishable from the correct one. A real ledger always lives under
-    /// `docs/trackers/*.md` or similar, never at the repo root.
-    fn repo_with_upstream() -> (tempfile::TempDir, std::path::PathBuf) {
-        let tmp = tempfile::tempdir().unwrap();
+    /// An opted-in checkout holding the ledger `text` whose branch tracks a bare origin, and which
+    /// then commits `text` in a commit that origin has not got.
+    fn ledger_with_an_unpushed_commit(text: &str) -> (tempfile::TempDir, PathBuf, ToolContext) {
+        let (tmp, root, _) = ledger("---\nkind: tracker\nentry_prefix: R\n---\n\n# L\n");
         let origin = tmp.path().join("origin.git");
-        git2::Repository::init_bare(&origin).unwrap();
-
-        let work = tmp.path().join("work");
-        let repo = git2::Repository::init(&work).unwrap();
-        std::fs::write(work.join("ledger.md"), "base").unwrap();
-        std::fs::write(work.join("other.md"), "base").unwrap();
-        std::fs::create_dir_all(work.join("docs/trackers")).unwrap();
-        std::fs::write(work.join("docs/trackers/ledger.md"), "base").unwrap();
-        commit_all(&repo, "base");
-
-        repo.remote("origin", origin.to_str().unwrap()).unwrap();
-        let head = repo.head().unwrap();
-        let branch_name = head.shorthand().unwrap().to_string();
-        repo.find_remote("origin")
-            .unwrap()
-            .push(
-                &[&format!(
-                    "refs/heads/{branch_name}:refs/heads/{branch_name}"
-                )],
-                None,
-            )
-            .unwrap();
-        let mut branch = repo
-            .find_branch(&branch_name, git2::BranchType::Local)
-            .unwrap();
-        branch
-            .set_upstream(Some(&format!("origin/{branch_name}")))
-            .unwrap();
-        (tmp, work)
+        git(tmp.path(), &["init", "--quiet", "--bare", "origin.git"]);
+        git(
+            &root,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        let branch = git(&root, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        git(&root, &["push", "--quiet", "-u", "origin", branch.trim()]);
+        std::fs::write(root.join(LEDGER), text).unwrap();
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "-a",
+                "-m",
+                "add ledger entry, deliberately left unpushed",
+            ],
+        );
+        assert!(
+            git(&root, &["log", "--oneline", "@{u}..HEAD"])
+                .trim()
+                .lines()
+                .count()
+                == 1,
+            "precondition: one commit origin has not got"
+        );
+        let ctx = derived_ctx(plain(&root), &[]);
+        (tmp, root, ctx)
     }
-    /// THE REGRESSION TEST FOR "ALLOCATE OPTIMISTICALLY." Until 2026-09-11 this exact
-    /// fixture (a ledger with an unpushed commit touching it) refused with "push this
-    /// ledger's commits, then allocate" — a remedy no session may perform unasked. The
-    /// check that produced that refusal is gone; the collision it guarded against is now
-    /// caught at `pre-push`, on the merge commit that would actually publish it, not here.
+
+    /// THE REGRESSION TEST FOR "ALLOCATE OPTIMISTICALLY." A ledger with an unpushed commit
+    /// touching it allocates: a refusal that says "push this ledger's commits" names a remedy no
+    /// session may perform unasked. The collision such a guard aimed at is caught at `pre-push`, on
+    /// the merge commit that would publish it, not here.
     /// docs/issues/archive/2026-09-10-append-entry-refuses-on-unpushed-commits-with-a-remedy-no-session-may-perform.md
     #[tokio::test]
     async fn allocation_succeeds_while_the_ledger_has_unpushed_commits() {
-        let (tmp, work) = repo_with_upstream();
-        let ledger = work.join("ledger.md");
-        std::fs::write(&ledger, "---\nentry_prefix: R\n---\n\n# L\n\n## R-1 — a\n").unwrap();
-        commit_path(&work, "ledger.md", "add ledger, deliberately left unpushed");
-
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "1ed0000000000000", &ledger);
+        let (_tmp, _root, ctx) = ledger_with_an_unpushed_commit(
+            "---\nkind: tracker\nentry_prefix: R\n---\n\n# L\n\n## R-1 — a\n",
+        );
 
         let result = call(
             &ctx,
-            json!({
-                "id": "1ed0000000000000", "id_prefix": "R",
-                "anchor_heading": "## L", "title": "t", "body": "b"
-            }),
+            on_ledger(json!({
+                "id_prefix": "R", "anchor_heading": "## L", "title": "t", "body": "b"
+            })),
         )
         .await
         .unwrap();
@@ -1670,48 +675,40 @@ mod tests {
             "allocation must succeed against a ledger with unpushed commits touching it, \
              not refuse and name an unperformable remedy"
         );
-        let _ = tmp;
     }
 
-    /// REACHABILITY. `allocate_entry_id` gaining the capability is not the same as a
-    /// caller being able to use it — a feature registered nowhere carries a passing
-    /// suite and cannot be reached (`IC-3`, and CLAUDE.md § Testing Discipline names
-    /// two tools that shipped in exactly that state for months).
+    /// REACHABILITY. The allocator gaining the capability is not the same as a caller being able
+    /// to use it — a feature registered nowhere carries a passing suite and cannot be reached
+    /// (`IC-3`, and CLAUDE.md § Testing Discipline names two tools that shipped in exactly that
+    /// state for months).
     ///
-    /// This is the only test that fails if the tool's `Args` never learn the fields,
-    /// because `Args` has no `deny_unknown_fields`: a caller passing `index_row`
-    /// today gets no error and no row, which is a silent drop rather than a refusal.
+    /// This is the only test that fails if the tool's `Args` never learn the fields, because
+    /// `Args` has no `deny_unknown_fields`: a caller passing `index_row` today gets no error and
+    /// no row, which is a silent drop rather than a refusal.
     #[tokio::test]
     async fn the_tool_writes_the_index_row_in_the_same_call() {
-        let (tmp, work) = repo_with_upstream();
-        let ledger = work.join("ledger.md");
-        std::fs::write(
-            &ledger,
-            "---\nentry_prefix: R\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
-        )
-        .unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "1ed0000000000000", &ledger);
+        let (_tmp, root, ctx) = ledger(
+            "---\nkind: tracker\nentry_prefix: R\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
+        );
 
         let out = call(
             &ctx,
-            json!({
-                "id": "1ed0000000000000", "id_prefix": "R",
+            on_ledger(json!({
+                "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b",
                 "index_row": "| {id} |", "index_after_line": "|----|"
-            }),
+            })),
         )
         .await
         .unwrap();
         assert_eq!(out["id"], "R-2");
 
-        let text = std::fs::read_to_string(&ledger).unwrap();
+        let text = read(&root, LEDGER);
         assert!(text.contains("## R-2 — t"), "the section must land: {text}");
         assert!(
             text.contains("| R-2 |"),
             "the row must land in the SAME call — this is the whole feature: {text}"
         );
-        let _ = tmp;
     }
 
     /// The prose ledger declared where its index block is (`snapshot_anchor`), so a call passing
@@ -1722,29 +719,23 @@ mod tests {
     /// `RowAnchor::Declared` resolve to the separator line -> `R-2` lands above `R-1`.
     #[tokio::test]
     async fn a_declared_snapshot_anchor_places_the_prose_row_at_the_blocks_tail() {
-        let (tmp, work) = repo_with_upstream();
-        let ledger = work.join("ledger.md");
-        std::fs::write(
-            &ledger,
-            "---\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
-        )
-        .unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "1ed0000000000001", &ledger);
+        let (_tmp, root, ctx) = ledger(
+            "---\nkind: tracker\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
+        );
 
         let out = call(
             &ctx,
-            json!({
-                "id": "1ed0000000000001", "id_prefix": "R",
+            on_ledger(json!({
+                "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b",
                 "index_row": "| {id} |"
-            }),
+            })),
         )
         .await
         .unwrap();
         assert_eq!(out["id"], "R-2");
 
-        let text = std::fs::read_to_string(&ledger).unwrap();
+        let text = read(&root, LEDGER);
         let sep = text.find("|----|").unwrap();
         let r1 = text.find("| R-1 |").unwrap();
         let r2 = text.find("| R-2 |").expect("the row must land");
@@ -1752,40 +743,33 @@ mod tests {
             sep < r1 && r1 < r2,
             "the row lands at the block's tail: {text}"
         );
-        let _ = tmp;
     }
 
     /// An explicit `index_after_line` still wins over the declaration. Mutation: make the
     /// declaration unconditional -> `R-2` lands below `R-1`.
     #[tokio::test]
     async fn an_explicit_after_line_overrides_the_declared_snapshot_anchor() {
-        let (tmp, work) = repo_with_upstream();
-        let ledger = work.join("ledger.md");
-        std::fs::write(
-            &ledger,
-            "---\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
-        )
-        .unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "1ed0000000000002", &ledger);
+        let (_tmp, root, ctx) = ledger(
+            "---\nkind: tracker\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
+        );
 
         call(
             &ctx,
-            json!({
-                "id": "1ed0000000000002", "id_prefix": "R",
+            on_ledger(json!({
+                "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b",
                 "index_row": "| {id} |", "index_after_line": "|----|"
-            }),
+            })),
         )
         .await
         .unwrap();
 
-        let text = std::fs::read_to_string(&ledger).unwrap();
+        let text = read(&root, LEDGER);
         let sep = text.find("|----|").unwrap();
         let r1 = text.find("| R-1 |").unwrap();
         let r2 = text.find("| R-2 |").expect("the row must land");
+
         assert!(sep < r2 && r2 < r1, "the explicit anchor wins: {text}");
-        let _ = tmp;
     }
 
     /// A ledger that declares no `snapshot_anchor` is refused by name when `index_row` comes with
@@ -1793,51 +777,38 @@ mod tests {
     /// instead of refusing -> the call succeeds and the file changes.
     #[tokio::test]
     async fn an_undeclared_snapshot_anchor_refuses_the_prose_row_by_name_and_writes_nothing() {
-        let (tmp, work) = repo_with_upstream();
-        let ledger = work.join("ledger.md");
-        let before = "---\nentry_prefix: R\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n";
-        std::fs::write(&ledger, before).unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "1ed0000000000003", &ledger);
+        let before = "---\nkind: tracker\nentry_prefix: R\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n";
+        let (_tmp, root, ctx) = ledger(before);
 
         let err = call(
             &ctx,
-            json!({
-                "id": "1ed0000000000003", "id_prefix": "R",
+            on_ledger(json!({
+                "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b",
                 "index_row": "| {id} |"
-            }),
+            })),
         )
         .await
         .unwrap_err();
+
         assert!(
             format!("{err}").contains("snapshot_anchor"),
             "names the missing declaration: {err}"
         );
-        assert_eq!(std::fs::read_to_string(&ledger).unwrap(), before);
-        let _ = tmp;
+        assert_eq!(read(&root, LEDGER), before);
     }
-
-    // mutation: never set `out["adopted"]` / `out["next_step"]` on the params path → the first
-    // block red.
 
     #[tokio::test]
     async fn an_adopted_prose_retry_says_the_section_was_already_in_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        std::fs::write(
-            &md,
+        let (_tmp, root, ctx) = ledger(
             "---\nkind: tracker\nentry_prefix: R\nentry_high_water_R: 1\n---\n\n# Ledger\n\n\
              ## R-1 — t\n\n**Valid:** dated 2026-01-01\n\nb\n\n## Template\n",
-        )
-        .unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
+        );
 
         let result = call(
             &ctx,
-            json!({"id": "a000000000000001", "id_prefix": "R", "anchor_heading": "## Template",
-                   "title": "t", "body": "b"}),
+            on_ledger(json!({"id_prefix": "R", "anchor_heading": "## Template",
+                             "title": "t", "body": "b"})),
         )
         .await
         .unwrap();
@@ -1854,36 +825,24 @@ mod tests {
                 && !step.contains("Reserved R-1"),
             "an adoption is neither a write nor a reservation: {step}"
         );
-        assert_eq!(
-            std::fs::read_to_string(&md)
-                .unwrap()
-                .matches("## R-")
-                .count(),
-            1
-        );
+        assert_eq!(read(&root, LEDGER).matches("## R-").count(), 1);
     }
-    // mutation: drop the `outcome.adopted` arm of the prose `next_step` → "Wrote R-1" appears.
+    // mutation: drop the `adopted` arm of `prose_next_step` → "Wrote R-1" appears.
 
     /// The compaction note attributes an id to the committed mark ("the committed frontmatter mark
     /// alone accounts for this id"). An adopted id came from the section already in the file, so
-    /// the note must not appear even when the mark leads the body and the reservation table.
+    /// the note must not appear even when the mark leads the body.
     #[tokio::test]
     async fn an_adopted_prose_retry_never_attributes_its_id_to_the_committed_mark() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        std::fs::write(
-            &md,
+        let (_tmp, _root, ctx) = ledger(
             "---\nkind: tracker\nentry_prefix: R\nentry_high_water_R: 5\n---\n\n# Ledger\n\n\
              ## R-1 — t\n\n**Valid:** dated 2026-01-01\n\nb\n\n## Template\n",
-        )
-        .unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "a000000000000001", &md);
+        );
 
         let result = call(
             &ctx,
-            json!({"id": "a000000000000001", "id_prefix": "R", "anchor_heading": "## Template",
-                   "title": "t", "body": "b"}),
+            on_ledger(json!({"id_prefix": "R", "anchor_heading": "## Template",
+                             "title": "t", "body": "b"})),
         )
         .await
         .unwrap();
@@ -1900,51 +859,41 @@ mod tests {
             "the adopted id is R-1, not a number the mark produced: {step}"
         );
     }
-    // mutation: append `{compaction_note}` to the adopted arm of the prose `next_step` → the
+    // mutation: drop the `!alloc.adopted` guard of `append_entry_derived::compaction_note` → the
     // "accounts for this id" assertion red.
-
-    // mutation: drop `&& !adopted` from the `snapshot_missing.retain` guard → `missing` is empty.
 
     /// A row with no anchor ANYWHERE — none passed per call, none declared on the
     /// artifact — is refused at the boundary, and the refusal must name the field the
     /// caller can act on.
     ///
-    /// **This was a both-or-neither test and is no longer one.** `index_row` alone is
-    /// now legal when the artifact declares `snapshot_anchor`; what survives is the
-    /// narrower and more durable claim, that a refusal names an actionable field rather
-    /// than reporting an incomplete pair. Rationale updated rather than the test
-    /// deleted: the contract outlived the rule that motivated it.
-    ///
-    /// Pairs with `an_undeclared_snapshot_anchor_refuses_the_prose_row_by_name_and_writes_nothing`, which pins
-    /// the OTHER addressee — that the same refusal also names `snapshot_anchor`. One
+    /// Pairs with `an_undeclared_snapshot_anchor_refuses_the_prose_row_by_name_and_writes_nothing`,
+    /// which pins the OTHER addressee — that the same refusal also names `snapshot_anchor`. One
     /// test per route, because a message naming only one of the two leaves half the
     /// readers with no next step, and neither assertion reds for the other's deletion.
     #[tokio::test]
     async fn an_index_row_without_its_anchor_is_refused_and_names_the_missing_half() {
-        let (tmp, work) = repo_with_upstream();
-        let ledger = work.join("ledger.md");
-        std::fs::write(&ledger, "---\nentry_prefix: R\n---\n\n## L\n\n## R-1 — a\n").unwrap();
-        let ctx = mk_ctx();
-        seed_prose(&ctx, "1ed0000000000000", &ledger);
+        let (_tmp, _root, ctx) =
+            ledger("---\nkind: tracker\nentry_prefix: R\n---\n\n## L\n\n## R-1 — a\n");
 
         let err = call(
             &ctx,
-            json!({
-                "id": "1ed0000000000000", "id_prefix": "R",
+            on_ledger(json!({
+                "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b",
                 "index_row": "| {id} |"
-            }),
+            })),
         )
         .await
         .unwrap_err();
+
         let text = err.to_string();
         assert!(
             text.contains("index_after_line"),
             "the refusal must name the MISSING field, not merely that a pair is incomplete: {text}"
         );
-        let _ = tmp;
     }
 }
+
 /// Doc-to-code gate: every `append_entry` recipe in `docs/TAXONOMY.md`'s *Main taxonomy* table
 /// must be one `call` accepts. Spec: docs/superpowers/specs/2026-09-27-taxonomy-append-recipes-test-design.md.
 #[cfg(test)]

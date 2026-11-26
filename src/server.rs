@@ -17543,7 +17543,8 @@ mod guide_hint_tests {
 
     #[tokio::test]
     async fn append_entry_receives_only_the_entry_sections_not_the_whole_librarian_guide() {
-        let (_dir, server) = make_server().await;
+        // An opted-in checkout: a `doc` write needs one (E7c-1).
+        let (_dir, server) = crate::server::test_support::make_opted_in_server().await;
         // Deliberately NOT under docs/trackers/. `names_tracker_path`
         // (src/librarian/adapter.rs) routes a result naming such a path to the
         // `tracker-conventions` topic instead of `librarian`, and that topic ships whole and
@@ -17697,11 +17698,11 @@ mod guide_hint_tests {
     /// The result a write returns must name the path the router reads: until 2026-10-17
     /// `append_entry`, `update_entry`, `augment` and `link` answered `{id, ...}` or the bare
     /// `"ok"`, so a result-based topic could never be chosen for them. The create that makes the
-    /// tracker has already shipped the whole `tracker-conventions` guide, so each write below
-    /// finds that topic spent and falls through to the librarian's declaration for its shape
-    /// (see `the_fallback_for_every_routed_write_is_the_librarians_declaration`): the entry
-    /// section for `append_entry` and § graph for `link`, each asserted by a sentence of its body.
-    /// The `augment` case runs on an opted-in checkout and is pinned in
+    /// tracker has already shipped the whole `tracker-conventions` guide, so the write below
+    /// finds that topic spent and falls through to the librarian's declaration for its shape:
+    /// § graph for `link`, asserted by a sentence of its body. The `append_entry` and `augment`
+    /// cases run on an opted-in checkout and are pinned in
+    /// `an_append_entry_to_a_tracker_names_it_and_ships_the_librarians_section` and
     /// `an_augment_of_a_tracker_names_it_and_ships_the_librarians_section`; a session's FIRST
     /// augment is the exception, pinned in
     /// `the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section`.
@@ -17716,29 +17717,6 @@ mod guide_hint_tests {
                 .expect("primary block is JSON")
         };
         let tracker = create_tracker(&server, "docs/trackers/write-routing-probe.md").await;
-
-        // append_entry -> names the tracker; the topic is spent, so the librarian's section
-        // for the shape arrives.
-        let out = call_tool(
-            &server,
-            "doc",
-            json!({"action": "append_entry", "id": tracker, "id_prefix": "T"}),
-        )
-        .await;
-        let named = primary(&out)["abs_path"].as_str().unwrap_or("").to_string();
-        assert!(
-            named.contains("docs/trackers/write-routing-probe.md"),
-            "append_entry must name the tracker it wrote, got {:?}",
-            primary(&out)
-        );
-        assert!(
-            guide_blocks(&out)
-                .join("")
-                .contains("keeps its records in a box")
-                && !content_carries_guide_body(&out, "tracker-conventions"),
-            "the first append_entry after the create falls through to the librarian, got: {}",
-            render_content(&out)
-        );
 
         // link -> the path named is the SOURCE the link was written on.
         let other = primary(
@@ -17854,6 +17832,46 @@ mod guide_hint_tests {
                 .contains("Augmentation attaches a persistent prompt to any artifact.")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
             "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
+            render_content(&out)
+        );
+    }
+
+    /// An `append_entry` to a tracker names the file it landed on (by `key` and `rel_path`, ADR
+    /// 2026-08-31) and ships the librarian's entry section: the create that made the tracker already
+    /// shipped the `tracker-conventions` guide, so the append finds that topic spent and falls
+    /// through to the librarian's declaration for its shape.
+    ///
+    /// Mutations that must kill this: `write_target_id` returning `None` for `append_entry`;
+    /// `name_the_target` not resolving.
+    #[tokio::test]
+    async fn an_append_entry_to_a_tracker_names_it_and_ships_the_librarians_section() {
+        let (_dir, server) = crate::server::test_support::make_opted_in_server().await;
+        let primary = |out: &[rmcp::model::Content]| -> Value {
+            serde_json::from_str(&out[0].as_text().expect("primary block is text").text)
+                .expect("primary block is JSON")
+        };
+        let tracker = create_tracker(&server, "docs/trackers/write-routing-probe.md").await;
+
+        let out = call_tool(
+            &server,
+            "doc",
+            json!({"action": "append_entry", "id": tracker, "id_prefix": "T"}),
+        )
+        .await;
+
+        assert_eq!(primary(&out)["id"], "T-1", "got {:?}", primary(&out));
+        assert_eq!(
+            primary(&out)["rel_path"],
+            "docs/trackers/write-routing-probe.md",
+            "append_entry must name the tracker it wrote, got {:?}",
+            primary(&out)
+        );
+        assert!(
+            guide_blocks(&out)
+                .join("")
+                .contains("keeps its records in a box")
+                && !content_carries_guide_body(&out, "tracker-conventions"),
+            "the first append_entry after the create falls through to the librarian, got: {}",
             render_content(&out)
         );
     }

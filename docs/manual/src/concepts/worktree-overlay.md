@@ -38,12 +38,9 @@ creating:
 - a `worktree_fork` event carrying the fork-time base params and frontmatter;
 - a `worktree_of` lineage link back to the main row.
 
-Every write after that lands on the shadow. `append_entry` never forks: an id
-allocation on a main ledger from a worktree session is refused (a ledger born in the
-worktree is not), with a hint to repeat the call with
-the main row's id and `workspace=<main root>` (see
-[Entry Citations](entry-citations.md)). `update` and `delete` edit the worktree's own file and
-fork nothing. `augment` is refused from a worktree session for every document (an augmentation
+Every write after that lands on the shadow. `append_entry` never forks: it allocates the id from
+the worktree's own file of the ledger (see [Entry Citations](entry-citations.md)). `update` and
+`delete` edit the worktree's own file and fork nothing. `augment` is refused from a worktree session for every document (an augmentation
 is applied only from the main checkout), and `move` against a main-root target is refused too —
 merge first, or act from the main checkout.
 

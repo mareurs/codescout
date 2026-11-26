@@ -1050,32 +1050,35 @@ async fn doctor_export_refuses_an_artifact_below_a_link_directory_before_writing
     assert_eq!(applied["totals"]["exported"], 0, "{applied}");
 }
 
-/// The catalog-level writers get their root from `Catalog::write_roots`, armed by the TOOL. A
-/// prose-ledger `append_entry` in a project reached through a link under another repository is
-/// the H3 shape at that wiring: unarmed, the door falls back to the spelled `home/.git` and
-/// refuses the project's own ledger.
+/// A prose-ledger `append_entry` in a project reached through a link under another repository is
+/// the H3 shape: the ledger's path is judged against the managed project, and not against the
+/// spelled `home/.git`, which would refuse the project's own ledger.
 #[tokio::test]
 async fn append_entry_in_a_project_reached_through_a_link_allocates_an_id() {
-    let base = tempfile::tempdir().unwrap();
-    let home = base.path().join("home");
-    let data = base.path().join("data");
-    std::fs::create_dir_all(home.join(".git")).unwrap();
-    std::fs::create_dir_all(data.join("proj/.git")).unwrap();
-    std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
-    let project = home.join("proj");
-    std::fs::write(
-        project.join("ledger.md"),
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
+    // The checkout is opted in at `real`; the session reaches it through `home/proj`, a link
+    // under another repository (`home/.git`).
+    let (_tmp, real) = crate::librarian::derived::testkit::opted_in(&[(
+        "ledger.md",
         "---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n",
-    )
-    .unwrap();
-    let ctx = mk_ctx(&project);
-    let id = catalog_row(&ctx, &project.join("ledger.md"));
+    )]);
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".git")).unwrap();
+    let project = home.path().join("proj");
+    std::os::unix::fs::symlink(&real, &project).unwrap();
+    let ctx = derived_ctx(plain(&project), &[]);
 
-    let out = super::append_entry::call(&ctx, json!({"id": id, "id_prefix": "F"}))
+    let out = super::append_entry::call(&ctx, json!({"id": "ledger", "id_prefix": "F"}))
         .await
         .expect("the project's own ledger is not 'outside the repository'");
 
     assert!(out.to_string().contains("F-1"), "{out}");
+    assert!(
+        std::fs::read_to_string(real.join("ledger.md"))
+            .unwrap()
+            .contains("entry_high_water_F: 1"),
+        "the mark reached the ledger"
+    );
 }
 
 /// The control for the relative-link refusal: moving the link within its OWN directory keeps the

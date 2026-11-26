@@ -29,13 +29,11 @@ doc(action="append_entry",
          title="...", body="...", anchor_heading="## History")
 ```
 
-The server computes the next id from the live maximum across **both** sources
-and assigns it, overwriting any `id` you pass in `entry`. It writes the entry into
-the markdown too, as a `## F-N — <title>` section before `anchor_heading` (the only
-shape that defines a citable token), in the same call; a params call without all of
-`title`, `body` and `anchor_heading` is refused and allocates nothing. When params lags the
-body, the response carries a `warning` saying so — the id is still safe, but
-the tracker needs a refresh.
+The server computes the next id as one past the largest id the ledger's body and its
+committed `entry_high_water_<PREFIX>` mark hold. It writes the entry into the markdown as a
+`## F-N — <title>` section before `anchor_heading` (the only shape that defines a citable token),
+in the same call; a call with some but not all of `title`, `body` and `anchor_heading` is refused
+and allocates nothing.
 
 Use this instead of a read-then-write for any monotonic-id tracker.
 
@@ -62,20 +60,17 @@ fails.
 Then **omit `entry_collection`** to reserve an id without writing anything:
 
 ```text
-doc(action="append_entry", id="<ledger-id>", id_prefix="R")
-→ { "id": "R-42", "reserved": true,
-    "body_max": 41, "reserved_max": 41, "frontmatter_max": 41,
+doc(action="append_entry", id="<ledger-key>", id_prefix="R")
+→ { "id": "R-42", "reserved": true, "section_written": false,
+    "body_max": 41, "frontmatter_max": 41,
+    "key": "<ledger-key>", "rel_path": "docs/…",
     "next_step": "… Add the section as `## R-42 — <title>` …" }
 ```
 
-`reserved_max` is the old arm's. On an opted-in checkout the answer carries `body_max` and
-`frontmatter_max` only: the reservation is the file's committed mark, written under the
-checkout write lock.
-
-The reservation is recorded inside the same transaction that reads the maximum, so a
-concurrent session observes it and gets `R-43`. That is what makes it safe to write the
-body in a **separate** call — and it is the property a bare "next free index" lookup does
-not have. The response reports all three inputs the counter is derived from, and the hint
+The reservation is the file's committed mark, written into the ledger's frontmatter under the
+checkout write lock, so a concurrent session reads it and gets `R-43`. That is what makes it safe
+to write the body in a **separate** call — and it is the property a bare "next free index" lookup
+does not have. The response reports the two inputs the counter is derived from, and the hint
 names the heading level **this** ledger's existing entries use rather than assuming one.
 
 ### The counter travels with the repo
@@ -88,26 +83,25 @@ entry_prefix: HY
 entry_high_water_HY: 11
 ```
 
-Do not hand-edit it downward, and do not drop it when compacting. It is the only one of
-the three inputs that survives a fresh clone, an `doc(action="move")`, and compaction
-— the live body's maximum *falls* when entries move to an archive companion, and the
-machine-local reservation does not travel at all. Without the committed mark a
-compacted-then-archived ledger reissues `HY-1`, and because the resolver binds a token to
-its sole **active** definer, every historical citation silently re-points to the new entry
-with no dangling or ambiguous count moving.
+Do not hand-edit it downward, and do not drop it when compacting. It is the input that
+survives compaction — the live body's maximum *falls* when entries move to an archive
+companion — and it travels with the file through a fresh clone and a `doc(action="move")`.
+Without the committed mark a compacted-then-archived ledger reissues `HY-1`, and because the
+resolver binds a token to its sole **active** definer, every historical citation silently
+re-points to the new entry with no dangling or ambiguous count moving.
 
-When the committed mark leads both other inputs, the reservation says so in words: that
-state means the ledger was compacted, or the checkout is fresh, and it is expected rather
-than drift.
+When the committed mark leads the live body, the reservation says so in words: that state means
+the ledger was compacted, and it is expected rather than drift.
 
-### From the main checkout only
+### In a linked worktree
 
-`append_entry` refuses id allocation on a main ledger from a worktree session (a ledger born in the worktree has no main twin and is not refused). A call with `cites` allocates an id like any other, so it meets the same refusal and has no rule of its own. An entry id is ledger-wide state and must key to the main tracker; left
-unguarded, the worktree's shadow row is a different `artifact_id`, so both trees issue the
-same number — and nothing repairs it at merge, because no tool renumbers an entry in both
-the params and the markdown. The refusal's hint names the route: repeat the call with the
-main row's id and `workspace=<main root>`. The entry is written into the main checkout's
-working tree, where peers see it as an uncommitted change to the ledger.
+In a linked worktree session `append_entry` allocates from the worktree's own file of the ledger
+and forks nothing: no shadow row, `worktree_fork` event or `worktree_of` link appears. An entry id
+is ledger-wide state, so two worktrees that each append to the ledger can issue the same number.
+The merge of their branches shows it: a conflict where both put the section at one anchor, or,
+where the anchors differ, two definers of one token, which `doctor` reports as
+`entry_defined_twice`. Appending from the main checkout (`workspace=<main root>`) keeps one
+ledger file for the allocator to read.
 
 ## Citing another entry
 
@@ -123,13 +117,16 @@ doc(action="append_entry",
 
 Each ref is resolved as one of:
 
-- a 16-hex artifact id;
+- a 16-hex artifact id of a document of this checkout's derived index (an id that only the old
+  catalog holds, such as a document of another repository, is refused; cite a document of this
+  checkout by its repo-relative path instead);
 - a `<slug>:<local>` entry id — `slug` being the artifact's lazily-assigned,
   deduped, immutable slug (schema v9);
 - a unique `rel_path`.
 
-Resolved refs become `entry_cite` edges, created in the same transaction as the
-entry. **An unresolvable or ambiguous ref aborts the whole call** — the system
+The ledger's file is written first, and the resolved refs become `entry_cite` edges right after it,
+in one transaction; a failed edge write puts the ledger back. **An unresolvable or ambiguous ref
+aborts the whole call** — the system
 declines to guess which `F-12` you meant rather than recording a wrong edge,
 because a wrong edge silently pollutes every context pack that walks the graph.
 
@@ -137,8 +134,6 @@ A prose ledger (no `entry_collection`) takes `cites` the same way when the call 
 writes the section (`title`, `body` and `anchor_heading` together): the citations land in
 the section as a `**Cites:**` line and as the same edges. Without a section there is no
 text to carry them, so the call is refused with nothing reserved.
-
-From a worktree session, `cites` on a main ledger is refused with the id-allocation refusal described under [From the main checkout only](#from-the-main-checkout-only). On a ledger born in the worktree that refusal does not apply.
 
 ## Reading them back
 

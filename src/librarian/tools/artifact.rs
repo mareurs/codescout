@@ -565,16 +565,16 @@ impl Tool for Artifact {
                 },
                 "id_prefix": {
                     "type": "string",
-                    "description": "append_entry: 1-3 uppercase letters; the next free number is assigned, past every id the params, body and frontmatter already hold."
+                    "description": "append_entry: 1-3 uppercase letters; the next free number is assigned, past every id the ledger's body and its committed frontmatter mark already hold."
                 },
                 "entry": {
                     "type": "object",
-                    "description": "append_entry: the new entry's fields, excluding `id` — the server assigns and overwrites `id`"
+                    "description": "append_entry: refused when non-empty, because codescout stores no entry fields; omit it."
                 },
                 "cites": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "append_entry: citations (16-hex id, `<slug>:<local>`, or unique rel_path), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call; refs into another repository need its committed name."
+                    "description": "append_entry: citations (16-hex id of a document of this checkout, `<slug>:<local>`, or unique rel_path), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call; a document of another repository cannot be cited."
                 },
                 "anchor_heading": {
                     "type": "string",
@@ -711,9 +711,9 @@ pub(crate) mod tests {
     /// code still names the artifact itself. `augment` has no case here: it names its document by
     /// `key` and `rel_path`, and a linked worktree is refused
     /// (`augment::tests::derived::augment_in_a_worktree_refuses_naming_the_main_checkout`).
-    /// `append_entry` has no case here: it writes the
+    /// `append_entry` has no case here: it names its ledger by `key` and `rel_path`, and writes the
     /// entry into the ledger's markdown, so a case needs a real file this fixture's `/repo/...`
-    /// paths lack, and a worktree session cannot allocate an id at all.
+    /// paths lack.
     /// Mutation sites: `write_target_id` keys,
     /// `name_the_target`'s `peek_write_target` call.
     /// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md

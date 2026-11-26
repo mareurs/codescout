@@ -295,6 +295,7 @@ fn append_entry_through_the_door_allocates_an_id() {
     );
     assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
     let ledger = named(&printed(&created));
+    opt_in(&fx);
 
     let out = door(
         &fx,

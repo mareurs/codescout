@@ -245,8 +245,7 @@ A session in a linked git worktree reads the main checkout's catalog through an 
   copies it to a shadow row at the worktree
   path, with its fork-time base; later writes land on the shadow. `augment` from a worktree and
   `move` of a main artifact are refused: act from the main checkout. `append_entry` never forks:
-  allocating an id on a main ledger is refused, with a hint to repeat the call with the main
-  row's id and `workspace=<main root>`.
+  it allocates the id from the worktree's own file of the ledger.
 - **Merge** with `librarian(action="merge_worktree", root=<worktree>, dry_run=true)`, then
   without `dry_run`: each shadow's delta against its base is folded onto its main twin,
   worktree-born rows are reseated and the registration closes. `abandon=true` drops the
@@ -265,8 +264,12 @@ A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitigno
 session's own checkout; from a linked worktree that is the worktree's file, and nothing
 forks. Their only catalog write keeps an existing row at that path in step. `augment`
 resolves `id` the same way and stores the augmentation in the main checkout's row, made on
-demand. `update`, `delete` and `augment` in a checkout that has not opted in are refused,
-with the line to commit. Every `doc` write
+demand. `append_entry` resolves `id` the same way and allocates from the ledger's file, so
+two worktrees can issue one id: the merge of their branches shows it, as a conflict at one
+anchor or as `entry_defined_twice` at two. `update`, `delete`, `augment` and `append_entry`
+in a checkout that has not opted in are refused, with the line to commit; so is an `id` or
+a 16-hex cite that only the old catalog holds, which is named by its key or its path
+instead. Every `doc` write
 there holds `.codescout/checkout.lock` for the whole call. Typed events, links and
 citations keep old rows, made on demand (`append_entry` allocates from the file). A worktree
 write of events, links or citations forks the main checkout's row and `merge_worktree` folds it;

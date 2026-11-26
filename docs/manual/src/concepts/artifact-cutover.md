@@ -699,6 +699,11 @@ opted in is refused by `update`, `delete`, `augment` and the box writes before a
 the refusal says to commit the line `/.codescout/derived.db*` in `.gitignore` and repeat the call.
 `delete` refuses an id whose file is gone.
 
+`doc(append_entry)` resolves its `id` over the derived index the same way and allocates the entry
+id from the ledger's file. A repository that has not opted in is refused with the same line to
+commit, and so is a 16-hex cite that only the old catalog holds: cite the document by its
+repo-relative path.
+
 The only write to the old catalog is the existing row whose path is the file's: `update`
 refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
 events, links and vectors. Neither creates a row, and in a worktree neither touches the main
@@ -754,11 +759,10 @@ says which outputs drop `id` and `abs_path`.
 
 `doc(link)`, `doc(augment)`, `doc(append_entry)` and `doc(update_entry)` name the file they
 wrote: on the derived path by `key` and `rel_path` (see Keys in output), elsewhere by
-`abs_path` and `rel_path`; `augment` is refused where no index is derived, so it has no
-other answer. The rest of this paragraph describes the answers where no index is derived. A
-`link` answers `{"status": "ok", "abs_path": …, "rel_path": …}`, and `codescout doc link --json`
-prints that object. `append_entry` and `update_entry` answer with an object (`id` or `entry_id`,
-`artifact_id`, …), and the two paths are added to it. A `link` names its source's file; a
+`abs_path` and `rel_path`; `augment` and `append_entry` are refused where no index is derived,
+so they have no other answer. The rest of this paragraph describes the answers where no index is
+derived. A `link` answers `{"status": "ok", "abs_path": …, "rel_path": …}`, and
+`codescout doc link --json` prints that object. A `link` names its source's file; a
 `supersedes` link names the destination's file, whose `status` it changes, and answers its own
 object (`ok`, `superseded`, `text_twin`) with the paths added. `rel_path` is left out when no
 managed root holds the file. `requested_id` is added only when the write landed on another row
@@ -885,9 +889,9 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
 Every `id` field also takes a key or `[[key]]` as input. In a repository that has opted in,
 `update`, `delete`, `augment`, `append_entry`, `event_create` (with the keys in its `event`) and
 `link` resolve a key over the derived index (see
-[Writing through the derived index](#writing-through-the-derived-index)). `update`, `delete`
-and `augment` are refused in a repository that has not opted in; the other three resolve a key
-over the old catalog there. `move` and `rekey_prefix` resolve a key over the old catalog, on the
+[Writing through the derived index](#writing-through-the-derived-index)). `update`, `delete`,
+`augment` and `append_entry` are refused in a repository that has not opted in; the other two
+resolve a key over the old catalog there. `move` and `rekey_prefix` resolve a key over the old catalog, on the
 derived path too. A key resolved over the old catalog is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
 holds no row with the key, holds the key in two or more rows (a stale row beside the live
 one), or holds it in one row whose file is not on disk, neither at the row's path nor at

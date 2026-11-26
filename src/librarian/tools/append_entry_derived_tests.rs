@@ -21,8 +21,7 @@ use crate::librarian::derived::testkit::{
     committed_checkout, git, git_exit, linked_worktree, opted_in,
 };
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, old_arm_legs, plain,
-    BROKEN_INDEX_REFUSAL,
+    break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
 use crate::librarian::workspace::Root;
 
@@ -220,7 +219,7 @@ fn make_writable(path: &Path) {
 }
 
 /// R9, I-7: the section, its index row and the mark land in one file write, the row right after
-/// the named line and the section before its anchor, stamped as the old allocator stamps it.
+/// the named line and the section before its anchor, stamped with the date.
 #[tokio::test]
 async fn a_derived_append_writes_section_index_row_and_mark_in_one_file_write() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger())]);
@@ -285,8 +284,8 @@ async fn two_reserve_only_appends_get_two_ids_and_the_mark_holds_the_second() {
     );
 }
 
-/// The derived answer: the old prose answer's keys without `reserved_max` (no reservation table
-/// is read) and without `artifact_id` (the key addresses the ledger), with `key` and `rel_path`.
+/// The answer: `body_max` and `frontmatter_max` and no `reserved_max` (no reservation table is
+/// read), no `artifact_id` (the key addresses the ledger), and `key` and `rel_path`.
 #[tokio::test]
 async fn the_derived_answer_has_body_and_frontmatter_inputs_and_no_reserved_max() {
     let (_tmp, _root, ctx) = derived(&[(
@@ -329,7 +328,7 @@ async fn the_derived_answer_has_body_and_frontmatter_inputs_and_no_reserved_max(
             "Wrote F-6 and recorded the ledger's high-water mark, in one file write. The heading \
              is `## F-6 — <title>`"
         ),
-        "the old arm's text: {step}"
+        "the written-section text: {step}"
     );
     assert!(
         step.contains(
@@ -485,14 +484,62 @@ async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
 
     let msg = refusal(append(&ctx, with_cites(section_args("Far"), &[&far.id])).await);
 
+    assert_cite_refusal(&msg, &far.id);
+    assert!(msg.contains("so it cannot be cited"), "{msg}");
+    assert!(
+        !msg.contains("cannot be written"),
+        "a cite is not a write: {msg}"
+    );
+    assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
+    assert!(cite_rows(&ctx).is_empty(), "no cite row");
+}
+
+/// What every refusal of a 16-hex cite the index cannot reach says: it is led by the field, names
+/// the id, and says what to cite instead, a path of this checkout (a key is not a cite form). It
+/// never tells a caller who passed a 16-hex id to use one.
+fn assert_cite_refusal(msg: &str, id: &str) {
     assert!(msg.contains("`cites`"), "led by the field: {msg}");
-    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert!(msg.contains(id), "names the id: {msg}");
+    assert!(
+        msg.contains("repo-relative path"),
+        "says what to cite instead: {msg}"
+    );
     assert!(
         !msg.contains("Use a 16-hex"),
         "it must not tell a caller who passed a 16-hex id to use one: {msg}"
     );
-    assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
+    assert!(!msg.contains("did not resolve"), "{msg}");
+}
+
+/// A 16-hex cite that names nothing the index holds is refused as such, whatever the old catalog
+/// says of it: no row (an id nothing made), a row inside this checkout whose file the index has
+/// no document for (a file the working tree never held) and a row for a file the key space keeps
+/// out. Never as an unresolved path, which answers a caller who passed a 16-hex id with "use a
+/// 16-hex id". Nothing is written.
+#[tokio::test]
+async fn a_hex_cite_the_index_cannot_reach_is_refused_and_says_what_to_cite() {
+    let vendor = "contrib/vendor.md";
+    let (_tmp, root) = opted_in(&[
+        (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
+        (LEDGER, &plain_ledger()),
+        (vendor, "# Vendor\n"),
+    ]);
+    let ghost = artifact::TestArtifactRowBuilder::new(&id_at(&root, "docs/ghost.md"))
+        .with_abs_path(root.join("docs/ghost.md"))
+        .build();
+    let kept_out = artifact::TestArtifactRowBuilder::new(&id_at(&root, vendor))
+        .with_abs_path(root.join(vendor))
+        .build();
+    let ctx = derived_ctx(plain(&root), &[ghost.clone(), kept_out.clone()]);
+    let before = std::fs::read(root.join(LEDGER)).unwrap();
+
+    for id in [ghost.id.as_str(), kept_out.id.as_str(), "0123456789abcdef"] {
+        let msg = refusal(append(&ctx, with_cites(section_args("None"), &[id])).await);
+        assert_cite_refusal(&msg, id);
+        assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before, "{id}");
+    }
     assert!(cite_rows(&ctx).is_empty(), "no cite row");
+    assert_eq!(take_file_writes(), 0);
 }
 
 /// R23: a path cite is the exact path or the unique `/`-suffix of one document of the index,
@@ -553,8 +600,8 @@ async fn an_ambiguous_path_cite_is_refused_with_the_old_text() {
     assert_eq!(take_file_writes(), 0);
 }
 
-/// R23: `<slug>:<local>` resolves through the params ledger's row in the old catalog, as the old
-/// arm resolves it, and is cited as `[[key:TOKEN]]`.
+/// R23: `<slug>:<local>` resolves through the params ledger's row in the old catalog and is cited
+/// as `[[key:TOKEN]]`.
 #[tokio::test]
 async fn a_slug_local_cite_resolves_through_the_params_row_as_today() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger()), (TASKS, &tasks_text(false))]);
@@ -610,25 +657,20 @@ async fn an_unresolvable_cite_is_refused_with_the_old_text_and_hint() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger())]);
     let before = std::fs::read(root.join(LEDGER)).unwrap();
 
-    for cite in ["docs/nothing.md", "0123456789abcdef"] {
-        let msg = refusal(append(&ctx, with_cites(section_args("None"), &[cite])).await);
-        assert_eq!(
-            msg,
-            format!(
-                "append_entry: cite `{cite}` did not resolve (hint: Use a 16-hex artifact id, a \
-                 `<slug>:<local>` entry id, or a unique rel_path.)"
-            )
-        );
-    }
+    let msg = refusal(append(&ctx, with_cites(section_args("None"), &["docs/nothing.md"])).await);
+
+    assert_eq!(
+        msg,
+        "append_entry: cite `docs/nothing.md` did not resolve (hint: Use a 16-hex artifact id, a \
+         `<slug>:<local>` entry id, or a unique rel_path.)"
+    );
     assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
 }
 
-/// One arm of [`cites_render_as_the_old_arm_renders_them`]: an opted-in checkout whose old catalog
-/// holds the row the indexer makes for each file (and for a document of a named sibling
-/// repository), the params ledger augmented; the session writes through the old arm when
-/// `writes_off`. Returns the temp dir, the root, the context, and the cites: the hex id of
-/// `conventions`, the sibling document's id, a path suffix of `beta`, and an entry of `tasks`.
-fn cite_arm(writes_off: bool) -> (tempfile::TempDir, PathBuf, ToolContext, [String; 4]) {
+/// An opted-in checkout whose old catalog holds the row the indexer makes for each file, the params
+/// ledger augmented. Returns the temp dir, the root, the context, the slug of `tasks` and its
+/// `entry_cite` source.
+fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
     let tasks = tasks_text(false);
     let files = [
         (LEDGER, plain_ledger()),
@@ -638,14 +680,6 @@ fn cite_arm(writes_off: bool) -> (tempfile::TempDir, PathBuf, ToolContext, [Stri
     ];
     let borrowed: Vec<(&str, &str)> = files.iter().map(|(r, t)| (*r, t.as_str())).collect();
     let (tmp, root) = opted_in(&borrowed);
-    let sibling = std::fs::canonicalize(tmp.path()).unwrap().join("sibling");
-    committed_checkout(
-        &sibling,
-        &[
-            (".codescout/repo.toml", "name = \"sibling\"\n"),
-            ("docs/far.md", "# Far\n"),
-        ],
-    );
     let cat = Catalog::open_in_memory().unwrap();
     let mut slug = String::new();
     for (rel, _) in &files {
@@ -654,78 +688,54 @@ fn cite_arm(writes_off: bool) -> (tempfile::TempDir, PathBuf, ToolContext, [Stri
             slug = s;
         }
     }
-    index_row(&cat, &sibling, "docs/far.md");
     augmentation::upsert(
         &cat,
         &aug(&id_at(&root, TASKS), r#"{"items":[{"id":"T-1"}]}"#),
     )
     .unwrap();
-    let mut builder = TestToolContextBuilder::new(cat)
+    let ctx = TestToolContextBuilder::new(cat)
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads();
-    if writes_off {
-        builder = builder.with_derived_writes_off();
-    }
-    let ctx = builder.build();
-    assert_eq!(
-        super::derived_writes_open(&ctx).unwrap().is_some(),
-        !writes_off,
-        "precondition: the arm"
+        .with_derived_reads()
+        .build();
+    assert!(
+        super::derived_checkout_for_write(&ctx).is_ok(),
+        "precondition: the checkout has opted in"
     );
-    let cites = [
-        id_at(&root, CONVENTIONS),
-        id_at(&sibling, "docs/far.md"),
-        "specs/beta.md".to_string(),
-        format!("{slug}:T-1"),
-    ];
-    (tmp, root, ctx, cites)
+    (tmp, root, ctx, slug)
 }
 
-/// R23: on a checkout whose rows are all there, each accepted cite form gives the same `**Cites:**`
-/// line and the same `entry_cite.dst_ref` on both arms.
+/// R23: on a checkout whose rows are all there, each accepted cite form (the hex id of a document
+/// of the index, a path suffix, a `<slug>:<local>` entry) gives its grammar text in the
+/// `**Cites:**` line and its own `entry_cite.dst_ref`: the id as given, the document's old id, the
+/// entry as given.
 #[tokio::test]
-async fn cites_render_as_the_old_arm_renders_them() {
-    let mut seen = Vec::new();
-    for writes_off in [true, false] {
-        let (_tmp, root, ctx, cites) = cite_arm(writes_off);
-        // The sibling's document (cites[1]) is only in the old catalog: the derived arm refuses a
-        // hex cite the index does not hold (E7c-1, R2), so it is not cited here.
-        let refs: Vec<&str> = cites
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != 1)
-            .map(|(_, cite)| cite.as_str())
-            .collect();
-        let out = append(&ctx, with_cites(section_args("Cites"), &refs))
-            .await
-            .unwrap_or_else(|e| panic!("writes_off={writes_off}: {e:#}"));
-        let line = cites_line(&read(&root.join(LEDGER)));
-        // Each arm's ids are the hashes of its own paths: label them by the cite they came from.
-        let label = |dst: &str| -> String {
-            match dst {
-                d if d == cites[0] => "<conventions hex>".to_string(),
-                d if d == cites[1] => "<far hex>".to_string(),
-                d if d == id_at(&root, BETA) => "<beta id>".to_string(),
-                d if d == cites[3] => "<tasks entry>".to_string(),
-                other => other.to_string(),
-            }
-        };
-        let mut dst: Vec<String> = cite_rows(&ctx)
-            .into_iter()
-            .map(|(local, dst, origin)| format!("{local} {} {origin}", label(&dst)))
-            .collect();
-        dst.sort();
-        seen.push((line, out["cites"].clone(), dst));
-    }
+async fn each_accepted_cite_form_gives_its_grammar_text_and_its_ref() {
+    let (_tmp, root, ctx, slug) = cite_checkout();
+    let hex = id_at(&root, CONVENTIONS);
+    let entry = format!("{slug}:T-1");
+
+    let out = append(
+        &ctx,
+        with_cites(section_args("Cites"), &[&hex, "specs/beta.md", &entry]),
+    )
+    .await
+    .unwrap();
+
     assert_eq!(
-        seen[0].0,
+        cites_line(&read(&root.join(LEDGER))),
         "**Cites:** [[conventions]], [[beta]], [[tasks:T-1]]"
     );
-    assert_eq!(seen[0], seen[1], "the old arm, then the derived arm");
+    assert_eq!(
+        out["cites"],
+        json!(["[[conventions]]", "[[beta]]", "[[tasks:T-1]]"])
+    );
+    let mut wanted = rows_of(&[("F-1", &hex), ("F-1", &id_at(&root, BETA)), ("F-1", &entry)]);
+    wanted.sort();
+    assert_eq!(cite_rows(&ctx), wanted);
 }
 
 /// R23: the `entry_cite` rows follow the file write: a write that fails leaves none, and a
@@ -1122,79 +1132,130 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
     assert_names_no_path(&texts, &[tmp.path(), &root, &outside]);
 }
 
-/// A checkout that has not opted in, and an opted-in one with the rollback switch set, append as
-/// the old arm did: a prose entry with a cite and an index row, a reserve-only id.
-/// The two legs write alike (files and catalogs) and differ only in how the answer names the
-/// ledger. A linked worktree with the switch set is refused by the old arm, as before.
-#[tokio::test]
-async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
-    let ledger = plain_ledger();
-    let tasks = tasks_text(false);
-    let [not_opted, switch, worktree] = old_arm_legs(&[
-        (LEDGER, &ledger),
-        (CONVENTIONS, CONVENTIONS_TEXT),
-        (TASKS, &tasks),
-    ]);
-    let naming = ["abs_path", "rel_path", "key", "artifact_id"];
-
-    let mut written = Vec::new();
-    let mut substance = Vec::new();
-    for leg in [&not_opted, &switch] {
-        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-        let opted = !std::ptr::eq(leg, &not_opted);
-        let mut prose = with_cites(section_args("First"), &[CONVENTIONS]);
-        prose["index_row"] = json!("| {id} | First |");
-        prose["index_after_line"] = json!(SEPARATOR);
-        let calls = [
-            (prose, LEDGER, "log"),
-            (json!({"id": "log", "id_prefix": "F"}), LEDGER, "log"),
-        ];
-        let mut answers = Vec::new();
-        for (args, rel, key) in calls {
-            let out = append(ctx, args)
-                .await
-                .unwrap_or_else(|e| panic!("{label} {rel}: {e:#}"));
-            let expected_names = if opted {
-                json!({"key": key, "rel_path": rel})
-            } else {
-                json!({
-                    "artifact_id": id_at(root, rel),
-                    "abs_path": crate::util::fs::to_forward_slash(&root.join(rel)),
-                    "rel_path": rel,
-                })
-            };
-            let names: serde_json::Map<String, Value> = out
-                .as_object()
-                .unwrap()
-                .iter()
-                .filter(|(k, _)| naming.contains(&k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            assert_eq!(Value::Object(names), expected_names, "{label} {rel}: {out}");
-            let mut rest = out.clone();
-            for k in naming {
-                rest.as_object_mut().unwrap().remove(k);
-            }
-            answers.push(rest);
-        }
-        assert!(
-            answers[0].get("reserved_max").is_some(),
-            "{label}: the old arm reports its reservation table: {}",
-            answers[0]
-        );
-        substance.push(answers);
-        written.push((
-            read(&root.join(LEDGER)),
-            read(&root.join(TASKS)),
-            catalog_snapshot(ctx, root),
-        ));
+/// A context over `root` that reads its derived index, the old catalog holding the row the old
+/// indexer makes for each of `rows`. [`derived_ctx`] insists on an opted-in checkout; the two
+/// refusal tests below need one that has not opted in.
+fn ctx_with_rows(root: &Path, rows: &[&str]) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for rel in rows {
+        index_row(&cat, root, rel);
     }
-    assert_eq!(substance[0], substance[1], "the two legs answer alike");
-    assert_eq!(written[0], written[1], "the two legs write alike");
+    TestToolContextBuilder::new(cat)
+        .with_root(Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(Arc::new(plain(root)))
+        .with_derived_reads()
+        .build()
+}
 
-    let msg = refusal(append(&worktree.ctx, section_args("First")).await);
-    assert!(
-        msg.contains("id allocation is not supported from a worktree checkout"),
-        "{msg}"
+/// Every refusal of `messages` is the write guard's: its own text, the line to commit and the
+/// file that takes it, and no absolute path.
+fn assert_guard_refusals(messages: &[String], root: &Path) {
+    assert!(!messages.is_empty());
+    for msg in messages {
+        assert!(msg.contains("has not opted in"), "{msg}");
+        assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
+        assert!(msg.contains(".gitignore"), "{msg}");
+        assert!(
+            !msg.contains(&root.display().to_string()),
+            "names an absolute path: {msg}"
+        );
+    }
+}
+
+/// R1 (E7c-1): an append in a checkout that has not opted in is refused with the line to commit,
+/// before any change, whichever way the call names the ledger and whatever it asks (a section, a
+/// reserve-only id, cites): the files' bytes and the catalog (the old rows, no `entry_cite` row)
+/// are as they were. The old catalog holds a row for the ledger, so a write that ran anyway would
+/// have found it.
+#[tokio::test]
+async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
+    let (ledger, tasks) = (plain_ledger(), tasks_text(false));
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    committed_checkout(
+        &root,
+        &[
+            (LEDGER, &ledger),
+            (CONVENTIONS, CONVENTIONS_TEXT),
+            (TASKS, &tasks),
+        ],
     );
+    let ctx = ctx_with_rows(&root, &[LEDGER, CONVENTIONS, TASKS]);
+    let hex = id_at(&root, LEDGER);
+    let cited = id_at(&root, CONVENTIONS);
+    let files_before =
+        [LEDGER, CONVENTIONS, TASKS].map(|rel| std::fs::read(root.join(rel)).unwrap());
+    let catalog_before = catalog_snapshot(&ctx, &root);
+    assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
+
+    let mut messages = Vec::new();
+    let mut with_hex = section_args("First");
+    with_hex["id"] = json!(hex);
+    for args in [
+        with_hex.clone(),
+        json!({"id": hex, "id_prefix": "F"}),
+        with_cites(with_hex, &[&cited]),
+    ] {
+        messages.push(refusal(append(&ctx, args).await));
+    }
+    // By key, into the verb, past the door.
+    for args in [
+        section_args("First"),
+        json!({"id": "log", "id_prefix": "F"}),
+        with_cites(section_args("First"), &[CONVENTIONS]),
+    ] {
+        messages.push(refusal(super::append_entry::call(&ctx, args).await));
+    }
+    assert_guard_refusals(&messages, &root);
+
+    let files_after =
+        [LEDGER, CONVENTIONS, TASKS].map(|rel| std::fs::read(root.join(rel)).unwrap());
+    assert_eq!(files_after, files_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    assert!(cite_rows(&ctx).is_empty(), "no cite row");
+    assert_eq!(take_file_writes(), 0);
+}
+
+/// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
+/// (the committed `.gitignore` lacks the line), although the derived index can be read there: the
+/// write guard refuses it with its own text, before the resolver, which would accept it.
+/// Mutation: replace `derived_checkout_for_write(ctx)?` in `append_entry::call` by
+/// `ctx.current_project` -> the append succeeds.
+#[tokio::test]
+async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_by_the_guard() {
+    let ledger = plain_ledger();
+    let (_tmp, root) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[(
+        LEDGER,
+        ledger.as_str(),
+    )]);
+    let ctx = ctx_with_rows(&root, &[]);
+    let file_before = std::fs::read(root.join(LEDGER)).unwrap();
+    let catalog_before = catalog_snapshot(&ctx, &root);
+
+    let mut messages = Vec::new();
+    for args in [
+        section_args("First"),
+        json!({"id": "log", "id_prefix": "F"}),
+    ] {
+        messages.push(refusal(super::append_entry::call(&ctx, args).await));
+    }
+    assert_guard_refusals(&messages, &root);
+
+    assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), file_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    assert_eq!(take_file_writes(), 0);
+}
+
+/// R1 (E7c-1): a call with no project is refused with its own text, before any change.
+#[tokio::test]
+async fn a_write_with_no_project_is_refused() {
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+
+    let msg = refusal(super::append_entry::call(&ctx, section_args("First")).await);
+
+    assert!(msg.contains("no project is active"), "{msg}");
+    assert_eq!(count(&ctx, "artifact"), 0);
 }

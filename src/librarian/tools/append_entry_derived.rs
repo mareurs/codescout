@@ -1,8 +1,9 @@
-//! The derived arm of `doc(action="append_entry")` (E6b Task 9: R9, R16, R21, R22, R23, O-2).
+//! The derived arm of `doc(action="append_entry")` (E6b Task 9: R9, R16, R21, R22, R23, O-2; E7c-1).
 //!
-//! With the write gate open, the ledger's `id` reaches the verb as typed (R26) and is resolved over
-//! the checkout's derived index, with its cites, in one index read. A ledger the index does not hold
-//! (a hex id only the old catalog holds) takes the old arm unchanged.
+//! The ledger's `id` reaches the verb as typed (R26) and is resolved over the checkout's derived
+//! index, with its cites, in one index read. A ledger the index does not hold is refused (R2); a
+//! checkout that has not opted in is refused before this arm runs
+//! ([`super::derived_checkout_for_write`]).
 //!
 //! **A prose ledger** allocates from its file alone
 //! ([`entry_alloc::allocate`]: one past the largest of the body's ids and the committed mark;
@@ -22,8 +23,9 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::old_row::{ensure_old_row, refresh_old_row_if_present, OldRowFacts};
-use super::write_target::{resolve_in_typed, resolve_many, WriteTarget};
+use super::write_target::{resolve_many, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::augmentation::{self, PendingSection};
 use crate::librarian::catalog::cite_text::{grammar_form_of, with_cites};
@@ -36,8 +38,8 @@ use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::entry_alloc;
 
-/// The caller name the allocators' texts open with, kept on this arm so its refusals are the old
-/// prose allocator's.
+/// The caller name the allocation refusals open with (`allocate_entry_id: …`): the usage log reads
+/// it to classify a ledger that declares no prefix (`usage::db`).
 const ALLOCATOR: &str = "allocate_entry_id";
 
 /// What an `append_entry` call asks of the derived arm, once the shared refusals of
@@ -54,36 +56,35 @@ pub(super) struct Request<'a> {
 /// A cite of a derived `append_entry`, resolved ([`resolve_cite`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DerivedCite {
-    /// What the `entry_cite` row stores, as the old arm stores it: the 16-hex id as given, the
-    /// document's old id for a path, the `<slug>:<local>` text for an entry.
+    /// What the `entry_cite` row stores: the 16-hex id as given, the document's old id for a path,
+    /// the `<slug>:<local>` text for an entry.
     pub dst_ref: String,
     /// The grammar text the `**Cites:**` line carries: `[[key]]` of a document of the index,
     /// `grammar_form_of` for an old-catalog id or an entry.
     pub form: String,
 }
 
-/// The derived arm of `append_entry` on `project`'s checkout: `Ok(None)` when the ledger is a hex
-/// id only the old catalog holds, so the caller runs the old arm.
+/// The derived arm of `append_entry` on `project`'s checkout: the ledger `req.id` names is resolved
+/// over the index ([`resolve_many`]; a refusal there is the answer), then [`append_prose`] runs.
 pub(super) async fn call(
     ctx: &ToolContext,
     project: &CurrentProject,
     req: Request<'_>,
-) -> Result<Option<Value>> {
+) -> Result<Value> {
     let (fresh, mut resolved) = resolve_many(ctx, project, &[("id", req.id)]).await?;
-    let Some(target) = resolved.pop() else {
-        return Ok(None);
-    };
-    append_prose(ctx, project, fresh, &target, req).map(Some)
+    let target = resolved
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("internal: the resolver answered no ledger"))?;
+    append_prose(ctx, project, fresh, &target, req)
 }
 
-/// Resolve the cite `raw` over the index read `fresh` (R23), in the order the old arm tries its
-/// forms (`augmentation::resolve_cite_ref`), with its refusal texts:
+/// Resolve the cite `raw` over the index read `fresh` (R23), trying the forms in the order of the
+/// old catalog's resolver (`augmentation::resolve_cite_ref`, which the second form still calls),
+/// with its refusal texts for the second and third:
 ///
-/// 1. a 16-hex id: a document the index holds ([`resolve_in_typed`]); an id only the old catalog
-///    holds is refused (R2); any other id that resolves to none falls through, as the old arm's
-///    unknown id does;
-/// 2. `<slug>:<local>`: the params entry, through the old catalog's row, as the old arm resolves
-///    it;
+/// 1. a 16-hex id ([`cite_by_id`]): a document the index holds; any other id is refused, led by
+///    the field, with what to cite instead (R2) and never falls through to the other forms;
+/// 2. `<slug>:<local>`: the params entry, through the old catalog's row;
 /// 3. a path: the one document of the index whose path is `raw` or ends in `/<raw>`, byte-exact;
 ///    none is `did not resolve`, several are `is ambiguous`.
 ///
@@ -96,19 +97,7 @@ pub(crate) fn resolve_cite(
     raw: &str,
 ) -> Result<DerivedCite> {
     if raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-        match resolve_in_typed(ctx, project, fresh, "cites", raw) {
-            Ok(Ok(target)) => {
-                return Ok(DerivedCite {
-                    dst_ref: raw.to_string(),
-                    form: index_form(fresh, &target.rel_path, target.key.as_deref())?,
-                });
-            }
-            // An id only the old catalog holds is refused as such (R2): falling through would
-            // answer "use a 16-hex id" to a caller that passed one.
-            Ok(Err(old_only)) => return Err(old_only.refusal),
-            Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => {}
-            Err(e) => return Err(e),
-        }
+        return cite_by_id(ctx, project, fresh, raw);
     }
     if raw.contains(':') {
         let cat = ctx.catalog.lock();
@@ -132,6 +121,54 @@ pub(crate) fn resolve_cite(
         }),
         [] => Err(augmentation::cite_did_not_resolve(raw)),
         many => Err(augmentation::cite_is_ambiguous(raw, many.len())),
+    }
+}
+
+/// What a caller whose 16-hex cite the index cannot reach cites instead. A key is not a cite
+/// form: a document of this checkout is cited by its path ([`resolve_cite`]'s third form).
+const CITE_BY_PATH: &str = "Cite a document of this checkout by its repo-relative path (a unique \
+                            suffix of it is enough): a 16-hex id names a document only while \
+                            this checkout's derived index holds it.";
+
+/// A 16-hex cite: the id of a document the index holds ([`resolve_for_read`]), stored as given. A
+/// refusal is led by `cites` and carries [`CITE_BY_PATH`] where it has no hint of its own: an id
+/// only the old catalog holds (R2: a row outside this checkout, or a file the index keeps out) and
+/// an id that names no document of this checkout alike.
+fn cite_by_id(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    fresh: &Fresh,
+    raw: &str,
+) -> Result<DerivedCite> {
+    let resolution = resolve_for_read(ctx, project, fresh, "cites", raw).map_err(|e| {
+        match e.downcast::<LibrarianRecoverableError>() {
+            Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
+                hint: refusal.hint.or_else(|| Some(CITE_BY_PATH.to_string())),
+                ..refusal
+            }),
+            Err(e) => e,
+        }
+    })?;
+    match resolution {
+        ReadResolution::Checkout(target) => {
+            let Some(doc) = query::document_at(&fresh.conn, &target.rel_path)? else {
+                anyhow::bail!(
+                    "internal: the cited document `{}` is not a document of the derived index",
+                    target.rel_path
+                );
+            };
+            Ok(DerivedCite {
+                dst_ref: raw.to_string(),
+                form: index_form(fresh, &doc.rel_path, doc.key.as_deref())?,
+            })
+        }
+        ReadResolution::OldCatalog { id } => Err(LibrarianRecoverableError::with_hint(
+            format!(
+                "`cites`: the document with id `{id}` is not a document of this checkout's \
+                 derived index, so it cannot be cited"
+            ),
+            CITE_BY_PATH,
+        )),
     }
 }
 
@@ -187,7 +224,7 @@ fn append_prose(
     let alloc = entry_alloc::allocate(&doc, &label, &address, req.id_prefix, rendered.as_ref())?;
     let token = format!("{}-{}", req.id_prefix, alloc.n);
     if !alloc.adopted {
-        // The old allocator's bytes and refusals (`entry_text`), built with no lock held.
+        // The section's bytes and the allocator's refusals (`entry_text`), built with no lock held.
         let text = entry_text(
             &doc,
             &label,
@@ -291,8 +328,8 @@ pub(super) fn take_file_writes() -> usize {
     FILE_WRITES.with(|n| n.replace(0))
 }
 
-/// The one file write of a derived append, with no catalog lock held; a failure is the old
-/// allocator's refusal ([`entry_write_failed`]).
+/// The one file write of a derived append, with no catalog lock held; a failure is the allocator's
+/// refusal ([`entry_write_failed`]).
 fn write_ledger(ctx: &ToolContext, path: &std::path::Path, label: &str, text: &str) -> Result<()> {
     #[cfg(test)]
     FILE_WRITES.with(|n| n.set(n.get() + 1));

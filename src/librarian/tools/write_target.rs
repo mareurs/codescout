@@ -168,16 +168,10 @@ pub(crate) async fn resolve_many(
     Ok((fresh, resolutions))
 }
 
-/// The refusal (R2, E7c-1) of an id that only the old catalog holds: the index of this checkout
-/// holds no such document. A type of its own, so a caller that resolves a reference (a cite) can tell
-/// this refusal from any other without reading its text.
-pub(crate) struct OldCatalogOnly {
-    /// The recoverable refusal, led by the field.
-    pub(crate) refusal: anyhow::Error,
-}
-
 /// [`resolve_for_write`] over the index read `fresh` the caller holds: the text of `field` is
-/// classified and resolved by [`resolve_for_read`], plus the checks a write needs.
+/// classified and resolved by [`resolve_for_read`], plus the checks a write needs. A hex id that
+/// only the old catalog holds is refused (E7c-1, R2): the index of this checkout holds no such
+/// document.
 pub(crate) fn resolve_in(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -185,21 +179,6 @@ pub(crate) fn resolve_in(
     field: &str,
     text: &str,
 ) -> Result<WriteTarget> {
-    match resolve_in_typed(ctx, project, fresh, field, text)? {
-        Ok(target) => Ok(target),
-        Err(old_only) => Err(old_only.refusal),
-    }
-}
-
-/// [`resolve_in`] that hands an id only the old catalog holds back as [`OldCatalogOnly`], and every
-/// other refusal as an `Err`.
-pub(crate) fn resolve_in_typed(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    fresh: &Fresh,
-    field: &str,
-    text: &str,
-) -> Result<std::result::Result<WriteTarget, OldCatalogOnly>> {
     let input = classify(field, text)?;
     let resolution = resolve_for_read(ctx, project, fresh, field, text)
         .map_err(|e| name_a_deleted_document(field, &input, fresh, e))?;
@@ -213,31 +192,29 @@ pub(crate) fn resolve_in_typed(
             };
             let abs_path = project.git_root.join(&target.rel_path);
             refuse_unless_regular_file(field, &target.rel_path, &abs_path)?;
-            Ok(Ok(WriteTarget {
+            Ok(WriteTarget {
                 rel_path: target.rel_path,
                 abs_path,
                 key: row.key.clone(),
                 row,
                 old_id: target.old_id,
-            }))
+            })
         }
         ReadResolution::OldCatalog { id } => {
             if matches!(input, Input::Document(_)) {
                 anyhow::bail!("internal: a key resolved to the old catalog for a write");
             }
-            let refusal = match refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, &id)
-            {
-                Err(e) => e,
-                Ok(()) => refused(
+            match refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, &id) {
+                Err(e) => Err(e),
+                Ok(()) => Err(refused(
                     field,
                     format!(
                         "the document with id `{id}` is not a document of this checkout's derived \
                          index, so it cannot be written; name the document by its key (`doc(find)` \
                          lists the keys)"
                     ),
-                ),
-            };
-            Ok(Err(OldCatalogOnly { refusal }))
+                )),
+            }
         }
     }
 }
