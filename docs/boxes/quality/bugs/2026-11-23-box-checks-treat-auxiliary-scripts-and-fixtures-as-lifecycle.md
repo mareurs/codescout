@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: Box checks treat auxiliary scripts and fixtures as lifecycle entries
+closed: 2026-11-26
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:anonymous'
-status_since: 2026-11-23
+- '2026-11-26 open -> superseded codescout:anonymous'
+status_since: 2026-11-26
 ---
 
 **Summary:** A box cannot keep its own scripts and fixtures under its `scripts/` subtree without producing false lifecycle-entry diagnostics.
@@ -20,3 +22,7 @@ status_since: 2026-11-23
 **Expected:** Allow box-owned auxiliary files to remain beside the worklog under its `scripts/` subtree, outside lifecycle discovery. A malformed lifecycle entry in the collection root should still be diagnosed.
 
 **Root cause:** Runtime evidence is consistent with recursive discovery crossing into the auxiliary subtree. Source location has not been established.
+
+## Closed
+
+The adopted design recorded in [[2026-11-24-a-box-carries-helper-scripts-that-are-not-verbs-a-readme]] gives a box helper and its fixtures to an owning entry under files/<entry-key>/. Verified with copies of the MRV acceptance.py and its nested Markdown corpus fixture in a scratch checkout using the new box layout. The same data reproduced two placement findings in scripts/ (exit 1), became clean in files/evaluation-harness/ (exit 0), and still left the malformed collection-root entry as the sole finding after it was added (exit 1). The MRV checkout still uses the legacy tracker layout; the verification copied the two assets and did not migrate the checkout.
