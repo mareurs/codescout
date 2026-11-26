@@ -817,6 +817,7 @@ impl Tool for SemanticSearch {
                 _ => vec!["markdown".to_string()],
             },
             exclude_paths: Vec::new(),
+            include_archived: false,
         };
         if let Some(p) = ctx.progress.as_ref() {
             p.report_text("searching").await;
@@ -918,7 +919,8 @@ impl Tool for SemanticSearch {
                                     super::search_error::stack_search_failed(&e),
                                     hint,
                                 )
-                            })?;
+                            })?
+                            .hits;
                         super::offset::skip_offset(&mut hits, offset);
                         let mut out = search_response(&hits, limit);
                         super::score::stamp_scores(
@@ -1004,6 +1006,7 @@ impl Tool for SemanticSearch {
                                 hint,
                             )
                         })?
+                        .hits
                 } else {
                     client
                         .search_code(&delta_id, query, delta_opts)
@@ -1015,6 +1018,7 @@ impl Tool for SemanticSearch {
                                 hint,
                             )
                         })?
+                        .hits
                 };
 
                 super::offset::skip_offset(&mut hits, offset);
@@ -1047,7 +1051,8 @@ impl Tool for SemanticSearch {
                     super::search_error::stack_search_failed(&e),
                     hint,
                 )
-            })?;
+            })?
+            .hits;
         super::offset::skip_offset(&mut hits, offset);
         let mut out = rooted_search_response(
             ctx,
@@ -2232,6 +2237,7 @@ mod worktree_search_tests {
             rerank: false,
             exclude_languages: vec!["markdown".to_string()],
             exclude_paths: Vec::new(),
+            include_archived: false,
         };
         let plan = ApproximateMainPlan {
             exclude: vec!["a.rs".into(), "dir/b.rs".into()],

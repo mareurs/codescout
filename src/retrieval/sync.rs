@@ -3837,11 +3837,13 @@ mod tests {
             rerank: false,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
+            include_archived: false,
         };
         let found = client
             .search_code("lib:mylib", "lunar_flux", search.clone())
             .await
-            .unwrap();
+            .unwrap()
+            .hits;
         assert!(
             found.iter().any(|h| h.file_path.ends_with("lib.rs")),
             "a library file under dist/ must be indexed and found by its lib id: {found:?}"
@@ -3849,7 +3851,8 @@ mod tests {
         let elsewhere = client
             .search_code("lib:other", "lunar_flux", search)
             .await
-            .unwrap();
+            .unwrap()
+            .hits;
         assert!(
             elsewhere.is_empty(),
             "another library's id must not see it: {elsewhere:?}"

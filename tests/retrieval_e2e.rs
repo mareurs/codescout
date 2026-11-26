@@ -74,10 +74,11 @@ async fn search_finds_synced_symbol() {
         .expect("sync");
 
     let opts = codescout::retrieval::search::SearchOpts::new(10);
-    let hits = client
+    let page = client
         .search_code(project_id, "fibonacci", opts)
         .await
         .expect("search");
+    let hits = page.hits;
     assert!(
         !hits.is_empty(),
         "expected at least one hit for 'fibonacci'"

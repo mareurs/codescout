@@ -49,6 +49,10 @@ pub struct SearchOpts {
     /// the lite store). Set by worktree search to paths the worktree changed;
     /// empty = no filter.
     pub exclude_paths: Vec<String>,
+    /// Keep chunks of archived documents (see [`crate::retrieval::archived`]).
+    /// Default `false`: `search_in` drops them and counts them in
+    /// [`SearchPage::hidden_archived`].
+    pub include_archived: bool,
 }
 
 impl SearchOpts {
@@ -59,6 +63,7 @@ impl SearchOpts {
             rerank: true,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
+            include_archived: false,
         }
     }
 }
@@ -71,9 +76,24 @@ impl Default for SearchOpts {
             rerank: true,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
+            include_archived: false,
         }
     }
 }
+
+/// One page of search results and what the archived-path rule hid from it.
+#[derive(Debug, Clone)]
+pub struct SearchPage {
+    pub hits: Vec<Hit>,
+    /// Archived hits dropped from the last fetch. Always 0 when
+    /// [`SearchOpts::include_archived`] is set.
+    pub hidden_archived: usize,
+}
+
+/// Upper bound on the extra fetches `search_in` makes when dropping archived hits
+/// leaves a page short. Each round doubles the candidate count.
+// cap-class: NOT_A_CAP — bounds refetch rounds, not results; a page still ends at `opts.limit` and `SearchPage::hidden_archived` reports what the rule dropped
+const ARCHIVED_REFETCH_ROUNDS: usize = 3;
 
 /// A single search result returned by any `search_*` method.
 #[derive(Debug, Clone)]
@@ -159,53 +179,85 @@ impl RetrievalClient {
         overlay_project_id: Option<&str>,
         query: &str,
         opts: SearchOpts,
-    ) -> Result<Vec<Hit>> {
+    ) -> Result<SearchPage> {
         self.guard_index_dim(collection, project_id).await?;
         let mut timer = crate::perf::PhaseTimer::start("semantic_search");
         let q = self.embedder.embed_one(query).await?;
         timer.lap("embed");
-        let candidates = match overlay_project_id {
-            Some(overlay) => {
-                self.code_store
-                    .query_overlay(
-                        collection,
-                        project_id,
-                        overlay,
-                        &q.dense,
-                        &q.sparse,
-                        opts.overfetch,
-                        self.config.bm25_boost,
-                        self.config.disable_sparse,
-                        &opts.exclude_languages,
-                        &opts.exclude_paths,
-                    )
-                    .await?
+        // Archived hits are dropped before the page is cut, so a page of archived
+        // documents cannot push live results out of it. When the drop leaves the
+        // page short and the store may hold more, fetch again with twice the
+        // candidates, at most `ARCHIVED_REFETCH_ROUNDS` times.
+        let mut fetch = opts.overfetch;
+        let mut round = 0;
+        let (candidates, hidden_archived) = loop {
+            let fetched = match overlay_project_id {
+                Some(overlay) => {
+                    self.code_store
+                        .query_overlay(
+                            collection,
+                            project_id,
+                            overlay,
+                            &q.dense,
+                            &q.sparse,
+                            fetch,
+                            self.config.bm25_boost,
+                            self.config.disable_sparse,
+                            &opts.exclude_languages,
+                            &opts.exclude_paths,
+                        )
+                        .await?
+                }
+                None => {
+                    self.code_store
+                        .query(
+                            collection,
+                            project_id,
+                            &q.dense,
+                            &q.sparse,
+                            fetch,
+                            self.config.bm25_boost,
+                            self.config.disable_sparse,
+                            &opts.exclude_languages,
+                            &opts.exclude_paths,
+                        )
+                        .await?
+                }
+            };
+            if opts.include_archived {
+                break (fetched, 0);
             }
-            None => {
-                self.code_store
-                    .query(
-                        collection,
-                        project_id,
-                        &q.dense,
-                        &q.sparse,
-                        opts.overfetch,
-                        self.config.bm25_boost,
-                        self.config.disable_sparse,
-                        &opts.exclude_languages,
-                        &opts.exclude_paths,
-                    )
-                    .await?
+            // A store that returned fewer rows than asked holds nothing more.
+            let exhausted = fetched.len() < fetch;
+            let fetched_len = fetched.len();
+            let kept: Vec<Hit> = fetched
+                .into_iter()
+                .filter(|h| !crate::retrieval::archived::is_archived_path(&h.file_path))
+                .collect();
+            let hidden = fetched_len - kept.len();
+            if kept.len() >= opts.limit || exhausted || round >= ARCHIVED_REFETCH_ROUNDS {
+                break (kept, hidden);
             }
+            round += 1;
+            fetch = fetch.saturating_mul(2).max(1);
         };
         timer.lap("vector_query");
 
         if !should_rerank(opts.rerank, self.config.rerank, self.lite, candidates.len()) {
             timer.finish();
-            return Ok(candidates.into_iter().take(opts.limit).collect());
+            return Ok(SearchPage {
+                hits: candidates.into_iter().take(opts.limit).collect(),
+                hidden_archived,
+            });
         }
 
-        self.rerank_or_passthrough(query, candidates, opts.limit, timer)
-            .await
+        let hits = self
+            .rerank_or_passthrough(query, candidates, opts.limit, timer)
+            .await?;
+        Ok(SearchPage {
+            hits,
+            hidden_archived,
+        })
     }
 
     pub async fn search_code(
@@ -213,7 +265,7 @@ impl RetrievalClient {
         project_id: &str,
         query: &str,
         opts: SearchOpts,
-    ) -> Result<Vec<Hit>> {
+    ) -> Result<SearchPage> {
         self.search_in(
             &self.config.collection("code_chunks"),
             project_id,
@@ -238,7 +290,7 @@ impl RetrievalClient {
         overlay_project_id: &str,
         query: &str,
         opts: SearchOpts,
-    ) -> Result<Vec<Hit>> {
+    ) -> Result<SearchPage> {
         self.search_in(
             &self.config.collection("code_chunks"),
             project_id,
@@ -323,8 +375,11 @@ impl CodeChunkSearch for RetrievalClient {
         opts: SearchOpts,
     ) -> Result<Vec<Hit>> {
         // Disambiguated against the inherent method of the same name, which is
-        // what every non-seam caller still reaches.
-        RetrievalClient::search_code(self, project_id, query, opts).await
+        // what every non-seam caller still reaches. The seam's callers (memory
+        // anchors) take hits only, so the page's `hidden_archived` is dropped here.
+        RetrievalClient::search_code(self, project_id, query, opts)
+            .await
+            .map(|page| page.hits)
     }
 }
 
@@ -567,7 +622,7 @@ mod dim_guard_tests {
         }
     }
 
-    fn client_with_store_and_embedder(
+    pub(super) fn client_with_store_and_embedder(
         store: Arc<dyn CodeVectorStore>,
         embedder: Arc<dyn CodeEmbedder>,
         model_dim: Option<usize>,
@@ -755,5 +810,281 @@ mod dim_guard_tests {
             "with neither the embedder nor a config pin able to answer, the caller's \
              fallback must come through unchanged"
         );
+    }
+}
+
+#[cfg(test)]
+mod archived_filter_tests {
+    use super::dim_guard_tests::client_with_store_and_embedder;
+    use super::*;
+    use crate::retrieval::code_store::CodeVectorStore;
+    use crate::retrieval::drift::ChunkRef;
+    use crate::retrieval::embedder::{BatchEmbedder, CodeEmbedder, EmbedOutput, SparseVector};
+    use crate::retrieval::payload::CodePayload;
+    use async_trait::async_trait;
+    use std::sync::{Arc, Mutex};
+
+    /// A store that answers every query with the first `limit` of a canned,
+    /// ordered list and records each requested size. With `endless` set it never
+    /// runs dry: it answers with `limit` archived hits whatever the size.
+    struct CannedStore {
+        hits: Vec<Hit>,
+        endless: bool,
+        requests: Mutex<Vec<usize>>,
+    }
+
+    impl CannedStore {
+        fn new(hits: Vec<Hit>) -> Arc<Self> {
+            Arc::new(Self {
+                hits,
+                endless: false,
+                requests: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn endless_archived() -> Arc<Self> {
+            Arc::new(Self {
+                hits: Vec::new(),
+                endless: true,
+                requests: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn answer(&self, limit: usize) -> Vec<Hit> {
+            let asked = {
+                let mut r = self.requests.lock().unwrap();
+                r.push(limit);
+                r.len()
+            };
+            if self.endless {
+                // A loop with no bound never yields, so a timeout cannot stop it:
+                // fail the test from inside the store instead.
+                assert!(
+                    asked <= 1 + ARCHIVED_REFETCH_ROUNDS + 2,
+                    "the refetch loop did not stop at the round bound"
+                );
+                return (0..limit)
+                    .map(|i| hit(&format!("endless{i}"), "docs/archive/e.md"))
+                    .collect();
+            }
+            self.hits.iter().take(limit).cloned().collect()
+        }
+
+        fn requests(&self) -> Vec<usize> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl CodeVectorStore for CannedStore {
+        async fn ensure_collection(&self, _c: &str, _d: u64) -> Result<()> {
+            Ok(())
+        }
+        async fn chunk_refs(&self, _c: &str, _p: &str) -> Result<Vec<ChunkRef>> {
+            Ok(vec![])
+        }
+        async fn upsert_chunks(
+            &self,
+            _c: &str,
+            _chunks: &[(CodePayload, EmbedOutput)],
+        ) -> Result<()> {
+            Ok(())
+        }
+        async fn delete_chunks(&self, _c: &str, _p: &str, _ids: &[String]) -> Result<()> {
+            Ok(())
+        }
+        #[allow(clippy::too_many_arguments)]
+        async fn query(
+            &self,
+            _c: &str,
+            _p: &str,
+            _dense: &[f32],
+            _sparse: &SparseVector,
+            limit: usize,
+            _bm25: f32,
+            _disable_sparse: bool,
+            _excl: &[String],
+            _paths: &[String],
+        ) -> Result<Vec<Hit>> {
+            Ok(self.answer(limit))
+        }
+        #[allow(clippy::too_many_arguments)]
+        async fn query_overlay(
+            &self,
+            _c: &str,
+            _p: &str,
+            _overlay: &str,
+            _dense: &[f32],
+            _sparse: &SparseVector,
+            limit: usize,
+            _bm25: f32,
+            _disable_sparse: bool,
+            _excl: &[String],
+            _paths: &[String],
+        ) -> Result<Vec<Hit>> {
+            Ok(self.answer(limit))
+        }
+        async fn project_index_stats(&self, _c: &str, _p: &str) -> Result<(usize, usize)> {
+            Ok((0, 0))
+        }
+        async fn project_has_chunks(&self, _c: &str, _p: &str) -> Result<bool> {
+            Ok(true)
+        }
+        async fn collection_dim(&self, _c: &str, _p: &str) -> Result<Option<u64>> {
+            Ok(None)
+        }
+        async fn reset_project_index(&self, _c: &str, _p: &str) -> Result<()> {
+            Ok(())
+        }
+        async fn count_chunks_without_vectors(&self, _c: &str, _p: &str) -> Result<usize> {
+            Ok(0)
+        }
+    }
+
+    /// Answers every query with one fixed vector; the canned store ignores it.
+    struct ConstEmbedder;
+
+    #[async_trait]
+    impl BatchEmbedder for ConstEmbedder {
+        async fn embed_batch_dyn(&self, _texts: &[String]) -> Result<Vec<EmbedOutput>> {
+            unreachable!("ConstEmbedder answers embed_one only")
+        }
+    }
+
+    #[async_trait]
+    impl CodeEmbedder for ConstEmbedder {
+        async fn embed_one(&self, _text: &str) -> Result<EmbedOutput> {
+            Ok(EmbedOutput {
+                dense: vec![1.0, 0.0, 0.0],
+                sparse: SparseVector {
+                    indices: Vec::new(),
+                    values: Vec::new(),
+                },
+            })
+        }
+        async fn embed_dense_one(&self, _text: &str) -> Result<Vec<f32>> {
+            unreachable!("ConstEmbedder answers embed_one only")
+        }
+        async fn embed_document_one(&self, _text: &str) -> Result<Vec<f32>> {
+            unreachable!("ConstEmbedder answers embed_one only")
+        }
+        fn known_dim(&self) -> Option<usize> {
+            None
+        }
+    }
+
+    fn hit(id: &str, file_path: &str) -> Hit {
+        Hit {
+            chunk_id: id.to_string(),
+            file_path: file_path.to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: String::new(),
+            score: 1.0,
+            rerank_score: None,
+        }
+    }
+
+    fn client(store: Arc<CannedStore>) -> RetrievalClient {
+        client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3))
+    }
+
+    fn ids(page: &SearchPage) -> Vec<&str> {
+        page.hits.iter().map(|h| h.chunk_id.as_str()).collect()
+    }
+
+    fn live_archive_live() -> Vec<Hit> {
+        vec![
+            hit("a", "src/a.rs"),
+            hit("b", "docs/archive/b.md"),
+            hit("c", "src/c.rs"),
+        ]
+    }
+
+    #[tokio::test]
+    async fn archived_hits_are_dropped_by_default_and_order_is_kept() {
+        let c = client(CannedStore::new(live_archive_live()));
+        let page = c.search_code("p", "q", SearchOpts::new(3)).await.unwrap();
+        assert_eq!(ids(&page), ["a", "c"]);
+        assert_eq!(page.hidden_archived, 1);
+    }
+
+    #[tokio::test]
+    async fn include_archived_keeps_every_hit() {
+        let c = client(CannedStore::new(live_archive_live()));
+        let opts = SearchOpts {
+            include_archived: true,
+            ..SearchOpts::new(3)
+        };
+        let page = c.search_code("p", "q", opts).await.unwrap();
+        assert_eq!(ids(&page), ["a", "b", "c"]);
+        assert_eq!(page.hidden_archived, 0);
+    }
+
+    #[tokio::test]
+    async fn a_page_made_short_by_the_drop_is_refetched_until_full() {
+        let mut hits: Vec<Hit> = (0..6)
+            .map(|i| hit(&format!("arch{i}"), "docs/archive/x.md"))
+            .collect();
+        hits.extend((0..4).map(|i| hit(&format!("live{i}"), "src/x.rs")));
+        let store = CannedStore::new(hits);
+        let c = client(store.clone());
+        // overfetch is 6: the first fetch holds only archived hits.
+        let page = c.search_code("p", "q", SearchOpts::new(3)).await.unwrap();
+        assert_eq!(ids(&page), ["live0", "live1", "live2"]);
+        let sizes = store.requests();
+        assert!(
+            sizes.len() >= 2 && sizes.windows(2).all(|w| w[1] > w[0]),
+            "the refetch must ask for more each round, got {sizes:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_exhausted_store_ends_the_refetch_without_error() {
+        let store = CannedStore::new(vec![
+            hit("x", "docs/archive/x.md"),
+            hit("y", "docs/archive/y.md"),
+        ]);
+        let c = client(store.clone());
+        let page = c.search_code("p", "q", SearchOpts::new(5)).await.unwrap();
+        assert!(page.hits.is_empty());
+        assert_eq!(page.hidden_archived, 2);
+        assert_eq!(
+            store.requests().len(),
+            1,
+            "a store that returned fewer rows than asked has nothing more to give"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_store_that_never_runs_dry_of_archived_hits_stops_at_the_round_bound() {
+        let store = CannedStore::endless_archived();
+        let c = client(store.clone());
+        let page = c.search_code("p", "q", SearchOpts::new(3)).await.unwrap();
+        assert!(page.hits.is_empty());
+        assert_eq!(store.requests().len(), 1 + ARCHIVED_REFETCH_ROUNDS);
+    }
+
+    #[tokio::test]
+    async fn the_overlay_query_is_filtered_too() {
+        let c = client(CannedStore::new(live_archive_live()));
+        let page = c
+            .search_code_overlay("p", "delta", "q", SearchOpts::new(3))
+            .await
+            .unwrap();
+        assert_eq!(ids(&page), ["a", "c"]);
+        assert_eq!(page.hidden_archived, 1);
+    }
+
+    #[tokio::test]
+    async fn limit_that_includes_the_offset_is_applied_after_the_drop() {
+        let mut hits: Vec<Hit> = (0..3)
+            .map(|i| hit(&format!("arch{i}"), "docs/archive/x.md"))
+            .collect();
+        hits.extend((0..7).map(|i| hit(&format!("live{i}"), "src/x.rs")));
+        let c = client(CannedStore::new(hits));
+        // The tool passes `limit + offset` as the limit; here 5 stands for that sum.
+        let page = c.search_code("p", "q", SearchOpts::new(5)).await.unwrap();
+        assert_eq!(ids(&page), ["live0", "live1", "live2", "live3", "live4"]);
     }
 }
