@@ -50,7 +50,7 @@ MAX_TAG_LEN = 32
 # The vocabulary of known tags: a section of the entry template, edited by hand, one bullet per tag.
 TEMPLATE_REL = "docs/trackers/frictions/entry-template.md"
 KNOWN_TAG_BULLET = re.compile(r"^- `([^`]+)`\s*[—-]\s*(.+)$")
-OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
+OPEN_BUG_STATUSES = ["open", "taken", "investigating", "landed", "zombie"]
 CLOSED_FRICTION_STATUSES = {"fixed-verified", "wontfix", "not-a-friction", "duplicate"}
 NOT_ENTRIES = {"readme.md"}
 BUGS_BOX_DIR = "docs/boxes/quality/bugs/"

@@ -29,7 +29,7 @@ import sys
 
 import codescout
 
-OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
+OPEN_BUG_STATUSES = ["open", "taken", "investigating", "landed", "zombie"]
 FRICTIONS_DIR = "docs/boxes/quality/frictions/"
 # A collection readme is no entry. Entry keys start with a date, so no entry of a box carries
 # this name.

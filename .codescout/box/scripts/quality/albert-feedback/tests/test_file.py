@@ -249,6 +249,17 @@ def test_candidates_include_open_box_bugs(world, monkeypatch, capsys):
     assert "- docs/boxes/quality/bugs/2026-11-02-edit.md: Edit tool drops the final newline in a box bug" in out
 
 
+def test_candidates_include_zombie_and_landed_box_bugs(world, monkeypatch, capsys):
+    title = "Edit tool drops the final newline"
+    world.bugs_box_rows = [
+        row(title, path="docs/boxes/quality/bugs/2026-11-02-zombie.md", status="zombie", rid="z"),
+        row(title, path="docs/boxes/quality/bugs/2026-11-03-landed.md", status="landed", rid="l"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert "- docs/boxes/quality/bugs/2026-11-02-zombie.md:" in out
+    assert "- docs/boxes/quality/bugs/2026-11-03-landed.md:" in out
+
 def test_candidates_leave_out_terminal_box_bugs_and_the_box_readme(world, monkeypatch, capsys):
     title = "Edit tool drops the final newline"
     world.bugs_box_rows = [
@@ -296,7 +307,7 @@ def test_the_search_asks_for_open_bugs_and_the_frictions_without_a_semantic_filt
     run(world, monkeypatch, capsys, good())
     bug = [f for f in world.finds if f.get("kind") == "bug"]
     assert len(bug) == 1
-    assert set(bug[0]["filter"]["status"]["in"]) == {"open", "taken", "investigating"}
+    assert set(bug[0]["filter"]["status"]["in"]) == {"open", "taken", "investigating", "landed", "zombie"}
     assert any("docs/boxes/quality/frictions" in json.dumps(f) for f in world.finds)
     assert not any("docs/trackers/frictions/" in json.dumps(f) for f in world.finds)
 

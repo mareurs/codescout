@@ -474,6 +474,26 @@ def test_candidates_include_open_box_bugs(world, monkeypatch, capsys):
     assert "- docs/issues/2026-11-01-grep.md: Grep hides the regex error in the output" in out
     assert f"- {BUGS_BOX_DIR}2026-11-02-regex.md: Regex errors of grep are hidden by the hint" in out
 
+def test_candidates_include_zombie_and_landed_box_bugs(world, monkeypatch, capsys):
+    world.bugs_box_rows = [
+        {
+            "id": "z1",
+            "title": "Grep hides the regex error in the output",
+            "status": "zombie",
+            "abs_path": f"{ROOT}/{BUGS_BOX_DIR}2026-11-02-zombie.md",
+        },
+        {
+            "id": "l1",
+            "title": "Grep hides the regex error in the output again",
+            "status": "landed",
+            "abs_path": f"{ROOT}/{BUGS_BOX_DIR}2026-11-03-landed.md",
+        },
+    ]
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--title": "grep regex error hidden"}))
+    assert code == 0, out
+    assert f"- {BUGS_BOX_DIR}2026-11-02-zombie.md:" in out
+    assert f"- {BUGS_BOX_DIR}2026-11-03-landed.md:" in out
+
 
 def test_candidates_leave_out_terminal_box_bugs_and_the_box_readme(world, monkeypatch, capsys):
     title = "Regex errors of grep are hidden by the hint"
