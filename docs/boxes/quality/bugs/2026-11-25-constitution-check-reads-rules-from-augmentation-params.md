@@ -32,4 +32,4 @@ Fixed in f5f960865 (patch-id be923a2896532987bcc93cb725b27b4c09f52641). constitu
 
 Answer to "Not known": a repository whose constitution still lives in tracker params is no longer read (the old reader is replaced, not kept beside the new one). Its rules must move into the box.
 
-Open on the claude-plugins side: sdd-init.md, review.md, the guard and brief hooks and case_sdd_calls still create the tracker with params. Open here: tracker_design still advertises entry_collection for failure_table, audit_issues and task_list, which the writers refuse.
+claude-plugins side: done in claude-plugins a2400a1 (sdd-init, review and case_constitution_box use the box; test-skill-call-legality 85 passed). Open here: tracker_design still advertises entry_collection for failure_table, audit_issues and task_list, which the writers refuse.
