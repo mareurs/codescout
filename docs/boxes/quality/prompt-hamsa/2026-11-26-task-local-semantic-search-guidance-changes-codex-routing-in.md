@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: Task-local semantic search guidance changes Codex routing in a two-case CLI pilot
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: audit
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-26 open -> partial codescout:anonymous'
 status_since: 2026-11-26
 ---
 
@@ -40,3 +42,7 @@ Both Codex arms answered both cases correctly on the rubric. Claude Code's termi
 **Confidence:** Low on generalization. Two tasks and no within-cell replications. The prompt explains the desired tool directly and the study measures actual calls. Several calls and retrieval outcomes vary alongside the hint.
 
 **Outcome:** Partial. The explicit sentence changed the first Codex tool in both cases. The average direction in navigation cost is mixed across cases, and the memory query refinement improved retrieval without lowering total calls. Keep this as pilot evidence for follow-up, with no rollout decision.
+
+## Closed
+
+First-search adoption changed in both Codex pairs. Navigation time and call-count improvements did not replicate across the two cases. Claude Code already used semantic search in both controls.
