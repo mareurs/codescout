@@ -658,6 +658,17 @@ fn trailing_attribute_run(gap: &[&str], doc_prefixes: &[&str]) -> Option<usize> 
     }
 }
 
+/// Whether the text between two declarations is worth a chunk of its own.
+///
+/// A gap with no letter or digit (a container's closing `}`, a stray `});`) holds
+/// nothing to search for. It is embedded as its metadata header alone, and the header
+/// of a gap is the file path, so its vector stands for the file name and ranks high
+/// for any query that names the file. Gaps with a letter (comments, `use` lines,
+/// attributes) stay.
+fn gap_has_meaning(gap: &str) -> bool {
+    gap.chars().any(char::is_alphanumeric)
+}
+
 /// Converts AST nodes to RawChunks, handling gaps and doc expansion.
 ///
 /// When a node can be decomposed into inner declarations (methods, constructors,
@@ -714,7 +725,7 @@ fn nodes_to_chunks(
         // Gap chunk: text between previous node and this one's (expanded) start.
         if expanded_start > prev_end {
             let gap_content = lines[prev_end..expanded_start].join("\n");
-            if !gap_content.trim().is_empty() {
+            if gap_has_meaning(&gap_content) {
                 if gap_content.len() > chunk_size {
                     let sub = codescout_embed::chunker::split(&gap_content, chunk_size, 0);
                     for mut sc in sub {
@@ -864,7 +875,7 @@ fn nodes_to_chunks(
     // own closing brace and nothing beyond it.
     if prev_end < win_end {
         let gap_content = lines[prev_end..win_end].join("\n");
-        if !gap_content.trim().is_empty() {
+        if gap_has_meaning(&gap_content) {
             if gap_content.len() > chunk_size {
                 let sub = codescout_embed::chunker::split(&gap_content, chunk_size, 0);
                 for mut sc in sub {
@@ -2419,6 +2430,34 @@ impl Foo {
             Some("f.rs :: impl Foo :: fn a"),
             "the declaration must keep its own symbol metadata"
         );
+    }
+
+    #[test]
+    fn a_container_closing_brace_is_not_a_chunk_of_its_own() {
+        use std::path::Path;
+        // A container with inner nodes is always decomposed, so its closing line is
+        // left over as the trailing gap. A chunk with no letter or digit is embedded
+        // as its metadata header alone, and that header is the file path for a gap. Its
+        // vector is then a hub for every query that names the file: in the live index
+        // 1,173 of 140,438 chunks were a bare `}`, and 6 of 16 results of three
+        // unrelated searches were one.
+        let source = "struct S;\n\nimpl S {\n    fn a(&self) -> u32 {\n        1\n    }\n\n    fn b(&self) -> u32 {\n        2\n    }\n}\n";
+        let chunks = split_file(source, "rust", Path::new("src/s.rs"), 4000);
+        let bare: Vec<&RawChunk> = chunks
+            .iter()
+            .filter(|c| !c.content.chars().any(char::is_alphanumeric))
+            .collect();
+        assert!(
+            bare.is_empty(),
+            "a chunk with no letter or digit carries no meaning: {bare:#?}"
+        );
+        // The fix must drop only the brace: both methods stay searchable.
+        for needle in ["fn a(", "fn b("] {
+            assert!(
+                chunks.iter().any(|c| c.content.contains(needle)),
+                "`{needle}` lost from every chunk: {chunks:#?}"
+            );
+        }
     }
 
     #[test]
