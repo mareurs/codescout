@@ -32,6 +32,10 @@ status_since: 2026-11-26
 - Revisit when the filter costs a measurable amount per query, or when a user needs archived results by default.
 - Not established: the cost of the join with catalog status in the chunk query; how `grep` should treat archive paths (it is out of scope here).
 
+**Measured usage (2026-11-26, from agent transcripts):** 112 `semantic_search` calls in 53 sessions (2026-09-02 to 2026-11-24; duplicates and the analysing session removed). 21 used mode `full`; 13 of those returned at least one `archive/` result. Of the 13, the agent ignored the archive results 11 times, used them once (an archived August bug cited as prior art) and left one unclear; 0 were misled. 2 of 112 calls wanted past documents. Data, brief and script: `docs/research/data/2026-11-26-semantic-search-archive-usage/`. **Caveat (operator):** `semantic_search` is little used because it is not well advertised, and that is still under measurement, so these numbers describe present habits and are not law. Haiku agents judged every verdict, and silent misleading is hard to see, so "0 misled" is weak evidence. The severity stays `high` until the usage measurement lands.
+
+**Scope (operator, 2026-11-26):** the empty returns of `semantic_search` are fixed in the same task (4 of the 21 `full` calls returned no result; 8 calls in subagent worktrees returned none and the agents fell back to `grep`). Cause not read yet. Watch this area for adjacent defects and missing tests, and file each one.
+
 **Tests added:** none.
 
 **Resume:** read the chunk query behind `semantic_search`; write a test with one live and one archived file (status `archived`, and status `fixed` under `archive/`) for each of the three `archived` values.
