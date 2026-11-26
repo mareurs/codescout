@@ -1169,3 +1169,35 @@ fn a_log_with_no_creation_item_still_gives_the_created_item_first() {
         ]
     );
 }
+
+#[test]
+fn anchor_reasons_names_a_changed_and_a_gone_anchor_and_nothing_for_a_fresh_one() {
+    let a = p("a");
+    let docs = set(&[(
+        a.as_str(),
+        &dec(
+            "accepted",
+            "2026-11-01",
+            &anchors(&[("src/a.rs", '1'), ("src/b.rs", '2'), ("src/c.rs", '3')]),
+            "body",
+        ),
+    )]);
+    let hash = tree(&[
+        ("src/a.rs", hash_of('1')),
+        ("src/b.rs", hash_of('9')),
+        ("src/c.rs", AnchorState::Gone("x".to_string())),
+    ]);
+
+    assert_eq!(
+        anchor_reasons(meta_of(&docs, "a"), &hash),
+        vec![
+            Reason::AnchorChanged {
+                target: "src/b.rs".to_string()
+            },
+            Reason::AnchorGone {
+                target: "src/c.rs".to_string(),
+                why: "x".to_string()
+            },
+        ]
+    );
+}

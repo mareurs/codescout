@@ -183,11 +183,11 @@ fn ended_after(cited: &Doc, since: NaiveDate) -> Option<Ended> {
     }
 }
 
-/// The reasons 1 and 2 of a decision, with the citations that name no single loaded document:
-/// anchors first, then the citations in the order written. Reason 3 is not among them.
-fn own_reasons(
-    set: &DocSet,
-    doc: &Doc,
+/// The anchor reasons of an entry: each anchor whose target now hashes to another value
+/// ([`Reason::AnchorChanged`]) or cannot be hashed ([`Reason::AnchorGone`]), in the order the
+/// anchors are written. A fresh anchor gives none. `hash` gives the state of each target in the
+/// working tree.
+pub fn anchor_reasons(
     meta: &EntryMeta,
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
 ) -> Vec<Reason> {
@@ -204,6 +204,18 @@ fn own_reasons(
             }),
         }
     }
+    reasons
+}
+
+/// The reasons 1 and 2 of a decision, with the citations that name no single loaded document:
+/// anchors first, then the citations in the order written. Reason 3 is not among them.
+fn own_reasons(
+    set: &DocSet,
+    doc: &Doc,
+    meta: &EntryMeta,
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Vec<Reason> {
+    let mut reasons = anchor_reasons(meta, hash);
     for key in forward_citations(doc) {
         match set.doc_of(key) {
             Ok(cited) => {
