@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 from typing import Mapping
+from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
 
 from provenance_records import CoverageGap, HistoryBatch, Operation, result_refused
 from session_context import principal_key
@@ -199,6 +201,41 @@ def _same_json_value(left, right):
     return left == right
 
 
+def _native_shell_operation(payload, timestamp, sid, thread, agent, is_child):
+    """Recover a terminal Bash startup, retaining the effective working directory."""
+    item = payload["item"]
+    call, argv, uri = item.get("id"), item.get("command"), item.get("cwd")
+    turn, status, exit_code = payload.get("turn_id"), item.get("status"), item.get("exit_code")
+    if (payload.get("thread_id") != thread or not isinstance(turn, str) or not turn
+            or not isinstance(call, str) or not call.strip()
+            or item.get("source") != "unified_exec_startup"
+            or status not in ("completed", "failed") or type(exit_code) is not int):
+        return None
+    if (not isinstance(argv, list) or len(argv) != 3
+            or argv[0] not in ("/usr/bin/bash", "/bin/bash") or argv[1] not in ("-lc", "-c")
+            or not isinstance(argv[2], str) or "\0" in argv[2]):
+        return None
+    if not isinstance(uri, str) or not uri.startswith("file:///") or any(ord(c) < 32 for c in uri):
+        return None
+    try:
+        parts = urlsplit(uri)
+        if (parts.netloc or parts.query or parts.fragment
+                or re.search(r"%2f|%(?![a-f0-9]{2})", parts.path, re.IGNORECASE)):
+            return None
+        decoded = unquote(parts.path, errors="strict")
+        if "\0" in decoded or decoded.startswith("//"):
+            return None
+        cwd = Path(url2pathname(parts.path))
+    except (ValueError, OSError):
+        return None
+    if not cwd.is_absolute():
+        return None
+    outcome = "partial-error" if exit_code != 0 or status == "failed" else "possible-write"
+    return Operation(f"codex:{sid}/{thread}/{call}", call, principal_key("codex", sid), agent,
+                     timestamp, cwd, "Bash", {"command": argv[2]}, outcome, False, is_child, None,
+                     native_thread_id=thread, native_turn_id=turn)
+
+
 def read_codex_history(path: Path) -> HistoryBatch:
     rows, gaps, operations, native_operations = [], [], [], []
     try:
@@ -261,7 +298,7 @@ def read_codex_history(path: Path) -> HistoryBatch:
         boundary = fork_boundary
     principal = principal_key("codex", sid)
     agent = thread if is_child else None
-    calls, direct_mcp_calls, results = [], [], {}
+    calls, direct_mcp_calls, results, native_shell = [], [], {}, {}
     for number, row in rows:
         locator = f"{path}:{number}"
         ordinal = row.get("ordinal")
@@ -289,6 +326,16 @@ def read_codex_history(path: Path) -> HistoryBatch:
                         native_operations.append(op)
                     if reason:
                         gaps.append(CoverageGap(locator, reason, cwd))
+                elif paginated and item_type == "CommandExecution":
+                    timestamp = row.get("timestamp") if isinstance(row.get("timestamp"), str) else None
+                    op = _native_shell_operation(payload, timestamp, sid, thread, agent, is_child)
+                    if op is None:
+                        gaps.append(CoverageGap(locator, "unsupported native Codex completed item", cwd))
+                    else:
+                        previous = native_shell.setdefault(op.source_id, op)
+                        if previous != op:
+                            workspace = op.cwd if previous.cwd == op.cwd else None
+                            gaps.append(CoverageGap(locator, "conflicting native Codex shell completion", workspace))
                 elif item_type not in ("UserMessage", "FunctionCallOutput", "HookPrompt", "AgentMessage",
                                        "Plan", "Reasoning", "CollabAgentToolCall", "SubAgentActivity",
                                        "WebSearch", "ImageView", "EnteredReviewMode", "ExitedReviewMode",
@@ -318,17 +365,17 @@ def read_codex_history(path: Path) -> HistoryBatch:
                 gaps.append(CoverageGap(locator, reason, cwd))
             if decoded is None:
                 continue
+            metadata = payload.get("internal_chat_message_metadata_passthrough")
+            turn = metadata.get("turn_id") if isinstance(metadata, dict) else None
             if payload.get("namespace") == "mcp__codescout":
-                metadata = payload.get("internal_chat_message_metadata_passthrough")
-                turn = metadata.get("turn_id") if isinstance(metadata, dict) else None
                 direct_mcp_calls.append((locator, call, turn, decoded))
             else:
                 timestamp = row.get("timestamp") if isinstance(row.get("timestamp"), str) else None
-                calls.append((call, timestamp, decoded))
+                calls.append((call, timestamp, turn, decoded))
         elif item_type not in ("message", "reasoning", "agent_message", "additional_tools"):
             gaps.append(CoverageGap(locator, "unsupported Codex response item", cwd))
-    seen = {}
-    for call, timestamp, (name, inp, call_cwd, atomic, raw) in calls:
+    seen, reconciled_shell = {}, set()
+    for call, timestamp, turn, (name, inp, call_cwd, atomic, raw) in calls:
         outputs = results.get(call, [])
         failed = any(_output_failed(out) for out in outputs)
         refused = any(_output_refused(out) for out in outputs)
@@ -340,6 +387,15 @@ def read_codex_history(path: Path) -> HistoryBatch:
             outcome = "missing-result"
         op = Operation(original, call, principal, agent, timestamp, call_cwd, name, inp,
                        outcome, atomic, is_child, raw)
+        native = native_shell.get(original)
+        if name == "Bash" and native is not None:
+            reconciled_shell.add(original)
+            if (native.input["command"] != inp["command"] or native.cwd != call_cwd
+                    or (turn is not None and native.native_turn_id != turn)
+                    or (failed and native.outcome == "possible-write")):
+                workspace = call_cwd if native.cwd == call_cwd else None
+                gaps.append(CoverageGap(original, "conflicting native Codex shell call", workspace))
+            op = native
         previous = seen.get(original)
         if previous is None:
             seen[original] = op
@@ -353,6 +409,15 @@ def read_codex_history(path: Path) -> HistoryBatch:
             operations.append(op)
         elif previous != op or not _same_json_value(previous.input, op.input):
             gaps.append(CoverageGap(op.source_id, "conflicting native Codex MCP replay", op.cwd))
+    for source_id, op in native_shell.items():
+        if source_id in reconciled_shell:
+            continue
+        # A shell executed inside a wrapper can identify an observed writer
+        # without proving the surrounding execution inventory.
+        gaps.append(CoverageGap(source_id, "unpaired native Codex shell completion", op.cwd))
+        if source_id not in seen:
+            seen[source_id] = op
+            operations.append(op)
     # A direct namespaced response item announces the same call as the native MCP
     # completion. Only the completion describes what actually ran and its result.
     native_by_call = {op.call_id: op for op in native_operations}

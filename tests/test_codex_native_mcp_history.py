@@ -374,6 +374,136 @@ def test_native_turn_context_relative_writer_is_attributed_in_current_checkout(c
     assert verdicts(result) == {"own.rs":"MINE"}
 
 
+def shell_completion(root, *, call="shell-write", command="printf text > own.rs", **patch):
+    item = {
+        "type": "CommandExecution",
+        "id": call,
+        "command": ["/usr/bin/bash", "-lc", command],
+        "cwd": root.as_uri(),
+        "source": "unified_exec_startup",
+        "status": "completed",
+        "exit_code": 0,
+        **patch,
+    }
+    return {
+        "type": "event_msg",
+        "ordinal": 10,
+        "timestamp": "2026-10-11T15:42:32.363Z",
+        "payload": {
+            "type": "item_completed",
+            "thread_id": "root-1",
+            "turn_id": "turn-1",
+            "item": item,
+        },
+    }
+
+
+def direct_shell_response(root, *, command="printf text > own.rs"):
+    return {
+        "type": "response_item",
+        "ordinal": 9,
+        "payload": {
+            "type": "function_call",
+            "call_id": "shell-write",
+            "name": "exec_command",
+            "arguments": json.dumps({"cmd": command, "workdir": str(root)}),
+            "internal_chat_message_metadata_passthrough": {"turn_id": "turn-1"},
+        },
+    }
+
+
+def test_direct_native_shell_reconciles_original_call_and_decodes_cwd(tmp_path):
+    workdir = tmp_path / "nested folder"
+    batch = read(tmp_path, [
+        meta(tmp_path), direct_shell_response(workdir), shell_completion(workdir),
+    ])
+    assert not batch.gaps
+    assert len(batch.operations) == 1
+    op = batch.operations[0]
+    assert (op.call_id, op.principal, op.native_turn_id, op.cwd) == (
+        "shell-write", "codex:root-1", "turn-1", workdir)
+    assert (op.name, op.input["command"], op.outcome, op.atomic) == (
+        "Bash", "printf text > own.rs", "possible-write", False)
+
+
+def test_native_shell_inside_code_mode_recovers_writer_but_keeps_unknown(checkout):
+    root, env = checkout
+    history = Path(json.loads(env["FILE_PROVENANCE_CODEX_ROOTS_JSON"])[0]) / "root-1.jsonl"
+    history.parent.mkdir(parents=True, exist_ok=True)
+    wrapper = {"type": "response_item", "ordinal": 9, "payload": {
+        "type": "custom_tool_call", "call_id": "wrapper", "name": "exec",
+        "input": "await tools.exec_command(...);",
+    }}
+    rows = [meta(root), wrapper, shell_completion(root)]
+    history.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    batch = codex.read_codex_history(history)
+    assert [op.call_id for op in batch.operations] == ["shell-write"]
+    assert any("opaque Codex custom-tool wrapper" in gap.reason for gap in batch.gaps)
+    result = invoke(root, env | {"CODEX_SESSION_ID": "root-1"}, "own.rs")
+    assert verdicts(result) == {"own.rs": "UNKNOWN"}
+    assert "written by THIS session (codex:root-1)" in result.stdout
+
+
+def test_native_shell_failure_retains_possible_writes(tmp_path):
+    batch = read(tmp_path, [
+        meta(tmp_path), direct_shell_response(tmp_path),
+        shell_completion(tmp_path, status="failed", exit_code=7),
+    ])
+    assert not batch.gaps
+    assert [(op.name, op.outcome, op.atomic) for op in batch.operations] == [
+        ("Bash", "partial-error", False),
+    ]
+
+
+def test_native_shell_without_direct_call_cannot_establish_coverage(tmp_path):
+    batch = read(tmp_path, [meta(tmp_path), shell_completion(tmp_path)])
+    assert [op.call_id for op in batch.operations] == ["shell-write"]
+    assert any("unpaired native Codex shell completion" in gap.reason for gap in batch.gaps)
+
+
+@pytest.mark.parametrize("case", ["command", "cwd", "turn", "duplicate"])
+def test_conflicting_native_shell_keeps_gap_and_uses_actual_command(tmp_path, case):
+    response = direct_shell_response(tmp_path)
+    native = shell_completion(tmp_path)
+    rows = [meta(tmp_path), response, native]
+    if case == "command":
+        response = direct_shell_response(tmp_path, command="printf text > other.rs")
+        rows[1] = response
+    elif case == "cwd":
+        rows[1] = direct_shell_response(tmp_path / "elsewhere")
+    elif case == "turn":
+        response["payload"]["internal_chat_message_metadata_passthrough"]["turn_id"] = "turn-2"
+    elif case == "duplicate":
+        other = shell_completion(tmp_path, exit_code=1, status="failed")
+        other["ordinal"] = 11
+        rows.append(other)
+    batch = read(tmp_path, rows)
+    assert len(batch.operations) == 1
+    assert batch.operations[0].input["command"] == "printf text > own.rs"
+    assert any("conflicting native Codex shell" in gap.reason for gap in batch.gaps)
+
+
+@pytest.mark.parametrize("patch", [
+    {"cwd": "file://foreign/tmp/repo"},
+    {"cwd": "file:///tmp/cwd%XX"},
+    {"cwd": "file:///tmp/cwd%00"},
+    {"cwd": "file:///tmp/cwd?query=1"},
+    {"command": ["/tmp/bash", "-lc", "touch own.rs"]},
+    {"command": ["/usr/bin/bash", "-i", "-c", "touch own.rs"]},
+    {"command": ["/usr/bin/bash", "-lc", 1]},
+    {"source": "unified_exec_interaction"},
+    {"status": "in_progress"},
+    {"exit_code": None},
+    {"exit_code": True},
+    {"id": None},
+])
+def test_unsupported_native_shell_cannot_claim_authorship(tmp_path, patch):
+    batch = read(tmp_path, [meta(tmp_path), shell_completion(tmp_path, **patch)])
+    assert not batch.operations
+    assert any("unsupported native Codex completed item" in gap.reason for gap in batch.gaps)
+
+
+
 def unsupported_native_item(root, kind):
     if kind == "McpToolCall":
         return mcp_item(root, call="unsupported", ordinal=20, status="in_progress")
