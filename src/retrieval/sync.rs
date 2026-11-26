@@ -461,6 +461,27 @@ pub(crate) fn is_always_skipped(name: &str, is_dir: bool) -> bool {
     is_dir && ALWAYS_SKIP_DIRS.contains(&name)
 }
 
+/// Could the code indexer hold chunks for this project-relative, `/`-separated path?
+///
+/// Two of the walk's three gates: no segment is an always-skipped directory, and the
+/// extension has a language (`lang_for_ext`). The `[ignored_paths]` patterns are not
+/// applied (the caller has no project config), so this over-includes, never under-includes:
+/// a path it rejects has no chunks in any index.
+pub(crate) fn could_be_indexed(rel_path: &str) -> bool {
+    let mut segments = rel_path.split('/').peekable();
+    while let Some(segment) = segments.next() {
+        let is_dir = segments.peek().is_some();
+        if is_always_skipped(segment, is_dir) {
+            return false;
+        }
+    }
+    let ext = std::path::Path::new(rel_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    crate::embed::lang_for_ext(ext).is_some()
+}
+
 /// Enumerate every file the code indexer considers indexable under `root`:
 /// walked with `ALWAYS_SKIP_DIRS` pruned, `ignore_patterns` applied, and
 /// gated on `lang_for_ext` recognising the extension. Returns
@@ -1895,6 +1916,35 @@ mod tests {
             report.expected_files, 1,
             "only a.rs can be represented in the index"
         );
+    }
+
+    #[test]
+    fn could_be_indexed_follows_the_walks_language_and_skip_rules() {
+        for yes in [
+            "a.rs",
+            "src/deep/b.py",
+            "docs/n.md",
+            "Cargo.toml",
+            "x/.github/ci.sh",
+        ] {
+            assert!(could_be_indexed(yes), "{yes}");
+        }
+        for no in [
+            "Cargo.lock",
+            "logo.png",
+            "LICENSE",
+            "data.json",
+            ".gitignore",
+            "dir.rs/README",
+            ".codescout/embeddings/x.toml",
+            "sub/.git/config.toml",
+        ] {
+            assert!(!could_be_indexed(no), "{no}");
+        }
+        // A file named like a skipped directory is not skipped on its name alone.
+        assert!(could_be_indexed("docs/.codescout.rs"));
+        // The walk reads the extension with `Path::extension`: a dotfile has none.
+        assert!(!could_be_indexed(".rs"));
     }
 
     /// A C/C++ tree must reach the index: `lang_for_ext` used to have no arm for these

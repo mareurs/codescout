@@ -32,6 +32,7 @@ pub fn approximate_changed_paths(main_repo: &Path, worktree_root: &Path) -> Opti
     for root in [worktree_root, main_repo] {
         collect_changes(root, oid, &mut paths)?;
     }
+    paths.retain(|p| crate::retrieval::sync::could_be_indexed(p));
     (paths.len() <= MAX_APPROX_EXCLUDED).then(|| paths.into_iter().collect())
 }
 
@@ -184,6 +185,26 @@ mod tests {
     }
 
     #[test]
+    fn files_the_indexer_never_reads_are_not_in_the_set() {
+        // Main has no chunks for a lock file, an image or JSON, so listing them only inflates
+        // the note's count and spends the `MAX_APPROX_EXCLUDED` budget.
+        let fx = fixture();
+        std::fs::write(fx.wt.join("a.rs"), "fn a() { 4; }\n").unwrap();
+        for ignored in ["Cargo.lock", "logo.png", "data.json", "LICENSE"] {
+            std::fs::write(fx.wt.join(ignored), "x\n").unwrap();
+        }
+        assert_eq!(set(&fx), Some(vec!["a.rs".to_string()]));
+    }
+
+    #[test]
+    fn a_changed_markdown_file_stays_in_the_set() {
+        // Markdown is indexed (mode=full serves it), so a changed one must still be excluded.
+        let fx = fixture();
+        std::fs::write(fx.wt.join("notes.md"), "# n\n").unwrap();
+        assert_eq!(set(&fx), Some(vec!["notes.md".to_string()]));
+    }
+
+    #[test]
     fn an_empty_last_indexed_commit_gives_none() {
         let fx = fixture();
         write_sidecar(&fx.main, "");
@@ -214,7 +235,7 @@ mod tests {
         let fx = fixture();
         std::fs::write(fx.wt.join(".gitignore"), "*.log\n").unwrap();
         std::fs::write(fx.wt.join("x.log"), "noise\n").unwrap();
-        // `.gitignore` is itself an untracked file; `x.log` is ignored.
-        assert_eq!(set(&fx), Some(vec![".gitignore".to_string()]));
+        // `.gitignore` is itself an untracked file, but the indexer never reads it; `x.log` is ignored.
+        assert_eq!(set(&fx), Some(Vec::<String>::new()));
     }
 }
