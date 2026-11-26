@@ -66,6 +66,11 @@ The proof uses the opt-in native Codex implementation. The stock Codex 0.172.0 r
 
 A live replay using the paired local builds formatted the first MCP edit, accepted a second edit, and then refused to format it both in the original process and after cold resume. The resumed checkpoint verified both sealed journals. The first formatter's historical `run_command` lacked a formatter-specific attestation. Codescout `483e0d22b` now emits and verifies that evidence. With the rebuilt server, the second edit was formatted in both the same-process and cold-resume replays. The second edit remained byte for byte in both runs. See [[2026-11-26-a-completed-trusted-formatter-makes-the-next-codex-fmt-mine]].
 
+## Discovery and buffer follow-up
+
+Live single-process controls did format after a Codescout edit, including runs that first used workspace activation or status and symbol lookup. A longer cold-resume discovery replay surfaced the out-of-order producer event in [[2026-11-26-codex-journals-a-tool-callback-before-its-cell-start]]. In a separate single-process replay, a missing output buffer poisoned the coordination directory before any shell spawn, as tracked in [[2026-11-26-a-failed-output-buffer-lookup-blocks-native-codex-formatting]].
+
 ## Expected
+
 
 Report recovered authorship separately from completeness, and preserve both across resume. A positive ownership verdict for code mode requires a supported complete execution history.
