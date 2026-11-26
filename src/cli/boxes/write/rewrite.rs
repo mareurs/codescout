@@ -698,9 +698,10 @@ fn unchanged_answer(json: bool, key: &str, entry_key: &str, rel: &str) -> Outcom
 }
 
 /// `out`, the answer about the entry, with the answer about the files of `step` ([`AttachStep::answer`]):
-/// under `--json` its keys join the object, in text its lines follow the key of the entry. A copy
-/// that was refused leaves the answer a refusal: exit 2 when nothing else was done, exit 1 when
-/// something was written (the entry is `changed`, at `rel`, and the answer names it; or files were
+/// under `--json` its keys join the object, in text its lines follow the key of the entry and its
+/// size line. A copy that was refused leaves the answer a refusal: exit 2 when nothing else was
+/// done, exit 1 when something was written (the entry is `changed`, at `rel`, and the answer names
+/// it; or files were
 /// copied before the failed one). `line_for_files` is for a git line of the files alone.
 #[allow(clippy::too_many_arguments)]
 fn with_files(
@@ -753,6 +754,15 @@ fn with_files(
         let (first, rest) = out.stdout.split_once('\n').unwrap_or((&out.stdout, ""));
         text.push_str(first);
         text.push('\n');
+        // The size line of the entry follows its key, before the lines of the files, as in `add`.
+        let (size, rest) = match rest.split_once('\n') {
+            Some((line, tail)) if line.starts_with("bytes: ") => (Some(line), tail),
+            _ => (None, rest),
+        };
+        if let Some(size) = size {
+            text.push_str(size);
+            text.push('\n');
+        }
         for line in &lines {
             text.push_str(line);
             text.push('\n');
@@ -1129,6 +1139,41 @@ mod tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(v["bytes"], json!(body_len_of(&r, CACHE)), "{v}");
         assert_eq!(v["entry_cap"], json!(200), "{v}");
+    }
+
+    /// With `--attach` too, the size line still follows the key, before the `attached:` lines, as it
+    /// does in `add`.
+    // mutation: `with_files` puts the files before the size line of the entry.
+    #[tokio::test]
+    async fn edit_with_a_change_and_attach_in_a_capped_box_names_the_size_before_the_files() {
+        let r = capped_box_k(200);
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        committed(&r);
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[
+                "cache", "--old", "keep me", "--new", "kept", "--attach", &src,
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let used = body_len_of(&r, CACHE);
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines[0], "2026-11-05-cache-policy", "{out:?}");
+        assert_eq!(lines[1], format!("bytes: {used} of 200"), "{out:?}");
+        assert!(lines[2].starts_with("attached: "), "{out:?}");
     }
 
     /// In a box without a cap `now` and `edit` print no size: the text is the key and the commit line,

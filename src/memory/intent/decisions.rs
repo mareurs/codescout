@@ -711,10 +711,10 @@ pub(crate) async fn box_reaffirm(
 /// them), the `add` of a decision. Refused, with nothing written: an entry of a kind the box does
 /// not anchor (`anchored_kinds` of its readme, else `decision`; the kind a box that declares one
 /// entry kind gives is the one it declares), an anchor that a live entry of the box already holds
-/// (unless that entry's key is in `distinct_from`, or the readme lists the new entry's kind in
-/// `shared_anchor_kinds`, then it is filed and the holder is `related`:
-/// [`NearDuplicate`](super::boxes::NearDuplicate)), and an
-/// anchor that cannot be hashed at `HEAD`. Answers what [`file_entry`] answers, with the count of
+/// ([`NearDuplicate`](super::boxes::NearDuplicate)), and an anchor that cannot be hashed at `HEAD`.
+/// A held anchor does not refuse the add when that entry's key is in `distinct_from`, or when the
+/// readme lists the new entry's kind in `shared_anchor_kinds`: the entry is then filed and the holder
+/// is listed under `"related"`. Answers what [`file_entry`] answers, with the count of
 /// anchors written under `"anchors"`. The entry is not committed.
 ///
 /// A failure of the anchor write leaves the entry filed without them: the error names its key and
