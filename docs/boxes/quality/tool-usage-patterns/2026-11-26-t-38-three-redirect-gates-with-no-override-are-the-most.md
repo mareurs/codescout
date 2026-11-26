@@ -9,6 +9,8 @@ log:
 status_since: 2026-11-26
 ---
 
+**Correction 2026-11-26.** `il3-pipe` and `il3-shell-source` are covered by `GuardMode`, and `permissive` became the default on 2026-11-21 (`7ef24477e`). Since 2026-11-22 they give 10 and 1 refusals (75,778 calls), against 1,945 and 1,536 over the 30 days. Only `il2-structural-edit` stays frequent: 312 refusals since 2026-11-22 (41.2 per 10,000). The verdict applies to `il2-structural-edit` alone.
+
 **Tool:** `run_command` (IL-3: a pipe into a trimmer, shell access to a source file) and `edit_file` (IL-2: a structural edit).
 
 **Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `scripts/probe_ack_gates.py --all`.

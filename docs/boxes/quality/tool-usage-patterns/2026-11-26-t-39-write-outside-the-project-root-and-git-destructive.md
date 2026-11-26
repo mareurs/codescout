@@ -9,6 +9,8 @@ log:
 status_since: 2026-11-26
 ---
 
+**Correction 2026-11-26.** The `cmd-git` figures (63 holds, 51 redeemed) come from before `permissive` became the default on 2026-11-21 (`7ef24477e`); since 2026-11-22 the probe finds 0. Only the `write-outside-root` figures are current: 39 holds since 2026-11-22, 24 redeemed (62%).
+
 **Tool:** `create_file`/`edit_file` outside the project root (`@ack_*` or `approve_write`), and `run_command` with `git reset --hard`, `git branch -D`, `git checkout -- .`, `git clean -f`.
 
 **Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `scripts/probe_ack_gates.py --all`.

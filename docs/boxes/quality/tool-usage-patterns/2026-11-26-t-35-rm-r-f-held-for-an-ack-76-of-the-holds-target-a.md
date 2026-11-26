@@ -9,6 +9,8 @@ log:
 status_since: 2026-11-26
 ---
 
+**Correction 2026-11-26.** The holds below all fall before 2026-11-22. `7ef24477e` (2026-11-21) made `permissive` the default, and in that mode the built-in dangerous-command patterns do not apply. `probe_ack_gates.py --all --since 2026-11-22` (75,778 calls) shows 0 `cmd-rm`, 0 `cmd-git` and 0 `cmd-other` holds. The figures describe `CODESCOUT_GUARDS=strict` and the older default. The exemption below matters only for a session that opts into `strict`, or for a project pattern in `security.shell_dangerous_patterns`.
+
 **Tool:** `run_command("rm -rf <path>")`, held by the dangerous-command gate (`pending_ack`, answer `@ack_*`).
 
 **Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `scripts/probe_ack_gates.py --all` (d97eef558).
