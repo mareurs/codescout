@@ -46,7 +46,7 @@ statuses:
   duplicate: terminal
 ---
 
-The frictions of codescout: measured places where an agent loses calls, work or trust to a tool.
+The frictions of codescout: measured places where an agent loses calls, work or trust to a tool. File Claude Code and shared friction here. Client-specific findings go to [Codex](../codex/readme.md), [OpenCode](../../opencode/opencode/readme.md), or [Copilot](../../copilot-frictions/copilot/readme.md).
 
 ## What counts as a friction
 
