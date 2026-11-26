@@ -184,6 +184,9 @@ pub struct CollectionSchema {
     /// add prints the others as `related` and does not refuse. Empty means none (every kind
     /// refuses an overlapping anchor).
     pub shared_anchor_kinds: Vec<String>,
+    /// The entry kinds the box judges by their anchors (`check`, the hot view, the open view and
+    /// `decisions`). Empty means the default: `decision` only (see [`CollectionSchema::judged`]).
+    pub judged_kinds: Vec<String>,
     /// What the readme says about the order of a listing: `rank`, `sink` and `hints`.
     pub ranking: Ranking,
 }
@@ -197,6 +200,31 @@ impl CollectionSchema {
         } else {
             self.anchored_kinds.iter().map(String::as_str).collect()
         }
+    }
+
+    /// The kinds the box judges by their anchors: `decision` alone when the readme sets no
+    /// `judged_kinds`, else those of the list that [`CollectionSchema::anchored`] also lists, in the
+    /// order of the list (a kind with no anchors cannot be stale).
+    pub fn judged(&self) -> Vec<&str> {
+        if self.judged_kinds.is_empty() {
+            return vec!["decision"];
+        }
+        let anchored = self.anchored();
+        self.judged_kinds
+            .iter()
+            .map(String::as_str)
+            .filter(|k| anchored.contains(k))
+            .collect()
+    }
+
+    /// The kinds of `judged_kinds` that `anchored_kinds` does not list: the box cannot judge them.
+    pub fn unjudgeable(&self) -> Vec<&str> {
+        let anchored = self.anchored();
+        self.judged_kinds
+            .iter()
+            .map(String::as_str)
+            .filter(|k| !anchored.contains(k))
+            .collect()
     }
 
     /// The kinds the box lists as its memories: `memory_kinds` when the readme lists any, else
@@ -321,6 +349,9 @@ pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";
 pub const KEY_MEMORY_KINDS: &str = "memory_kinds";
 /// The readme key that lists the entry kinds that may share an anchor with a live entry; absent, none.
 pub const KEY_SHARED_ANCHOR_KINDS: &str = "shared_anchor_kinds";
+/// The readme key that lists the anchored entry kinds the box judges by their anchors; absent, only
+/// `decision` is judged.
+pub const KEY_JUDGED_KINDS: &str = "judged_kinds";
 /// The readme key that lists the enum fields a listing ranks by, most important first.
 pub const KEY_RANK: &str = "rank";
 /// The readme key that lists the statuses a listing sorts last.
@@ -329,7 +360,7 @@ pub const KEY_SINK: &str = "sink";
 pub const KEY_HINTS: &str = "hints";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 24] = [
+pub const SCHEMA_KEYS: [&str; 25] = [
     KEY_LIFETIME,
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
@@ -351,6 +382,7 @@ pub const SCHEMA_KEYS: [&str; 24] = [
     KEY_ANCHORED_KINDS,
     KEY_MEMORY_KINDS,
     KEY_SHARED_ANCHOR_KINDS,
+    KEY_JUDGED_KINDS,
     KEY_RANK,
     KEY_SINK,
     KEY_HINTS,
@@ -809,6 +841,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         entry_kinds.as_deref(),
         &mut errs,
     );
+    let judged_kinds = parse_kind_list(fm, KEY_JUDGED_KINDS, entry_kinds.as_deref(), &mut errs);
     let ranking = parse_ranking(
         fm,
         &fields,
@@ -859,6 +892,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             anchored_kinds,
             memory_kinds,
             shared_anchor_kinds,
+            judged_kinds,
             ranking,
         }),
         _ => Err(errs),
@@ -959,8 +993,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_twenty_four_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 24);
+    fn schema_keys_has_twenty_five_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 25);
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
         assert_eq!(SCHEMA_KEYS[8], "ended");
         assert_eq!(SCHEMA_KEYS[13], "commit");
@@ -971,9 +1005,10 @@ mod tests {
         assert_eq!(SCHEMA_KEYS[18], "anchored_kinds");
         assert_eq!(SCHEMA_KEYS[19], "memory_kinds");
         assert_eq!(SCHEMA_KEYS[20], "shared_anchor_kinds");
-        assert_eq!(SCHEMA_KEYS[21], "rank");
-        assert_eq!(SCHEMA_KEYS[22], "sink");
-        assert_eq!(SCHEMA_KEYS[23], "hints");
+        assert_eq!(SCHEMA_KEYS[21], "judged_kinds");
+        assert_eq!(SCHEMA_KEYS[22], "rank");
+        assert_eq!(SCHEMA_KEYS[23], "sink");
+        assert_eq!(SCHEMA_KEYS[24], "hints");
     }
 
     fn err_text(extra: &str) -> String {
@@ -1249,6 +1284,40 @@ mod tests {
 
         let named = laws("anchored_kinds: [law, gotcha]\n").unwrap();
         assert_eq!(named.anchored(), ["law", "gotcha"]);
+    }
+
+    #[test]
+    fn judged_kinds_are_read_and_absent_is_empty() {
+        let s = laws("judged_kinds: [law]\n").unwrap();
+        assert_eq!(s.judged_kinds, ["law"]);
+        assert!(laws("").unwrap().judged_kinds.is_empty());
+    }
+
+    #[test]
+    fn judged_defaults_to_decision_and_keeps_only_the_anchored_kinds() {
+        let plain = parse_schema(&fm("title: D\nlifetime: ledger\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n")).unwrap();
+        assert_eq!(plain.judged(), ["decision"]);
+
+        let s = laws("anchored_kinds: [law]\njudged_kinds: [law, gotcha]\n").unwrap();
+        assert_eq!(s.judged(), ["law"]);
+        assert_eq!(s.unjudgeable(), ["gotcha"]);
+
+        let errs = laws("judged_kinds: [rule]\n").unwrap_err();
+        let detail = errs
+            .iter()
+            .find_map(|e| match e {
+                SchemaError::Malformed {
+                    key: "judged_kinds",
+                    detail,
+                } => Some(detail.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("a malformed judged_kinds: {errs:?}"));
+        assert!(
+            detail.contains("rule") && detail.contains("law") && detail.contains("gotcha"),
+            "{detail}"
+        );
+        assert!(laws("judged_kinds: law\n").is_err(), "not a list");
     }
 
     #[test]
