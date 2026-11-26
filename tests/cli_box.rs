@@ -4383,6 +4383,159 @@ fn decisions_repo() -> Fixture {
     fx
 }
 
+// ---- the `entry` object of the usage row of a verb that edits an anchored entry ----------------
+
+/// A box that anchors `law` and holds `note` as a kind it does not anchor.
+const LAW_BOX: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [law, note]\nanchored_kinds: [law]\nstatuses: {new: open, in-force: deferred, superseded: terminal, dropped: terminal}\ninitial_status: new\n---\nBody.\n";
+
+/// The box `l`, committed, with a git identity: one law anchored on `beta` and one note, both filed
+/// through `add` (the door gives them a catalog row). The code under `beta` then changes, so the
+/// anchor is stale. Returns the fixture and the keys of the law and of the note.
+fn law_repo() -> (Fixture, String, String) {
+    let fx = repo_fixture();
+    for (k, v) in [
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&fx.root, &["config", k, v]);
+    }
+    let hooks = fx.root.join(".git/no-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(&fx, "docs/boxes/l/l/readme.md", LAW_BOX);
+    commit_all(&fx);
+    let file = |args: &[&str], body: &str| {
+        let out = boxed_stdin(&fx, args, body);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+        shown.lines().next().unwrap().to_string()
+    };
+    let law = file(
+        &[
+            "l",
+            "add",
+            "--kind",
+            "law",
+            "--title",
+            "Keep it",
+            "--text",
+            "body",
+            "-",
+            "--anchor",
+            "src/lib.rs#beta",
+        ],
+        "Rule text.\n",
+    );
+    let note = file(
+        &[
+            "l", "add", "--kind", "note", "--title", "A note", "--text", "body", "-",
+        ],
+        "Note text.\n",
+    );
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    (fx, law, note)
+}
+
+/// The args of an `edit` that replaces `old` by `new` in the entry `entry` of the box `l`.
+fn edit_args<'a>(entry: &'a str, old: &'a str, new: &'a str) -> [&'a str; 7] {
+    ["l", "edit", entry, "--old", old, "--new", new]
+}
+
+#[test]
+fn an_edit_of_a_stale_law_records_the_entry_in_its_usage_row() {
+    let (fx, law, _) = law_repo();
+    with_usage_db(&fx);
+    let out = boxed_in(
+        &fx,
+        Some("sess-law"),
+        &edit_args(&law, "Rule text", "Rule changed"),
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0].input["entry"],
+        serde_json::json!({
+            "kind": "law",
+            "status_from": "new",
+            "status_to": "new",
+            "anchors_before": "stale",
+            "anchors_after": "stale"
+        }),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn reaffirm_of_a_stale_law_records_fresh_after() {
+    let (fx, law, _) = law_repo();
+    // `reaffirm` hashes the anchor at HEAD, so the changed code is committed first.
+    commit_all(&fx);
+    with_usage_db(&fx);
+    let out = boxed_in(&fx, Some("sess-law"), &["l", "reaffirm", &law]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(
+        rows[0].input["entry"]["anchors_before"], "stale",
+        "{rows:?}"
+    );
+    assert_eq!(rows[0].input["entry"]["anchors_after"], "fresh", "{rows:?}");
+}
+
+#[test]
+fn a_refused_edit_of_a_law_still_writes_a_row_with_equal_statuses() {
+    let (fx, law, _) = law_repo();
+    with_usage_db(&fx);
+    let out = boxed_in(
+        &fx,
+        Some("sess-law"),
+        &edit_args(&law, "text that is not there", "x"),
+    );
+    assert_ne!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let entry = &rows[0].input["entry"];
+    assert_eq!(entry["status_from"], "new", "{rows:?}");
+    assert_eq!(entry["status_to"], "new", "{rows:?}");
+}
+
+#[test]
+fn a_verb_on_an_unanchored_kind_writes_the_row_without_an_entry_object() {
+    let (fx, _, note) = law_repo();
+    with_usage_db(&fx);
+    let out = boxed_in(
+        &fx,
+        Some("sess-law"),
+        &edit_args(&note, "Note text", "Note changed"),
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].input.get("entry").is_none(), "{rows:?}");
+}
+
+#[test]
+fn without_a_usage_db_the_run_writes_no_row_and_prints_the_same() {
+    let (plain, plain_law, _) = law_repo();
+    let (recorded, recorded_law, _) = law_repo();
+    with_usage_db(&recorded);
+    // The two repositories file their law on the same day, so the keys are equal.
+    assert_eq!(plain_law, recorded_law);
+    let args = edit_args(&plain_law, "Rule text", "Rule changed");
+    let a = boxed_in(&plain, Some("sess-law"), &args);
+    let b = boxed_in(&recorded, Some("sess-law"), &args);
+    assert!(!plain.root.join(".codescout/usage.db").exists());
+    assert_eq!(a.status.code(), b.status.code());
+    assert_eq!(text(&a.stdout), text(&b.stdout));
+    assert_eq!(box_rows(&recorded).len(), 1);
+}
+
 #[test]
 fn a_decision_whose_key_is_also_a_plan_file_stem_is_still_judged_suspect() {
     let fx = decisions_repo();

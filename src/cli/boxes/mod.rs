@@ -1055,16 +1055,22 @@ fn box_result(verb: &str, code: i32, reason: &str) -> anyhow::Result<serde_json:
 
 /// Write the `call:box` row of a run, after the run and before its output is printed. It never
 /// changes the run: a failure to write goes to `tracing::warn!`, and no `usage.db` means no row.
+/// `before` is the snapshot of the entry an editing verb was about to change
+/// ([`entry_facts::before`]); the row then carries the `entry` object.
 fn record_box_run(
     args: &BoxArgs,
     done: &Evaluated,
     started_at: &str,
     elapsed: std::time::Duration,
     cc_session_id: Option<&str>,
+    before: Option<&entry_facts::Snapshot>,
 ) {
-    let (Some(input), Some(root)) = (usage_input(args), done.root.as_deref()) else {
+    let (Some(mut input), Some(root)) = (usage_input(args), done.root.as_deref()) else {
         return;
     };
+    if let Some(before) = before {
+        input["entry"] = entry_facts::object(root, before);
+    }
     let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
     let verb = input["verb"].as_str().unwrap_or_default();
     let result = box_result(verb, done.outcome.code, &done.reason);
@@ -1105,6 +1111,11 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     // skeleton comes first: the sweep and the view then see what it made.
     let skeleton_lines = skeleton::ensure(&args, &cwd).await;
     let sweep_lines = pending::sweep(&args, &cwd).await;
+    // The entry an editing verb is about to change, read before the verb runs (best effort: `None`
+    // leaves the usage row as it was).
+    let before = usage_input(&args)
+        .zip(project_root(&args, &cwd).ok())
+        .and_then(|(input, root)| entry_facts::before(&root, &input));
     let mut done = if is_make(&args) {
         make_run(&args, &cwd, &session).await
     } else if is_write(&args) {
@@ -1132,6 +1143,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         &started_at,
         timer.elapsed(),
         session.id.as_deref(),
+        before.as_ref(),
     );
     let out = done.outcome;
     let mut stdout = std::io::stdout();
