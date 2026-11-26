@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: landed
 title: codescout-embed gained public API in 37 commits since v0.15.0 but is still version 0.2.0, so codescout cannot be published against it
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
+- '2026-11-26 open -> landed codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
 related:
 - '2026-11-23-the-packaged-crate-does-not-compile-18-scripts-files-are'
 severity: high
-status_since: 2026-11-23
+status_since: 2026-11-26
 ---
 
 **Summary:** `Cargo.toml:68` depends on `codescout-embed = { path = "crates/codescout-embed", version = "0.2.0" }`. A packaged `codescout` replaces the path with the crates.io `codescout-embed` 0.2.0, which lacks API that `codescout` now uses. The in-tree crate still says `version = "0.2.0"`, so `cargo publish -p codescout-embed` (`docs/RELEASE.md:57`, "FIRST, only if it changed") would be refused as an already-uploaded version. Nothing checks this before a release.
@@ -34,5 +35,7 @@ error[E0425]: cannot find value `CONNECT_FAILED_MARKER` in crate `codescout_embe
 **Fix:** the bump is done in `3b53ed2e6` (2026-11-25): `codescout-embed` 0.2.1 and `Cargo.toml:68` requires 0.2.1. Checked first: from `v0.15.0` to HEAD the crate removed no public item (`git diff` shows one `-pub` line, `pub use embedder::{Embedder, Embedding}`, which is re-exported again with four more names), so the change is additive. Still open: the durable guard below, and publishing, which stays a release action. Original plan: bump `codescout-embed` (0.2.0 to 0.2.1 if the change is only additive, else 0.3.0) and the requirement in `Cargo.toml:68`, and publish it first at the next release. A durable guard: a release-time check that builds the packaged `codescout` against the published `codescout-embed`, or a test that fails when `crates/codescout-embed` changed since the last tag while its version did not.
 
 **Tests added:** none yet; no guard exists.
+
+**Re-checked on HEAD 79e37d6ef (2026-11-26):** `crates/codescout-embed/Cargo.toml:3` and `Cargo.toml:68` both say 0.2.1. `cargo search codescout-embed` still lists 0.2.0, so 0.2.1 is not published. `git rev-list --count v0.15.0..HEAD -- crates/codescout-embed` now prints 39. A grep of `scripts`, `tests` and `docs/RELEASE.md` finds no check that compares the crate version with the last tag. `tests/packaged_includes.rs` covers `include_str!` paths only.
 
 **Resume:** the operator publishes `codescout-embed` 0.2.1 first at the next release (`docs/RELEASE.md:57`). Then build the guard, or close the bug as mitigated.
