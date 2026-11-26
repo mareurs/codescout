@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 SCRIPT = (
     Path(__file__).resolve().parents[1]
-    / "docs/boxes/runtime/probes/files/2026-11-26-how-coupled-is-the-code-across-declared-populations-edges"
+    / "docs/boxes/knowledge/probes/files/2026-11-26-how-coupled-is-the-code-across-declared-populations-edges"
     / "architecture-boundary-probe.py"
 )
 SPEC = importlib.util.spec_from_file_location("architecture_boundary_probe", SCRIPT)
