@@ -605,6 +605,7 @@ fn doc_create_records_the_created_file() {
 #[test]
 fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
     let fx = fixture();
+    opt_in(&fx);
     box_with_verb(
         &fx,
         "st",
@@ -2027,6 +2028,7 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
 #[test]
 fn box_check_guides_helper_scripts_to_entry_files_and_reports_invalid_entries() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let root = boxed(&fx, &["new", "runtime", "--title", "Runtime"]);
     assert_eq!(root.status.code(), Some(0), "{}", text(&root.stdout));
     let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "Notes"]);
@@ -4636,6 +4638,13 @@ const LAW_BOX: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [law, note]
 /// anchor is stale. Returns the fixture and the keys of the law and of the note.
 fn law_repo_with(readme: &str) -> (Fixture, String, String) {
     let fx = repo_fixture();
+    // Opted in to the derived index: the box writes below go through `doc`, which refuses a
+    // checkout that has not committed the line (E7c-1, R1).
+    std::fs::write(
+        fx.root.join(".gitignore"),
+        ".hidden/\n/.codescout/derived.db*\n",
+    )
+    .unwrap();
     for (k, v) in [
         ("user.name", "t"),
         ("user.email", "t@example.com"),
@@ -5299,6 +5308,7 @@ fn the_root_decisions_and_timeline_cover_every_box_and_an_ended_stream() {
 #[test]
 fn close_superseded_works_for_a_decision_of_an_ended_stream_where_check_names_it() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let stream = DECISION_BOX.replace(
         "lifetime: ledger\n",
         "lifetime: stream\nexit_when: it ships\n",
@@ -9023,6 +9033,7 @@ fn regression_box_show_root_miss_teaches_the_scoped_read_after_find() {
 #[test]
 fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box(&fx);
     let hook = fx.root.join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
@@ -9067,6 +9078,7 @@ fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
 #[test]
 fn regression_box_flush_uses_the_native_codex_root_for_a_batched_write() {
     let fx = fixture();
+    opt_in(&fx);
     committing_box_as(&fx, "batched");
     let codex = |args: &[&str]| {
         box_command_with(&fx, &fx.root, None, args, &[])

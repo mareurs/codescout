@@ -4155,7 +4155,13 @@ mod tests {
             .find(|l| l.starts_with("status_since:"))
             .unwrap_or_else(|| panic!("no status_since: {text}"))
             .to_string();
-        std::fs::write(&path, text.replace(&old_line, "status_since: 2026-11-01")).unwrap();
+        // The answer names the file by its path below the checkout, as `read` resolves it.
+        let root = FIXTURE_ROOT.with(|r| r.borrow().clone());
+        std::fs::write(
+            root.join(&path),
+            text.replace(&old_line, "status_since: 2026-11-01"),
+        )
+        .unwrap();
 
         box_set(
             &door(&fx).await,
