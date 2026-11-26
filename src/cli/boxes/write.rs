@@ -5365,6 +5365,12 @@ mod tests {
             lines[1].starts_with("related: 2026-11-01-pick-a [anchor];"),
             "{out:?}"
         );
+        assert!(
+            r.path()
+                .join(format!("docs/boxes/k/k/{}.md", lines[0].trim()))
+                .exists(),
+            "the second entry is filed beside the holder: {out:?}"
+        );
     }
 
     #[tokio::test]
