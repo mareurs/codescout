@@ -32,6 +32,10 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use rusqlite::Connection;
+
+/// sqlite-vec's own ceiling on `k` in a KNN query (`SQLITE_VEC_VEC0_K_MAX`); a larger `k` is an error.
+// cap-class: NOT_A_CAP — an external engine limit on the neighbour count fetched before the post-filter; the page is still cut at `limit`
+const VEC0_K_MAX: usize = 4096;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -281,7 +285,13 @@ impl CodeVectorStore for SqliteVecCodeStore {
                 WHERE v.embedding MATCH vec_f32(?1) AND k = ?3 AND c.project_id = ?2
                 ORDER BY v.distance",
         )?;
-        let mut k = limit;
+        // Exclusions usually need headroom: start at 4x, as the fixed version did.
+        let mut k = if exclude_languages.is_empty() && exclude_paths.is_empty() {
+            limit
+        } else {
+            limit.saturating_mul(4)
+        }
+        .min(VEC0_K_MAX);
         loop {
             let rows = stmt
                 .query_map(
@@ -312,11 +322,11 @@ impl CodeVectorStore for SqliteVecCodeStore {
                 })
                 .map(|(_, hit, _)| hit)
                 .collect();
-            if kept.len() >= limit || fetched < k {
+            if kept.len() >= limit || fetched < k || k >= VEC0_K_MAX {
                 kept.truncate(limit);
                 return Ok(kept);
             }
-            k = k.saturating_mul(2).max(1);
+            k = k.saturating_mul(2).max(1).min(VEC0_K_MAX);
         }
     }
 
@@ -873,6 +883,47 @@ mod tests {
         assert_eq!(hits.len(), 2, "12 non-excluded chunks exist: {hits:?}");
         assert!(hits.iter().all(|h| !excluded.contains(&h.file_path)));
         assert_eq!(hits[0].file_path, "f8.rs", "nearest live chunk first");
+    }
+
+    /// sqlite-vec refuses any `k` above 4096 ("k value in knn query too large").
+    /// With every chunk excluded and more than 4096 stored, the doubling loop must
+    /// stop at the ceiling and return what it has, not error.
+    #[tokio::test]
+    async fn the_k_loop_stops_at_the_vec0_ceiling_instead_of_erroring() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+        let chunks: Vec<_> = (0..4100)
+            .map(|i| {
+                let off = 0.0001 * i as f32;
+                (
+                    payload(
+                        &format!("p:f{i}.rs:h{i}"),
+                        "proj",
+                        &format!("f{i}.rs"),
+                        "rust",
+                        &format!("h{i}"),
+                    ),
+                    embed(vec![1.0 - off, off]),
+                )
+            })
+            .collect();
+        store.upsert_chunks("c", &chunks).await.unwrap();
+        let excluded: Vec<String> = (0..4100).map(|i| format!("f{i}.rs")).collect();
+        let hits = store
+            .query(
+                "c",
+                "proj",
+                &[1.0, 0.0],
+                &empty_sparse(),
+                2,
+                3.0,
+                true,
+                &[],
+                &excluded,
+            )
+            .await
+            .expect("a k above the vec0 ceiling must never reach sqlite-vec");
+        assert!(hits.is_empty(), "every chunk is excluded: {hits:?}");
     }
 
     #[tokio::test]

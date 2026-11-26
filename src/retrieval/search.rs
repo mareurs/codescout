@@ -92,7 +92,7 @@ pub struct SearchPage {
 
 /// Upper bound on the extra fetches `search_in` makes when dropping archived hits
 /// leaves a page short. Each round doubles the candidate count.
-// cap-class: NOT_A_CAP — bounds refetch rounds, not results; a page still ends at `opts.limit` and `SearchPage::hidden_archived` reports what the rule dropped
+// cap-class: NOT_A_CAP — bounds refetch rounds, not results; after the last round a page can still end short, and `SearchPage::hidden_archived` then says archived chunks were left out
 const ARCHIVED_REFETCH_ROUNDS: usize = 3;
 
 /// A single search result returned by any `search_*` method.
@@ -229,13 +229,27 @@ impl RetrievalClient {
             }
             // A store that returned fewer rows than asked holds nothing more.
             let exhausted = fetched.len() < fetch;
-            let fetched_len = fetched.len();
-            let kept: Vec<Hit> = fetched
-                .into_iter()
-                .filter(|h| !crate::retrieval::archived::is_archived_path(&h.file_path))
-                .collect();
-            let hidden = fetched_len - kept.len();
-            if kept.len() >= opts.limit || exhausted || round >= ARCHIVED_REFETCH_ROUNDS {
+            // `hidden` counts the archived hits that ranked above the last hit of the
+            // page: those displaced a live result. Archived hits below it would change
+            // nothing, so `include_archived=true` would not alter the page.
+            let mut kept: Vec<Hit> = Vec::new();
+            let (mut archived_total, mut hidden) = (0usize, 0usize);
+            for h in fetched {
+                if crate::retrieval::archived::is_archived_path(&h.file_path) {
+                    archived_total += 1;
+                    if kept.len() < opts.limit {
+                        hidden += 1;
+                    }
+                } else {
+                    kept.push(h);
+                }
+            }
+            // With nothing archived in the window, another fetch cannot change the page.
+            if kept.len() >= opts.limit
+                || exhausted
+                || archived_total == 0
+                || round >= ARCHIVED_REFETCH_ROUNDS
+            {
                 break (kept, hidden);
             }
             round += 1;
@@ -1063,6 +1077,43 @@ mod archived_filter_tests {
         let page = c.search_code("p", "q", SearchOpts::new(3)).await.unwrap();
         assert!(page.hits.is_empty());
         assert_eq!(store.requests().len(), 1 + ARCHIVED_REFETCH_ROUNDS);
+    }
+
+    #[tokio::test]
+    async fn hidden_archived_counts_only_hits_that_displaced_the_page() {
+        // The archived hit ranks below the third live hit: it displaced nothing, so
+        // `include_archived=true` would return the same page. Reporting it as hidden
+        // would send the agent on a pointless second call.
+        let store = CannedStore::new(vec![
+            hit("a", "src/a.rs"),
+            hit("c", "src/c.rs"),
+            hit("e", "src/e.rs"),
+            hit("x", "docs/archive/x.md"),
+        ]);
+        let c = client(store);
+        let page = c.search_code("p", "q", SearchOpts::new(3)).await.unwrap();
+        assert_eq!(ids(&page), ["a", "c", "e"]);
+        assert_eq!(page.hidden_archived, 0);
+    }
+
+    #[tokio::test]
+    async fn a_fetch_smaller_than_the_limit_is_not_refetched_when_nothing_was_archived() {
+        let hits: Vec<Hit> = (0..20)
+            .map(|i| hit(&format!("live{i}"), "src/x.rs"))
+            .collect();
+        let store = CannedStore::new(hits);
+        let c = client(store.clone());
+        let opts = SearchOpts {
+            overfetch: 5,
+            ..SearchOpts::new(10)
+        };
+        let page = c.search_code("p", "q", opts).await.unwrap();
+        assert_eq!(page.hits.len(), 5);
+        assert_eq!(
+            store.requests(),
+            [5],
+            "no hit was archived, so a refetch cannot change the page"
+        );
     }
 
     #[tokio::test]
