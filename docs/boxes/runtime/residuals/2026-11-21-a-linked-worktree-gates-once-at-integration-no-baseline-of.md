@@ -3,7 +3,7 @@ kind: entry
 status: open
 title: 'A linked worktree gates once, at integration: no baseline of integration-gate reds exists, so count them before keeping, extending or reverting it'
 anchors:
-- docs/conventions/gate-ordering.md sha256:74364e4ab92cbcf64e6829b5bece07fc5ba9c4129393a82e1b93dcbd955f7985
+- docs/conventions/gate-ordering.md sha256:6a8c91f80c8e59438e95ef9027f831fbb678c50d17e12fc96af7b6bca02dfcf5
 created: 2026-11-21
 direction: box
 entry_kind: decision
@@ -11,8 +11,9 @@ log:
 - '2026-11-21 open created codescout:b6cd198c-8280-4006-a34f-b121939c5779'
 - '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-23 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+- '2026-11-26 open confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 source: operator decision 2026-11-21, f7852c214 and ac236872e
-status_since: 2026-11-23
+status_since: 2026-11-26
 ---
 
 **Decision, operator 2026-11-21, "for now".** A linked worktree commits on the targeted tests (`scripts/with-slot.sh cargo test`). It runs the full gate once, at integration, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only`. The shared checkout is unchanged. Landed on `experiments` in `f7852c214` and `ac236872e`.
