@@ -931,14 +931,6 @@ const ANCHOR_FALSE_POSITIVES: &[AnchorFalsePositive] = &[
         tool: "cfg",
         snippet: "#[cfg(feature = \"http\")]",
     },
-    // "`sorted(x, key=f)` counts" — Python's builtin, quoted as a worked example of a callback
-    // shape in a probe's own doc row. The row is hundreds of characters long, which is why the
-    // match runs against `Cite::source` and not the 110-character `Cite::text`.
-    AnchorFalsePositive {
-        file: "docs/PROBES.md",
-        tool: "sorted",
-        snippet: "`sorted(x, key=f)` counts",
-    },
     // `doc.find_iter(kind="bug", ...)` in the scripting guide's worked example: a method of the
     // Python helper behind `codescout py`, not a tool. The `doc` tool's one `find` action is
     // `doc.find`; `find_iter` pages that action client-side.

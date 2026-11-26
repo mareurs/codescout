@@ -174,8 +174,8 @@ premise that every addition falsifies.
   it, paying out in reverse: a survival at one site explained by the fix at another. And the
   claim it falsifies is the one a bug file naturally writes — **independence of causes does not
   transfer to independence of repairs** (measured 2026-09-16, `fbddd86d`; the author had derived
-  the independence by reading, which cannot separate them). Index row and every caveat →
-  [`docs/PROBES.md`](docs/PROBES.md).
+  the independence by reading, which cannot separate them). The probe and every caveat →
+  `codescout box quality/probes show 2026-11-26-does-a-guard-detect-the-defect-it-names`.
 - **A red is evidence for the assertion that PRODUCED it and for no other — least of all its own
   replacement.** The laws above are about what an assertion cannot DETECT; this is about what a
   red licenses you to believe about a DIFFERENT one, and the two come apart at a single site.

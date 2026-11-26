@@ -73,7 +73,7 @@ CHECK 3 of `scripts/pre-commit-ledger-counts.py`.
 
 ## 0. Look for the instrument before you measure
 
-Open `docs/PROBES.md` first. It lists every measurement instrument and its blind spot. Three
+Open the probes first (`codescout box quality/probes list`, and `docs/PROBES.md` for the laws on reading a number). Each entry is an instrument and its blind spot. Three
 matter for a gate change:
 
 | Question | Instrument |
@@ -143,8 +143,8 @@ carefully.
   refused them and nothing pinned the backticks. Repair the mutant to remove one rule only, then add
   the case that was missing.
 - **A case that is refused by two rules pins neither.** Give each case exactly one defect.
-- A survivor has three readings (untested, unreachable, inert); see the `mutation-probe.sh` row in
-  `docs/PROBES.md`.
+- A survivor has three readings (untested, unreachable, inert); see the `mutation-probe.sh` entry of `quality/probes`
+  (`codescout box quality/probes show 2026-11-26-does-a-guard-detect-the-defect-it-names`).
 
 ## 5. Make the text and the check one thing
 
@@ -167,7 +167,7 @@ Every refusal prints the exact remedy and the valid values.
 
 - Tightening at commit time only: fires late, spans two files, can be skipped, and is not run in CI.
 - A rule whose shape lives only in a refusal message.
-- Measuring with a scratch script when `docs/PROBES.md` has an instrument.
+- Measuring with a scratch script when a probe entry has an instrument (`codescout box quality/probes list`).
 - A fixture helper copied into another test file. The corpus writers and their three traps (the hook
   refuses on `len(index_rows) <= 10`, a slug with a digit is silently not a slug, and the roster and the
   class files are separate surfaces) live once, in `tests/lib/ledger-corpus.sh`. `source` it. It was

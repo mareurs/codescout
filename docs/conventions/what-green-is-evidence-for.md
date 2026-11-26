@@ -316,7 +316,7 @@ Task 2) from `a_p50_session_stays_under_the_committed_guide_byte_ceiling`, which
 this section originally measured: `shape_total` now sums every block after the primary, not
 only guide-marked ones, so the asserted total also folds in a fixed 244 B of `post_process`'s
 onboarding hints present in this fixture — `total = 12,116` against `CEILING = 12_244` (see
-`docs/PROBES.md` and the spec's § *Measurements this spec rests on* for the current
+`quality/probes` and the spec's § *Measurements this spec rests on* for the current
 mechanism and why 12,116 B is itself a floor of a real session's total). `total > 0` is a sum
 of six non-negative addends, so it fails only if **all six** are zero — insensitive to five of
 them by construction. That much is a proof rather than a measurement.
@@ -702,7 +702,7 @@ Confidence was highest exactly where the evidence had lapsed.
 
 **The remedy is one line, and it is not "be careful":** treat any edit to an assertion as
 invalidating its red, and re-run the mutation. On this checkout that is
-`./scripts/mutation-probe.sh` at ~11 s per run (`docs/PROBES.md` carries the cost and the
+`./scripts/mutation-probe.sh` at ~11 s per run (its entry in `quality/probes` carries the cost and the
 caveats). What it cannot be answered by is re-reading at any level of attention — both forms
 read as correct, which is the whole difficulty.
 

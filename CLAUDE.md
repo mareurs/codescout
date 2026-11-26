@@ -28,7 +28,7 @@ A line earns residency here only if a session that never opens another doc would
 
 ## Testing Discipline — what a green suite is evidence for
 
-The laws for reading a green or red result → [`docs/conventions/testing-discipline.md`](docs/conventions/testing-discipline.md); their derivations → [`docs/conventions/what-green-is-evidence-for.md`](docs/conventions/what-green-is-evidence-for.md). Run mutation tests with `./scripts/mutation-probe.sh` ([`docs/PROBES.md`](docs/PROBES.md)).
+The laws for reading a green or red result → [`docs/conventions/testing-discipline.md`](docs/conventions/testing-discipline.md); their derivations → [`docs/conventions/what-green-is-evidence-for.md`](docs/conventions/what-green-is-evidence-for.md). Run mutation tests with `./scripts/mutation-probe.sh` (probe entry in `quality/probes`).
 
 ## Bug Tracking
 
@@ -74,5 +74,5 @@ A verb is code this repository maintains: it has a test, changes with its box, a
 
 ## Docs
 
-- [`docs/PROBES.md`](docs/PROBES.md) — every measurement instrument and its blind spot; check it before answering with a number.
+- [`docs/PROBES.md`](docs/PROBES.md) — the probes are box entries (`codescout box quality/probes list`); its laws say how to read a number. Check both before quoting one.
 - [`docs/conventions/cross-machine-catalog-resume.md`](docs/conventions/cross-machine-catalog-resume.md) — run after pulling onto a machine that has not been building codescout.
