@@ -36,7 +36,7 @@ LEDGERS = {
     "review-catches": dict(artifact="3fc46942aafb886e", file="docs/trackers/review-catches.md",
                            home="quality", kind="catch", status_from="promotion", empty="pending"),
     "provenance-subsystem": dict(artifact="e12cd7e0060ed9b8", file="docs/trackers/provenance-subsystem.md",
-                                 home="knowledge", kind="item", status_from="status", empty="open"),
+                                 home="knowledge", kind="item", kind_from="type", status_from="status", empty="open"),
     "open-issue-work-queue": dict(artifact="9a892c2a5976e296", file="docs/trackers/open-issue-work-queue.md",
                                   home="runtime", kind="task", status_from="status", empty="open"),
 }
@@ -119,6 +119,12 @@ def title_of(i, row, sec):
     return f"{i}: {t}".rstrip(": ")
 
 
+def kind_of(L, row):
+    """The entry kind: the params field named by `kind_from` when the ledger has one, else its one kind."""
+    k = L.get("kind_from")
+    return str((row or {}).get(k) or L["kind"]).strip().lower() if k else L["kind"]
+
+
 def present(L):
     found = {}
     if L["box_dir"].is_dir():
@@ -172,7 +178,7 @@ def run(name, L, mode):
             if i in have:
                 continue
             args = ["codescout", "box", L["box"], "add", "--title", title_of(i, rs.get(i), secs.get(i)),
-                    "--kind", L["kind"], "--status", mapping[i], "--text", "body", "-"]
+                    "--kind", kind_of(L, rs.get(i)), "--status", mapping[i], "--text", "body", "-"]
             p = subprocess.run(args, input=body_of(L, i, rs.get(i), secs.get(i)), capture_output=True, text=True)
             if p.returncode != 0:
                 print(f"{i}: add failed: {p.stdout.strip()} {p.stderr.strip()[-300:]}")
@@ -190,6 +196,8 @@ def run(name, L, mode):
             text = f.read_text()
             if not re.search(rf"^status: {re.escape(mapping[i])}$", text, re.M):
                 bad.append(f"{i}: status is not {mapping[i]}")
+            if not re.search(rf"^entry_kind: {re.escape(kind_of(L, rs.get(i)))}$", text, re.M):
+                bad.append(f"{i}: entry kind is not {kind_of(L, rs.get(i))}")
             if body_of(L, i, rs.get(i), secs.get(i)) not in text:
                 bad.append(f"{i}: body differs")
         print(f"{name}: {len(ids) - len({b.split(':')[0] for b in bad})} of {len(ids)}")
