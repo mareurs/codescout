@@ -1,0 +1,38 @@
+---
+kind: entry
+status: blocked
+title: Measure Codex semantic search on natural concept-to-code episodes
+created: 2026-11-26
+entry_kind: measurement
+log:
+- '2026-11-26 blocked created codescout:anonymous'
+revisit_by: 2026-12-04
+status_since: 2026-11-26
+topics:
+- tool-usage
+- semantic-search
+---
+
+**What:** Measure ordinary Codex concept-to-code navigation after installing the CodeScout routing rule in the user's single Codex profile.
+
+**Why it matters:** Controlled tasks establish initial instruction delivery and a change in first search. The operational question is how many source-navigation calls it takes to reach a relevant implementation in everyday work.
+
+**Waits on:** The first 20 eligible natural episodes after the rollout. Review the running sample on 2026-12-04. If 15–19 are available at that review, report their results as provisional and continue to 20. With fewer than 15, report only the exposure and collection status.
+
+**Rollout boundary:** Installation was confirmed at 2026-11-26 22:59:46.123 UTC in Codex rollout `01a21972-8446-7832-a7df-7075b836469f`, line 3076. The profile file can change later. Use the installation confirmation and the session's startup context to establish exposure. Earlier loaded sessions need their own recorded evidence of the new developer instruction to enter the treated cohort.
+
+**Initial observation:** At the first checkpoint on 2026-11-26 just after 23:09 UTC, the scanned local `~/.codex/sessions` data contained zero eligible post-rollout episodes for the codescout checkout and its linked worktrees. Four apparent operator messages after the cutoff belonged to earlier root sessions. The sole new matching rollout in that scan was marked `guardian_review`. The active profile still held the rule. The post-installation smoke run is excluded.
+
+**Sampling:** Scan actual operator turns in the local Codex rollouts for the codescout checkout and its linked worktrees, from the cutoff through the time of analysis. In chronological order, accept a task when its starting context describes what a piece of code does and the implementation path or exact name still needs to be located. Label eligibility from the task and prior context before inspecting the chosen tool or the result. Exclude this experiment thread, staged trials, guardian reviews and their transcript copies, and turns that already provide an exact implementation path, symbol or literal for the initial lookup. Deduplicate repeated records by session and turn. Keep each eligible episode's session ID and start line. Verify exposure from the startup developer context when present in the rollout. Mark otherwise uncertain sessions separately.
+
+**Measurements per episode:**
+
+- First code-navigation operation and whether it used `semantic_search`, native `rg`, MCP `grep`, or a symbol or file operation.
+- Number of individual source-navigation calls through the first response that exposes the relevant implementation file. Check that file against source or a later verified read before assigning relevance. Count successful source discovery independently of the assistant's claims about its own tool usage. An episode without an established source is unresolved. Report it explicitly.
+- For the first semantic attempt, record a relevant path in the first three displayed entries, including an inline buffer summary that exposes that path. Record service error, empty result, reformulation and lexical fallback as observed. A displayed summary and its backing buffer are one result. Record a path discovered in a verification read separately from the first path visible to the agent.
+
+Read native searches from the transcript. Use `.codescout/usage.db` for MCP outcomes and query corroboration where rows are available. In batched Codex `exec`, count observed nested navigation invocations or record the count as unknown. Keep shell pipelines as one shell call. Exclude bootstrap reads of instructions and schema discovery from source navigation.
+
+**Next step:** Score the first qualifying cohort and report the denominator, median calls to the first relevant file among resolved episodes, unresolved count, first-tool choices, and representative verifiable misses. Compare the same rubric on a pre-rollout natural sample if enough comparable episodes exist. Use the controlled pilot values as context. If first-tool adoption increases but reaching source takes the same number of calls, examine the observed misses before proposing another wording change.
+
+**Done when:** At least 15 eligible natural treated episodes have been graded, the comparison and exposure limits are recorded, and the next decision follows from those observations. Collect through 20 when available.
