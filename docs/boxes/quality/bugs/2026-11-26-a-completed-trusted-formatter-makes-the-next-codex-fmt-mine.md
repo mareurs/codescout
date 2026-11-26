@@ -38,9 +38,11 @@ The recorded successful formatter has the generic negotiated `fence_capability: 
 
 The same-process replay had one journal and four wrapper receipts. The cold replay had two sealed journals and the resumed proof covered the same four wrappers. Both second formatter calls had exit 1 with the same checkpoint refusal and preserved the fresh MCP edit.
 
+A disposable stdio proxy then attached an inert `_meta` marker to the first successful formatter result. The real Codex binary preserved it in the sealed `mcp_outcome` with the same key and payload. The second formatter still refused the prior shell effect. This verifies metadata transport without establishing a formatter attestation.
+
 ## Fix
 
-Pending. Carry a versioned receipt in Codescout's MCP result metadata for an exact foreground formatter that completes successfully under the validated native lease and trusted script closure. Bind the receipt to the invocation and checkout. Codex's native recorder serializes the MCP result and its transport retains result metadata in source. Verify that boundary in a live replay. A later proof can treat this verified formatting pass as preserving previously established ownership. A command name, stdout message or generic fence capability alone must never certify an earlier shell effect.
+Pending. Carry a versioned receipt in Codescout's MCP result metadata for an exact foreground formatter that completes successfully under the validated native lease and trusted script closure. Bind the receipt to the invocation and checkout. The existing Codex transport retained an inert MCP result marker in a live replay. The production receipt must come from the Codescout server's verified formatter path. A later proof can treat this verified formatting pass as preserving previously established ownership. A command name, stdout message or generic fence capability alone must never certify an earlier shell effect.
 
 ## Tests added
 

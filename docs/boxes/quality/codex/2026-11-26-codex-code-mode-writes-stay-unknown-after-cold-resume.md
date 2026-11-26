@@ -62,6 +62,10 @@ The paired local binaries formatted a tracked Rust file after one cold resume. T
 
 The proof uses the opt-in native Codex implementation. The stock Codex 0.172.0 result at the top of this entry still applies to histories without that protocol. The reader bounds a live proof to 16 prior epochs and their existing journal byte limit.
 
+## Consecutive formatter follow-up
+
+A live replay using the paired local builds formatted the first MCP edit, accepted a second edit, and then refused to format it both in the original process and after cold resume. The resumed checkpoint verified both sealed journals. The remaining gap is the first formatter's historical `run_command`, whose recorded result has no formatter-specific attestation. The second edit remained byte for byte in both runs. See [[2026-11-26-a-completed-trusted-formatter-makes-the-next-codex-fmt-mine]].
+
 ## Expected
 
 Report recovered authorship separately from completeness, and preserve both across resume. A positive ownership verdict for code mode requires a supported complete execution history.
