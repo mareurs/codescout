@@ -531,6 +531,7 @@ fn a_bare_name_two_boxes_hold_refuses_add_and_names_both() {
 fn a_bare_name_the_runtime_box_holds_files_the_entry_there() {
     let fx = fixture();
     identity_repo(&fx);
+    opt_in(&fx);
     let inbox = "---\ntitle: Inbox\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
     collection_at(&fx, "quality/inbox", inbox);
     collection_at(&fx, "runtime/inbox", inbox);
@@ -2306,6 +2307,7 @@ fn new_of_a_collection_name_another_box_holds_says_so() {
 #[test]
 fn new_of_a_collection_name_the_runtime_box_holds_says_the_bare_name_goes_there() {
     let fx = repo_fixture();
+    opt_in(&fx);
     let first = boxed(&fx, &["new", "worklog", "work/probes", "--title", "W"]);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let out = boxed(&fx, &["new", "worklog", "runtime/probes", "--title", "R"]);
@@ -4640,11 +4642,7 @@ fn law_repo_with(readme: &str) -> (Fixture, String, String) {
     let fx = repo_fixture();
     // Opted in to the derived index: the box writes below go through `doc`, which refuses a
     // checkout that has not committed the line (E7c-1, R1).
-    std::fs::write(
-        fx.root.join(".gitignore"),
-        ".hidden/\n/.codescout/derived.db*\n",
-    )
-    .unwrap();
+    opt_in(&fx);
     for (k, v) in [
         ("user.name", "t"),
         ("user.email", "t@example.com"),
