@@ -21,6 +21,8 @@ tool: usage.db call:box
 
 `src/cli/boxes/run_verb.rs` hands the commit-step reason to the recorder. `src/usage/door.rs` (`run_result`) flattens whitespace and takes the first 400 characters, so a long successful-hook preamble consumes the receipt ahead of the failing hook. The CLI's separate output can still carry the full diagnostic. Preserve the failing hook and its actionable detail in the bounded record, or mark the captured reason as partial. [FR-3](2026-11-10-usage-db-cannot-show-what-the-agent-saw.md) tracks broader telemetry visibility; this sample concerns the box commit-reason field.
 
+**Re-checked 2026-11-26 on HEAD 40f444b61:** commit `16704e431` ("Resolve FR-17 and FR-18") added `regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks` (`tests/cli_box.rs`): a pre-commit hook prints 10 passing checks, then a failing `dead-artifact-ids` hook; the test asserts that the recorded `error_msg` keeps `fix reference missing-id-123` and omits `Unrelated check 0`. It passes (1 passed, 0 failed). Not re-measured: the 11 refusals of the corpus below were not replayed, so the 413-character cut is not shown gone on a real refusal. Status stays `open` until `scripts/friction-probe.py` re-measures.
+
 **Query:** On `.codescout/usage.db`:
 
 ```sql
