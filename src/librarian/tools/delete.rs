@@ -165,7 +165,9 @@ async fn call_derived(
         )));
     }
     // `remove_file` on a path whose PARENT is a link out of the managed root deletes the OUTSIDE
-    // file (see the old arm): the same decision, on the target's own path.
+    // file, and the managed-root check above names a root without resolving links, so it cannot see
+    // that. It is the same decision `doc(update)`, `doc(create)` and `doc(move)` make
+    // (`refuse_catalogued_dir_outside_repo`), on the target's own path.
     if let Some(parent) = abs_path.parent() {
         crate::librarian::util::refuse_catalogued_dir_outside_repo(&roots, parent, "delete from")?;
     }
@@ -234,8 +236,10 @@ async fn call_derived(
         }
     };
 
-    // The vectors of the row that went, after the catalog delete (see the old arm). Reported
-    // `false` when there was no row to name them or no backend to ask.
+    // The vectors of the row that went, after the catalog delete: if the vector delete fails the
+    // caller gets an error and the row is already gone, which a re-run repairs, whereas the other
+    // order can delete vectors for a row that then survives. Only Qdrant needs the explicit delete
+    // (see `call`). Reported `false` when there was no row to name them or no backend to ask.
     let vectors_deleted = match (removed_id.as_deref(), ctx.artifact_store.as_ref()) {
         (Some(id), Some(store)) => {
             store
@@ -312,7 +316,7 @@ async fn call_gone(
         let existed = artifact::delete(&cat, &id)?;
         (id, existed)
     };
-    // The vectors of the row that went, after the catalog delete (see the old arm).
+    // The vectors of the row that went, after the catalog delete (see `call_derived`).
     let vectors_deleted = match ctx.artifact_store.as_ref() {
         Some(store) => {
             store
@@ -1034,7 +1038,7 @@ mod tests {
         assert!(artifact::get(&cat, ID).unwrap().is_none());
     }
 
-    /// The derived arm keeps the old arm's guard against a link in the PARENT of the file: a target
+    /// The derived arm refuses a link in the PARENT of the file: a target
     /// whose directory is a link out of the repository is refused, naming `rel_path`, and the file
     /// behind the link survives (E6a Task 3). The resolver already drops such a document from the
     /// index, so the guard is reached only by a target built by hand.

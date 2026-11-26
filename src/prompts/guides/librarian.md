@@ -247,8 +247,8 @@ A session in a linked git worktree reads the main checkout's catalog through an 
   document, `find` and `get` return the shadow, marked `"overlay": true`.
 - **Fork on first write.** The first write to a main artifact (`update` unless the checkout
   opted in, `event_create`, `augment`, `link`) copies it to a shadow row at the worktree
-  path, with its fork-time base; later writes land on the shadow. `delete` and `move` of a
-  main artifact are refused: act from the main checkout. `append_entry` never forks:
+  path, with its fork-time base; later writes land on the shadow. `move` of a
+  main artifact is refused: act from the main checkout. `append_entry` never forks:
   allocating an id on a main ledger is refused, with a hint to repeat the call with the main
   row's id and `workspace=<main root>`.
 - **Merge** with `librarian(action="merge_worktree", root=<worktree>, dry_run=true)`, then
@@ -305,9 +305,9 @@ Two consequences:
   to 20, `inbound_id_citation_count` gives the total.
 - Do not cache an id across a move: the old one stops resolving at once.
 
-`doc(action="delete", id=…)` must name an artifact under a managed workspace root. A missing
-file only drops the row, unless the checkout opted in. Prefer `move`: what `delete` removes
-from the catalog cannot be restored.
+`doc(action="delete", id=…)` needs a checkout that has opted in and names a document of it
+(a key, or the id of a document the index holds). When the file is already gone it drops only
+the row at that path. Prefer `move`: what `delete` removes from the catalog cannot be restored.
 
 ## Common Mistakes
 

@@ -48,7 +48,8 @@ fn repo_with_dir_link(link: &str) -> (TempDir, TempDir, ToolContext) {
     (outside, root, ctx)
 }
 
-/// [`repo_with_dir_link`] on an opted-in checkout, for the `doc(update)` tests (E7c-1): the
+/// [`repo_with_dir_link`] on an opted-in checkout, for the `doc(update)` and `doc(delete)` tests
+/// (E7c-1): the
 /// checkout's `link` is a symlink to a directory in a SEPARATE temp dir that holds `x.md`. Returns
 /// (outside, the checkout's temp dir, the checkout root, ctx).
 fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathBuf, ToolContext) {
@@ -199,8 +200,7 @@ async fn doc_delete_force_refuses_a_row_below_a_symlinked_directory_that_leaves_
         .expect_err("deleting through a link to an outside directory must be refused");
 
     assert!(
-        msg(&err).contains("not among this checkout")
-            || msg(&err).contains("name the document by its key"),
+        msg(&err).contains("not among this checkout"),
         "{}",
         msg(&err)
     );
@@ -221,20 +221,27 @@ async fn doc_delete_force_refuses_a_leaf_link_and_leaves_it_and_its_target() {
     std::fs::write(&victim, DOC).unwrap();
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("outward.md", DOC)]);
     let link = root.join("outward.md");
+    let hex = crate::librarian::tools::testfixture::id_at(&root, "outward.md");
+    let row = TestArtifactRowBuilder::new(&hex)
+        .with_abs_path(link.clone())
+        .with_kind("spec")
+        .build();
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&root),
-        &[],
+        &[row],
     );
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
 
-    for id in [
-        "outward".to_string(),
-        crate::librarian::tools::testfixture::id_at(&root, "outward.md"),
+    // By key the index holds no such document; by the id of its old row the file is named as a link.
+    for (id, refusal) in [
+        ("outward".to_string(), "has the key `outward`"),
+        (hex.clone(), "is a link or a file that is not UTF-8"),
     ] {
         let err = delete::call(&ctx, json!({"id": id, "force": true}))
             .await
             .expect_err("a link is not a document the index can hold");
+        assert!(msg(&err).contains(refusal), "{id}: {}", msg(&err));
         assert!(
             !msg(&err).contains(&root.display().to_string()),
             "{}",
@@ -2450,8 +2457,8 @@ mod door_table {
         );
     }
 
-    /// X1 through the tools: with P active, a row spelled `P/../Q/docs/x.md` is refused by every
-    /// verb, and Q's file is neither written, moved nor deleted.
+    /// X1 through the tools: with P active, a row spelled `P/../Q/docs/x.md` is refused by `doc(move)`,
+    /// and Q's file is neither written nor moved.
     #[tokio::test]
     async fn a_dotdot_spelling_cannot_reach_a_sibling_repository_through_any_verb() {
         let t = tempfile::tempdir().unwrap();
@@ -2511,7 +2518,7 @@ mod door_table {
         let ft = tempfile::tempdir().unwrap();
         let fp = canon(ft.path());
         git(&fp);
-        for f in ["docs/u.md", "docs/d.md", "plain.md"] {
+        for f in ["docs/u.md", "plain.md"] {
             file(&fp.join(f));
         }
         git(&fp.join("sub"));
@@ -2539,7 +2546,6 @@ mod door_table {
             );
         }
         assert_eq!(std::fs::read_to_string(fp.join("docs/u.md")).unwrap(), DOC);
-        assert!(fp.join("docs/d.md").exists());
         assert!(fp.join("plain.md").exists());
         assert!(!fp.join("docs/moved.md").exists());
         assert!(
