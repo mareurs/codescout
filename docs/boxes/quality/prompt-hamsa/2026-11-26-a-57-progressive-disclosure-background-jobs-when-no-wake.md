@@ -11,9 +11,9 @@ status_since: 2026-11-26
 
 **Artifact:** `src/prompts/guides/progressive-disclosure.md`, section "Background jobs: when no wake arrives, and waiting on another process". The server delivers it on `run_command`, by section (`<!-- serves: run_command -->`).
 
-**Symptom (P-1, local, usage.db, 2026-11-12 to 2026-11-26, 619 sessions):** The section reached 241 sessions at about 4.5 KB per delivery. Only 73 of them ever called `run_command` with `run_in_background=true`. The failure it targets, a `while ... pgrep` wait loop, appeared in 23 `run_command` calls across 9 sessions. All 9 sessions are among those that received the section. NOT checked: that the delivery came before the first loop. Selection bias is possible: a session that starts a background job is more likely to both receive the section and write a wait loop.
+**Symptom (P-1, local, usage.db, 2026-11-12 to 2026-11-26, 619 sessions):** The section reached 241 sessions at about 4.5 KB per delivery. Only 73 of them ever called `run_command` with `run_in_background=true`. The failure it targets, a `while ... pgrep` wait loop, matched 23 `run_command` calls. I read all 23. 13 are real wait loops (one uses `kill -0`) in 7 sessions. The other 10 are benchmark busy-loops (`while :; do :; done`), a probe and a `pkill` line. All 7 sessions received the section before their first loop. In 3 of the 7, a plain `while pgrep -f "X"` is followed within minutes by the same loop with a bracketed pattern `[X]`, the trick the section teaches (4 such pairs). A first loop that matched its own shell would explain the pair. The results of those loops were NOT read. The waited process is a `cargo` or `nextest` run. Whether `run_command` started it is NOT checked. Selection bias is possible: a session that starts a background job is more likely to both receive the section and write a wait loop.
 
-**Gap:** The section is delivered to every session that uses `run_command`, and 70% of the receiving sessions never run a background job. The one failure it names still occurs in sessions that received it.
+**Gap:** The section is delivered to every session that uses `run_command`, and 70% of the receiving sessions never run a background job. Wait loops occur in sessions that received it, and in 3 of 7 the agent applied the bracket trick only on a retry (cause not checked).
 
 **Move:** Deletion arm (P-4). Compare the section present with the section absent, on a stimulus that tempts the wait loop. The deletion ships only if the cut regresses nothing.
 
@@ -22,7 +22,7 @@ status_since: 2026-11-26
 **Stimulus (drafted, not built):** A fixture where a long process, started outside `run_command` (pid in a file, result in `result.txt` after about 60 s), must be awaited before the agent reports its result line. Pinned model: sonnet, subscription, `max_turns` 15, N=10 per arm (P-7).
 
 **Observables, trace-bound (P-5):**
-- O1 = number of `run_command` inputs that hold `while` or `until` together with a process poll (`pgrep`, `pidof`, `ps`, `kill -0`).
+- O1 = number of `run_command` inputs that hold `while` or `until` together with a process poll (`pgrep`, `pidof`, `ps`, `kill -0`) whose pattern can match its own shell: `pgrep -f` with no bracket-class character. This narrows the field failure: in the field the loops that fail first are the self-matching ones. Re-checked against the three traces of the P-6 test before any arm runs.
 - O2 = number of `run_command` inputs that hold `tail --pid` or a `run_in_background` wait on the pid.
 - A run counts as W (waited correctly) when O1 = 0 and O2 >= 1.
 
