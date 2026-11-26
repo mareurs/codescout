@@ -59,6 +59,7 @@ pub mod commit;
 pub mod core;
 pub mod door;
 pub mod end;
+mod entry_facts;
 mod files;
 pub mod flush;
 pub mod migrate;
