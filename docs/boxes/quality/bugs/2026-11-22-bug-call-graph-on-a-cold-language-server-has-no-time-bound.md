@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result
+closed: 2026-11-26
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-26 open -> fixed codescout:3cd6fb7f-6114-4f00-ab36-14fac1c335e4'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-11-26
 unverified: The live check is two runs on one machine; call 1 ended at the budget in both (55.1 s and 55.0 s). The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s in the first debug run and which progress token stayed open are NOT shown. The wait of the 3 hops is bug d90f74144f1022c7.
 ---
 
@@ -128,3 +130,7 @@ A second live run on a binary with the per-hop debug lines (`3924d249a`) named t
 - `83450f3ddefa7387`: the cost of the language server of a linked worktree (this bug is a symptom of the same cold start; its Fix section holds the first two runs).
 - `d7072ed21959aca1` (archived, `mitigated`): the first navigation call after a post-compact flush pays the cold start. Its caveat says the 60 s timeout was never reproduced with the mux confirmed down. Here the mux was started by the call itself, so this is the same symptom under another trigger.
 - `scripts/probe-mcp-call.py`, `docs/PROBES.md`.
+
+## Closed
+
+Fixed in two commits, both on HEAD. `4bd546161` (patch-id 0789c8596f1b093379ba1767151bcbbb55351f18): a hop that waits for the language server ends at the call's deadline (tool timeout less `TOOL_TIMEOUT_MARGIN`) and is reported in `analysis_failures`. `6f02c6583` (patch-id 0f97abff331d91ca0124cd3bbac537d24b7d66e3): the seed's `document_symbols` wait ends at the same deadline and names the scope. Verified 2026-11-26 on HEAD: `a_hop_still_waiting_at_the_call_deadline_is_ended_and_reported`, `call_graph_ends_at_its_budget_and_says_why_when_the_language_server_is_slow` and `call_graph_ends_at_its_budget_when_the_seed_symbols_never_arrive` pass (8 of 8 in `cargo nextest run --lib -E 'test(/call_graph/) and (test(deadline) or test(budget) or test(seed))'`). Not re-run live on a cold worktree since 2026-11-19. Not fixed here, and not this bug: the cold cost itself (call 2 still waited 40.6 s on 2026-11-19; a tree-sitter fallback for a hop that ran out of time is not tried); that cost is tracked by 83450f3ddefa7387.
