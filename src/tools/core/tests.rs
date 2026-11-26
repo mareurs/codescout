@@ -2700,6 +2700,57 @@ async fn a_write_response_names_the_path_it_wrote_so_op_4_can_match() {
     );
 }
 
+/// A held write (`pending_ack`) wrote nothing, so its answer must not carry the two fields that
+/// say where a write landed. On 2026-11-26 an `edit_file` outside the project root answered
+/// `pending_ack` plus `wrote_to` (the project root) and `abs_path` (the file), which reads like a
+/// write that succeeded: the file was unchanged. The handle stays, and so does the reason.
+///
+/// Mutation that must kill this: drop the `pending_ack` guard of `annotate_write_root` or of
+/// `annotate_write_path`, and the matching field comes back.
+/// `docs/boxes/quality/frictions/2026-11-26-editing-a-file-of-a-sibling-repository-needs-approve-write.md`
+#[tokio::test]
+async fn a_held_write_does_not_claim_a_checkout_or_a_path_it_did_not_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_root, ctx) = worktree_repo_ctx(&tmp).await;
+    let target = if cfg!(windows) {
+        r"C:\Users\u\.claude\settings.json"
+    } else {
+        "/home/u/.claude/settings.json"
+    };
+    let tool = WriteEchoTool {
+        name: "edit_file",
+        result: serde_json::json!({
+            "pending_ack": "@ack_00000001",
+            "reason": "nothing was written: the path is outside the project root",
+            "hint": "edit_file(path=\"@ack_00000001\") to write it",
+        }),
+    };
+    let content = tool
+        .call_content(serde_json::json!({ "path": target }), &ctx)
+        .await
+        .unwrap();
+    let text = content[0]
+        .as_text()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    let val: serde_json::Value =
+        serde_json::from_str(&text).expect("a held write result must round-trip as JSON");
+
+    assert_eq!(
+        val.get("pending_ack").and_then(|v| v.as_str()),
+        Some("@ack_00000001"),
+        "the handle must survive the annotations; got {val}"
+    );
+    assert!(
+        val.get("wrote_to").is_none(),
+        "a held write reached no checkout; got {val}"
+    );
+    assert!(
+        val.get("abs_path").is_none(),
+        "a held write wrote no path; got {val}"
+    );
+}
+
 /// `OP-4` now routes on a write response the pipeline actually produced.
 ///
 /// This replaces `op_4s_path_predicate_cannot_fire_against_a_write_response_today`

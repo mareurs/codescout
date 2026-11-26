@@ -446,7 +446,7 @@ pub(crate) const WRITE_ROOT_ANNOTATION_EXEMPT: &[&str] =
 /// which is why promoting a bare `"ok"` to an object here disturbs the no-echo
 /// write convention nowhere else.
 fn annotate_write_root(val: &mut Value, root: &std::path::Path) {
-    if crate::util::path_security::list_git_worktrees(root).is_empty() {
+    if is_held_write(val) || crate::util::path_security::list_git_worktrees(root).is_empty() {
         return;
     }
     // No-echo writes answer with a bare `"ok"`. Promote that one shape to an
@@ -462,6 +462,15 @@ fn annotate_write_root(val: &mut Value, root: &std::path::Path) {
             Value::String(root.display().to_string()),
         );
     }
+}
+
+/// A write held for acknowledgement (`pending_ack`) has written nothing yet. The two annotations
+/// below say where a write landed, so on a held one they would claim a landing that did not
+/// happen: on 2026-11-26 a held `edit_file` carried `wrote_to` and `abs_path` and read like a write
+/// that succeeded, while the file was unchanged. [`annotate_write_root`] and
+/// [`annotate_write_path`] both skip it.
+fn is_held_write(val: &Value) -> bool {
+    val.get("pending_ack").is_some()
 }
 
 /// Name the path a write targeted, so a `path~` predicate has something to match.
@@ -490,6 +499,9 @@ fn annotate_write_root(val: &mut Value, root: &std::path::Path) {
 /// would be a lie the matcher happens not to notice. Never overwrites a path the
 /// tool set itself.
 fn annotate_write_path(val: &mut Value, path: &str) {
+    if is_held_write(val) {
+        return;
+    }
     // Same promotion as `annotate_write_root`: a bare string has nowhere to hold
     // an annotation, so it becomes `{"status": <the string>}` rather than being
     // discarded.

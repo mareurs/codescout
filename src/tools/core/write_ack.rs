@@ -140,7 +140,7 @@ pub async fn resolve_write_or_capture(
             );
             Ok(WriteOutcome::Pending(json!({
                 "pending_ack": handle,
-                "reason": format!("'{}' is outside the project root", raw_path),
+                "reason": format!("nothing was written: '{}' is outside the project root", raw_path),
                 "hint": format!(
                     "{}(path=\"{}\") to write it and approve {} until this project is next activated",
                     tool_name,
