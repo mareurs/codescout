@@ -135,9 +135,9 @@ pub struct GuideLedger {
     /// Set once, when a server starts against a ledger that a prior server already
     /// filled: the model holds the bootstrap guide from before the restart, so the
     /// session opener ships a short reminder instead of the whole guide. Taken by
-    /// [`take_restart_reminder`](Self::take_restart_reminder), reset by `clear`, and
+    /// [`take_reminder_pending`](Self::take_reminder_pending), reset by `clear`, and
     /// never persisted: it says what THIS server start did, not what the model was taught.
-    restart_reminder: bool,
+    reminder_pending: bool,
 }
 
 /// What made a ledger forget keys it held. One variant per path that removes keys
@@ -212,7 +212,7 @@ impl GuideLedger {
             session_start_source: None,
             rearm_causes: Vec::new(),
             caller_is_subagent: false,
-            restart_reminder: false,
+            reminder_pending: false,
         }
     }
 
@@ -230,7 +230,7 @@ impl GuideLedger {
             session_start_source: None,
             rearm_causes: Vec::new(),
             caller_is_subagent: false,
-            restart_reminder: false,
+            reminder_pending: false,
         }
     }
 
@@ -321,13 +321,13 @@ impl GuideLedger {
     }
 
     /// Mark that this server start found a filled ledger. See the field's docs.
-    pub fn set_restart_reminder(&mut self, on: bool) {
-        self.restart_reminder = on;
+    pub fn set_reminder_pending(&mut self, on: bool) {
+        self.reminder_pending = on;
     }
 
     /// Return the restart flag and reset it, so the reminder ships once.
-    pub fn take_restart_reminder(&mut self) -> bool {
-        std::mem::take(&mut self.restart_reminder)
+    pub fn take_reminder_pending(&mut self) -> bool {
+        std::mem::take(&mut self.reminder_pending)
     }
 
     /// A ledger that behaves as if the session has already opened.
@@ -358,7 +358,7 @@ impl GuideLedger {
         // The opener stamped by any path (an explicit `get_guide`, say) spends the restart
         // reminder: the model now holds the guide, so the opener must not remind it later.
         if topic == crate::prompts::SESSION_OPENING_GUIDE {
-            self.restart_reminder = false;
+            self.reminder_pending = false;
         }
         let added = self.emitted.insert(topic, Utc::now()).is_none();
         self.persist();
@@ -375,7 +375,7 @@ impl GuideLedger {
         // re-arm means the model no longer remembers being told.
         self.notices.clear();
         self.held.clear();
-        self.restart_reminder = false;
+        self.reminder_pending = false;
         if was_nonempty {
             self.note_rearm(cause);
             self.persist();
@@ -439,7 +439,7 @@ impl GuideLedger {
         // them: the model on the other end has never been told.
         self.notices.clear();
         self.held.clear();
-        self.restart_reminder = false;
+        self.reminder_pending = false;
     }
 
     /// Adopt `session`, re-arming everything, but ONLY when it differs from the
@@ -496,7 +496,7 @@ impl GuideLedger {
         // reason `rekey` does: the model on the other end has never been told.
         self.notices.clear();
         self.held.clear();
-        self.restart_reminder = false;
+        self.reminder_pending = false;
     }
 
     /// The conversation this ledger is currently keyed to, if any.
@@ -1170,67 +1170,67 @@ mod tests {
     }
 
     #[test]
-    fn restart_reminder_is_taken_once() {
+    fn reminder_pending_is_taken_once() {
         let mut l = GuideLedger::anonymous(None);
-        assert!(!l.take_restart_reminder(), "a new ledger holds no reminder");
-        l.set_restart_reminder(true);
-        assert!(l.take_restart_reminder());
-        assert!(!l.take_restart_reminder(), "taking resets the flag");
+        assert!(!l.take_reminder_pending(), "a new ledger holds no reminder");
+        l.set_reminder_pending(true);
+        assert!(l.take_reminder_pending());
+        assert!(!l.take_reminder_pending(), "taking resets the flag");
     }
 
     #[test]
-    fn restart_reminder_is_not_persisted() {
+    fn reminder_pending_is_not_persisted() {
         let dir = tempfile::tempdir().unwrap();
         let mut l = GuideLedger::load("reminder-session", Some(dir.path().to_path_buf()));
         l.insert("a".to_string());
-        l.set_restart_reminder(true);
+        l.set_reminder_pending(true);
         l.insert("b".to_string());
         let mut reloaded = GuideLedger::load("reminder-session", Some(dir.path().to_path_buf()));
         assert!(
-            !reloaded.take_restart_reminder(),
+            !reloaded.take_reminder_pending(),
             "the flag says what this server start did, so a later start must not inherit it"
         );
     }
 
     #[test]
-    fn clear_drops_the_restart_reminder() {
+    fn clear_drops_the_reminder_pending() {
         let mut l = GuideLedger::anonymous(None);
         l.insert("a".to_string());
-        l.set_restart_reminder(true);
+        l.set_reminder_pending(true);
         l.clear(RearmCause::PostCompact);
         assert!(
-            !l.take_restart_reminder(),
+            !l.take_reminder_pending(),
             "after a compaction the model needs the whole guide, not a reminder"
         );
     }
 
     #[test]
-    fn a_new_conversation_does_not_inherit_the_restart_reminder() {
+    fn a_new_conversation_does_not_inherit_the_reminder_pending() {
         // `/clear` after a restart: the new conversation never saw the guide.
         for adopt in [false, true] {
             let mut l = GuideLedger::anonymous(None);
             l.insert("a".to_string());
-            l.set_restart_reminder(true);
+            l.set_reminder_pending(true);
             if adopt {
                 l.adopt("other-conversation");
             } else {
                 l.rekey("other-conversation");
             }
             assert!(
-                !l.take_restart_reminder(),
+                !l.take_reminder_pending(),
                 "a re-keyed ledger (adopt={adopt}) belongs to a conversation that holds no guide"
             );
         }
     }
 
     #[test]
-    fn the_restart_reminder_is_spent_when_the_opener_is_stamped_by_other_means() {
+    fn the_reminder_pending_is_spent_when_the_opener_is_stamped_by_other_means() {
         // The first call after a restart may be `get_guide("project-activation-bootstrap")`:
         // it stamps the topic, so the opener declines and the flag would stay armed.
         let mut l = GuideLedger::anonymous(None);
-        l.set_restart_reminder(true);
+        l.set_reminder_pending(true);
         l.insert(crate::prompts::SESSION_OPENING_GUIDE.to_string());
-        assert!(!l.take_restart_reminder());
+        assert!(!l.take_reminder_pending());
     }
 
     #[test]

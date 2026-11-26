@@ -49,7 +49,7 @@ use crate::tools::guide_ledger::GuideLedger;
 ///
 /// A SUBAGENT's call (`GuideLedger::caller_is_subagent`) gets the short body under its
 /// own marker and `GuideDeliveryShape::Short`; it leaves the restart flag for the main
-/// conversation. The first call after a server restart (`GuideLedger::take_restart_reminder`)
+/// conversation. The first call after a server restart (`GuideLedger::take_reminder_pending`)
 /// gets the reminder and `GuideDeliveryShape::Reminder`: the conversation survived, so the
 /// model holds the guide. Every other call gets the whole guide, unchanged. All three stamp
 /// the same bare topic key, so an explicit `get_guide("project-activation-bootstrap")` is
@@ -67,7 +67,7 @@ pub(crate) fn emit_session_opener(_ctx: &PostCtx<'_>, ledger: &mut GuideLedger) 
             ..Default::default()
         });
     }
-    if ledger.take_restart_reminder() {
+    if ledger.take_reminder_pending() {
         ledger.insert(topic.to_string());
         return Emitted::Claimed(Emission {
             hint: Some((topic.to_string(), GuideDeliveryShape::Reminder)),
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn a_restart_gets_the_reminder_once_not_the_whole_guide() {
         let mut ledger = GuideLedger::default();
-        ledger.set_restart_reminder(true);
+        ledger.set_reminder_pending(true);
         let v = json!({});
         let topic = crate::prompts::SESSION_OPENING_GUIDE;
 
@@ -342,7 +342,7 @@ mod tests {
         // A subagent works on its own adopted ledger, so the parent's flag is untouched; the
         // emitter's part is to answer a subagent with the short body, never the reminder.
         let mut ledger = GuideLedger::default();
-        ledger.set_restart_reminder(true);
+        ledger.set_reminder_pending(true);
         ledger.set_caller_is_subagent(true);
         let v = json!({});
 

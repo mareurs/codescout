@@ -297,6 +297,89 @@ async fn returning_to_the_home_root_does_not_resend_the_bootstrap_guide() {
     );
 }
 
+/// A genuine switch to a foreign root ships the short reminder, not the whole guide again:
+/// the guide text is project-agnostic and the model holds it. The flag is what makes the
+/// session opener choose the reminder; the way back to the home root sets nothing.
+#[tokio::test]
+async fn a_switch_to_a_foreign_root_flags_the_reminder_and_the_way_home_does_not() {
+    use crate::prompts::SESSION_OPENING_GUIDE;
+    let home = tempdir().unwrap();
+    let foreign = tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".codescout")).unwrap();
+    std::fs::create_dir_all(foreign.path().join(".codescout")).unwrap();
+
+    let mut led = crate::tools::guide_ledger::GuideLedger::default();
+    led.insert(SESSION_OPENING_GUIDE.to_string());
+    led.set_rendezvous_active(true);
+    let ctx = ToolContext {
+        agent: Agent::new(Some(home.path().to_path_buf())).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(led)),
+        workspace_override: None,
+    };
+
+    ActivateProject
+        .call(json!({ "path": foreign.path().to_str().unwrap() }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        ctx.guide_hints_emitted.lock().take_reminder_pending(),
+        "a switch to a foreign root must flag the reminder"
+    );
+
+    ctx.guide_hints_emitted
+        .lock()
+        .insert(SESSION_OPENING_GUIDE.to_string());
+    ActivateProject
+        .call(json!({ "path": home.path().to_str().unwrap() }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        !ctx.guide_hints_emitted.lock().take_reminder_pending(),
+        "the way back to the home root must not flag anything"
+    );
+}
+
+/// A session whose ledger never held the opener has nothing to be reminded of: a foreign
+/// activation as its first act must leave the whole guide to the opener.
+#[tokio::test]
+async fn a_switch_before_the_opener_was_ever_sent_flags_no_reminder() {
+    let home = tempdir().unwrap();
+    let foreign = tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".codescout")).unwrap();
+    std::fs::create_dir_all(foreign.path().join(".codescout")).unwrap();
+
+    let mut led = crate::tools::guide_ledger::GuideLedger::default();
+    led.set_rendezvous_active(true);
+    let ctx = ToolContext {
+        agent: Agent::new(Some(home.path().to_path_buf())).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(led)),
+        workspace_override: None,
+    };
+
+    ActivateProject
+        .call(json!({ "path": foreign.path().to_str().unwrap() }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        !ctx.guide_hints_emitted.lock().take_reminder_pending(),
+        "a model that was never sent the opener must get the whole guide, not a reminder"
+    );
+}
+
 #[tokio::test]
 async fn activate_replaces_previous_project() {
     let dir1 = tempdir().unwrap();

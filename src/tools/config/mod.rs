@@ -329,10 +329,17 @@ impl Tool for ActivateProject {
                 // project-scoped topic on a genuine switch, leaving the
                 // tool-contract guides the model already holds untouched.
                 if switched && !to_home {
+                    let held_opener = led.contains(crate::prompts::SESSION_OPENING_GUIDE);
                     led.re_arm(
                         PROJECT_SCOPED,
                         crate::tools::guide_ledger::RearmCause::ProjectSwitch,
                     );
+                    // The guide text is project-agnostic and the model holds it: a short
+                    // reminder ("load what this project knows") is what a new project
+                    // needs. Only set, never cleared here: a restart may already be pending.
+                    if held_opener {
+                        led.set_reminder_pending(true);
+                    }
                 }
             } else {
                 // No rendezvous ⇒ a `/clear` is invisible to this server ⇒ surgical

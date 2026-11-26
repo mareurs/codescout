@@ -545,7 +545,7 @@ impl CodeScoutServer {
         // A non-empty ledger at construction means a prior server already served
         // this conversation. The model still holds the bootstrap guide from before
         // the restart, whichever project this server starts against, so the opener
-        // ships a short reminder (`restart_reminder`), not the whole guide again.
+        // ships a short reminder (`reminder_pending`), not the whole guide again.
         // The bootstrap is still re-armed: a different project reaches the model
         // through the reminder's "load what this project knows".
         //
@@ -562,7 +562,7 @@ impl CodeScoutServer {
                 );
                 // Not persisted: the file keeps the opener, so a second restart before
                 // any call still finds a non-empty ledger and flags the reminder again.
-                led.set_restart_reminder(true);
+                led.set_reminder_pending(true);
             }
         }
         let resources = Arc::new(tokio::sync::RwLock::new(Arc::new(
