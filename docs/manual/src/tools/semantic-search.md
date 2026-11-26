@@ -53,6 +53,7 @@ ranked chunks with file path and line range.
 | `offset` | integer | no | `0` | Skip this many results (for pagination) |
 | `scope` | string | no | `"project"` | `"project"`, `"libraries"` for all libraries, `"lib:<name>"` for one, `"all"` for everything |
 | `include_memories` | boolean | no | `false` | Also search semantic memories |
+| `include_archived` | boolean | no | `false` | Also return chunks of archived documents (markdown under an `archive/` directory). Hidden by default |
 | `mode` | string | no | `"code"` | `"code"` **excludes markdown chunks** — best for finding implementations. `"full"` includes all indexed content (code + docs). |
 | `project_id` | string | no | — | Filter to a workspace sub-project id. Result `file_path`s are relative to the root `read_file` resolves against, not the sub-project, so they feed `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...` from a sibling member, and member-relative when the call is pinned to the member (`workspace=<member root>`) or the session is focused on it. |
 
@@ -116,6 +117,8 @@ hits from the retrieval stack. Memory hits carry their own source value when
 | `total` | always | Number of results **in this page**, not the corpus match count |
 | `truncated` | always | `true` when the page filled `limit` |
 | `truncated_hint` | when `truncated` | Advice to raise `limit` |
+| `hidden_archived` | when above 0 | Number of chunks of archived documents the query left out |
+| `include_archived_hint` | when `hidden_archived` is set | Says to pass `include_archived=true` to include them |
 
 `truncated` exists because KNN over a large index almost always has more relevant
 chunks behind a full page — without it, `total` reads as "this is everything."

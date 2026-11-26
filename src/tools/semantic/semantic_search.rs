@@ -398,6 +398,18 @@ pub(crate) fn apply_approximate_note(out: &mut Value, plan: &ApproximateMainPlan
     out["approximate_note"] = serde_json::json!(plan.note);
 }
 
+/// Tells the caller how many chunks of archived documents the query left out.
+/// Sets `hidden_archived` and `include_archived_hint` only when the count is above 0.
+pub(crate) fn apply_archived_note(out: &mut Value, hidden: usize) {
+    if hidden == 0 {
+        return;
+    }
+    out["hidden_archived"] = serde_json::json!(hidden);
+    out["include_archived_hint"] = serde_json::json!(format!(
+        "{hidden} chunk(s) of archived documents (markdown under an `archive/` directory) were left out; pass include_archived=true to include them"
+    ));
+}
+
 /// The query options for the main-only search: the caller's options plus the plan's exclusions.
 pub(crate) fn approximate_main_opts(
     base: &crate::retrieval::search::SearchOpts,
@@ -636,6 +648,9 @@ impl Tool for SemanticSearch {
                  - `limit`: number of results (default 10). Raise to 20-30 for broad concepts.\n\
                  - `scope`: `\"project\"` (default), `\"libraries\"`, `\"all\"`, or `\"lib:<name>\"`.\n\
                  - `include_memories=true`: also search semantic memories.\n\
+                 - `include_archived=true`: also return chunks of archived documents (markdown under an\n\
+                   `archive/` directory). They are hidden by default; `hidden_archived` and\n\
+                   `include_archived_hint` in the response say when some were left out.\n\
                  - `project_id`: filter to a specific workspace sub-project. Result `file_path`s are\n\
                    relative to the root `read_file` resolves against, not the sub-project, so they feed\n\
                    `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...`\n\
@@ -698,6 +713,7 @@ impl Tool for SemanticSearch {
                     ]
                 },
                 "include_memories": { "type": "boolean", "default": false, "description": "Also search semantic memories." },
+                "include_archived": { "type": "boolean", "default": false, "description": "Also return chunks of archived documents (markdown under an `archive/` directory). Hidden by default." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
                 "mode": { "type": "string", "enum": ["code", "full"], "default": "code", "description": "'code' (default) excludes markdown chunks — best for finding implementations. 'full' includes all indexed content (code + docs)." }
             }
@@ -817,7 +833,7 @@ impl Tool for SemanticSearch {
                 _ => vec!["markdown".to_string()],
             },
             exclude_paths: Vec::new(),
-            include_archived: false,
+            include_archived: parse_bool_param(&input["include_archived"]),
         };
         if let Some(p) = ctx.progress.as_ref() {
             p.report_text("searching").await;
@@ -906,7 +922,7 @@ impl Tool for SemanticSearch {
                     };
                     if let Some(plan) = approximate_main_plan(changed, main_has_chunks) {
                         let main_opts = approximate_main_opts(&opts, &plan);
-                        let mut hits = client
+                        let page = client
                             .search_code(&main_project_id, query, main_opts)
                             .await
                             .map_err(|e| {
@@ -919,8 +935,9 @@ impl Tool for SemanticSearch {
                                     super::search_error::stack_search_failed(&e),
                                     hint,
                                 )
-                            })?
-                            .hits;
+                            })?;
+                        let hidden_archived = page.hidden_archived;
+                        let mut hits = page.hits;
                         super::offset::skip_offset(&mut hits, offset);
                         let mut out = search_response(&hits, limit);
                         super::score::stamp_scores(
@@ -935,6 +952,7 @@ impl Tool for SemanticSearch {
                             out["limit_note"] = serde_json::json!(note);
                         }
                         apply_approximate_note(&mut out, &plan);
+                        apply_archived_note(&mut out, hidden_archived);
                         if let Some(note) = index_skip_note(root.as_deref()) {
                             out["index_degraded_note"] = serde_json::json!(note);
                         }
@@ -994,7 +1012,7 @@ impl Tool for SemanticSearch {
                 // shipping the whole exclusion list to find that out, so the
                 // delta is queried alone. `plan.main_never_indexed_note` still
                 // explains the empty contribution in the response payload.
-                let mut hits = if plan.query_main {
+                let page = if plan.query_main {
                     client
                         .search_code_overlay(&main_project_id, &delta_id, query, main_opts)
                         .await
@@ -1006,7 +1024,6 @@ impl Tool for SemanticSearch {
                                 hint,
                             )
                         })?
-                        .hits
                 } else {
                     client
                         .search_code(&delta_id, query, delta_opts)
@@ -1018,8 +1035,9 @@ impl Tool for SemanticSearch {
                                 hint,
                             )
                         })?
-                        .hits
                 };
+                let hidden_archived = page.hidden_archived;
+                let mut hits = page.hits;
 
                 super::offset::skip_offset(&mut hits, offset);
                 let mut out = search_response(&hits, limit);
@@ -1035,6 +1053,7 @@ impl Tool for SemanticSearch {
                     out["limit_note"] = serde_json::json!(note);
                 }
                 apply_worktree_plan_notes(&mut out, &plan);
+                apply_archived_note(&mut out, hidden_archived);
                 if let Some(note) = index_skip_note(root.as_deref()) {
                     out["index_degraded_note"] = serde_json::json!(note);
                 }
@@ -1042,7 +1061,7 @@ impl Tool for SemanticSearch {
             }
         }
 
-        let mut hits = client
+        let page = client
             .search_code(&project_id, query, opts)
             .await
             .map_err(|e| {
@@ -1051,8 +1070,9 @@ impl Tool for SemanticSearch {
                     super::search_error::stack_search_failed(&e),
                     hint,
                 )
-            })?
-            .hits;
+            })?;
+        let hidden_archived = page.hidden_archived;
+        let mut hits = page.hits;
         super::offset::skip_offset(&mut hits, offset);
         let mut out = rooted_search_response(
             ctx,
@@ -1122,6 +1142,7 @@ impl Tool for SemanticSearch {
         if let Some(note) = &limit_note {
             out["limit_note"] = serde_json::json!(note);
         }
+        apply_archived_note(&mut out, hidden_archived);
         Ok(out)
     }
 
@@ -1404,6 +1425,7 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
         ("main_never_indexed_note", "Note"),
         ("drift_note", "Note"),
         ("approximate_note", "Note"),
+        ("include_archived_hint", "Note"),
         ("limit_note", "Note"),
         ("score_note", "Note"),
         ("truncated_hint", "Note"),
@@ -2250,6 +2272,73 @@ mod worktree_search_tests {
         );
         assert_eq!(opts.limit, 7);
         assert_eq!(opts.exclude_languages, vec!["markdown".to_string()]);
+    }
+
+    #[test]
+    fn approximate_main_opts_keeps_include_archived() {
+        let base = crate::retrieval::search::SearchOpts {
+            include_archived: true,
+            ..crate::retrieval::search::SearchOpts::new(10)
+        };
+        let plan = ApproximateMainPlan {
+            exclude: vec!["a.rs".into()],
+            note: "N".into(),
+        };
+        assert!(approximate_main_opts(&base, &plan).include_archived);
+    }
+
+    #[test]
+    fn worktree_search_opts_keeps_include_archived_on_both_sources() {
+        let base = crate::retrieval::search::SearchOpts {
+            include_archived: true,
+            ..crate::retrieval::search::SearchOpts::new(10)
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let main_repo = dir.path().join("main");
+        std::fs::create_dir_all(&main_repo).unwrap();
+        let plan = worktree_query_plan(
+            &main_repo,
+            "m",
+            "m@wt",
+            WorktreeIndexState::Healthy,
+            &["src/a.rs".to_string()],
+            "2026-08-13T09:00:00+00:00",
+            true,
+        );
+        let (main_opts, delta_opts) = worktree_search_opts(&base, &plan);
+        assert!(main_opts.include_archived && delta_opts.include_archived);
+    }
+
+    #[test]
+    fn semantic_search_schema_lists_include_archived() {
+        let schema = SemanticSearch.input_schema();
+        assert_eq!(
+            schema["properties"]["include_archived"]["type"], "boolean",
+            "{schema}"
+        );
+    }
+
+    #[test]
+    fn archived_note_is_added_only_when_something_was_hidden() {
+        let mut none = serde_json::json!({"results": []});
+        apply_archived_note(&mut none, 0);
+        assert!(none.get("hidden_archived").is_none(), "{none}");
+        assert!(none.get("include_archived_hint").is_none(), "{none}");
+
+        let mut some = serde_json::json!({"results": []});
+        apply_archived_note(&mut some, 3);
+        assert_eq!(some["hidden_archived"], 3, "{some}");
+        let hint = some["include_archived_hint"].as_str().unwrap();
+        assert!(hint.contains("include_archived=true"), "{hint}");
+        assert!(hint.contains('3'), "{hint}");
+    }
+
+    #[test]
+    fn format_semantic_search_surfaces_the_archived_hint() {
+        let mut val = serde_json::json!({"results": [], "total": 0});
+        apply_archived_note(&mut val, 2);
+        let out = format_semantic_search(&val);
+        assert!(out.contains("include_archived=true"), "{out}");
     }
 
     #[test]
