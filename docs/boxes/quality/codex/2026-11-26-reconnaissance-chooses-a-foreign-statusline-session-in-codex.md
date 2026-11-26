@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: Reconnaissance chooses a foreign statusline session in Codex
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: friction
 friction_kind: wrong-guidance
 log:
 - '2026-11-26 inbox created codescout:anonymous'
+- '2026-11-26 inbox -> fixed-verified codescout:anonymous'
 severity: low
 status_since: 2026-11-26
 tool: codescout-companion:reconnaissance
@@ -31,3 +33,7 @@ The installed skill exports a separate counter writer with the same lookup. Call
 ## Expected
 
 Use the current harness's session identity when a marker consumer supports it. Otherwise omit the marker step for that harness.
+
+## Closed
+
+Released in codescout-companion 1.23.10 (release e81428f1c8; source fix ef35b93). Ran the installed recon_count.py against a fixture with a foreign last-writer pointer. Neither CODEX_SESSION_ID nor CODEX_THREAD_ID caused a write. The Claude Code control wrote a counter under its own session. The installed skill matches the tested source; all 12 recon-count checks passed, including the marker snippet and Claude Code control.

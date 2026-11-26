@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: Companion hooks give Codex Claude Code tool instructions
+closed: 2026-11-26
 created: 2026-11-26
 entry_kind: friction
 friction_kind: wrong-guidance
 log:
 - '2026-11-26 inbox created codescout:anonymous'
+- '2026-11-26 inbox -> fixed-verified codescout:anonymous'
 severity: med
 status_since: 2026-11-26
 tool: codescout-companion hooks
@@ -29,3 +31,7 @@ Tracked in [[claude-plugins/2026-11-26-codex-companion-hooks-suggest-unavailable
 ## Expected
 
 The Codex hook text names the available tool resolution path and refers to installed skills using Codex's skill vocabulary. Verify both the startup banner and a real guarded shell call in a fresh Codex session.
+
+## Closed
+
+Released in codescout-companion 1.23.10 (release e81428f1c8; source fix 81919fb). Verified in a Codex session with 1.23.10: the startup banner points to codex mcp list, and the same guarded git status probe that previously denied execution with ToolSearch, /mcp, and ! <command> emitted Codex-specific advice and ran with exit 0.
