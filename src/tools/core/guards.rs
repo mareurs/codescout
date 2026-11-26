@@ -148,7 +148,15 @@ pub async fn guard_worktree_write_for_target(
     if ctx.workspace_override.is_some() || ctx.agent.is_project_chosen_this_session().await {
         return Ok(());
     }
-    if target_outside_known_projects(ctx, input, kind).await {
+    // A held write is replayed as `path="@ack_…"`. That spelling resolves nowhere, so judge the
+    // write the handle stands for. A handle that stands for none is judged as it is spelled.
+    let held = input
+        .get("path")
+        .and_then(|v| v.as_str())
+        .filter(|p| crate::tools::output_buffer::looks_like_ack_handle(p))
+        .and_then(|p| ctx.output_buffer.get_pending_write(p))
+        .map(|pending| pending.input);
+    if target_outside_known_projects(ctx, held.as_ref().unwrap_or(input), kind).await {
         return Ok(());
     }
     guard_worktree_write(ctx).await

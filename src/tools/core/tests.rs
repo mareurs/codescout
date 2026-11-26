@@ -922,6 +922,59 @@ async fn guard_worktree_write_hint_names_the_main_repo_not_an_arbitrary_worktree
         "the hint must not prescribe a worktree the caller never named; got: {hint}"
     );
 }
+
+/// A write held for acknowledgement is replayed as `edit_file(path="@ack_…")`. The worktree guard
+/// judged the handle's SPELLING, which resolves nowhere, so it kept the project guard and refused the
+/// replay of a write to a directory outside every project with "git worktrees detected but
+/// workspace(action='activate') has not been called" (seen 2026-11-26 on a sibling directory). The
+/// guard must judge the file the handle stands for.
+///
+/// The control keeps the other direction: a handle that stands for nothing is still judged by the
+/// project guard.
+///
+/// Mutation that must kill this: read `input["path"]` as it is, with no look at the pending write.
+#[tokio::test]
+async fn the_worktree_guard_judges_the_target_of_an_ack_handle_not_its_spelling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_root, ctx) = worktree_repo_ctx(&tmp).await;
+    let outside_dir = tmp.path().join("sibling");
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    let target = outside_dir.join("probe.txt");
+    std::fs::write(&target, "alpha\n").unwrap();
+    let handle = ctx.output_buffer.store_pending_write(
+        "edit_file".to_string(),
+        serde_json::json!({
+            "path": target.to_string_lossy(),
+            "old_string": "alpha",
+            "new_string": "ALPHA",
+        }),
+        outside_dir.clone(),
+    );
+
+    let by_handle = guard_worktree_write_for_target(
+        &ctx,
+        &serde_json::json!({ "path": handle }),
+        WorktreeWriteTarget::File,
+    )
+    .await;
+    assert!(
+        by_handle.is_ok(),
+        "the replay of a held write to a directory outside every project is not a project \
+         selection question; got {by_handle:?}"
+    );
+
+    let unknown = guard_worktree_write_for_target(
+        &ctx,
+        &serde_json::json!({ "path": "@ack_00000000" }),
+        WorktreeWriteTarget::File,
+    )
+    .await;
+    assert!(
+        unknown.is_err(),
+        "a handle that stands for no pending write keeps the project guard"
+    );
+}
+
 /// `activate_main_repo_call` and `activate_call` write the directory as a JSON string literal, so
 /// the call a worktree notice prescribes reads back to the directory it names. Fed a `&str` that is
 /// not a real directory, so it runs on every platform.
