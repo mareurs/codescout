@@ -718,264 +718,242 @@ impl Tool for SemanticSearch {
         })
     }
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        let query = crate::tools::require_str_param(&input, "query")?;
-        if query.trim().is_empty() {
-            return Err(crate::tools::RecoverableError::with_hint(
-                    "'query' must be a non-empty string",
-                    "Provide a natural-language phrase or code snippet describing what to search for (e.g. query=\"how does the embedding cache evict entries\").",
-                )
-                .into());
-        }
-        super::detail_level::refuse_detail_level(&input)?;
-        let (limit, limit_note) = super::limit::resolve_limit(&input)?;
-        let offset = super::offset::resolve_offset(&input, limit)?;
+        let prepared = prepare(&input, ctx).await?;
+        let client = crate::retrieval::client::RetrievalClient::from_env(prepared.root.as_deref())
+            .await
+            .map_err(|e| map_from_env_error(e, prepared.backend))?;
+        execute(&input, ctx, &client, prepared).await
+    }
 
-        // Phase 7 (narrow): stack is the only retrieval backend for code search.
-        // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
-        // still live on the legacy index — see
-        // docs/trackers/2026-05-07-legacy-retrieval-removal.md (L-01..L-11).
-        if parse_bool_param(&input["include_memories"]) {
-            return Err(crate::tools::RecoverableError::with_hint(
-                "include_memories is not supported by the Qdrant retrieval stack",
-                "Use `memory(action=\"read\", query=...)` for semantic memory search.",
+    fn format_compact(&self, result: &Value) -> Option<String> {
+        Some(format_semantic_search(result))
+    }
+
+    fn availability(&self, _caps: &crate::tools::ToolCapabilities) -> crate::tools::Availability {
+        crate::tools::Availability::RequiresEmbeddings
+    }
+}
+
+/// Everything `SemanticSearch::call` resolves before it builds the retrieval client.
+struct Prepared {
+    query: String,
+    limit: usize,
+    limit_note: Option<String>,
+    offset: usize,
+    library_id: Option<String>,
+    project_id: String,
+    root: Option<std::path::PathBuf>,
+    backend: crate::retrieval::code_store::VectorBackend,
+}
+
+/// Parse and resolve the request. Reads no embedder or store, so a test can call it
+/// and hand `execute` a client of its own.
+async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<Prepared> {
+    let query = crate::tools::require_str_param(input, "query")?;
+    if query.trim().is_empty() {
+        return Err(crate::tools::RecoverableError::with_hint(
+                "'query' must be a non-empty string",
+                "Provide a natural-language phrase or code snippet describing what to search for (e.g. query=\"how does the embedding cache evict entries\").",
             )
             .into());
-        }
-        // Strict parse: an unrecognized `scope` (e.g. a typo, or "umbrella" from
-        // doc/librarian's different scope axis) is a caller error, not a silent
-        // fold into project-scope search. `Scope::Libraries`/`Scope::All` parse
-        // fine but are otherwise UNUSED below — this backend only ever searches
-        // one project id (Phase 7 note above) — so passing them does not yet
-        // broaden the search. `Scope::Library` is searched: see `library_id`.
-        let scope_raw = input.get("scope").and_then(|v| v.as_str());
-        let scope = crate::library::scope::Scope::parse(scope_raw).map_err(|raw| {
-            crate::tools::RecoverableError::with_hint(
-                format!("unrecognized scope '{raw}'"),
-                crate::library::scope::SCOPE_ACCEPTED_HINT,
-            )
-        })?;
-        // `index(scope="lib:<name>")` stores a library under the project id `lib:<name>` in the
-        // same `code_chunks` collection as code, so a library search is the ordinary search aimed
-        // at that id. The registry is checked first: an unregistered or unindexed library would
-        // otherwise come back as an empty page that looks like "no match".
-        let library_id = match &scope {
-            crate::library::scope::Scope::Library(name) => {
-                let indexed = ctx
-                    .agent
-                    .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                        Ok(p.library_registry.lookup(name).map(|e| e.indexed))
-                    })
-                    .await
-                    .map_err(|_| {
-                        crate::tools::RecoverableError::with_hint(
-                            "No active project. Use workspace(action='activate') first.",
-                            "Call workspace(action='activate', path=\"/path/to/project\") to set the active project.",
-                        )
-                    })?;
-                match indexed {
-                    None => {
-                        return Err(crate::tools::RecoverableError::with_hint(
-                            format!("library '{name}' is not registered"),
-                            "Use `library(action='list')` to see registered libraries, or \
-                             `library(action='register', ...)` to add one.",
-                        )
-                        .into());
-                    }
-                    Some(false) => {
-                        return Err(crate::tools::RecoverableError::with_hint(
-                            format!("library '{name}' is registered but not indexed"),
-                            format!("Run `index(action='build', scope='lib:{name}')` first."),
-                        )
-                        .into());
-                    }
-                    Some(true) => Some(format!("lib:{name}")),
-                }
-            }
-            _ => None,
-        };
+    }
+    super::detail_level::refuse_detail_level(input)?;
+    let (limit, limit_note) = super::limit::resolve_limit(input)?;
+    let offset = super::offset::resolve_offset(input, limit)?;
 
-        if let Some(p) = ctx.progress.as_ref() {
-            p.report_text("loading embedding model").await;
+    // Phase 7 (narrow): stack is the only retrieval backend for code search.
+    // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
+    // still live on the legacy index — see
+    // docs/trackers/2026-05-07-legacy-retrieval-removal.md (L-01..L-11).
+    if parse_bool_param(&input["include_memories"]) {
+        return Err(crate::tools::RecoverableError::with_hint(
+            "include_memories is not supported by the Qdrant retrieval stack",
+            "Use `memory(action=\"read\", query=...)` for semantic memory search.",
+        )
+        .into());
+    }
+    // Strict parse: an unrecognized `scope` (e.g. a typo, or "umbrella" from
+    // doc/librarian's different scope axis) is a caller error, not a silent
+    // fold into project-scope search. `Scope::Libraries`/`Scope::All` parse
+    // fine but are otherwise UNUSED below — this backend only ever searches
+    // one project id (Phase 7 note above) — so passing them does not yet
+    // broaden the search. `Scope::Library` is searched: see `library_id`.
+    let scope_raw = input.get("scope").and_then(|v| v.as_str());
+    let scope = crate::library::scope::Scope::parse(scope_raw).map_err(|raw| {
+        crate::tools::RecoverableError::with_hint(
+            format!("unrecognized scope '{raw}'"),
+            crate::library::scope::SCOPE_ACCEPTED_HINT,
+        )
+    })?;
+    // `index(scope="lib:<name>")` stores a library under the project id `lib:<name>` in the
+    // same `code_chunks` collection as code, so a library search is the ordinary search aimed
+    // at that id. The registry is checked first: an unregistered or unindexed library would
+    // otherwise come back as an empty page that looks like "no match".
+    let library_id = match &scope {
+        crate::library::scope::Scope::Library(name) => {
+            let indexed = ctx
+                .agent
+                .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                    Ok(p.library_registry.lookup(name).map(|e| e.indexed))
+                })
+                .await
+                .map_err(|_| {
+                    crate::tools::RecoverableError::with_hint(
+                        "No active project. Use workspace(action='activate') first.",
+                        "Call workspace(action='activate', path=\"/path/to/project\") to set the active project.",
+                    )
+                })?;
+            match indexed {
+                None => {
+                    return Err(crate::tools::RecoverableError::with_hint(
+                        format!("library '{name}' is not registered"),
+                        "Use `library(action='list')` to see registered libraries, or \
+                         `library(action='register', ...)` to add one.",
+                    )
+                    .into());
+                }
+                Some(false) => {
+                    return Err(crate::tools::RecoverableError::with_hint(
+                        format!("library '{name}' is registered but not indexed"),
+                        format!("Run `index(action='build', scope='lib:{name}')` first."),
+                    )
+                    .into());
+                }
+                Some(true) => Some(format!("lib:{name}")),
+            }
         }
-        let project_id = if let Some(id) = &library_id {
-            id.clone()
-        } else if let Some(pid) = input.get("project_id").and_then(|v| v.as_str()) {
-            pid.to_string()
-        } else {
-            ctx.agent
-                    .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                        Ok(p.config.project.name.clone())
-                    })
+        _ => None,
+    };
+
+    if let Some(p) = ctx.progress.as_ref() {
+        p.report_text("loading embedding model").await;
+    }
+    let project_id = if let Some(id) = &library_id {
+        id.clone()
+    } else if let Some(pid) = input.get("project_id").and_then(|v| v.as_str()) {
+        pid.to_string()
+    } else {
+        ctx.agent
+                .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                    Ok(p.config.project.name.clone())
+                })
+                .await
+                .map_err(|_| {
+                    crate::tools::RecoverableError::with_hint(
+                        "No active project. Use workspace(action='activate') first.",
+                        "Call workspace(action='activate', path=\"/path/to/project\") to set the active project.",
+                    )
+                })?
+    };
+    let root = ctx
+        .agent
+        .project_root_for(ctx.workspace_override.as_deref())
+        .await;
+    let backend = crate::retrieval::code_store::VectorBackend::resolve();
+    Ok(Prepared {
+        query: query.to_string(),
+        limit,
+        limit_note,
+        offset,
+        library_id,
+        project_id,
+        root,
+        backend,
+    })
+}
+
+/// Run the search with the given client and shape the response.
+async fn execute(
+    input: &Value,
+    ctx: &ToolContext,
+    client: &crate::retrieval::client::RetrievalClient,
+    prepared: Prepared,
+) -> anyhow::Result<Value> {
+    let Prepared {
+        query,
+        limit,
+        limit_note,
+        offset,
+        library_id,
+        project_id,
+        root,
+        backend,
+    } = prepared;
+    let query = query.as_str();
+    let opts = crate::retrieval::search::SearchOpts {
+        limit: limit + offset,
+        overfetch: (limit + offset) * 2,
+        rerank: true,
+        exclude_languages: match input.get("mode").and_then(|v| v.as_str()).unwrap_or("code") {
+            "full" => Vec::new(),
+            _ => vec!["markdown".to_string()],
+        },
+        exclude_paths: Vec::new(),
+        include_archived: parse_bool_param(&input["include_archived"]),
+    };
+    if let Some(p) = ctx.progress.as_ref() {
+        p.report_text("searching").await;
+    }
+
+    // A linked worktree's own project id never gets a `sync_project` collection
+    // -- `index(action="build")` routes a worktree root to `sync_worktree`
+    // instead (Task 6), which populates `<main>@<worktree-name>` (git's own
+    // worktree name, not the checkout directory's basename -- see
+    // `retrieval::sync::worktree_key`) and records the worktree's dirty paths
+    // in its own `.codescout/index-state.json`. So when `root` is a worktree,
+    // rank main (with the dirty paths excluded) and that delta project as ONE
+    // list -- never the worktree's own `project_id`, which has nothing indexed
+    // under it at all. The union happens at the store, not here; see the call
+    // to `search_code_overlay` below.
+    //
+    // Skipped entirely when the caller passed an explicit `project_id`: that
+    // names a specific collection to search, and redirecting it to main+delta
+    // would silently ignore the caller's choice. A library search is skipped for
+    // the same reason: `lib:<name>` is a project id of its own, not a worktree's.
+    let explicit_project_id = has_explicit_project_id(input);
+    if !explicit_project_id && library_id.is_none() {
+        let worktree_main_repo = root
+            .as_deref()
+            .and_then(crate::prompts::detect_worktree_info)
+            .and_then(|info| info.main_repo);
+        if let Some(main_repo) = worktree_main_repo {
+            let worktree_root = root
+                .clone()
+                .expect("main_repo only resolves from a Some(root)");
+            // Single shared derivation -- see `worktree_ids`'s doc comment.
+            // Task 6's producer side goes through the exact same function.
+            let (main_project_id, delta_id) =
+                crate::retrieval::sync::worktree_ids(&main_repo, &worktree_root);
+            let collection = client.config.collection("code_chunks");
+
+            let state = crate::retrieval::index_state::read_index_state(&worktree_root);
+            let dirty_paths_empty = state
+                .as_ref()
+                .map(|s| s.dirty_paths.is_empty())
+                .unwrap_or(true);
+            // Only worth the remote check when dirty_paths is empty -- see
+            // classify_worktree_index_state: it's irrelevant otherwise.
+            let delta_has_chunks = if state.is_some() && dirty_paths_empty {
+                client
+                    .project_has_chunks(&collection, &delta_id)
                     .await
-                    .map_err(|_| {
+                    .map_err(|e| {
+                        let hint = classify_search_error(&e.to_string(), &delta_id, backend);
                         crate::tools::RecoverableError::with_hint(
-                            "No active project. Use workspace(action='activate') first.",
-                            "Call workspace(action='activate', path=\"/path/to/project\") to set the active project.",
+                            super::search_error::stack_search_failed(&e),
+                            hint,
                         )
                     })?
-        };
-        let root = ctx
-            .agent
-            .project_root_for(ctx.workspace_override.as_deref())
-            .await;
-        let backend = crate::retrieval::code_store::VectorBackend::resolve();
-        let client = crate::retrieval::client::RetrievalClient::from_env(root.as_deref())
-            .await
-            .map_err(|e| map_from_env_error(e, backend))?;
-        let opts = crate::retrieval::search::SearchOpts {
-            limit: limit + offset,
-            overfetch: (limit + offset) * 2,
-            rerank: true,
-            exclude_languages: match input.get("mode").and_then(|v| v.as_str()).unwrap_or("code") {
-                "full" => Vec::new(),
-                _ => vec!["markdown".to_string()],
-            },
-            exclude_paths: Vec::new(),
-            include_archived: parse_bool_param(&input["include_archived"]),
-        };
-        if let Some(p) = ctx.progress.as_ref() {
-            p.report_text("searching").await;
-        }
+            } else {
+                false
+            };
+            let classification =
+                classify_worktree_index_state(state.is_some(), dirty_paths_empty, delta_has_chunks);
 
-        // A linked worktree's own project id never gets a `sync_project` collection
-        // -- `index(action="build")` routes a worktree root to `sync_worktree`
-        // instead (Task 6), which populates `<main>@<worktree-name>` (git's own
-        // worktree name, not the checkout directory's basename -- see
-        // `retrieval::sync::worktree_key`) and records the worktree's dirty paths
-        // in its own `.codescout/index-state.json`. So when `root` is a worktree,
-        // rank main (with the dirty paths excluded) and that delta project as ONE
-        // list -- never the worktree's own `project_id`, which has nothing indexed
-        // under it at all. The union happens at the store, not here; see the call
-        // to `search_code_overlay` below.
-        //
-        // Skipped entirely when the caller passed an explicit `project_id`: that
-        // names a specific collection to search, and redirecting it to main+delta
-        // would silently ignore the caller's choice. A library search is skipped for
-        // the same reason: `lib:<name>` is a project id of its own, not a worktree's.
-        let explicit_project_id = has_explicit_project_id(&input);
-        if !explicit_project_id && library_id.is_none() {
-            let worktree_main_repo = root
-                .as_deref()
-                .and_then(crate::prompts::detect_worktree_info)
-                .and_then(|info| info.main_repo);
-            if let Some(main_repo) = worktree_main_repo {
-                let worktree_root = root
-                    .clone()
-                    .expect("main_repo only resolves from a Some(root)");
-                // Single shared derivation -- see `worktree_ids`'s doc comment.
-                // Task 6's producer side goes through the exact same function.
-                let (main_project_id, delta_id) =
-                    crate::retrieval::sync::worktree_ids(&main_repo, &worktree_root);
-                let collection = client.config.collection("code_chunks");
-
-                let state = crate::retrieval::index_state::read_index_state(&worktree_root);
-                let dirty_paths_empty = state
-                    .as_ref()
-                    .map(|s| s.dirty_paths.is_empty())
-                    .unwrap_or(true);
-                // Only worth the remote check when dirty_paths is empty -- see
-                // classify_worktree_index_state: it's irrelevant otherwise.
-                let delta_has_chunks = if state.is_some() && dirty_paths_empty {
-                    client
-                        .project_has_chunks(&collection, &delta_id)
-                        .await
-                        .map_err(|e| {
-                            let hint = classify_search_error(&e.to_string(), &delta_id, backend);
-                            crate::tools::RecoverableError::with_hint(
-                                super::search_error::stack_search_failed(&e),
-                                hint,
-                            )
-                        })?
-                } else {
-                    false
-                };
-                let classification = classify_worktree_index_state(
-                    state.is_some(),
-                    dirty_paths_empty,
-                    delta_has_chunks,
-                );
-
-                // A worktree with no delta index: main's index answers, minus the files the
-                // worktree changed. Read-only; any gap (no chunks in main, unknown or oversized
-                // changed set) falls through to the no-index hint below.
-                if classification == WorktreeIndexState::NotIndexed {
-                    let main_has_chunks = client
-                        .project_has_chunks(&collection, &main_project_id)
-                        .await
-                        .map_err(|e| {
-                            let hint =
-                                classify_search_error(&e.to_string(), &main_project_id, backend);
-                            crate::tools::RecoverableError::with_hint(
-                                super::search_error::stack_search_failed(&e),
-                                hint,
-                            )
-                        })?;
-                    let changed = if main_has_chunks {
-                        crate::retrieval::worktree_changes::approximate_changed_paths(
-                            &main_repo,
-                            &worktree_root,
-                        )
-                    } else {
-                        None
-                    };
-                    if let Some(plan) = approximate_main_plan(changed, main_has_chunks) {
-                        let main_opts = approximate_main_opts(&opts, &plan);
-                        let page = client
-                            .search_code(&main_project_id, query, main_opts)
-                            .await
-                            .map_err(|e| {
-                                let hint = classify_search_error(
-                                    &e.to_string(),
-                                    &main_project_id,
-                                    backend,
-                                );
-                                crate::tools::RecoverableError::with_hint(
-                                    super::search_error::stack_search_failed(&e),
-                                    hint,
-                                )
-                            })?;
-                        let hidden_archived = page.hidden_archived;
-                        let mut hits = page.hits;
-                        super::offset::skip_offset(&mut hits, offset);
-                        let mut out = search_response(&hits, limit);
-                        super::score::stamp_scores(
-                            &mut out,
-                            &hits,
-                            crate::retrieval::client::RetrievalClient::dense_only(
-                                &client.config,
-                                client.lite,
-                            ),
-                        );
-                        if let Some(note) = &limit_note {
-                            out["limit_note"] = serde_json::json!(note);
-                        }
-                        apply_approximate_note(&mut out, &plan);
-                        apply_archived_note(&mut out, hidden_archived);
-                        if let Some(note) = index_skip_note(root.as_deref()) {
-                            out["index_degraded_note"] = serde_json::json!(note);
-                        }
-                        return Ok(out);
-                    }
-                }
-
-                if let Some(hint) =
-                    worktree_hint_for(classification != WorktreeIndexState::NotIndexed, &delta_id)
-                {
-                    let mut out = search_response(&[], limit);
-                    out["hint"] = serde_json::json!(hint);
-                    if let Some(note) = &limit_note {
-                        out["limit_note"] = serde_json::json!(note);
-                    }
-                    return Ok(out);
-                }
-
-                let state =
-                    state.expect("classification other than NotIndexed implies a parsed sidecar");
-
-                // Requirement 6's "main never indexed" arm: one additional
-                // remote call, only in this already-worktree-specific branch
-                // that is about to query main anyway -- never unconditional on
-                // every search.
+            // A worktree with no delta index: main's index answers, minus the files the
+            // worktree changed. Read-only; any gap (no chunks in main, unknown or oversized
+            // changed set) falls through to the no-index hint below.
+            if classification == WorktreeIndexState::NotIndexed {
                 let main_has_chunks = client
                     .project_has_chunks(&collection, &main_project_id)
                     .await
@@ -986,33 +964,18 @@ impl Tool for SemanticSearch {
                             hint,
                         )
                     })?;
-
-                let plan = worktree_query_plan(
-                    &main_repo,
-                    &main_project_id,
-                    &delta_id,
-                    classification,
-                    &state.dirty_paths,
-                    &state.last_indexed_at,
-                    main_has_chunks,
-                );
-                let (main_opts, delta_opts) = worktree_search_opts(&opts, &plan);
-
-                // ONE ranking over main + delta, not two lists merged by score.
-                // Scores are only comparable across queries on some backends,
-                // and the default one (Qdrant, hybrid RRF) is not among them --
-                // `CodeVectorStore::query_overlay` carries the full argument.
-                // The tool layer must not learn which backend is underneath, so
-                // the union is expressed at the store and this stays one call.
-                //
-                // `plan.query_main` is false exactly when main holds no indexed
-                // chunks; the query would then return an empty page after
-                // shipping the whole exclusion list to find that out, so the
-                // delta is queried alone. `plan.main_never_indexed_note` still
-                // explains the empty contribution in the response payload.
-                let page = if plan.query_main {
-                    client
-                        .search_code_overlay(&main_project_id, &delta_id, query, main_opts)
+                let changed = if main_has_chunks {
+                    crate::retrieval::worktree_changes::approximate_changed_paths(
+                        &main_repo,
+                        &worktree_root,
+                    )
+                } else {
+                    None
+                };
+                if let Some(plan) = approximate_main_plan(changed, main_has_chunks) {
+                    let main_opts = approximate_main_opts(&opts, &plan);
+                    let page = client
+                        .search_code(&main_project_id, query, main_opts)
                         .await
                         .map_err(|e| {
                             let hint =
@@ -1021,136 +984,208 @@ impl Tool for SemanticSearch {
                                 super::search_error::stack_search_failed(&e),
                                 hint,
                             )
-                        })?
-                } else {
-                    client
-                        .search_code(&delta_id, query, delta_opts)
-                        .await
-                        .map_err(|e| {
-                            let hint = classify_search_error(&e.to_string(), &delta_id, backend);
-                            crate::tools::RecoverableError::with_hint(
-                                super::search_error::stack_search_failed(&e),
-                                hint,
-                            )
-                        })?
-                };
-                let hidden_archived = page.hidden_archived;
-                let mut hits = page.hits;
+                        })?;
+                    let hidden_archived = page.hidden_archived;
+                    let mut hits = page.hits;
+                    super::offset::skip_offset(&mut hits, offset);
+                    let mut out = search_response(&hits, limit);
+                    super::score::stamp_scores(
+                        &mut out,
+                        &hits,
+                        crate::retrieval::client::RetrievalClient::dense_only(
+                            &client.config,
+                            client.lite,
+                        ),
+                    );
+                    if let Some(note) = &limit_note {
+                        out["limit_note"] = serde_json::json!(note);
+                    }
+                    apply_approximate_note(&mut out, &plan);
+                    apply_archived_note(&mut out, hidden_archived);
+                    if let Some(note) = index_skip_note(root.as_deref()) {
+                        out["index_degraded_note"] = serde_json::json!(note);
+                    }
+                    return Ok(out);
+                }
+            }
 
-                super::offset::skip_offset(&mut hits, offset);
-                let mut out = search_response(&hits, limit);
-                super::score::stamp_scores(
-                    &mut out,
-                    &hits,
-                    crate::retrieval::client::RetrievalClient::dense_only(
-                        &client.config,
-                        client.lite,
-                    ),
-                );
+            if let Some(hint) =
+                worktree_hint_for(classification != WorktreeIndexState::NotIndexed, &delta_id)
+            {
+                let mut out = search_response(&[], limit);
+                out["hint"] = serde_json::json!(hint);
                 if let Some(note) = &limit_note {
                     out["limit_note"] = serde_json::json!(note);
                 }
-                apply_worktree_plan_notes(&mut out, &plan);
-                apply_archived_note(&mut out, hidden_archived);
-                if let Some(note) = index_skip_note(root.as_deref()) {
-                    out["index_degraded_note"] = serde_json::json!(note);
-                }
                 return Ok(out);
             }
-        }
 
-        let page = client
-            .search_code(&project_id, query, opts)
-            .await
-            .map_err(|e| {
-                let hint = classify_search_error(&e.to_string(), &project_id, backend);
-                crate::tools::RecoverableError::with_hint(
-                    super::search_error::stack_search_failed(&e),
-                    hint,
-                )
-            })?;
-        let hidden_archived = page.hidden_archived;
-        let mut hits = page.hits;
-        super::offset::skip_offset(&mut hits, offset);
-        let mut out = rooted_search_response(
-            ctx,
-            &input,
-            library_id.is_some(),
-            &project_id,
-            root.as_deref(),
-            &mut hits,
-            limit,
-        )
-        .await;
-        super::score::stamp_scores(
-            &mut out,
-            &hits,
-            crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
-        );
-        if hits.is_empty() && library_id.is_none() {
-            // Fail-soft: a failed lookup leaves the empty page as it was, never an error.
-            let collection = client.config.collection("code_chunks");
-            if let Ok(searched_has_chunks) =
-                client.project_has_chunks(&collection, &project_id).await
-            {
-                let mut holding: Vec<String> = Vec::new();
-                if !searched_has_chunks {
-                    let mut candidates: Vec<String> = ctx
-                        .agent
-                        .discovered_projects_at(ctx.workspace_override.as_deref())
-                        .await
-                        .into_iter()
-                        .map(|p| p.id)
-                        .collect();
-                    if let Ok(active) = ctx
-                        .agent
-                        .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                            Ok(p.config.project.name.clone())
-                        })
-                        .await
-                    {
-                        candidates.push(active);
-                    }
-                    candidates.sort();
-                    candidates.dedup();
-                    for id in candidates {
-                        if id != project_id
-                            && client
-                                .project_has_chunks(&collection, &id)
-                                .await
-                                .unwrap_or(false)
-                        {
-                            holding.push(id);
-                        }
-                    }
-                }
-                if let Some(hint) =
-                    empty_result_scope_hint(&project_id, searched_has_chunks, &holding)
+            let state =
+                state.expect("classification other than NotIndexed implies a parsed sidecar");
+
+            // Requirement 6's "main never indexed" arm: one additional
+            // remote call, only in this already-worktree-specific branch
+            // that is about to query main anyway -- never unconditional on
+            // every search.
+            let main_has_chunks = client
+                .project_has_chunks(&collection, &main_project_id)
+                .await
+                .map_err(|e| {
+                    let hint = classify_search_error(&e.to_string(), &main_project_id, backend);
+                    crate::tools::RecoverableError::with_hint(
+                        super::search_error::stack_search_failed(&e),
+                        hint,
+                    )
+                })?;
+
+            let plan = worktree_query_plan(
+                &main_repo,
+                &main_project_id,
+                &delta_id,
+                classification,
+                &state.dirty_paths,
+                &state.last_indexed_at,
+                main_has_chunks,
+            );
+            let (main_opts, delta_opts) = worktree_search_opts(&opts, &plan);
+
+            // ONE ranking over main + delta, not two lists merged by score.
+            // Scores are only comparable across queries on some backends,
+            // and the default one (Qdrant, hybrid RRF) is not among them --
+            // `CodeVectorStore::query_overlay` carries the full argument.
+            // The tool layer must not learn which backend is underneath, so
+            // the union is expressed at the store and this stays one call.
+            //
+            // `plan.query_main` is false exactly when main holds no indexed
+            // chunks; the query would then return an empty page after
+            // shipping the whole exclusion list to find that out, so the
+            // delta is queried alone. `plan.main_never_indexed_note` still
+            // explains the empty contribution in the response payload.
+            let page = if plan.query_main {
+                client
+                    .search_code_overlay(&main_project_id, &delta_id, query, main_opts)
+                    .await
+                    .map_err(|e| {
+                        let hint = classify_search_error(&e.to_string(), &main_project_id, backend);
+                        crate::tools::RecoverableError::with_hint(
+                            super::search_error::stack_search_failed(&e),
+                            hint,
+                        )
+                    })?
+            } else {
+                client
+                    .search_code(&delta_id, query, delta_opts)
+                    .await
+                    .map_err(|e| {
+                        let hint = classify_search_error(&e.to_string(), &delta_id, backend);
+                        crate::tools::RecoverableError::with_hint(
+                            super::search_error::stack_search_failed(&e),
+                            hint,
+                        )
+                    })?
+            };
+            let hidden_archived = page.hidden_archived;
+            let mut hits = page.hits;
+
+            super::offset::skip_offset(&mut hits, offset);
+            let mut out = search_response(&hits, limit);
+            super::score::stamp_scores(
+                &mut out,
+                &hits,
+                crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+            );
+            if let Some(note) = &limit_note {
+                out["limit_note"] = serde_json::json!(note);
+            }
+            apply_worktree_plan_notes(&mut out, &plan);
+            apply_archived_note(&mut out, hidden_archived);
+            if let Some(note) = index_skip_note(root.as_deref()) {
+                out["index_degraded_note"] = serde_json::json!(note);
+            }
+            return Ok(out);
+        }
+    }
+
+    let page = client
+        .search_code(&project_id, query, opts)
+        .await
+        .map_err(|e| {
+            let hint = classify_search_error(&e.to_string(), &project_id, backend);
+            crate::tools::RecoverableError::with_hint(
+                super::search_error::stack_search_failed(&e),
+                hint,
+            )
+        })?;
+    let hidden_archived = page.hidden_archived;
+    let mut hits = page.hits;
+    super::offset::skip_offset(&mut hits, offset);
+    let mut out = rooted_search_response(
+        ctx,
+        input,
+        library_id.is_some(),
+        &project_id,
+        root.as_deref(),
+        &mut hits,
+        limit,
+    )
+    .await;
+    super::score::stamp_scores(
+        &mut out,
+        &hits,
+        crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+    );
+    if hits.is_empty() && library_id.is_none() {
+        // Fail-soft: a failed lookup leaves the empty page as it was, never an error.
+        let collection = client.config.collection("code_chunks");
+        if let Ok(searched_has_chunks) = client.project_has_chunks(&collection, &project_id).await {
+            let mut holding: Vec<String> = Vec::new();
+            if !searched_has_chunks {
+                let mut candidates: Vec<String> = ctx
+                    .agent
+                    .discovered_projects_at(ctx.workspace_override.as_deref())
+                    .await
+                    .into_iter()
+                    .map(|p| p.id)
+                    .collect();
+                if let Ok(active) = ctx
+                    .agent
+                    .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                        Ok(p.config.project.name.clone())
+                    })
+                    .await
                 {
-                    out["hint"] = serde_json::json!(hint);
+                    candidates.push(active);
+                }
+                candidates.sort();
+                candidates.dedup();
+                for id in candidates {
+                    if id != project_id
+                        && client
+                            .project_has_chunks(&collection, &id)
+                            .await
+                            .unwrap_or(false)
+                    {
+                        holding.push(id);
+                    }
                 }
             }
+            if let Some(hint) = empty_result_scope_hint(&project_id, searched_has_chunks, &holding)
+            {
+                out["hint"] = serde_json::json!(hint);
+            }
         }
-        // Both return paths stamp it, not just this one: the worktree branch above
-        // returns its own response and would otherwise be the single search shape
-        // that never reports an incomplete index.
-        if let Some(note) = index_skip_note(root.as_deref()) {
-            out["index_degraded_note"] = serde_json::json!(note);
-        }
-        if let Some(note) = &limit_note {
-            out["limit_note"] = serde_json::json!(note);
-        }
-        apply_archived_note(&mut out, hidden_archived);
-        Ok(out)
     }
-
-    fn format_compact(&self, result: &Value) -> Option<String> {
-        Some(format_semantic_search(result))
+    // Both return paths stamp it, not just this one: the worktree branch above
+    // returns its own response and would otherwise be the single search shape
+    // that never reports an incomplete index.
+    if let Some(note) = index_skip_note(root.as_deref()) {
+        out["index_degraded_note"] = serde_json::json!(note);
     }
-
-    fn availability(&self, _caps: &crate::tools::ToolCapabilities) -> crate::tools::Availability {
-        crate::tools::Availability::RequiresEmbeddings
+    if let Some(note) = &limit_note {
+        out["limit_note"] = serde_json::json!(note);
     }
+    apply_archived_note(&mut out, hidden_archived);
+    Ok(out)
 }
 
 pub(crate) fn format_search_result_item(
