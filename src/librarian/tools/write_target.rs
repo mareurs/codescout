@@ -6,16 +6,15 @@
 //! needs that a read does not. It never reads an old-catalog row for a key, a path, a kind or a
 //! status; the one old-catalog read it makes is the row a hex id names, as the read resolver does.
 //!
-//! The answer is a [`WriteResolution`]: `Derived` for a document the index holds, whose file is
+//! The answer is a [`WriteTarget`] for a document the index holds, whose file is
 //! `<git root>/<rel_path>` in the session's own checkout (a linked-worktree session resolves in its
-//! worktree and forks nothing, E6a-R3); `OldArm` for what the index does not hold and the old
-//! catalog may (a hex id of another umbrella member's document, or of a file outside the key
-//! space), which the verb runs unchanged, as a read does under E4a-R18. A refusal is a
+//! worktree and forks nothing, E6a-R3). A hex id that the index does not hold, whatever the old
+//! catalog says of it, is refused (E7c-1, R2): there is no old arm to take it. A refusal is a
 //! [`LibrarianRecoverableError`] led by the field that names no absolute path and never names
 //! `reindex` (E4a-R10): a shared key, a key no document of the checkout has, a document the working
-//! tree deleted, a link or a file that is not UTF-8, a file that is not a regular file. A derived
-//! index that cannot be read is a refusal too and never a switch to the old arm (E6a-R1): a
-//! fallback would mix stores.
+//! tree deleted, a link or a file that is not UTF-8, a file that is not a regular file, an id the
+//! index does not hold. A derived index that cannot be read is a refusal too and never a fallback
+//! to another store (E6a-R1): a fallback would mix stores.
 //!
 //! A document the index holds with no key (its file name gives none) is `Derived` like any other:
 //! its [`WriteTarget::key`] is `None`, and only its hex id and its `rel_path` name it.
@@ -121,39 +120,29 @@ pub(crate) fn name_answer(
     out
 }
 
-/// Which arm a write takes ([`resolve_for_write`]).
-// One value lives per write call and is matched at once, so the size of the variant costs nothing
-// worth a `Box` in every caller's pattern.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum WriteResolution {
-    /// A document of the checkout's derived index: the derived arm runs.
-    Derived(WriteTarget),
-    /// The index does not hold the document: the verb runs its old arm unchanged.
-    OldArm,
-}
-
 /// Resolve the text of the key field `field` for a write of the session's checkout, whose project
-/// is `project` ([`derived_writes_open`](super::derived_writes_open) is `Some(project)`).
+/// is `project` ([`derived_checkout_for_write`](super::derived_checkout_for_write)).
 ///
 /// [`classify`] first, then the index is opened and refreshed by [`read_fresh`] (no catalog lock
 /// held across it, E4a-R20) and the text is resolved over it by [`resolve_in`]:
 ///
 /// - a document of the index resolves to its [`WriteTarget`] once its file is a regular file on
 ///   disk, with or without a key;
-/// - a hex id that the index does not hold is [`WriteResolution::OldArm`] (a row outside this
-///   checkout, or a file the key space keeps out of the index), except that a row naming a link or
-///   a file that is not UTF-8 inside this checkout is refused;
-/// - a key never resolves to the old arm: one that names no document of the checkout, several, or
-///   a document the working tree deleted is refused naming the cause.
+/// - a hex id that the index does not hold (a row outside this checkout, or a file the key space
+///   keeps out of the index) is refused naming the field and saying to name the document by its
+///   key (E7c-1, R2); a row naming a link or a file that is not UTF-8 inside this checkout is
+///   refused for that reason;
+/// - a key that names no document of the checkout, several, or a document the working tree
+///   deleted is refused naming the cause.
 ///
-/// A derived index that cannot be opened or refreshed is a refusal (E6a-R1), never the old arm.
+/// A derived index that cannot be opened or refreshed is a refusal (E6a-R1): a fallback would mix
+/// stores.
 pub(crate) async fn resolve_for_write(
     ctx: &ToolContext,
     project: &CurrentProject,
     field: &str,
     text: &str,
-) -> Result<WriteResolution> {
+) -> Result<WriteTarget> {
     classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
     resolve_in(ctx, project, &fresh, field, text)
@@ -167,7 +156,7 @@ pub(crate) async fn resolve_many(
     ctx: &ToolContext,
     project: &CurrentProject,
     refs: &[(&str, &str)],
-) -> Result<(Fresh, Vec<WriteResolution>)> {
+) -> Result<(Fresh, Vec<WriteTarget>)> {
     for (field, text) in refs {
         classify(field, text)?;
     }
@@ -187,7 +176,7 @@ pub(crate) fn resolve_in(
     fresh: &Fresh,
     field: &str,
     text: &str,
-) -> Result<WriteResolution> {
+) -> Result<WriteTarget> {
     let input = classify(field, text)?;
     let resolution = resolve_for_read(ctx, project, fresh, field, text)
         .map_err(|e| name_a_deleted_document(field, &input, fresh, e))?;
@@ -201,32 +190,39 @@ pub(crate) fn resolve_in(
             };
             let abs_path = project.git_root.join(&target.rel_path);
             refuse_unless_regular_file(field, &target.rel_path, &abs_path)?;
-            Ok(WriteResolution::Derived(WriteTarget {
+            Ok(WriteTarget {
                 rel_path: target.rel_path,
                 abs_path,
                 key: row.key.clone(),
                 row,
                 old_id: target.old_id,
-            }))
+            })
         }
         ReadResolution::OldCatalog { id } => {
             if matches!(input, Input::Document(_)) {
                 anyhow::bail!("internal: a key resolved to the old catalog for a write");
             }
             refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, &id)?;
-            Ok(WriteResolution::OldArm)
+            Err(refused(
+                field,
+                format!(
+                    "the document with id `{id}` is not a document of this checkout's derived \
+                     index, so it cannot be written; name the document by its key (`doc(find)` \
+                     lists the keys)"
+                ),
+            ))
         }
     }
 }
 
-/// What a `delete` names ([`resolve_for_delete`]): a [`WriteResolution`] as every write gets, or a
+/// What a `delete` names ([`resolve_for_delete`]): a [`WriteTarget`] as every write gets, or a
 /// document of the checkout whose working-tree file is gone.
-// One value lives per call and is matched at once (as `WriteResolution`).
+// One value lives per call and is matched at once (as `WriteTarget`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DeleteResolution {
     /// What [`resolve_for_write`] answers.
-    Write(WriteResolution),
+    Write(WriteTarget),
     /// A document of the session's checkout whose file is not on disk: a committed document the
     /// working tree deleted (named by its key), or the file of an old-catalog row inside the
     /// checkout (named by its hex id). `delete` drops the row at `<git root>/<rel_path>`, the stale-row
@@ -365,9 +361,9 @@ fn refuse_unless_regular_file(field: &str, rel_path: &str, abs_path: &Path) -> R
     }
 }
 
-/// A hex id the read resolver left to the old catalog is the old arm's, unless its row names a
-/// file inside this checkout that the index keeps out for a reason other than the key space (a
-/// link, a file that is not UTF-8): the old arm would write through it.
+/// A hex id the read resolver left to the old catalog is refused by the caller (R2); this check
+/// gives a better reason when its row names a file inside this checkout that the index keeps out
+/// for a reason other than the key space (a link, a file that is not UTF-8).
 fn refuse_a_file_the_index_cannot_hold(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -431,14 +427,14 @@ mod tests {
         derived_ctx(plain(root), &[])
     }
 
-    async fn resolve(ctx: &ToolContext, text: &str) -> Result<WriteResolution> {
+    async fn resolve(ctx: &ToolContext, text: &str) -> Result<WriteTarget> {
         let project = ctx.current_project.as_deref().unwrap();
         resolve_for_write(ctx, project, "id", text).await
     }
 
     async fn target_of(ctx: &ToolContext, text: &str) -> WriteTarget {
         match resolve(ctx, text).await {
-            Ok(WriteResolution::Derived(target)) => target,
+            Ok(target) => target,
             other => panic!("{text}: expected a derived target, got {other:?}"),
         }
     }
@@ -617,8 +613,12 @@ mod tests {
         );
     }
 
+    /// R2 (E7c-1): a 16-hex id that only the old catalog holds (a row of another member's
+    /// document, a file the key space keeps out) is refused like a key the index does not hold:
+    /// there is no old arm to take it. The refusal is led by the field and says to name the
+    /// document by its key. A document of the index still resolves.
     #[tokio::test]
-    async fn a_hex_id_only_the_old_catalog_holds_goes_to_the_old_arm() {
+    async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
         let (_tmp, root) = opted_in(&[
             (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
             ("contrib/vendor.md", "# Vendor\n"),
@@ -630,27 +630,40 @@ mod tests {
             .build();
         let ctx = derived_ctx(plain(&root), &[other, row_at(&root, "contrib/vendor.md")]);
 
+        for (text, what) in [
+            (
+                "0123456789abcdef".to_string(),
+                "a row outside this checkout",
+            ),
+            (
+                id_at(&root, "contrib/vendor.md"),
+                "a document outside the key space that has a row",
+            ),
+        ] {
+            let msg = refusal(&ctx, &text).await;
+            assert!(msg.starts_with("`id`: "), "{what}: {msg}");
+            assert!(msg.contains(&text), "{what}: names the id: {msg}");
+            assert!(
+                msg.contains("name the document by its key"),
+                "{what}: {msg}"
+            );
+            assert!(
+                !msg.contains(&root.display().to_string()),
+                "{what}: names an absolute path: {msg}"
+            );
+        }
+        // A document of the index is not refused.
         assert_eq!(
-            resolve(&ctx, "0123456789abcdef").await.unwrap(),
-            WriteResolution::OldArm,
-            "a row outside this checkout"
-        );
-        assert_eq!(
-            resolve(&ctx, &id_at(&root, "contrib/vendor.md"))
+            target_of(&ctx, &id_at(&root, "docs/plan.md"))
                 .await
-                .unwrap(),
-            WriteResolution::OldArm,
-            "a document outside the key space that has a row"
+                .rel_path,
+            "docs/plan.md"
         );
-        // A document of the index is not the old arm's.
-        assert!(matches!(
-            resolve(&ctx, &id_at(&root, "docs/plan.md")).await.unwrap(),
-            WriteResolution::Derived(_)
-        ));
     }
 
-    /// One index read answers each ref as `resolve_for_write` answers it alone: a key, a hex id of
-    /// the index, and a hex id only the old catalog holds; the index read is handed back.
+    /// One index read answers each ref as `resolve_for_write` answers it alone: a key and a hex id
+    /// of the index; the index read is handed back. An id only the old catalog holds refuses the
+    /// whole call, led by its field (R2).
     #[tokio::test]
     async fn resolve_many_answers_what_resolve_for_write_answers_for_each_ref() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
@@ -660,11 +673,7 @@ mod tests {
         let ctx = derived_ctx(plain(&root), &[other]);
         let project = ctx.current_project.as_deref().unwrap();
         let hex = id_at(&root, "docs/other.md");
-        let refs = [
-            ("src_id", "plan"),
-            ("dst_id", hex.as_str()),
-            ("id", "0123456789abcdef"),
-        ];
+        let refs = [("src_id", "plan"), ("dst_id", hex.as_str())];
 
         let (fresh, many) = resolve_many(&ctx, project, &refs).await.unwrap();
 
@@ -673,14 +682,28 @@ mod tests {
             alone.push(resolve_for_write(&ctx, project, field, text).await.unwrap());
         }
         assert_eq!(many, alone);
-        assert!(matches!(many[0], WriteResolution::Derived(_)));
-        assert_eq!(many[2], WriteResolution::OldArm);
+        assert_eq!(many[0].rel_path, "docs/plan.md");
         assert!(
             query::document_at(&fresh.conn, "docs/plan.md")
                 .unwrap()
                 .is_some(),
             "the index read is handed back for further lookups"
         );
+
+        let with_old_only = [
+            ("src_id", "plan"),
+            ("dst_id", hex.as_str()),
+            ("id", "0123456789abcdef"),
+        ];
+        let Err(err) = resolve_many(&ctx, project, &with_old_only).await else {
+            panic!("an id only the old catalog holds is refused");
+        };
+        let msg = err
+            .downcast::<LibrarianRecoverableError>()
+            .expect("a recoverable refusal")
+            .message;
+        assert!(msg.starts_with("`id`: "), "{msg}");
+        assert!(msg.contains("name the document by its key"), "{msg}");
     }
 
     #[tokio::test]

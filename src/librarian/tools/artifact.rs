@@ -909,14 +909,23 @@ pub(crate) mod tests {
             .build();
         let _held = hold_checkout_lock(&root).await;
 
+        // The write is refused (R1, E7c-1): the checkout has not opted in, so no checkout lock is
+        // asked for and the call does not wait on the held one.
         let started = std::time::Instant::now();
-        Artifact.call(&ctx, update_args(&root)).await.unwrap();
+        let err = Artifact
+            .call(&ctx, update_args(&root))
+            .await
+            .expect_err("a write in a checkout that has not opted in is refused");
 
         assert!(
-            started.elapsed() < std::time::Duration::from_millis(900),
-            "the write did not wait for the checkout lock"
+            format!("{err:#}").contains("/.codescout/derived.db*"),
+            "{err:#}"
         );
-        assert!(std::fs::read_to_string(root.join(LOCKED_REL))
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(900),
+            "the refusal did not wait for the checkout lock"
+        );
+        assert!(!std::fs::read_to_string(root.join(LOCKED_REL))
             .unwrap()
             .contains("status: fixed"));
     }
@@ -1307,23 +1316,19 @@ pub(crate) mod tests {
     /// break a caller that sends the flag defensively.
     #[tokio::test]
     async fn dry_run_false_is_not_refused() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let ctx = rooted_ctx(tmp.path().to_path_buf());
-        let made = crate::librarian::tools::create::call(
-            &ctx,
-            serde_json::json!({
-                "repo": "r", "rel_path": "probe.md",
-                "kind": "note", "title": "probe", "body": "## Probe\n\noriginal\n"
-            }),
-        )
-        .await
-        .unwrap();
-        let id = made["id"].as_str().unwrap().to_string();
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+        let (_tmp, root) = opted_in(&[(
+            "probe.md",
+            "---\nkind: note\ntitle: probe\n---\n\n## Probe\n\noriginal\n",
+        )]);
+        let ctx = derived_ctx(plain(&root), &[]);
         Artifact
             .call(
                 &ctx,
                 serde_json::json!({
-                    "action": "update", "dry_run": false, "id": id,
+                    "action": "update", "dry_run": false, "id": "probe",
                     "patch": {"body_edits": [
                         {"action": "replace", "heading": "## Probe", "content": "CHANGED"}
                     ]}
@@ -1331,7 +1336,7 @@ pub(crate) mod tests {
             )
             .await
             .expect("dry_run=false must not be refused");
-        let after = std::fs::read_to_string(tmp.path().join("probe.md")).unwrap();
+        let after = std::fs::read_to_string(root.join("probe.md")).unwrap();
         assert!(
             after.contains("CHANGED"),
             "the update must have applied: {after}"
@@ -1402,13 +1407,17 @@ pub(crate) mod tests {
         // dispatcher's `action` field, which breaks every doc(update) call through
         // the Tool surface. Unit tests of update::call directly miss this because
         // they pass args without `action`. Going through Artifact.call exercises the
-        // dispatcher pass-through. The id is a 16-hex id no row has: a key would be
-        // refused by the key resolver before update::call runs, and so would pass
+        // dispatcher pass-through. The id is a 16-hex id the index does not hold: a key would
+        // be refused by the key resolver before update::call runs, and so would pass
         // whatever update::Args does with `action`.
         // See docs/issues/archive/2026-05-25-augmented-artifact-body-overwrite.md.
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+        let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
         let err = Artifact
             .call(
-                &mk_ctx(),
+                &derived_ctx(plain(&root), &[]),
                 serde_json::json!({
                     "action": "update",
                     "id": "0123456789abcdef",
@@ -1423,8 +1432,8 @@ pub(crate) mod tests {
             "outer dispatcher's `action` must pass through to update::call; got: {msg}"
         );
         assert!(
-            msg.contains("unknown id"),
-            "expected update::call's unknown-id error after the dispatcher passes; got: {msg}"
+            msg.contains("not among this checkout"),
+            "expected update::call's refusal of an id no document holds after the dispatcher passes; got: {msg}"
         );
     }
 

@@ -29,9 +29,7 @@
 //! the child only (`deny_listed_target_inside_a_managed_root_reaches_no_read_site`).
 #![cfg(unix)]
 
-use super::{
-    context, doctor, find, get, link_scan, refresh, update, TestToolContextBuilder, ToolContext,
-};
+use super::{context, doctor, find, get, link_scan, refresh, TestToolContextBuilder, ToolContext};
 use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
 use crate::librarian::artifact_store::ArtifactVectorStore;
 use crate::librarian::catalog::{artifact, augmentation, Catalog};
@@ -926,22 +924,6 @@ async fn site_external_authority(fx: &Fx) -> bool {
     doctor::external_authority_problem(&door, "TC", &declaring, &authority).is_none()
 }
 
-/// The read-modify-write site: `doc(update)` with a `replace` whose guard lists the nested
-/// headings it would wipe. That error is built from the content BEFORE the write door runs.
-async fn site_update(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = seed(&ctx, &fx.md, None);
-    out_anyhow(
-        update::call(
-            &ctx,
-            json!({"id": id, "patch": {"body_edits": [
-                {"heading": "## A", "action": "replace", "content": "new"}
-            ]}}),
-        )
-        .await,
-    )
-}
-
 fn write_containment_admits(fx: &Fx) -> bool {
     crate::librarian::util::refuse_catalogued_path_outside_repo(&fx.roots(), &fx.md, "write")
         .is_ok()
@@ -984,24 +966,12 @@ async fn read_door_site_table() {
                 ));
             }
         }
-        // The read-modify-write site reads only what BOTH doors admit: the full write door (leaf
-        // rule included) and the read door (which, with no root to name, is the stricter one).
+        // The write door answers for the full-write and containment columns of the table.
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let fx = (layout.build)(&base);
         let write_full = write_door_admits(&fx);
         let write_contained = write_containment_admits(&fx);
-        let upd = site_update(&fx).await;
-        let upd_want = write_full && layout.verdict == Verdict::Admit;
-        cells.push(format!("update={}", if upd { "OUT" } else { "-" }));
-        if upd != upd_want {
-            failures.push(format!(
-                "{} / update (#17 read before the write door): marker {} but the write door {}",
-                layout.name,
-                if upd { "CAME OUT" } else { "did not come out" },
-                if write_full { "admits" } else { "refuses" }
-            ));
-        }
         if layout.comparable && write_contained != (layout.verdict == Verdict::Admit) {
             failures.push(format!(
                 "{}: the write door's containment answer ({}) disagrees with the read verdict {:?}",
@@ -1105,9 +1075,6 @@ async fn read_door_deny_child() {
                 "{site} ({row}) returned a deny-listed file's bytes"
             ));
         }
-    }
-    if site_update(&fx).await {
-        failures.push("update (#17) read a deny-listed file before refusing".to_string());
     }
     // `params_path` (#16): an agent-named path gets the deny list only (decision D5).
     let (ctx, _) = ctx_for(&fx, None);
@@ -1897,28 +1864,6 @@ async fn get_still_returns_the_title_of_a_plain_row() {
         .await
         .unwrap();
     assert_eq!(f["count"].as_u64(), Some(1), "{f}");
-}
-
-/// R2-9: `doc(update)` on an outward leaf link names the spelling and never the target.
-#[tokio::test]
-async fn a_refused_update_names_the_spelling_and_never_the_outside_target() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = std::fs::canonicalize(tmp.path()).unwrap();
-    let p = project(&b);
-    target(&b.join("out-secret-place"));
-    ln(b.join("out-secret-place/x.md"), &p.join("docs/x.md"));
-    let fxv = fx(&p, &p.join("docs"), None);
-    let (ctx, _) = ctx_for(&fxv, None);
-    let id = seed(&ctx, &fxv.md, None);
-    let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect_err("refused");
-    let msg = format!("{err:#}");
-    assert!(msg.contains("x.md"), "{msg}");
-    assert!(
-        !msg.contains("out-secret-place"),
-        "the outside target is named: {msg}"
-    );
 }
 
 // ---------------------------------------------------------------------------------------------

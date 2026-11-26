@@ -462,10 +462,10 @@ async fn a_hex_cite_of_a_document_the_index_holds_renders_its_key() {
     );
 }
 
-/// R23: an id only the old catalog holds (a document of another repository) resolves through its
-/// row, rendered as the old arm renders it.
+/// R2 (E7c-1): an id only the old catalog holds (a document of another repository) is not a cite
+/// the index can name: it is refused like a path that resolves to nothing, and nothing is written.
 #[tokio::test]
-async fn a_hex_cite_only_the_old_catalog_holds_resolves_through_its_row() {
+async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
     let (tmp, root) = opted_in(&[(LEDGER, &plain_ledger())]);
     let sibling = std::fs::canonicalize(tmp.path()).unwrap().join("sibling");
     committed_checkout(
@@ -480,16 +480,13 @@ async fn a_hex_cite_only_the_old_catalog_holds_resolves_through_its_row() {
         .build();
     let ctx = derived_ctx(plain(&root), std::slice::from_ref(&far));
 
-    let out = append(&ctx, with_cites(section_args("Far"), &[&far.id]))
-        .await
-        .unwrap();
+    let before = std::fs::read(root.join(LEDGER)).unwrap();
 
-    assert_eq!(out["cites"], json!(["[[sibling/far]]"]), "{out}");
-    assert_eq!(
-        cites_line(&read(&root.join(LEDGER))),
-        "**Cites:** [[sibling/far]]"
-    );
-    assert_eq!(cite_rows(&ctx), rows_of(&[("F-1", &far.id)]));
+    let msg = refusal(append(&ctx, with_cites(section_args("Far"), &[&far.id])).await);
+
+    assert!(msg.contains("did not resolve"), "{msg}");
+    assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
+    assert!(cite_rows(&ctx).is_empty(), "no cite row");
 }
 
 /// R23: a path cite is the exact path or the unique `/`-suffix of one document of the index,
@@ -689,7 +686,14 @@ async fn cites_render_as_the_old_arm_renders_them() {
     let mut seen = Vec::new();
     for writes_off in [true, false] {
         let (_tmp, root, ctx, cites) = cite_arm(writes_off);
-        let refs: Vec<&str> = cites.iter().map(String::as_str).collect();
+        // The sibling's document (cites[1]) is only in the old catalog: the derived arm refuses a
+        // hex cite the index does not hold (E7c-1, R2), so it is not cited here.
+        let refs: Vec<&str> = cites
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 1)
+            .map(|(_, cite)| cite.as_str())
+            .collect();
         let out = append(&ctx, with_cites(section_args("Cites"), &refs))
             .await
             .unwrap_or_else(|e| panic!("writes_off={writes_off}: {e:#}"));
@@ -713,7 +717,7 @@ async fn cites_render_as_the_old_arm_renders_them() {
     }
     assert_eq!(
         seen[0].0,
-        "**Cites:** [[conventions]], [[sibling/far]], [[beta]], [[tasks:T-1]]"
+        "**Cites:** [[conventions]], [[beta]], [[tasks:T-1]]"
     );
     assert_eq!(seen[0], seen[1], "the old arm, then the derived arm");
 }

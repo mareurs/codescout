@@ -387,66 +387,6 @@ async fn update_in_a_worktree_session_names_the_copy_by_key_without_requested_id
     );
 }
 
-/// R5: in a project that has not opted in, `update` answers `{id, updated}`, and in a worktree
-/// session `{abs_path, id, requested_id, updated}`, as before.
-#[tokio::test]
-async fn update_on_the_old_path_is_unchanged() {
-    let alpha = spec_text("Alpha");
-    let rel = "docs/alpha.md";
-
-    let (_tmp, root) = not_opted_in(&[(rel, alpha.as_str())]);
-    let ctx = old_path_ctx(plain(&root), &[row(&root, rel, "spec")]);
-    let out = update::call(
-        &ctx,
-        json!({"id": id_at(&root, rel), "patch": {"title": "New"}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(sorted_keys(&out), ["id", "updated"], "{out}");
-    assert_eq!(out["id"], json!(id_at(&root, rel)), "{out}");
-
-    let (_tmp, main) = not_opted_in(&[(rel, alpha.as_str())]);
-    let wt = main.join(".worktrees/feat");
-    git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "-b",
-            "feat",
-            wt.to_str().unwrap(),
-        ],
-    );
-    let wt = std::fs::canonicalize(&wt).unwrap();
-    let project = crate::librarian::current_project::resolve(
-        &wt,
-        &crate::librarian::workspace::WorkspaceConfig::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        project.main_root.as_deref(),
-        Some(main.as_path()),
-        "precondition"
-    );
-    let main_id = id_at(&main, rel);
-    let ctx = old_path_ctx(project, &[row(&main, rel, "spec")]);
-    let out = update::call(&ctx, json!({"id": main_id, "patch": {"title": "New"}}))
-        .await
-        .unwrap();
-    assert_eq!(
-        sorted_keys(&out),
-        ["abs_path", "id", "requested_id", "updated"],
-        "{out}"
-    );
-    assert_eq!(out["requested_id"], json!(main_id), "{out}");
-    assert_eq!(
-        out["abs_path"],
-        json!(wt.join(rel).to_string_lossy()),
-        "{out}"
-    );
-}
-
 /// The writes routed through `name_the_target` (`link`, `augment`) name the file they wrote by
 /// `key` and `rel_path`, without `abs_path`.
 #[tokio::test]

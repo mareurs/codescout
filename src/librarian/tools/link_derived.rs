@@ -31,7 +31,7 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::event_create_derived::{old_hex, target_form, undone};
+use super::event_create_derived::{target_form, undone};
 use super::link::{
     link_row, lower_error, note_destination_change, refuse_shared_source, refuse_unwritable_link,
     splice_line, superseded_by_event, superseding_an_entry, Args, Twin, REL_INSTEAD,
@@ -39,26 +39,14 @@ use super::link::{
 };
 use super::old_row::{ensure_old_row, OldRowFacts};
 use super::update::write_field_to_file;
-use super::write_target::{name_answer, resolve_many, WriteResolution, WriteTarget};
-use super::{LibrarianRecoverableError, ToolContext};
+use super::write_target::{name_answer, resolve_many, WriteTarget};
+use super::ToolContext;
 use crate::librarian::catalog::link_text::{is_superseding, label_for_rel};
-use crate::librarian::catalog::{artifact, events, links};
+use crate::librarian::catalog::{events, links};
 use crate::librarian::current_project::CurrentProject;
 
-/// The destination of a link on the derived arm.
-// One value lives per call and is matched at once, so the size of the variant costs nothing worth
-// a `Box` (as `WriteResolution`).
-#[allow(clippy::large_enum_variant)]
-enum Dst {
-    /// A document of the index.
-    Derived(WriteTarget),
-    /// A hex id only the old catalog holds: the edge keeps it.
-    Old(String),
-}
-
-/// The derived arm of `link` on `project`'s checkout: `Ok(None)` when the source, or the
-/// destination of a superseding link, is a hex id only the old catalog holds, so the caller runs the
-/// old arm.
+/// The derived arm of `link` on `project`'s checkout. Both ends are documents of the index: an id
+/// only the old catalog holds is refused by the resolver (R2).
 pub(super) async fn call(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -71,35 +59,15 @@ pub(super) async fn call(
         &[("src_id", &a.src_id), ("dst_id", &a.dst_id)],
     )
     .await?;
-    let [src, dst]: [WriteResolution; 2] = resolved
+    let [src, dst]: [WriteTarget; 2] = resolved
         .try_into()
         .map_err(|_| anyhow::anyhow!("internal: two refs resolved to another count"))?;
-    let WriteResolution::Derived(src) = src else {
-        return Ok(None);
-    };
-    if superseding && dst == WriteResolution::OldArm {
-        return Ok(None);
-    }
     // The destination's `[[key]]` form, or why the line has none, over the index read just made.
-    let form = target_form(ctx, project, &fresh, "dst_id", &a.dst_id, &dst)?;
+    let form = target_form(&fresh, &dst)?;
     drop(fresh);
-    let dst = match dst {
-        WriteResolution::Derived(target) => Dst::Derived(target),
-        WriteResolution::OldArm => Dst::Old(old_hex("dst_id", &a.dst_id)?),
-    };
-    let superseded = match (&dst, superseding) {
-        (Dst::Derived(target), true) => Some(target),
-        _ => None,
-    };
+    let superseded = superseding.then_some(&dst);
 
     // 1. The refusals that need no row: nothing has been written when one is returned.
-    if let Dst::Old(hex) = &dst {
-        if artifact::get(&ctx.catalog.lock(), hex)?.is_none() {
-            return Err(LibrarianRecoverableError::new(format!(
-                "dst artifact `{hex}` not found"
-            )));
-        }
-    }
     let src_shown = format!("`{}`", src.rel_path);
     // E7b-1 R5: a link with no text home is refused here, before the read-only plan and before a
     // superseding destination's status write: a source that is a shared document, a rel that gives
@@ -215,34 +183,22 @@ fn plan_line(
     }
 }
 
-/// The link's rows, from the files as written: each end the index holds through
-/// [`ensure_old_row`] (its own transaction), a destination only the old catalog holds by its hex
-/// id, then the edge in one short transaction and, for a superseding link, the old arm's
+/// The link's rows, from the files as written: each end through [`ensure_old_row`] (its own
+/// transaction), then the edge in one short transaction and, for a superseding link, the old arm's
 /// best-effort `superseded_by` event on the source. The row ids of the two ends.
 fn record(
     ctx: &ToolContext,
     src: &WriteTarget,
-    dst: &Dst,
+    dst: &WriteTarget,
     rel: &str,
     superseding: bool,
 ) -> Result<(String, String)> {
     let src_facts = OldRowFacts::read(ctx, &src.abs_path, &src.rel_path, "repo")?;
-    let dst_facts = match dst {
-        Dst::Derived(target) => Ok(OldRowFacts::read(
-            ctx,
-            &target.abs_path,
-            &target.rel_path,
-            "repo",
-        )?),
-        Dst::Old(hex) => Err(hex.clone()),
-    };
+    let dst_facts = OldRowFacts::read(ctx, &dst.abs_path, &dst.rel_path, "repo")?;
 
     let mut cat = ctx.catalog.lock();
     let src_id = ensure_old_row(&mut cat, ctx, &src_facts)?.id;
-    let dst_id = match &dst_facts {
-        Ok(facts) => ensure_old_row(&mut cat, ctx, facts)?.id,
-        Err(hex) => hex.clone(),
-    };
+    let dst_id = ensure_old_row(&mut cat, ctx, &dst_facts)?.id;
     let now = chrono::Utc::now().timestamp_millis();
     let tx = cat.conn.unchecked_transaction()?;
     links::insert_with(&tx, &link_row(&src_id, &dst_id, rel, now))?;

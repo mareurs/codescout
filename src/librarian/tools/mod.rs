@@ -735,6 +735,35 @@ pub(crate) fn derived_checkout_for_result(
         }
     }
 }
+
+/// The project a `doc` write of `ctx` changes (E7c-1, R1): [`derived_checkout`] when it is `Some`,
+/// and otherwise a recoverable refusal, returned before the write changes anything. A call with
+/// no project is refused with its own text; a checkout that has not opted in is told the line to
+/// commit; an opt-in that git cannot read ([`derived_checkout`]'s own error) passes through
+/// unchanged. Takes no catalog lock.
+///
+/// The condition is the one a read uses, so a read and a write never disagree about the checkout.
+pub(crate) fn derived_checkout_for_write(
+    ctx: &ToolContext,
+) -> Result<&crate::librarian::current_project::CurrentProject> {
+    if let Some(project) = derived_checkout(ctx)? {
+        return Ok(project);
+    }
+    Err(LibrarianRecoverableError::new(
+        if ctx.current_project.is_none() {
+            "no project is active, so there is no checkout for this `doc` write; run it in a project \
+         (activate one, or pass `workspace=<repository>`), then repeat the call"
+            .to_string()
+        } else {
+            format!(
+            "this checkout has not opted in to the derived index, and `doc` writes go to its files \
+             and its derived index; commit the line `{}` in `.gitignore`, then repeat the call",
+            crate::librarian::derived::guard::IGNORE_LINE
+        )
+        },
+    ))
+}
+
 /// The project whose derived vectors a semantic read takes (`find` with `semantic`, `context` with
 /// a `topic`): [`derived_checkout`], with an error (git cannot open the repository, or read its
 /// `HEAD` or committed `.gitignore`) logged and read as not derived. The call then answers on the
@@ -1143,9 +1172,9 @@ mod g6_sweep_tests;
 #[cfg(test)]
 mod lifecycle_update_tests;
 
-/// `update` by a main-checkout id in a worktree session names the row it wrote.
+/// The write guard: a write needs an opted-in checkout and is refused with the line to commit.
 #[cfg(test)]
-mod update_worktree_target_tests;
+mod write_guard_tests;
 
 /// The derived arm of `doc(update)`: the file, the row at its path, the worktree, `field_patch`.
 #[cfg(test)]

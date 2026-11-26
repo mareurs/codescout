@@ -43,7 +43,7 @@ use super::event_create::{
 };
 use super::old_row::{ensure_old_row, refresh_old_row_at, OldRowFacts};
 use super::update::{refuse_field_write, write_field_to_file};
-use super::write_target::{resolve_many, WriteResolution, WriteTarget};
+use super::write_target::{resolve_many, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::dual_write::{without_path, TwinWhat, TwinWrite};
 use crate::librarian::catalog::event_text::{
@@ -93,16 +93,16 @@ pub(super) async fn call(
     let pairs: Vec<(&str, &str)> = refs.iter().map(|r| (r.field.as_str(), r.text)).collect();
     let (fresh, resolved) = resolve_many(ctx, project, &pairs).await?;
     let mut resolved = resolved.into_iter();
-    let Some(WriteResolution::Derived(target)) = resolved.next() else {
+    let Some(target) = resolved.next() else {
         return Ok(None);
     };
-    let nested: Vec<(&Ref<'_>, WriteResolution)> = refs[1..].iter().zip(resolved).collect();
+    let nested: Vec<(&Ref<'_>, WriteTarget)> = refs[1..].iter().zip(resolved).collect();
     let (mutates_refs, superseded_ref) = nested.split_at(mutates.len());
     // The `[[key]]` forms the twin's `mutates` line names the targets by, or why it cannot: asked
     // only of a kind that has a twin, over the index read just made.
     let twin_forms = match twin_kind_refusal(&a.kind) {
         Some(_) => Ok(Vec::new()),
-        None => mutates_forms(ctx, project, &fresh, mutates_refs)?,
+        None => mutates_forms(&fresh, mutates_refs)?,
     };
     drop(fresh);
 
@@ -210,14 +210,12 @@ fn field_write_of(a: &Args) -> Option<(String, Value)> {
 /// The `[[key]]` form of each `also_mutates` target ([`target_form`]), or the first reason the twin
 /// is skipped.
 fn mutates_forms(
-    ctx: &ToolContext,
-    project: &CurrentProject,
     fresh: &Fresh,
-    refs: &[(&Ref<'_>, WriteResolution)],
+    refs: &[(&Ref<'_>, WriteTarget)],
 ) -> Result<std::result::Result<Vec<String>, String>> {
     let mut forms = Vec::with_capacity(refs.len());
-    for (r, resolution) in refs {
-        match target_form(ctx, project, fresh, &r.field, r.text, resolution)? {
+    for (_, target) in refs {
+        match target_form(fresh, target)? {
             Ok(form) => forms.push(form),
             Err(reason) => return Ok(Err(reason)),
         }
@@ -225,57 +223,27 @@ fn mutates_forms(
     Ok(Ok(forms))
 }
 
-/// The `[[key]]` form that names the target `text` (of the field `field`, resolved to
-/// `resolution`) in a line of text, or the reason it has none: a target of the index with no key,
-/// or whose key another document holds, has no form that names it alone; a hex id only the old
-/// catalog holds is named as the old arm names it (`grammar_form_of`, its refusal the reason). The
-/// catalog lock is taken only for that read. Each reason starts `target not nameable: `.
+/// The `[[key]]` form that names the target `t` in a line of text, or the reason it has none: a
+/// target with no key, or whose key another document holds, has no form that names it alone. Each
+/// reason starts `target not nameable: `.
 pub(super) fn target_form(
-    ctx: &ToolContext,
-    project: &CurrentProject,
     fresh: &Fresh,
-    field: &str,
-    text: &str,
-    resolution: &WriteResolution,
+    t: &WriteTarget,
 ) -> Result<std::result::Result<String, String>> {
-    match resolution {
-        WriteResolution::Derived(t) => {
-            let Some(key) = t.key.as_deref() else {
-                return Ok(Err(format!(
-                    "target not nameable: `{}` has no key",
-                    t.rel_path
-                )));
-            };
-            let holders = query::documents_with_key(&fresh.conn, key)?.len();
-            if holders > 1 {
-                return Ok(Err(format!(
-                    "target not nameable: the key `{key}` of `{}` is held by {holders} documents",
-                    t.rel_path
-                )));
-            }
-            Ok(Ok(format!("[[{key}]]")))
-        }
-        WriteResolution::OldArm => {
-            let hex = old_hex(field, text)?;
-            let cat = ctx.catalog.lock();
-            Ok(crate::librarian::catalog::cite_text::grammar_form_of(
-                &cat.conn,
-                &project.git_root,
-                &hex,
-            )
-            .map_err(|e| format!("target not nameable: {e:#}")))
-        }
+    let Some(key) = t.key.as_deref() else {
+        return Ok(Err(format!(
+            "target not nameable: `{}` has no key",
+            t.rel_path
+        )));
+    };
+    let holders = query::documents_with_key(&fresh.conn, key)?.len();
+    if holders > 1 {
+        return Ok(Err(format!(
+            "target not nameable: the key `{key}` of `{}` is held by {holders} documents",
+            t.rel_path
+        )));
     }
-}
-
-/// The 16-hex id a ref resolved to the old arm carries, trimmed as the resolver trims it.
-pub(super) fn old_hex(field: &str, text: &str) -> Result<String> {
-    match super::doc_ref::classify(field, text)? {
-        super::doc_ref::Input::Hex(hex) => Ok(hex),
-        super::doc_ref::Input::Document(_) => {
-            anyhow::bail!("internal: a key resolved to the old catalog for a write")
-        }
-    }
+    Ok(Ok(format!("[[{key}]]")))
 }
 
 /// E7b-1 R3: for a kind with a text twin, refuse before step 2 an event the twin cannot be written
@@ -331,36 +299,26 @@ struct Rows {
     superseded: Option<String>,
 }
 
-/// Give the document and every nested target the index holds a row ([`ensure_old_row`], each in
-/// its own transaction), from facts read before the catalog lock; a nested target only the old
-/// catalog holds keeps its hex id.
+/// Give the document and every nested target a row ([`ensure_old_row`], each in its own
+/// transaction), from facts read before the catalog lock.
 fn ensure_rows(
     ctx: &ToolContext,
     target: &WriteTarget,
-    mutates: &[(&Ref<'_>, WriteResolution)],
-    superseded: &[(&Ref<'_>, WriteResolution)],
+    mutates: &[(&Ref<'_>, WriteTarget)],
+    superseded: &[(&Ref<'_>, WriteTarget)],
 ) -> Result<Rows> {
     let facts_of = |t: &WriteTarget| OldRowFacts::read(ctx, &t.abs_path, &t.rel_path, "repo");
-    let facts_of_nested = |refs: &[(&Ref<'_>, WriteResolution)]| -> Result<Vec<_>> {
-        refs.iter()
-            .map(|(r, resolution)| match resolution {
-                WriteResolution::Derived(t) => facts_of(t).map(Ok),
-                WriteResolution::OldArm => old_hex(&r.field, r.text).map(Err),
-            })
-            .collect()
+    let facts_of_nested = |refs: &[(&Ref<'_>, WriteTarget)]| -> Result<Vec<_>> {
+        refs.iter().map(|(_, t)| facts_of(t)).collect()
     };
     let document = facts_of(target)?;
     let mutates = facts_of_nested(mutates)?;
     let superseded = facts_of_nested(superseded)?;
 
     let mut cat = ctx.catalog.lock();
-    let mut ensure = |facts: std::result::Result<OldRowFacts, String>| -> Result<String> {
-        match facts {
-            Ok(facts) => Ok(ensure_old_row(&mut cat, ctx, &facts)?.id),
-            Err(hex) => Ok(hex),
-        }
-    };
-    let document = ensure(Ok(document))?;
+    let mut ensure =
+        |facts: OldRowFacts| -> Result<String> { Ok(ensure_old_row(&mut cat, ctx, &facts)?.id) };
+    let document = ensure(document)?;
     let mutates = mutates
         .into_iter()
         .map(&mut ensure)

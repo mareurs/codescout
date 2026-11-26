@@ -23,7 +23,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::old_row::{ensure_old_row, refresh_old_row_if_present, OldRowFacts};
-use super::write_target::{resolve_in, resolve_many, WriteResolution, WriteTarget};
+use super::write_target::{resolve_in, resolve_many, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::augmentation::{self, PendingSection};
 use crate::librarian::catalog::cite_text::{grammar_form_of, with_cites};
@@ -70,7 +70,7 @@ pub(super) async fn call(
     req: Request<'_>,
 ) -> Result<Option<Value>> {
     let (fresh, mut resolved) = resolve_many(ctx, project, &[("id", req.id)]).await?;
-    let Some(WriteResolution::Derived(target)) = resolved.pop() else {
+    let Some(target) = resolved.pop() else {
         return Ok(None);
     };
     append_prose(ctx, project, fresh, &target, req).map(Some)
@@ -79,9 +79,8 @@ pub(super) async fn call(
 /// Resolve the cite `raw` over the index read `fresh` (R23), in the order the old arm tries its
 /// forms (`augmentation::resolve_cite_ref`), with its refusal texts:
 ///
-/// 1. a 16-hex id: a document the index holds ([`resolve_in`]), or a row only the old catalog
-///    holds, rendered by `grammar_form_of`; an id that resolves to neither falls through, as the
-///    old arm's unknown id does;
+/// 1. a 16-hex id: a document the index holds ([`resolve_in`]); an id that resolves to none falls
+///    through, as the old arm's unknown id does;
 /// 2. `<slug>:<local>`: the params entry, through the old catalog's row, as the old arm resolves
 ///    it;
 /// 3. a path: the one document of the index whose path is `raw` or ends in `/<raw>`, byte-exact;
@@ -97,20 +96,11 @@ pub(crate) fn resolve_cite(
 ) -> Result<DerivedCite> {
     if raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         match resolve_in(ctx, project, fresh, "cites", raw) {
-            Ok(WriteResolution::Derived(target)) => {
+            Ok(target) => {
                 return Ok(DerivedCite {
                     dst_ref: raw.to_string(),
                     form: index_form(fresh, &target.rel_path, target.key.as_deref())?,
                 });
-            }
-            Ok(WriteResolution::OldArm) => {
-                let cat = ctx.catalog.lock();
-                if artifact::get(&cat, raw)?.is_some() {
-                    return Ok(DerivedCite {
-                        dst_ref: raw.to_string(),
-                        form: grammar_form_of(&cat.conn, &project.git_root, raw)?,
-                    });
-                }
             }
             Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => {}
             Err(e) => return Err(e),

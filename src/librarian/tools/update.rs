@@ -226,12 +226,14 @@ fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<St
     }
     spliced.then_some(out)
 }
+
 /// The file half of an update landed on disk; the catalog half then failed. Returns a
 /// `RecoverableError` naming BOTH facts, because the bare rusqlite error this replaces
 /// answers "did anything happen?" and invites exactly the wrong remedy: retrying
 /// `body_edits` blind duplicates the already-applied change (the content is not
 /// idempotent to re-splice), while the catalog row — including `file_sha256` — never
-/// caught up to what is actually on disk.
+/// caught up to what is actually on disk. The file is named by `shown` (its path below the git
+/// root, never an absolute path).
 ///
 /// `is_locked` narrows the WORDING, not the WRAPPING: a lock-contention failure is the
 /// common transient case (safe to retry after checking file state), so its hint says so
@@ -239,12 +241,6 @@ fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<St
 /// blindly retry" framing, because the ordering hazard is identical regardless of why
 /// the catalog write failed.
 /// docs/issues/archive/2026-09-11-doc-update-writes-the-file-then-fails-the-catalog-and-reports-only-the-failure.md
-fn file_written_but_catalog_failed(e: anyhow::Error, full: &std::path::Path) -> anyhow::Error {
-    file_written_but_catalog_failed_naming(e, &full.display().to_string())
-}
-
-/// [`file_written_but_catalog_failed`] naming the file by `shown` (the derived arm names it by its
-/// path below the git root, never an absolute path).
 fn file_written_but_catalog_failed_naming(e: anyhow::Error, shown: &str) -> anyhow::Error {
     let is_locked = e.downcast_ref::<rusqlite::Error>().is_some_and(|re| {
         matches!(re, rusqlite::Error::SqliteFailure(inner, _)
@@ -544,8 +540,8 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
-    // Above the arm branch, so the derived arm and the old arm refuse alike, before any row is
-    // ensured, any worktree forked or any byte written.
+    // Above the guard, so every refusal of the params comes before any row is ensured, any
+    // worktree forked or any byte written.
     if a.patch.params.is_some() {
         return Err(super::params_refusal::params_write_refusal(&a.id).into());
     }
@@ -585,211 +581,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         ));
     }
 
-    // E6a: with the write gate open, `id` is the text the caller typed (the door left it, E6a-R2)
-    // and the derived index names the document. A refusal here is the answer: the old arm is never
-    // tried, so the two stores are never mixed (E6a-R1).
-    if let Some(project) = super::derived_writes_open(ctx)? {
-        if let super::write_target::WriteResolution::Derived(target) =
-            super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?
-        {
-            return call_derived(ctx, project, a, target, corrections).await;
-        }
-    }
-    // The old arm resolves its own `id` (E6b-R26): a hex id is only trimmed, so the id the door
-    // resolved is unchanged, and a key that reached here unresolved (a hex id only the old catalog
-    // holds, the gate closed since the door, a direct caller) gets the old resolver's answer.
-    a.id = super::doc_ref::resolve_one(
-        ctx,
-        "id",
-        &a.id,
-        crate::librarian::catalog::cite_text::KeyUse::Write,
-    )?;
-
-    let requested_id = a.id.clone();
-    let mut a = {
-        let mut cat = ctx.catalog.lock();
-        let id = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
-        Args { id, ..a }
-    };
-    let cat = ctx.catalog.lock();
-    let row =
-        artifact::get(&cat, &a.id)?.ok_or_else(|| anyhow::anyhow!("unknown id `{}`", a.id))?;
-
-    let facts = DocFacts::from_row(&row);
-    let full = row.abs_path.clone();
-    let FileEdit {
-        original,
-        new_content,
-        entry,
-        fix_anchor_advisory,
-        consumed_subsections,
-        untouched_rows,
-        body_changing,
-    } = prepare_file_edit(
-        ctx,
-        &facts,
-        &full.display().to_string(),
-        Some(CatalogProbe {
-            cat: &cat,
-            id: &a.id,
-            show_below: None,
-        }),
-        &mut a.patch,
-        a.force,
-    )?;
-    let patch = &a.patch;
-
-    // A catalogued row can be an in-root link to a file outside the root, and `fs::write`
-    // follows a link. Measured 2026-10-17: the outside file was rewritten and the call said
-    // `updated: true`. `write_catalogued_file` refuses a link; this is before the catalog
-    // upsert below, so a refusal leaves the row describing the file as it was.
-    // docs/issues/2026-10-17-doc-update-writes-through-a-catalogued-symlink-and-rewrites-a-file-outside-the-root.md
-    crate::librarian::util::write_catalogued_file(&super::managed_roots(ctx), &full, &new_content)?;
-
-    let now = chrono::Utc::now().timestamp_millis();
-    let file_mtime = std::fs::metadata(&full)
-        .ok()
-        .and_then(|m| {
-            m.modified().ok().and_then(|t| {
-                t.duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .map(|d| d.as_millis() as i64)
-            })
-        })
-        .unwrap_or(now);
-
-    let updated_row = crate::librarian::catalog::artifact::ArtifactRow {
-        id: row.id.clone(),
-        abs_path: facts.abs_path.clone(),
-        kind: facts.kind.clone(),
-        status: entry
-            .as_ref()
-            .map(|e| e.status.clone())
-            .or_else(|| patch.status.clone())
-            .unwrap_or(facts.status),
-        title: entry
-            .as_ref()
-            .map(|e| e.title.clone())
-            .or_else(|| patch.title.clone())
-            .or(facts.title),
-        owners: patch.owners.clone().unwrap_or(facts.owners),
-        tags: entry
-            .as_ref()
-            .map(|e| e.tags.clone())
-            .or_else(|| patch.tags.clone())
-            .unwrap_or(facts.tags),
-        topic: patch.topic.clone().or(row.topic),
-        time_scope: patch.time_scope.clone().or(row.time_scope),
-        source: row.source,
-        created_at: row.created_at,
-        updated_at: now,
-        file_mtime,
-        file_sha256: crate::librarian::util::sha_of_bytes(new_content.as_bytes()),
-        confidence: row.confidence,
-    };
-    // Reached by `a_real_catalog_failure_after_the_file_write_leaves_disk_ahead_of_the
-    // _catalog` (below), which constructs the real lock contention this comment used to
-    // say no test did: an on-disk catalog and a second connection holding
-    // `BEGIN IMMEDIATE` past the 5 s busy_timeout. `file_written_but_catalog_failed` is
-    // ALSO tested directly against a hand-built error — that proves the WORDING; this
-    // join proves the ordering actually produces the state the wording describes.
-    //
-    // What the experiment established, beyond that this line runs: the resulting
-    // divergence is repairable by `reindex`, and was reported by NOTHING until
-    // `doctor` gained `row_behind_file` in `6fab2977` — the trigger the repair had
-    // always lacked. Recovery that needs someone to run `reindex` is only as good as
-    // the reason they would run it.
-    // docs/issues/archive/2026-09-16-a-catalog-row-behind-its-file-is-repairable-but-invisible.md.
-    if let Err(e) = artifact::upsert_and_mint_slug(&cat, &updated_row) {
-        return Err(file_written_but_catalog_failed(e, &full));
-    }
-
-    if body_changing {
-        let _ = crate::librarian::catalog::events::insert(
-            &cat,
-            &crate::librarian::catalog::events::EventRow {
-                id: ulid::Ulid::new().to_string(),
-                artifact_id: a.id.clone(),
-                kind: "field_patch".into(),
-                payload: serde_json::json!({
-                    "field": "body",
-                    "prev_bytes": original.len(),
-                    "new_bytes": new_content.len(),
-                    "edits_count": patch.body_edits.as_ref().map(|v| v.len()).unwrap_or(0),
-                    "mode": if patch.body.is_some() { "overwrite" } else { "edits" },
-                    "forced": a.force,
-                    // Forensic trail for section-level loss. `prev_bytes` /
-                    // `new_bytes` are whole-file aggregates and read as a benign
-                    // append when a replace drops a child but the file grows.
-                    "replaced_subsections": consumed_subsections,
-                })
-                .to_string(),
-                anchor_commit: None,
-                head_commit: None,
-                author: None,
-                created_at: now,
-            },
-        );
-    }
-
-    let committed = if a.commit_refresh {
-        // Server-computed provenance: record the repo HEAD at refresh time so
-        // doc(get) can report commits_behind_head from an unforgeable source.
-        let head = ctx
-            .current_project
-            .as_ref()
-            .map(|p| crate::util::fs::RepoPath::from(&p.git_root).into_string())
-            .and_then(|gr| {
-                crate::librarian::catalog::commits::head_commit(&cat, &gr)
-                    .ok()
-                    .flatten()
-            });
-        Some(crate::librarian::catalog::augmentation::commit_refresh(
-            &cat,
-            &a.id,
-            head.as_deref(),
-        )?)
-    } else {
-        None
-    };
-
-    // Before naming the document: the names below may run git, and the catalog lock is not held
-    // across it.
-    drop(cat);
-    let mut out = json!({"id": a.id, "updated": true});
-    // On the derived path the document is named by its key, with `id` only where the key cannot
-    // address it, and no path, so the guide router keeps `update` on `librarian` (E4c2-R6). A
-    // worktree session's write to a main-checkout id lands in the worktree's own copy under the
-    // shadow row's id: the hex `requested_id` says which id was passed.
-    if let Some(names) = super::derived_checkout_for_result(ctx)
-        .and_then(|project| super::written_names(ctx, project, &full, false))
-    {
-        out["key"] = json!(names.key);
-        if !names.needs_id {
-            if let Some(obj) = out.as_object_mut() {
-                obj.remove("id");
-            }
-        }
-        if requested_id != a.id {
-            out["requested_id"] = json!(requested_id);
-        }
-    } else if requested_id != a.id {
-        // The old path: say which id was passed and which file changed.
-        out["requested_id"] = json!(requested_id);
-        out["abs_path"] = json!(full.to_string_lossy());
-    }
-    add_report(
-        &mut out,
-        Report {
-            fix_anchor_advisory,
-            committed,
-            corrections,
-            consumed_subsections,
-            untouched_rows,
-        },
-    );
-    Ok(out)
+    // `id` is the text the caller typed (the door leaves it, E6a-R2) and the derived index names
+    // the document. A refusal of the guard or the resolver is the answer: the write goes to the
+    // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2).
+    let project = super::derived_checkout_for_write(ctx)?;
+    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
+    call_derived(ctx, project, a, target, corrections).await
 }
+
 /// The patch fields of `a` that live in the old catalog and have no home in the file: the refresh record `commit_refresh` makes, and an entry-prefix claim of `extra` (checked
 /// against the other owners the catalog knows). The derived arm applies them to the old row at the
 /// document's path, and refuses them when there is none or in a linked worktree (E6a-R13).
@@ -867,10 +666,6 @@ async fn call_derived(
         abs_path: target.abs_path.clone(),
         kind: target.row.kind.clone(),
         status: target.row.status.clone(),
-        title: target.row.title.clone(),
-        owners: target.row.owners.clone(),
-        tags: target.row.tags.clone(),
-        frontmatter_id: None,
     };
     let FileEdit {
         new_content,
@@ -995,8 +790,8 @@ fn add_report(out: &mut Value, r: Report) {
 }
 
 /// What the file-edit body of `update` ([`prepare_file_edit`]) reads about the document it edits,
-/// and no more: the body never reads a catalog row's fields. Built from the document's catalog row
-/// ([`DocFacts::from_row`]).
+/// and no more: the body never reads a catalog row's fields. Built from the document's row of the
+/// derived index (`call_derived`).
 #[derive(Debug, Clone)]
 pub(crate) struct DocFacts {
     /// The file the edit reads and writes.
@@ -1004,26 +799,6 @@ pub(crate) struct DocFacts {
     pub kind: String,
     /// The status before the edit.
     pub status: String,
-    pub title: Option<String>,
-    pub owners: Vec<String>,
-    pub tags: Vec<String>,
-    /// The id a file with no frontmatter block is seeded with; `None` seeds none.
-    pub frontmatter_id: Option<String>,
-}
-
-impl DocFacts {
-    /// The facts of the old arm: the row's, and the row's id as the seed of a missing block.
-    fn from_row(row: &artifact::ArtifactRow) -> Self {
-        Self {
-            abs_path: row.abs_path.clone(),
-            kind: row.kind.clone(),
-            status: row.status.clone(),
-            title: row.title.clone(),
-            owners: row.owners.clone(),
-            tags: row.tags.clone(),
-            frontmatter_id: Some(row.id.clone()),
-        }
-    }
 }
 
 /// The catalog and the id of the row whose augmentation the file-edit body reads (append mode,
@@ -1047,17 +822,13 @@ pub(super) fn shown_below(root: &std::path::Path, stored: &str) -> String {
     }
 }
 
-/// What [`prepare_file_edit`] decided: the file's text before and after, and the facts of the
+/// What [`prepare_file_edit`] decided: the file's text after the edit, and the facts of the
 /// edit the rest of the call reports.
 struct FileEdit {
-    original: String,
     new_content: String,
-    /// `Some` for a lifecycle entry, whose frontmatter change `update_entry` made.
-    entry: Option<super::lifecycle_update::EntryUpdate>,
     fix_anchor_advisory: Option<String>,
     consumed_subsections: Vec<String>,
     untouched_rows: Vec<String>,
-    body_changing: bool,
 }
 
 /// The augmentation of the row `probe` names; `None` without a row or an augmentation.
@@ -1185,17 +956,16 @@ fn prepare_file_edit(
     }
     // A file with no frontmatter block would be re-serialized from a default frontmatter when the
     // patch writes a field: an empty block while the row keeps the id and kind, so doctor's id
-    // check flags it and `doc(get)` disagrees with the file. Seed the block with the identity the
-    // catalog row already holds; the patch applies on top of it. Seeded for a file with no text (a
+    // check flags it and `doc(get)` disagrees with the file. Seed the block with the kind the
+    // index holds; the patch applies on top of it. Seeded for a file with no text (a
     // zero-byte leftover of a failed create) and for a patch that writes a field. NOT for a body
-    // patch on a file that holds text: such a file is its body, and a block of `id` and
-    // `kind` would be written around a file nobody asked to change that way.
+    // patch on a file that holds text: such a file is its body, and a block of `kind` would be
+    // written around a file nobody asked to change that way.
     // Placed after the `closed` stamp above, which writes a field into the patch.
     let original = if crate::librarian::frontmatter::parse(&original)?.0.is_none()
         && (original.trim().is_empty() || patch_changes_frontmatter(patch))
     {
         let seed = crate::librarian::frontmatter::Frontmatter {
-            id: facts.frontmatter_id.clone(),
             kind: Some(facts.kind.clone()),
             ..Default::default()
         };
@@ -1378,13 +1148,10 @@ fn prepare_file_edit(
     });
 
     Ok(FileEdit {
-        original,
         new_content,
-        entry,
         fix_anchor_advisory,
         consumed_subsections,
         untouched_rows,
-        body_changing,
     })
 }
 
@@ -1600,13 +1367,55 @@ mod tests {
     use crate::librarian::workspace::Root;
     use tempfile::TempDir;
 
+    /// A context over `tmp_root` made an opted-in git checkout (the committed opt-in line), reading
+    /// its derived index: the only fixture a `doc(update)` can run on (E7c-1). The catalog is empty
+    /// and the one root is `r`, the git root.
     fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        mk_ctx_with(tmp_root, Catalog::open_in_memory().unwrap())
+    }
+
+    /// [`mk_ctx`] over `catalog`, for a test whose instrument is the catalog itself (an on-disk
+    /// one a second connection can lock).
+    fn mk_ctx_with(tmp_root: std::path::PathBuf, catalog: Catalog) -> ToolContext {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        let root = std::fs::canonicalize(&tmp_root).unwrap();
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
+        );
+        let ctx = TestToolContextBuilder::new(catalog)
             .with_root(Root {
                 name: "r".into(),
-                path: tmp_root,
+                path: root.clone(),
             })
-            .build()
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::tools::testfixture::plain(&root),
+            ))
+            .with_derived_reads()
+            .build();
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_some(),
+            "precondition: the context reads the checkout's derived index"
+        );
+        ctx
+    }
+
+    /// The id by which a test names the document `create` just made: the 16-hex id of its file, the
+    /// id the old catalog and the derived index both resolve (a derived create names its answer by
+    /// `key` and `rel_path`, and by `id` only where a key cannot address the file).
+    fn made_id(ctx: &ToolContext, created: &Value) -> String {
+        if let Some(id) = created["id"].as_str() {
+            return id.to_string();
+        }
+        let project = ctx.current_project.as_deref().unwrap();
+        crate::librarian::tools::testfixture::id_at(
+            &project.git_root,
+            created["rel_path"]
+                .as_str()
+                .expect("a create names rel_path"),
+        )
     }
 
     #[tokio::test]
@@ -1622,7 +1431,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -1762,7 +1571,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         let path = tmp.path().join("docs/issues/2026-10-31-u.md");
         let before = std::fs::read_to_string(&path).unwrap();
 
@@ -1803,7 +1612,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -1844,7 +1653,7 @@ mod tests {
         )
         .await
         .unwrap();
-        v["id"].as_str().unwrap().to_string()
+        made_id(ctx, &v)
     }
 
     /// `tests/issue_frontmatter.rs` refuses a live bug with `status: fixed` and no `closed`, and the
@@ -1993,7 +1802,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         call(
             &ctx,
             serde_json::json!({"id": id, "patch": {"status": "fixed"}}),
@@ -2019,7 +1828,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -2057,12 +1866,7 @@ mod tests {
         // On-disk, not in-memory: a second connection is the whole instrument, and
         // `:memory:` gives each connection a private database.
         let db = tmp.path().join("catalog.db");
-        let ctx = TestToolContextBuilder::new(Catalog::open(&db).unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: tmp.path().to_path_buf(),
-            })
-            .build();
+        let ctx = mk_ctx_with(tmp.path().to_path_buf(), Catalog::open(&db).unwrap());
         let id = mk_doc(&ctx).await;
 
         let sha_before = artifact::get(&ctx.catalog.lock(), &id)
@@ -2106,208 +1910,6 @@ mod tests {
         drop(blocker);
     }
 
-    /// The second half of slice 4's question: the divergence above is REACHABLE — is it
-    /// RECOVERABLE, and by what?
-    ///
-    /// Runs the same real-contention injection, then releases the lock and asks `reindex`
-    /// to reconcile. The answer decides whether `update`'s disk-first ordering is a
-    /// recoverable hazard (the catalog catches up on the next scan, so the window is
-    /// transient) or a durable one (the row stays wrong until someone notices), and slice
-    /// 4's cost estimate turns on which.
-    ///
-    /// Deliberately asserts the OBSERVED outcome rather than the desired one. If reindex
-    /// does not reconcile, this test records that as the finding — a red here on a future
-    /// change means the recovery property moved, which is exactly what wants a guard.
-    #[tokio::test]
-    async fn whether_reindex_reconciles_a_catalog_left_behind_by_a_failed_update() {
-        let tmp = TempDir::new().unwrap();
-        let db = tmp.path().join("catalog.db");
-        let ctx = TestToolContextBuilder::new(Catalog::open(&db).unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: tmp.path().to_path_buf(),
-            })
-            .build();
-        let id = mk_doc(&ctx).await;
-        let sha_before = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .file_sha256;
-
-        let blocker = rusqlite::Connection::open(&db).unwrap();
-        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let _ = call(
-            &ctx,
-            serde_json::json!({"id": id, "patch": {"body": "REPLACED-THEN-RECONCILED"}}),
-        )
-        .await
-        .expect_err("catalog write must fail under the held lock");
-        // Release: reconciliation cannot be tested while the lock that broke it is held.
-        drop(blocker);
-
-        // Control — the divergence this test is about must actually exist before we ask
-        // whether anything repairs it. Without this, a reindex that does nothing and a
-        // divergence that never happened are the same green tick.
-        let diverged = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-        assert_eq!(
-            diverged.file_sha256, sha_before,
-            "precondition: the catalog must be behind disk before reconciliation is tested"
-        );
-
-        let reindexed = crate::librarian::tools::reindex::call(&ctx, serde_json::json!({})).await;
-
-        let after = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-        let on_disk = crate::librarian::util::sha_of_bytes(
-            std::fs::read_to_string(tmp.path().join("doc.md"))
-                .unwrap()
-                .as_bytes(),
-        );
-
-        // The observed answer, recorded either way. `reindex` re-walks and upserts rows
-        // whose content hash no longer matches the stored one, so the expectation is that
-        // it catches up; if it does not, the message below is the finding rather than a
-        // failure of the test.
-        assert_eq!(
-            after.file_sha256,
-            on_disk.clone(),
-            "reindex did NOT reconcile the row with disk (reindex result: {:?}). That makes \
-         update's disk-first ordering a DURABLE divergence, not a transient one, and \
-         slice 4's recovery mechanics have to own it.",
-            reindexed.as_ref().map(|v| v.to_string())
-        );
-        assert_ne!(
-            after.file_sha256, sha_before,
-            "the reconciled hash must differ from the pre-edit one, or the comparison above \
-         passed because nothing ever changed"
-        );
-    }
-
-    /// The third arm, and the one that decided slice 4's shape: the divergence is
-    /// reachable and reindex repairs it — but is it **observable** in the meantime?
-    ///
-    /// Recovery that requires someone to run `reindex` is only as good as the reason they
-    /// would run it. If nothing reports a row that has fallen behind its file, the window
-    /// is not "until the next reindex" but "until someone reindexes for an unrelated
-    /// reason", which is not a bound.
-    ///
-    /// When this test was written the answer was NO, and it was written to red on the day
-    /// that changed. `doctor`'s `row_behind_file` closed it
-    /// (`docs/issues/archive/2026-09-16-a-catalog-row-behind-its-file-is-repairable-but-invisible.md`),
-    /// so the assertion is now positive and this is the reachability half of that check's
-    /// coverage — the only test in the tree that reaches it through a REAL failed catalog
-    /// write rather than a hand-seeded row. `doctor.rs`'s own unit tests cover the
-    /// predicate; this covers the path that produces its input.
-    ///
-    /// **The control is still the point, and it is load-bearing in the other direction
-    /// now.** It used to stop a dead doctor being read as a clean one. It now also fixes
-    /// the ORDER: the deletion must happen after the divergence is observed, because
-    /// `missing_file` and `row_behind_file` are mutually exclusive on one row — a file
-    /// that is gone cannot be hashed, and `check_row_behind_file` abstains on it by
-    /// design. That exclusivity is asserted below rather than assumed.
-    #[tokio::test]
-    async fn doctor_names_a_catalog_row_that_has_fallen_behind_its_file() {
-        let tmp = TempDir::new().unwrap();
-        let db = tmp.path().join("catalog.db");
-        let ctx = TestToolContextBuilder::new(Catalog::open(&db).unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: tmp.path().to_path_buf(),
-            })
-            .build();
-        let id = mk_doc(&ctx).await;
-        let sha_before = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .file_sha256;
-
-        let blocker = rusqlite::Connection::open(&db).unwrap();
-        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let _ = call(
-            &ctx,
-            serde_json::json!({"id": id, "patch": {"body": "DIVERGED-FROM-ITS-ROW"}}),
-        )
-        .await
-        .expect_err("catalog write must fail under the held lock");
-        drop(blocker);
-
-        let doc_path = tmp.path().join("doc.md");
-        assert!(
-            std::fs::read_to_string(&doc_path)
-                .unwrap()
-                .contains("DIVERGED-FROM-ITS-ROW"),
-            "precondition: the file must carry the edit"
-        );
-        assert_eq!(
-            artifact::get(&ctx.catalog.lock(), &id)
-                .unwrap()
-                .unwrap()
-                .file_sha256,
-            sha_before,
-            "precondition: the row must still carry the pre-edit hash"
-        );
-
-        let diverged_report = crate::librarian::tools::doctor::call(&ctx, serde_json::json!({}))
-            .await
-            .expect("doctor runs");
-
-        // Assert on the check's NAME against THIS id, never on a substring of the whole
-        // report: the id appears in that JSON for several unrelated reasons, so a
-        // `contains` would be green on a report that never ran this check at all.
-        let named: Vec<&serde_json::Value> = diverged_report["violations"]
-            .as_array()
-            .expect("violations is an array")
-            .iter()
-            .filter(|v| {
-                v["check"] == "row_behind_file" && v["artifact_id"] == serde_json::json!(id)
-            })
-            .collect();
-        assert_eq!(
-            named.len(),
-            1,
-            "doctor must name the artifact whose file has moved ahead of its row, under \
-             `row_behind_file`. This is the reachable-by-a-real-failure half of that \
-             check's coverage. Report: {diverged_report}"
-        );
-        assert!(
-            named[0]["detail"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("reindex"),
-            "the finding must name the repair the caller is meant to run: {:#?}",
-            named[0]
-        );
-
-        // CONTROL, run AFTER the observation above for the reason in the doc comment:
-        // break the same fixture a way doctor demonstrably owns, and confirm it speaks.
-        // Without this, a doctor naming every row for every reason would satisfy the
-        // assertions above just as well.
-        std::fs::remove_file(&doc_path).unwrap();
-        let missing_report = crate::librarian::tools::doctor::call(&ctx, serde_json::json!({}))
-            .await
-            .expect("doctor runs");
-        let by_check = |report: &serde_json::Value, check: &str| -> usize {
-            report["violations"]
-                .as_array()
-                .expect("violations is an array")
-                .iter()
-                .filter(|v| v["check"] == check && v["artifact_id"] == serde_json::json!(id))
-                .count()
-        };
-        assert_eq!(
-            by_check(&missing_report, "missing_file"),
-            1,
-            "CONTROL FAILED — doctor did not report the deleted file under `missing_file`, \
-             so the scan is not behaving as this test assumes. Report: {missing_report}"
-        );
-        assert_eq!(
-            by_check(&missing_report, "row_behind_file"),
-            0,
-            "a row whose file is GONE belongs to `missing_file` alone — reporting it under \
-             both would inflate the count on precisely the rows a reindex cannot help. \
-             Report: {missing_report}"
-        );
-    }
-
     /// One artifact, created and ready to update. Returns its id.
     async fn mk_doc(ctx: &ToolContext) -> String {
         let v = crate::librarian::tools::create::call(
@@ -2319,7 +1921,7 @@ mod tests {
         )
         .await
         .unwrap();
-        v["id"].as_str().unwrap().to_string()
+        made_id(ctx, &v)
     }
 
     /// docs/issues/archive/2026-09-04-doc-update-stamps-the-content-hash-without-rebuilding-chunks.md
@@ -2546,59 +2148,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_mints_a_slug_for_a_row_that_was_never_given_one() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let full = tmp.path().join("doc.md");
-        std::fs::write(
-            &full,
-            "---\nid: aabbccdd11223344\nkind: spec\ntitle: Old\n---\ncontent\n",
-        )
-        .unwrap();
-        let row = artifact::ArtifactRow {
-            id: "aabbccdd11223344".into(),
-            abs_path: full.clone(),
-            kind: "spec".into(),
-            status: "active".into(),
-            title: Some("Old".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        };
-        artifact::upsert(&ctx.catalog.lock(), &row).unwrap();
-
-        call(
-            &ctx,
-            serde_json::json!({"id": "aabbccdd11223344", "patch": {"title": "New"}}),
-        )
-        .await
-        .unwrap();
-
-        let slug: Option<String> = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row(
-                "SELECT slug FROM artifact WHERE id='aabbccdd11223344'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            slug.as_deref(),
-            Some("new"),
-            "update() reaches the same upsert chokepoint as create() and must mint too"
-        );
-    }
-
-    #[tokio::test]
     async fn update_rejects_rel_path_with_move_hint() {
         // F-010: passing rel_path in the update patch used to silently no-op
         // (returns updated:true while the file location was never changed).
@@ -2614,7 +2163,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let err = call(
             &ctx,
@@ -2650,7 +2199,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -2689,7 +2238,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         // Overwrite with YAML the librarian would never emit: a double-quoted
         // title, a flow sequence, a `{Placeholder}` flow mapping, an explicit
@@ -2750,7 +2299,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let hostile = format!(
             r#"---
@@ -2812,7 +2361,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let out = call(
             &ctx,
@@ -2846,7 +2395,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -2887,7 +2436,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         let abs = artifact::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .unwrap()
@@ -2943,7 +2492,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -2977,7 +2526,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let out = call(
             &ctx,
@@ -3009,7 +2558,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let err = call(
             &ctx,
@@ -3067,7 +2616,7 @@ text
             )
             .await
             .unwrap();
-            let id = v["id"].as_str().unwrap().to_string();
+            let id = made_id(&ctx, &v);
 
             // `patch` is deliberately non-empty and unrelated, so the call has real
             // work either way. That reproduces the shape of the bug, where a
@@ -3107,7 +2656,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let err = call(
             &ctx,
@@ -3143,7 +2692,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let out = call(
             &ctx,
@@ -3163,7 +2712,7 @@ text
     }
 
     #[tokio::test]
-    async fn update_time_scope_persists_to_row_and_frontmatter() {
+    async fn update_time_scope_persists_to_the_frontmatter() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::create::call(
@@ -3175,7 +2724,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -3184,10 +2733,7 @@ text
         .await
         .unwrap();
 
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-        assert_eq!(row.time_scope.as_deref(), Some("2026-Q3"));
-
-        let on_disk = std::fs::read_to_string(&row.abs_path).unwrap();
+        let on_disk = std::fs::read_to_string(tmp.path().join("scoped.md")).unwrap();
         let (fm, _) = crate::librarian::frontmatter::parse(&on_disk).unwrap();
         assert_eq!(fm.unwrap().time_scope.as_deref(), Some("2026-Q3"));
     }
@@ -3206,7 +2752,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         let abs = artifact::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .unwrap()
@@ -3274,7 +2820,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         let abs = artifact::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .unwrap()
@@ -3336,7 +2882,7 @@ text
             crate::librarian::tools::create::call(&ctx, make("other.md", serde_json::json!({})))
                 .await
                 .unwrap();
-        let other_id = other["id"].as_str().unwrap().to_string();
+        let other_id = made_id(&ctx, &other);
         let other_abs = artifact::get(&ctx.catalog.lock(), &other_id)
             .unwrap()
             .unwrap()
@@ -3361,7 +2907,7 @@ text
 
         call(
             &ctx,
-            serde_json::json!({"id": owner["id"], "patch": {"extra": {
+            serde_json::json!({"id": made_id(&ctx, &owner), "patch": {"extra": {
                 "entry_prefix": "QX", "note": "unrelated"
             }}}),
         )
@@ -3385,7 +2931,7 @@ text
         )
         .await
         .unwrap();
-        let id = made["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &made);
         let abs = artifact::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .unwrap()
@@ -3435,7 +2981,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         let abs = artifact::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .unwrap()
@@ -3488,7 +3034,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -3511,11 +3057,14 @@ text
         )
         .await
         .unwrap_err();
-        assert!(err.to_string().contains("unknown id"));
+        assert!(
+            err.to_string().contains("not among this checkout"),
+            "an id of no document is refused: {err}"
+        );
     }
 
     #[tokio::test]
-    async fn updating_a_file_that_lost_its_frontmatter_restores_the_catalog_identity() {
+    async fn updating_a_file_that_lost_its_frontmatter_writes_a_block_and_mints_no_id() {
         // The shape a failed `create` used to leave: a catalog row and a zero-byte
         // file. A write that re-serialized a default frontmatter put an empty block
         // there while the row kept the id and kind (BUG 2026-10-29).
@@ -3534,7 +3083,7 @@ text
             )
             .await
             .unwrap();
-            let id = v["id"].as_str().unwrap().to_string();
+            let id = made_id(&ctx, &v);
             let path = tmp.path().join("lost.md");
             std::fs::write(&path, "").unwrap();
 
@@ -3545,8 +3094,9 @@ text
             let content = std::fs::read_to_string(&path).unwrap();
             let (fm, _) = crate::librarian::frontmatter::parse(&content).unwrap();
             let fm = fm.unwrap_or_else(|| panic!("no frontmatter for {patch}:\n{content}"));
-            assert_eq!(fm.id.as_deref(), Some(id.as_str()), "{patch}:\n{content}");
-            assert_eq!(fm.kind.as_deref(), Some("spec"), "{patch}:\n{content}");
+            // The derived arm mints no id (E6a): the block holds the kind the index holds.
+            assert_eq!(fm.id, None, "{patch}:\n{content}");
+            assert!(fm.kind.is_some(), "{patch}:\n{content}");
         }
     }
 
@@ -3563,7 +3113,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -3600,7 +3150,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
         // The file as a person left it: a heading and text, no frontmatter.
         std::fs::write(&row.abs_path, "# Plain\n\nsee old path\n").unwrap();
@@ -3629,7 +3179,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
         let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
         std::fs::write(&row.abs_path, "# Plain\n\ntext\n").unwrap();
 
@@ -3664,7 +3214,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         // Seed augmentation row
         {
@@ -3703,7 +3253,7 @@ text
         .await
         .unwrap();
 
-        assert_eq!(result["id"].as_str().unwrap(), id);
+        assert_eq!(result["key"], "tracker", "named by its key: {result}");
         assert_eq!(result["updated"], true);
         assert_eq!(result["committed"], true);
 
@@ -3750,7 +3300,10 @@ text
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
             Some("database is locked".to_string()),
         );
-        let err = file_written_but_catalog_failed(anyhow::Error::new(sqlite_busy), &path);
+        let err = file_written_but_catalog_failed_naming(
+            anyhow::Error::new(sqlite_busy),
+            &path.display().to_string(),
+        );
         let rec = err
             .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
             .expect("must be the librarian RecoverableError, so this routes isError:false");
@@ -3787,7 +3340,10 @@ text
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
             Some("UNIQUE constraint failed".to_string()),
         );
-        let err = file_written_but_catalog_failed(anyhow::Error::new(other), &path);
+        let err = file_written_but_catalog_failed_naming(
+            anyhow::Error::new(other),
+            &path.display().to_string(),
+        );
         let rec = err
             .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
             .unwrap();
@@ -4106,7 +3662,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(ctx, &v);
         let cat = ctx.catalog.lock();
         augmentation::upsert(
             &cat,
@@ -4238,7 +3794,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let err = call(
             &ctx,
@@ -4306,7 +3862,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let err = call(
             &ctx,
@@ -4340,7 +3896,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -4370,7 +3926,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(&ctx, serde_json::json!({"id": id, "patch": {"body": "x"}}))
             .await
@@ -4392,7 +3948,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let err = call(
             &ctx,
@@ -4426,7 +3982,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         call(
             &ctx,
@@ -4512,7 +4068,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let args = serde_json::json!({
             "id": id,
@@ -4580,7 +4136,7 @@ text
         )
         .await
         .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
+        let id = made_id(&ctx, &v);
 
         let err = call(
             &ctx,
@@ -4602,65 +4158,6 @@ text
     }
 
     // ── Layer 4: auto-emit body_patch event ─────────────────────────────
-
-    /// The old arm's pin: `mk_ctx` has no current project, so the write gate is closed and the call
-    /// takes the old arm, which records a `field_patch` on a body change. The derived arm records
-    /// none (`update_derived_tests::a_body_update_writes_no_field_patch_event_on_a_derived_checkout`).
-    #[tokio::test]
-    async fn body_patch_event_emitted_on_body_change() {
-        use crate::librarian::catalog::events;
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
-            &ctx,
-            serde_json::json!({
-                "repo": "r", "rel_path": "ev.md",
-                "kind": "spec", "title": "T", "body": "before",
-            }),
-        )
-        .await
-        .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
-
-        call(
-            &ctx,
-            serde_json::json!({"id": id, "patch": {"status": "fixed"}}),
-        )
-        .await
-        .unwrap();
-
-        call(
-            &ctx,
-            serde_json::json!({"id": id, "patch": {"body": "after"}}),
-        )
-        .await
-        .unwrap();
-
-        let cat = ctx.catalog.lock();
-        let evs = events::timeline_for_artifact(&cat, &id, None, None, 100).unwrap();
-        let body_patches: Vec<_> = evs
-            .iter()
-            .filter(|e| {
-                e.kind == "field_patch"
-                    && serde_json::from_str::<serde_json::Value>(&e.payload)
-                        .ok()
-                        .and_then(|p| p["field"].as_str().map(|s| s.to_string()))
-                        .as_deref()
-                        == Some("body")
-            })
-            .collect();
-        assert_eq!(
-            body_patches.len(),
-            1,
-            "exactly one body field_patch event expected; got: {body_patches:?}"
-        );
-        let payload: serde_json::Value = serde_json::from_str(&body_patches[0].payload).unwrap();
-        assert_eq!(payload["field"], "body");
-        assert_eq!(payload["mode"], "overwrite");
-        assert_eq!(payload["forced"], false);
-        assert!(payload["prev_bytes"].is_number());
-        assert!(payload["new_bytes"].is_number());
-    }
 
     // --- The archive guard: a `fixed`/`mitigated` bug may not leave doctor's
     // `terminal_status_without_fix_anchor` population unanchored.
@@ -4684,7 +4181,7 @@ text
         )
         .await
         .unwrap();
-        v["id"].as_str().unwrap().to_string()
+        made_id(ctx, &v)
     }
 
     #[tokio::test]
@@ -5025,7 +4522,7 @@ text
         )
         .await
         .unwrap();
-        v["id"].as_str().unwrap().to_string()
+        made_id(ctx, &v)
     }
 
     fn amend(id: &str, heading: &str, old: &str, new: &str) -> Value {

@@ -7,13 +7,9 @@ use chrono::{Days, NaiveDate};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use super::testfixture::repo_with_worktree;
-use super::{TestToolContextBuilder, ToolContext};
+use super::ToolContext;
 use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
-use crate::librarian::catalog::Catalog;
-use crate::librarian::current_project::CurrentProject;
 use crate::librarian::frontmatter;
-use crate::librarian::workspace::Root;
 
 const README: &str = "docs/boxes/d/d/readme.md";
 const ENTRY: &str = "docs/boxes/d/d/2026-11-01-pick-x.md";
@@ -53,13 +49,17 @@ fn read(root: &Path, rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).unwrap()
 }
 
+/// A context over `root` made an opted-in git checkout (the committed opt-in line, with what the
+/// root holds committed), reading its derived index: the only fixture a `doc(update)` can run on
+/// (E7c-1). The catalog is empty and the one root is `r`, the git root.
 fn mk_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .build()
+    use crate::librarian::derived::guard::IGNORE_LINE;
+    let root = std::fs::canonicalize(root).unwrap();
+    crate::librarian::derived::testkit::committed_checkout(
+        &root,
+        &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
+    );
+    super::testfixture::derived_ctx(super::testfixture::plain(&root), &[])
 }
 
 /// A temp project holding the ledger readme and `files`.
@@ -152,7 +152,10 @@ async fn the_catalog_row_follows_the_file_after_an_entry_update() {
     assert_eq!(r.status, "done");
     assert_eq!(r.title, fm.title);
     assert_eq!(r.title.as_deref(), Some("Pick Y"));
-    assert_eq!(r.tags, fm.tags);
+    // The derived arm refreshes the row from the index, which keeps tags sorted.
+    let mut file_tags = fm.tags.clone();
+    file_tags.sort();
+    assert_eq!(r.tags, file_tags);
     assert_eq!(
         r.file_sha256,
         crate::librarian::util::sha_of_bytes(text.as_bytes())
@@ -161,13 +164,14 @@ async fn the_catalog_row_follows_the_file_after_an_entry_update() {
     let found = super::find::call(&ctx, json!({"status": "done"}))
         .await
         .unwrap();
-    let ids: Vec<&str> = found["items"]
+    // The derived `find` names a document by its key (a hex id only where no key addresses it).
+    let keys: Vec<&str> = found["items"]
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|i| i["id"].as_str())
+        .filter_map(|i| i["key"].as_str())
         .collect();
-    assert!(ids.contains(&id.as_str()), "{found}");
+    assert!(keys.contains(&"2026-11-01-pick-x"), "{found}");
 }
 
 /// C3: a patch with only body edits takes the generic path, which does not parse the entry.
@@ -709,23 +713,12 @@ async fn a_non_entry_document_takes_todays_path_unchanged() {
 /// readme declares `parked` and not `done`; the worktree readme the other way round.
 #[tokio::test]
 async fn an_update_in_a_worktree_reads_the_schema_from_the_worktree() {
-    let (_tmp, main, worktree) = repo_with_worktree();
     let main_ledger = LEDGER.replace("done: terminal", "parked: terminal");
-    write(&main, README, &main_ledger);
+    let (_tmp, main, worktree, project) =
+        crate::librarian::derived::testkit::linked_worktree(&[(README, main_ledger.as_str())]);
     write(&worktree, README, LEDGER);
     write(&worktree, ENTRY, &open_entry());
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: main.clone(),
-        })
-        .with_current_project(std::sync::Arc::new(CurrentProject {
-            abs_path: worktree.clone(),
-            git_root: worktree.clone(),
-            main_root: Some(main.clone()),
-            umbrella: None,
-        }))
-        .build();
+    let ctx = super::testfixture::derived_ctx(project, &[]);
     // The row is the main checkout's, as a reindex there would make it; the update forks it.
     let id = seed(&ctx, &main, ENTRY, &open_entry(), "entry", "open");
 
@@ -738,42 +731,6 @@ async fn an_update_in_a_worktree_reads_the_schema_from_the_worktree() {
 
     let text = refusal(&ctx, &id, json!({"status": "parked"})).await;
     assert!(text.contains("\"parked\" is not declared"), "{text}");
-}
-/// A main-checkout session updating an entry whose row lives in a NESTED worktree checkout
-/// (`<main>/.worktrees/x/docs/boxes/...`) takes the entry route against the worktree's
-/// collection: the first managed root (main) gives `.worktrees/x/docs/boxes/...`, which places
-/// as nothing, so the root is narrowed to the worktree that holds the file.
-#[tokio::test]
-async fn a_main_session_update_of_an_entry_in_a_nested_worktree_takes_the_entry_route() {
-    let (_tmp, main, worktree) = repo_with_worktree();
-    write(&worktree, README, LEDGER);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: main.clone(),
-        })
-        .with_current_project(std::sync::Arc::new(CurrentProject {
-            abs_path: main.clone(),
-            git_root: main.clone(),
-            main_root: None,
-            umbrella: None,
-        }))
-        .build();
-    let id = seed(&ctx, &worktree, ENTRY, &open_entry(), "entry", "open");
-
-    let text = refusal(&ctx, &id, json!({"status": "bogus"})).await;
-    assert!(text.contains("\"bogus\" is not declared"), "{text}");
-    assert_eq!(read(&worktree, ENTRY), open_entry(), "nothing written");
-
-    update(&ctx, &id, json!({"status": "done"})).await.unwrap();
-
-    let text = read(&worktree, ENTRY);
-    assert!(has_line(&text, "status: done"), "{text}");
-    assert!(
-        has_line(&text, &format!("status_since: {}", today())),
-        "{text}"
-    );
-    assert!(has_line(&text, &format!("closed: {}", today())), "{text}");
 }
 
 /// The catalog spells a Windows path `//?/C:/…` and `current_project` spells its root

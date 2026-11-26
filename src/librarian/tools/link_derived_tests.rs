@@ -744,84 +744,62 @@ fn with_rows(files: &[(&str, &str)], rows: &[&str]) -> (tempfile::TempDir, PathB
     (tmp, root, ctx)
 }
 
-/// R2: a source only the old catalog holds (a hex id the index does not hold) runs the old arm
-/// whole: it resolves the destination key over the old catalog, writes the relation line into the
-/// source's file and records the edge on the source's existing row, making no row. With the gate
-/// open the dispatcher names no target, so the answer is the old arm's bare `"ok"`.
+/// R2 (E7c-1): a source only the old catalog holds (a hex id the index does not hold) is refused
+/// like a key the index does not hold: no line is written, no edge and no row made.
 #[tokio::test]
-async fn a_source_only_the_old_catalog_holds_runs_the_old_arm() {
+async fn a_source_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root, ctx) = with_rows(
         &[KEY_SPACE, (VENDOR, VENDOR_TEXT), (OLD, OLD_TEXT)],
         &[VENDOR, OLD],
     );
     let vendor = id_at(&root, VENDOR);
 
-    let out = link(&ctx, &vendor, "old-plan", "implements").await.unwrap();
+    let msg = refusal(link(&ctx, &vendor, "old-plan", "implements").await);
 
-    assert_eq!(out, json!("ok"), "{out}");
-    assert_eq!(
-        read(&root.join(VENDOR)),
-        format!("{VENDOR_TEXT}\n## Relations\n\n**Implements:** [[old-plan]]\n")
-    );
-    assert_eq!(
-        links(&ctx),
-        vec![link_row(&vendor, &id_at(&root, OLD), "implements")]
-    );
-    assert_eq!(count(&ctx, "artifact"), 2, "the old arm makes no row");
+    assert!(msg.starts_with("`src_id`: "), "{msg}");
+    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert_eq!(read(&root.join(VENDOR)), VENDOR_TEXT, "no line written");
+    assert!(links(&ctx).is_empty(), "no edge");
+    assert_eq!(count(&ctx, "artifact"), 2, "no row made");
     assert_eq!(read(&root.join(OLD)), OLD_TEXT);
 }
 
-/// R2: a superseding link whose destination only the old catalog holds runs the old arm whole,
-/// which writes that destination's `status: superseded` into its file and its row; the source keeps
-/// no line (the destination lies outside the key space, so it has no `[[key]]` form). The derived
-/// arm must not take it: with no `WriteTarget` for the destination it would record a `supersedes`
-/// edge and leave the destination's status as it was.
+/// R2 (E7c-1): a superseding link whose destination only the old catalog holds is refused like a
+/// key the index does not hold: the destination's file and row keep their status, no edge is made.
 #[tokio::test]
-async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_runs_the_old_arm() {
+async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root, ctx) = with_rows(
         &[KEY_SPACE, (VENDOR, VENDOR_TEXT), (NEW, NEW_TEXT)],
         &[VENDOR, NEW],
     );
-    let (vendor, src) = (id_at(&root, VENDOR), id_at(&root, NEW));
+    let vendor = id_at(&root, VENDOR);
 
-    let out = link(&ctx, "new-plan", &vendor, "supersedes").await.unwrap();
+    let msg = refusal(link(&ctx, "new-plan", &vendor, "supersedes").await);
 
+    assert!(msg.starts_with("`dst_id`: "), "{msg}");
+    assert!(msg.contains("name the document by its key"), "{msg}");
     assert_eq!(
-        out,
-        json!({
-            "ok": true,
-            "superseded": {"id": vendor, "status": "superseded", "previous_status": "active",
-                           "key": null, "rel_path": VENDOR},
-            "text_twin": "skipped: target not nameable: cite refused: `vendor.md` lies outside \
-                          the key space (.codescout/key-space.toml), so it has no key to cite",
-        }),
-        "{out}"
-    );
-    assert!(
-        read(&root.join(VENDOR)).contains("status: superseded"),
-        "the destination's file is written"
+        read(&root.join(VENDOR)),
+        VENDOR_TEXT,
+        "the destination is not written"
     );
     assert_eq!(
         artifact::get(&ctx.catalog.lock(), &vendor)
             .unwrap()
             .unwrap()
             .status,
-        "superseded",
-        "the destination's row is moved"
+        "active",
+        "the destination's row is not moved"
     );
-    assert_eq!(read(&root.join(NEW)), NEW_TEXT, "no line: no form");
-    assert_eq!(links(&ctx), vec![link_row(&src, &vendor, "supersedes")]);
-    assert_eq!(kinds_of(&ctx, &src), ["superseded_by"]);
+    assert_eq!(read(&root.join(NEW)), NEW_TEXT, "the source is not written");
+    assert!(links(&ctx).is_empty(), "no edge");
     assert_eq!(count(&ctx, "artifact"), 2);
 }
 
-/// R2: a plain link to a destination only the old catalog holds (a document of another
-/// repository, named in its `.codescout/repo.toml`) stays on the derived arm: the source gets its
-/// row, the edge keeps the destination's hex id, and the relation line names the destination in
-/// `grammar_form_of`'s form, `[[repo/key]]`.
+/// R2 (E7c-1): a plain link to a destination only the old catalog holds (a document of another
+/// repository, named in its `.codescout/repo.toml`) is refused: no line, no edge, no row.
 #[tokio::test]
-async fn a_plain_link_to_a_destination_only_the_old_catalog_holds_keeps_its_hex_and_its_grammar_form(
-) {
+async fn a_plain_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root) = opted_in(&[(NEW, NEW_TEXT)]);
     let other_tmp = tempfile::tempdir().unwrap();
     let other = std::fs::canonicalize(other_tmp.path()).unwrap().join("far");
@@ -836,22 +814,12 @@ async fn a_plain_link_to_a_destination_only_the_old_catalog_holds_keeps_its_hex_
     let far = far_row.id.clone();
     let ctx = derived_ctx(plain(&root), &[far_row]);
 
-    let out = link(&ctx, "new-plan", &far, "implements").await.unwrap();
+    let msg = refusal(link(&ctx, "new-plan", &far, "implements").await);
 
-    assert_eq!(
-        out,
-        json!({"status": "ok", "key": "new-plan", "rel_path": NEW}),
-        "{out}"
-    );
-    assert_eq!(
-        read(&root.join(NEW)),
-        format!("{NEW_TEXT}\n## Relations\n\n**Implements:** [[far/far-plan]]\n")
-    );
-    assert_eq!(
-        links(&ctx),
-        vec![link_row(&id_at(&root, NEW), &far, "implements")],
-        "the edge keeps the destination's hex id"
-    );
-    assert_eq!(count(&ctx, "artifact"), 2, "the source got its row");
+    assert!(msg.starts_with("`dst_id`: "), "{msg}");
+    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert_eq!(read(&root.join(NEW)), NEW_TEXT, "no line written");
+    assert!(links(&ctx).is_empty(), "no edge");
+    assert_eq!(count(&ctx, "artifact"), 1, "the source got no row");
     assert_eq!(read(&other.join("docs/far-plan.md")), OLD_TEXT);
 }

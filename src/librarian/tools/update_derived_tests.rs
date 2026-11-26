@@ -16,8 +16,7 @@ use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, old_arm_legs, plain,
-    BROKEN_INDEX_REFUSAL,
+    break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
 use crate::librarian::workspace::Root;
 
@@ -211,8 +210,7 @@ async fn a_pre_e6a_shadow_row_is_refreshed_by_a_worktree_update() {
     assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// R5: a body change on the derived arm records no `field_patch`; the old arm (the rollback
-/// switch) records one, so the test is not an absence the old arm shares.
+/// R5: a body change on the derived arm records no `field_patch`: the file and git are the record.
 #[tokio::test]
 async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
     let alpha = spec_text("Alpha");
@@ -230,17 +228,6 @@ async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
         event_kinds(&ctx),
         Vec::<String>::new(),
         "no event of any kind"
-    );
-
-    let [_, switch, _] = old_arm_legs(&[(ALPHA, alpha.as_str())]);
-    let off = &switch.ctx;
-    update(off, "alpha", json!({"body": "# Alpha\n\nnewer content\n"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        event_kinds(off),
-        vec!["field_patch".to_string()],
-        "the old arm"
     );
 }
 
@@ -475,11 +462,11 @@ async fn a_broken_index_refuses_the_update_and_leaves_the_file_unchanged() {
     assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// R2: a hex id only the old catalog holds (a document the key space keeps out, with a row) runs
-/// the old arm: its file changes, its row is rewritten and the body change records a `field_patch`.
-/// The id may come padded, as the door would have trimmed it.
+/// R2 (E7c-1): a hex id only the old catalog holds (a document the key space keeps out, with a
+/// row) is refused like a key the index does not hold: the file, the row and the events stay. The
+/// id may come padded, as the door would have trimmed it.
 #[tokio::test]
-async fn a_hex_id_the_index_does_not_hold_runs_the_old_arm() {
+async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let (_tmp, root) = opted_in(&[
         (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
         (
@@ -490,25 +477,29 @@ async fn a_hex_id_the_index_does_not_hold_runs_the_old_arm() {
     ]);
     let ctx = derived_ctx(plain(&root), &[row(&root, "contrib/vendor.md", "spec")]);
     let hex = id_at(&root, "contrib/vendor.md");
+    let before = std::fs::read(root.join("contrib/vendor.md")).unwrap();
+    let rows_before = catalog_snapshot(&ctx, &root);
 
-    let out = update(
-        &ctx,
-        &format!("  {hex} "),
-        json!({"status": "fixed", "body": "# Vendor\n\nchanged\n"}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(out["updated"], json!(true), "{out}");
-    let file = std::fs::read_to_string(root.join("contrib/vendor.md")).unwrap();
-    assert!(
-        file.contains("status: fixed") && file.contains("changed"),
-        "{file}"
+    let msg = refusal(
+        update(
+            &ctx,
+            &format!("  {hex} "),
+            json!({"status": "fixed", "body": "# Vendor\n\nchanged\n"}),
+        )
+        .await,
     );
-    assert_eq!(old_row(&ctx, &root, "contrib/vendor.md").status, "fixed");
+
+    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert!(msg.contains(&hex), "names the id: {msg}");
     assert_eq!(
-        event_kinds(&ctx),
-        vec!["field_patch".to_string()],
-        "the old arm records its field_patch"
+        std::fs::read(root.join("contrib/vendor.md")).unwrap(),
+        before,
+        "the file is unchanged"
+    );
+    assert_eq!(
+        catalog_snapshot(&ctx, &root),
+        rows_before,
+        "no row, no event"
     );
 }
 
@@ -587,92 +578,43 @@ async fn refusals_name_no_absolute_path() {
     }
 }
 
-/// A checkout that has not opted in, and an opted-in one with the rollback switch set, write as
-/// the old arm did: a `field_patch` event, the row rewritten with the new hash and status, equal
-/// catalogs, and the answer named as each checkout names a write result. A linked worktree with the
-/// switch set forks, as the old arm does (pinned in `update_worktree_target_tests`): the switch
-/// really restores it.
+/// R1 (E7c-1): a write in a checkout that has not opted in is refused with the line to commit,
+/// before any change: the file's bytes and the catalog are as they were.
 #[tokio::test]
-async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
+async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let alpha = spec_text("Alpha");
-    let new_body = json!({"status": "fixed", "body": "# Alpha\n\nnew content\n"});
-    let [not_opted, switch, worktree] = old_arm_legs(&[(ALPHA, alpha.as_str())]);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .with_derived_reads()
+        .build();
+    let id = id_at(&root, ALPHA);
+    let file_before = std::fs::read(root.join(ALPHA)).unwrap();
+    let catalog_before = catalog_snapshot(&ctx, &root);
 
-    let mut written = Vec::new();
-    for leg in [&not_opted, &switch] {
-        let (label, root) = (leg.label, &leg.root);
-        let id = id_at(root, ALPHA);
-        let out = update(&leg.ctx, &id, new_body.clone()).await.unwrap();
-        // The old arm's answer is named as every write result of its checkout is: by id where the
-        // checkout has not opted in, by key where it has (the result naming of an opted-in checkout).
-        let expected = if std::ptr::eq(leg, &not_opted) {
-            json!({"id": id, "updated": true})
-        } else {
-            json!({"key": "alpha", "updated": true})
-        };
-        assert_eq!(out, expected, "{label}: {out}");
-        assert_eq!(
-            event_kinds(&leg.ctx),
-            vec!["field_patch".to_string()],
-            "{label}"
-        );
-        let row = old_row(&leg.ctx, root, ALPHA);
-        assert_eq!(row.file_sha256, sha_of(&root.join(ALPHA)), "{label}");
-        assert_eq!(row.status, "fixed", "{label}");
-        written.push(catalog_snapshot(&leg.ctx, root));
-    }
-    assert_eq!(written[0], written[1], "the two legs write alike");
-
-    let wt = worktree
-        .ctx
-        .current_project
-        .as_deref()
-        .unwrap()
-        .git_root
-        .clone();
-    update(
-        &worktree.ctx,
-        &id_at(&worktree.root, ALPHA),
-        json!({"status": "fixed"}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        count(&worktree.ctx, "artifact"),
-        2,
-        "the old arm forks a shadow row"
+    // By id through the dispatcher, and by key straight into the verb (the dispatcher resolves a
+    // key itself from the old catalog while the gate is closed, which is harmless: it refuses too).
+    let by_id = refusal(update(&ctx, &id, json!({"status": "fixed"})).await);
+    let by_key = refusal(
+        super::update::call(&ctx, json!({"id": "alpha", "patch": {"status": "fixed"}})).await,
     );
-    assert!(event_kinds(&worktree.ctx).contains(&"worktree_fork".to_string()));
-    assert!(std::fs::read_to_string(wt.join(ALPHA))
-        .unwrap()
-        .contains("status: fixed"));
-}
 
-/// M-1: the old arm resolves its `id` on entry, so a key that reaches it unresolved (the gate
-/// closed between the door and the verb, or a caller of `update::call`) answers as the
-/// door-resolved call does, never "unknown id".
-#[tokio::test]
-async fn update_resolves_a_key_that_reaches_its_old_arm_unresolved() {
-    let alpha = spec_text("Alpha");
-    for leg in old_arm_legs(&[(ALPHA, alpha.as_str())]).iter().take(2) {
-        let by_door = update(&leg.ctx, "alpha", json!({"status": "fixed"}))
-            .await
-            .unwrap();
-        let direct = super::update::call(
-            &leg.ctx,
-            json!({"action": "update", "id": "alpha", "patch": {"status": "active"}}),
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{}: {e:#}", leg.label));
-        assert_eq!(direct, by_door, "{}", leg.label);
+    for msg in [by_id, by_key] {
+        assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
+        assert!(msg.contains(".gitignore"), "{msg}");
         assert!(
-            std::fs::read_to_string(leg.root.join(ALPHA))
-                .unwrap()
-                .contains("status: active"),
-            "{}",
-            leg.label
+            !msg.contains(&root.display().to_string()),
+            "names an absolute path: {msg}"
         );
     }
+    assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// The rule every classifier-tag test commits: documents under `docs/` get the tag `rule-tag`.
@@ -767,7 +709,7 @@ async fn the_refresh_keeps_a_classifier_rule_tag_on_the_row() {
 /// worktree's own file.
 #[tokio::test]
 async fn a_keyless_document_is_named_by_rel_path_and_id() {
-    use super::write_target::{resolve_for_write, WriteResolution};
+    use super::write_target::resolve_for_write;
     let rel = "docs/Spec Notes.md";
     let text = spec_text("Notes");
 
@@ -798,19 +740,14 @@ async fn a_keyless_document_is_named_by_rel_path_and_id() {
         .expect("a keyless document keeps its id")
         .to_string();
     let project = ctx.current_project.as_deref().unwrap();
-    match resolve_for_write(&ctx, project, "id", &emitted)
+    let target = resolve_for_write(&ctx, project, "id", &emitted)
         .await
-        .unwrap()
-    {
-        WriteResolution::Derived(target) => {
-            assert_eq!(
-                target.abs_path,
-                wt.join(rel),
-                "the id resolves to the worktree file"
-            );
-        }
-        other => panic!("the emitted id must resolve to a derived target: {other:?}"),
-    }
+        .expect("the emitted id must resolve to a derived target");
+    assert_eq!(
+        target.abs_path,
+        wt.join(rel),
+        "the id resolves to the worktree file"
+    );
     assert!(std::fs::read_to_string(wt.join(rel))
         .unwrap()
         .contains("status: fixed"));

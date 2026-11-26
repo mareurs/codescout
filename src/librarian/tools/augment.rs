@@ -242,14 +242,10 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // E6b (R12, R21, R26): with the write gate open, `id` is the text the caller typed (the door
     // left it) and the checkout's derived index names the document; a refusal there is the answer.
-    // Only a document the index does not hold (a hex id only the old catalog holds) comes back here
-    // for the old arm.
+    // Only a call with the gate closed comes back here for the old arm.
     if let Some(project) = super::derived_writes_open(ctx)? {
-        if let super::write_target::WriteResolution::Derived(target) =
-            super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?
-        {
-            return call_derived(ctx, project, &target, a).await;
-        }
+        let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
+        return call_derived(ctx, project, &target, a).await;
     }
     // The old arm resolves its own `id` (R26): a hex id is only trimmed, so an id the door
     // resolved is unchanged, and a key that reached here unresolved (the gate closed since the

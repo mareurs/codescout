@@ -64,15 +64,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // and the derived index names the document. A refusal here is the answer: the old arm is never
     // tried, so the two stores are never mixed (E6a-R1).
     if let Some(project) = super::derived_writes_open(ctx)? {
-        use super::write_target::{resolve_for_delete, DeleteResolution, WriteResolution};
+        use super::write_target::{resolve_for_delete, DeleteResolution};
         match resolve_for_delete(ctx, project, "id", &a.id).await? {
-            DeleteResolution::Write(WriteResolution::Derived(target)) => {
+            DeleteResolution::Write(target) => {
                 return call_derived(ctx, a.force.unwrap_or(false), target).await;
             }
             DeleteResolution::Gone { rel_path, key } => {
                 return call_gone(ctx, project, a.force.unwrap_or(false), &rel_path, key).await;
             }
-            DeleteResolution::Write(WriteResolution::OldArm) => {}
         }
     }
     // The old arm resolves its own `id` (E6b-R26): a hex id is only trimmed, so the id the door

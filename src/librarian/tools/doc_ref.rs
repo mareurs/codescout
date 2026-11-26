@@ -1233,50 +1233,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_by_key_writes_the_same_file_as_by_hex() {
-        let (_a, root_a, ctx_a) = fixture();
-        let (_b, root_b, ctx_b) = fixture();
-        let id_a = make(&ctx_a, "probe.md", "## Probe\n\noriginal\n").await;
-        make(&ctx_b, "probe.md", "## Probe\n\noriginal\n").await;
-        let patch = json!({"status": "done", "body_edits": [
-            {"action": "replace", "heading": "## Probe", "content": "CHANGED"}
-        ]});
-
-        let by_hex = Artifact
-            .call(
-                &ctx_a,
-                json!({"action": "update", "id": id_a, "patch": patch}),
-            )
-            .await
-            .unwrap();
-        let by_key = Artifact
-            .call(
-                &ctx_b,
-                json!({"action": "update", "id": "[[probe]]", "patch": patch}),
-            )
-            .await
-            .unwrap();
-        // The frontmatter carries the id, which is derived from the path, so it differs between the
-        // two directories; everything else must be byte-identical.
-        let without_id = |text: String| {
-            text.lines()
-                .filter(|line| !line.starts_with("id:"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let (text_a, text_b) = (
-            std::fs::read_to_string(root_a.join("probe.md")).unwrap(),
-            std::fs::read_to_string(root_b.join("probe.md")).unwrap(),
-        );
-        assert!(
-            text_a.contains("CHANGED"),
-            "the hex update did not write: {text_a}"
-        );
-        assert_eq!(without_id(text_b), without_id(text_a), "file bytes");
-        assert_eq!(by_key["updated"], by_hex["updated"]);
-    }
-
-    #[tokio::test]
     async fn event_create_and_event_list_accept_a_key() {
         let (_tmp, _root, ctx) = fixture();
         let id = make(&ctx, "probe.md", "## Probe\n\noriginal\n").await;
@@ -1621,14 +1577,15 @@ mod tests {
 
         // Control: with a file at the row's path again, the key resolves for a write.
         std::fs::rename(root.join("plan.md"), root.join("old/plan.md")).unwrap();
-        let updated = Artifact
+        Artifact
             .call(
                 &ctx,
-                json!({"action": "update", "id": "plan", "patch": {"status": "done"}}),
+                json!({"action": "event_create", "id": "plan",
+                       "event": {"kind": "note", "payload": {"text": "x"}}}),
             )
             .await
-            .unwrap_or_else(|e| panic!("update by key once the file is back: {e:#}"));
-        assert_eq!(updated["id"], json!(stale), "{updated}");
+            .unwrap_or_else(|e| panic!("a write by key once the file is back: {e:#}"));
+        assert_eq!(event_count(&ctx), 1, "the event was recorded");
     }
 
     /// M11: an `event` that is not an object, an `also_mutates` that is not an array, and an item
@@ -1872,8 +1829,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("find: {e:#}"))
     }
 
-    /// A stray key-shaped `id` on `create` or `find`, and a stray `dst_id` on `update`, change
-    /// nothing about the call: each answers as the same call without the stray field.
+    /// A stray key-shaped `id` on `create` or `find` changes nothing about the call: each answers
+    /// as the same call without the stray field.
     #[tokio::test]
     async fn a_stray_key_on_an_action_that_does_not_read_it_changes_nothing() {
         let (_a, root_a, ctx_a) = fixture();
@@ -1904,29 +1861,6 @@ mod tests {
         let stray = find_probe(&ctx_a, json!({"id": "nothing-has-this-key"})).await;
         assert_eq!(stray, plain, "find");
         assert_eq!(plain["items"][0]["id"], json!(made_a), "{plain}");
-
-        let patch = json!({"status": "done"});
-        let by_hex = Artifact
-            .call(
-                &ctx_a,
-                json!({"action": "update", "id": made_a, "patch": patch}),
-            )
-            .await
-            .unwrap();
-        let with_stray = Artifact
-            .call(
-                &ctx_b,
-                json!({"action": "update", "id": "probe", "patch": patch,
-                       "dst_id": "nothing-has-this-key"}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("update with a stray dst_id: {e:#}"));
-        assert_eq!(with_stray["updated"], by_hex["updated"]);
-        assert_eq!(
-            without_id(std::fs::read_to_string(root_b.join("probe.md")).unwrap()),
-            without_id(std::fs::read_to_string(root_a.join("probe.md")).unwrap()),
-            "update bytes"
-        );
     }
     /// The ids `doc(find)` lists for the document at `rel`, in a session.
     async fn found_ids(ctx: &ToolContext, rel: &str) -> Vec<String> {
@@ -1992,11 +1926,8 @@ mod tests {
     }
 
     /// In a linked-worktree session a key and `doc(find, rel_path=...)` name the same row. The
-    /// session reads the main checkout's rows overlaid by its own; `find` drops a main row that
-    /// has a shadow by lineage link. Before a write the key gives the main id; one `update` by
-    /// key forks the row, after which `find` lists the shadow and the key gives that shadow; a
-    /// document created in the session is found by its key. The one case where the two readings
-    /// part is `a_key_of_a_document_the_worktree_deleted_gives_the_main_id_and_the_write_is_refused`.
+    /// session reads the main checkout's rows overlaid by its own: before a write the key gives the
+    /// main id, as `find` lists it; a document created in the session is found by its key.
     #[tokio::test]
     async fn a_key_in_a_worktree_session_resolves_to_the_id_find_returns_there() {
         let (_tmp, _repo, _wt, ctx, ids) = worktree_fixture(&["docs/plan.md"]).await;
@@ -2009,103 +1940,10 @@ mod tests {
         );
         assert_eq!(key_id(&ctx, "plan").unwrap(), plan_main);
 
-        // One update by key forks the row; the shadow is what both readings give after it.
-        let updated = Artifact
-            .call(
-                &ctx,
-                json!({"action": "update", "id": "[[plan]]", "patch": {"status": "done"}}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("update by key: {e:#}"));
-        assert_eq!(updated["updated"], true, "{updated}");
-        let listed = found_ids(&ctx, "docs/plan.md").await;
-        assert_eq!(
-            listed.len(),
-            1,
-            "find lists one row for the forked document: {listed:?}"
-        );
-        let shadow = key_id(&ctx, "plan").unwrap();
-        assert_ne!(
-            shadow, plan_main,
-            "the key still gives the main row after the fork"
-        );
-        assert_eq!(
-            listed,
-            vec![shadow.clone()],
-            "key and find disagree after a fork"
-        );
-        let again = Artifact
-            .call(
-                &ctx,
-                json!({"action": "update", "id": "plan", "patch": {"status": "open"}}),
-            )
-            .await
-            .unwrap();
-        assert_eq!(again["updated"], true, "{again}");
-        assert_eq!(
-            key_id(&ctx, "plan").unwrap(),
-            shadow,
-            "a second write forks nothing new"
-        );
-
-        // A document created in the session is found by its key, and find lists the same id.
+        // The document created in the session is found by its key, and find lists the same id.
         let fresh = make(&ctx, "docs/fresh.md", "## Fresh\n\nnew\n").await;
         assert_eq!(key_id(&ctx, "fresh").unwrap(), fresh);
         assert_eq!(found_ids(&ctx, "docs/fresh.md").await, vec![fresh]);
-    }
-
-    /// Where the key and `doc(find)` part in a worktree session (ruling R6: accepted for E3).
-    ///
-    /// The worktree forked `gone.md`, then deleted it; a reindex marks the shadow missing.
-    /// `find` hides the missing shadow and the main row it shadows, so it lists nothing. The key
-    /// reads the main row, which still exists on main, so it gives the main id: the id the hex id
-    /// of the main twin addresses. A write by that key lands on the shadow, whose file is gone:
-    /// a recoverable refusal, and the main checkout's file is untouched. (`move` of a main
-    /// document is refused from a worktree session, so a rename reaches the catalog only as this
-    /// deletion plus a new worktree-born row.)
-    #[tokio::test]
-    async fn a_key_of_a_document_the_worktree_deleted_gives_the_main_id_and_the_write_is_refused() {
-        let (_tmp, repo, wt, ctx, ids) = worktree_fixture(&["docs/gone.md"]).await;
-        let gone_main = ids[0].clone();
-
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "update", "id": "gone", "patch": {"status": "done"}}),
-            )
-            .await
-            .unwrap();
-        let gone_shadow = key_id(&ctx, "gone").unwrap();
-        assert_ne!(gone_shadow, gone_main);
-        std::fs::remove_file(wt.join("docs/gone.md")).unwrap();
-        ctx.catalog
-            .lock()
-            .conn
-            .execute(
-                "UPDATE artifact SET missing_since = 1 WHERE id = ?1",
-                [&gone_shadow],
-            )
-            .unwrap();
-
-        assert_eq!(found_ids(&ctx, "docs/gone.md").await, Vec::<String>::new());
-        assert_eq!(key_id(&ctx, "gone").unwrap(), gone_main);
-        let main_file = std::fs::read_to_string(repo.join("docs/gone.md")).unwrap();
-        let err = Artifact
-            .call(
-                &ctx,
-                json!({"action": "update", "id": "gone", "patch": {"status": "open"}}),
-            )
-            .await
-            .expect_err("the shadow's file is gone");
-        assert!(
-            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
-            "{err:#}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(repo.join("docs/gone.md")).unwrap(),
-            main_file,
-            "a write from the worktree session reached the main checkout"
-        );
     }
 
     // --- E4a: a read target over the derived index -------------------------------------------

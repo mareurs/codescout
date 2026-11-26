@@ -201,7 +201,7 @@ pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<b
 
 /// How [`ensure_old_row`] came by the row it names.
 // One value lives per call and is matched at once, so the size of the variant costs nothing worth
-// a `Box` in every caller's pattern (as `WriteResolution`).
+// a `Box` in every caller's pattern (as `DeleteResolution`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RowMade {

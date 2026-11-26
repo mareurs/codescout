@@ -48,6 +48,21 @@ fn repo_with_dir_link(link: &str) -> (TempDir, TempDir, ToolContext) {
     (outside, root, ctx)
 }
 
+/// [`repo_with_dir_link`] on an opted-in checkout, for the `doc(update)` tests (E7c-1): the
+/// checkout's `link` is a symlink to a directory in a SEPARATE temp dir that holds `x.md`. Returns
+/// (outside, the checkout's temp dir, the checkout root, ctx).
+fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathBuf, ToolContext) {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x.md"), DOC).unwrap();
+    let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+    std::os::unix::fs::symlink(outside.path(), root.join(link)).unwrap();
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&root),
+        &[],
+    );
+    (outside, tmp, root, ctx)
+}
+
 /// Catalog a row at `path` by hand and return its id (the shape a walk would not produce today,
 /// but which `force_include` or a swapped directory leaves behind).
 fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
@@ -72,15 +87,15 @@ fn msg(e: &anyhow::Error) -> String {
 
 #[tokio::test]
 async fn doc_update_refuses_a_row_below_a_symlinked_directory_that_leaves_the_repo() {
-    let (outside, root, ctx) = repo_with_dir_link("linkdir");
-    let id = catalog_row(&ctx, &root.path().join("linkdir/x.md"));
+    let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
+    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
 
     let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
         .await
         .expect_err("a write below a link to an outside directory must be refused");
 
     assert!(
-        msg(&err).contains("outside the repository root"),
+        msg(&err).contains("not among this checkout"),
         "{}",
         msg(&err)
     );
@@ -94,19 +109,18 @@ async fn doc_update_refuses_a_row_below_a_symlinked_directory_that_leaves_the_re
 /// tracker directory) and its rows must still be writable.
 #[tokio::test]
 async fn doc_update_still_writes_below_a_directory_link_that_stays_inside() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join(".git")).unwrap();
-    std::fs::create_dir_all(root.path().join("real")).unwrap();
-    std::fs::write(root.path().join("real/x.md"), DOC).unwrap();
-    std::os::unix::fs::symlink(root.path().join("real"), root.path().join("alias")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("alias/x.md"));
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("real/x.md", DOC)]);
+    std::os::unix::fs::symlink(root.join("real"), root.join("alias")).unwrap();
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&root),
+        &[],
+    );
 
-    update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
+    update::call(&ctx, json!({"id": "x", "patch": {"status": "fixed"}}))
         .await
-        .expect("an in-root directory link still works");
+        .expect("an in-root directory link does not stop the write of the real file");
 
-    let on_disk = std::fs::read_to_string(root.path().join("real/x.md")).unwrap();
+    let on_disk = std::fs::read_to_string(root.join("real/x.md")).unwrap();
     assert!(on_disk.contains("status: fixed"), "{on_disk}");
 }
 
@@ -116,16 +130,16 @@ async fn doc_update_still_writes_below_a_directory_link_that_stays_inside() {
 /// nearest ancestor that is not a link.
 #[tokio::test]
 async fn doc_update_refuses_a_row_below_a_link_to_another_repository() {
-    let (outside, root, ctx) = repo_with_dir_link("linkdir");
+    let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
     std::fs::create_dir_all(outside.path().join(".git")).unwrap();
-    let id = catalog_row(&ctx, &root.path().join("linkdir/x.md"));
+    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
 
     let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
         .await
         .expect_err("a link to another repository is still outside THIS repository");
 
     assert!(
-        msg(&err).contains("outside the repository root"),
+        msg(&err).contains("not among this checkout"),
         "{}",
         msg(&err)
     );
@@ -758,32 +772,6 @@ fn a_row_under_a_root_with_an_apostrophe_is_reclaimed_when_its_file_is_deleted()
     );
 }
 
-/// H3: the project root is reached THROUGH a link (`home/proj -> data/proj`) and something above
-/// that link is a repository (`home/.git`). The door took `home` for the root, so every write
-/// below the project resolved to `data/proj/...` "outside the repository". The door now takes the
-/// containing MANAGED root, as move and delete do.
-#[tokio::test]
-async fn a_project_reached_through_a_link_under_another_repository_is_still_writable() {
-    let base = tempfile::tempdir().unwrap();
-    let home = base.path().join("home");
-    let data = base.path().join("data");
-    std::fs::create_dir_all(home.join(".git")).unwrap();
-    std::fs::create_dir_all(data.join("proj/.git")).unwrap();
-    std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
-    let project = home.join("proj");
-    std::fs::write(project.join("x.md"), DOC).unwrap();
-    let ctx = mk_ctx(&project);
-    let id = catalog_row(&ctx, &project.join("x.md"));
-
-    update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect("a write inside the managed project is not 'outside the repository'");
-
-    assert!(std::fs::read_to_string(data.join("proj/x.md"))
-        .unwrap()
-        .contains("status: fixed"));
-}
-
 /// …and `doc(move)` in that project must not fail AFTER its rename: the id repair writes through
 /// the door with a `?`, so a refusal there left the move half done.
 #[tokio::test]
@@ -809,33 +797,6 @@ async fn doc_move_in_a_project_reached_through_a_link_completes() {
         .expect("the move, including its id repair, must complete");
 
     assert!(data.join("proj/docs/moved.md").is_file());
-}
-
-/// A project with no `.git` anywhere above it had NO containment at the door (86 live rows in
-/// the reviewer's catalog): with nothing to compare against, only the leaf rule applied. The
-/// managed root is the fallback.
-#[tokio::test]
-async fn a_project_without_a_git_dir_is_still_confined_at_the_door() {
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("x.md"), DOC).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("linkdir")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("linkdir/x.md"));
-
-    let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect_err("no .git does not mean no boundary");
-
-    assert!(
-        msg(&err).contains("outside the repository root"),
-        "{}",
-        msg(&err)
-    );
-    assert_eq!(
-        std::fs::read_to_string(outside.path().join("x.md")).unwrap(),
-        DOC
-    );
 }
 
 /// M1: `R/sub` is a link to ANOTHER repository `S` whose artifact declares an EXISTING sidecar.
@@ -1029,33 +990,6 @@ async fn doctor_export_refuses_an_artifact_below_a_link_directory_before_writing
     assert_eq!(applied["totals"]["exported"], 0, "{applied}");
 }
 
-/// The managed root is registered under its CANONICAL path (`current_project` is canonicalized at
-/// the adapter boundary) while a row keeps the SPELLING it was catalogued under
-/// (`home/proj/x.md`), so no root contains the spelling. Before falling back to the nearest `.git`
-/// (`home`, which would refuse), the door accepts a path whose RESOLUTION lies under a managed
-/// root.
-#[tokio::test]
-async fn a_row_spelled_through_a_link_to_a_canonically_registered_project_is_writable() {
-    let base = tempfile::tempdir().unwrap();
-    let home = base.path().join("home");
-    let data = base.path().join("data");
-    std::fs::create_dir_all(home.join(".git")).unwrap();
-    std::fs::create_dir_all(data.join("proj/.git")).unwrap();
-    std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
-    std::fs::write(data.join("proj/x.md"), DOC).unwrap();
-    let canonical = std::fs::canonicalize(data.join("proj")).unwrap();
-    let ctx = mk_ctx(&canonical);
-    let id = catalog_row(&ctx, &home.join("proj/x.md"));
-
-    update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect("the resolution lies inside the managed project");
-
-    assert!(std::fs::read_to_string(data.join("proj/x.md"))
-        .unwrap()
-        .contains("status: fixed"));
-}
-
 /// The catalog-level writers get their root from `Catalog::write_roots`, armed by the TOOL. A
 /// prose-ledger `append_entry` in a project reached through a link under another repository is
 /// the H3 shape at that wiring: unarmed, the door falls back to the spelled `home/.git` and
@@ -1193,157 +1127,6 @@ fn cp(path: &Path) -> std::sync::Arc<crate::librarian::current_project::CurrentP
         main_root: None,
         umbrella: None,
     })
-}
-
-/// `U` holds two repositories A and B (a legacy `[[roots]]` entry can hold several), and
-/// `A/linkdir -> B/docs`. Returns (u, a, b).
-fn umbrella() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let u = tempfile::tempdir().unwrap();
-    let a = u.path().join("A");
-    let b = u.path().join("B");
-    std::fs::create_dir_all(a.join(".git")).unwrap();
-    std::fs::create_dir_all(b.join(".git")).unwrap();
-    std::fs::create_dir_all(b.join("docs")).unwrap();
-    std::fs::write(b.join("docs/x.md"), DOC).unwrap();
-    std::os::unix::fs::symlink(b.join("docs"), a.join("linkdir")).unwrap();
-    (u, a, b)
-}
-
-/// P1: a legacy umbrella root plus an UNRELATED active project. The first managed root that contains
-/// the spelling is the umbrella, and judged strictly against it a link from repository A into
-/// ANOTHER repository B stays "inside". Round 2 judged against the spelled repository A and refused.
-/// The path is now judged against the DEEPER of the confinement root and the spelled repository.
-#[tokio::test]
-async fn an_umbrella_root_does_not_admit_a_link_into_another_repository() {
-    let (u, a, b) = umbrella();
-    let c = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(c.path().join(".git")).unwrap();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "u".into(),
-            path: u.path().to_path_buf(),
-        })
-        .with_current_project(cp(c.path()))
-        .build();
-    let id = catalog_row(&ctx, &a.join("linkdir/x.md"));
-
-    let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect_err("a link from A to ANOTHER repository B is outside A");
-
-    assert!(
-        msg(&err).contains("outside the repository root"),
-        "{}",
-        msg(&err)
-    );
-    assert_eq!(std::fs::read_to_string(b.join("docs/x.md")).unwrap(), DOC);
-}
-
-/// The control of P1: the same layout with A as the active project was already refused.
-#[tokio::test]
-async fn with_the_owning_repository_active_a_link_into_another_one_is_refused() {
-    let (u, a, b) = umbrella();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "u".into(),
-            path: u.path().to_path_buf(),
-        })
-        .with_current_project(cp(&a))
-        .build();
-    let id = catalog_row(&ctx, &a.join("linkdir/x.md"));
-
-    update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect_err("refused");
-
-    assert_eq!(std::fs::read_to_string(b.join("docs/x.md")).unwrap(), DOC);
-}
-
-/// A repository INSIDE the managed root that links to a place still inside the managed root but
-/// outside that repository: judged against the deeper spelled repository, refused; the control is
-/// a link that stays inside the nested repository.
-#[tokio::test]
-async fn a_nested_repository_is_judged_against_itself_not_against_the_umbrella() {
-    let (u, a, b) = umbrella();
-    std::fs::create_dir_all(a.join("real")).unwrap();
-    std::fs::write(a.join("real/y.md"), DOC).unwrap();
-    std::os::unix::fs::symlink(a.join("real"), a.join("inner")).unwrap();
-    let ctx = mk_ctx(u.path());
-    let outside = catalog_row(&ctx, &a.join("linkdir/x.md"));
-    let inside = catalog_row(&ctx, &a.join("inner/y.md"));
-
-    update::call(&ctx, json!({"id": outside, "patch": {"status": "fixed"}}))
-        .await
-        .expect_err("B is another repository");
-    update::call(&ctx, json!({"id": inside, "patch": {"status": "fixed"}}))
-        .await
-        .expect("a link that stays inside its own repository is fine");
-
-    assert_eq!(std::fs::read_to_string(b.join("docs/x.md")).unwrap(), DOC);
-}
-
-/// P2: a FOREIGN repository Q (not managed) has `Q/linkdir -> P/docs`, P being the managed
-/// project. The resolution lies inside P, so the old "resolution under any managed root" shortcut
-/// admitted Q's row and the write landed in P's file under Q's id.
-#[tokio::test]
-async fn a_foreign_repositorys_row_resolving_into_the_managed_project_is_refused() {
-    let p = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(p.path().join(".git")).unwrap();
-    std::fs::create_dir_all(p.path().join("docs")).unwrap();
-    std::fs::write(p.path().join("docs/x.md"), DOC).unwrap();
-    let q = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(q.path().join(".git")).unwrap();
-    std::os::unix::fs::symlink(p.path().join("docs"), q.path().join("linkdir")).unwrap();
-    let ctx = mk_ctx(p.path());
-    let id = catalog_row(&ctx, &q.path().join("linkdir/x.md"));
-
-    update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect_err("Q's row below a link out of Q is outside Q");
-
-    assert_eq!(
-        std::fs::read_to_string(p.path().join("docs/x.md")).unwrap(),
-        DOC
-    );
-}
-
-/// P3 (H-1): the managed root is registered CANONICALLY (`data/proj`), rows are spelled through a
-/// link to it (`home/proj/...`), no `.git` sits above the link, and INSIDE the project `linkdir`
-/// links to an outside directory. No root contains the spelling; the old resolution shortcut could
-/// only admit; the spelled walk skips both links and finds no `.git`, so nothing was checked and
-/// the write landed OUTSIDE every managed root. An ancestor of the spelling that canonicalizes to
-/// a managed root is now the root, strictly.
-#[tokio::test]
-async fn a_canonically_registered_project_reached_through_a_link_still_refuses_an_outward_dir_link()
-{
-    let base = tempfile::tempdir().unwrap();
-    let home = base.path().join("home");
-    let data = base.path().join("data");
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::create_dir_all(data.join("proj/.git")).unwrap();
-    std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("x.md"), DOC).unwrap();
-    std::os::unix::fs::symlink(outside.path(), data.join("proj/linkdir")).unwrap();
-    let canonical = std::fs::canonicalize(data.join("proj")).unwrap();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_current_project(cp(&canonical))
-        .build();
-    let id = catalog_row(&ctx, &home.join("proj/linkdir/x.md"));
-
-    let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
-        .await
-        .expect_err("the resolution leaves every managed root");
-
-    assert!(
-        msg(&err).contains("outside the repository root"),
-        "{}",
-        msg(&err)
-    );
-    assert_eq!(
-        std::fs::read_to_string(outside.path().join("x.md")).unwrap(),
-        DOC
-    );
 }
 
 /// P4: H1 re-derived with `%`, `_` and `'` in the walk root, plus case-only and wildcard siblings.
@@ -2128,11 +1911,9 @@ mod door_table {
             .build();
         let id = catalog_row(&ctx, &pp.join("up/S/docs/x.md"));
 
-        let upd = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}})).await;
         let del = delete::call(&ctx, json!({"id": id, "force": true})).await;
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"})).await;
 
-        assert!(upd.is_err(), "update must refuse: {upd:?}");
         assert!(del.is_err(), "delete must refuse: {del:?}");
         assert!(mvd.is_err(), "move must refuse: {mvd:?}");
         assert_eq!(std::fs::read_to_string(s.join("docs/x.md")).unwrap(), DOC);
@@ -2624,11 +2405,9 @@ mod door_table {
             .build();
         let id = catalog_row(&ctx, &p.join("../Q/docs/x.md"));
 
-        let upd = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}})).await;
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "stolen.md"})).await;
         let del = delete::call(&ctx, json!({"id": id, "force": true})).await;
 
-        assert!(upd.is_err(), "update: {upd:?}");
         assert!(mvd.is_err(), "move: {mvd:?}");
         assert!(del.is_err(), "delete: {del:?}");
         assert_eq!(std::fs::read_to_string(q.join("docs/x.md")).unwrap(), DOC);
@@ -2646,15 +2425,14 @@ mod door_table {
         let (home, data) = (base.join("home"), base.join("data"));
         std::fs::create_dir_all(&home).unwrap();
         git(&data.join("proj"));
-        for f in ["u", "m", "d"] {
+        for f in ["m", "d"] {
             file(&data.join(format!("proj/docs/{f}.md")));
         }
         ln(data.join("proj"), &home.join("proj"));
         let ctx = mk_ctx(&data.join("proj"));
         let row = |f: &str| catalog_row(&ctx, &home.join(format!("proj/docs/{f}.md")));
-        let (u, m, d) = (row("u"), row("m"), row("d"));
+        let (m, d) = (row("m"), row("d"));
 
-        let upd = update::call(&ctx, json!({"id": u, "patch": {"status": "fixed"}})).await;
         let mvd = mv::call(&ctx, json!({"id": m, "new_rel_path": "docs/moved.md"})).await;
         let del = delete::call(&ctx, json!({"id": d, "force": true})).await;
         let crt = create::call(
@@ -2663,7 +2441,6 @@ mod door_table {
         )
         .await;
 
-        assert!(upd.is_ok(), "update: {:?}", upd.err().map(|e| msg(&e)));
         assert!(mvd.is_ok(), "move: {:?}", mvd.err().map(|e| msg(&e)));
         assert!(del.is_ok(), "delete: {:?}", del.err().map(|e| msg(&e)));
         assert!(crt.is_ok(), "create: {:?}", crt.err().map(|e| msg(&e)));
@@ -2687,11 +2464,9 @@ mod door_table {
         git(&fp.join("sub"));
         ln(fp.join("docs"), &fp.join("sub/linkdir"));
         let ctx = mk_ctx(&fp);
-        let u = catalog_row(&ctx, &fp.join("sub/linkdir/u.md"));
         let d = catalog_row(&ctx, &fp.join("sub/linkdir/d.md"));
         let plain = catalog_row(&ctx, &fp.join("plain.md"));
 
-        let upd = update::call(&ctx, json!({"id": u, "patch": {"status": "fixed"}})).await;
         let mvd = mv::call(
             &ctx,
             json!({"id": plain, "new_rel_path": "sub/linkdir/moved.md"}),
@@ -2705,7 +2480,6 @@ mod door_table {
         .await;
 
         for (verb, r) in [
-            ("update", upd.map(|_| ())),
             ("move", mvd.map(|_| ())),
             ("delete", del.map(|_| ())),
             ("create", crt.map(|_| ())),
@@ -3009,17 +2783,15 @@ mod door_table {
             })
             .with_current_project(cp(&w))
             .build();
-        let id = catalog_row(&ctx, &w.join("Z/../P/lq/x.md"));
+        let _id = catalog_row(&ctx, &w.join("Z/../P/lq/x.md"));
 
         let crt = create::call(
             &ctx,
             json!({"repo": "p", "rel_path": "lq/new.md", "kind": "spec", "title": "T", "body": "b"}),
         )
         .await;
-        let upd = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}})).await;
 
         assert!(crt.is_err(), "create: {crt:?}");
-        assert!(upd.is_err(), "update: {upd:?}");
         assert!(!q.join("docs/new.md").exists(), "nothing was created in Q");
         assert_eq!(std::fs::read_to_string(q.join("docs/x.md")).unwrap(), DOC);
     }

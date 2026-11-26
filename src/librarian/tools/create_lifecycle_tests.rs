@@ -1300,14 +1300,15 @@ async fn a_collection_with_tags_is_refused_and_names_doc_update() {
 }
 
 /// The remedy the tags refusal names works: `doc(update)` on a created collection's readme sets
-/// the tags in the file and in the row, and the readme still loads as the same collection.
+/// the tags in the file, and the readme still loads as the same collection.
 #[tokio::test]
 async fn doc_update_sets_tags_on_a_created_collection() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
-    let tmp = checkout(&[]);
-    let ctx = mk_ctx(tmp.path());
-    let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
-    let id = v["id"].as_str().unwrap();
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+    let id = id_at(&root, NEW_README);
 
     super::update::call(
         &ctx,
@@ -1316,12 +1317,10 @@ async fn doc_update_sets_tags_on_a_created_collection() {
     .await
     .unwrap();
 
-    let text = std::fs::read_to_string(tmp.path().join(NEW_README)).unwrap();
+    let text = std::fs::read_to_string(root.join(NEW_README)).unwrap();
     let (fm, _) = frontmatter::parse(&text).unwrap();
     assert_eq!(fm.unwrap().tags, ["cluster/friction"], "{text}");
-    let row = artifact::get(&ctx.catalog.lock(), id).unwrap().unwrap();
-    assert_eq!(row.tags, ["cluster/friction"]);
-    let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
+    let loaded = load_collection_dir(&root, NEW_DIR).unwrap();
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
 }
 

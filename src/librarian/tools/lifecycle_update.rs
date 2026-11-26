@@ -24,13 +24,9 @@ use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::write::{read_entry, update_entry, UpdateSpec, WriteProblem};
 
-/// An entry after its frontmatter change: the new document, and the catalog fields read back
-/// from it, so the row says what the file says.
+/// An entry after its frontmatter change: the new document.
 pub(super) struct EntryUpdate {
     pub text: String,
-    pub status: String,
-    pub title: String,
-    pub tags: Vec<String>,
 }
 
 fn refuse(text: impl Into<String>) -> anyhow::Error {
@@ -107,8 +103,8 @@ fn not_repairable(rel_path: &str, problems: &[WriteProblem]) -> anyhow::Error {
 
 /// The frontmatter change of `patch` on the entry `original` at `rel_path` (repo-relative, under
 /// `root`). `Ok(None)` when the path does not place as an entry, or when the patch changes no
-/// frontmatter: the generic path runs. `Ok(Some(..))` holds the document after the change and
-/// its `status`, `title` and `tags`. Refused, before anything is read: `owners`, `topic`,
+/// frontmatter: the generic path runs. `Ok(Some(..))` holds the document after the change, which
+/// reads back as an entry. Refused, before anything is read: `owners`, `topic`,
 /// `time_scope` and `params` (an entry has none). Refused after the collection is loaded: a status
 /// that reopens an archived entry, and every problem `update_entry` finds.
 pub(super) fn entry_update(
@@ -187,18 +183,13 @@ pub(super) fn entry_update(
             problems_text(&problems)
         ))
     })?;
-    let meta = read_entry(&text).map_err(|problems| {
+    read_entry(&text).map_err(|problems| {
         anyhow::anyhow!(
             "update_entry returned a document that does not read as an entry: {}",
             problems_text(&problems)
         )
     })?;
-    Ok(Some(EntryUpdate {
-        text,
-        status: meta.status,
-        title: meta.title,
-        tags: meta.tags,
-    }))
+    Ok(Some(EntryUpdate { text }))
 }
 
 /// Whether the entry text carries an `archived:` key in its frontmatter.

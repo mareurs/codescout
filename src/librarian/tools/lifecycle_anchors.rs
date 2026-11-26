@@ -18,7 +18,7 @@ use std::path::Path;
 
 use super::create_lifecycle::problems_text;
 use super::old_row::refresh_old_row_if_present;
-use super::write_target::{resolve_for_write, WriteResolution, WriteTarget};
+use super::write_target::{resolve_for_write, WriteTarget};
 use super::{
     managed_roots, places_as_entry, root_and_rel_path, LibrarianRecoverableError, ToolContext,
 };
@@ -97,11 +97,8 @@ fn ensure_box_anchors(root: Option<&Path>, rel_path: &str, kind: &str) -> Result
 /// `doc(update)` sets them. The file is written first; a failed row update says the file is written.
 pub async fn write_anchors(ctx: &ToolContext, doc: &str, anchors: &[Anchor]) -> Result<Value> {
     if let Some(project) = super::derived_writes_open(ctx)? {
-        match resolve_for_write(ctx, project, "id", doc).await? {
-            WriteResolution::Derived(target) => return write_derived(ctx, target, anchors),
-            // A hex id only the old catalog holds: the old arm runs unchanged.
-            WriteResolution::OldArm => {}
-        }
+        let target = resolve_for_write(ctx, project, "id", doc).await?;
+        return write_derived(ctx, target, anchors);
     }
     write_old(ctx, doc, anchors)
 }
@@ -851,10 +848,10 @@ mod tests {
         }
     }
 
-    /// A hex id only the old catalog holds (a decision the key space keeps out of the index, with
-    /// a row) runs the old arm unchanged: the answer names `id`, and the row follows the file.
+    /// R2 (E7c-1): a hex id only the old catalog holds (a decision the key space keeps out of the
+    /// index, with a row) is refused like a key the index does not hold: the file and the row stay.
     #[tokio::test]
-    async fn a_hex_id_the_index_does_not_hold_runs_the_old_arm() {
+    async fn a_hex_id_the_index_does_not_hold_is_refused() {
         let kept_out = "docs/boxes/e/e/2026-11-01-kept-out.md";
         let mut files = ledger_files();
         files.push((
@@ -866,23 +863,22 @@ mod tests {
         let row = stale_row(&root, kept_out);
         let ctx = derived_ctx(plain(&root), std::slice::from_ref(&row));
 
-        let done = write_anchors(&ctx, &row.id, &anchors()).await.unwrap();
+        let before = read(&root, kept_out);
 
-        assert_eq!(
-            done,
-            json!({"id": row.id, "rel_path": kept_out, "anchors": 2}),
-            "the old answer"
-        );
-        assert_eq!(
-            read_entry(&read(&root, kept_out)).unwrap().anchors,
-            anchors()
-        );
+        let err = write_anchors(&ctx, &row.id, &anchors())
+            .await
+            .expect_err("an id the index does not hold is refused");
+
+        let msg = format!("{err:#}");
+        assert!(msg.contains("name the document by its key"), "{msg}");
+        assert_eq!(read(&root, kept_out), before, "the file is unchanged");
         assert_eq!(
             artifact::get(&ctx.catalog.lock(), &row.id)
                 .unwrap()
                 .unwrap()
-                .status,
-            "open"
+                .file_sha256,
+            row.file_sha256,
+            "the row is unchanged"
         );
     }
 

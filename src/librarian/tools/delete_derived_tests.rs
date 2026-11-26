@@ -468,7 +468,7 @@ async fn a_dry_run_reports_the_cascades_that_exist_and_deletes_nothing() {
 
 /// A directory is not a document, and a file outside the managed roots is not the derived arm's:
 /// the hex id of a directory the checkout holds, and of a row outside every managed root, are
-/// refused (the second by the old arm, unchanged) and nothing goes.
+/// refused (the second as an id the index does not hold, R2) and nothing goes.
 #[tokio::test]
 async fn delete_refuses_a_file_outside_the_managed_roots_and_a_directory() {
     let alpha = spec_text("Alpha");
@@ -497,11 +497,11 @@ async fn delete_refuses_a_file_outside_the_managed_roots_and_a_directory() {
         }
     }
 
-    // A row outside every managed root: the old arm's refusal, the file stays.
+    // A row outside every managed root is not a document of the index: refused (R2), the file stays.
     let ctx = derived_ctx(plain(&root), &[outside_row]);
     for force in [false, true] {
         let msg = refusal(delete(&ctx, "eeee11112222ffff", force).await);
-        assert!(msg.contains("outside every managed root"), "{msg}");
+        assert!(msg.contains("name the document by its key"), "{msg}");
         assert!(outside_file.exists());
     }
 }
@@ -628,10 +628,10 @@ async fn a_deleted_document_is_not_found_by_key_afterwards() {
         .is_ok());
 }
 
-/// R2: a hex id only the old catalog holds (a document the key space keeps out, with a row) runs
-/// the old arm unchanged: its answer names `deleted_abs_path`, and its row and file go.
+/// R2 (E7c-1): a hex id only the old catalog holds (a document the key space keeps out, with a
+/// row) is refused like a key the index does not hold: the file and its row stay.
 #[tokio::test]
-async fn a_hex_id_the_index_does_not_hold_runs_the_old_arm() {
+async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let (_tmp, root) = opted_in(&[
         (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
         (
@@ -643,25 +643,12 @@ async fn a_hex_id_the_index_does_not_hold_runs_the_old_arm() {
     let ctx = derived_ctx(plain(&root), &[row(&root, "contrib/vendor.md")]);
     let hex = id_at(&root, "contrib/vendor.md");
 
-    let dry = delete(&ctx, &format!("  {hex} "), false).await.unwrap();
-    assert_eq!(dry["id"], json!(hex), "{dry}");
-    assert!(
-        dry.get("would_delete_abs_path").is_some(),
-        "the old dry run: {dry}"
-    );
-
-    let out = delete(&ctx, &format!("  {hex} "), true).await.unwrap();
-    assert_eq!(out["deleted"], json!(true), "{out}");
-    assert_eq!(out["id"], json!(hex), "{out}");
-    assert!(
-        out["deleted_abs_path"]
-            .as_str()
-            .unwrap()
-            .ends_with("contrib/vendor.md"),
-        "{out}"
-    );
-    assert!(!root.join("contrib/vendor.md").exists());
-    assert_eq!(count(&ctx, "artifact"), 0);
+    for force in [false, true] {
+        let msg = refusal(delete(&ctx, &format!("  {hex} "), force).await);
+        assert!(msg.contains("name the document by its key"), "{msg}");
+    }
+    assert!(root.join("contrib/vendor.md").exists());
+    assert_eq!(count(&ctx, "artifact"), 1, "its row stays");
 }
 
 /// A checkout that has not opted in, and an opted-in one with the rollback switch set, delete as

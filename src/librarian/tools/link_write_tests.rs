@@ -71,6 +71,31 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, ToolContext,
     (outside, root, ctx, victim, id)
 }
 
+/// [`catalogued_outward_link`] on an opted-in checkout, for the `doc(update)` tests (E7c-1):
+/// `outward.md` is a committed file with an old-catalog row, then replaced by a link to a document
+/// in a SEPARATE directory. Returns the outside dir and the checkout's temp dir (kept alive), the
+/// checkout root, the context, the victim path and the row's id.
+fn derived_outward_link(
+    victim_text: &str,
+) -> (TempDir, TempDir, PathBuf, ToolContext, PathBuf, String) {
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    let outside = tempfile::tempdir().unwrap();
+    let victim = outside.path().join("elsewhere.md");
+    std::fs::write(&victim, victim_text).unwrap();
+    let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[("outward.md", victim_text)]);
+    let link = root.join("outward.md");
+    let id = id_at(&root, "outward.md");
+    let row = crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(&id)
+        .with_abs_path(link.clone())
+        .with_kind("spec")
+        .build();
+    let ctx = derived_ctx(plain(&root), &[row]);
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
+    // `tmp` is the checkout's parent: the checkout is `<tmp>/checkout`.
+    (outside, tmp, root, ctx, victim, id)
+}
+
 fn assert_victim_untouched(victim: &Path, link: &Path, text: &str) {
     assert_eq!(
         std::fs::read_to_string(victim).unwrap(),
@@ -88,8 +113,8 @@ fn assert_victim_untouched(victim: &Path, link: &Path, text: &str) {
 
 #[tokio::test]
 async fn doc_update_refuses_to_write_through_a_catalogued_link_to_a_file_outside_the_root() {
-    let (_outside, root, ctx, victim, id) = catalogued_outward_link(VICTIM);
-    let link = root.path().join("outward.md");
+    let (_outside, _tmp, root, ctx, victim, id) = derived_outward_link(VICTIM);
+    let link = root.join("outward.md");
 
     let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
         .await
@@ -97,7 +122,7 @@ async fn doc_update_refuses_to_write_through_a_catalogued_link_to_a_file_outside
 
     let msg = format!("{err:#}");
     assert!(
-        msg.contains("symbolic link"),
+        msg.contains("a link or a file that is not UTF-8"),
         "the refusal names why: {msg}"
     );
     assert_victim_untouched(&victim, &link, VICTIM);
@@ -113,19 +138,15 @@ async fn doc_update_refuses_to_write_through_a_catalogued_link_to_a_file_outside
 /// it, "refuse every update" passes the test above.
 #[tokio::test]
 async fn doc_update_still_writes_a_regular_file_in_the_root() {
-    let root = tempfile::tempdir().unwrap();
-    let ctx = mk_ctx(root.path());
-    let v = create::call(
-        &ctx,
-        json!({"repo": "r", "rel_path": "plain.md", "kind": "spec", "title": "T", "body": "b"}),
-    )
-    .await
-    .unwrap();
-    let id = v["id"].as_str().unwrap();
-    update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("plain.md", VICTIM)]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&root),
+        &[],
+    );
+    update::call(&ctx, json!({"id": "plain", "patch": {"status": "fixed"}}))
         .await
         .unwrap();
-    let on_disk = std::fs::read_to_string(root.path().join("plain.md")).unwrap();
+    let on_disk = std::fs::read_to_string(root.join("plain.md")).unwrap();
     assert!(on_disk.contains("status: fixed"), "{on_disk}");
 }
 
@@ -139,33 +160,31 @@ async fn doc_update_still_writes_a_regular_file_in_the_root() {
 #[tokio::test]
 async fn doc_update_refuses_a_stale_row_whose_link_now_points_inside_the_root_but_updates_the_target(
 ) {
-    let root = tempfile::tempdir().unwrap();
-    let ctx = mk_ctx(root.path());
-    let real = root.path().join("real.md");
-    let alias = root.path().join("alias.md");
-    std::fs::write(&real, VICTIM).unwrap();
-    std::fs::write(&alias, "---\nkind: spec\nstatus: draft\n---\n\nold alias\n").unwrap();
-    let ignore = globset::GlobSet::empty();
-    let (first, _) = crate::librarian::indexer::index_repo_sync(
-        &ctx.catalog.lock(),
-        &md_rules(),
-        root.path(),
-        &ignore,
-        false,
-        false,
-        false,
-    )
-    .unwrap();
-    assert_eq!(first.added, 2, "precondition: both files are catalogued");
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    let alias_text = "---\nkind: spec\nstatus: draft\n---\n\nold alias\n";
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+        ("real.md", VICTIM),
+        ("alias.md", alias_text),
+    ]);
+    let (real, alias) = (root.join("real.md"), root.join("alias.md"));
+    let (alias_id, real_id) = (id_at(&root, "alias.md"), id_at(&root, "real.md"));
+    let row = |id: &str, path: &Path| {
+        crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(id)
+            .with_abs_path(path.to_path_buf())
+            .with_kind("spec")
+            .build()
+    };
+    let ctx = derived_ctx(
+        plain(&root),
+        &[row(&alias_id, &alias), row(&real_id, &real)],
+    );
     std::fs::remove_file(&alias).unwrap();
     std::os::unix::fs::symlink("real.md", &alias).unwrap();
-    let alias_id = crate::librarian::ids::artifact_id_from_abs(&alias);
-    let real_id = crate::librarian::ids::artifact_id_from_abs(&real);
 
     let err = update::call(&ctx, json!({"id": alias_id, "patch": {"status": "fixed"}}))
         .await
         .expect_err("a write through an in-root link is refused");
-    assert!(format!("{err:#}").contains("symbolic link"));
+    assert!(format!("{err:#}").contains("a link or a file that is not UTF-8"));
     assert_eq!(std::fs::read_to_string(&real).unwrap(), VICTIM);
 
     // The target, addressed directly, is the supported route.

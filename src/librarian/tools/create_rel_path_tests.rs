@@ -6,7 +6,7 @@
 //! answers exactly what it answered before. `name_the_target` adds `rel_path` beside the
 //! `abs_path` it adds.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -235,51 +235,4 @@ async fn a_bare_ok_write_answer_is_promoted_and_names_both_paths() {
         json!({"status": "ok", "abs_path": MAIN, "rel_path": "docs/trackers/t.md"}),
         "{out}"
     );
-}
-
-/// An `update` names no path, so the guide router keeps sending it to `librarian`
-/// (`adapter.rs`, pinned there). The exact key set, in a plain session and a worktree session
-/// where the write lands on the shadow row.
-#[tokio::test]
-async fn update_results_are_unchanged() {
-    const TEXT: &str =
-        "---\nid: ID\nkind: spec\ntitle: Old\nstatus: draft\n---\n\n# Old\n\ncontent\n";
-    for worktree in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
-        let main: PathBuf = tmp.path().join("repo");
-        let wt = main.join(".worktrees/feat");
-        let rel = "docs/specs/s.md";
-        std::fs::create_dir_all(main.join("docs/specs")).unwrap();
-        std::fs::create_dir_all(wt.join("docs/specs")).unwrap();
-        let main_path = main.join(rel);
-        let main_id = crate::librarian::ids::artifact_id_from_abs(&main_path);
-        std::fs::write(&main_path, TEXT.replace("ID", &main_id)).unwrap();
-        std::fs::write(wt.join(rel), TEXT.replace("ID", &main_id)).unwrap();
-        let ctx = if worktree {
-            ctx_for(&wt, &wt, Some(&main))
-        } else {
-            ctx_for(&main, &main, None)
-        };
-        artifact::upsert(
-            &ctx.catalog.lock(),
-            &TestArtifactRowBuilder::new(&main_id)
-                .with_abs_path(&main_path)
-                .with_kind("spec")
-                .build(),
-        )
-        .unwrap();
-
-        let out = crate::librarian::tools::update::call(
-            &ctx,
-            json!({"id": main_id, "patch": {"title": "New"}}),
-        )
-        .await
-        .unwrap();
-        let want: &[&str] = if worktree {
-            &["abs_path", "id", "requested_id", "updated"]
-        } else {
-            &["id", "updated"]
-        };
-        assert_eq!(sorted_keys(&out), want, "worktree={worktree}: {out}");
-    }
 }

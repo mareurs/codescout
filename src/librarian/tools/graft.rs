@@ -199,7 +199,7 @@ async fn rowless_destination(
     ctx: &ToolContext,
     into_id: &str,
 ) -> Result<Option<super::write_target::WriteTarget>> {
-    use super::write_target::{resolve_in, WriteResolution};
+    use super::write_target::resolve_in;
     if !crate::librarian::identity::repo_name::is_hex16(into_id) {
         return Ok(None);
     }
@@ -209,8 +209,7 @@ async fn rowless_destination(
     // Read with no catalog lock held (E4a-R20); an index that cannot be read refuses.
     let fresh = super::get_derived::read_fresh(project, Ok).await?;
     match resolve_in(ctx, project, &fresh, "into_id", into_id) {
-        Ok(WriteResolution::Derived(target)) => Ok(Some(target)),
-        Ok(WriteResolution::OldArm) => Ok(None),
+        Ok(target) => Ok(Some(target)),
         Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => Ok(None),
         Err(e) => Err(e),
     }

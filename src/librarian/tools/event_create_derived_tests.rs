@@ -489,8 +489,8 @@ async fn a_note_on_a_collection_index_is_refused_and_writes_nothing() {
     assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
 }
 
-/// E7b-1 R3: an `also_mutates` target the grammar cannot name (a hex id outside the key space)
-/// leaves the twin without a `mutates` line, so the event is refused and nothing is written.
+/// E7b-1 R3, E7c-1 R2: an `also_mutates` target the grammar cannot name (a hex id outside the key
+/// space) is refused by the resolver before the twin is judged, so nothing is written.
 #[tokio::test]
 async fn a_note_whose_also_mutates_target_has_no_key_is_refused() {
     let (_tmp, root) = opted_in(&[
@@ -506,9 +506,8 @@ async fn a_note_whose_also_mutates_target_has_no_key_is_refused() {
 
     let msg = refusal(event(&ctx, "notes", ev).await);
 
-    assert!(msg.contains("target not nameable: "), "{msg}");
-    assert!(msg.contains("outside the key space"), "{msg}");
-    assert!(msg.contains(&format!("`{NOTES}`")), "{msg}");
+    assert!(msg.contains("event.also_mutates[0]"), "{msg}");
+    assert!(msg.contains("name the document by its key"), "{msg}");
     assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
     assert_eq!(count(&ctx, "events"), 0);
     assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
