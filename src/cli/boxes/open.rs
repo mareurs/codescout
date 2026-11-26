@@ -1,6 +1,5 @@
 //! The two views of `codescout box`: the root box and the box of one collection.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -177,7 +176,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     let loaded = load_collection_lenient(root, key)?;
     let readme = readme_body(root, &loaded.dir)?;
     // One judgement of the box serves the flags of the hot view and the counts of the open view.
-    let judged = judge_box(root, &loaded).ok();
+    let judged = judge_box(root, &loaded);
     let hot = hot_view::evaluate_without_unread_note(
         &HotViewArgs {
             collection: key.to_string(),
@@ -186,7 +185,10 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         },
         root,
         today,
-        judged.as_deref().map(reasons_of).unwrap_or_default(),
+        judged
+            .as_ref()
+            .map(|judged| reasons_of(judged))
+            .map_err(hot_view::one_line),
     );
     if hot.code != 0 {
         return Ok(hot);
@@ -196,7 +198,8 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     let shadowed = shadowed(root, &loaded.address);
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
     let decisions = judged
-        .as_deref()
+        .as_ref()
+        .ok()
         .and_then(|judged| decision_counts(&loaded, judged));
     let pend = super::pending::read(root);
     let memories = memory_rows(&loaded);
@@ -568,7 +571,7 @@ fn collection_line(
             stream: (!loaded.node().ended)
                 .then(|| end::stream_view(root, &loaded))
                 .flatten(),
-            hot: build_hot_view(&loaded, today, &BTreeMap::new())
+            hot: build_hot_view(&loaded, today, &suspect_reasons(root, &loaded))
                 .ok()
                 .map(|v| v.hot),
             lifecycle: lifecycle_word(loaded.schema().lifetime),

@@ -26,7 +26,7 @@ use chrono::{NaiveDate, Utc};
 use clap::Args;
 use serde_json::{json, Value};
 
-use crate::cli::boxes::judge::suspect_reasons;
+use crate::cli::boxes::judge::{judge_box, reasons_of};
 use crate::cli::boxes::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::identity::key::Key;
@@ -83,25 +83,25 @@ pub fn evaluate(args: &HotViewArgs, cwd: &Path, today: NaiveDate) -> Outcome {
 
 /// [`evaluate`] for a caller that prints its own line about the unread files (the open view of a
 /// box): the text has no list of them. The `--json` object has `unread` either way. The caller
-/// judged the box already and passes the flags (`judge::reasons_of`), so the repository is listed
-/// once for the open view.
+/// judged the box already and passes the flags (`judge::reasons_of`), or why it could not, so the
+/// repository is listed once for the open view.
 pub(crate) fn evaluate_without_unread_note(
     args: &HotViewArgs,
     cwd: &Path,
     today: NaiveDate,
-    suspects: BTreeMap<Key, String>,
+    suspects: Result<BTreeMap<Key, String>, String>,
 ) -> Outcome {
     show(args, cwd, today, false, Some(suspects))
         .unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
 }
 
-/// `suspects`: the flags the caller judged; `None` judges the box here.
+/// `suspects`: the flags the caller judged, or why it could not; `None` judges the box here.
 fn show(
     args: &HotViewArgs,
     cwd: &Path,
     today: NaiveDate,
     note_unread: bool,
-    suspects: Option<BTreeMap<Key, String>>,
+    suspects: Option<Result<BTreeMap<Key, String>, String>>,
 ) -> Result<Outcome> {
     let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
     let start = std::fs::canonicalize(&start)
@@ -110,7 +110,17 @@ fn show(
         .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
     // Read only: an entry file that cannot be read does not close the view, and is named.
     let loaded = load_collection_lenient(&root, &args.collection)?;
-    let suspects = suspects.unwrap_or_else(|| suspect_reasons(&root, &loaded));
+    // A box that could not be judged shows no flag: the view says so, since no flag would read as
+    // "nothing is suspect".
+    let judged = suspects.unwrap_or_else(|| {
+        judge_box(&root, &loaded)
+            .map(|j| reasons_of(&j))
+            .map_err(|e| one_line(&e))
+    });
+    let (suspects, not_judged) = match judged {
+        Ok(flags) => (flags, None),
+        Err(why) => (BTreeMap::new(), Some(why)),
+    };
     let view = hot_view(&loaded, today, &suspects)?;
     let problems = loaded.tree.problems.len();
 
@@ -130,6 +140,9 @@ fn show(
                 .collect(),
         );
         obj.insert("scope".to_string(), json!(SCOPE));
+        if let Some(why) = &not_judged {
+            obj.insert("suspect_flags_not_judged".to_string(), json!(why));
+        }
         format!("{value}\n")
     } else {
         let mut text = render_markdown(&view);
@@ -137,6 +150,9 @@ fn show(
             text.push_str(&format!(
                 "({problems} problems found while reading this folder; an entry file with a problem is not listed. Run the doctor for detail.)\n"
             ));
+        }
+        if let Some(why) = &not_judged {
+            text.push_str(&format!("(suspect flags not judged: {why})\n"));
         }
         if note_unread && !loaded.unread.is_empty() {
             let files = if loaded.unread.len() == 1 {
@@ -252,7 +268,7 @@ mod tests {
         let out = r.run("l", false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
-            out.stdout.starts_with("hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection only; revisit and stale flags; no doctor check ran.\n"),
+            out.stdout.starts_with("hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and the entries it cites in other folders for suspect flags; revisit and stale flags; no doctor check ran.\n"),
             "{out:?}"
         );
         assert!(
@@ -492,7 +508,7 @@ mod tests {
         assert_eq!(v["problems"], 0);
         assert_eq!(
             v["scope"],
-            "this collection only; revisit and stale flags; no doctor check ran"
+            "this collection, and the entries it cites in other folders for suspect flags; revisit and stale flags; no doctor check ran"
         );
 
         let entries = v["entries"].as_array().unwrap();

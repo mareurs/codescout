@@ -4683,6 +4683,46 @@ fn check_the_open_view_and_the_hot_view_flag_a_stale_law() {
     );
 }
 
+// The root view builds the same hot view as `codescout box l`: a suspect entry whose status is
+// terminal is hot for being suspect, in the line of the root as in the box.
+#[test]
+fn the_root_view_counts_a_suspect_terminal_law_as_hot_like_the_box_does() {
+    let readme = JUDGED_LAW_BOX.replace("dropped: terminal}", "dropped: terminal, kept: terminal}");
+    let (fx, law, _) = law_repo_with(&readme);
+    let closed = boxed_stdin(
+        &fx,
+        &["l", "close", &law, "kept", "--text", "reason", "-"],
+        "r\n",
+    );
+    assert_eq!(closed.status.code(), Some(0), "{}", text(&closed.stdout));
+    let open = text(&boxed(&fx, &["l"]).stdout);
+    assert!(
+        open.contains("SUSPECT: anchor src/lib.rs#beta changed"),
+        "{open}"
+    );
+    let root = text(&boxed(&fx, &[]).stdout);
+    let line = root
+        .lines()
+        .find(|l| l.contains("l (ledger)"))
+        .unwrap_or("");
+    assert!(
+        line.contains("2 hot"),
+        "the note and the suspect law: {root}"
+    );
+}
+
+// A view that could not judge the suspect flags says so: no flag is not "nothing is suspect".
+#[test]
+fn a_hot_view_whose_flags_could_not_be_judged_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fx, _, note) = law_repo_with(JUDGED_LAW_BOX);
+    let file = fx.root.join(format!("docs/boxes/l/l/{note}.md"));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let hot = text(&boxed(&fx, &["l"]).stdout);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(hot.contains("suspect flags not judged"), "{hot}");
+}
+
 #[test]
 fn the_root_decisions_view_and_decisions_at_list_no_law() {
     let (fx, _, _) = law_repo_with(JUDGED_LAW_BOX);

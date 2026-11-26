@@ -24,7 +24,7 @@ use crate::librarian::identity::key::Key;
 
 /// The scope of the view, in the header line of [`render_markdown`] and as the `scope` of the JSON
 /// the `hot-view` command prints: what the view covers and what it did not check.
-pub const SCOPE: &str = "this collection only; revisit and stale flags; no doctor check ran";
+pub const SCOPE: &str = "this collection, and the entries it cites in other folders for suspect flags; revisit and stale flags; no doctor check ran";
 
 /// Why an entry is hot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -186,7 +186,8 @@ pub fn hot_view(
                         },
                     ));
                 } else {
-                    if row.revisit_by.is_none() {
+                    // An entry that a flag judged is listed below with its reason: it is not unjudged.
+                    if row.revisit_by.is_none() && flag.is_none() {
                         unclassified += 1;
                     }
                     if let Some(why) = flag {
@@ -392,6 +393,25 @@ mod tests {
 
     fn keys(v: &HotView) -> Vec<String> {
         v.entries.iter().map(|e| e.row.key.to_string()).collect()
+    }
+
+    // mutation: count the entry as unclassified before looking at its flag, and the view says it
+    // cannot judge an entry that it lists with a reason.
+    #[test]
+    fn a_suspect_entry_with_no_revisit_by_is_listed_and_not_counted_as_unjudged() {
+        let v = view_with(
+            &readme(""),
+            &[
+                (
+                    "a-flagged",
+                    entry("waiting", "2026-09-01", "2026-09-01", ""),
+                ),
+                ("b-plain", entry("waiting", "2026-09-01", "2026-09-01", "")),
+            ],
+            &[("a-flagged", "anchor src/a.rs changed")],
+        );
+        assert_eq!(keys(&v), ["a-flagged"]);
+        assert_eq!(v.unclassified, 1, "only the entry that no flag judged");
     }
 
     #[test]
@@ -702,7 +722,7 @@ mod tests {
             ],
         );
         let expected = "\
-hot view: l (docs/boxes/l/l): 2 of 3 hot, 4 live. Scope: this collection only; revisit and stale flags; no doctor check ran.
+hot view: l (docs/boxes/l/l): 2 of 3 hot, 4 live. Scope: this collection, and the entries it cites in other folders for suspect flags; revisit and stale flags; no doctor check ran.
 - [[due]] t: waiting, revisit was due 2026-11-01
 - [[old-stale]] t: open since 2026-09-01, STALE 71d
 (1 more hot entries hidden by hot_cap 2, 0 of them flagged)
@@ -718,7 +738,7 @@ hot view: l (docs/boxes/l/l): 2 of 3 hot, 4 live. Scope: this collection only; r
         assert_eq!(
             render_markdown(&plain),
             "\
-hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection only; revisit and stale flags; no doctor check ran.
+hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and the entries it cites in other folders for suspect flags; revisit and stale flags; no doctor check ran.
 - [[new]] t: open since 2026-11-10
 "
         );
