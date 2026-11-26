@@ -31,7 +31,7 @@
 | review-catches | RC | `3fc46942aafb886e` | catches | 56 | none 56 (`promotion`, `outcome` carry it) |
 | provenance-subsystem | PV | `e12cd7e0060ed9b8` | items | 68 | settled 43, open 17, carried 4, descoped 2, killed 1, superseded 1 |
 | open-issue-work-queue | - | `9a892c2a5976e296` | tasks | 77 | done 35, done-archived 35, blocked 2, open 3, dropped 1, zombie 1 |
-| codex-pilot-checks-2026-10-13 | - | `b20fa383e3cced93` | tasks | 12 | done 12 |
+| codex-pilot-checks-2026-10-13 | - | [[codex-pilot-checks-2026-10-13]] (id before the move) | tasks | 12 | done 12 |
 
 `legibility-backlog` (106) is not migrated: its writers are refused (R5 of E7b-2). `docs/research/README.md` holds 15 more params entries (Task 8 inventories them). The same ledger names exist in other repositories (a second `claim-decay` in stefanini, 29 entries); those repositories migrate in E8.
 
@@ -103,4 +103,6 @@ Task 2 is the proof run: after Step 4 the operator rules whether the method hold
 
 ## Status
 
-Not started. Task 1 is next.
+Done 2026-11-26, in main with the operator. Tasks 1 to 7: the script and the census, then the six ledgers (claim-decay 6, system-retrospective-improvements 17, tool-usage-patterns 34, review-catches 56, provenance-subsystem 68, open-issue-work-queue 77), each verified 1:1 and committed alone. Task 8: codex-pilot-checks archived; the research index retired after a read-only check showed its 15 rows identical to the frontmatter of the files (R2 and the operator's ruling for the index). Task 9: the residuals entry `e7b-3: what the params-ledger moves left`, the lessons in `context-migration`, the STATE line.
+
+Departures from the plan: provenance-subsystem uses `kind_from: "type"` (five entry kinds, operator); review-catches and open-issue-work-queue have no research note (their prose is the readme); five `Bug:` lines of open-issue-work-queue hold a fenced dead id; Task 8 Step 2 became a decision, not an inventory (retire the index).
