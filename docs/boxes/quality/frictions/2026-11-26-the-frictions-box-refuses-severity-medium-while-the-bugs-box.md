@@ -22,6 +22,8 @@ tool: box frictions note
 
 **Worth keeping:** one severity vocabulary for all boxes, or an accepted alias.
 
+**Fix landed:** `e5d2bc94e` (experiments), patch-id `14ec7c8217b7ff9749a82840b5a3b661039dd20d`. `box frictions note` reads `medium` (any case) as `med` and prints `understood: severity `medium` as `med``. Test: `test_severity_medium_is_read_as_med_and_the_answer_says_so`, red before the change with the refusal quoted above; 95 tests of `.codescout/box/scripts/quality/frictions/tests` pass after it. Not done: `admit` and `edit` still take the enum as declared, and a live call after the change was not made. Status stays `inbox` until a re-measurement.
+
 ## Evidence (auto)
 
 - row 468704 · read_file · il1_read_overlaps_symbol · 2026-11-26 14:46:59.984 · source range overlaps named symbol(s): 'loaded_skills', 'scan_from_event' — hint: Use symbols(name='loaded_skills', include_body=true) to read the body directly. Pass force=true to read the raw line r
