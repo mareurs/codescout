@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Does an entry-grain PREFIX-N citation belong to the entry whose heading precedes it?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

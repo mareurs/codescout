@@ -39,7 +39,7 @@ The probes of this box. A probe is a script that measures; it is not a box verb.
 
 ## Rules
 
-- Attach the script with `add --attach <file>`; do not copy it to another folder.
+- Attach the script with `add --attach <file>`; do not copy it to another folder. A script that CI, a hook or another script runs or loads by path stays where it is: the **Run** line of its entry names that path and says why.
 - A script that needs a package the Python environment does not have says so in its first lines.
 - A probe reads; a script that writes states it in **Measures** and takes `--apply` or `--dry-run`.
 - `codescout py` runs the script in your working directory.

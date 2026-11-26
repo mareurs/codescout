@@ -31,7 +31,7 @@ pub struct Definition {
 /// the LAST entry in a file absorbing every citation in the trailing `## Summary` /
 /// `## Template` sections. Four ledgers carried 109 of 123 errors. See
 /// `docs/superpowers/specs/2026-08-20-entry-validity-and-attestation-design.md`
-/// § Layer 3 → Attribution, and `scripts/probe_entry_attribution.py`.
+/// § Layer 3 → Attribution, and `docs/boxes/quality/probes/files/2026-11-26-does-an-entry-grain-prefix-n-citation-belong-to-the-entry/probe_entry_attribution.py`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntrySection {
     pub id: String,

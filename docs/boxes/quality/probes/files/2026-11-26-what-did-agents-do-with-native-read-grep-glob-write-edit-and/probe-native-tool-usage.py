@@ -41,7 +41,7 @@ BLIND SPOTS:
     `agent_type` and the description come from the subagent's `.meta.json`.
 
 Usage:
-    python3 scripts/probe-native-tool-usage.py [--profiles DIR ...] [--since YYYY-MM-DD]
+    python3 docs/boxes/quality/probes/files/2026-11-26-what-did-agents-do-with-native-read-grep-glob-write-edit-and/probe-native-tool-usage.py [--profiles DIR ...] [--since YYYY-MM-DD]
                                                [--main-checkout PATH] [--jobs N] [--json]
 
 Its own suite: `python3 -m pytest tests/test_probe_native_tool_usage.py`.

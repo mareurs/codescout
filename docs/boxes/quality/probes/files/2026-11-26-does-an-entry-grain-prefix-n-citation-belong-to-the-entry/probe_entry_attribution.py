@@ -48,7 +48,7 @@ BLIND SPOTS — read these before quoting a number
       changes, re-derive it before trusting --calibrate.
 
 USAGE
-    python3 scripts/probe_entry_attribution.py [--calibrate] [--ground-truth N]
+    python3 docs/boxes/quality/probes/files/2026-11-26-does-an-entry-grain-prefix-n-citation-belong-to-the-entry/probe_entry_attribution.py [--calibrate] [--ground-truth N]
                                                [--fence-audit] [--json] [--root PATH]
 """
 from __future__ import annotations

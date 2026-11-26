@@ -1,4 +1,4 @@
-"""Behavioral acceptance for scripts/probe-native-tool-usage.py, on small synthetic transcript trees.
+"""Behavioral acceptance for probe-native-tool-usage.py, on small synthetic transcript trees.
 
 Each case is a trap met while measuring native-tool use over 6,038 real transcripts (2026-11-02): a resumed session
 copies history (44,430 records, 34,660 distinct ids), some copies carry no timestamp or cwd, a symlinked transcript
@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-PROBE = Path(os.environ.get("NATIVE_USAGE_PROBE", Path(__file__).resolve().parents[1] / "scripts/probe-native-tool-usage.py"))
+PROBE = Path(os.environ.get("NATIVE_USAGE_PROBE", Path(__file__).resolve().parents[1] / "docs/boxes/quality/probes/files/2026-11-26-what-did-agents-do-with-native-read-grep-glob-write-edit-and/probe-native-tool-usage.py"))
 MAIN = "/work/codescout"
 BLOCKED = "This call is blocked because codescout has a faster path for source files.\n\nFile: x"
 DISABLED = "<tool_use_error>Error: No such tool available: Write. Write is disabled</tool_use_error>"

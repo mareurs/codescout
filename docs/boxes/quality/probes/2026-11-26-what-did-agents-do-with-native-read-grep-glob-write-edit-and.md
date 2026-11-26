@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: What did agents do with native Read, Grep, Glob, Write, Edit and Bash, and did the companion guard block it?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:

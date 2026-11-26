@@ -42,7 +42,7 @@ The wording is pinned at:
 - `src/dashboard/api/usage.rs:29` attaches it to `/api/usage`; `src/dashboard/routes.rs:323` and `:327` assert it (equality and `starts_with`).
 - `docs/manual/src/concepts/tool-usage-doctor.md:31` and `:56`.
 - `.claude/skills/analyze-usage/SKILL.md:260` and `:391` ("same wording as `usage::RECORDER_SCOPE`").
-- `scripts/probe-native-tool-usage.py:5` and `scripts/probe_tool_surface.py:27` and `:262`.
+- `docs/boxes/quality/probes/files/2026-11-26-what-did-agents-do-with-native-read-grep-glob-write-edit-and/probe-native-tool-usage.py:5` and `scripts/probe_tool_surface.py:27` and `:262`.
 - Older records that quote it as history: `docs/issues/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md` (lines 17, 144, 204, 220, 248, 252) and `docs/trackers/codescout-usage-hookify.md:400`.
 
 The surfaces that print the label beside a total: `doctor://tool-usage` (`src/mcp_resources/tool_usage.rs`), the dashboard (`src/dashboard/api/usage.rs`, rendered by `src/dashboard/static/dashboard.js`, whose header total is `usage.total_calls` at `:187`), and the footer of `scripts/probe_tool_surface.py` (`scope: N calls ... MCP calls only`, N including door rows).

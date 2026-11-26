@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Which sections of an auto-injected guide does a session go on to engage?
+tags:
+- probe
 created: 2026-11-26
 entry_kind: probe
 log:
