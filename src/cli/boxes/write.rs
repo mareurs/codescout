@@ -1560,6 +1560,24 @@ fn decision_args(
     Ok(a)
 }
 
+/// The entry that a run of the core write verb `verb` names in `args`, read with the verb's own
+/// parser, so a flag or a JSON object before the entry does not change the answer: for `supersede`
+/// the first `<old>`. `None` for another verb, for refused arguments, and for no name.
+pub(super) fn entry_word(verb: &str, args: &[String]) -> Option<String> {
+    use rewrite::RewriteVerb;
+    match verb {
+        "now" => rewrite::entry_word(RewriteVerb::Now, args),
+        "edit" => rewrite::entry_word(RewriteVerb::Edit, args),
+        "close" => rewrite::entry_word(RewriteVerb::Close, args),
+        "reaffirm" | "supersede" => decision_args(verb == "supersede", args, &mut Vec::new())
+            .ok()?
+            .names
+            .into_iter()
+            .next(),
+        _ => None,
+    }
+}
+
 /// The decision `supersede` files, as its input gave it.
 #[derive(Debug, Clone, PartialEq)]
 struct Successor {

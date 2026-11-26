@@ -41,18 +41,25 @@ fn anchors_state(meta: &EntryMeta, hash: &dyn Fn(&AnchorTarget) -> AnchorState) 
 
 /// The snapshot of the entry a run of the verb in `input` (the object [`super::usage_input`]
 /// builds: `key`, `verb`, `args`) is about to edit. `None` unless the verb is in [`FACT_VERBS`],
-/// the box loads, its first argument names one entry, and the kind of that entry is one the box
-/// anchors.
+/// the box loads, the verb's own parser names one entry in its arguments (a flag or a JSON object
+/// may come before it), and the kind of that entry is one the box anchors. The arguments are those
+/// of the row, so an argument of more than 1,000 characters is cut, and a run of more than 64
+/// arguments is cut after the 64th.
 pub(super) fn before(root: &Path, input: &Value) -> Option<Snapshot> {
     let verb = input["verb"].as_str()?;
     if !FACT_VERBS.contains(&verb) {
         return None;
     }
     let box_key = input["key"].as_str()?;
-    let wanted = input["args"].get(0)?.as_str()?;
+    let args: Vec<String> = input["args"]
+        .as_array()?
+        .iter()
+        .filter_map(|a| a.as_str().map(str::to_string))
+        .collect();
+    let wanted = super::write::entry_word(verb, &args)?;
     let loaded = load_collection_lenient(root, box_key).ok()?;
     let all = rows(&loaded);
-    let row = resolve(&all, wanted, box_key).ok()?;
+    let row = resolve(&all, &wanted, box_key).ok()?;
     let meta = &row.node.meta;
     if !loaded
         .node()
@@ -188,6 +195,61 @@ mod tests {
         assert!(before(r.path(), &input("edit", "zzz-no-such-entry")).is_none());
         let no_key = json!({"key": null, "verb": "edit", "args": ["keep-it"]});
         assert!(before(r.path(), &no_key).is_none());
+    }
+
+    /// The box `l` with two laws: `keep-it`, anchored and fresh, and `The old format stays`, anchored
+    /// and stale. The word `old` is in the title of the second one only.
+    fn repo_with_a_second_law() -> Repo {
+        let r = repo(Some(&fresh_hash()));
+        r.write(
+            "docs/boxes/l/l/2026-11-02-old-format.md",
+            &law_text("new", Some(&"b".repeat(64)))
+                .replace("title: Keep it", "title: The old format stays"),
+        );
+        r
+    }
+
+    fn input_with(verb: &str, args: &[&str]) -> Value {
+        json!({"key": "l", "verb": verb, "args": args})
+    }
+
+    #[test]
+    fn before_reads_the_entry_the_verb_reads_when_a_flag_comes_first() {
+        let r = repo_with_a_second_law();
+        let args = ["--old", "x", "--new", "y", "keep-it"];
+        let s = before(r.path(), &input_with("edit", &args)).expect("keep-it is the entry");
+        assert_eq!(s.key, "2026-11-01-keep-it");
+        assert_eq!(s.anchors, "fresh");
+    }
+
+    #[test]
+    fn before_finds_the_entry_of_close_when_the_text_flag_comes_first() {
+        let r = repo(None);
+        let args = ["--text", "reason", "-", "keep-it", "dropped"];
+        let s = before(r.path(), &input_with("close", &args)).expect("keep-it is the entry");
+        assert_eq!(s.key, "2026-11-01-keep-it");
+        assert_eq!(s.status, "new");
+    }
+
+    #[test]
+    fn before_finds_the_entry_when_a_json_object_comes_first() {
+        let r = repo(None);
+        let args = [r#"{"status":"new"}"#, "keep-it"];
+        let s = before(r.path(), &input_with("edit", &args)).expect("keep-it is the entry");
+        assert_eq!(s.key, "2026-11-01-keep-it");
+    }
+
+    #[test]
+    fn before_finds_the_entry_of_reaffirm_and_supersede_when_a_flag_comes_first() {
+        let r = repo(None);
+        let reaffirm = ["--anchor", "src/a.rs", "keep-it"];
+        let s =
+            before(r.path(), &input_with("reaffirm", &reaffirm)).expect("reaffirm names keep-it");
+        assert_eq!(s.key, "2026-11-01-keep-it");
+        let supersede = ["--title", "A newer rule", "keep-it"];
+        let s = before(r.path(), &input_with("supersede", &supersede))
+            .expect("supersede names keep-it");
+        assert_eq!(s.key, "2026-11-01-keep-it");
     }
 
     #[test]

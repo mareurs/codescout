@@ -229,6 +229,13 @@ fn rewrite_flags(
     Ok(a)
 }
 
+/// The entry that a run of `verb` names in `args`, as [`rewrite_flags`] reads them: the first word
+/// that is no flag, no flag value and no JSON object. `None` when the arguments are refused or name
+/// no entry. The words that no use is found for are not reported here.
+pub(super) fn entry_word(verb: RewriteVerb, args: &[String]) -> Option<String> {
+    rewrite_flags(verb, args, &mut Vec::new()).ok()?.entry
+}
+
 /// The note for a flag that only `edit` has, given to another verb: it is ignored.
 fn not_for_verb(flag: &str, verb: &str) -> String {
     format!("`{flag}` is a flag of `edit`, not of `{verb}`; ignored")
