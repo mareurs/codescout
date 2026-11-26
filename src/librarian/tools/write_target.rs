@@ -102,8 +102,8 @@ impl WriteTarget {
 
 /// `out`, the answer of a derived write to the document named `names` whose row is `id`: a bare
 /// status string becomes `{"status": …}`, then `key` and `rel_path` are added, and `id` where the
-/// key cannot address the file, as the dispatcher names the old arm's answer on an opted-in
-/// checkout (`artifact.rs`, `name_the_target`).
+/// key cannot address the file. `augment` and a plain `link` hand it the bare `"ok"` of a no-echo
+/// write.
 pub(crate) fn name_answer(
     names: &super::derived_read::DocNames,
     id: &str,
@@ -210,8 +210,8 @@ pub(crate) fn resolve_in(
                     field,
                     format!(
                         "the document with id `{id}` is not a document of this checkout's derived \
-                         index, so it cannot be written; name the document by its key (`doc(find)` \
-                         lists the keys)"
+                         index, so this call cannot name it; name the document by its key \
+                         (`doc(find)` lists the keys)"
                     ),
                 )),
             }
@@ -353,7 +353,7 @@ fn refuse_unless_regular_file(field: &str, rel_path: &str, abs_path: &Path) -> R
         Ok(meta) if meta.file_type().is_file() => Ok(()),
         Ok(_) => Err(refused(
             field,
-            format!("`{rel_path}` is not a regular file, so it cannot be written"),
+            format!("`{rel_path}` is not a regular file, so this call cannot use it"),
         )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(refused(
             field,
@@ -401,7 +401,7 @@ fn refuse_a_file_the_index_cannot_hold(
             field,
             format!(
                 "the document with id `{id}` is a link or a file that is not UTF-8 text, which \
-                 the derived index of this checkout does not hold, so it cannot be written"
+                 the derived index of this checkout does not hold, so this call cannot name it"
             ),
         ));
     }

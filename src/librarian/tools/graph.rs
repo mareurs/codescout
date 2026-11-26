@@ -377,21 +377,23 @@ mod tests {
 
     #[tokio::test]
     async fn graph_includes_event_nodes_when_requested() {
-        use crate::librarian::catalog::artifact::upsert as art_upsert;
-        use crate::librarian::tools::event_create::tests::mk_ctx as mk_ctx_with_root;
-        use tempfile::TempDir;
-
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx_with_root(tmp.path().to_path_buf());
-        {
-            let cat = ctx.catalog.lock();
-            art_upsert(&cat, &mk_row("aaaaaaaaaaaaaaaa")).unwrap();
-        }
+        // A write needs an opted-in checkout: the document is a committed file, the events go in by
+        // its key, and the graph is read by the id of the row the first event made.
+        const REL: &str = "docs/a.md";
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
+            REL,
+            "---\nkind: spec\ntitle: A\nstatus: draft\n---\n\n# A\n",
+        )]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        let id = crate::librarian::tools::testfixture::id_at(&root, REL);
 
         let intent_res = crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "aaaaaaaaaaaaaaaa",
+                "artifact_id": "a",
                 "kind": "intent",
                 "payload": {"hypothesis": "h"}
             }),
@@ -403,7 +405,7 @@ mod tests {
         let verdict_res = crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "aaaaaaaaaaaaaaaa",
+                "artifact_id": "a",
                 "kind": "verdict",
                 "payload": {"outcome": "confirmed", "summary": "ok"},
                 "resolves_intent_event_id": intent_id.clone()
@@ -413,12 +415,9 @@ mod tests {
         .unwrap();
         let verdict_id = verdict_res["event_id"].as_str().unwrap().to_string();
 
-        let res = call(
-            &ctx,
-            json!({"id": "aaaaaaaaaaaaaaaa", "depth": 2, "include_events": true}),
-        )
-        .await
-        .unwrap();
+        let res = call(&ctx, json!({"id": id, "depth": 2, "include_events": true}))
+            .await
+            .unwrap();
 
         let nodes = res["nodes"].as_array().unwrap();
         let node_ids: Vec<String> = nodes
@@ -446,21 +445,23 @@ mod tests {
 
     #[tokio::test]
     async fn graph_excludes_events_by_default() {
-        use crate::librarian::catalog::artifact::upsert as art_upsert;
-        use crate::librarian::tools::event_create::tests::mk_ctx as mk_ctx_with_root;
-        use tempfile::TempDir;
-
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx_with_root(tmp.path().to_path_buf());
-        {
-            let cat = ctx.catalog.lock();
-            art_upsert(&cat, &mk_row("aaaaaaaaaaaaaaaa")).unwrap();
-        }
+        // A write needs an opted-in checkout: the document is a committed file, the events go in by
+        // its key, and the graph is read by the id of the row the first event made.
+        const REL: &str = "docs/a.md";
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
+            REL,
+            "---\nkind: spec\ntitle: A\nstatus: draft\n---\n\n# A\n",
+        )]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        let id = crate::librarian::tools::testfixture::id_at(&root, REL);
 
         crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "aaaaaaaaaaaaaaaa",
+                "artifact_id": "a",
                 "kind": "intent",
                 "payload": {"hypothesis": "h"}
             }),
@@ -468,9 +469,7 @@ mod tests {
         .await
         .unwrap();
 
-        let res = call(&ctx, json!({"id": "aaaaaaaaaaaaaaaa", "depth": 2}))
-            .await
-            .unwrap();
+        let res = call(&ctx, json!({"id": id, "depth": 2})).await.unwrap();
 
         let nodes = res["nodes"].as_array().unwrap();
         for n in nodes {

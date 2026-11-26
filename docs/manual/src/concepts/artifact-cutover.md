@@ -705,6 +705,16 @@ commit. A 16-hex cite that the index does not hold, such as a document that only
 holds, is refused separately: the refusal is led by `cites`, names the id, and says to cite the
 document of this checkout by its repo-relative path.
 
+`doc(event_create)` and `doc(link)` resolve every document they name over the derived index in one
+read: the `id`, each `also_mutates` item and a `superseded_by` target of an event, and the `src_id`
+and `dst_id` of a link. They write the session's own checkout: from a linked worktree that is the
+worktree's file, and a document that the main checkout holds and the worktree has no file for is
+not one of its index, so it is refused, by its key or by the main checkout's id, and nothing
+forks. A repository that has not opted in is refused with the same line to commit. An id that only
+the old catalog holds is refused, in any of those fields, led by the field. The document is judged
+on the file the text goes into: a worktree copy that is a ledger refuses a note although the main
+checkout's file is a plain document.
+
 The only write to the old catalog is the existing row whose path is the file's: `update`
 refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
 events, links and vectors. Neither creates a row, and in a worktree neither touches the main
@@ -712,8 +722,9 @@ checkout's row. A body write records no `field_patch` event. Every `doc` write h
 checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
 Typed events, links, `params` and citations keep old-catalog rows, made on demand; `append_entry`
-allocates its id from the file. A write of events, links or citations in a linked worktree forks
-the main checkout's row and `merge_worktree` folds it. A worktree refuses `params` (any action),
+allocates its id from the file. A write of an event, a link or a citation in a linked worktree
+forks the main checkout's row of each document it names that has one, makes a row at the worktree
+path for one that has none, and `merge_worktree` folds the forks. A worktree refuses `params` (any action),
 `commit_refresh` and an entry-prefix claim; in the main checkout `update` applies them only to an
 existing row.
 
@@ -758,21 +769,15 @@ out and `key` is `null`. A create of an entry in a collection adds `collection`.
 A read of the old catalog gains no field. On the derived path, [Keys in output](#keys-in-output)
 says which outputs drop `id` and `abs_path`.
 
-`doc(link)`, `doc(augment)`, `doc(append_entry)` and `doc(update_entry)` name the file they
-wrote: on the derived path by `key` and `rel_path` (see Keys in output), elsewhere by
-`abs_path` and `rel_path`; `augment` and `append_entry` are refused where no index is derived,
-so they have no other answer. The rest of this paragraph describes the answers where no index is
-derived. A `link` answers `{"status": "ok", "abs_path": …, "rel_path": …}`, and
-`codescout doc link --json` prints that object. A `link` names its source's file; a
-`supersedes` link names the destination's file, whose `status` it changes, and answers its own
-object (`ok`, `superseded`, `text_twin`) with the paths added. `rel_path` is left out when no
-managed root holds the file. `requested_id` is added only when the write landed on another row
-than the id passed: a session in a linked worktree that writes to a main-checkout id lands on
-the worktree's own copy, a row with another id, and the answer names the id that was passed.
-A write that lands on the row it named adds none, and an answer that has a `requested_id` of
-its own keeps it. A `link` whose text twin was skipped
-answers `{"ok": true, "text_twin": …, "abs_path": …, "rel_path": …}`. The human mode of
-the CLI still prints `ok`.
+`doc(link)`, `doc(augment)` and `doc(append_entry)` name the file they wrote by `key` and
+`rel_path` (see Keys in output), and are refused where no index is derived, so they have no other
+answer; `update_entry` always refuses. A plain `link` whose line was written answers
+`{"status": "ok", "key": …, "rel_path": …}`, and `codescout doc link --json` prints that object.
+A `link` names its source's file; a `supersedes` link names the destination's file, whose `status`
+it changes, and answers its own object (`ok`, `superseded`, `text_twin`) with `key` and `rel_path`
+added. A `link` whose text twin was skipped answers
+`{"ok": true, "text_twin": …, "key": …, "rel_path": …}`. `id` is added by the rule of Keys in
+output. The human mode of the CLI still prints `ok`.
 
 ### What the CLI reads
 
@@ -875,9 +880,7 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
 - A `mutates` form, in `event_list`'s `mutates_artifacts` and in `graph`'s `mutates`
   edges, shows the bare key when exactly one document holds it, else the form's own text.
 - `state_at` names its subject by `key`, and by `id` by the rule; it has no `rel_path`.
-- `update` answers `{key, updated}`, with `id` by the rule. With the write gate closed (a
-  checkout that has not opted in, or `CODESCOUT_DERIVED_WRITES=0`), a `link` to a main-checkout
-  id from a linked worktree keeps the hex `requested_id` it was given.
+- `update` answers `{key, updated}`, with `id` by the rule.
 - `link` and `augment` answer `{status, key, rel_path}`, with `id` by the rule. A
   `supersedes` link names the destination the same way, at the top level and in
   `superseded`.
@@ -891,8 +894,8 @@ Every `id` field also takes a key or `[[key]]` as input. In a repository that ha
 `update`, `delete`, `augment`, `append_entry`, `event_create` (with the keys in its `event`) and
 `link` resolve a key over the derived index (see
 [Writing through the derived index](#writing-through-the-derived-index)). `update`, `delete`,
-`augment` and `append_entry` are refused in a repository that has not opted in; the other two
-resolve a key over the old catalog there. `move` and `rekey_prefix` resolve a key over the old catalog, on the
+`augment`, `append_entry`, `event_create` and `link` are refused in a repository that has not
+opted in. `move` and `rekey_prefix` resolve a key over the old catalog, on the
 derived path too. A key resolved over the old catalog is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
 holds no row with the key, holds the key in two or more rows (a stale row beside the live
 one), or holds it in one row whose file is not on disk, neither at the row's path nor at

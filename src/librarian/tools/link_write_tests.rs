@@ -15,7 +15,7 @@
 //! elevation to create links.
 #![cfg(unix)]
 
-use super::{create, doctor, event_create, mv, update, TestToolContextBuilder, ToolContext};
+use super::{doctor, event_create, mv, update, TestToolContextBuilder, ToolContext};
 use crate::librarian::catalog::{artifact, Catalog};
 use crate::librarian::workspace::Root;
 use serde_json::json;
@@ -78,11 +78,21 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, ToolContext,
 fn derived_outward_link(
     victim_text: &str,
 ) -> (TempDir, TempDir, PathBuf, ToolContext, PathBuf, String) {
+    derived_outward_link_beside(victim_text, &[])
+}
+
+/// [`derived_outward_link`] in a checkout that also holds the committed `others`.
+fn derived_outward_link_beside(
+    victim_text: &str,
+    others: &[(&str, &str)],
+) -> (TempDir, TempDir, PathBuf, ToolContext, PathBuf, String) {
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     let outside = tempfile::tempdir().unwrap();
     let victim = outside.path().join("elsewhere.md");
     std::fs::write(&victim, victim_text).unwrap();
-    let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[("outward.md", victim_text)]);
+    let mut files = vec![("outward.md", victim_text)];
+    files.extend_from_slice(others);
+    let (tmp, root) = crate::librarian::derived::testkit::opted_in(&files);
     let link = root.join("outward.md");
     let id = id_at(&root, "outward.md");
     let row = crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(&id)
@@ -196,25 +206,30 @@ async fn doc_update_refuses_a_stale_row_whose_link_now_points_inside_the_root_bu
         .contains("status: fixed"));
 }
 
+/// The `status_change` / `field_patch` writer of `event_create` and `doc(update)` refuses an
+/// outward link: it writes no byte through it.
 #[tokio::test]
 async fn a_frontmatter_field_write_refuses_a_catalogued_link_to_a_file_outside_the_root() {
-    let (_outside, root, ctx, victim, id) = catalogued_outward_link(VICTIM);
-    let link = root.path().join("outward.md");
+    let (_outside, _tmp, root, ctx, victim, _id) = derived_outward_link(VICTIM);
+    let link = root.join("outward.md");
 
-    let err = update::write_field_to_frontmatter(&ctx, &id, "status", &json!("fixed"))
-        .expect_err("the field_patch writer must refuse an outward link");
+    let err =
+        match update::write_field_to_file(&ctx, &link, "outward.md", "status", &json!("fixed")) {
+            Ok(_) => panic!("the field_patch writer must refuse an outward link"),
+            Err(e) => e,
+        };
 
     assert!(format!("{err:#}").contains("symbolic link"), "{err:#}");
     assert_victim_untouched(&victim, &link, VICTIM);
 }
 
-/// Same writer, reached the way an agent reaches it: a `field_patch` event on the artifact.
-/// Pins that the event tool does not swallow the refusal and record an event for a change that
-/// never happened.
+/// Same writer, reached the way an agent reaches it: a `field_patch` event on the document. Pins
+/// that the event tool does not swallow the refusal and record an event for a change that never
+/// happened: the resolver refuses the link before any writer runs.
 #[tokio::test]
 async fn a_field_patch_event_on_a_catalogued_outward_link_fails_and_leaves_the_victim() {
-    let (_outside, root, ctx, victim, id) = catalogued_outward_link(VICTIM);
-    let link = root.path().join("outward.md");
+    let (_outside, _tmp, root, ctx, victim, id) = derived_outward_link(VICTIM);
+    let link = root.join("outward.md");
 
     let res = event_create::call(
         &ctx,
@@ -224,7 +239,10 @@ async fn a_field_patch_event_on_a_catalogued_outward_link_fails_and_leaves_the_v
     .await;
 
     let err = res.expect_err("the event must not succeed");
-    assert!(format!("{err:#}").contains("symbolic link"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("a link or a file that is not UTF-8"),
+        "{err:#}"
+    );
     assert_victim_untouched(&victim, &link, VICTIM);
     let events: i64 = ctx
         .catalog
@@ -343,14 +361,10 @@ async fn doctor_export_augmentations_does_not_stamp_the_file_behind_a_catalogued
 /// before catalog") is also checked: a refused write must leave no link row and no status change.
 #[tokio::test]
 async fn doc_link_supersedes_does_not_flip_the_status_of_a_file_behind_a_catalogued_link() {
-    let (_outside, root, ctx, victim, dst_id) = catalogued_outward_link(VICTIM);
-    let src = create::call(
-        &ctx,
-        json!({"repo": "r", "rel_path": "newer.md", "kind": "spec", "title": "N", "body": "b"}),
-    )
-    .await
-    .unwrap();
-    let src_id = src["id"].as_str().unwrap();
+    const NEWER: &str = "---\nkind: spec\nstatus: draft\ntitle: N\n---\n\nb\n";
+    let (_outside, _tmp, root, ctx, victim, dst_id) =
+        derived_outward_link_beside(VICTIM, &[("newer.md", NEWER)]);
+    let src_id = crate::librarian::tools::testfixture::id_at(&root, "newer.md");
 
     let err = super::link::call(
         &ctx,
@@ -359,8 +373,16 @@ async fn doc_link_supersedes_does_not_flip_the_status_of_a_file_behind_a_catalog
     .await
     .expect_err("superseding an artifact whose file is a link must be refused");
 
-    assert!(format!("{err:#}").contains("symbolic link"), "{err:#}");
-    assert_victim_untouched(&victim, &root.path().join("outward.md"), VICTIM);
+    assert!(
+        format!("{err:#}").contains("a link or a file that is not UTF-8"),
+        "{err:#}"
+    );
+    assert_victim_untouched(&victim, &root.join("outward.md"), VICTIM);
+    assert_eq!(
+        std::fs::read_to_string(root.join("newer.md")).unwrap(),
+        NEWER,
+        "the source got no line"
+    );
     let row = artifact::get(&ctx.catalog.lock(), &dst_id)
         .unwrap()
         .unwrap();

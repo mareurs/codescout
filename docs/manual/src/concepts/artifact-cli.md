@@ -63,10 +63,10 @@ new records are added with `codescout box <key> add`.
 
 ## Text in the document
 
-`link` and `event create` write to the document as well as to the catalog.
-In a repository that has not opted in to the derived index, the catalog row stays the
-source of reads; [Artifact Cutover](artifact-cutover.md#the-cli-and-rel_path) says what
-the CLI reads in one that has. The text is written first, and a
+`link` and `event create` write to the document as well as to the catalog, in a repository that
+has opted in to the derived index; in one that has not they are refused, with the line to commit
+to `.gitignore` ([Artifact Cutover](artifact-cutover.md#writing-through-the-derived-index) says
+what a write does there). The text is written first, and a
 failed text write is an error that records no row.
 
 A link adds one relation line to the source document, under a `## Relations`
@@ -80,22 +80,17 @@ heading at the end of the body:
 
 The label is the rel with `_`, `-` and spaces read as word breaks: lowercase,
 first letter capitalised. `depends_on` gives `Depends on`. The same link run
-twice leaves one line and one row. On a checkout that reads the derived index, a link
-that has no text home is refused before any row or file is written: a source that is a
-ledger, a collection index or a document whose frontmatter does not parse (a link to a
-ledger is written), a rel that cannot make a valid label, and a destination with no
-`[[key]]` form. When the old catalog handles the call (a closed gate, or a source or
-superseded destination only it holds), it refuses the same three shared source documents and,
-for the other two, keeps the row and skips the line.
+twice leaves one line and one row. A link that has no text home is refused before any row or
+file is written: a source that is a ledger, a collection index or a document whose frontmatter
+does not parse (a link to a ledger is written), a rel that cannot make a valid label, and a
+destination with no `[[key]]` form.
 
 An event is written as text when the document is a home: any document but a ledger or a
 collection index. A ledger declares `entry_prefix` or an augmentation
 (`expects_augmentation`, as a flat tracker does), or is a `kind: tracker` document with two
 or more entry headings of the shape `## F-3 — title`; a collection index has
 `kind: collection`. A box entry, a bug file and a spec are homes, and the `single_writer`
-flag is not read on a checkout that reads the derived index. The old catalog writes the text
-only into a document with `single_writer: true`, and skips any other with
-`not a single-writer document`. A live `event create` also writes no section into a document that code or
+flag is not read. A live `event create` also writes no section into a document that code or
 a harness reads by its content: a file under a dot directory (`.codescout/`, `.github/`), a
 page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`, a file that an `include_str!` of a
 Rust file of the checkout names. The row is recorded all the same. The
@@ -119,19 +114,14 @@ is a blockquote for a `note` whose payload is only text, and a fenced
 
 Both commands report a skipped text in `text_twin` as `skipped: <reason>`.
 A plain `link` prints `ok` when the line was written; `--json` shows
-`{"status": "ok", "abs_path": …, "rel_path": …}`. `event create` refuses, before any row or
+`{"status": "ok", "key": …, "rel_path": …}`. `event create` refuses, before any row or
 file is written, an event with no text home: a ledger, a collection index, a document whose
 frontmatter does not parse (`not a single-writer document: <which>`), a document that cannot
 be read, and an `also_mutates` target with no `[[key]]` form (`target not nameable: <why>`).
-When the old catalog handles the call (a closed gate, or a document only it holds), it refuses
-the three shared documents the same way. `event create`
-skips with `the document has no row`,
-`not a single-writer document` (the old catalog, no flag),
+`event create` skips with
 `the document is read by code or a harness, so no event section is written into it`
-or `kind has no text twin`. The old catalog also skips with
-`document unreadable: <why>` or `target not nameable: <why>`. On the old catalog `link` skips
-with `rel is not a label: <why>`, `target not nameable: <why>` or
-`source file is not in this worktree`; on both, with `already present`.
+or `kind has no text twin`, and with `document unreadable: <why>` when the file changes while the
+call runs; `link` skips with `already present`.
 
 ## Output modes
 

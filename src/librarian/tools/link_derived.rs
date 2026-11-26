@@ -1,32 +1,31 @@
-//! The derived arm of `doc(action="link")` (E6b Task 11: R12, R17, R19, R26, I-1, I-8).
+//! `doc(action="link")` over the checkout's derived index (E6b Task 11: R12, R17, R19, R26, I-1,
+//! I-8).
 //!
-//! With the write gate open, `src_id` and `dst_id` reach the verb as typed (R26) and are resolved
-//! over the checkout's derived index in one read ([`resolve_many`]). A source the index does not
-//! hold (a hex id only the old catalog holds) takes the old arm unchanged, and so does a superseding
-//! link whose destination the index does not hold (the old arm writes that destination's file); a
-//! plain link to such a destination keeps its hex id on the edge.
+//! `src_id` and `dst_id` reach the verb as typed (R26) and are resolved over the checkout's derived
+//! index in one read ([`resolve_many`]). An end the index does not hold, a hex id only the old
+//! catalog holds included, is refused led by its field (E7c-1, R2): there is no other store to
+//! write through.
 //!
 //! The order is R17's:
 //!
-//! 1. every refusal that needs no row: a plain link to an id no row holds; a link with no text
-//!    home (E7b-1 R5: a source that is a shared document (a ledger, a collection index, frontmatter
-//!    that does not parse), a rel that gives no label, a destination with no `[[key]]` form: a
-//!    link to a ledger is allowed); a superseding link to a lifecycle entry (judged by its path, so
-//!    a rowless entry is refused too, I-8); then the source half of the relation line planned
-//!    read-only, so a source that cannot take the line refuses before the destination is written;
+//! 1. every refusal that needs no row: a link with no text home (E7b-1 R5: a source that is a
+//!    shared document (a ledger, a collection index, frontmatter that does not parse), a rel that
+//!    gives no label, a destination with no `[[key]]` form: a link to a ledger is allowed); a
+//!    superseding link to a lifecycle entry (judged by its path, so a rowless entry is refused
+//!    too, I-8); then the source half of the relation line planned read-only, so a source that
+//!    cannot take the line refuses before the destination is written;
 //! 2. the files, with no catalog lock held: a superseding link's destination `status: superseded`
 //!    ([`write_field_to_file`]), then the relation line in the source, `[[key]]` of the destination
 //!    ([`target_form`]);
-//! 3. the rows: each end the index holds through [`ensure_old_row`] (in a linked worktree, the fork
+//! 3. the rows: each end through [`ensure_old_row`] (in a linked worktree, the fork
 //!    of a document the main checkout has a row for, I-1), which brings the row in step with the
 //!    file just written (the destination's status included: never `artifact::upsert`), then one
-//!    short transaction for the edge, then the best-effort `superseded_by` event of the old arm. A
-//!    failure puts the source back and, for a superseding link, says the destination already
-//!    changed (its status write is idempotent, as on the old arm); the ensured rows stay (they name
-//!    files that exist).
+//!    short transaction for the edge, then the best-effort `superseded_by` event. A failure puts the
+//!    source back and, for a superseding link, says the destination already changed (its status
+//!    write is idempotent); the ensured rows stay (they name files that exist).
 //!
-//! The answer has the old arm's shape, naming each document by `key` and `rel_path`, with `id`
-//! only where the key cannot address it. No refusal names an absolute path or `reindex`.
+//! The answer names each document by `key` and `rel_path`, with `id` only where the key cannot
+//! address it. No refusal names an absolute path or `reindex`.
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -47,11 +46,7 @@ use crate::librarian::current_project::CurrentProject;
 
 /// The derived arm of `link` on `project`'s checkout. Both ends are documents of the index: an id
 /// only the old catalog holds is refused by the resolver (R2).
-pub(super) async fn call(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    a: &Args,
-) -> Result<Option<Value>> {
+pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) -> Result<Value> {
     let superseding = is_superseding(&a.rel);
     let (fresh, resolved) = resolve_many(
         ctx,
@@ -135,7 +130,7 @@ pub(super) async fn call(
         .map_err(|e| changed(undone(&src.rel_path, &written, e)))?;
 
     // The names may run git; no catalog lock is held.
-    Ok(Some(match superseded {
+    Ok(match superseded {
         Some(dst) => {
             let names = dst.names(ctx, project);
             let mut superseded = serde_json::Map::new();
@@ -159,7 +154,7 @@ pub(super) async fn call(
             };
             name_answer(&src.names(ctx, project), &src_id, out)
         }
-    }))
+    })
 }
 
 /// The relation line of `rel` to the destination named `form` (or the reason it has none) in the
@@ -184,7 +179,7 @@ fn plan_line(
 }
 
 /// The link's rows, from the files as written: each end through [`ensure_old_row`] (its own
-/// transaction), then the edge in one short transaction and, for a superseding link, the old arm's
+/// transaction), then the edge in one short transaction and, for a superseding link, the
 /// best-effort `superseded_by` event on the source. The row ids of the two ends.
 fn record(
     ctx: &ToolContext,

@@ -3,7 +3,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::ToolContext;
-use crate::librarian::catalog::artifact;
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -1155,7 +1154,7 @@ fn prepare_file_edit(
     })
 }
 
-/// The frontmatter fields [`write_field_to_frontmatter`] and [`write_field_to_file`] write.
+/// The frontmatter fields [`write_field_to_file`] writes.
 const WRITABLE_FIELDS: &[&str] = &["status", "title", "topic", "time_scope"];
 
 /// Set the [`WRITABLE_FIELDS`] member `field` of `fm` to `value` when it is a string; any other
@@ -1171,62 +1170,6 @@ fn set_field(fm: &mut crate::librarian::frontmatter::Frontmatter, field: &str, v
         "time_scope" => fm.time_scope = Some(s.into()),
         _ => unreachable!("guarded by the WRITABLE_FIELDS check"),
     }
-}
-
-/// Write a single named frontmatter field to the artifact's file on disk.
-///
-/// Supported field names: `"status"`, `"title"`, `"topic"`, `"time_scope"`.
-/// Any other field name is rejected with a [`RecoverableError`] so callers
-/// (e.g. `event_create::call` for `field_patch` events) can surface a
-/// useful error rather than silently writing an event row that has no
-/// matching change on disk.
-pub(crate) fn write_field_to_frontmatter(
-    ctx: &ToolContext,
-    artifact_id: &str,
-    field: &str,
-    value: &Value,
-) -> Result<()> {
-    if !WRITABLE_FIELDS.contains(&field) {
-        return Err(
-            crate::librarian::tools::LibrarianRecoverableError::with_hint(
-                format!("frontmatter field `{field}` is not writable"),
-                format!("writable scalar fields: {}", WRITABLE_FIELDS.join(", ")),
-            ),
-        );
-    }
-    let cat = ctx.catalog.lock();
-    let row = artifact::get(&cat, artifact_id)?
-        .ok_or_else(|| anyhow::anyhow!("unknown artifact `{artifact_id}`"))?;
-    let full = row.abs_path.clone();
-    // The write door's refusal BEFORE the read, as in `call` (`ReadDoor::text_for_write`).
-    let original = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
-        .text_for_write(&full)
-        .map_err(|err| match err {
-            crate::librarian::read_door::ReadError::Refused(r) => r,
-            crate::librarian::read_door::ReadError::Io(e)
-                if e.kind() == std::io::ErrorKind::NotFound =>
-            {
-                crate::librarian::tools::LibrarianRecoverableError::with_hint(
-                    format!("artifact file not found on disk: {}", full.display()),
-                    "the file may have been deleted or moved outside of librarian",
-                )
-            }
-            crate::librarian::read_door::ReadError::Io(e) => {
-                crate::librarian::tools::LibrarianRecoverableError::with_hint(
-                    format!("failed to read {}: {e}", full.display()),
-                    "check file permissions",
-                )
-            }
-        })?;
-    let new_content =
-        crate::librarian::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
-            set_field(fm, field, value)
-        })?;
-    // Same refusal as `call`'s, through the same door: this is the writer behind `status_change`
-    // and `field_patch` events (`event_create`) and `doc(link)`, which record their event only
-    // after this returns.
-    crate::librarian::util::write_catalogued_file(&super::managed_roots(ctx), &full, &new_content)?;
-    Ok(())
 }
 
 /// The refusals of a write of the frontmatter `field` to the document at `abs_path` (`rel_path`
@@ -1260,8 +1203,7 @@ pub(crate) fn refuse_field_write(
 }
 
 /// Write the frontmatter `field` of the document at `abs_path` (`rel_path` below its git root)
-/// with no catalog lock held: the writer of the derived arm, beside
-/// [`write_field_to_frontmatter`], which finds the file through the old catalog's row.
+/// with no catalog lock held.
 ///
 /// [`refuse_field_write`] first. `None` when the field holds `value` already (nothing is
 /// written); otherwise the bytes written and the bytes they replaced, so a failed catalog write

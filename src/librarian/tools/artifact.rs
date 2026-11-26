@@ -165,176 +165,6 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
     ))
 }
 
-/// The artifact a `doc` write acts on, for the writes whose RESULT says nothing about where
-/// they wrote. `None` for every other call.
-///
-/// Why a result needs to say it: `LibrarianAdapter::relevant_guide_topic` chooses the guide
-/// from the RESULT, and chooses `tracker-conventions` only when the result names a path under
-/// `docs/trackers/`. `append_entry`, `update_entry`, `augment` and `link`
-/// answer `{id, ...}` or the bare `"ok"` and nothing else, so a write to a tracker never
-/// reached the guide section written for it (`serves: doc.append_entry(path~docs/trackers/)`
-/// and its kin could not be chosen). `move` is not here: it already returns
-/// `old_abs_path`/`new_abs_path`, which `names_path_containing` reads.
-///
-/// **`update` is NOT here, deliberately, and neither is any status change.** An `update` that
-/// changes `status` was named in the first cut of this routing and measured to delay the
-/// anti-wipe warnings: the engine ships ONE topic per call and stops at the first that ships
-/// something (`emit_guide_sections`), so a bug close, then a tracker archive, then a body
-/// edit delivered `librarian` § *Choosing a mode* / § *The shrink guard* only AFTER the third
-/// call had run; and in the anonymous tier (no session identity, so the destructive gate
-/// holds nothing) a forced status update ran unheld and the next forced wholesale
-/// `patch.body` ran without the warning. Safety outranks reachability, so every `update`
-/// keeps routing to `librarian` and the sections only a status change needs stay waived.
-///
-/// **A `link` names the row whose FILE it wrote.** A plain link writes only a catalog edge on
-/// its source (so: the source, through the worktree overlay like every other write). A
-/// `supersedes` link writes the DESTINATION's frontmatter (`status: superseded`,
-/// `link.rs`), and that is the file that changed, so that is the one named. Both ends go
-/// through the worktree overlay: `link::call` resolves the destination with
-/// `resolve_write_target` before writing it, so from a worktree session the file written (and
-/// named) is the destination's shadow.
-///
-/// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-struct NamedTarget {
-    /// The id the caller passed; `name_the_target` resolves it through the worktree overlay
-    /// (`peek_write_target`) before naming it.
-    id: String,
-}
-
-fn write_target_id(ctx: &ToolContext, action: &str, args: &Value) -> Option<NamedTarget> {
-    let key = match action {
-        "append_entry" | "update_entry" | "augment" => "id",
-        "link"
-            if args
-                .get("rel")
-                .and_then(Value::as_str)
-                .is_some_and(crate::librarian::catalog::link_text::is_superseding) =>
-        {
-            "dst_id"
-        }
-        "link" => "src_id",
-        _ => return None,
-    };
-    // E6b-R26: with the write gate open, an action that has a derived arm names its own result,
-    // and its `id` is the text the caller typed, which the overlay cannot resolve.
-    if super::doc_ref::DERIVED_WRITE_ACTIONS.contains(&action)
-        && matches!(super::derived_writes_open(ctx), Ok(Some(_)))
-    {
-        return None;
-    }
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(|id| NamedTarget { id: id.to_string() })
-}
-
-/// Put the path of the artifact a write LANDED ON on its result, so the guide router can read
-/// it. `target` is the id the caller passed; the path named is the one
-/// [`super::worktree::peek_write_target`] says the write reached, which
-/// in a worktree session is the overlay shadow, not the main-checkout file the caller's id
-/// points at (naming the latter would send an agent to read a file the write never touched).
-///
-/// A bare string answer (`link` answers `"ok"`) is promoted to `{"status": ...}` to
-/// hold the path, the same promotion `annotate_write_path` makes for every other write
-/// (`docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`, amended 2026-10-17).
-/// Only when the id resolves and the result names no path of its own: a failed lookup leaves
-/// the result exactly as the tool returned it. The path is named twice, `abs_path` and the
-/// path relative to the first managed root that holds the file (`root_and_rel_path`), which in
-/// an ordinary session is the git root (omitted when no managed root holds the file). On the
-/// derived path it is named by `key` and `rel_path` instead, with the 16-hex `id` where the key
-/// cannot address the file, and a ledger `artifact_id` follows the reference rule
-/// (`super::written_names`, E4c2-R3, R6).
-///
-/// The catalog lock is taken again here, after the write. A `merge_worktree` or abandon that
-/// lands in that window makes the result name the main row's path, or none: cosmetic, the
-/// answer is advisory and routing does not depend on which of the two it names.
-fn name_the_target(ctx: &ToolContext, target: Option<&NamedTarget>, mut out: Value) -> Value {
-    let Some(target) = target else { return out };
-    let landed = {
-        let cat = ctx.catalog.lock();
-        let Ok(landed_id) = super::worktree::peek_write_target(&cat, ctx, &target.id) else {
-            return out;
-        };
-        match crate::librarian::catalog::artifact::get(&cat, &landed_id) {
-            Ok(Some(row)) => (landed_id, row.abs_path),
-            _ => return out,
-        }
-    };
-    let (landed_id, landed) = landed;
-    if let Some(status) = out.as_str() {
-        out = json!({ "status": status });
-    }
-    let Some(obj) = out.as_object_mut() else {
-        return out;
-    };
-    // A worktree session's write to a main-checkout id lands on the overlay shadow, a row with
-    // another id: say which id the caller passed, so the id some answers carry
-    // (`artifact_id`, `id`) is not read as the one that was asked for.
-    if landed_id != target.id && !obj.contains_key("requested_id") {
-        obj.insert("requested_id".to_string(), json!(target.id));
-    }
-    let names_no_path = !(obj.contains_key("abs_path") || obj.contains_key("rel_path"));
-    // On the derived path the file is named by `key` and `rel_path`, never `abs_path`, and the
-    // ledger `artifact_id` (`append_entry`, `update_entry`) goes where the key addresses the file
-    // (E4c2-R3, R6). The `id` of an `append_entry` answer is the entry token and stays. A
-    // `supersedes` link has already named its destination, the file it wrote, in `superseded`:
-    // those names are taken, so the key's holders are counted once per write.
-    if names_no_path || obj.contains_key("artifact_id") {
-        if let Some(project) = super::derived_checkout_for_result(ctx) {
-            let names = names_of_superseded(obj)
-                .or_else(|| super::written_names(ctx, project, &landed, false));
-            if let Some(names) = names {
-                if names_no_path {
-                    obj.insert("key".to_string(), json!(names.key));
-                    obj.insert("rel_path".to_string(), json!(names.rel_path));
-                    // Where the key cannot address the file, the answer names it by its
-                    // 16-hex id too; a ledger `artifact_id` already does, and an entry
-                    // token holds `id` (E4c2-R3).
-                    if names.needs_id && !obj.contains_key("artifact_id") && !obj.contains_key("id")
-                    {
-                        obj.insert("id".to_string(), json!(landed_id));
-                    }
-                }
-                if !names.needs_id {
-                    obj.remove("artifact_id");
-                }
-                return out;
-            }
-        }
-    }
-    if names_no_path {
-        obj.insert(
-            "abs_path".to_string(),
-            json!(crate::util::fs::to_forward_slash(&landed)),
-        );
-        // Beside it, the path below the first managed root that holds the file (E4c1-R3, R5), so
-        // a result keeps a location once `abs_path` goes. A path no managed root holds has none
-        // to give.
-        if let Some((_, rel)) = super::written_location(ctx, &landed) {
-            obj.insert("rel_path".to_string(), json!(rel));
-        }
-    }
-    out
-}
-
-/// The names a `supersedes` link's answer already gives the destination it wrote, in its
-/// `superseded` object (`link::call` applies the reference rule there): its `key`, its `rel_path`,
-/// and whether it kept `id`. `None` for any other answer, or one whose `superseded` names no
-/// `rel_path` (the old path).
-fn names_of_superseded(
-    obj: &serde_json::Map<String, Value>,
-) -> Option<super::derived_read::DocNames> {
-    let superseded = obj.get("superseded")?.as_object()?;
-    let rel_path = superseded.get("rel_path")?.as_str()?.to_owned();
-    Some(super::derived_read::DocNames {
-        key: superseded
-            .get("key")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        rel_path,
-        needs_id: superseded.contains_key("id"),
-    })
-}
-
 pub struct Artifact;
 
 #[async_trait]
@@ -631,7 +461,7 @@ impl Tool for Artifact {
         // Before anything is stamped or dispatched: a refused call must leave no trace.
         refuse_dry_run(action, &args)?;
         // A key (`conventions`, `[[conventions]]`) in the `id`/`src_id`/`dst_id` the action reads
-        // becomes the document's id here, so `write_target_id`, the flatteners and every verb below
+        // becomes the document's id here, so the flatteners and every verb below
         // read ids only. Before the audit stamp, so a refused key leaves no trace; the catalog lock
         // is not held past it.
         super::doc_ref::resolve_doc_refs(ctx, &mut args)?;
@@ -659,9 +489,7 @@ impl Tool for Artifact {
         if let Err(e) = ctx.catalog.lock().set_audit_verb(&format!("doc.{action}")) {
             tracing::warn!("audit verb stamp failed: {e}");
         }
-        // Taken before `args` moves into an arm: which artifact will this call write?
-        let target = write_target_id(ctx, action, &args);
-        let out = match action {
+        match action {
             "find" => super::find::call(ctx, args).await,
             "get" => super::get::call(ctx, args).await,
             "create" => super::create::call(ctx, args).await,
@@ -681,8 +509,7 @@ impl Tool for Artifact {
             "gather" => super::refresh::call(ctx, args).await,
             "list_stale" => super::refresh_stale::call(ctx, args).await,
             other => Err(unknown_action_error(other)),
-        };
-        out.map(|v| name_the_target(ctx, target.as_ref(), v))
+        }
     }
 }
 
@@ -694,112 +521,6 @@ pub(crate) mod tests {
 
     fn mk_ctx() -> ToolContext {
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
-    }
-
-    /// The path a write names is the file it LANDED ON, not the one the caller's id points at.
-    ///
-    /// In a worktree session a write to a main-checkout artifact lands on its overlay shadow:
-    /// `resolve_write_target` forks it and the write goes there. The first cut of
-    /// `name_the_target` read `args["id"]` before dispatch, so every one of these answered
-    /// `{"abs_path": "/repo/docs/trackers/t.md"}` — the MAIN file, which the write never
-    /// touched — while the row that changed sat at `/repo/.worktrees/feat/docs/trackers/t.md`.
-    /// An agent reading that path would look at the wrong file or conclude its write was lost.
-    ///
-    /// One case per action, each on a FRESH context so no earlier write has already forked the
-    /// shadow (the first write must name the shadow it is about to create, not the main file
-    /// the shadow did not yet exist for); a non-worktree control per action proves the same
-    /// code still names the artifact itself. `augment` has no case here: it names its document by
-    /// `key` and `rel_path`, and a linked worktree is refused
-    /// (`augment::tests::derived::augment_in_a_worktree_refuses_naming_the_main_checkout`).
-    /// `append_entry` has no case here: it names its ledger by `key` and `rel_path`, and writes the
-    /// entry into the ledger's markdown, so a case needs a real file this fixture's `/repo/...`
-    /// paths lack.
-    /// Mutation sites: `write_target_id` keys,
-    /// `name_the_target`'s `peek_write_target` call.
-    /// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-    #[tokio::test]
-    async fn a_write_names_the_row_it_landed_on_in_a_worktree_session_and_the_artifact_otherwise() {
-        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
-        use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
-        const MAIN: &str = "/repo/docs/trackers/t.md";
-        const SHADOW: &str = "/repo/.worktrees/feat/docs/trackers/t.md";
-
-        type BuildArgs = fn(&str, &str) -> Value;
-        let cases: [(&str, BuildArgs); 1] = [(
-            "link",
-            |id, dst| json!({"action": "link", "src_id": id, "dst_id": dst, "rel": "implements"}),
-        )];
-        for (action, build) in cases {
-            for worktree in [true, false] {
-                let ctx = if worktree {
-                    wt_ctx(Catalog::open_in_memory().unwrap())
-                } else {
-                    mk_ctx()
-                };
-                let (id, dst) = {
-                    let cat = ctx.catalog.lock();
-                    let id = if worktree {
-                        seed_main_tracker(&cat)
-                    } else {
-                        // The same tracker, in a session that is not a worktree.
-                        let id =
-                            crate::librarian::ids::artifact_id_from_abs(std::path::Path::new(MAIN));
-                        upsert(
-                            &cat,
-                            &TestArtifactRowBuilder::new(&id)
-                                .with_abs_path(MAIN)
-                                .with_kind("tracker")
-                                .build(),
-                        )
-                        .unwrap();
-                        crate::librarian::catalog::augmentation::upsert(
-                            &cat,
-                            &crate::librarian::catalog::augmentation::AugmentationRow {
-                                artifact_id: id.clone(),
-                                prompt: "p".into(),
-                                params: r#"{"items":[{"id":"F-1","t":"a"}],"note":"base"}"#.into(),
-                                last_refreshed_at: None,
-                                refresh_count: 0,
-                                created_at: "2026-01-01T00:00:00.000Z".into(),
-                                updated_at: "2026-01-01T00:00:00.000Z".into(),
-                                render_template: None,
-                                params_schema: None,
-                                append_mode: false,
-                                history_cap: None,
-                                entry_collection: Some("items".into()),
-                                refreshed_at_commit: None,
-                            },
-                        )
-                        .unwrap();
-                        id
-                    };
-                    let dst = crate::librarian::ids::artifact_id_from_abs(std::path::Path::new(
-                        "/repo/docs/specs/other.md",
-                    ));
-                    upsert(
-                        &cat,
-                        &TestArtifactRowBuilder::new(&dst)
-                            .with_abs_path("/repo/docs/specs/other.md")
-                            .with_kind("spec")
-                            .build(),
-                    )
-                    .unwrap();
-                    (id, dst)
-                };
-                let out = Artifact
-                    .call(&ctx, build(&id, &dst))
-                    .await
-                    .unwrap_or_else(|e| panic!("{action} (worktree={worktree}) failed: {e:#}"));
-                let named = out["abs_path"].as_str().unwrap_or_else(|| {
-                    panic!("{action} (worktree={worktree}) names no path: {out}")
-                });
-                let want = if worktree { SHADOW } else { MAIN };
-                assert_eq!(
-                    named, want,
-                    "{action} (worktree={worktree}) must name the file it landed on, got {out}"
-                );
-            }
-        }
     }
 
     // ---- the checkout write lock (E6b-R22, R27) ----
@@ -1007,192 +728,6 @@ pub(crate) mod tests {
             "waited {waited:?}: the project's 1 s, not the default 5 s"
         );
         assert_eq!(std::fs::read(root.join(LOCKED_REL)).unwrap(), before);
-    }
-
-    /// `update` names nothing, whether the status arrives as `patch.status` or as the
-    /// top-level shortcut `doc(update, id, status=…)`, which `update::call` lifts into the
-    /// patch. Routing a status change to `tracker-conventions` delayed librarian's anti-wipe
-    /// sections (see `write_target_id`). Both spellings are asserted because they are two
-    /// SITES of one rule: a mutation of the top-level one survived all of `guide_hint_tests`
-    /// when only the other was driven. (Driven end to end, against real files, in
-    /// `guide_hint_tests::a_status_update_keeps_the_librarians_anti_wipe_sections_first`.)
-    #[test]
-    fn an_update_that_changes_status_names_no_path_in_either_spelling() {
-        let id = "b00000000000000a";
-        let ctx = mk_ctx();
-        for args in [
-            json!({"id": id, "patch": {"status": "investigating"}}),
-            json!({"id": id, "status": "open"}),
-            json!({"id": id, "patch": {"title": "t"}}),
-        ] {
-            assert!(write_target_id(&ctx, "update", &args).is_none(), "{args}");
-        }
-        // And the actions that ARE named still are, so the control above is not vacuous.
-        let named = |action: &str, args: Value| write_target_id(&ctx, action, &args).map(|t| t.id);
-        assert_eq!(
-            named("append_entry", json!({"id": id})),
-            Some(id.to_string())
-        );
-        // A link names the row whose FILE it wrote: the source for a plain edge, the
-        // destination for `supersedes`.
-        assert_eq!(
-            named(
-                "link",
-                json!({"src_id": id, "dst_id": "d", "rel": "implements"})
-            ),
-            Some(id.to_string())
-        );
-        assert_eq!(
-            named(
-                "link",
-                json!({"src_id": id, "dst_id": "d", "rel": "supersedes"})
-            ),
-            Some("d".to_string())
-        );
-        // Any spelling the link writer treats as `supersedes` names the destination too; one it
-        // does not take as `supersedes` (`Super sedes` is the rel `super_sedes`) names the source.
-        // mutation: `write_target_id` compares the rel to `"supersedes"` exactly.
-        for (rel, want) in [
-            ("Supersedes", "d"),
-            ("SUPERSEDES", "d"),
-            ("Super sedes", id),
-        ] {
-            assert_eq!(
-                named("link", json!({"src_id": id, "dst_id": "d", "rel": rel})),
-                Some(want.to_string()),
-                "rel {rel:?}"
-            );
-        }
-    }
-
-    /// E6b-R26: with the write gate open, an action with a derived arm (since E6b Task 11 every action
-    /// `write_target_id` names: `append_entry`, `update_entry`, `augment`, `link`) names no target, so
-    /// `name_the_target` does not re-resolve the text the caller typed; the derived arm names its own
-    /// result. With the gate closed each is named as before.
-    #[test]
-    fn an_action_with_a_derived_arm_names_no_target_while_the_write_gate_is_open() {
-        use crate::librarian::tools::testfixture::{derived_ctx, plain};
-        let (_tmp, root) =
-            crate::librarian::derived::testkit::opted_in(&[("docs/log.md", "# L\n")]);
-        let open = derived_ctx(plain(&root), &[]);
-        let closed = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(std::sync::Arc::new(plain(&root)))
-            .with_derived_reads()
-            .with_derived_writes_off()
-            .build();
-        let args = json!({"id": "log", "src_id": "log", "dst_id": "log", "rel": "implements"});
-        for action in ["append_entry", "update_entry", "augment", "link"] {
-            assert!(write_target_id(&open, action, &args).is_none(), "{action}");
-            assert_eq!(
-                write_target_id(&closed, action, &args).map(|t| t.id),
-                Some("log".to_string()),
-                "{action}"
-            );
-        }
-    }
-
-    /// A `link` names the row whose FILE it wrote, one case per rel kind, in and out of a worktree
-    /// session. A plain edge (`implements`) writes only a catalog row on its source, so the source
-    /// is named (through the overlay, like every write). A `supersedes` link writes the
-    /// DESTINATION's frontmatter, so the destination is named, and the file on disk is checked to
-    /// be the one that changed, so the assertion is about the write and not about a key choice.
-    /// Out of a worktree session both resolve to the artifacts themselves; in one, both rels name
-    /// the overlay shadow of the row they wrote (`link::call` resolves the destination of a
-    /// `supersedes` through the overlay before writing it). A mutant keying every link on `src_id`
-    /// survived 2,448 tests before this existed, because every supersedes test called `link::call`
-    /// directly.
-    #[tokio::test]
-    async fn a_link_names_the_row_whose_file_it_wrote_for_each_rel_in_and_out_of_a_worktree() {
-        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
-        use crate::librarian::current_project::CurrentProject;
-        use std::sync::Arc;
-        for rel in ["implements", "supersedes"] {
-            for worktree in [true, false] {
-                let dir = tempfile::tempdir().unwrap();
-                let repo = dir.path().join("repo");
-                let wt = repo.join(".worktrees/feat");
-                std::fs::create_dir_all(repo.join("docs/specs")).unwrap();
-                let dst_path = repo.join("docs/specs/other.md");
-                std::fs::write(&dst_path, "---\nstatus: draft\n---\nbody\n").unwrap();
-                // In a real worktree the shadow path holds git's checkout copy of the main file.
-                let shadow_dst_path = wt.join("docs/specs/other.md");
-                std::fs::create_dir_all(shadow_dst_path.parent().unwrap()).unwrap();
-                std::fs::write(&shadow_dst_path, "---\nstatus: draft\n---\nbody\n").unwrap();
-                let src_path = repo.join("docs/trackers/t.md");
-
-                let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap());
-                if worktree {
-                    builder = builder.with_current_project(Arc::new(CurrentProject {
-                        abs_path: wt.clone(),
-                        git_root: wt.clone(),
-                        main_root: Some(repo.clone()),
-                        umbrella: None,
-                    }));
-                }
-                let ctx = builder.build();
-                let src = crate::librarian::ids::artifact_id_from_abs(&src_path);
-                let dst = crate::librarian::ids::artifact_id_from_abs(&dst_path);
-                {
-                    let cat = ctx.catalog.lock();
-                    for (id, path, kind) in
-                        [(&src, &src_path, "tracker"), (&dst, &dst_path, "spec")]
-                    {
-                        upsert(
-                            &cat,
-                            &TestArtifactRowBuilder::new(id)
-                                .with_abs_path(path.to_str().unwrap())
-                                .with_kind(kind)
-                                .build(),
-                        )
-                        .unwrap();
-                    }
-                }
-                let out = Artifact
-                    .call(
-                        &ctx,
-                        json!({"action": "link", "src_id": src, "dst_id": dst, "rel": rel}),
-                    )
-                    .await
-                    .unwrap_or_else(|e| panic!("link {rel} (worktree={worktree}) failed: {e:#}"));
-                let named = out["abs_path"]
-                    .as_str()
-                    .unwrap_or_else(|| {
-                        panic!("link {rel} (worktree={worktree}) names no path: {out}")
-                    })
-                    .to_string();
-                let fwd = |p: &std::path::Path| crate::util::fs::to_forward_slash(p);
-                let want = match (rel, worktree) {
-                    ("supersedes", true) => fwd(&shadow_dst_path),
-                    ("supersedes", false) => fwd(&dst_path),
-                    ("implements", true) => fwd(&wt.join("docs/trackers/t.md")),
-                    _ => fwd(&src_path),
-                };
-                assert_eq!(
-                    named, want,
-                    "link {rel} (worktree={worktree}) must name the file it wrote, got {out}"
-                );
-                if rel == "supersedes" {
-                    // The file named is the file that changed, and only that one.
-                    let changed = if worktree {
-                        &shadow_dst_path
-                    } else {
-                        &dst_path
-                    };
-                    let written = std::fs::read_to_string(changed).unwrap();
-                    assert!(
-                        written.contains("superseded"),
-                        "premise: the supersedes link rewrote the destination file, got {written:?}"
-                    );
-                    if worktree {
-                        let main = std::fs::read_to_string(&dst_path).unwrap();
-                        assert!(
-                            !main.contains("superseded"),
-                            "the main checkout's file must not be written, got {main:?}"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[tokio::test]
@@ -2099,9 +1634,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn event_create_lifts_the_nested_event_and_event_list_reads_it_back() {
-        let ctx = mk_ctx();
-        let id = "aaaaaaaaaaaaaaaa";
-        seed_row(&ctx, id);
+        let (_tmp, ctx, _row_id) = augmentable();
+        let id = "t";
         let created = Artifact
             .call(
                 &ctx,
@@ -2127,9 +1661,8 @@ pub(crate) mod tests {
     /// object's reds this test (2026-09-02).
     #[tokio::test]
     async fn event_create_nested_kind_wins_over_a_colliding_top_level_kind() {
-        let ctx = mk_ctx();
-        let id = "bbbbbbbbbbbbbbbb";
-        seed_row(&ctx, id);
+        let (_tmp, ctx, _row_id) = augmentable();
+        let id = "t";
         let created = Artifact
             .call(
                 &ctx,
@@ -2428,15 +1961,14 @@ pub(crate) mod tests {
     /// which is where a rename actually lands.
     #[tokio::test]
     async fn every_schema_object_promising_refusal_still_accepts_its_declared_keys() {
-        let ctx = mk_ctx();
-        seed_row(&ctx, PROBE_ID);
+        let (_tmp, ctx, _row_id) = augmentable();
 
         // `event`, with every optional key the schema declares, plus a fully populated
         // nested `source` — which is also `event.source`'s positive case.
         Artifact
             .call(
                 &ctx,
-                json!({"action": "event_create", "id": PROBE_ID, "event": {
+                json!({"action": "event_create", "id": "t", "event": {
                     "kind": "external_signal",
                     "payload": {"source_id": "s1", "summary": "a summary"},
                     "author": "test",
@@ -2461,10 +1993,9 @@ pub(crate) mod tests {
         // `augment`, same question. `params`, `params_path` and `entry_collection` are omitted on
         // purpose: every write of params is refused, for a reason that has nothing to do with
         // unknown fields.
-        let (_tmp, augment_ctx, _row_id) = augmentable();
         Artifact
             .call(
-                &augment_ctx,
+                &ctx,
                 json!({"action": "augment", "id": "t", "merge": false, "augment": {
                     "prompt": "p",
                     "render_template": "{{ k }}",

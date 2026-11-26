@@ -551,8 +551,8 @@ fn build_create_tool_args(args: &CreateArgs) -> Result<Value> {
 
 /// Run `doc(action=<action>)` through the dispatcher the MCP tool and the door use, so the CLI
 /// verbs get what only `Artifact::call` gives: a key in the `id` field (`resolve_doc_refs`), the
-/// `doc.<action>` audit stamp (after the key resolves, so a refused key leaves no row), and the
-/// path a write landed on (`name_the_target`). One operation, one path, from any door. `doc get`,
+/// `doc.<action>` audit stamp (after the key resolves, so a refused key leaves no row). One
+/// operation, one path, from any door. `doc get`,
 /// `find`, `create` and `update` reach the same dispatcher by the door's recorded path instead
 /// ([`through_the_door`]), which adds the usage row, the write lock and the guide.
 ///

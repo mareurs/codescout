@@ -210,22 +210,55 @@ mod tests {
         art_insert(&cat, &art(id)).unwrap();
     }
 
+    /// An event of `kind` on `artifact_id` at `at` milliseconds, recorded in the catalog as a writer
+    /// leaves it (the event row, and a `resolves` edge to the intent `resolves`); its id. These tests
+    /// read the old catalog's events: a writer of events needs an opted-in checkout.
+    fn add_event(
+        ctx: &ToolContext,
+        artifact_id: &str,
+        kind: &str,
+        payload: Value,
+        at: i64,
+        resolves: Option<&str>,
+    ) -> String {
+        use crate::librarian::catalog::event_edges::{insert_many, EdgeRow};
+        use crate::librarian::catalog::events::{insert, TestEventRowBuilder};
+        let cat = ctx.catalog.lock();
+        let event = TestEventRowBuilder::new(artifact_id, kind)
+            .with_payload(payload.to_string())
+            .with_created_at(at)
+            .build();
+        insert(&cat, &event).unwrap();
+        if let Some(intent) = resolves {
+            insert_many(
+                &cat,
+                &[EdgeRow {
+                    src_event_id: event.id.clone(),
+                    dst_event_id: Some(intent.to_string()),
+                    dst_artifact_id: None,
+                    dst_source_id: None,
+                    rel: "resolves".into(),
+                }],
+            )
+            .unwrap();
+        }
+        event.id
+    }
+
     #[tokio::test]
     async fn returns_events_newest_first() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
         for i in 1..=3 {
-            crate::librarian::tools::event_create::call(
+            add_event(
                 &ctx,
-                json!({
-                    "artifact_id": "aaaaaaaaaaaaaaaa",
-                    "kind": "note",
-                    "payload": {"text": format!("n{i}")}
-                }),
-            )
-            .await
-            .unwrap();
+                "aaaaaaaaaaaaaaaa",
+                "note",
+                json!({"text": format!("n{i}")}),
+                i * 1000,
+                None,
+            );
         }
         let res = call(&ctx, json!({"artifact_id": "aaaaaaaaaaaaaaaa"}))
             .await
@@ -242,24 +275,25 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
-        crate::librarian::tools::event_create::call(
+        add_event(
             &ctx,
-            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "kind": "note", "payload": {"text": "old"}}),
-        )
-        .await
-        .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        let mid_ts = chrono::Utc::now().timestamp_millis();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        crate::librarian::tools::event_create::call(
+            "aaaaaaaaaaaaaaaa",
+            "note",
+            json!({"text": "old"}),
+            1000,
+            None,
+        );
+        add_event(
             &ctx,
-            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "kind": "note", "payload": {"text": "new"}}),
-        )
-        .await
-        .unwrap();
+            "aaaaaaaaaaaaaaaa",
+            "note",
+            json!({"text": "new"}),
+            3000,
+            None,
+        );
         let res = call(
             &ctx,
-            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "since": mid_ts}),
+            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "since": 2000}),
         )
         .await
         .unwrap();
@@ -273,33 +307,22 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
-        let intent_id = crate::librarian::tools::event_create::call(
+        let intent_id = add_event(
             &ctx,
-            json!({
-                "artifact_id": "aaaaaaaaaaaaaaaa",
-                "kind": "intent",
-                "payload": {"hypothesis": "h"}
-            }),
-        )
-        .await
-        .unwrap()["event_id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let verdict_id = crate::librarian::tools::event_create::call(
+            "aaaaaaaaaaaaaaaa",
+            "intent",
+            json!({"hypothesis": "h"}),
+            1000,
+            None,
+        );
+        let verdict_id = add_event(
             &ctx,
-            json!({
-                "artifact_id": "aaaaaaaaaaaaaaaa",
-                "kind": "verdict",
-                "payload": {"outcome": "confirmed", "summary": "s"},
-                "resolves_intent_event_id": intent_id.clone()
-            }),
-        )
-        .await
-        .unwrap()["event_id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+            "aaaaaaaaaaaaaaaa",
+            "verdict",
+            json!({"outcome": "confirmed", "summary": "s"}),
+            2000,
+            Some(&intent_id),
+        );
         let res = call(&ctx, json!({"artifact_id": "aaaaaaaaaaaaaaaa"}))
             .await
             .unwrap();
@@ -321,12 +344,14 @@ mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
         for i in 1..=3 {
-            crate::librarian::tools::event_create::call(
+            add_event(
                 &ctx,
-                json!({"artifact_id": "aaaaaaaaaaaaaaaa", "kind": "note", "payload": {"text": format!("n{i}")}}),
-            )
-            .await
-            .unwrap();
+                "aaaaaaaaaaaaaaaa",
+                "note",
+                json!({"text": format!("n{i}")}),
+                i * 1000,
+                None,
+            );
         }
         let res = call(&ctx, json!({"artifact_id": "aaaaaaaaaaaaaaaa", "limit": 2}))
             .await

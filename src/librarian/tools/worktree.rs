@@ -64,9 +64,9 @@ pub(crate) fn ensure_registration(cat: &Catalog, cp: &CurrentProject) -> Result<
 }
 
 /// Where the overlay fork of a main-checkout artifact lives: its id and path under the
-/// worktree root. One computation, shared by [`resolve_write_target`] (which forks),
-/// [`peek_write_target`] (which must not) and `old_row::planned_old_row` (a dry run's preview), so
-/// they cannot disagree about which row a write lands on.
+/// worktree root. One computation, shared by [`resolve_write_target`] (which forks) and
+/// `old_row::planned_old_row` (a dry run's preview), so they cannot disagree about which row a
+/// write lands on.
 pub(crate) fn shadow_coordinates(
     cp: &CurrentProject,
     main_root: &std::path::Path,
@@ -81,113 +81,6 @@ pub(crate) fn shadow_coordinates(
     let shadow_path = format!("{wt_s}/{rel}");
     let shadow_id = ids::artifact_id_from_abs(std::path::Path::new(&shadow_path));
     (shadow_id, shadow_path)
-}
-
-/// The id a write to `id` lands on, read WITHOUT forking anything.
-///
-/// [`resolve_write_target`] answers "which row must this write go to, forking it if need be";
-/// this answers "which row does it go to (or did it go to)", for a caller that must judge or name
-/// the file before, or after, the write. In a worktree session a write to a main-checkout artifact
-/// lands on its overlay shadow, so the artifact the caller passed and the one that changes are
-/// different rows at different paths. Returns the shadow's id when it exists, otherwise `id`
-/// unchanged, which is also the answer outside a worktree session and for an unknown id. Before the
-/// first write the shadow does not exist yet: [`write_landing`] names the file it will be written at.
-pub(crate) fn peek_write_target(cat: &Catalog, ctx: &ToolContext, id: &str) -> Result<String> {
-    Ok(write_landing(cat, ctx, id)?.0)
-}
-
-/// Where a write to `id` lands, without forking: the id of the row and, when that row does not exist
-/// yet (a main-checkout artifact not yet forked into this worktree session), the path of the
-/// worktree's copy the fork will give it. `(shadow_id, None)` when the shadow exists,
-/// `(id, Some(shadow_path))` when no shadow exists yet, and `(id, None)` outside a worktree
-/// session or for a row that is not in the main checkout.
-pub(crate) fn write_landing(
-    cat: &Catalog,
-    ctx: &ToolContext,
-    id: &str,
-) -> Result<(String, Option<std::path::PathBuf>)> {
-    let Some(cp) = ctx.current_project.as_deref() else {
-        return Ok((id.to_string(), None));
-    };
-    let Some(main_root) = cp.main_root.as_ref() else {
-        return Ok((id.to_string(), None));
-    };
-    let Some(row) = artifact::get(cat, id)? else {
-        return Ok((id.to_string(), None));
-    };
-    if !is_main_checkout_artifact(cp, &row.abs_path) {
-        return Ok((id.to_string(), None));
-    }
-    let (shadow_id, shadow_path) = shadow_coordinates(cp, main_root.as_path(), &row);
-    if artifact::get(cat, &shadow_id)?.is_some() {
-        Ok((shadow_id, None))
-    } else {
-        Ok((id.to_string(), Some(std::path::PathBuf::from(shadow_path))))
-    }
-}
-
-/// Refuse, BEFORE anything is forked, a write whose overlay shadow could not hold the file.
-///
-/// [`resolve_write_target`] commits a shadow row on the assumption that the file at the shadow
-/// path is git's checkout copy of the main file. When the main file is untracked in main, or was
-/// added to main after the worktree's branch point, no such copy exists: the later file write
-/// fails with "deleted or moved" and the committed fork stays behind. A caller that is about to
-/// WRITE THE FILE (a `supersedes` destination) calls this first, so the refusal names the real
-/// cause and the catalog is untouched. Passes (`Ok`) for every case `resolve_write_target` would
-/// pass through, and for a target that is already forked (its file is the update path's to find).
-pub(crate) fn require_shadow_file(cat: &Catalog, ctx: &ToolContext, id: &str) -> Result<()> {
-    let Some(cp) = ctx.current_project.as_deref() else {
-        return Ok(());
-    };
-    let Some(main_root) = cp.main_root.as_ref() else {
-        return Ok(());
-    };
-    let Some(row) = artifact::get(cat, id)? else {
-        return Ok(());
-    };
-    if !is_main_checkout_artifact(cp, &row.abs_path) {
-        return Ok(());
-    }
-    let (shadow_id, shadow_path) = shadow_coordinates(cp, main_root.as_path(), &row);
-    if artifact::get(cat, &shadow_id)?.is_some() || std::path::Path::new(&shadow_path).exists() {
-        return Ok(());
-    }
-    Err(super::LibrarianRecoverableError::with_hint(
-        format!(
-            "`{}` exists in the main checkout only: this worktree has no file at {shadow_path}",
-            row.abs_path.display()
-        ),
-        "a worktree session never writes the main checkout. Commit the file on this worktree's \
-         branch (or copy it there) and retry, or run the call from the main checkout.",
-    ))
-}
-
-/// True when a write to `id` from a worktree session lands on an overlay shadow whose file is not
-/// in the worktree: `id` is a main-checkout artifact and no file exists at its shadow path. Unlike
-/// [`require_shadow_file`] it does not pass a target that is already forked, because a committed
-/// shadow row does not put the file on disk. False outside a worktree session, for an unknown id
-/// and for a row that is not the main checkout's, so a missing file there stays the caller's
-/// error. Reads only; forks nothing.
-pub(crate) fn shadow_file_missing(cat: &Catalog, ctx: &ToolContext, id: &str) -> Result<bool> {
-    let Some(cp) = ctx.current_project.as_deref() else {
-        return Ok(false);
-    };
-    let Some(main_root) = cp.main_root.as_ref() else {
-        return Ok(false);
-    };
-    let Some(row) = artifact::get(cat, id)? else {
-        return Ok(false);
-    };
-    if !is_main_checkout_artifact(cp, &row.abs_path) {
-        return Ok(false);
-    }
-    let (_, shadow_path) = shadow_coordinates(cp, main_root.as_path(), &row);
-    // Only an absent path: a dangling symlink or an unreadable directory is the read door's to
-    // refuse, as an error.
-    Ok(matches!(
-        std::fs::symlink_metadata(&shadow_path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound
-    ))
 }
 
 /// The overlay write gate. A mutating action targeting a MAIN-root artifact

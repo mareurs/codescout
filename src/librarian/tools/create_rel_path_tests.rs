@@ -1,18 +1,15 @@
-//! `create` results and the routed writes name the document by location (E4c-1 Task 2).
+//! `create` results name the document by location (E4c-1 Task 2).
 //!
 //! `create` answers `{id, abs_path, rel_path, key}` on every path: `rel_path` is relative to the
 //! git root of the session (forward slashes), `key` is `identity::key::key_of` over that path and
-//! is `null` when the file name gives none or the key space puts the path outside it. `update`
-//! answers exactly what it answered before. `name_the_target` adds `rel_path` beside the
-//! `abs_path` it adds.
+//! is `null` when the file name gives none or the key space puts the path outside it.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{artifact::Artifact, create, TestToolContextBuilder, Tool, ToolContext};
-use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+use super::{create, TestToolContextBuilder, ToolContext};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::workspace::Root;
@@ -166,53 +163,4 @@ async fn create_in_a_worktree_session_reports_the_worktree_relative_path() {
             .contains("/.worktrees/feat/docs/specs/w.md"),
         "{v}"
     );
-}
-
-const MAIN: &str = "/repo/docs/trackers/t.md";
-const SHADOW: &str = "/repo/.worktrees/feat/docs/trackers/t.md";
-
-/// A tracker row at `abs`, the shape the fixtures of `artifact`'s own tests use.
-fn seed_row(ctx: &ToolContext, abs: &str, kind: &str) -> String {
-    let id = crate::librarian::ids::artifact_id_from_abs(Path::new(abs));
-    artifact::upsert(
-        &ctx.catalog.lock(),
-        &TestArtifactRowBuilder::new(&id)
-            .with_abs_path(abs)
-            .with_kind(kind)
-            .build(),
-    )
-    .unwrap();
-    id
-}
-
-#[tokio::test]
-async fn name_the_target_adds_rel_path_beside_abs_path() {
-    use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
-    for worktree in [false, true] {
-        let ctx = if worktree {
-            wt_ctx(Catalog::open_in_memory().unwrap())
-        } else {
-            ctx_for(Path::new("/repo"), Path::new("/repo"), None)
-        };
-        let src = if worktree {
-            seed_main_tracker(&ctx.catalog.lock())
-        } else {
-            seed_row(&ctx, MAIN, "tracker")
-        };
-        let dst = seed_row(&ctx, "/repo/docs/specs/other.md", "spec");
-        let out = Artifact
-            .call(
-                &ctx,
-                json!({"action": "link", "src_id": src, "dst_id": dst, "rel": "implements"}),
-            )
-            .await
-            .unwrap();
-        let want = if worktree { SHADOW } else { MAIN };
-        assert_eq!(out["abs_path"], json!(want), "worktree={worktree}: {out}");
-        assert_eq!(
-            out["rel_path"],
-            json!("docs/trackers/t.md"),
-            "worktree={worktree}: {out}"
-        );
-    }
 }

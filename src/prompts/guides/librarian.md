@@ -209,9 +209,12 @@ index (`kind: collection`) and a document whose frontmatter does not parse are r
 is recorded, and the refusal says where to record it instead. A document that code or a harness
 reads by content (a file under a dot directory, a page of an mdBook, a root `CLAUDE.md` or
 `AGENTS.md`, a file that an `include_str!` names) keeps the row only, with the skip in
-`text_twin`, even when it is a ledger (a ledger under a dot directory is skipped, not refused). A checkout that reads the derived index
-writes the event as text into any home document; the old catalog writes text only into a
-document with `single_writer: true`.
+`text_twin`, even when it is a ledger (a ledger under a dot directory is skipped, not refused).
+Any other document takes the text, whether or not it carries `single_writer`.
+`event_create` resolves the `id`, each `also_mutates` item and a `superseded_by` target over the
+checkout's own derived index and writes its own files: from a linked worktree a document the
+worktree has no file for is refused, by its key or by the main checkout's id, and nothing forks,
+and a worktree copy that is a ledger refuses a note although the main checkout's file is plain.
 
 Body forensics: a body write records no event; the file and git are the record.
 
@@ -227,10 +230,9 @@ Body forensics: a body write records no event; the file and git are the record.
 (`depends_on` gives `Depends on`). The line is written before the row; the result names the
 file by `key` and `rel_path`, and a skipped line returns `text_twin: "skipped: <reason>"`.
 The same link twice leaves one line and one row. A link whose source is a ledger or a
-collection index is refused with the reason, since a line there names no one subject. On a
-checkout that reads the derived index, a link whose rel gives no label or whose destination has
-no key to cite is refused too; elsewhere both keep the row and skip the line. A link to a ledger
-is written.
+collection index is refused with the reason, since a line there names no one subject. A link
+whose rel gives no label or whose destination has no key to cite is refused too. A link to a
+ledger is written. Both ends resolve over the checkout's own derived index, as an event's do.
 
 ---
 
@@ -241,9 +243,10 @@ A session in a linked git worktree reads the main checkout's catalog through an 
 
 - **Reads** see main's artifacts live. Where the worktree holds a shadow of the same
   document, `find` and `get` return the shadow, marked `"overlay": true`.
-- **Fork on first write.** The first write to a main artifact (`event_create`, `link`)
-  copies it to a shadow row at the worktree
-  path, with its fork-time base; later writes land on the shadow. `augment` from a worktree and
+- **Fork on first write.** The first `event_create` or `link` that names a document the main
+  checkout holds a row for copies that row to a shadow row at the worktree
+  path, with its fork-time base; later writes land on the shadow. A document the main checkout
+  holds no row for gets a row at the worktree path, with no fork. `augment` from a worktree and
   `move` of a main artifact are refused: act from the main checkout. `append_entry` allocates the id
   from the worktree's own file of the ledger and forks nothing, unless the call has `cites`:
   that forks the main checkout's row of the ledger for its `entry_cite` rows.
@@ -267,14 +270,15 @@ forks. Their only catalog write keeps an existing row at that path in step. `aug
 resolves `id` the same way and stores the augmentation in the main checkout's row, made on
 demand. `append_entry` resolves `id` the same way and allocates from the ledger's file, so
 two worktrees can issue one id: the merge of their branches shows it, as a conflict at one
-anchor or as `entry_defined_twice` at two. `update`, `delete`, `augment` and `append_entry`
-in a checkout that has not opted in are refused, with the line to commit; so is an `id` or
-a 16-hex cite that only the old catalog holds, which is named by its key or its path
-instead. Every `doc` write
+anchor or as `entry_defined_twice` at two. `update`, `delete`, `augment`, `append_entry`,
+`event_create` and `link` in a checkout that has not opted in are refused, with the line to
+commit; so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
+holds, which is named by its key or its path instead. Every `doc` write
 there holds `.codescout/checkout.lock` for the whole call. Typed events, links and
 citations keep old rows, made on demand (`append_entry` allocates from the file). A worktree
-write of events, links or citations (an `append_entry` with `cites`, not one without) forks the
-main checkout's row and `merge_worktree` folds it;
+write of an event, a link or a citation (an `append_entry` with `cites`, not one without) forks
+the main checkout's row of each document it names that has one, makes a row at the worktree
+path for one that has none, and `merge_worktree` folds the forks;
 a worktree refuses `commit_refresh` and an entry-prefix claim, and in the main checkout
 `update` applies them only to an existing row. Once every checkout of its
 umbrellas has opted in, `reindex` and `create` make no rows (`create` with `augment` does) and

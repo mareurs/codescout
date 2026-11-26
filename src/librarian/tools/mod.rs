@@ -1212,10 +1212,6 @@ mod event_create_derived_tests;
 #[cfg(test)]
 mod link_derived_tests;
 
-/// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
-#[cfg(test)]
-mod artifact_requested_id_tests;
-
 /// `get` on a lifecycle collection readme: the entry table (see `get_table`).
 #[cfg(test)]
 mod get_table_tests;

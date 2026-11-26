@@ -16,8 +16,7 @@ use super::{artifact::Artifact, TestToolContextBuilder, Tool};
 use crate::librarian::catalog::{artifact, events, Catalog};
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, old_arm_legs, plain,
-    BROKEN_INDEX_REFUSAL,
+    break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
 
 const PLAN: &str = "docs/plan.md";
@@ -1001,132 +1000,666 @@ async fn refusals_name_no_absolute_path() {
     assert_names_no_path(&texts, &[tmp.path(), &root, wt_tmp.path(), &main, &wt]);
 }
 
-/// A checkout that has not opted in, and an opted-in one with the rollback switch set, record
-/// events as the old arm did: a note with `also_mutates`, a verdict, a `superseded_by`, a
-/// `field_patch` (a text twin carries the event's id and time, which differ by clock, so they are
-/// masked before the legs are compared). The two legs write alike (files and catalogs, compared by `catalog_snapshot`) and
-/// answer alike once the event ids are masked. A linked worktree with the switch set forks the main
-/// row as the old arm does.
-#[tokio::test]
-async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
-    let files = [(PLAN, PLAN_TEXT), (A, A_TEXT), (B, B_TEXT)];
-    let [not_opted, switch, worktree] = old_arm_legs(&files);
-    let ulid = regex::Regex::new(r"\b[0-9A-HJKMNP-TV-Z]{26}\b").unwrap();
-    let stamp =
-        regex::Regex::new(r#"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ|"created_at_ms":\d+"#).unwrap();
-    let sha = regex::Regex::new(r"file_sha256=[0-9a-f]{64}").unwrap();
-
-    let mut written = Vec::new();
-    let mut answers = Vec::new();
-    for leg in [&not_opted, &switch] {
-        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-        let mut with_mutates = note("touches two");
-        with_mutates["also_mutates"] = json!(["a", "[[b]]"]);
-        let calls = [
-            ("plan", with_mutates),
-            (
-                "plan",
-                json!({"kind": "verdict", "payload": {"outcome": "partial"}}),
-            ),
-            (
-                "plan",
-                json!({"kind": "superseded_by", "payload": {"target_artifact_id": "a"}}),
-            ),
-            (
-                "plan",
-                json!({"kind": "field_patch", "payload": {"field": "title", "to": "Renamed"}}),
-            ),
-        ];
-        let mut leg_answers = Vec::new();
-        for (id, ev) in calls {
-            let out = event(ctx, id, ev.clone())
-                .await
-                .unwrap_or_else(|e| panic!("{label} {ev}: {e:#}"));
-            leg_answers.push(ulid.replace_all(&out.to_string(), "<ulid>").into_owned());
-        }
-        answers.push(leg_answers);
-        // A text twin carries the event's id and time, and the row's hash covers the twin:
-        // mask what differs by clock, keep the rest.
-        let mask = |s: &str| {
-            let s = ulid.replace_all(s, "<ulid>");
-            let s = stamp.replace_all(&s, "<time>");
-            sha.replace_all(&s, "file_sha256=<sha>").into_owned()
-        };
-        let texts: Vec<String> = files
-            .iter()
-            .map(|(rel, _)| mask(&read(&root.join(rel))))
-            .collect();
-        written.push((texts, mask(&catalog_snapshot(ctx, root))));
+/// A context over `root` that reads its derived index, the old catalog holding the row the old
+/// indexer makes for each of `rows`. [`derived_ctx`] insists on an opted-in checkout; the guard
+/// tests below need one that has not opted in.
+fn ctx_with_rows(root: &Path, rows: &[&str]) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for rel in rows {
+        index_row(&cat, root, rel);
     }
-    assert!(
-        written[0].0[0].contains("title: Renamed"),
-        "the field_patch was written: {}",
-        written[0].0[0]
-    );
-    assert_eq!(answers[0], answers[1], "the two legs answer alike");
-    assert_eq!(written[0], written[1], "the two legs write alike");
+    TestToolContextBuilder::new(cat)
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(Arc::new(plain(root)))
+        .with_derived_reads()
+        .build()
+}
 
-    let out = event(&worktree.ctx, "plan", note("from the worktree"))
+/// Every refusal of `messages` is the write guard's: its own text, the line to commit and the file
+/// that takes it, and no absolute path.
+fn assert_guard_refusals(messages: &[String], root: &Path) {
+    assert!(!messages.is_empty());
+    for msg in messages {
+        assert!(msg.contains("has not opted in"), "{msg}");
+        assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
+        assert!(msg.contains(".gitignore"), "{msg}");
+        assert!(
+            !msg.contains(&root.display().to_string()),
+            "names an absolute path: {msg}"
+        );
+    }
+}
+
+/// R1 (E7c-1): an event in a checkout that has not opted in is refused with the line to commit,
+/// before any change, whichever way the call names the document and whatever it asks (a note with
+/// `also_mutates`, a `superseded_by`, a `status_change`): the files' bytes and the old catalog
+/// (rows, events, edges, links) are as they were. The old catalog holds a row for each document,
+/// so a write that ran anyway would have found it.
+#[tokio::test]
+async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    crate::librarian::derived::testkit::committed_checkout(
+        &root,
+        &[(PLAN, PLAN_TEXT), (A, A_TEXT), (NOTES, NOTES_TEXT)],
+    );
+    let ctx = ctx_with_rows(&root, &[PLAN, A, NOTES]);
+    let (plan, a) = (id_at(&root, PLAN), id_at(&root, A));
+    let files_before = [PLAN, A, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
+    let catalog_before = catalog_snapshot(&ctx, &root);
+    assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
+
+    let mut with_mutates = note("touches one");
+    with_mutates["also_mutates"] = json!([a]);
+    let mut messages = Vec::new();
+    for ev in [
+        note("first"),
+        with_mutates,
+        json!({"kind": "superseded_by", "payload": {"target_artifact_id": a}}),
+        json!({"kind": "status_change", "payload": {"to": "active"}}),
+    ] {
+        messages.push(refusal(event(&ctx, &plan, ev).await));
+    }
+    // A note on the document that takes a text twin, by its hex id.
+    messages.push(refusal(
+        event(&ctx, &id_at(&root, NOTES), note("twin")).await,
+    ));
+    // By key and by `[[key]]`, into the verb, past the door.
+    for artifact_id in ["plan", "[[plan]]"] {
+        messages.push(refusal(
+            super::event_create::call(
+                &ctx,
+                json!({"artifact_id": artifact_id, "kind": "note", "payload": {"text": "direct"}}),
+            )
+            .await,
+        ));
+    }
+    assert_guard_refusals(&messages, &root);
+
+    let files_after = [PLAN, A, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
+    assert_eq!(files_after, files_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    for table in ["events", "event_edges", "artifact_link"] {
+        assert_eq!(count(&ctx, table), 0, "{table}");
+    }
+}
+
+/// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
+/// (the committed `.gitignore` lacks the line), although the derived index can be read there: the
+/// write guard refuses it with its own text, before the resolver, which would accept it.
+/// Mutation: replace `derived_checkout_for_write(ctx)?` in `event_create::call` by
+/// `ctx.current_project` -> the event is recorded.
+#[tokio::test]
+async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_by_the_guard() {
+    let (_tmp, root) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[
+        (PLAN, PLAN_TEXT),
+        (NOTES, NOTES_TEXT),
+    ]);
+    let ctx = ctx_with_rows(&root, &[]);
+    let files_before = [PLAN, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
+    let catalog_before = catalog_snapshot(&ctx, &root);
+
+    let mut messages = Vec::new();
+    for artifact_id in ["plan", "notes"] {
+        messages.push(refusal(
+            super::event_create::call(
+                &ctx,
+                json!({"artifact_id": artifact_id, "kind": "note", "payload": {"text": "x"}}),
+            )
+            .await,
+        ));
+    }
+    assert_guard_refusals(&messages, &root);
+
+    let files_after = [PLAN, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
+    assert_eq!(files_after, files_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    assert_eq!(count(&ctx, "events"), 0);
+}
+
+/// R1 (E7c-1): a call with no project is refused with its own text, before any change.
+#[tokio::test]
+async fn a_write_with_no_project_is_refused() {
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+
+    let msg = refusal(
+        super::event_create::call(
+            &ctx,
+            json!({"artifact_id": "plan", "kind": "note", "payload": {"text": "x"}}),
+        )
+        .await,
+    );
+
+    assert!(msg.contains("no project is active"), "{msg}");
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_eq!(count(&ctx, "artifact"), 0);
+}
+
+/// R2 (E7c-1): a document id only the old catalog holds (a file the key space keeps out of the
+/// index) is refused led by the field, and no row, event, edge or fork appears: here the `id` and
+/// a `superseded_by` target (an `also_mutates` item is pinned by
+/// `an_also_mutates_id_only_the_old_catalog_holds_is_refused`).
+#[tokio::test]
+async fn a_hex_id_only_the_old_catalog_holds_is_refused_in_each_field() {
+    const VENDOR: &str = "contrib/vendor.md";
+    let vendor_text = "---\nkind: spec\ntitle: Vendor\nstatus: active\n---\n\n# Vendor\n";
+    let (_tmp, root) = opted_in(&[
+        (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
+        (VENDOR, vendor_text),
+        (PLAN, PLAN_TEXT),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let vendor = index_row(&ctx.catalog.lock(), &root, VENDOR);
+    let before = catalog_snapshot(&ctx, &root);
+
+    let cases = [
+        (vendor.as_str(), note("by id"), "`id`: "),
+        (
+            "plan",
+            json!({"kind": "superseded_by", "payload": {"target_artifact_id": vendor}}),
+            "`event.payload.target_artifact_id`: ",
+        ),
+    ];
+    for (id, ev, lead) in cases {
+        let msg = refusal(event(&ctx, id, ev).await);
+        assert!(msg.starts_with(lead), "{msg}");
+        assert!(msg.contains("name the document by its key"), "{msg}");
+    }
+
+    assert_eq!(read(&root.join(VENDOR)), vendor_text);
+    assert_eq!(read(&root.join(PLAN)), PLAN_TEXT);
+    assert_eq!(catalog_snapshot(&ctx, &root), before);
+    for table in ["events", "event_edges", "artifact_link"] {
+        assert_eq!(count(&ctx, table), 0, "{table}");
+    }
+}
+
+// ---- the behaviours every event shares: rows, edges, observations, the text twin ----
+
+/// The number of events on the row `id`.
+fn event_rows(ctx: &ToolContext, id: &str) -> i64 {
+    ctx.catalog
+        .lock()
+        .conn
+        .query_row(
+            "SELECT count(*) FROM events WHERE artifact_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// A note is also an observation of its document's row.
+#[tokio::test]
+async fn a_note_also_writes_an_observation_row() {
+    let (_tmp, root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
+
+    event(&ctx, "plan", note("hello observation"))
         .await
         .unwrap();
-    let wt_root = worktree
-        .ctx
-        .current_project
-        .as_ref()
-        .unwrap()
-        .git_root
-        .clone();
-    let shadow = id_at(&wt_root, PLAN);
+
+    let obs = crate::librarian::catalog::observations::list_for_artifact(
+        &ctx.catalog.lock(),
+        &id_at(&root, PLAN),
+    )
+    .unwrap();
+    assert_eq!(obs.len(), 1);
+    assert_eq!(obs[0].text, "hello observation");
+}
+
+/// An `intent` is resolved by a `verdict` with a `resolves` edge, and only once. The verdict's
+/// section carries its `resolves` id and chains off the intent's.
+#[tokio::test]
+async fn a_verdict_resolves_an_intent_once() {
+    use crate::librarian::catalog::event_edges;
+    use crate::librarian::catalog::event_text::parse_event_sections;
+    let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
+    let intent = event(
+        &ctx,
+        "notes",
+        json!({"kind": "intent", "payload": {"hypothesis": "X causes Y"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(intent["text_twin"], "written");
+    let intent_id = intent["event_id"].as_str().unwrap().to_string();
+    let verdict = |outcome: &str| {
+        json!({"kind": "verdict", "payload": {"outcome": outcome},
+               "resolves_intent_event_id": intent_id})
+    };
+
+    let first = event(&ctx, "notes", verdict("confirmed")).await.unwrap();
+
+    assert_eq!(first["text_twin"], "written");
+    let verdict_id = first["event_id"].as_str().unwrap();
+    let edges = event_edges::outgoing(&ctx.catalog.lock(), verdict_id).unwrap();
+    let resolves = edges.iter().find(|e| e.rel == "resolves").unwrap();
+    assert_eq!(resolves.dst_event_id.as_deref(), Some(intent_id.as_str()));
+    let text = read(&root.join(NOTES));
+    assert!(text.contains("```event-payload\n"), "{text}");
+    let sections = parse_event_sections(&text);
+    assert_eq!(sections.len(), 2, "{text}");
     assert_eq!(
-        event_row(&worktree.ctx, out["event_id"].as_str().unwrap()),
-        Some((shadow, "note".to_string())),
-        "the old arm forks the main row in a worktree: {out}"
+        (sections[0].id.as_str(), sections[0].kind.as_str()),
+        (intent_id.as_str(), "intent")
+    );
+    assert_eq!(sections[1].id, verdict_id);
+    assert_eq!(sections[1].payload, json!({"outcome": "confirmed"}));
+    assert_eq!(sections[1].resolves.as_deref(), Some(intent_id.as_str()));
+    assert_eq!(sections[1].parent.as_deref(), Some(intent_id.as_str()));
+
+    let before = read(&root.join(NOTES));
+    let msg = refusal(event(&ctx, "notes", verdict("refuted")).await);
+    assert!(msg.contains("already resolved"), "{msg}");
+    assert_eq!(read(&root.join(NOTES)), before, "the refusal wrote nothing");
+    assert_eq!(event_rows(&ctx, &id_at(&root, NOTES)), 2);
+}
+
+/// An intent's `inputs` round-trip unchanged through `events.payload`.
+#[tokio::test]
+async fn intent_inputs_payload_passthrough() {
+    let (_tmp, _root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
+    let inputs = json!([
+        {"kind": "doc", "ref": "spec/foo.md"},
+        {"kind": "issue", "ref": "linear://abc-123"}
+    ]);
+
+    let out = event(
+        &ctx,
+        "plan",
+        json!({"kind": "intent", "payload": {"hypothesis": "X works", "inputs": inputs.clone()}}),
+    )
+    .await
+    .unwrap();
+
+    let payload: String = ctx
+        .catalog
+        .lock()
+        .conn
+        .query_row(
+            "SELECT payload FROM events WHERE id = ?1",
+            [out["event_id"].as_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["inputs"], inputs);
+}
+
+/// A failure between the event's insert and its edges' leaves no event and no edge: the rows are
+/// one transaction. The text twin written before it is put back.
+#[tokio::test]
+async fn a_failure_after_the_event_insert_rolls_the_event_back() {
+    let (_tmp, root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
+    super::event_create::tests::INJECT_FAIL_AFTER_EVENT_INSERT.with(|c| c.set(true));
+
+    let err = event(&ctx, "plan", note("should roll back"))
+        .await
+        .unwrap_err();
+
+    assert!(format!("{err:#}").contains("test injection"), "{err:#}");
+    assert_eq!(event_rows(&ctx, &id_at(&root, PLAN)), 0);
+    assert_eq!(count(&ctx, "event_edges"), 0);
+    assert_eq!(read(&root.join(PLAN)), PLAN_TEXT, "the twin is put back");
+}
+
+/// Two calls on one document at once chain (one has no parent, the other points at it) instead of
+/// fanning out of the same parent: the process holds one writer per document.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_calls_on_one_document_chain_and_do_not_fan() {
+    let (_tmp, root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
+    let ctx = Arc::new(ctx);
+    let spawn_note = |text: &'static str| {
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            super::event_create::call(
+                &ctx,
+                json!({"artifact_id": "plan", "kind": "note", "payload": {"text": text}}),
+            )
+            .await
+            .unwrap()
+        })
+    };
+    let (h1, h2) = (spawn_note("first"), spawn_note("second"));
+    let (r1, r2) = (h1.await.unwrap(), h2.await.unwrap());
+
+    let id1 = r1["event_id"].as_str().unwrap();
+    let id2 = r2["event_id"].as_str().unwrap();
+    let p1 = r1["parent_event_id"].as_str();
+    let p2 = r2["parent_event_id"].as_str();
+    match (p1, p2) {
+        (None, Some(p)) => assert_eq!(p, id1, "the second event chains off the first"),
+        (Some(p), None) => assert_eq!(p, id2, "the second event chains off the first"),
+        other => panic!("expected one None and one Some(other_id); got {other:?} ({id1}, {id2})"),
+    }
+    assert_eq!(event_rows(&ctx, &id_at(&root, PLAN)), 2);
+}
+
+/// A `field_patch` of a field the writer cannot write is refused before any event is recorded.
+#[tokio::test]
+async fn a_field_patch_of_an_unwritable_field_is_refused_and_writes_no_event() {
+    let (_tmp, root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
+
+    let result = event(
+        &ctx,
+        "plan",
+        json!({"kind": "field_patch", "payload": {"field": "owners", "to": ["alice"]}}),
+    )
+    .await;
+
+    let err = result.expect_err("an unwritable field");
+    assert!(
+        err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .is_some(),
+        "{err:#}"
+    );
+    assert!(format!("{err:#}").contains("not writable"), "{err:#}");
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_eq!(read(&root.join(PLAN)), PLAN_TEXT);
+}
+
+/// Two notes keep one `## Events` heading and the call order, the second chaining off the first;
+/// the frontmatter is untouched and the row describes the bytes written.
+#[tokio::test]
+async fn two_notes_keep_one_events_heading_and_call_order() {
+    use crate::librarian::catalog::event_text::parse_event_sections;
+    let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
+
+    let first = event(&ctx, "notes", note("first")).await.unwrap();
+    let second = event(&ctx, "notes", note("second")).await.unwrap();
+
+    let text = read(&root.join(NOTES));
+    assert!(
+        text.starts_with(
+            "---\nkind: spec\ntitle: Notes\nstatus: active\nsingle_writer: true\n---\n"
+        ),
+        "the frontmatter is untouched: {text}"
+    );
+    assert_eq!(text.matches("## Events").count(), 1, "{text}");
+    let sections = parse_event_sections(&text);
+    let ids: Vec<&str> = sections.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            first["event_id"].as_str().unwrap(),
+            second["event_id"].as_str().unwrap()
+        ],
+        "{text}"
+    );
+    assert_eq!(
+        (sections[0].kind.as_str(), &sections[0].payload),
+        ("note", &json!({"text": "first"}))
+    );
+    assert_eq!(sections[1].payload, json!({"text": "second"}));
+    assert_eq!(sections[1].parent.as_deref(), first["event_id"].as_str());
+    let row = artifact::get(&ctx.catalog.lock(), &id_at(&root, NOTES))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.file_sha256,
+        crate::librarian::util::sha_of_bytes(text.as_bytes()),
+        "the row describes the bytes the calls wrote"
     );
 }
 
-/// R26 (T10-C1): the old arm resolves its refs on entry, so keys that reach it unresolved (the
-/// gate closed between the door and the verb, or a direct caller of `event_create::call`) resolve to
-/// the rows' ids, never used as given: the document, an `also_mutates` item and a `superseded_by`
-/// target.
+/// The source's payload is stored in the `sources` row; the section keeps it too, or after the rows
+/// stop being read it would exist nowhere.
 #[tokio::test]
-async fn event_create_resolves_keys_that_reach_its_old_arm_unresolved() {
-    let [not_opted, switch, _worktree] = old_arm_legs(&[(PLAN, PLAN_TEXT), (A, A_TEXT)]);
-    for leg in [&not_opted, &switch] {
-        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
-        let (plan, a) = (id_at(root, PLAN), id_at(root, A));
+async fn a_source_payload_is_written_into_the_section() {
+    use crate::librarian::catalog::event_text::parse_event_sections;
+    let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
 
-        let out = super::event_create::call(
-            ctx,
-            json!({"artifact_id": "plan", "kind": "note", "payload": {"text": "direct"},
-                   "also_mutates": ["[[a]]"]}),
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{label}: {e:#}"));
-        let event_id = out["event_id"].as_str().unwrap();
-        assert_eq!(
-            event_row(ctx, event_id),
-            Some((plan.clone(), "note".to_string())),
-            "{label}"
+    let out = event(
+        &ctx,
+        "notes",
+        json!({"kind": "note", "payload": {"text": "seen"},
+               "source": {"kind": "manual", "uri": "https://example.org/a",
+                          "payload": {"sha": "abc", "n": [1, 2]}}}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(out["text_twin"], "written", "{out}");
+    let text = read(&root.join(NOTES));
+    assert!(
+        text.contains(
+            r#""source":{"kind":"manual","uri":"https://example.org/a","payload":{"sha":"abc","n":[1,2]}}"#
+        ),
+        "{text}"
+    );
+    let sections = parse_event_sections(&text);
+    assert_eq!(sections.len(), 1, "{text}");
+    let source = sections[0]
+        .source
+        .as_ref()
+        .expect("the section has a source");
+    assert_eq!(source.kind, "manual");
+    assert_eq!(source.payload, Some(json!({"sha": "abc", "n": [1, 2]})));
+}
+
+/// The section is committed text, so a `source.uri` that is a path on this machine is refused with
+/// nothing written, and the refusal does not repeat the path. A URL, an identifier and a
+/// repository-relative path are references another reader can follow and are kept.
+// mutation: drop the `validate_source` call in `parse_args` -> the machine-path half is red.
+#[tokio::test]
+async fn a_source_uri_that_is_a_machine_path_is_refused_and_nothing_is_written() {
+    let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
+    for uri in [
+        "/home/someone/notes/x.md",
+        "C:\\Users\\someone\\x.md",
+        "c:/Users/someone/x.md",
+        "\\\\host\\share\\x.md",
+        "file:///home/someone/x.md",
+        "FILE:///home/someone/x.md",
+    ] {
+        let mut ev = note("seen");
+        ev["source"] = json!({"kind": "manual", "uri": uri});
+        let err = event(&ctx, "notes", ev).await.expect_err(uri);
+        let recoverable = err
+            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("{uri}: a recoverable refusal, got {err:#}"));
+        let shown = format!("{recoverable:?} {err:#}");
+        assert!(
+            !shown.contains("someone"),
+            "the refusal must not repeat the path: {shown}"
         );
-        assert_eq!(mutates_of(ctx, event_id), vec![a.clone()], "{label}");
-
-        super::event_create::call(
-            ctx,
-            json!({"artifact_id": "[[plan]]", "kind": "superseded_by",
-                   "payload": {"target_artifact_id": "a"}}),
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{label}: {e:#}"));
-        let link: (String, String) = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row(
-                "SELECT src_id, dst_id FROM artifact_link WHERE rel = 'supersedes'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(link, (plan, a), "{label}");
+        assert_eq!(
+            read(&root.join(NOTES)),
+            NOTES_TEXT,
+            "{uri}: nothing is written"
+        );
     }
+    assert_eq!(count(&ctx, "events"), 0);
+    for uri in [
+        "https://example.org/a",
+        "gh:owner/repo#12",
+        "docs/notes/x.md",
+        "doctor://tool-usage",
+    ] {
+        let mut ev = note("seen");
+        ev["source"] = json!({"kind": "manual", "uri": uri});
+        event(&ctx, "notes", ev)
+            .await
+            .unwrap_or_else(|e| panic!("{uri} is a followable reference: {e:#}"));
+    }
+}
+
+/// A document whose file the user cannot write: the I/O error of the write door reaches the caller
+/// by the document's `rel_path`, no row is recorded, the document keeps its bytes, and the error
+/// does not say it may be cut.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_io_write_leaves_the_document_unchanged_and_records_no_row() {
+    let (tmp, root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
+    // A user a read-only file does not bind (root) cannot set this case up.
+    if !make_read_only(&root.join(PLAN)) {
+        return;
+    }
+
+    let err = event(&ctx, "plan", note("never recorded"))
+        .await
+        .unwrap_err();
+    make_writable(&root.join(PLAN));
+
+    let shown = format!("{err:#}");
+    assert!(
+        shown.contains("event_create: cannot write `docs/plan.md`, so no event was recorded"),
+        "{shown}"
+    );
+    assert!(shown.contains("Permission denied"), "{shown}");
+    assert!(!shown.contains("partly written"), "{shown}");
+    assert_names_no_path(&[shown], &[tmp.path(), &root]);
+    assert_eq!(count(&ctx, "events"), 0, "no row remains");
+    assert_eq!(read(&root.join(PLAN)), PLAN_TEXT);
+}
+
+/// An unclosed code fence swallows the section: the event would not read back, so the call is
+/// refused, nothing is recorded and the document keeps its bytes.
+#[tokio::test]
+async fn an_unreadable_insertion_point_refuses_the_call_and_records_nothing() {
+    let fenced = format!("{NOTES_TEXT}\n```\nunclosed\n");
+    let (_tmp, root, ctx) = derived(&[(NOTES, &fenced)]);
+
+    let msg = refusal(event(&ctx, "notes", note("never recorded")).await);
+
+    assert!(msg.contains("nothing was added"), "{msg}");
+    assert_eq!(read(&root.join(NOTES)), fenced);
+    assert_eq!(count(&ctx, "events"), 0);
+}
+
+/// A target of `also_mutates` is written into the section as its `[[key]]`, never as a path.
+#[tokio::test]
+async fn a_mutates_target_is_written_into_the_section_as_its_key() {
+    use crate::librarian::catalog::event_text::parse_event_sections;
+    let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT), (A, A_TEXT)]);
+    let mut ev = note("changed things");
+    ev["also_mutates"] = json!([id_at(&root, A)]);
+
+    let out = event(&ctx, "notes", ev).await.unwrap();
+
+    assert_eq!(out["text_twin"], "written", "{out}");
+    let text = read(&root.join(NOTES));
+    assert!(text.contains("**Mutates:** [[a]]"), "{text}");
+    assert!(
+        !text.contains("a.md") && !text.contains(&root.display().to_string()),
+        "{text}"
+    );
+    assert_eq!(parse_event_sections(&text)[0].mutates, ["[[a]]"]);
+}
+
+/// A note in a linked worktree is judged on the file it is written into, the worktree's own copy:
+/// a copy that is a ledger refuses the note and forks nothing (no shadow row, event or lineage
+/// link), although the main checkout's file is a plain document; a copy that is a plain document
+/// takes it, although the main checkout's file is a ledger, and the main checkout's file stays.
+#[tokio::test]
+async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
+    let ledger =
+        "---\nkind: tracker\ntitle: Notes\nstatus: active\nentry_prefix: F\n---\n\n# Notes\n";
+
+    let (_tmp, main, wt, project) = linked_worktree(&[(NOTES, NOTES_TEXT)]);
+    std::fs::write(wt.join(NOTES), ledger).unwrap();
+    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, NOTES))
+        .with_abs_path(main.join(NOTES))
+        .build();
+    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let before = catalog_snapshot(&ctx, &wt);
+    let msg = refusal(event(&ctx, "notes", note("x")).await);
+    assert!(
+        msg.contains("a ledger") && msg.contains("docs/notes.md"),
+        "{msg}"
+    );
+    assert_eq!(
+        catalog_snapshot(&ctx, &wt),
+        before,
+        "no shadow row, event or link"
+    );
+    assert_eq!(read(&wt.join(NOTES)), ledger);
+    assert_eq!(read(&main.join(NOTES)), NOTES_TEXT);
+
+    let (_tmp2, main2, wt2, project2) = linked_worktree(&[(NOTES, ledger)]);
+    std::fs::write(wt2.join(NOTES), NOTES_TEXT).unwrap();
+    let main_row2 = artifact::TestArtifactRowBuilder::new(&id_at(&main2, NOTES))
+        .with_abs_path(main2.join(NOTES))
+        .build();
+    let ctx2 = derived_ctx(project2, std::slice::from_ref(&main_row2));
+    let out = event(&ctx2, "notes", note("x")).await.unwrap();
+    assert_eq!(out["text_twin"], "written", "{out}");
+    assert!(read(&wt2.join(NOTES)).contains("## Events"));
+    assert_eq!(read(&main2.join(NOTES)), ledger);
+}
+
+/// A document the main checkout holds and the worktree has no file for is not a document of the
+/// worktree's index: a note is refused, by its key and by the main checkout's hex id, and forks
+/// nothing (no shadow row, no `worktree_fork` event, no lineage link, no file).
+#[tokio::test]
+async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_nothing() {
+    let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
+    std::fs::write(main.join(A), A_TEXT).unwrap();
+    let main_row = super::testfixture::indexed_row(&main, A);
+    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let before = catalog_snapshot(&ctx, &wt);
+
+    let by_key = refusal(event(&ctx, "a", note("x")).await);
+    let by_id = refusal(event(&ctx, &main_row.id, note("x")).await);
+
+    assert!(by_key.starts_with("`id`: "), "{by_key}");
+    assert!(
+        by_id.starts_with("`id`: ") && by_id.contains("not among this checkout's"),
+        "{by_id}"
+    );
+    assert_eq!(catalog_snapshot(&ctx, &wt), before, "nothing was forked");
+    assert!(!wt.join(A).exists(), "no file in the worktree");
+    assert_eq!(read(&main.join(A)), A_TEXT);
+}
+
+/// A worktree write forks the main checkout's row of each document it names that has one (a shadow
+/// at the worktree path with a `worktree_fork` event and a `worktree_of` link) and makes a row at
+/// the worktree path, with no fork, for one that has none. The main checkout's row stays as it was.
+#[tokio::test]
+async fn a_worktree_event_forks_the_main_row_of_a_document_that_has_one_and_rows_one_that_has_none()
+{
+    let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT), (A, A_TEXT)]);
+    let main_id = id_at(&main, PLAN);
+    let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
+        .with_abs_path(main.join(PLAN))
+        .build();
+    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let main_row_before = artifact::get(&ctx.catalog.lock(), &main_id).unwrap();
+    let mut ev = note("touches a");
+    ev["also_mutates"] = json!(["a"]);
+
+    event(&ctx, "plan", ev).await.unwrap();
+
+    assert_eq!(
+        kinds_of(&ctx, &id_at(&wt, PLAN)),
+        ["worktree_fork", "note"],
+        "the document the main checkout has a row for is forked"
+    );
+    assert!(
+        artifact::get(&ctx.catalog.lock(), &id_at(&wt, A))
+            .unwrap()
+            .is_some(),
+        "the document it has none for gets a row at the worktree path"
+    );
+    assert!(kinds_of(&ctx, &id_at(&wt, A)).is_empty(), "and no fork");
+    let forks: i64 = ctx
+        .catalog
+        .lock()
+        .conn
+        .query_row(
+            "SELECT count(*) FROM events WHERE kind = 'worktree_fork'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(forks, 1);
+    assert_eq!(count(&ctx, "artifact_link"), 1, "one `worktree_of` link");
+    assert_eq!(
+        artifact::get(&ctx.catalog.lock(), &main_id).unwrap(),
+        main_row_before,
+        "the main checkout's row is unchanged"
+    );
 }

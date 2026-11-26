@@ -79,8 +79,8 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
 }
 
 /// The keys a write acknowledgement may carry and still be only an acknowledgement: the status,
-/// the `link` twin note and the location `name_the_target` puts on a bare answer (`abs_path` and
-/// `rel_path` on the old path, `key` and `rel_path` on the derived path).
+/// the `link` twin note and the location a write names its document by (`key` and `rel_path`;
+/// `abs_path` and `requested_id` are accepted too).
 const ACK_KEYS: [&str; 7] = [
     "status",
     "ok",
@@ -91,10 +91,9 @@ const ACK_KEYS: [&str; 7] = [
     "requested_id",
 ];
 
-/// Is `v` a write acknowledgement: the bare `"ok"` of a no-echo write, or that answer once
-/// `name_the_target` has named where the write landed (`{status:"ok", abs_path, rel_path}`, or
-/// `{status:"ok", key, rel_path}` on the derived path), or the `{ok:true, text_twin, ..}` of a
-/// `link` whose text twin was skipped. An object that carries any other key says something more
+/// Is `v` a write acknowledgement: the bare `"ok"` of a no-echo write, or that answer once the write
+/// has named where it landed (`{status:"ok", key, rel_path}`), or the `{ok:true, text_twin, ..}` of
+/// a `link` whose text twin was skipped. An object that carries any other key says something more
 /// (a `superseded` block, an `id`) and is not one.
 fn is_write_ack(v: &Value) -> bool {
     if v.as_str() == Some("ok") {
@@ -495,9 +494,8 @@ mod tests {
             "{s}"
         );
     }
-    // On the derived path `name_the_target` names a `link` or `augment` target by `key` and
-    // `rel_path` (E4c2-R3, R6): `{status:"ok", key, rel_path}` is still only an acknowledgement and
-    // prints `ok`. Where the key cannot address the file the answer also carries `id`, which says
+    // A `link` or `augment` names its document by `key` and `rel_path` (E4c2-R3, R6):
+    // `{status:"ok", key, rel_path}` is still only an acknowledgement and prints `ok`. Where the key cannot address the file the answer also carries `id`, which says
     // more, and prints as JSON.
     #[test]
     fn a_derived_named_ok_prints_ok_in_human_mode() {
@@ -519,7 +517,7 @@ mod tests {
     }
 
     // A `link` whose text twin was skipped answers `{ok:true, text_twin}` with no `status`, and
-    // `name_the_target` adds the location. The human view prints `ok` and the reason, which the
+    // names its document by `key` and `rel_path`. The human view prints `ok` and the reason, which the
     // answer exists to give.
     #[test]
     fn an_ok_with_a_skipped_text_twin_prints_ok_and_the_reason() {

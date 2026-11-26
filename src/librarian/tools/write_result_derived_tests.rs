@@ -1,6 +1,7 @@
 //! On the derived path the write results name a document by key (E4c2-R6): `create` answers
-//! `{key, rel_path}`, `update` `{key, updated, ..}`, `name_the_target` adds `key` and `rel_path`
-//! and drops a ledger `artifact_id`, and `link`'s `superseded` names its document the same way.
+//! `{key, rel_path}`, `update` `{key, updated, ..}`, `augment`, `link` and `append_entry` name their
+//! document by `key` and `rel_path` (a ledger `artifact_id` goes where the key addresses it), and
+//! `link`'s `superseded` names its document the same way.
 //! Each keeps the 16-hex `id` exactly where the key cannot address the document (E4c2-R3): the
 //! key is null, another document of the checkout holds it, the document is in another repository,
 //! or the holders of the key could not be counted. A project that is not opted in answers as
@@ -387,10 +388,9 @@ async fn update_in_a_worktree_session_names_the_copy_by_key_without_requested_id
     );
 }
 
-/// The writes routed through `name_the_target` (`link`, `augment`) name the file they wrote by
-/// `key` and `rel_path`, without `abs_path`.
+/// `link` and `augment` name the file they wrote by `key` and `rel_path`, without `abs_path`.
 #[tokio::test]
-async fn name_the_target_on_the_derived_path_adds_key_and_rel_path_and_drops_abs_path_and_artifact_id(
+async fn link_and_augment_name_the_file_they_wrote_by_key_and_rel_path_without_abs_path_or_artifact_id(
 ) {
     let (_tmp, root, ctx, tracker) = ledger_checkout(&[]);
     let named = json!({"status": "ok", "key": "t", "rel_path": TRACKER_REL});
@@ -420,10 +420,10 @@ async fn name_the_target_on_the_derived_path_adds_key_and_rel_path_and_drops_abs
     assert_eq!(out, named, "augment: {out}");
 }
 
-/// A write routed through `name_the_target` (`augment`, a plain `link`) to a file whose key
+/// A write (`augment`, a plain `link`) to a file whose key
 /// another file holds names it by `key` and `rel_path`, and by its 16-hex `id` too: the key names
 /// two files, and nothing else in the answer addresses this one (E4c2-R3 (b)).
-// mutation: drop the `id` `name_the_target` adds where the key cannot address the file.
+// mutation: drop the `id` `WriteTarget::names` asks for where the key cannot address the file.
 #[tokio::test]
 async fn a_routed_write_to_a_shared_key_names_its_document_by_id() {
     const SHARED: &str = "docs/specs/a/plan.md";

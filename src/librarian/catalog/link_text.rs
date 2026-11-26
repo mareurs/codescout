@@ -34,9 +34,9 @@ pub(crate) fn label_for_rel(rel: &str) -> Result<String, String> {
 }
 /// Whether a link of `rel` is a `supersedes` link: any spelling the label reader takes as
 /// `Supersedes` (`supersedes`, `SUPERSEDES`, `Supersedes`) writes the destination's `status:
-/// superseded` and the row's canonical rel. One predicate for the write (`tools::link::call`) and
-/// for the path the write names (`artifact::write_target_id`), so the two never disagree on which
-/// file changed.
+/// superseded` and the row's canonical rel. One predicate for the whole write
+/// (`tools::link_derived::call`): the destination's status, the row's rel and the document the
+/// answer names, so they never disagree on which file changed.
 pub(crate) fn is_superseding(rel: &str) -> bool {
     label_for_rel(rel).is_ok_and(|label| rel_of_label(&label) == "supersedes")
 }

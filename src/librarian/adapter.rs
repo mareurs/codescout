@@ -774,10 +774,9 @@ pub(crate) fn librarian_content_topic(result: &Value) -> &'static str {
 /// moved between as `old_abs_path`/`new_abs_path` (read since 2026-10-17, so an archive
 /// reaches the archive sections).
 ///
-/// **The writes that return only `{id, ...}` or the bare `"ok"` are given a path before they get
-/// here** (`write_target_id`/`name_the_target`, `src/librarian/tools/artifact.rs`):
-/// `append_entry`, `update_entry`, `augment` and `link`, each naming the row whose file it
-/// wrote. Still unnamed, and so still `librarian`'s: EVERY `update`, status change included
+/// **`append_entry`, `augment` and `link` answer with the `key` and `rel_path` of the document
+/// whose file they wrote**, so their results reach here with a path
+/// (`write_target::name_answer`, `append_entry_derived::name_ledger`). Still unnamed, and so still `librarian`'s: EVERY `update`, status change included
 /// (naming one delayed librarian's § *Choosing a mode* and § *The shrink guard*, the warnings
 /// against wiping a body), `delete`, `rekey_prefix`, `state_at`, `event_*`, `graph`, `gather`. See
 /// `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`.

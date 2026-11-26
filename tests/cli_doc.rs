@@ -438,6 +438,8 @@ fn doc_link_then_graph_shows_edge() {
         .success();
     let b_id =
         extract_created_id(&String::from_utf8(create_b.get_output().stdout.clone()).unwrap());
+    // A `doc` write needs an opted-in checkout (E7c-1); the documents keep their ids.
+    opt_in(&work);
 
     run_cmd(&tmp)
         .current_dir(&work)
@@ -461,9 +463,10 @@ fn doc_link_then_graph_shows_edge() {
         .assert()
         .success();
     let graph_out = String::from_utf8(graph.get_output().stdout.clone()).unwrap();
+    // On the opted-in checkout the graph names a document by its key (E4b2).
     assert!(
-        graph_out.contains(&b_id),
-        "graph should mention B's id; got: {graph_out}"
+        graph_out.contains("\"key\": \"b\""),
+        "graph should mention B by its key; got: {graph_out}"
     );
 }
 
@@ -507,6 +510,8 @@ fn doc_event_create_then_list_shows_the_event() {
         .assert()
         .success();
     let id = extract_created_id(&String::from_utf8(create.get_output().stdout.clone()).unwrap());
+    // A `doc` write needs an opted-in checkout (E7c-1); the document keeps its id.
+    opt_in(&work);
 
     run_cmd(&tmp)
         .current_dir(&work)
@@ -781,6 +786,8 @@ fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
     let work = keyed_project(&tmp);
     create_note(&tmp, &work, "docs/alpha.md");
     create_note(&tmp, &work, "docs/beta.md");
+    // Every write below needs a checkout that has opted in (E7c-1); the documents keep their ids.
+    opt_in(&work);
 
     // link: both ends by key.
     doc_in(
@@ -797,8 +804,6 @@ fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
         ],
     )
     .success();
-    // augment needs a checkout that has opted in (E7c-1); the documents keep their ids and rows.
-    opt_in(&work);
     // augment, then gather (a read of the augmentation) by key.
     doc_in(
         &tmp,
@@ -858,6 +863,8 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
         .as_str()
         .unwrap()
         .to_owned();
+    // Every write below needs a checkout that has opted in (E7c-1); the document keeps its id.
+    opt_in(&work);
 
     doc_in(
         &tmp,
@@ -887,8 +894,6 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
         "event fields round-trip: {listed}"
     );
 
-    // augment needs a checkout that has opted in (E7c-1); the document keeps its id.
-    opt_in(&work);
     doc_in(&tmp, &work, &["augment", &id, "--prompt", "shape-prompt"]).success();
     let got = doc_json(&tmp, &work, &["get", &id]).to_string();
     assert!(
@@ -1078,15 +1083,17 @@ fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
     );
 }
 
-/// `link` answers a bare `ok`; the dispatcher names the path it landed on. The human view prints
-/// `ok` and `--json` shows the path. (`augment` answers `{status, key, rel_path}` on an opted-in
-/// checkout, which it needs: `doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository`.)
+/// `link` names its source by `key` and `rel_path`. The human view prints `ok` and `--json` shows
+/// the document. (`augment` answers the same shape:
+/// `doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository`.)
 #[test]
 fn doc_link_prints_ok_in_human_mode_and_json_shows_the_landed_path() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     create_note(&tmp, &work, "docs/alpha.md");
     create_note(&tmp, &work, "docs/beta.md");
+    // A `doc` write needs an opted-in checkout (E7c-1); the documents keep their ids.
+    opt_in(&work);
 
     let human = |args: &[&str]| -> String {
         let out = run_cmd(&tmp)

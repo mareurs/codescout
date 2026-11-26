@@ -1,10 +1,10 @@
-//! The derived arm of `doc(action="event_create")` (E6b Task 10: R10, R17, R19, R26).
+//! `doc(action="event_create")` over the checkout's derived index (E6b Task 10: R10, R17, R19, R26).
 //!
-//! With the write gate open, the document's `id`, each `also_mutates` item and a `superseded_by`
-//! event's `payload.target_artifact_id` reach the verb as typed (R26) and are resolved over the
-//! checkout's derived index in one read ([`resolve_many`]). A document the index does not hold (a
-//! hex id only the old catalog holds) takes the old arm unchanged; a nested ref the index does not
-//! hold keeps its hex id (a row another checkout holds).
+//! The document's `id`, each `also_mutates` item and a `superseded_by` event's
+//! `payload.target_artifact_id` reach the verb as typed (R26) and are resolved over the checkout's
+//! derived index in one read ([`resolve_many`]). An id the index does not hold, a hex id only the
+//! old catalog holds included, is refused led by its field (E7c-1, R2): there is no other store to
+//! write through.
 //!
 //! The order is R17's, with its one named exception:
 //!
@@ -19,7 +19,7 @@
 //! 2. the rows, each through [`ensure_old_row`] in its own transaction: the document and every
 //!    nested target the index holds, the foreign-key ends of `events`, `event_edges` and
 //!    `artifact_link`. In a linked worktree this forks a document the main checkout has a row for
-//!    (operator decision I-1), so the default parent is the fork event, as on the old arm. The rows
+//!    (operator decision I-1), so the default parent is the fork event. The rows
 //!    come before the files because the default parent comes from them (R17's exception);
 //! 3. a short read under the catalog lock: the default parent, then the intent check, the one
 //!    refusal that may leave an ensured row or fork behind;
@@ -32,7 +32,8 @@
 //!    event's rows. A failure puts back every file written, newest first, and refuses naming
 //!    `rel_path`; the ensured rows stay (they name files that exist).
 //!
-//! The answer has the old arm's keys. No refusal names an absolute path or `reindex`.
+//! The answer has the keys `event_id`, `parent_event_id`, `anchor_commit`, `head_commit` and
+//! `text_twin`. No refusal names an absolute path or `reindex`.
 
 use anyhow::Result;
 use serde_json::Value;
@@ -67,13 +68,9 @@ struct Ref<'a> {
     text: &'a str,
 }
 
-/// The derived arm of `event_create` on `project`'s checkout: `Ok(None)` when the document is a
-/// hex id only the old catalog holds, so the caller runs the old arm.
-pub(super) async fn call(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    a: &Args,
-) -> Result<Option<Value>> {
+/// `event_create` on `project`'s checkout. Every ref is a document of the index: an id only the old
+/// catalog holds is refused by the resolver (R2).
+pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) -> Result<Value> {
     let mutates: &[String] = a.also_mutates.as_deref().unwrap_or_default();
     let superseded = (a.kind == "superseded_by")
         .then(|| a.payload.get("target_artifact_id").and_then(Value::as_str))
@@ -93,9 +90,9 @@ pub(super) async fn call(
     let pairs: Vec<(&str, &str)> = refs.iter().map(|r| (r.field.as_str(), r.text)).collect();
     let (fresh, resolved) = resolve_many(ctx, project, &pairs).await?;
     let mut resolved = resolved.into_iter();
-    let Some(target) = resolved.next() else {
-        return Ok(None);
-    };
+    let target = resolved
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("internal: the `id` ref resolved to nothing"))?;
     let nested: Vec<(&Ref<'_>, WriteTarget)> = refs[1..].iter().zip(resolved).collect();
     let (mutates_refs, superseded_ref) = nested.split_at(mutates.len());
     // The `[[key]]` forms the twin's `mutates` line names the targets by, or why it cannot: asked
@@ -113,8 +110,7 @@ pub(super) async fn call(
         refuse_field_write(ctx, &target.abs_path, &target.rel_path, field)?;
     }
 
-    // One writer per document in this process, under the old arm's key for a row at the file's own
-    // path, so the two arms of one process exclude each other (M-10).
+    // One writer per document in this process, keyed by the id of the file's own path (M-10).
     let key = crate::librarian::ids::artifact_id_from_abs(&target.abs_path);
     let _write_guard = write_locks().lock_for(&key).lock_owned().await;
 
@@ -187,7 +183,7 @@ pub(super) async fn call(
         })
     };
     recorded.map_err(|e| undone(&target.rel_path, &written, e))?;
-    Ok(Some(answer(a, &id, parent, text_twin)))
+    Ok(answer(a, &id, parent, text_twin))
 }
 
 /// The frontmatter field a `status_change` or `field_patch` writes, and its value.
@@ -340,11 +336,12 @@ enum Twin {
 }
 
 /// The text twin of the event `id` of `a` in the document `target`, with no catalog lock held: the
-/// kind's and the document's rules as the old arm applies them (`single_writer_target`), from the
-/// file's text. [`preflight_twin`] has refused what has no home (E7b-1 R3), so a skip here follows a
-/// race, except a kind with no twin and a document read by code. The `mutates` line has the forms `forms` (or their skip reason). A document that cannot
-/// be read is a reason, named by `rel_path`; a section that cannot be added or a write that fails is
-/// a refusal naming `rel_path`.
+/// kind's and the document's rules ([`twin_kind_refusal`], `event_create::read_by_a_program_refusal`,
+/// [`twin_home_refusal`]), from the file's text. [`preflight_twin`] has refused what has no home
+/// (E7b-1 R3), so a skip here follows a race, except a kind with no twin and a document read by
+/// code. The `mutates` line has the forms `forms` (or their skip reason). A document that cannot be
+/// read is a reason, named by `rel_path`; a section that cannot be added or a write that fails is a
+/// refusal naming `rel_path`.
 fn twin(
     ctx: &ToolContext,
     target: &WriteTarget,

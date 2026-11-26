@@ -1144,14 +1144,20 @@ async fn doc_augment_publishes_a_sidecar_in_a_project_reached_through_a_link() {
 
 #[tokio::test]
 async fn a_status_change_event_writes_in_a_project_reached_through_a_link() {
-    let (_base, project, real) = linked_project();
-    std::fs::write(project.join("x.md"), DOC).unwrap();
-    let ctx = mk_ctx(&project);
-    let id = catalog_row(&ctx, &project.join("x.md"));
+    // The project is a link to the real checkout, itself under another repository (`home/.git`).
+    let (_tmp, real) = crate::librarian::derived::testkit::opted_in(&[("x.md", DOC)]);
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".git")).unwrap();
+    let project = home.path().join("proj");
+    std::os::unix::fs::symlink(&real, &project).unwrap();
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&project),
+        &[],
+    );
 
     super::event_create::call(
         &ctx,
-        json!({"artifact_id": id, "kind": "status_change", "payload": {"to": "fixed"}}),
+        json!({"artifact_id": "x", "kind": "status_change", "payload": {"to": "fixed"}}),
     )
     .await
     .expect("the frontmatter writer judges against the managed project");
@@ -1410,11 +1416,13 @@ async fn an_escaping_row_whose_only_history_is_an_event_is_kept() {
     std::os::unix::fs::symlink(outside.path(), root.path().join("docs")).unwrap();
     let ctx = mk_ctx(root.path());
     let id = catalog_row(&ctx, &root.path().join("docs/e.md"));
-    super::event_create::call(
-        &ctx,
-        json!({"artifact_id": id, "kind": "note", "payload": {"text": "history"}}),
+    // The event is a row a writer left; a writer of events needs an opted-in checkout.
+    crate::librarian::catalog::events::insert(
+        &ctx.catalog.lock(),
+        &crate::librarian::catalog::events::TestEventRowBuilder::new(&id, "note")
+            .with_payload(r#"{"text":"history"}"#)
+            .build(),
     )
-    .await
     .unwrap();
 
     let report = index(&ctx, root.path());

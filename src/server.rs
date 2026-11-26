@@ -12732,14 +12732,14 @@ mod tests {
     #[tokio::test]
     async fn a_hidden_action_still_reaches_its_arm_over_the_server_call_path() {
         // What only that action's handler says for these arguments: every id is a nonexistent
-        // one, so each handler answers from its own lookup or its own argument check. `augment`
-        // answers with the write guard's refusal: the server's project has not opted in.
+        // one, so each handler answers from its own lookup or its own argument check. `link` and
+        // `augment` answer with the write guard's refusal: the server's project has not opted in.
         const OWN_ANSWER: &[(&str, &str)] = &[
             ("graft", "unknown from_id"),
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
             ("rekey_prefix", "durable_outbound_repointed"),
             ("gather", "no augmentation for artifact"),
-            ("link", "src artifact `0000000000000000` not found"),
+            ("link", "has not opted in to the derived index"),
             ("graph", "\"nodes\""),
             ("list_stale", "No stale augmented artifacts in scope."),
             ("event_list", "\"truncated\""),
@@ -17692,68 +17692,43 @@ mod guide_hint_tests {
             "one topic per call — the spent pointer must not ride along again"
         );
     }
-    /// Every write to a tracker names the file it landed on, and ships the librarian's section
-    /// for its shape.
+    /// A `link` names the file it landed on (by `key` and `rel_path`) and ships the librarian's
+    /// section for its shape.
     ///
-    /// The result a write returns must name the path the router reads: until 2026-10-17
-    /// `append_entry`, `update_entry`, `augment` and `link` answered `{id, ...}` or the bare
-    /// `"ok"`, so a result-based topic could never be chosen for them. The create that makes the
+    /// The result a write returns must name the path the router reads. The create that makes the
     /// tracker has already shipped the whole `tracker-conventions` guide, so the write below
     /// finds that topic spent and falls through to the librarian's declaration for its shape:
     /// § graph for `link`, asserted by a sentence of its body. The `append_entry` and `augment`
-    /// cases run on an opted-in checkout and are pinned in
+    /// cases are pinned in
     /// `an_append_entry_to_a_tracker_names_it_and_ships_the_librarians_section` and
     /// `an_augment_of_a_tracker_names_it_and_ships_the_librarians_section`; a session's FIRST
     /// augment is the exception, pinned in
     /// `the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section`.
-    ///
-    /// Mutations that must kill this: `write_target_id` returning `None` for an action (that
-    /// step dies); `name_the_target` not resolving.
     #[tokio::test]
     async fn a_write_to_a_tracker_or_bug_file_is_routed_to_its_section() {
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = crate::server::test_support::make_opted_in_server().await;
         let primary = |out: &[rmcp::model::Content]| -> Value {
             serde_json::from_str(&out[0].as_text().expect("primary block is text").text)
                 .expect("primary block is JSON")
         };
         let tracker = create_tracker(&server, "docs/trackers/write-routing-probe.md").await;
 
-        // link -> the path named is the SOURCE the link was written on.
-        let other = primary(
-            &call_tool(
+        // link -> the file named is the SOURCE the link was written on. Both documents are
+        // named by the keys their files give them.
+        for (rel_path, title) in [
+            ("docs/specs/write-routing-link-target.md", "link target"),
+            ("docs/specs/write-routing-link-source.md", "link source"),
+        ] {
+            // The source is a plain document: a link from a ledger is refused (E7b-1 R5).
+            call_tool(
                 &server,
                 "doc",
-                json!({
-                    "action": "create",
-                    "rel_path": "docs/specs/write-routing-link-target.md",
-                    "kind": "spec",
-                    "title": "link target",
-                    "body": "link target body"
-                }),
+                json!({"action": "create", "rel_path": rel_path, "kind": "spec",
+                       "title": title, "body": format!("{title} body")}),
             )
-            .await,
-        )["id"]
-            .as_str()
-            .expect("create id")
-            .to_string();
-        // The source is a plain document: a link from a ledger is refused (E7b-1 R5).
-        let source = primary(
-            &call_tool(
-                &server,
-                "doc",
-                json!({
-                    "action": "create",
-                    "rel_path": "docs/specs/write-routing-link-source.md",
-                    "kind": "spec",
-                    "title": "link source",
-                    "body": "link source body"
-                }),
-            )
-            .await,
-        )["id"]
-            .as_str()
-            .expect("create id")
-            .to_string();
+            .await;
+        }
+        let (other, source) = ("write-routing-link-target", "write-routing-link-source");
         let out = call_tool(
             &server,
             "doc",
@@ -17761,7 +17736,7 @@ mod guide_hint_tests {
         )
         .await;
         assert!(
-            primary(&out)["abs_path"]
+            primary(&out)["rel_path"]
                 .as_str()
                 .unwrap_or("")
                 .contains("docs/specs/write-routing-link-source.md"),
@@ -17785,7 +17760,7 @@ mod guide_hint_tests {
         )
         .await;
         assert!(
-            primary(&out)["abs_path"]
+            primary(&out)["rel_path"]
                 .as_str()
                 .unwrap_or("")
                 .contains("docs/specs/"),
@@ -17840,9 +17815,6 @@ mod guide_hint_tests {
     /// 2026-08-31) and ships the librarian's entry section: the create that made the tracker already
     /// shipped the `tracker-conventions` guide, so the append finds that topic spent and falls
     /// through to the librarian's declaration for its shape.
-    ///
-    /// Mutations that must kill this: `write_target_id` returning `None` for `append_entry`;
-    /// `name_the_target` not resolving.
     #[tokio::test]
     async fn an_append_entry_to_a_tracker_names_it_and_ships_the_librarians_section() {
         let (_dir, server) = crate::server::test_support::make_opted_in_server().await;

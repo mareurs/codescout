@@ -2133,12 +2133,8 @@ async fn a_worktree_fork_of_a_pre_fix_row_after_one_reindex_copies_nothing_of_it
         false,
     )
     .unwrap();
-    super::event_create::call(
-        &ctx,
-        json!({"artifact_id": id, "kind": "note", "payload": {"text": "n"}}),
-    )
-    .await
-    .unwrap();
+    // The write's fork: what `ensure_old_row` runs for a main row a worktree session writes to.
+    super::worktree::resolve_write_target(&mut ctx.catalog.lock(), &ctx, &id).unwrap();
     let cat = ctx.catalog.lock();
     let forks: Vec<String> = cat
         .conn
@@ -2994,12 +2990,8 @@ async fn window_fork() -> (tempfile::TempDir, ToolContext, String, PathBuf, Path
         )
         .unwrap();
     augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, json!({"note": "mine"}))).unwrap();
-    super::event_create::call(
-        &ctx,
-        json!({"artifact_id": id, "kind": "note", "payload": {"text": "n"}}),
-    )
-    .await
-    .unwrap();
+    // The write's fork: what `ensure_old_row` runs for a main row a worktree session writes to.
+    super::worktree::resolve_write_target(&mut ctx.catalog.lock(), &ctx, &id).unwrap();
     (tmp, ctx, id, w, m)
 }
 
@@ -3080,12 +3072,8 @@ async fn r5_fork(
     if reindex_first {
         walk(&ctx);
     }
-    super::event_create::call(
-        &ctx,
-        json!({"artifact_id": id, "kind": "note", "payload": {"text": "n"}}),
-    )
-    .await
-    .unwrap();
+    // The write's fork: what `ensure_old_row` runs for a main row a worktree session writes to.
+    super::worktree::resolve_write_target(&mut ctx.catalog.lock(), &ctx, &id).unwrap();
     if !reindex_first {
         walk(&ctx);
     }

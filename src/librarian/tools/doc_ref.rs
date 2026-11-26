@@ -236,17 +236,6 @@ impl EventRefs {
     }
 }
 
-/// Resolve, as the door does, the document fields nested in a flattened `event_create` call
-/// (`also_mutates`, a `superseded_by` `payload.target_artifact_id`; [`resolve_event_refs`]) and
-/// write each resolved id in place. The old arm of `event_create` runs it on entry (E6b-R26): an id
-/// the door resolved is a hex id, only trimmed here, and a key that reached the verb unresolved (the
-/// gate closed since the door, a direct caller) gets the old resolver's answer.
-pub(crate) fn resolve_event_fields(ctx: &ToolContext, event: &mut Value) -> Result<()> {
-    let refs = resolve_event_refs(ctx, Some(event))?;
-    refs.apply(Some(event));
-    Ok(())
-}
-
 /// Whether `action` reads the document its key names or writes it. The actions of [`key_fields`]
 /// that read are `get`, `graph`, `state_at`, `event_list` and `gather`; every other one writes or
 /// previews a write (`delete`, `rekey_prefix`), and `document_id_of` refuses it a row whose file
@@ -1152,6 +1141,36 @@ mod tests {
         (tmp, root, ctx, src, dst)
     }
 
+    /// An opted-in checkout holding the committed `files` and a session over its derived index, the
+    /// state a write of E7c-1 needs: the door leaves the keys of a write for the verb (E6b-R26).
+    fn derived_session(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(files);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        (tmp, root, ctx)
+    }
+
+    /// The text of a committed document `rel` for [`derived_session`].
+    fn note_text(rel: &str, body: &str) -> String {
+        format!("---\nkind: note\ntitle: {rel}\nstatus: active\n---\n\n{body}")
+    }
+
+    /// [`two_docs`] on an opted-in checkout: `src.md` and `dst.md`, and their ids.
+    fn derived_two_docs() -> (tempfile::TempDir, PathBuf, ToolContext, String, String) {
+        let (src_text, dst_text) = (
+            note_text("src.md", "## Src\n\nsource\n"),
+            note_text("dst.md", "## Dst\n\ndestination\n"),
+        );
+        let (tmp, root, ctx) = derived_session(&[("src.md", &src_text), ("dst.md", &dst_text)]);
+        let ids = (
+            crate::librarian::tools::testfixture::id_at(&root, "src.md"),
+            crate::librarian::tools::testfixture::id_at(&root, "dst.md"),
+        );
+        (tmp, root, ctx, ids.0, ids.1)
+    }
+
     /// `(src path, dst path, rel)` of every link row, paths relative to `root`.
     fn link_rows(ctx: &ToolContext, root: &Path) -> Vec<(String, String, String)> {
         let cat = ctx.catalog.lock();
@@ -1181,8 +1200,8 @@ mod tests {
     #[tokio::test]
     async fn link_by_keys_equals_link_by_hex() {
         for rel in ["implements", "supersedes"] {
-            let (_a, root_a, ctx_a, src_a, dst_a) = two_docs().await;
-            let (_b, root_b, ctx_b, _src_b, dst_b) = two_docs().await;
+            let (_a, root_a, ctx_a, src_a, dst_a) = derived_two_docs();
+            let (_b, root_b, ctx_b, _src_b, dst_b) = derived_two_docs();
 
             let by_hex = Artifact
                 .call(
@@ -1234,8 +1253,9 @@ mod tests {
 
     #[tokio::test]
     async fn event_create_and_event_list_accept_a_key() {
-        let (_tmp, _root, ctx) = fixture();
-        let id = make(&ctx, "probe.md", "## Probe\n\noriginal\n").await;
+        let probe = note_text("probe.md", "## Probe\n\noriginal\n");
+        let (_tmp, root, ctx) = derived_session(&[("probe.md", &probe)]);
+        let id = crate::librarian::tools::testfixture::id_at(&root, "probe.md");
 
         Artifact
             .call(
@@ -1385,7 +1405,7 @@ mod tests {
         );
 
         // Through `doc`: the event records a `mutates` edge to the document the key names.
-        let (_tmp, _root, ctx, _src, dst) = two_docs().await;
+        let (_tmp, _root, ctx, _src, dst) = derived_two_docs();
         Artifact
             .call(
                 &ctx,
@@ -1426,7 +1446,7 @@ mod tests {
         }
 
         // Through `doc`: the event writes the `supersedes` link to the document the key names.
-        let (_tmp, root, ctx, _src, _dst) = two_docs().await;
+        let (_tmp, root, ctx, _src, _dst) = derived_two_docs();
         Artifact
             .call(
                 &ctx,
@@ -1575,17 +1595,15 @@ mod tests {
             "{got}"
         );
 
-        // Control: with a file at the row's path again, the key resolves for a write.
+        // Control: with a file at the row's path again, the door resolves the key for a write.
         std::fs::rename(root.join("plan.md"), root.join("old/plan.md")).unwrap();
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "event_create", "id": "plan",
-                       "event": {"kind": "note", "payload": {"text": "x"}}}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("a write by key once the file is back: {e:#}"));
-        assert_eq!(event_count(&ctx), 1, "the event was recorded");
+        let door = resolved(
+            &ctx,
+            json!({"action": "event_create", "id": "plan",
+                   "event": {"kind": "note", "payload": {"text": "x"}}}),
+        )
+        .unwrap_or_else(|e| panic!("a write by key once the file is back: {e:#}"));
+        assert_eq!(door["id"], json!(stale), "{door}");
     }
 
     /// M11: an `event` that is not an object, an `also_mutates` that is not an array, and an item
@@ -1676,7 +1694,7 @@ mod tests {
     /// and the hex id write the same `mutates` edge.
     #[tokio::test]
     async fn an_also_mutates_key_writes_the_same_edge_as_its_hex_id() {
-        let (_tmp, _root, ctx, src, dst) = two_docs().await;
+        let (_tmp, _root, ctx, src, dst) = derived_two_docs();
         for target in ["[[dst]]", "dst", dst.as_str()] {
             let written = Artifact
                 .call(
@@ -1699,7 +1717,7 @@ mod tests {
     /// The `target_artifact_id` of a `superseded_by` event names a document too.
     #[tokio::test]
     async fn a_superseded_by_target_key_writes_the_same_link_as_its_hex_id() {
-        let (_tmp, root, ctx, src, _dst) = two_docs().await;
+        let (_tmp, root, ctx, src, _dst) = derived_two_docs();
         Artifact
             .call(
                 &ctx,
@@ -1766,8 +1784,9 @@ mod tests {
     /// "artifact not found" for a key that names a document with events.
     #[tokio::test]
     async fn a_key_in_artifact_id_answers_like_the_hex_id_for_event_list_and_state_at() {
-        let (_tmp, _root, ctx) = fixture();
-        let id = make(&ctx, "probe.md", "## Probe\n\noriginal\n").await;
+        let probe = note_text("probe.md", "## Probe\n\noriginal\n");
+        let (_tmp, root, ctx) = derived_session(&[("probe.md", &probe)]);
+        let id = crate::librarian::tools::testfixture::id_at(&root, "probe.md");
         Artifact
             .call(
                 &ctx,

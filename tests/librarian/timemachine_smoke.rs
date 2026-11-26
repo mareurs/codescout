@@ -22,8 +22,23 @@ use serde_json::json;
 use tempfile::TempDir;
 
 fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
+    ctx_over(
+        Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
+        tmp_root,
+        codescout::librarian::tools::DerivedSource::Absent,
+        None,
+    )
+}
+
+/// A context over `catalog` with the one catalog root `r` at `tmp_root`.
+fn ctx_over(
+    catalog: Arc<parking_lot::Mutex<Catalog>>,
+    tmp_root: std::path::PathBuf,
+    derived: codescout::librarian::tools::DerivedSource,
+    current_project: Option<Arc<codescout::librarian::current_project::CurrentProject>>,
+) -> ToolContext {
     ToolContext {
-        catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
+        catalog,
         workspace: Arc::new(WorkspaceConfig {
             roots: vec![Root {
                 name: "r".into(),
@@ -37,7 +52,7 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         embedding: None,
         artifact_store: None,
         derived_vectors: None,
-        current_project: None,
+        current_project,
         // The four fields below postdate this file's last compilation (2026-05-16).
         // They are the out-of-crate construction seam: `TestToolContextBuilder` is
         // `#[cfg(test)]` and unreachable from `tests/`, so `ToolContext`'s fields are
@@ -47,11 +62,60 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         // env is correct here because this test writes only under its own TempDir.
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
-        derived: codescout::librarian::tools::DerivedSource::Absent,
+        derived,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         derived_writes_off: false,
     }
+}
+
+/// Opt the checkout at `root` in to the derived index: a git repository whose committed root
+/// `.gitignore` holds the derived catalog's line, with the files made so far committed. Returns a
+/// session of that checkout over `ctx`'s catalog, as production builds one (`DerivedSource::Checkout`
+/// and a current project): what `event_create` and `link` need to write (E7c-1). The reads below
+/// stay on `ctx`, which reads the old catalog this test asserts on.
+fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "opt in",
+    ]);
+    ctx_over(
+        ctx.catalog.clone(),
+        root.to_path_buf(),
+        codescout::librarian::tools::DerivedSource::Checkout,
+        Some(Arc::new(
+            codescout::librarian::current_project::CurrentProject {
+                abs_path: root.to_path_buf(),
+                git_root: root.to_path_buf(),
+                main_root: None,
+                umbrella: None,
+            },
+        )),
+    )
 }
 
 /// Helper: create an artifact and return its id string.
@@ -77,19 +141,25 @@ async fn create_artifact(ctx: &ToolContext, rel_path: &str, kind: &str, title: &
 #[tokio::test]
 async fn timemachine_full_chain() {
     let tmp = TempDir::new().unwrap();
-    let ctx = mk_ctx(tmp.path().to_path_buf());
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let ctx = mk_ctx(root.clone());
 
     // -----------------------------------------------------------------------
-    // SETUP — seed two artifacts
+    // SETUP — seed two artifacts, then opt the checkout in: the writes below go through `writer`
     // -----------------------------------------------------------------------
-    let tracker_id = create_artifact(&ctx, "tracker.md", "tracker", "Pivot Tracker").await;
+    // The tracker is a root `CLAUDE.md`, a document a harness reads by its content: an event on it
+    // records its rows and writes no text twin, so the file keeps the mtime the review is judged
+    // against. (Any other document takes the twin of an event, which makes its file newer than the
+    // `reviewed` event written with it.)
+    let tracker_id = create_artifact(&ctx, "CLAUDE.md", "tracker", "Pivot Tracker").await;
     let spec_id = create_artifact(&ctx, "spec.md", "spec", "Design Spec").await;
+    let writer = opted_in_session(&ctx, &root);
 
     // -----------------------------------------------------------------------
     // 1. note event on tracker → assert event_id returned
     // -----------------------------------------------------------------------
     let note_resp = event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "note",
@@ -108,7 +178,7 @@ async fn timemachine_full_chain() {
     // 2. reviewed event on tracker (makes freshness=fresh)
     // -----------------------------------------------------------------------
     let _reviewed_resp = event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "reviewed",
@@ -122,7 +192,7 @@ async fn timemachine_full_chain() {
     // 3. intent event on tracker with inputs referencing spec + anchor_commit
     // -----------------------------------------------------------------------
     let intent_resp = event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "intent",
@@ -142,7 +212,7 @@ async fn timemachine_full_chain() {
     // 4. verdict event resolving the intent
     // -----------------------------------------------------------------------
     let verdict_resp = event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "verdict",
@@ -161,7 +231,7 @@ async fn timemachine_full_chain() {
     // 5. failure: resolve same intent twice → error contains "already resolved"
     // -----------------------------------------------------------------------
     let double_resolve = event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "verdict",
@@ -184,7 +254,7 @@ async fn timemachine_full_chain() {
     // 6. failure: kind=note with empty payload → error contains "note.text required"
     // -----------------------------------------------------------------------
     let bad_note = event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "note",
@@ -203,7 +273,7 @@ async fn timemachine_full_chain() {
     // 7. failure: unknown kind → error contains "unknown event kind"
     // -----------------------------------------------------------------------
     let unknown_kind = event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "bogus_kind",
@@ -483,7 +553,7 @@ async fn timemachine_full_chain() {
     //     timeline kinds=["note"] now contains an event with text="dual-write"
     // -----------------------------------------------------------------------
     event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": tracker_id,
             "kind": "note",
@@ -518,7 +588,7 @@ async fn timemachine_full_chain() {
     //     timeline kinds=["superseded_by"] non-empty
     // -----------------------------------------------------------------------
     link::call(
-        &ctx,
+        &writer,
         json!({
             "src_id": tracker_id,
             "dst_id": spec_id,
@@ -554,7 +624,7 @@ async fn timemachine_full_chain() {
     let foo_id = create_artifact(&ctx, "foo.md", "tracker", "Foo Tracker").await;
 
     event_create::call(
-        &ctx,
+        &writer,
         json!({
             "artifact_id": foo_id,
             "kind": "superseded_by",
