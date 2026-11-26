@@ -151,10 +151,17 @@ async fn ctx_for(root: &Path) -> ToolContext {
 
 /// Run the real tool body from the fixture worktree with main's chunks in the store.
 async fn search(fx: &Fixture, extra: Value) -> Value {
+    search_with(fx, extra, true).await
+}
+
+/// As [`search`]; `seed_main` false leaves main's index empty.
+async fn search_with(fx: &Fixture, extra: Value, seed_main: bool) -> Value {
     let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
-    seed(&store, LIVE, "rust").await;
-    seed(&store, CHANGED, "rust").await;
-    seed(&store, ARCHIVED, "markdown").await;
+    if seed_main {
+        seed(&store, LIVE, "rust").await;
+        seed(&store, CHANGED, "rust").await;
+        seed(&store, ARCHIVED, "markdown").await;
+    }
     let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
     let ctx = ctx_for(&fx.wt).await;
     let mut input = json!({ "query": "anything", "mode": "full" });
@@ -201,4 +208,15 @@ async fn include_archived_true_reaches_the_search_through_the_tool() {
     assert!(got.contains(&ARCHIVED.to_string()), "{out}");
     assert!(!got.contains(&CHANGED.to_string()), "{out}");
     assert!(out.get("hidden_archived").is_none(), "{out}");
+}
+
+#[tokio::test]
+async fn a_worktree_whose_main_index_is_empty_is_told_to_build_main() {
+    let fx = linked_worktree_with_main_index();
+    let out = search_with(&fx, json!({}), false).await;
+
+    assert!(files(&out).is_empty(), "{out}");
+    let hint = out["hint"].as_str().unwrap();
+    assert!(hint.contains("in the main checkout"), "{hint}");
+    assert!(!hint.contains("cannot be listed"), "{hint}");
 }

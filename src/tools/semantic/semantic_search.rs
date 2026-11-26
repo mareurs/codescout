@@ -336,17 +336,36 @@ pub(crate) fn classify_worktree_index_state(
     }
 }
 
+/// Why a linked worktree with no delta index got no results from main's index.
+/// Each cause has its own remedy, so the hint names which one fired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoIndexCause {
+    /// Main's index holds no chunks: building it here would not help, main must be built.
+    MainEmpty,
+    /// Main has chunks, but the paths changed since its indexed commit are unknown or
+    /// above `MAX_APPROX_EXCLUDED`.
+    ChangedUnknown,
+}
+
 /// Hint returned when a linked worktree has no usable index yet
 /// (`WorktreeIndexState::NotIndexed`). Names the resolved delta project id and
 /// both exits available while the vector index catches up: `index(action="build")`
 /// to fix it, or the filesystem-backed tools that are already correct here.
-pub(crate) fn worktree_no_index_hint(delta_id: &str) -> String {
+pub(crate) fn worktree_no_index_hint(delta_id: &str, cause: NoIndexCause) -> String {
+    let (why, fix) = match cause {
+        NoIndexCause::MainEmpty => (
+            "the main checkout's index holds no chunks",
+            "Run index(action=\"build\") in the main checkout; this worktree then searches through it",
+        ),
+        NoIndexCause::ChangedUnknown => (
+            "the files changed since main's index was built cannot be listed, or too many changed",
+            "Run index(action=\"build\") here to index them — it only embeds what differs",
+        ),
+    };
     format!(
         "No semantic results for worktree project `{delta_id}`: it has no delta index, and the \
-         main checkout's index cannot stand in (main holds no chunks, or the changed files \
-         cannot be listed, or too many changed). Run index(action=\"build\") here to index \
-         them — it only embeds what differs. `symbols`, `grep` and `references` are computed \
-         from the filesystem and are already correct in this worktree."
+         main checkout's index cannot stand in ({why}). {fix}. `symbols`, `grep` and \
+         `references` are computed from the filesystem and are already correct in this worktree."
     )
 }
 
@@ -354,11 +373,15 @@ pub(crate) fn worktree_no_index_hint(delta_id: &str) -> String {
 /// [`worktree_no_index_hint`] so both directions are testable without a live
 /// store: a hint that fires unconditionally would pass a test that only checks
 /// the positive direction while telling the caller nothing.
-pub(crate) fn worktree_hint_for(delta_present: bool, delta_id: &str) -> Option<String> {
+pub(crate) fn worktree_hint_for(
+    delta_present: bool,
+    delta_id: &str,
+    cause: NoIndexCause,
+) -> Option<String> {
     if delta_present {
         None
     } else {
-        Some(worktree_no_index_hint(delta_id))
+        Some(worktree_no_index_hint(delta_id, cause))
     }
 }
 
@@ -953,6 +976,7 @@ pub(super) async fn execute(
             // A worktree with no delta index: main's index answers, minus the files the
             // worktree changed. Read-only; any gap (no chunks in main, unknown or oversized
             // changed set) falls through to the no-index hint below.
+            let mut no_index_cause = NoIndexCause::ChangedUnknown;
             if classification == WorktreeIndexState::NotIndexed {
                 let main_has_chunks = client
                     .project_has_chunks(&collection, &main_project_id)
@@ -964,6 +988,9 @@ pub(super) async fn execute(
                             hint,
                         )
                     })?;
+                if !main_has_chunks {
+                    no_index_cause = NoIndexCause::MainEmpty;
+                }
                 let changed = if main_has_chunks {
                     crate::retrieval::worktree_changes::approximate_changed_paths(
                         &main_repo,
@@ -1009,9 +1036,11 @@ pub(super) async fn execute(
                 }
             }
 
-            if let Some(hint) =
-                worktree_hint_for(classification != WorktreeIndexState::NotIndexed, &delta_id)
-            {
+            if let Some(hint) = worktree_hint_for(
+                classification != WorktreeIndexState::NotIndexed,
+                &delta_id,
+                no_index_cause,
+            ) {
                 let mut out = search_response(&[], limit);
                 out["hint"] = serde_json::json!(hint);
                 if let Some(note) = &limit_note {
@@ -2222,7 +2251,7 @@ mod worktree_search_tests {
 
     #[test]
     fn worktree_hint_names_the_delta_project_and_both_exits() {
-        let h = worktree_no_index_hint("codescout@wt");
+        let h = worktree_no_index_hint("codescout@wt", NoIndexCause::ChangedUnknown);
         assert!(
             h.contains("codescout@wt"),
             "hint must name the resolved project id"
@@ -2238,13 +2267,38 @@ mod worktree_search_tests {
     fn no_hint_when_the_delta_is_indexed() {
         // The negative direction. A hint that fires unconditionally passes the
         // positive test while telling the user nothing.
-        assert!(worktree_hint_for(/* delta present */ true, "codescout@wt").is_none());
+        assert!(worktree_hint_for(
+            /* delta present */ true,
+            "codescout@wt",
+            NoIndexCause::ChangedUnknown
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn the_two_no_index_causes_get_two_hints() {
+        let empty = worktree_no_index_hint("p@wt", NoIndexCause::MainEmpty);
+        let unknown = worktree_no_index_hint("p@wt", NoIndexCause::ChangedUnknown);
+        assert!(empty.contains("in the main checkout"), "{empty}");
+        assert!(!empty.contains("here to index them"), "{empty}");
+        assert!(unknown.contains("here to index them"), "{unknown}");
+        assert!(!unknown.contains("in the main checkout"), "{unknown}");
     }
 
     #[test]
     fn hint_fires_when_the_delta_is_not_present() {
-        let hint = worktree_hint_for(/* delta present */ false, "codescout@wt");
-        assert_eq!(hint, Some(worktree_no_index_hint("codescout@wt")));
+        let hint = worktree_hint_for(
+            /* delta present */ false,
+            "codescout@wt",
+            NoIndexCause::MainEmpty,
+        );
+        assert_eq!(
+            hint,
+            Some(worktree_no_index_hint(
+                "codescout@wt",
+                NoIndexCause::MainEmpty
+            ))
+        );
     }
 
     #[test]
