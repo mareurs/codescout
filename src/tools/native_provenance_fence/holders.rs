@@ -24,17 +24,16 @@ pub(super) struct LockOwner {
     pub exclusive: bool,
 }
 
-/// The kernel's `FLOCK` records on `inode`, from the text of `/proc/locks`.
+/// Read the kernel's FLOCK records on this inode from `/proc/locks` or `fdinfo`.
 ///
-/// A line reads `286: FLOCK  ADVISORY  READ 3325677 00:1c:404635102 0 EOF`. A blocked waiter has
-/// `->` after the index and is not a holder, so it is skipped. The device field is not compared:
-/// `stat` and `/proc/locks` disagree about it on some file systems (`0:47` and `00:1c` on the
-/// machine this was written on), so the inode alone matches. A collision with another file
-/// system's inode can only add a line, never hide one.
+/// A blocked waiter has `->` after the index. The device field is skipped because
+/// `stat` and `/proc/locks` can report different device numbers for the same file.
+/// The descriptor fallback also checks the device when it matches the open file.
 pub(super) fn parse_lock_owners(text: &str, inode: u64) -> Vec<LockOwner> {
     text.lines()
         .filter_map(|line| {
-            let mut fields = line.split_whitespace().skip(1); // the "286:" index
+            let line = line.strip_prefix("lock:").unwrap_or(line);
+            let mut fields = line.split_whitespace().skip(1);
             if fields.next()? != "FLOCK" {
                 return None;
             }
@@ -175,30 +174,89 @@ fn processes_with_open(lock: &std::fs::Metadata) -> (Vec<u32>, bool) {
     (found, false)
 }
 
+/// Read the FLOCK rows from descriptors already identified as having this file open.
+/// Each inherited descriptor can report the same owner, so count each record once.
+#[cfg(target_os = "linux")]
+fn owners_from_open_descriptors(lock: &std::fs::Metadata, pids: &[u32]) -> (Vec<LockOwner>, bool) {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_millis(400);
+    let mut owners = Vec::new();
+    for pid in pids {
+        if Instant::now() >= deadline {
+            return (owners, true);
+        }
+        let proc_dir = std::path::PathBuf::from(format!("/proc/{pid}"));
+        let Ok(fds) = std::fs::read_dir(proc_dir.join("fd")) else {
+            continue;
+        };
+        let fdinfo = proc_dir.join("fdinfo");
+        for fd in fds.flatten() {
+            if Instant::now() >= deadline {
+                return (owners, true);
+            }
+            if !std::fs::metadata(fd.path())
+                .is_ok_and(|m| m.dev() == lock.dev() && m.ino() == lock.ino())
+            {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(fdinfo.join(fd.file_name())) else {
+                continue;
+            };
+            for owner in parse_lock_owners(&text, lock.ino()) {
+                if owners.contains(&owner) {
+                    continue;
+                }
+                if owners.len() == MAX_LISTED {
+                    return (owners, true);
+                }
+                owners.push(owner);
+            }
+        }
+    }
+    (owners, false)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn render_observation(
+    lock: &std::fs::Metadata,
+    pids: &[u32],
+    open_cut: bool,
+    kernel_locks: &str,
+) -> String {
+    use std::os::unix::fs::MetadataExt;
+
+    let open: Vec<_> = pids.iter().map(|&pid| (pid, label(pid))).collect();
+    let mut all_owners = parse_lock_owners(kernel_locks, lock.ino());
+    let owners_cut = if all_owners.is_empty() {
+        let (found, cut) = owners_from_open_descriptors(lock, pids);
+        all_owners = found;
+        cut
+    } else {
+        all_owners.len() > MAX_LISTED
+    };
+    all_owners.truncate(MAX_LISTED);
+    let owners: Vec<_> = all_owners
+        .into_iter()
+        .map(|owner| {
+            let label = label(owner.pid);
+            (owner, label)
+        })
+        .collect();
+    render(&open, open_cut, &owners, owners_cut)
+}
+
 /// What to append to a refusal for the lock at `lock`.
 pub(super) fn describe(lock: &Path) -> String {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::MetadataExt;
         let Ok(meta) = std::fs::metadata(lock) else {
             return String::new();
         };
         let (pids, open_cut) = processes_with_open(&meta);
-        let open: Vec<(u32, Option<String>)> =
-            pids.into_iter().map(|pid| (pid, label(pid))).collect();
-        let mut all_owners = std::fs::read_to_string("/proc/locks")
-            .map(|text| parse_lock_owners(&text, meta.ino()))
-            .unwrap_or_default();
-        let owners_cut = all_owners.len() > MAX_LISTED;
-        all_owners.truncate(MAX_LISTED);
-        let owners: Vec<(LockOwner, Option<String>)> = all_owners
-            .into_iter()
-            .map(|owner| {
-                let label = label(owner.pid);
-                (owner, label)
-            })
-            .collect();
-        render(&open, open_cut, &owners, owners_cut)
+        let kernel_locks = std::fs::read_to_string("/proc/locks").unwrap_or_default();
+        render_observation(&meta, &pids, open_cut, &kernel_locks)
     }
     #[cfg(not(target_os = "linux"))]
     {

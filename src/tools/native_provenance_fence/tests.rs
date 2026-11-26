@@ -182,12 +182,16 @@ fn a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such() {
         .unwrap()
         .join(".codescout")
         .join(LOCK_NAME);
-    let output = Command::new("flock")
+    let holder = Command::new("flock")
         .arg("-s")
         .arg(&lock)
         .args(["sh", "-c", "sleep 30 >/dev/null 2>&1 </dev/null & echo $!"])
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    let owner = holder.id();
+    let output = holder.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let child: u32 = String::from_utf8_lossy(&output.stdout)
         .trim()
@@ -195,7 +199,14 @@ fn a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such() {
         .expect("the shell prints the background child's pid");
 
     let message = Fence::try_acquire(dir.path()).unwrap_err().to_string();
+    let without_global_owner =
+        super::holders::render_observation(&std::fs::metadata(&lock).unwrap(), &[child], false, "");
     let _ = Command::new("kill").arg(child.to_string()).status();
+
+    assert!(
+        without_global_owner.contains(&format!("pid {owner} (not running), shared")),
+        "the inherited descriptor still identifies the dead owner: {without_global_owner}"
+    );
 
     // The scan of `/proc` has a time limit (`holders.rs`) and walks pids in ascending order, so on a
     // busy machine it can stop before it reaches this child, the newest process. It then says so, and
