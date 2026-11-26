@@ -1,0 +1,155 @@
+[
+ {
+  "id": 34,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent re-runs probe searches to check a chunker fix; the qdrant query is a test probe, not a need for closed docs"
+ },
+ {
+  "id": 35,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent verifies a chunker fix with probe searches after a GPU-reset retry query; no closed work sought"
+ },
+ {
+  "id": 36,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent greps src for cc_session_id and recorded_session to find where a tool call's session id is stamped"
+ },
+ {
+  "id": 37,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Same session-id question retried with limit as a string; follow-up is a grep on src/server.rs for recorded_session"
+ },
+ {
+  "id": 38,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent asks which files the semantic indexer walks and embeds, then greps for language and indexable helpers"
+ },
+ {
+  "id": 39,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Repeat of the indexer-walk query; follow-up is grep and symbols on detect_language in src/ast/mod.rs"
+ },
+ {
+  "id": 40,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "yes",
+  "evidence": "Agent verifies project.toml reload mechanism in code, then runs doc find kind bug to check whether the bug is already filed"
+ },
+ {
+  "id": 41,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Read-only probe series re-checking findings on the current build; limit 1000 and a nonsense query test tool behaviour"
+ },
+ {
+  "id": 42,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe with limit 0 on the same query to test tool edge behaviour; no closed material sought"
+ },
+ {
+  "id": 43,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Off-topic probe query chocolate cake recipe to test the negative-result path; not a need for archived docs"
+ },
+ {
+  "id": 44,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe repeats the outside-root query with limit as a string; tests argument handling"
+ },
+ {
+  "id": 45,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe with limit as a string zero; tests argument handling, no history sought"
+ },
+ {
+  "id": 46,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Repeat of the chocolate cake negative probe; follow-up is symbols and grep probes on write_ack.rs"
+ },
+ {
+  "id": 47,
+  "need": "find_live_doc",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent recalls the operator's recorded commit preference from memory before touching git; a live preference, not closed work"
+ },
+ {
+  "id": 48,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent claims the work item, then finds the markdown section-edit code; root cause is unread code to read"
+ },
+ {
+  "id": 49,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent scouts is_dangerous_command and DEFAULT_DANGEROUS_PATTERNS in src/util/path_security.rs before planning"
+ },
+ {
+  "id": 50,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent asks how memory anchor staleness works and checks src/memory/anchors.rs before proposing a change"
+ }
+]

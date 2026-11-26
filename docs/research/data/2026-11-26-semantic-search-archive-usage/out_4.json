@@ -1,0 +1,155 @@
+[
+ {
+  "id": 68,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Post pivots to CLAUDE.md chunk and a memory read; the archived gate-ordering result is never mentioned"
+ },
+ {
+  "id": 69,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 70,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 71,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 72,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 73,
+  "need": "find_live_doc",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 74,
+  "need": "find_history",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "yes",
+  "evidence": "Bug hunt; post globs docs/issues/*.md and greps decision mentions, never opens the two archived hits"
+ },
+ {
+  "id": 75,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 76,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Positive control reads live ledger lines 11149-11206; archived post-compact result is never mentioned"
+ },
+ {
+  "id": 77,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 78,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 79,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 80,
+  "need": "find_history",
+  "wanted_archived": "unclear",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "yes",
+  "evidence": "Post reads docs/trackers/issue-clusters.md index after the call; no archive hits returned"
+ },
+ {
+  "id": 81,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 82,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 83,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ },
+ {
+  "id": 84,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "none"
+ }
+]

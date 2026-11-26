@@ -1,0 +1,155 @@
+[
+ {
+  "id": 17,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Verifies offset/limit paging on the live server; all results are code files."
+ },
+ {
+  "id": 18,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Second page of the same code query (offset=3); results are src code."
+ },
+ {
+  "id": 19,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Out-of-range offset=401 check; zero results, no document need."
+ },
+ {
+  "id": 20,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Negative offset=-1 refusal check; no documents involved."
+ },
+ {
+  "id": 21,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "limit=6 compared against offset pages to confirm paging; code results only."
+ },
+ {
+  "id": 22,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Checks detail_level handling in semantic_search code; returns src/tools/tree.rs."
+ },
+ {
+  "id": 23,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Same check with detail_level=exploring; code result only."
+ },
+ {
+  "id": 24,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Re-runs refusal checks after binary rebuild; zero results, live behaviour check."
+ },
+ {
+  "id": 25,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Post-reconnect check of default limit; returns src code only."
+ },
+ {
+  "id": 26,
+  "need": "other",
+  "wanted_archived": "unclear",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "yes",
+  "evidence": "Refusal-check call with no results; agent then reads an archived offset issue via read_file."
+ },
+ {
+  "id": 27,
+  "need": "other",
+  "wanted_archived": "unclear",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "yes",
+  "evidence": "Same limit=1 query returns one code file; agent then reads an archived offset issue."
+ },
+ {
+  "id": 28,
+  "need": "find_history",
+  "wanted_archived": "unclear",
+  "archive_used": "yes",
+  "archive_misled": "no",
+  "followup_for_history": "yes",
+  "evidence": "Agent checks the bug's claim that archive files carry status: fixed, grepping archive dirs."
+ },
+ {
+  "id": 29,
+  "need": "find_history",
+  "wanted_archived": "unclear",
+  "archive_used": "yes",
+  "archive_misled": "no",
+  "followup_for_history": "yes",
+  "evidence": "Repeat of the archive-status query; agent greps archive and bug dirs for status lines."
+ },
+ {
+  "id": 30,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Asks how the embedder reaches the embeddings endpoint; code results, then container log checks."
+ },
+ {
+  "id": 31,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Hybrid dense/sparse qdrant query; code results; container log check follows."
+ },
+ {
+  "id": 32,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "GPU-reset retry query; code results; then checks embedding server slots."
+ },
+ {
+  "id": 33,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Repeats embedder and hybrid queries; code results only."
+ }
+]

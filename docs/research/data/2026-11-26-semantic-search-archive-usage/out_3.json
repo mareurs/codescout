@@ -1,0 +1,155 @@
+[
+ {
+  "id": 51,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Query seeks the function deriving catalog id from path; results are src files; no docs wanted."
+ },
+ {
+  "id": 52,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Identical retry of query 51 returned zero results; agent moved on to an unrelated skill file."
+ },
+ {
+  "id": 53,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent verifying sparse embedder metrics after CPU server swap; query targets embedder.rs retry code."
+ },
+ {
+  "id": 54,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Heading-resolution bug; agent checks live tracker layout with grep; results are src code only."
+ },
+ {
+  "id": 55,
+  "need": "find_history",
+  "wanted_archived": "unclear",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Prior-art search for classifier routing; agent read two live docs and ignored the archived experiments file."
+ },
+ {
+  "id": 56,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent looks for link_scan known-prefix resolver to draft a regression test; source-only results."
+ },
+ {
+  "id": 57,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent hunts the citation qualifier extractor; query returned zero hits, then read extract.rs directly."
+ },
+ {
+  "id": 58,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent locates where usage.db is opened per project; results are src/usage files."
+ },
+ {
+  "id": 59,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent checks how tools are gated off by default; results are src/server.rs and config code."
+ },
+ {
+  "id": 60,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Agent read live librarian concept doc and live src/prompts; two archived issues in results were ignored."
+ },
+ {
+  "id": 61,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent tests shell-off project behaviour and checks ToolCapabilities gating; source and project.toml only."
+ },
+ {
+  "id": 62,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent researches run_command output compaction for rtk comparison; reads live tracker and source only."
+ },
+ {
+  "id": 63,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent measures artifact get envelope overhead for a friction fix; reads guides and librarian_guard symbols."
+ },
+ {
+  "id": 64,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "yes",
+  "evidence": "Before filing, agent says it must know whether the signature behaviour is known and intended; then reads tests."
+ },
+ {
+  "id": 65,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent scouts the artifact create frontmatter write path; greps librarian source only."
+ },
+ {
+  "id": 66,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent traces read_only flag handling for workspace pin; source grep only."
+ },
+ {
+  "id": 67,
+  "need": "find_history",
+  "wanted_archived": "yes",
+  "archive_used": "yes",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Prior-art check: archived August bug file already prescribed re-pointing prose citations after a move; agent cites it as known remedy."
+ }
+]

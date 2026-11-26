@@ -1,0 +1,155 @@
+[
+ {
+  "id": 102,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Query on semantic indexer walk returned zero results; agent fell back to grep for detect_language."
+ },
+ {
+  "id": 103,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Same indexer query repeated, zero results; agent grepped fn is_indexable and should_index."
+ },
+ {
+  "id": 104,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "FilterNode SQL query returned zero results; agent grepped src/librarian and read find.rs."
+ },
+ {
+  "id": 105,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Repeat of FilterNode query, zero results; agent read find.rs lines 780-850."
+ },
+ {
+  "id": 106,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Embedding-index file walk query, zero results; agent grepped crates/codescout-embed for WalkBuilder."
+ },
+ {
+  "id": 107,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Repeat of file-walk query, zero results; agent grepped read and symlink helpers."
+ },
+ {
+  "id": 108,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Ledger append_entry query, zero results; agent grepped body push_str in src/librarian/tools."
+ },
+ {
+  "id": 109,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "event_list derived-index query, zero results; agent grepped src/librarian/tools and read a derived test."
+ },
+ {
+  "id": 110,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Output buffer query returned src code only; agent reproducing a reported bug in output_buffer.rs."
+ },
+ {
+  "id": 111,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Workspace pin query returned code and tests; agent grepped read_only flag usage in src."
+ },
+ {
+  "id": 112,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent checking whether the index skips scratch/; all six results were scratch probe files, no archive."
+ },
+ {
+  "id": 113,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Re-query after reindex to verify scratch eviction; all results were src files."
+ },
+ {
+  "id": 114,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Second eviction query returned scratch files again; agent grepped client identifiers, no history sought."
+ },
+ {
+  "id": 115,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Post-reindex verification query; all results src files; agent recorded closure and committed."
+ },
+ {
+  "id": 116,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Git sync state query; agent grepped behind_commits and upstream machinery in src/retrieval."
+ },
+ {
+  "id": 117,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Tool health check after reconnect; results were src chunks for OutputGuard cap_items."
+ },
+ {
+  "id": 118,
+  "need": "find_live_doc",
+  "wanted_archived": "unclear",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "yes",
+  "evidence": "Query for Promote-when tracker entries in mode code returned only src; agent then ran ls on docs/trackers/archive path."
+ }
+]

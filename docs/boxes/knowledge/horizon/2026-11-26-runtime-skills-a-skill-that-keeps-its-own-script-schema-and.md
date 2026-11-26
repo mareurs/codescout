@@ -20,7 +20,7 @@ when: later
 - split them into 8 shards and sent 8 Haiku agents with one classification schema;
 - merged the answers and deduplicated by transcript file name and line (22 of the 136 were the same session copied into two profiles).
 
-The script, shards, schema and outputs sat in a scratchpad, which a reboot or cleanup can clear. The next usage question (for example the empty results of mode `full`, 4 of 21 calls) must rebuild all of it. The agents' verdicts also needed a spot-check at the bytes.
+The pieces are kept in `docs/research/data/2026-11-26-semantic-search-archive-usage/`: `extract.py` (the extractor and the pipeline steps in its docstring), `brief.txt` (the agent brief), `out_0.json` to `out_7.json` (raw agent output), `classified.jsonl` (merged verdicts, metadata only) and `aggregate.py` (the statistics; it reproduces the numbers). The raw extract and the shards hold transcript text, so they stay out of the repository and must be rebuilt by `extract.py`. The next usage question (for example the empty results of mode `full`, 4 of 21 calls) must rebuild all of it. The agents' verdicts also needed a spot-check at the bytes.
 
 **What is missing:** a repository place for such a skill with its persistence, and a way to re-run it incrementally (only the new transcripts). Also missing: how an agent finds it (progressive disclosure), and how it relates to `analyze-usage`, `reconnaissance` and the plugin skills.
 

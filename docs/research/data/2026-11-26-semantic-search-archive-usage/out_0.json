@@ -1,0 +1,155 @@
+[
+ {
+  "id": 0,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Subagent probed validate_merged_against_schema in augment.rs; live code search, no archive needed"
+ },
+ {
+  "id": 1,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Query about qdrant memory backend; agent then checks claude CLI flags; no closed-doc need"
+ },
+ {
+  "id": 2,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Duplicate of prior query with string limit returning 0 results; no closed-doc need"
+ },
+ {
+  "id": 3,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Tool-behaviour probe of limit refusal ran during verification; query is a test input, not a doc need"
+ },
+ {
+  "id": 4,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Repeat probe with offset=3 to verify pagination; test input, not a doc need"
+ },
+ {
+  "id": 5,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe with string args returning 0 results; verifying the server, not seeking documents"
+ },
+ {
+  "id": 6,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe with string args offset=3; verifying the server, not seeking documents"
+ },
+ {
+  "id": 7,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe limit=0 to check refusal message; verifying the server, not seeking documents"
+ },
+ {
+  "id": 8,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe limit=1000 to check clamp; verifying the server, not seeking documents"
+ },
+ {
+  "id": 9,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Nonsense query chocolate cake used as a probe of result scoring; no documents needed"
+ },
+ {
+  "id": 10,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe with nonexistent project_id to test error path; no documents needed"
+ },
+ {
+  "id": 11,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe with nonexistent project_id to test error path; no documents needed"
+ },
+ {
+  "id": 12,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Probe with empty query to test invalid input; no documents needed"
+ },
+ {
+  "id": 13,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Verification probe offset=0 with limit 3 after server activation; no documents needed"
+ },
+ {
+  "id": 14,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Verification probe offset=3 with limit 3; no documents needed"
+ },
+ {
+  "id": 15,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Verification probe limit=100 offset=401 to test refusal; no documents needed"
+ },
+ {
+  "id": 16,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Verification probe offset=-1 to test refusal; no documents needed"
+ }
+]

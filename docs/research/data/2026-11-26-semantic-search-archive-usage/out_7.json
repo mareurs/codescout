@@ -1,0 +1,155 @@
+[
+ {
+  "id": 119,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Agent greps src for include_archived and trackers/archive while testing the archive exclusion; archived hits are only checked, not used."
+ },
+ {
+  "id": 120,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "yes",
+  "evidence": "Code-mode search then ls of docs/trackers/archive/index-scope-default-ignores.md, a check for a closed tracker."
+ },
+ {
+  "id": 121,
+  "need": "other",
+  "wanted_archived": "unclear",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "yes",
+  "evidence": "Same query in full mode returned 3 archived trackers; agent then ls-checks archive/index-scope-default-ignores.md, hits not used."
+ },
+ {
+  "id": 122,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Verification after rebuild: Archived trackers still appear in semantic_search; hits only checked for exclusion, not used."
+ },
+ {
+  "id": 123,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Index verification probe; sqlite count of archive chunks is index state, not a history search."
+ },
+ {
+  "id": 124,
+  "need": "other",
+  "wanted_archived": "unclear",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Archived promote-when issue returned; agent runs sqlite count and dispatches a fix subagent, hit not used."
+ },
+ {
+  "id": 125,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Verifies index numbers for a live bug ledger entry; code-mode hits are source, no archive results."
+ },
+ {
+  "id": 126,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Eight archived session logs returned; next call greps the live bug ledger file, archive results ignored."
+ },
+ {
+  "id": 127,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Subagent looks up format_compact usages in src/tools/core via grep and read_file; source-level locate."
+ },
+ {
+  "id": 128,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Repeat of format_compact source lookup with grep and read_file on types.rs; no archive results."
+ },
+ {
+  "id": 129,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Index reachability probe: deep-content query on issue-clusters; agent confirms index health, no history wanted."
+ },
+ {
+  "id": 130,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Derive catalog document id from path: code search returns identity/index.rs and doc_ref.rs; no archive hits."
+ },
+ {
+  "id": 131,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Retry of id 130 with limit as string, returned zero results; same code-locate goal, no archive hits."
+ },
+ {
+  "id": 132,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Locate guide ledger principal in server and guide code; agent then symbols server.rs; no archive hits."
+ },
+ {
+  "id": 133,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Locate stringified-JSON argument coercion in tests and server; agent then queries usage.db; no archive hits."
+ },
+ {
+  "id": 134,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Locate worktree write guard; agent then reads guards.rs symbols and references; no archive hits."
+ },
+ {
+  "id": 135,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Probe of markdown retrieval: deep sentence searched in full mode; archive hits not used, agent checks index code paths."
+ }
+]

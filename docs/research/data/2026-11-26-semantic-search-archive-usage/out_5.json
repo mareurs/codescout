@@ -1,0 +1,155 @@
+[
+ {
+  "id": 85,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent greps src/server.rs for recorded_session next; needs live code, no archive hits"
+ },
+ {
+  "id": 86,
+  "need": "find_history",
+  "wanted_archived": "yes",
+  "archive_used": "unclear",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Query asks why local-embed is opt-in; post never cites the archived default-build doc"
+ },
+ {
+  "id": 87,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent greps src/server.rs for cc_session_id and reads lines 1490-1710"
+ },
+ {
+  "id": 88,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent greps src/librarian/tools for event_list derived-index logic and reads code"
+ },
+ {
+  "id": 89,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent reads symbols of src/memory/anchors.rs to design staleness triggers"
+ },
+ {
+  "id": 90,
+  "need": "find_history",
+  "wanted_archived": "unclear",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Seeks a residual bug entry for supersession chain; reads live residual tracker next"
+ },
+ {
+  "id": 91,
+  "need": "find_history",
+  "wanted_archived": "unclear",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Top hit is live residual tracker entry for supersession bug; agent reads it"
+ },
+ {
+  "id": 92,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent reads test and server SIGTERM exit-record code before forming a theory"
+ },
+ {
+  "id": 93,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent times the write path and queries usage.db; a live measurement task"
+ },
+ {
+  "id": 94,
+  "need": "explore_concept",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Agent opens live local-semantic-evaluator-design.md; archived experiments tracker hit ignored"
+ },
+ {
+  "id": 95,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent greps reindex.rs for augmentation restore; counts docs/research md files"
+ },
+ {
+  "id": 96,
+  "need": "other",
+  "wanted_archived": "no",
+  "archive_used": "no",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Agent uses hits to test index coverage of markdown; archive hits not relied on"
+ },
+ {
+  "id": 97,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent reads guide-routing code in src/server.rs and tools/core/types.rs"
+ },
+ {
+  "id": 98,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent checks failed CI job and reads merge_worktree implementation; no history search"
+ },
+ {
+  "id": 99,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent greps merge_worktree.rs for DELETE and set_status; live code"
+ },
+ {
+  "id": 100,
+  "need": "locate_code",
+  "wanted_archived": "no",
+  "archive_used": "na",
+  "archive_misled": "na",
+  "followup_for_history": "no",
+  "evidence": "Agent reads extract_json_path body in file_summary.rs; live code"
+ },
+ {
+  "id": 101,
+  "need": "find_history",
+  "wanted_archived": "yes",
+  "archive_used": "unclear",
+  "archive_misled": "no",
+  "followup_for_history": "no",
+  "evidence": "Duplicate of record 86 (same line 2192, identical post); same reasoning"
+ }
+]
