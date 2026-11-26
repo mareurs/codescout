@@ -48,6 +48,11 @@ pub(crate) enum GuideDeliveryShape {
     /// because `Whole`'s "do not re-call" would forbid the fetch the short body
     /// recommends (context-injection-session-log F-20).
     Short,
+    /// The session opener's REMINDER, shipped after a server restart in place of the whole
+    /// guide: the conversation survived, so the model holds the guide. The topic IS stamped;
+    /// like `Short`, the hint points at the full guide. A shape of its own keeps restarts
+    /// countable apart from `Whole` re-sends in `usage.db`.
+    Reminder,
 }
 
 /// Largest guide block (wrapper included) the server will auto-inject whole.
@@ -123,6 +128,10 @@ pub(crate) fn inject_hint(val: &mut Value, topic: &str, shape: GuideDeliveryShap
             "First call this session for topic '{topic}'. Its short subagent form \
              is below; call `get_guide(\"{topic}\")` for the full guide."
         ),
+        GuideDeliveryShape::Reminder => format!(
+            "First call after a server restart, for topic '{topic}'. A reminder is below; \
+             call `get_guide(\"{topic}\")` for the full guide."
+        ),
     };
     if let Some(obj) = val.as_object_mut() {
         obj.insert("_guide_hint".to_string(), Value::String(text));
@@ -174,6 +183,21 @@ pub(crate) fn subagent_opener_block(topic: &str) -> Content {
          {body}\n\
          \n\
          <!-- end auto-injected get_guide('{topic}') subagent -->"
+    );
+    trailing_block(wrapped)
+}
+
+/// The session opener's reminder block for a restart: [`crate::prompts::REMINDER_OPENING_BODY`]
+/// under its own marker. Like [`subagent_opener_block`], it keeps the
+/// `auto-injected get_guide('{topic}')` prefix; the word `reminder` after the topic tells it
+/// from the whole and the subagent forms.
+pub(crate) fn reminder_opener_block(topic: &str) -> Content {
+    let body = crate::prompts::REMINDER_OPENING_BODY.trim_end();
+    let wrapped = format!(
+        "<!-- auto-injected get_guide('{topic}') reminder — first call after a server restart. \
+         get_guide('{topic}') returns the full guide. -->\n\
+         {body}\n\
+         <!-- end auto-injected get_guide('{topic}') reminder -->"
     );
     trailing_block(wrapped)
 }

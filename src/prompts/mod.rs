@@ -679,6 +679,14 @@ pub const SESSION_OPENING_GUIDE: &str = "project-activation-bootstrap";
 pub const SUBAGENT_OPENING_BODY: &str =
     include_str!("guides/project-activation-bootstrap-subagent.md");
 
+/// The session opener's REMINDER body: what a model gets after a server restart, in place of
+/// the whole guide. The restart keeps the conversation, so the model still holds the guide;
+/// the reminder names the first step and the recon rule. An explicit
+/// `get_guide("project-activation-bootstrap")` still returns the full guide.
+/// docs/superpowers/specs/2026-11-26-guide-resend-on-restart-design.md
+pub const REMINDER_OPENING_BODY: &str =
+    include_str!("guides/project-activation-bootstrap-reminder.md");
+
 /// Return the compiled-in markdown body for a `get_guide(topic)` topic.
 /// `None` for unknown topics — callers that need a hard-fail should match
 /// `None` themselves; `GetGuide::call` wraps `None` into a
@@ -2066,6 +2074,7 @@ mod tests {
             "src/prompts/source.md",
             "src/prompts/guides/project-activation-bootstrap.md",
             "src/prompts/guides/project-activation-bootstrap-subagent.md",
+            "src/prompts/guides/project-activation-bootstrap-reminder.md",
             "src/prompts/guides/scribe.md",
             "src/prompts/guides/tracker-conventions.md",
             "src/prompts/memory-templates.md",

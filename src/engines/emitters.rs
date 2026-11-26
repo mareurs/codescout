@@ -39,7 +39,7 @@
 use super::coordinator::{Emission, Emitted, PostCtx};
 use crate::librarian::lifecycle::anchored::AnchoredEntry;
 use crate::tools::guide_emit::{
-    guide_block, guide_blocks_for, subagent_opener_block, GuideDeliveryShape,
+    guide_block, guide_blocks_for, reminder_opener_block, subagent_opener_block, GuideDeliveryShape,
 };
 use crate::tools::guide_ledger::GuideLedger;
 
@@ -48,9 +48,12 @@ use crate::tools::guide_ledger::GuideLedger;
 /// diverges the moment `GuideLedger::re_arm` removes just that topic.
 ///
 /// A SUBAGENT's call (`GuideLedger::caller_is_subagent`) gets the short body under its
-/// own marker and `GuideDeliveryShape::Short`; every other call gets the whole guide,
-/// unchanged. Both stamp the same bare topic key, so an explicit
-/// `get_guide("project-activation-bootstrap")` is unaffected by which one shipped.
+/// own marker and `GuideDeliveryShape::Short`; it leaves the restart flag for the main
+/// conversation. The first call after a server restart (`GuideLedger::take_restart_reminder`)
+/// gets the reminder and `GuideDeliveryShape::Reminder`: the conversation survived, so the
+/// model holds the guide. Every other call gets the whole guide, unchanged. All three stamp
+/// the same bare topic key, so an explicit `get_guide("project-activation-bootstrap")` is
+/// unaffected by which one shipped.
 pub(crate) fn emit_session_opener(_ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
     let topic = crate::prompts::SESSION_OPENING_GUIDE;
     if ledger.contains(topic) {
@@ -61,6 +64,14 @@ pub(crate) fn emit_session_opener(_ctx: &PostCtx<'_>, ledger: &mut GuideLedger) 
         return Emitted::Claimed(Emission {
             hint: Some((topic.to_string(), GuideDeliveryShape::Short)),
             blocks: vec![subagent_opener_block(topic)],
+            ..Default::default()
+        });
+    }
+    if ledger.take_restart_reminder() {
+        ledger.insert(topic.to_string());
+        return Emitted::Claimed(Emission {
+            hint: Some((topic.to_string(), GuideDeliveryShape::Reminder)),
+            blocks: vec![reminder_opener_block(topic)],
             ..Default::default()
         });
     }
@@ -280,6 +291,69 @@ mod tests {
         assert!(
             ledger.contains(topic),
             "the short form stamps the same bare topic key as the whole one"
+        );
+    }
+
+    #[test]
+    fn a_restart_gets_the_reminder_once_not_the_whole_guide() {
+        let mut ledger = GuideLedger::default();
+        ledger.set_restart_reminder(true);
+        let v = json!({});
+        let topic = crate::prompts::SESSION_OPENING_GUIDE;
+
+        let Emitted::Claimed(got) = emit_session_opener(&ctx(&v, Some("t.a")), &mut ledger) else {
+            panic!("the first call after a restart must open the session");
+        };
+        let (hint_topic, shape) = got.hint.expect("the opener must produce a hint");
+        assert_eq!(hint_topic, topic);
+        assert!(
+            matches!(shape, GuideDeliveryShape::Reminder),
+            "a restart's opener must report the Reminder shape, distinct from Whole and Short"
+        );
+        let text = got.blocks[0]
+            .as_text()
+            .map(|t| t.text.clone())
+            .expect("text block");
+        assert_eq!(
+            text,
+            reminder_opener_block(topic).as_text().unwrap().text,
+            "the block is the reminder under its own marker"
+        );
+        assert!(
+            text.contains("memory(action=\"list\")"),
+            "the reminder names the first step: {text}"
+        );
+        assert!(
+            !text.contains("## Verify at the bytes"),
+            "the whole guide must not ship with the reminder"
+        );
+        assert!(ledger.contains(topic), "the reminder stamps the bare topic");
+        assert!(
+            matches!(
+                emit_session_opener(&ctx(&v, Some("t.a")), &mut ledger),
+                Emitted::Declined
+            ),
+            "the reminder ships once"
+        );
+    }
+
+    #[test]
+    fn a_subagent_does_not_use_up_the_restart_reminder() {
+        let mut ledger = GuideLedger::default();
+        ledger.set_restart_reminder(true);
+        ledger.set_caller_is_subagent(true);
+        let v = json!({});
+
+        let Emitted::Claimed(got) = emit_session_opener(&ctx(&v, Some("t.a")), &mut ledger) else {
+            panic!("a subagent's first call must open the session");
+        };
+        assert!(matches!(
+            got.hint.expect("hint").1,
+            GuideDeliveryShape::Short
+        ));
+        assert!(
+            ledger.take_restart_reminder(),
+            "the flag belongs to the main conversation, not to the subagent that called first"
         );
     }
 

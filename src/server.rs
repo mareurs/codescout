@@ -543,23 +543,26 @@ impl CodeScoutServer {
             ),
         }));
         // A non-empty ledger at construction means a prior server already served
-        // this conversation. Either this is a reconnect against the same project
-        // (re-arming the bootstrap costs one re-send) or against a different one
-        // (re-arming is exactly right, and closes the suppression Phase A
-        // knowingly created when it dropped the project from the ledger key —
-        // see the guide-ledger-phase-c-rearm plan, Task 4).
+        // this conversation. The model still holds the bootstrap guide from before
+        // the restart, whichever project this server starts against, so the opener
+        // ships a short reminder (`restart_reminder`), not the whole guide again.
+        // The bootstrap is still re-armed: a different project reaches the model
+        // through the reminder's "load what this project knows".
         //
         // Deliberately NOT a root comparison: nothing persists the root a session
         // was last seen with (`GuideLedger::persist` serializes only `emitted`),
         // and adding one means a third on-disk shape plus migration from two
-        // predecessors. See the plan's Ruling 2.
+        // predecessors. See the plan's Ruling 2. The flag is not persisted either.
         {
             let mut led = guide_hints_emitted.lock();
             if !led.is_empty() {
+                let held_opener = led.contains(crate::prompts::SESSION_OPENING_GUIDE);
                 led.re_arm(
                     PROJECT_SCOPED,
                     crate::tools::guide_ledger::RearmCause::ProjectSwitch,
                 );
+                // Only a model that was shown the opener can be reminded of it.
+                led.set_restart_reminder(held_opener);
             }
         }
         let resources = Arc::new(tokio::sync::RwLock::new(Arc::new(
@@ -15452,15 +15455,32 @@ mod guide_hint_tests {
             .expect("dispatch ok");
         assert!(
             content_carries_guide_body(&result2.content, crate::prompts::SESSION_OPENING_GUIDE),
-            "the new project's server must re-send the bootstrap guide on its first call"
+            "the new project's server must open the session on its first call"
+        );
+        // The conversation survived the restart, so the model holds the guide: it gets the
+        // reminder, not the whole guide again (the guide text is project-agnostic).
+        let text2: String = result2
+            .content
+            .iter()
+            .filter_map(|c| c.as_text())
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text2.contains("get_guide('project-activation-bootstrap') reminder"),
+            "a restart ships the reminder: {text2}"
+        );
+        assert!(
+            !text2.contains("get_guide('project-activation-bootstrap') — first call this session"),
+            "a restart must not re-send the whole guide"
         );
     }
 
     #[tokio::test]
     /// The accepted cost of Ruling 2, pinned so it is a decision and not a
     /// surprise: a SAME-project reconnect also re-arms the bootstrap — one
-    /// guide body re-sent per `/mcp` reconnect, deliberately, rather than
-    /// persisting a project root and a third on-disk ledger shape. The second
+    /// short reminder (not the whole guide) per `/mcp` reconnect, deliberately,
+    /// rather than persisting a project root and a third on-disk ledger shape. The second
     /// assertion is what keeps this honest: if the startup path used `clear()`
     /// instead of `re_arm()`, the first assertion alone would not notice —
     /// only the survival of a tool-contract topic tells the two apart.
@@ -15519,6 +15539,35 @@ mod guide_hint_tests {
             server2.live_ledger().lock().contains("librarian"),
             "a re-arm must not touch tool-contract topics the model already holds \
              — if this fails, the startup path used clear() instead of re_arm()"
+        );
+        // The first call after the reconnect ships the reminder, once, not the whole guide.
+        let first = server2
+            .call_tool_by_name("tree", json!({"path": "."}))
+            .await
+            .expect("dispatch ok");
+        let first_text: String = first
+            .content
+            .iter()
+            .filter_map(|c| c.as_text())
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            first_text.contains("get_guide('project-activation-bootstrap') reminder"),
+            "a same-project restart ships the reminder: {first_text}"
+        );
+        assert!(
+            !first_text
+                .contains("get_guide('project-activation-bootstrap') — first call this session"),
+            "a same-project restart must not re-send the whole guide"
+        );
+        let second = server2
+            .call_tool_by_name("tree", json!({"path": "."}))
+            .await
+            .expect("dispatch ok");
+        assert!(
+            !content_carries_guide_body(&second.content, crate::prompts::SESSION_OPENING_GUIDE),
+            "the reminder ships once"
         );
     }
 
