@@ -1,7 +1,7 @@
-//! `doc(link)` over the derived index (E6b Task 11: R12, R17, R26). On an opted-in checkout both ends
-//! resolve over the derived index in one read; every refusal that needs no row runs first; then the
-//! files (a `supersedes` link's destination status, then the relation line in the source) with no
-//! catalog lock held; then each end of the `artifact_link` row gets its row through
+//! `doc(link)` over the derived index (E6b Task 11: R12, R17, R26). On an opted-in checkout both
+//! ends resolve over the derived index in one read; every refusal that needs no row runs first;
+//! then the files (a `supersedes` link's destination status, then the relation line in the source)
+//! with no catalog lock held; then each end of the `artifact_link` row gets its row through
 //! `ensure_old_row` and one short transaction records the link. A failed row write puts the source
 //! back and says the destination already changed. No refusal names an absolute path or `reindex`.
 

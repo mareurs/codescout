@@ -151,9 +151,9 @@ async fn timemachine_full_chain() {
     // records its rows and writes no text twin, so the file keeps the mtime the review is judged
     // against. This avoids the open bug
     // 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is: on any other home
-    // document the twin of an event is written after the event's timestamp, so the file is newer
-    // than the `reviewed` event written with it and the document reads `stale`. The test
-    // `a_reviewed_event_on_a_plain_document_leaves_it_fresh` below asks for the correct answer.
+    // document the twin of an event is written after the event's timestamp, so the file can be
+    // newer than the `reviewed` event written with it and the document read `stale`. The test
+    // `a_plain_document_reads_stale_after_its_review_known_wrong` below pins that answer.
     let tracker_id = create_artifact(&ctx, "CLAUDE.md", "tracker", "Pivot Tracker").await;
     let spec_id = create_artifact(&ctx, "spec.md", "spec", "Design Spec").await;
     let writer = opted_in_session(&ctx, &root);
@@ -670,12 +670,15 @@ async fn timemachine_full_chain() {
     );
 }
 
-// The open bug 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is, asked on a
-// plain document of an opted-in checkout: after a `reviewed` event the document reads `fresh`.
-// Ignored until the bug is fixed; remove the `ignore` in the fix commit.
+// This test asserts a defect: the open bug
+// 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is. It goes red when the bug
+// is fixed, and is flipped to `fresh` in the fix commit. If the entry closes `wontfix`, `stale` is
+// the intended answer and the test is renamed. A `note` after the review writes its text twin into
+// the document, which moves the file's mtime past the review; the sleep makes that so on every run
+// (a single `reviewed` event is stale only when its own twin lands in a later millisecond).
+// `latest_reviewed_at` reads only `reviewed` events, so the note is not a review.
 #[tokio::test]
-#[ignore = "bug 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is"]
-async fn a_reviewed_event_on_a_plain_document_leaves_it_fresh() {
+async fn a_plain_document_reads_stale_after_its_review_known_wrong() {
     let tmp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let ctx = mk_ctx(root.clone());
@@ -688,16 +691,22 @@ async fn a_reviewed_event_on_a_plain_document_leaves_it_fresh() {
     )
     .await
     .expect("reviewed event should succeed");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    event_create::call(
+        &writer,
+        json!({"artifact_id": id, "kind": "note", "payload": {"text": "after the review"}}),
+    )
+    .await
+    .expect("note event should succeed");
 
     let got = get::call(&ctx, json!({"id": id}))
         .await
         .expect("artifact_get should succeed");
     assert_eq!(
         got["freshness"].as_str().unwrap_or(""),
-        "fresh",
-        "REPRODUCTION of the open freshness bug named in the ignore reason: expected RED until the \
-         fix lands. Expected failure: freshness `stale`, because the text twin of the reviewed \
-         event is written after the event's timestamp. A DIFFERENT failure here is not this; treat \
-         it as unexplained. got: {got}"
+        "stale",
+        "KNOWN-WRONG for 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is: \
+         asserts today's `stale`. `fresh` here means the bug is fixed: flip this assertion to \
+         `fresh` and close the entry. Any other value is unexplained. got: {got}"
     );
 }
