@@ -46,3 +46,11 @@ Both Codex arms answered both cases correctly on the rubric. Claude Code's termi
 ## Closed
 
 First-search adoption changed in both Codex pairs. Navigation time and call-count improvements did not replicate across the two cases. Claude Code already used semantic search in both controls.
+
+## Codex request delivery after the server rebuild
+
+On 2026-11-27, the installed CodeScout binary from `8a4ce27f3` returned the deployed rule in `initialize.instructions`. Two fresh authenticated Codex `0.172.0` CLI controls reused the original neutral task prompts. Each started with native `rg` and recorded zero semantic calls.
+
+A disposable Codex profile directed requests to a loopback-only Responses fixture. The fixture captured positions and item types, with no raw request saved. In the unmodified run, the rule was absent from the complete first request. After the fixture supplied a semantic tool-discovery call, the rule appeared in the second request at `input.8.tools.0.description`, in `tool_search_output`, as the CodeScout namespace description. A temporary `developer_instructions` override carried the rule in the first request at `input.2.content.0.text`, with role `developer`. This position comparison is from a local model-provider fixture. Authenticated navigation was observed in separate runs.
+
+The same two authenticated tasks then ran with that per-invocation override and byte-identical task text. Both used `semantic_search` as their first source-search call and returned the target file at rank 1. Total navigation remained six calls for command observation and eight for memory staleness. This is one observed pair per task. The existing placement claim and its limits still apply. Evidence and launchers are local under `/tmp/codescout-codex-context-proof.odrgJOAD`.
