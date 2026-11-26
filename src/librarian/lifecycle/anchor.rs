@@ -107,7 +107,7 @@ fn join_lines<T: fmt::Display>(lines: &[T]) -> String {
 
 /// Parse `path`, `path#name_path` or `path.md#heading`. The text is split at the first `#`; a
 /// `.md` path with a fragment is a heading, any other path with a fragment is a symbol, no `#` is
-/// the whole file.
+/// the whole file. A `./`, a doubled `/` or an inner `/./` in the path is dropped: one file, one spelling.
 pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
     let (path, fragment) = match s.split_once('#') {
         Some((p, f)) => (p, Some(f)),
@@ -131,7 +131,14 @@ pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
             "`{path}` has whitespace in the path"
         )));
     }
-    let path = path.to_string();
+    let path = path
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    if path.is_empty() {
+        return Err(AnchorError::BadForm(format!("`{s}` has an empty path")));
+    }
     match fragment {
         None => Ok(AnchorTarget::File { path }),
         Some(f) if f.trim().is_empty() => Err(AnchorError::BadForm(format!(
@@ -378,7 +385,10 @@ pub fn prepare(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareEr
     let mut seen = std::collections::HashSet::new();
     targets
         .iter()
-        .filter(|raw| seen.insert(raw.as_str()))
+        // One file spelled two ways is one anchor: the key is the parsed spelling when it parses.
+        .filter(|raw| {
+            seen.insert(parse_target(raw).map_or_else(|_| (*raw).clone(), |t| t.to_string()))
+        })
         .map(|raw| prepare_one(root, &real_root, ignore.as_ref(), &door, raw))
         .collect()
 }
@@ -913,6 +923,36 @@ mod prepare_tests {
             assert_eq!(Anchor::parse(&anchor.render()).as_ref(), Some(anchor));
         }
         assert_eq!(prepare(&root, &[]).unwrap(), Vec::new());
+    }
+
+    // mutation: pass a `./` or `//` spelling on to git, which does not match it as a literal pathspec
+    // (the file then reads as untracked).
+    #[test]
+    fn prepare_reads_a_dot_or_doubled_slash_spelling_as_the_plain_path() {
+        let (_tmp, root) = repo();
+        let plain = prepare(&root, &["src/lib.rs#alpha".to_string()]).unwrap();
+        for spelled in [
+            "./src/lib.rs#alpha",
+            "src//lib.rs#alpha",
+            "src/./lib.rs#alpha",
+        ] {
+            let got =
+                prepare(&root, &[spelled.to_string()]).unwrap_or_else(|e| panic!("{spelled}: {e}"));
+            assert_eq!(got, plain, "{spelled}");
+            assert_eq!(got[0].target.to_string(), "src/lib.rs#alpha", "{spelled}");
+        }
+        // Two spellings of one file are one anchor, the first spelling's place kept.
+        let got = prepare(
+            &root,
+            &["./scripts/g.sh".to_string(), "scripts/g.sh".to_string()],
+        )
+        .unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        // A path that is only dots and slashes names nothing.
+        assert!(matches!(
+            parse_target("./").unwrap_err(),
+            AnchorError::BadForm(_)
+        ));
     }
 
     #[test]
