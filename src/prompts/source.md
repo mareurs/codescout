@@ -18,7 +18,7 @@ codescout MCP — code intelligence.
 ## Search/Edit decision quickref
 
 - Know name → symbols(name=X) | symbol_at(path, line, col)
-- Know concept → semantic_search(query)
+- If you know what the code does but don’t know its name, start with `semantic_search`. Use a short phrase naming the feature and what changes, then verify the candidate in source.
 - Exact string/regex → grep(pattern, glob, mode="files")
 - Who calls X → references(symbol, path) — NOT grep
 - Structural code edit → edit_code | Text/import edit → edit_file
