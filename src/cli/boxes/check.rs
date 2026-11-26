@@ -39,6 +39,7 @@ use crate::librarian::lifecycle::collection::{
 };
 use crate::librarian::lifecycle::log::log_disagreement;
 use crate::librarian::lifecycle::relations::relation_labels;
+use crate::librarian::lifecycle::schema::CollectionSchema;
 
 /// The status `promote` writes, and the label of the line that names where the entry went.
 const PROMOTED: &str = "promoted";
@@ -204,6 +205,31 @@ fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String
         .collect()
 }
 
+/// The readme findings about `judged_kinds`: a kind that `anchored_kinds` does not list cannot be
+/// judged, and a box that judges a kind but declares neither ending status keeps every entry in
+/// force. A box that sets no `judged_kinds` has none.
+fn judged_kind_problems(schema: &CollectionSchema) -> Vec<String> {
+    let mut problems: Vec<String> = schema
+        .unjudgeable()
+        .into_iter()
+        .map(|kind| {
+            format!(
+                "judged_kinds lists `{kind}`, which anchored_kinds does not list: the box cannot judge it; add it to anchored_kinds or remove it"
+            )
+        })
+        .collect();
+    let ends = ["superseded", "dropped"]
+        .iter()
+        .any(|status| schema.statuses.contains_key(*status));
+    if !schema.judged_kinds.is_empty() && !ends {
+        problems.push(format!(
+            "the box judges {} but declares neither `superseded` nor `dropped` among its statuses: no entry ever leaves force",
+            schema.judged_kinds.join(", ")
+        ));
+    }
+    problems
+}
+
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     target_name(key).map_err(|e| anyhow!(e))?;
@@ -214,6 +240,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         .iter()
         .map(ToString::to_string)
         .collect();
+    problems.extend(judged_kind_problems(loaded.schema()));
     let log_disagreements = loaded
         .tree
         .collections
@@ -958,6 +985,64 @@ mod tests {
             text.lines().next().unwrap(),
             "check: l (docs/boxes/l/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders."
         );
+    }
+
+    /// A box `l` with the readme `entry_kinds`, `judged`, `statuses` lines and `anchored_kinds: [law]`.
+    fn judging_readme(entry_kinds: &str, judged: &str, statuses: &str) -> String {
+        format!(
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: {entry_kinds}\nanchored_kinds: [law]\n{judged}statuses: {statuses}\ninitial_status: new\n---\nBody.\n"
+        )
+    }
+
+    #[test]
+    fn a_judged_kind_outside_anchored_kinds_is_a_finding_and_the_box_still_loads() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &judging_readme(
+                "[law, note]",
+                "judged_kinds: [note]\n",
+                "{new: open, superseded: terminal, dropped: terminal}",
+            ),
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
+        assert!(
+            f.problems[0].contains("judged_kinds") && f.problems[0].contains("note"),
+            "{:?}",
+            f.problems
+        );
+    }
+
+    #[test]
+    fn a_box_that_judges_a_kind_and_declares_neither_ending_status_is_a_finding() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &judging_readme(
+                "[law]",
+                "judged_kinds: [law]\n",
+                "{new: open, done: terminal}",
+            ),
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
+        assert!(
+            f.problems[0].contains("superseded") && f.problems[0].contains("dropped"),
+            "{:?}",
+            f.problems
+        );
+    }
+
+    #[test]
+    fn a_box_without_judged_kinds_gets_neither_finding() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &judging_readme("[law]", "", "{new: open, done: terminal}"),
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.problems.is_empty(), "{:?}", f.problems);
     }
 
     /// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.

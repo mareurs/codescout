@@ -31,7 +31,7 @@ A script with a core name never answers to that name, with one exception: `check
 ## The files of an entry
 
 An entry owns files in two folders of its collection: `files/<entry-key>/` is committed with the entry, `.hidden/<entry-key>/` never is. `add --attach F` and `edit <entry> --attach F` copy a file in; `--hidden` picks `.hidden/`. When git does not ignore `.hidden/`, `box new`, the skeleton, the first `--attach --hidden`, and a `promote` that moves hidden files add the root `.gitignore` line `.hidden/` and print its commit line. A script kept in either folder runs with `codescout py <path>`; it is no verb. `promote` moves the files with the entry, `end` leaves them where they are, and `check` reports a `files/` folder with no entry and a broken `files/` link.
-A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a collection. The readme key `memory_kinds` (default `[memory]`) names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another collection reaches a memory only through `[[key]]` links.
+A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a collection. The readme key `memory_kinds` (default `[memory]`) names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another collection reaches a memory only through `[[key]]` links. The readme key `judged_kinds` (default `[decision]`) names the anchored kinds that `check`, the hot view, the open view and `codescout box <key> decisions` judge by their anchors (laws: `[law, gotcha]`).
 
 ## Making a box
 

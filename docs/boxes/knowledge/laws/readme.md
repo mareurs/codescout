@@ -12,6 +12,9 @@ entry_kinds:
 - gotcha
 hot_cap: 12
 initial_status: new
+judged_kinds:
+- law
+- gotcha
 key_style: name
 memory_kinds:
 - law
