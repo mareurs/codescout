@@ -487,7 +487,7 @@ mod rerank_gate_tests {
 }
 
 #[cfg(test)]
-mod dim_guard_tests {
+pub(crate) mod dim_guard_tests {
     use super::*;
     use crate::retrieval::client::RetrievalClient;
     use crate::retrieval::code_store::CodeVectorStore;
@@ -643,7 +643,7 @@ mod dim_guard_tests {
         }
     }
 
-    pub(super) fn client_with_store_and_embedder(
+    pub(crate) fn client_with_store_and_embedder(
         store: Arc<dyn CodeVectorStore>,
         embedder: Arc<dyn CodeEmbedder>,
         model_dim: Option<usize>,

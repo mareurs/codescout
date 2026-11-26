@@ -735,7 +735,7 @@ impl Tool for SemanticSearch {
 }
 
 /// Everything `SemanticSearch::call` resolves before it builds the retrieval client.
-struct Prepared {
+pub(super) struct Prepared {
     query: String,
     limit: usize,
     limit_note: Option<String>,
@@ -748,7 +748,7 @@ struct Prepared {
 
 /// Parse and resolve the request. Reads no embedder or store, so a test can call it
 /// and hand `execute` a client of its own.
-async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<Prepared> {
+pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<Prepared> {
     let query = crate::tools::require_str_param(input, "query")?;
     if query.trim().is_empty() {
         return Err(crate::tools::RecoverableError::with_hint(
@@ -863,7 +863,7 @@ async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<Prepared> {
 }
 
 /// Run the search with the given client and shape the response.
-async fn execute(
+pub(super) async fn execute(
     input: &Value,
     ctx: &ToolContext,
     client: &crate::retrieval::client::RetrievalClient,

@@ -12,6 +12,8 @@ pub use index::{Index, IndexProject, IndexStatus};
 pub use semantic_search::SemanticSearch;
 
 #[cfg(test)]
+mod semantic_search_wiring_tests;
+#[cfg(test)]
 mod tests;
 // The fixture's `[embeddings] url` needs the HTTP embed transport; the lean lane has none.
 #[cfg(all(test, feature = "remote-embed"))]

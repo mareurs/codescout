@@ -1,0 +1,204 @@
+//! `SemanticSearch` driven end to end with an injected client: the real `prepare` and
+//! `execute`, a real sqlite-vec store and a fixed-vector embedder. Only the
+//! `RetrievalClient::from_env` call in `call` is replaced, so no process env is read.
+//!
+//! The fixture is a real linked git worktree of a real repository: the no-delta-index
+//! fallback asks git for the paths that changed since main's indexed commit.
+
+use super::semantic_search::{execute, prepare};
+use crate::agent::Agent;
+use crate::lsp::LspManager;
+use crate::retrieval::code_store::CodeVectorStore;
+use crate::retrieval::embedder::{BatchEmbedder, CodeEmbedder, EmbedOutput, SparseVector};
+use crate::retrieval::payload::CodePayload;
+use crate::retrieval::search::dim_guard_tests::client_with_store_and_embedder;
+use crate::retrieval::sqlite_code_store::SqliteVecCodeStore;
+use crate::tools::ToolContext;
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const PROJECT: &str = "proj";
+const CHANGED: &str = "src/changed.rs";
+const LIVE: &str = "src/live.rs";
+const ARCHIVED: &str = "docs/archive/old.md";
+
+struct ConstEmbedder;
+
+#[async_trait]
+impl BatchEmbedder for ConstEmbedder {
+    async fn embed_batch_dyn(&self, _texts: &[String]) -> anyhow::Result<Vec<EmbedOutput>> {
+        unreachable!("ConstEmbedder answers embed_one only")
+    }
+}
+
+#[async_trait]
+impl CodeEmbedder for ConstEmbedder {
+    async fn embed_one(&self, _text: &str) -> anyhow::Result<EmbedOutput> {
+        Ok(EmbedOutput {
+            dense: vec![1.0, 0.0, 0.0],
+            sparse: SparseVector {
+                indices: Vec::new(),
+                values: Vec::new(),
+            },
+        })
+    }
+    async fn embed_dense_one(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        unreachable!("ConstEmbedder answers embed_one only")
+    }
+    async fn embed_document_one(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        unreachable!("ConstEmbedder answers embed_one only")
+    }
+    fn known_dim(&self) -> Option<usize> {
+        None
+    }
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    wt: PathBuf,
+    store_dir: PathBuf,
+}
+
+fn commit_all(repo: &git2::Repository) {
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("t", "t@example.invalid").unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+        .unwrap();
+}
+
+/// Main checkout `<tmp>/proj` with one commit and an index sidecar naming it, plus a
+/// linked worktree `<tmp>/wt` that has edited `CHANGED` and has no delta index.
+fn linked_worktree_with_main_index() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join(PROJECT);
+    let repo = git2::Repository::init(&main).unwrap();
+    for (file, body) in [
+        (
+            ".codescout/project.toml",
+            format!("[project]\nname = \"{PROJECT}\"\nlanguages = [\"rust\", \"markdown\"]\n"),
+        ),
+        (LIVE, "fn live() {}\n".to_string()),
+        (CHANGED, "fn before() {}\n".to_string()),
+        (ARCHIVED, "# old\n".to_string()),
+    ] {
+        let path = main.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    commit_all(&repo);
+    crate::retrieval::index_state::write_index_state(&main).unwrap();
+
+    let wt = dir.path().join("wt");
+    repo.worktree("wtname", &wt, None).unwrap();
+    std::fs::write(wt.join(CHANGED), "fn after() {}\n").unwrap();
+
+    let store_dir = dir.path().join("store");
+    Fixture {
+        _dir: dir,
+        wt,
+        store_dir,
+    }
+}
+
+async fn seed(store: &SqliteVecCodeStore, file: &str, language: &str) {
+    let payload = CodePayload {
+        project_id: PROJECT.into(),
+        file_path: file.into(),
+        language: language.into(),
+        start_line: 1,
+        end_line: 2,
+        ast_header: String::new(),
+        content: format!("content of {file}"),
+        content_hash: "h1".into(),
+        last_indexed_commit: String::new(),
+        chunk_id: format!("{PROJECT}:{file}:h1"),
+    };
+    let embedding = EmbedOutput {
+        dense: vec![1.0, 0.0, 0.0],
+        sparse: SparseVector {
+            indices: vec![],
+            values: vec![],
+        },
+    };
+    store
+        .upsert_chunks("code_chunks", &[(payload, embedding)])
+        .await
+        .unwrap();
+}
+
+async fn ctx_for(root: &Path) -> ToolContext {
+    let agent = Agent::new(Some(root.to_path_buf())).await.unwrap();
+    ToolContext {
+        agent,
+        lsp: LspManager::new_arc(),
+        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    }
+}
+
+/// Run the real tool body from the fixture worktree with main's chunks in the store.
+async fn search(fx: &Fixture, extra: Value) -> Value {
+    let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
+    seed(&store, LIVE, "rust").await;
+    seed(&store, CHANGED, "rust").await;
+    seed(&store, ARCHIVED, "markdown").await;
+    let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    let ctx = ctx_for(&fx.wt).await;
+    let mut input = json!({ "query": "anything", "mode": "full" });
+    for (k, v) in extra.as_object().unwrap() {
+        input[k] = v.clone();
+    }
+    let prepared = prepare(&input, &ctx).await.unwrap();
+    execute(&input, &ctx, &client, prepared).await.unwrap()
+}
+
+fn files(out: &Value) -> Vec<String> {
+    out["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["file_path"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn worktree_without_a_delta_index_hides_archived_and_changed_chunks() {
+    let fx = linked_worktree_with_main_index();
+    let out = search(&fx, json!({})).await;
+
+    assert!(
+        out["approximate_note"].as_str().is_some(),
+        "the no-delta fallback must have run, or nothing below is evidence: {out}"
+    );
+    assert_eq!(files(&out), vec![LIVE.to_string()], "{out}");
+    assert!(out["hidden_archived"].as_u64().unwrap() >= 1, "{out}");
+    assert_eq!(
+        out["include_archived_hint"],
+        "pass include_archived=true to include them"
+    );
+}
+
+#[tokio::test]
+async fn include_archived_true_reaches_the_search_through_the_tool() {
+    let fx = linked_worktree_with_main_index();
+    let out = search(&fx, json!({ "include_archived": true })).await;
+
+    assert!(out["approximate_note"].as_str().is_some(), "{out}");
+    let got = files(&out);
+    assert!(got.contains(&ARCHIVED.to_string()), "{out}");
+    assert!(!got.contains(&CHANGED.to_string()), "{out}");
+    assert!(out.get("hidden_archived").is_none(), "{out}");
+}
