@@ -57,7 +57,7 @@ fn legs() -> Vec<Leg> {
     let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
     augmentation::upsert(&ctx.catalog.lock(), &aug(&id_at(&root, TASKS))).unwrap();
     legs.push(Leg {
-        label: "derived, main checkout".into(),
+        label: MAIN_LEG.into(),
         root,
         wt: None,
         ctx,
@@ -151,12 +151,22 @@ async fn refused_everywhere(action: &str, args: Value) {
     }
 }
 
-/// Whether a prompt-only or schema `augment` reaches its writer on `leg`: only the opted-in main
-/// checkout does. A linked worktree is refused (the refusal under test is not it), and a checkout
-/// that has not opted in is refused by the write guard
+/// The label of the leg that is the opted-in main checkout.
+const MAIN_LEG: &str = "derived, main checkout";
+
+/// The legs a prompt-only or schema `augment` reaches its writer on: only the opted-in main
+/// checkout. A linked worktree is refused (the refusal under test is not it), and a checkout that
+/// has not opted in is refused by the write guard
 /// (`augment_derived_tests::a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing`).
-fn reaches_augment_writer(leg: &Leg) -> bool {
-    leg.label == "derived, main checkout"
+/// Exactly one leg is expected, so a renamed label cannot leave a test with nothing to check.
+fn augment_legs() -> Vec<Leg> {
+    let legs: Vec<Leg> = legs().into_iter().filter(|l| l.label == MAIN_LEG).collect();
+    assert_eq!(
+        legs.len(),
+        1,
+        "the main-checkout leg `{MAIN_LEG}` is missing"
+    );
+    legs
 }
 
 #[tokio::test]
@@ -257,10 +267,7 @@ async fn create_with_augment_params_is_refused_and_writes_nothing() {
 /// the params and `entry_collection` the row holds are kept.
 #[tokio::test]
 async fn augment_with_a_prompt_only_still_works() {
-    for leg in legs() {
-        if !reaches_augment_writer(&leg) {
-            continue;
-        }
+    for leg in augment_legs() {
         let result = call(
             &leg.ctx,
             "augment",
@@ -372,10 +379,7 @@ async fn a_linked_worktree_params_write_is_refused_and_forks_nothing() {
 /// arm's replace against `{}` -> the first call is refused on the derived leg (`required: items`).
 #[tokio::test]
 async fn a_replace_checks_its_params_schema_against_the_params_the_row_keeps() {
-    for leg in legs() {
-        if !reaches_augment_writer(&leg) {
-            continue;
-        }
+    for leg in augment_legs() {
         let ok = call(
             &leg.ctx,
             "augment",
@@ -414,10 +418,7 @@ async fn a_replace_checks_its_params_schema_against_the_params_the_row_keeps() {
 /// `validate_merged_against_schema` in `apply` -> the violating merge succeeds.
 #[tokio::test]
 async fn a_merge_checks_a_new_params_schema_against_the_rows_params() {
-    for leg in legs() {
-        if !reaches_augment_writer(&leg) {
-            continue;
-        }
+    for leg in augment_legs() {
         let args = |schema: Value| json!({"id": "tasks", "merge": true, "augment": {"params_schema": schema}});
         let ok = call(
             &leg.ctx,

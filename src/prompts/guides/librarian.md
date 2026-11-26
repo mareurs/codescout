@@ -243,8 +243,8 @@ A session in a linked git worktree reads the main checkout's catalog through an 
   document, `find` and `get` return the shadow, marked `"overlay": true`.
 - **Fork on first write.** The first write to a main artifact (`event_create`, `link`)
   copies it to a shadow row at the worktree
-  path, with its fork-time base; later writes land on the shadow. `augment` and `move` of a
-  main artifact are refused: act from the main checkout. `append_entry` never forks:
+  path, with its fork-time base; later writes land on the shadow. `augment` from a worktree and
+  `move` of a main artifact are refused: act from the main checkout. `append_entry` never forks:
   allocating an id on a main ledger is refused, with a hint to repeat the call with the main
   row's id and `workspace=<main root>`.
 - **Merge** with `librarian(action="merge_worktree", root=<worktree>, dry_run=true)`, then

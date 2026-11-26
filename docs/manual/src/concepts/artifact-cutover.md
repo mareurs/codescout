@@ -691,8 +691,13 @@ In a repository that has opted in, `doc(update)`, `doc(delete)` and the box writ
 their key over the derived index, as the reads do, and edit files in the session's own
 checkout. From a linked worktree that is the worktree's file: nothing forks, so no shadow
 row, `worktree_fork` event or `worktree_of` link appears. A key the index does not hold is
-refused with a message that names the key and no absolute path; a 16-hex id that only the old
-catalog holds still goes to the old arm. `delete` refuses an id whose file is gone.
+refused with a message that names the key and no absolute path. So is a 16-hex id that only the
+old catalog holds: the refusal is led by the field (`id`) and says to name the document by its
+key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and stores the
+augmentation in the main checkout's row; a linked worktree refuses it. A repository that has not
+opted in is refused by `update`, `delete`, `augment` and the box writes before anything changes:
+the refusal says to commit the line `/.codescout/derived.db*` in `.gitignore` and repeat the call.
+`delete` refuses an id whose file is gone.
 
 The only write to the old catalog is the existing row whose path is the file's: `update`
 refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
@@ -749,11 +754,10 @@ says which outputs drop `id` and `abs_path`.
 
 `doc(link)`, `doc(augment)`, `doc(append_entry)` and `doc(update_entry)` name the file they
 wrote: on the derived path by `key` and `rel_path` (see Keys in output), elsewhere by
-`abs_path` and `rel_path`. The rest of this paragraph describes the answers where no index is
-derived. `link` and `augment` answered the
-bare string `"ok"`; the answer is now `{"status": "ok", "abs_path": …, "rel_path": …}`, and in
-`codescout doc link --json` and `codescout doc augment --json` that replaces the string
-`"ok"`. `append_entry` and `update_entry` already answered with an object (`id` or `entry_id`,
+`abs_path` and `rel_path`; `augment` is refused where no index is derived, so it has no
+other answer. The rest of this paragraph describes the answers where no index is derived. A
+`link` answers `{"status": "ok", "abs_path": …, "rel_path": …}`, and `codescout doc link --json`
+prints that object. `append_entry` and `update_entry` answer with an object (`id` or `entry_id`,
 `artifact_id`, …), and the two paths are added to it. A `link` names its source's file; a
 `supersedes` link names the destination's file, whose `status` it changes, and answers its own
 object (`ok`, `superseded`, `text_twin`) with the paths added. `rel_path` is left out when no
@@ -878,12 +882,13 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
 - `get` by a 16-hex id adds `id_note`, which names the key to pass instead, when the key
   addresses the document.
 
-Every `id` field also takes a key or `[[key]]` as input. `update` and `delete` resolve a key over
-the derived index (see [Writing through the derived index](#writing-through-the-derived-index)).
-Every other write (every action that takes
-a key except `get`, `graph`, `state_at`, `event_list` and `gather`, and the keys in
-`event_create`'s `event`) resolves a key over the old catalog, on the derived path too. It
-is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
+Every `id` field also takes a key or `[[key]]` as input. In a repository that has opted in,
+`update`, `delete`, `augment`, `append_entry`, `event_create` (with the keys in its `event`) and
+`link` resolve a key over the derived index (see
+[Writing through the derived index](#writing-through-the-derived-index)). `update`, `delete`
+and `augment` are refused in a repository that has not opted in; the other three resolve a key
+over the old catalog there. `move` and `rekey_prefix` resolve a key over the old catalog, on the
+derived path too. A key resolved over the old catalog is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
 holds no row with the key, holds the key in two or more rows (a stale row beside the live
 one), or holds it in one row whose file is not on disk, neither at the row's path nor at
 that path in the session's checkout. The derived read showed no id for that document: run
@@ -906,7 +911,7 @@ that removes it:
 | `doc(find)` with `semantic`, and `matched.retrieve` | E5 |
 | `librarian(context)` and its `anchor_id` | E5 |
 | `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
-| `artifact_id` in `gather`, `refresh` and `list_stale`; `delete` results of an id only the old catalog holds; `goal_aggregation` | E6 |
+| `artifact_id` in `gather`, `refresh` and `list_stale`; `goal_aggregation` | E6 |
 | `move`, `graft` and `rekey_prefix` results; `requested_id`; `shadow_id` | E7 |
 | `doctor` and `audit_log` ids | E8 |
 | `tracker_id` in `constitution-check` | no plan names it |

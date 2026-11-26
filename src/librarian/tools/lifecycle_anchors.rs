@@ -230,7 +230,6 @@ mod tests {
     }
 
     // mutation: swallow the load error of `ensure_box_anchors` with `.ok()`.
-    // mutation: swallow the load error of `ensure_box_anchors` with `.ok()`.
     #[tokio::test]
     async fn write_anchors_on_the_old_layout_is_refused_with_the_old_layout_line_and_writes_nothing(
     ) {
@@ -414,7 +413,7 @@ mod tests {
 
         let before = read(&root, loose);
         let why = refusal(write_anchors(&ctx, KEY, &anchors()).await.unwrap_err());
-        assert!(why.contains("entry"), "{why}");
+        assert!(why.contains("is not a lifecycle entry"), "{why}");
         assert_eq!(read(&root, loose), before);
         assert_eq!(row(&ctx, &id_at(&root, loose)).updated_at, 1);
     }
@@ -817,12 +816,36 @@ mod tests {
 
         for handle in [KEY, seeded.id.as_str()] {
             let msg = refusal(write_anchors(&ctx, handle, &anchors()).await.unwrap_err());
+            assert!(msg.contains("has not opted in"), "{handle}: {msg}");
             assert!(msg.contains("/.codescout/derived.db*"), "{handle}: {msg}");
             assert!(msg.contains(".gitignore"), "{handle}: {msg}");
             assert!(
                 !msg.contains(&root.display().to_string()),
                 "{handle} names an absolute path: {msg}"
             );
+        }
+
+        assert_eq!(read(&root, DECISION), file_before);
+        assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    }
+
+    /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
+    /// (the committed `.gitignore` lacks the line), although the derived index can be read there:
+    /// the write guard refuses it with its own text, before the resolver, which would accept it.
+    /// Mutation: drop `derived_checkout_for_write` from `write_anchors` -> the write succeeds.
+    #[tokio::test]
+    async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_by_the_guard() {
+        let files = ledger_files();
+        let (_tmp, root) =
+            crate::librarian::derived::testkit::ignored_only_by_info_exclude(&as_refs(&files));
+        let seeded = stale_row(&root, DECISION);
+        let ctx = ctx_over(plain(&root), std::slice::from_ref(&seeded));
+        let file_before = read(&root, DECISION);
+        let catalog_before = catalog_snapshot(&ctx, &root);
+
+        for handle in [KEY, seeded.id.as_str()] {
+            let msg = refusal(write_anchors(&ctx, handle, &anchors()).await.unwrap_err());
+            assert!(msg.contains("has not opted in"), "{handle}: {msg}");
         }
 
         assert_eq!(read(&root, DECISION), file_before);

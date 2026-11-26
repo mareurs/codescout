@@ -359,9 +359,10 @@ fn derived_tracker_declaring(declared: &str) -> (TempDir, std::path::PathBuf, To
 }
 
 /// What the agent actually sees. A refusal of the sidecar write must be RECOVERABLE
-/// (`isError: false`) and come BEFORE the catalog moves, with a remedy that fits a refusal.
+/// (`isError: false`) and come BEFORE the call's shape is stored, with a remedy that fits a
+/// refusal. The document's row is made first (`ensure_old_row`) and holds no augmentation.
 #[tokio::test]
-async fn doc_augment_refuses_a_sidecar_dir_link_recoverably_before_the_catalog_moves() {
+async fn doc_augment_refuses_a_sidecar_dir_link_recoverably_before_its_shape_is_stored() {
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("t.yaml"), "prompt: OUTSIDE-ORIGINAL\n").unwrap();
     let (_tmp, root, ctx, id) = derived_tracker_declaring("docs/augmentations/t.yaml");
@@ -387,10 +388,14 @@ async fn doc_augment_refuses_a_sidecar_dir_link_recoverably_before_the_catalog_m
         msg(&err)
     );
     assert!(
+        artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some(),
+        "the document's row is made first"
+    );
+    assert!(
         augmentation::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .is_none(),
-        "the check must run BEFORE the catalog moves"
+        "the check must run BEFORE the call's shape is stored"
     );
     assert_eq!(
         std::fs::read_to_string(outside.path().join("t.yaml")).unwrap(),
@@ -400,7 +405,7 @@ async fn doc_augment_refuses_a_sidecar_dir_link_recoverably_before_the_catalog_m
 
 /// The lexical form from the first fix (`../x.yaml`), at the same agent-visible shape.
 #[tokio::test]
-async fn doc_augment_refuses_a_declared_dotdot_sidecar_recoverably_before_the_catalog_moves() {
+async fn doc_augment_refuses_a_declared_dotdot_sidecar_recoverably_before_its_shape_is_stored() {
     let (tmp, root, ctx, id) = derived_tracker_declaring("../outside.yaml");
     // The checkout is `<temp dir>/checkout`, so `../outside.yaml` is a file beside it.
     let outside = tmp.path().join("outside.yaml");
@@ -475,12 +480,13 @@ async fn doc_augment_refuses_a_sidecar_that_is_an_in_repo_link_before_its_shape_
         "{err:?}"
     );
     assert!(msg(&err).contains("symbolic link"), "{}", msg(&err));
-    if let Some(stored) = augmentation::get(&ctx.catalog.lock(), &id).unwrap() {
-        assert_eq!(
-            stored.prompt, "OLD",
-            "the row holds the sidecar's own content, never the refused call's"
-        );
-    }
+    let stored = augmentation::get(&ctx.catalog.lock(), &id)
+        .unwrap()
+        .expect("the row made first takes the augmentation the committed sidecar declares");
+    assert_eq!(
+        stored.prompt, "OLD",
+        "the row holds the sidecar's own content, never the refused call's"
+    );
     assert_eq!(
         std::fs::read_to_string(root.join("shared.yaml")).unwrap(),
         "prompt: OLD\n"

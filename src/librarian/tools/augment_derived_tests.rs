@@ -328,6 +328,7 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         ));
     }
     for msg in messages {
+        assert!(msg.contains("has not opted in"), "{msg}");
         assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
         assert!(msg.contains(".gitignore"), "{msg}");
         assert!(
@@ -335,6 +336,42 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
             "names an absolute path: {msg}"
         );
     }
+    assert_eq!(std::fs::read(root.join(TASKS)).unwrap(), file_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+}
+
+/// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
+/// (the committed `.gitignore` lacks the line), although the derived index can be read there: the
+/// write guard refuses it with its own text, before the resolver, which would accept it.
+/// Mutation: drop `derived_checkout_for_write` from `augment::call` -> the augment succeeds.
+#[tokio::test]
+async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_by_the_guard() {
+    let text = tracker_text(false);
+    let (_tmp, root) =
+        crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[(TASKS, text.as_str())]);
+    // `derived_ctx` insists on an opted-in checkout: build the context by hand.
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .with_derived_reads()
+        .build();
+    let file_before = std::fs::read(root.join(TASKS)).unwrap();
+    let catalog_before = catalog_snapshot(&ctx, &root);
+
+    for merge in [false, true] {
+        let msg = refusal(
+            augment::call(
+                &ctx,
+                json!({"id": "tasks", "prompt": "Changed.", "merge": merge}),
+            )
+            .await,
+        );
+        assert!(msg.contains("has not opted in"), "{msg}");
+    }
+
     assert_eq!(std::fs::read(root.join(TASKS)).unwrap(), file_before);
     assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }

@@ -43,8 +43,9 @@ allocation on a main ledger from a worktree session is refused (a ledger born in
 worktree is not), with a hint to repeat the call with
 the main row's id and `workspace=<main root>` (see
 [Entry Citations](entry-citations.md)). `update` and `delete` edit the worktree's own file and
-fork nothing. `augment` and `move` against a main-root target are refused from a worktree
-session — merge first, or act from the main checkout.
+fork nothing. `augment` is refused from a worktree session for every document (an augmentation
+is applied only from the main checkout), and `move` against a main-root target is refused too —
+merge first, or act from the main checkout.
 
 The recorded fork-time base is what makes the merge a delta-fold rather than an
 overwrite. Without it, folding a shadow back could only *replace* the main row,

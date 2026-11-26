@@ -1130,7 +1130,21 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         crate::librarian::derived::testkit::committed_checkout(&root, &[(TRACKER_REL_PATH, body)]);
-        let ctx = mk_smoke_ctx(root.clone());
+        // A context that reads the checkout's derived index, as production builds one: the
+        // checkout lacks the committed line, so it is the line that makes a write refuse.
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(CurrentProject {
+                abs_path: root.clone(),
+                git_root: root.clone(),
+                main_root: None,
+                umbrella: None,
+            }))
+            .with_derived_reads()
+            .build();
         let id = crate::librarian::ids::artifact_id_from_abs(&root.join(TRACKER_REL_PATH));
         upsert(
             &ctx.catalog.lock(),

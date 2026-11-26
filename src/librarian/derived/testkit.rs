@@ -180,6 +180,25 @@ pub(crate) fn committed_checkout(root: &std::path::Path, files: &[(&str, &str)])
         ],
     );
 }
+/// A temp project that is its own git repository whose derived catalog git ignores only through
+/// `.git/info/exclude`: `files` are committed with no `.gitignore` line, so the repository has not
+/// opted in ([`opted_in`](super::guard::opted_in) reads the committed `.gitignore`), yet a derived
+/// index can be built and read there ([`refuse_unless_ignored`](super::guard::refuse_unless_ignored)
+/// accepts any ignore source). The root is `<canonical temp dir>/checkout`.
+pub(crate) fn ignored_only_by_info_exclude(
+    files: &[(&str, &str)],
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    use super::guard::IGNORE_LINE;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    committed_checkout(&root, files);
+    let exclude = root.join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, format!("{IGNORE_LINE}\n")).unwrap();
+    (tmp, root)
+}
+
 /// A temp project that is its own git repository, `files` committed with a `.gitignore` that
 /// holds the catalog's ignore line, so the repository has opted in to the derived read
 /// (E4a-R17). The root is `<canonical temp dir>/checkout`.
