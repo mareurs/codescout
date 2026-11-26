@@ -2,12 +2,16 @@
 kind: entry
 status: in-force
 title: MCP Binary Symlink
+anchors:
+- scripts/rb.sh sha256:7a970f94ac82d6802691edc4a2e067d2344632bb7ccd4d76d4d502ab411b0a14
+- scripts/stale-servers.sh sha256:e252666cc6d5ee3a88634287b8576f6d248a040fb1ab42cd90283de864760d0e
 created: 2026-11-23
 entry_kind: gotcha
 log:
 - '2026-11-23 in-force created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-26 in-force confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 revisit_by: 2027-02-21
-status_since: 2026-11-23
+status_since: 2026-11-26
 ---
 
 `~/.cargo/bin/codescout` is a symlink to `target/release/codescout`.
