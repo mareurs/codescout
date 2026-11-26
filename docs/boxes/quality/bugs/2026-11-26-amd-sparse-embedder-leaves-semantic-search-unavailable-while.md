@@ -64,6 +64,14 @@ The next read-only check found `codescout-sparse-amd` healthy, with Docker repor
 
 This records service recovery. The sparse router had already restarted when the probe ran. The cause of the original outage and any automatic recovery behavior remain open.
 
+## Why sparse inference stayed unavailable
+
+The retained `docker logs --timestamps` and kernel journal were compared for 2026-11-24 00:00 UTC through 2026-11-26 16:14 UTC. For the sparse router start at 2026-11-25 10:44 UTC, the first logged gRPC connection refusal was at 2026-11-26 08:04:42.865 UTC, 139 ms after the latest preceding `GPU reset begin!` message for device `0000:04:00.0`. The last recorded refusal before the next start was at 09:26:28.666 UTC. The next backend became ready at 09:26:48.754 UTC and logged no connection refusals in the rest of the inspected window. The journal does not identify the backend exit mechanism or who initiated the later container restart.
+
+The running container uses Docker's `unless-stopped` policy, and the host's Swarm state is inactive. The Compose health check reports the failed sparse inference while the TEI router stays alive. Docker's standalone restart policy acts on container exit. [Docker restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/) · [Docker health checks](https://docs.docker.com/reference/dockerfile/#healthcheck)
+
+A disposable local `redis:7-alpine` container ran only a shell with a simulated worker and the same restart policy. The health check initially passed. When the worker marker disappeared, Docker reported `running / unhealthy` and restart count 0. The first restart was observed only after the shell exited on its timer. The probe used no network or GPU and removed the container and its anonymous volume. This isolates the restart-policy behavior from the GPU fault.
+
 ## Fix
 
 Pending.
