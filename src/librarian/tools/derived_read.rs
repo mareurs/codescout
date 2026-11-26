@@ -657,6 +657,13 @@ mod tests {
                      files and working tree; {instead}"
                 )
             );
+            // A row for a file of this checkout names no other checkout that could hold it.
+            assert_eq!(
+                refusal.message.contains("workspace="),
+                hex == unknown,
+                "{}",
+                refusal.message
+            );
         }
     }
 }

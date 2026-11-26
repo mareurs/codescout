@@ -696,14 +696,16 @@ only the old catalog holds: the refusal is led by the field (`id`) and says to n
 document by its key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and
 stores the augmentation in the main checkout's row; a linked worktree refuses it. A repository
 that has not opted in is refused by `create`, `update`, `delete`, `augment`, `append_entry`,
-`event_create` and `link`, by the anchor write of `add --anchor`, `supersede` and `reaffirm`,
-and so by the box writes `add`, `now`, `edit`, `close`, `supersede`, `reaffirm`, `promote` and
-`new`, which call them; `end` calls none of them. Nothing is left changed: the refusal of one
-of those `doc` writes says to commit the line `/.codescout/derived.db*` in `.gitignore` and
-repeat the call. `move`, `graft` and `rekey_prefix` still write the old catalog and ask no
-opt-in. (`codescout box new` copies the scripts of its template first and removes the copy when
-the door refuses.) `delete` of a document whose file is gone drops its old-catalog row at that
-path, and is refused when there is none.
+`event_create` and `link`, and by the anchor write of `add --anchor`, `supersede` and
+`reaffirm`. The box writes `add`, `supersede`, `reaffirm`, `promote` and `new` call them and
+are refused with it; `now`, `edit` and `close` call `update` and are refused by it, or, for an
+entry the old catalog does not hold, by the read of the entry (no catalogued document); `end`
+calls none of them. Nothing is left changed: the refusal of one of those `doc` writes says to
+commit the line `/.codescout/derived.db*` in `.gitignore` and repeat the call. `move`, `graft`
+and `rekey_prefix` write the old catalog and ask no opt-in. (`codescout box new` copies the
+scripts of its template first and removes the copy when the door refuses.) `delete` of a
+document whose file is gone drops its old-catalog row at that path, and is refused when there
+is none.
 
 `doc(create)` writes the new file in the session's own checkout: from a linked worktree that is
 the worktree's folder, and the main checkout's files and rows are not touched. It answers
@@ -731,8 +733,8 @@ checkout's file is a plain document.
 The only write to the old catalog is the existing row whose path is the file's: `update`
 refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
 events, links and vectors. Neither creates a row, and in a worktree neither touches the main
-checkout's row. A body write records no `field_patch` event. Every `doc` write holds the
-checkout write lock, `.codescout/checkout.lock`, for the whole call.
+checkout's row. A body write records no `field_patch` event. Every `doc` write on an opted-in
+checkout holds the checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
 Typed events, links, `params` and citations keep old-catalog rows, made on demand;
 `append_entry` allocates its id from the file. A write of an event, a link or a citation in a

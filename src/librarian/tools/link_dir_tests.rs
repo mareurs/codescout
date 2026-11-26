@@ -79,6 +79,17 @@ fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
     id
 }
 
+/// The refusal of a hex id whose row lies below a link out of the repository: the path is this
+/// checkout's own and the index holds no document for it, so the text names a key and no other
+/// checkout.
+fn not_indexed_refusal(id: &str) -> String {
+    format!(
+        "`id`: the document with id `{id}` is not among this checkout's committed files and \
+         working tree; {}",
+        crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD
+    )
+}
+
 fn msg(e: &anyhow::Error) -> String {
     format!("{e:#}")
 }
@@ -94,11 +105,7 @@ async fn doc_update_refuses_a_row_below_a_symlinked_directory_that_leaves_the_re
         .await
         .expect_err("a write below a link to an outside directory must be refused");
 
-    assert!(
-        msg(&err).contains("not among this checkout"),
-        "{}",
-        msg(&err)
-    );
+    assert_eq!(msg(&err), not_indexed_refusal(&id));
     assert_eq!(
         std::fs::read_to_string(outside.path().join("x.md")).unwrap(),
         DOC
@@ -173,11 +180,7 @@ async fn doc_update_refuses_a_row_below_a_link_to_another_repository() {
         .await
         .expect_err("a link to another repository is still outside THIS repository");
 
-    assert!(
-        msg(&err).contains("not among this checkout"),
-        "{}",
-        msg(&err)
-    );
+    assert_eq!(msg(&err), not_indexed_refusal(&id));
     assert_eq!(
         std::fs::read_to_string(outside.path().join("x.md")).unwrap(),
         DOC
@@ -198,11 +201,7 @@ async fn doc_delete_force_refuses_a_row_below_a_symlinked_directory_that_leaves_
         .await
         .expect_err("deleting through a link to an outside directory must be refused");
 
-    assert!(
-        msg(&err).contains("not among this checkout"),
-        "{}",
-        msg(&err)
-    );
+    assert_eq!(msg(&err), not_indexed_refusal(&id));
     assert!(
         outside.path().join("x.md").exists(),
         "the outside file must still exist"

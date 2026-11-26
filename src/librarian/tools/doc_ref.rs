@@ -408,11 +408,13 @@ fn read_by_reference(
 pub(crate) const HEX_NOT_HELD_WHERE_INSTEAD: &str = "name a document of this checkout by its key \
      (`doc(find)` lists them), or repeat the call with `workspace=<the checkout that holds it>`";
 
-/// The same for an id whose old-catalog row names a file inside this checkout that the derived
-/// index holds no document for and does not skip (the working tree deleted it, or git ignores it):
-/// neither a key nor another checkout names it.
-pub(crate) const HEX_FILE_NOT_INDEXED_WHERE_INSTEAD: &str = "restore the file if the working tree \
-     deleted it; otherwise the index holds no document for it, so work on it as a plain file";
+/// The same for an id whose old-catalog row names a path of this checkout that the derived index
+/// holds no document for and does not skip: the file may be deleted, git-ignored or behind a link
+/// out of the repository, so no other checkout holds it and the one step that is true for each is
+/// to name a document of the index.
+pub(crate) const HEX_FILE_NOT_INDEXED_WHERE_INSTEAD: &str = "the derived index holds no document \
+     at that path (the file may be deleted, git-ignored or behind a link out of the repository); \
+     name a document of this checkout by its key (`doc(find)` lists them)";
 
 /// [`resolve_for_read`] for a 16-hex id.
 fn read_by_hex(
@@ -451,15 +453,17 @@ fn read_by_hex(
         }
         return Err(not_held(&id, HEX_NOT_HELD_WHERE_INSTEAD));
     };
+    // The row's path under this checkout, or, in a linked-worktree session, under the main
+    // checkout (`in_main`): the remedy of a refusal differs between the two.
     let inside = abs_path.to_str().and_then(|abs_path| {
-        std::iter::once(project.git_root.as_path())
-            .chain(project.main_root.as_deref())
-            .find_map(|root| match scope_of(root, abs_path) {
-                Scope::Inside(rel) => Some(rel),
+        std::iter::once((project.git_root.as_path(), false))
+            .chain(project.main_root.as_deref().map(|main| (main, true)))
+            .find_map(|(root, in_main)| match scope_of(root, abs_path) {
+                Scope::Inside(rel) => Some((rel, in_main)),
                 Scope::OtherRoot | Scope::Worktree => None,
             })
     });
-    let Some(rel_path) = inside else {
+    let Some((rel_path, in_main)) = inside else {
         return Ok(ReadResolution::OldCatalog { id });
     };
     if query::document_at(&fresh.conn, &rel_path)?.is_none() {
@@ -468,7 +472,14 @@ fn read_by_hex(
         if query::is_skipped(&fresh.conn, &rel_path)? {
             return Ok(ReadResolution::OldCatalog { id });
         }
-        return Err(not_held(&id, HEX_FILE_NOT_INDEXED_WHERE_INSTEAD));
+        // A path of the main checkout that this worktree has no document for may be held there;
+        // a path of this checkout the index neither holds nor skips has no such remedy.
+        let instead = if in_main {
+            HEX_NOT_HELD_WHERE_INSTEAD
+        } else {
+            HEX_FILE_NOT_INDEXED_WHERE_INSTEAD
+        };
+        return Err(not_held(&id, instead));
     }
     Ok(ReadResolution::Checkout(ReadTarget {
         old_id: old_id_for(ctx, project, &rel_path)?,
@@ -2508,6 +2519,63 @@ mod tests {
         assert!(
             old_text.starts_with(&format!("unknown artifact id '{HEX}'")),
             "{old_text}"
+        );
+    }
+
+    /// The refusal of a hex id whose row names a path the index holds no document for and does
+    /// not skip depends on the root the path lies under, and is pinned by its full text. Under this
+    /// checkout (the file is absent, committed and deleted from the working tree, or git-ignored)
+    /// no other checkout holds it: the step is to name a document by its key. Under the main
+    /// checkout of a worktree session (a file only main has) the main checkout may hold it, so the
+    /// text also says to call it there.
+    /// Mutation: swap the two constants at the `in_main` branch of `read_by_hex`.
+    #[test]
+    fn a_hex_id_of_a_path_the_index_holds_nothing_for_is_told_what_is_true_for_its_root() {
+        let refused_with = |id: &str, instead: &str| {
+            format!(
+                "`id`: the document with id `{id}` is not among this checkout's committed files \
+                 and working tree; {instead}"
+            )
+        };
+        let own = "the derived index holds no document at that path (the file may be deleted, \
+                   git-ignored or behind a link out of the repository); name a document of this \
+                   checkout by its key (`doc(find)` lists them)";
+        let main_only = "name a document of this checkout by its key (`doc(find)` lists them), or \
+                         repeat the call with `workspace=<the checkout that holds it>`";
+
+        // This checkout's own root: a row for a file that never existed, one committed and deleted
+        // from the working tree, and one git ignores.
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/del.md", "# Del\n")]);
+        std::fs::remove_file(root.join("docs/del.md")).unwrap();
+        std::fs::write(root.join("docs/ign.md"), "# Ign\n").unwrap();
+        std::fs::create_dir_all(root.join(".git/info")).unwrap();
+        std::fs::write(root.join(".git/info/exclude"), "docs/ign.md\n").unwrap();
+        let rels = ["docs/gone.md", "docs/del.md", "docs/ign.md"];
+        let rows: Vec<(String, String)> = rels
+            .iter()
+            .map(|rel| (id_at(&root, rel), abs(&root, rel)))
+            .collect();
+        let borrowed: Vec<(&str, String)> =
+            rows.iter().map(|(i, a)| (i.as_str(), a.clone())).collect();
+        let ctx = ctx_at(&root, &borrowed, true);
+        let fresh = fresh_of(&root);
+        for ((id, _), rel) in rows.iter().zip(rels) {
+            assert_eq!(
+                read_refusal(&ctx, &fresh, id),
+                refused_with(id, own),
+                "{rel}"
+            );
+        }
+
+        // The main checkout's path in a worktree session: a file only main has.
+        let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", "# Plan\n")]);
+        std::fs::write(main.join("docs/only.md"), "# Only\n").unwrap();
+        let id = id_at(&main, "docs/only.md");
+        let ctx = worktree_ctx(&project, &[(&id, abs(&main, "docs/only.md"))]);
+        let fresh = fresh_of(&wt);
+        assert_eq!(
+            read_refusal(&ctx, &fresh, &id),
+            refused_with(&id, main_only)
         );
     }
 
