@@ -556,13 +556,13 @@ impl CodeScoutServer {
         {
             let mut led = guide_hints_emitted.lock();
             if !led.is_empty() {
-                let held_opener = led.contains(crate::prompts::SESSION_OPENING_GUIDE);
-                led.re_arm(
+                led.re_arm_unsaved(
                     PROJECT_SCOPED,
                     crate::tools::guide_ledger::RearmCause::ProjectSwitch,
                 );
-                // Only a model that was shown the opener can be reminded of it.
-                led.set_restart_reminder(held_opener);
+                // Not persisted: the file keeps the opener, so a second restart before
+                // any call still finds a non-empty ledger and flags the reminder again.
+                led.set_restart_reminder(true);
             }
         }
         let resources = Arc::new(tokio::sync::RwLock::new(Arc::new(
@@ -15568,6 +15568,66 @@ mod guide_hint_tests {
         assert!(
             !content_carries_guide_body(&second.content, crate::prompts::SESSION_OPENING_GUIDE),
             "the reminder ships once"
+        );
+    }
+
+    #[tokio::test]
+    /// Two reconnects with no call between them: the first re-arm removed the opener
+    /// from the persisted ledger, so the second start must still know the model holds
+    /// the guide. The reminder ships, not the whole guide (review of the restart
+    /// reminder: Important 2).
+    async fn two_restarts_in_a_row_both_ship_the_reminder() {
+        let ledger_dir = tempfile::tempdir().unwrap();
+        let dir_a = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir_a.path().join(".codescout")).unwrap();
+        let ws_path = dir_a.path().join("librarian-workspace.toml");
+        std::fs::write(&ws_path, "").unwrap();
+        let env = ServerEnv {
+            session_id_explicit: Some("two-restarts-session".to_string()),
+            guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
+            servers_dir: Some(ledger_dir.path().join("servers")),
+            librarian: crate::librarian::LibrarianEnv {
+                workspace: Some(ws_path),
+                db: Some(dir_a.path().join("librarian.db")),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let build = || {
+            let project_dir = dir_a.path().to_path_buf();
+            let env = env.clone();
+            async move {
+                let agent = crate::agent::Agent::new(Some(project_dir)).await.unwrap();
+                CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await
+            }
+        };
+        {
+            let server = build().await;
+            server
+                .call_tool_by_name("tree", json!({"path": "."}))
+                .await
+                .expect("dispatch ok");
+        }
+        drop(build().await); // restart 1, no call
+        let server3 = build().await; // restart 2
+        let result = server3
+            .call_tool_by_name("tree", json!({"path": "."}))
+            .await
+            .expect("dispatch ok");
+        let text: String = result
+            .content
+            .iter()
+            .filter_map(|c| c.as_text())
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text.contains("get_guide('project-activation-bootstrap') reminder"),
+            "the second restart ships the reminder: {text}"
+        );
+        assert!(
+            !text.contains("get_guide('project-activation-bootstrap') — first call this session"),
+            "the second restart must not re-send the whole guide"
         );
     }
 

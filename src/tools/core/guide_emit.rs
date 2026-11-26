@@ -50,8 +50,9 @@ pub(crate) enum GuideDeliveryShape {
     Short,
     /// The session opener's REMINDER, shipped after a server restart in place of the whole
     /// guide: the conversation survived, so the model holds the guide. The topic IS stamped;
-    /// like `Short`, the hint points at the full guide. A shape of its own keeps restarts
-    /// countable apart from `Whole` re-sends in `usage.db`.
+    /// like `Short`, the hint points at the full guide. `usage.db` does not store the shape,
+    /// so a reminder is told from a whole re-send by its block size (a few hundred bytes
+    /// against about 1.7 KB) in the `session-opener` delivery.
     Reminder,
 }
 

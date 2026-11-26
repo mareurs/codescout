@@ -10,9 +10,9 @@
 //! holds. Fix for
 //! `docs/issues/archive/2026-06-14-get-guide-reinjects-on-mcp-restart.md`.
 //! One deliberate exception since 2026-08-18: the constructor re-arms the
-//! session-opening topic alone on any non-empty reloaded ledger, so that one
-//! guide body is re-sent on every reconnect regardless of project — see
-//! `CodeScoutServer::from_parts_with_env`.
+//! session-opening topic alone on any non-empty reloaded ledger, and flags the
+//! restart, so the model gets a short reminder instead of the guide body again, whatever
+//! the project — see `CodeScoutServer::from_parts_with_env`.
 //!
 //! Keyed by `CLAUDE_CODE_SESSION_ID` (set by Claude Code in the MCP subprocess
 //! env since v2.1.154) — per-process, so concurrent CC windows on one project
@@ -355,6 +355,11 @@ impl GuideLedger {
     /// either way, and skipping the write on a repeat would let the in-memory
     /// stamps drift ahead of the on-disk ones the GC reads.
     pub fn insert(&mut self, topic: String) -> bool {
+        // The opener stamped by any path (an explicit `get_guide`, say) spends the restart
+        // reminder: the model now holds the guide, so the opener must not remind it later.
+        if topic == crate::prompts::SESSION_OPENING_GUIDE {
+            self.restart_reminder = false;
+        }
         let added = self.emitted.insert(topic, Utc::now()).is_none();
         self.persist();
         added
@@ -434,6 +439,7 @@ impl GuideLedger {
         // them: the model on the other end has never been told.
         self.notices.clear();
         self.held.clear();
+        self.restart_reminder = false;
     }
 
     /// Adopt `session`, re-arming everything, but ONLY when it differs from the
@@ -490,6 +496,7 @@ impl GuideLedger {
         // reason `rekey` does: the model on the other end has never been told.
         self.notices.clear();
         self.held.clear();
+        self.restart_reminder = false;
     }
 
     /// The conversation this ledger is currently keyed to, if any.
@@ -573,6 +580,16 @@ impl GuideLedger {
     ///
     /// Persists only when something was actually removed.
     pub fn re_arm(&mut self, topics: &[&str], cause: RearmCause) {
+        if self.re_arm_unsaved(topics, cause) {
+            self.persist();
+        }
+    }
+
+    /// [`re_arm`](Self::re_arm) without the write: the topics are forgotten in memory and the
+    /// file is left as it is. For a server start, which must not erase from disk what the
+    /// model holds: a second start before any stamp would load a ledger without it. The next
+    /// `insert` persists the new state. Returns whether anything was removed.
+    pub fn re_arm_unsaved(&mut self, topics: &[&str], cause: RearmCause) -> bool {
         let mut changed = false;
         self.emitted.retain(|key, _| {
             let matches = topics.iter().any(|t| {
@@ -592,8 +609,8 @@ impl GuideLedger {
             let emitted = &self.emitted;
             self.held.retain(|key, _| emitted.contains_key(key));
             self.note_rearm(cause);
-            self.persist();
         }
+        changed
     }
 
     /// Re-arm every topic delivered longer ago than `ttl`. Returns how many.
@@ -1184,6 +1201,56 @@ mod tests {
         assert!(
             !l.take_restart_reminder(),
             "after a compaction the model needs the whole guide, not a reminder"
+        );
+    }
+
+    #[test]
+    fn a_new_conversation_does_not_inherit_the_restart_reminder() {
+        // `/clear` after a restart: the new conversation never saw the guide.
+        for adopt in [false, true] {
+            let mut l = GuideLedger::anonymous(None);
+            l.insert("a".to_string());
+            l.set_restart_reminder(true);
+            if adopt {
+                l.adopt("other-conversation");
+            } else {
+                l.rekey("other-conversation");
+            }
+            assert!(
+                !l.take_restart_reminder(),
+                "a re-keyed ledger (adopt={adopt}) belongs to a conversation that holds no guide"
+            );
+        }
+    }
+
+    #[test]
+    fn the_restart_reminder_is_spent_when_the_opener_is_stamped_by_other_means() {
+        // The first call after a restart may be `get_guide("project-activation-bootstrap")`:
+        // it stamps the topic, so the opener declines and the flag would stay armed.
+        let mut l = GuideLedger::anonymous(None);
+        l.set_restart_reminder(true);
+        l.insert(crate::prompts::SESSION_OPENING_GUIDE.to_string());
+        assert!(!l.take_restart_reminder());
+    }
+
+    #[test]
+    fn an_unsaved_re_arm_forgets_in_memory_and_leaves_the_file_for_the_next_start() {
+        // Two server starts with no call between them: the first start's re-arm must not
+        // delete the opener from disk, or the second start loads an empty ledger and
+        // cannot tell that the model holds the guide.
+        let dir = tempfile::tempdir().unwrap();
+        let mut l = GuideLedger::load("unsaved-rearm", Some(dir.path().to_path_buf()));
+        l.insert("project-activation-bootstrap".to_string());
+        l.re_arm_unsaved(&["project-activation-bootstrap"], RearmCause::ProjectSwitch);
+        assert!(
+            !l.contains("project-activation-bootstrap"),
+            "forgotten in memory"
+        );
+        assert_eq!(l.take_rearm_causes(), vec!["project_switch"]);
+        let next = GuideLedger::load("unsaved-rearm", Some(dir.path().to_path_buf()));
+        assert!(
+            next.contains("project-activation-bootstrap"),
+            "the file must keep the opener until the next stamp persists the new state"
         );
     }
 

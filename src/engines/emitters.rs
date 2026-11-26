@@ -338,7 +338,9 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_does_not_use_up_the_restart_reminder() {
+    fn a_subagent_still_gets_the_short_body_when_a_restart_is_flagged() {
+        // A subagent works on its own adopted ledger, so the parent's flag is untouched; the
+        // emitter's part is to answer a subagent with the short body, never the reminder.
         let mut ledger = GuideLedger::default();
         ledger.set_restart_reminder(true);
         ledger.set_caller_is_subagent(true);
@@ -351,10 +353,6 @@ mod tests {
             got.hint.expect("hint").1,
             GuideDeliveryShape::Short
         ));
-        assert!(
-            ledger.take_restart_reminder(),
-            "the flag belongs to the main conversation, not to the subagent that called first"
-        );
     }
 
     #[test]

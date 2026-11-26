@@ -12,7 +12,8 @@ session: the parent and its subagents. `workspace(action="activate", path=…)` 
   returns `project_hints` (language, manifest, entry points, build commands).
 - Its response carries `[codescout] paths are relative to <root>`; later responses omit it.
 - Guide hints: with the companion hook, a same-project activation keeps the set of guides
-  already delivered, and a project switch re-sends only `project-activation-bootstrap`.
+  already delivered. A project switch re-sends only `project-activation-bootstrap`; a switch
+  back to the home project, and a server restart, send a short reminder or nothing.
   Without the hook every activation clears the set. Call `get_guide(topic)` whenever you need
   a body again.
 
