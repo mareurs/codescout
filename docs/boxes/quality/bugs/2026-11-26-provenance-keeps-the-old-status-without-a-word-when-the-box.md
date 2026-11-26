@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: provenance keeps the old status without a word when the box readme is not in the catalog
 anchors:
 - '.codescout/box/scripts/quality/bugs/provenance.py sha256:a8f3dd98dd1fab8ad55bed8ecb025c9e62b6a0314d6d6694623b42cc3fcd013f'
@@ -8,6 +8,7 @@ created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-26 open -> landed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 status_since: 2026-11-26
 ---
 
@@ -24,3 +25,8 @@ status_since: 2026-11-26
 **Tests added:** none.
 
 **Resume:** choose the fix, add a test with a readme missing from the catalog.
+
+## Fix provenance
+
+- **SHA:** `bd4cc5e74a6076958533fe20d7afda0535bd4ebb` (`experiments`)
+- **patch-id:** `9de295100d01218f118bcf41433e483348682853`
