@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: The class-fit requirement never applies to bugs-box entries, which are kind entry
+closed: 2026-11-26
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-26 open -> wontfix codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
 severity: medium
-status_since: 2026-11-23
+status_since: 2026-11-26
 ---
 
 **Summary:** The class-fit requirement (exactly one known `cluster/` tag, and a `## Class fit` section of at least 40 letters or digits) applies only to artifacts of `kind: bug`, and its commit-time and CI readers look only under `docs/issues/`. Bugs filed since 2026-11-22 are entries of the `bugs` box (`docs/boxes/quality/bugs/`), with `kind: entry` and `entry_kind: bug`, so none of the three readers of the policy sees them. The requirement therefore reaches no bug filed in the box, while `.codescout/requirements.toml` reads as in force. Affected: the defect-class ledger (`docs/trackers/issue-clusters/`), which gains no members from new bugs, and anyone who reads the policy file as a description of what new bugs carry.
@@ -33,3 +35,7 @@ Measured by the commands under Reproduction and by reading the lines cited, 2026
 **Tests added:** None; this entry records the gap. A fix adds a case that files a box entry of `entry_kind: bug` with no `## Class fit` section and sees it refused, or a test that pins the policy file's stated scope.
 
 **Resume:** Ask the operator which of the two fixes to take.
+
+## Closed
+
+Decided by the operator on 2026-11-26: the class-fit rule ends with the legacy `kind: bug` population of `docs/issues/`, and the box entries are not brought under it. The policy file now says so (SCOPE comment in `.codescout/requirements.toml`), and the test `the_live_policy_does_not_apply_to_a_bugs_box_entry` (`src/librarian/requirements.rs`) pins it. Commit `e35d141fb` (experiments), patch-id `e303b2745b6ee67893b4ee4e6d76ea7d0a010ae9`. The 24 tests of `librarian::requirements` pass on that tree. The commit hook (CHECK 3 of `scripts/pre-commit-ledger-counts.py`) and `every_bug_filed_since_the_class_fit_rule_carries_one` still read `docs/issues/` only, as before.
