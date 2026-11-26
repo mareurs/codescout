@@ -542,3 +542,18 @@ def test_a_refused_status_move_says_the_section_is_written(world, monkeypatch, c
     assert "only the status move to landed failed" in out, out
     assert "status landed is not allowed" in out
     assert section((SHA_A, PID_A)) in world.body
+
+
+def test_a_box_that_does_not_declare_landed_keeps_the_old_behaviour(world, monkeypatch, capsys):
+    world.status = "open"
+    world.statuses = {"open": "open", "taken": "open", "fixed": "terminal"}
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "\n")
+    assert world.status_edits == [] and section((SHA_A, PID_A)) in world.body
+
+
+def test_an_entry_status_the_readme_does_not_declare_keeps_its_status(world, monkeypatch, capsys):
+    world.status = "mystery"
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "\n")
+    assert world.status_edits == []

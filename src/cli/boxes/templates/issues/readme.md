@@ -34,19 +34,19 @@ stale_after: 30d
 
 # {title}
 
-The bugs of this repository. One entry per bug. An entry ends as `fixed`, `mitigated`, `wontfix` or `superseded`.
+The bugs of this repository. One entry per bug.
 
 ## When to open a bug
 
 - The user asks to log it, or it blocks the current task.
 - You notice a bug that you will not fix in this session.
 - A fixed bug whose investigation is worth keeping.
-- Not here: a typo, a feature idea, a dislike.
+- Not here: a typo (the commit message is enough), a feature idea, a dislike.
 
 ## Statuses
 
 - `open`: logged, not started. `taken`: a live session holds it; set `claimed_by` to its session id.
-- `investigating`: worked, no live owner. `zombie`: not reproduced; set `last_observed` with `edit <entry> {"status": "zombie", "fields": {"last_observed": "YYYY-MM-DD"}}`.
+- `investigating`: worked, no live owner. `zombie`: not reproduced; set `last_observed` with `edit <entry> '{"status":"zombie","fields":{"last_observed":"YYYY-MM-DD"}}'`.
 - `landed`: a fix is committed (see `## Fix provenance`); verify it, then `close … fixed`.
 - `fixed`: cause removed, regression test, verified. `mitigated`: workaround only.
 - `wontfix`: the entry says why. `superseded`: another entry covers it.

@@ -19,7 +19,8 @@ Output: the entry key on one line; `; status landed` follows it when the entry w
 (a terminal, `landed` or other-class entry keeps its status). The two writes are not atomic: when the status
 move is refused, the section is already written and the refusal says so.
 
-A refusal prints `NOT DONE — <reason>` and exits 2, and writes nothing:
+A refusal prints `NOT DONE — <reason>` and exits 2, and writes nothing (the one exception: a refused
+status move comes after the section write, and its refusal says the section is written):
   - no entry key, no commit, or an option the verb does not know;
   - the key names no entry of this box, or an entry that is not a bug;
   - a SHA that is no commit, or a commit with no patch-id (a merge, an empty commit);
@@ -238,13 +239,13 @@ def resolve(shas):
     return pairs
 
 
-def status_class(status):
-    """The class (`open`, `terminal`, ...) that the collection readme gives `status`, else `None`."""
+def declared_statuses():
+    """The `status: class` map of the collection readme; empty when it cannot be found."""
     path = f"{codescout.box.dir().rstrip('/')}/readme.md"
     for row in codescout.doc.find_iter(filter={"rel_path": {"eq": path}}):
         readme = codescout.doc.get(id=row.get("id") or row.get("key"))
-        return ((readme.get("extra") or {}).get("statuses") or {}).get(status)
-    return None
+        return (readme.get("extra") or {}).get("statuses") or {}
+    return {}
 
 
 def write_provenance(argv):
@@ -261,9 +262,12 @@ def write_provenance(argv):
         except codescout.CodescoutError:
             raise Refusal("HEAD is detached, so the branch is unknown: pass --branch B")
     old, new = plan_edit(entry.get("body") or "", pairs, branch, replace)
-    # Only an entry of class `open` moves to `landed`; a terminal, `landed` or other-class entry keeps its status.
+    # Only an entry of class `open` moves to `landed`, and only in a box that declares `landed`; a terminal, `landed` or other-class entry keeps its status.
     status = entry.get("status")
-    moves = bool(status) and status != LANDED and status_class(status) == "open"
+    moves = False
+    if status and status != LANDED:
+        declared = declared_statuses()
+        moves = declared.get(status) == "open" and declared.get(LANDED) == "open"
     codescout.box.edit(key, old, new)
     if not moves:
         print(key)
