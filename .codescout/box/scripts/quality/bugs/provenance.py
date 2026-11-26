@@ -16,7 +16,7 @@ The verb does not close the entry: `codescout box bugs close <entry> fixed` does
 the current branch, or `--branch B` (needed on a detached HEAD).
 
 Output: the entry key on one line; `; status landed` follows it when the entry was of class `open` and moved to `landed`
-(a terminal, `landed` or other-class entry keeps its status). The two writes are not atomic: when the status
+(a terminal, `landed` or other-class entry keeps its status). When the catalog has no row for the box readme, the key is followed by `; the readme of this box is not in the catalog, so the status was not checked`. The two writes are not atomic: when the status
 move is refused, the section is already written, the verb prints `FAILED AFTER WRITING — <reason>` (the
 section is written, only the status move failed) and exits 1.
 
@@ -37,6 +37,7 @@ import codescout
 REFUSAL = "NOT DONE — "
 FAILED_AFTER_WRITING = "FAILED AFTER WRITING — "
 LANDED = "landed"
+NOT_CHECKED = "; the readme of this box is not in the catalog, so the status was not checked"
 HEADING = "## Fix provenance"
 SHA_PREFIX = "- **SHA:**"
 PATCH_PREFIX = "- **patch-id:**"
@@ -273,12 +274,14 @@ def write_provenance(argv):
     # Only an entry of class `open` moves to `landed`, and only in a box that declares `landed`; a terminal, `landed` or other-class entry keeps its status.
     status = entry.get("status")
     moves = False
+    unchecked = False
     if status and status != LANDED:
         declared = declared_statuses()
+        unchecked = not declared
         moves = declared.get(status) == "open" and declared.get(LANDED) == "open"
     codescout.box.edit(key, old, new)
     if not moves:
-        print(key)
+        print(key + NOT_CHECKED if unchecked else key)
         return
     try:
         codescout.box.edit(key, status=LANDED)

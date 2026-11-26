@@ -559,7 +559,7 @@ def test_a_readme_row_without_id_or_key_keeps_the_old_behaviour(world, monkeypat
 
     world.doc.get = get
     code, out = run(world, monkeypatch, capsys, KEY, "a1")
-    assert (code, out) == (0, KEY + "\n")
+    assert (code, out) == (0, KEY + "; the readme of this box is not in the catalog, so the status was not checked\n")
     assert world.status_edits == [] and section((SHA_A, PID_A)) in world.body
 
 def test_a_box_that_does_not_declare_landed_keeps_the_old_behaviour(world, monkeypatch, capsys):
@@ -568,6 +568,15 @@ def test_a_box_that_does_not_declare_landed_keeps_the_old_behaviour(world, monke
     code, out = run(world, monkeypatch, capsys, KEY, "a1")
     assert (code, out) == (0, KEY + "\n")
     assert world.status_edits == [] and section((SHA_A, PID_A)) in world.body
+
+def test_a_readme_that_is_not_in_the_catalog_is_named_and_the_status_is_kept(world, monkeypatch, capsys):
+    world.status = "open"
+    world.collection_rows = []
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 0
+    assert out == KEY + "; the readme of this box is not in the catalog, so the status was not checked\n"
+    assert world.status_edits == [] and section((SHA_A, PID_A)) in world.body
+
 
 
 def test_an_entry_status_the_readme_does_not_declare_keeps_its_status(world, monkeypatch, capsys):
