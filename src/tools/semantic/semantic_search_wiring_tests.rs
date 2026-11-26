@@ -23,6 +23,9 @@ const PROJECT: &str = "proj";
 const CHANGED: &str = "src/changed.rs";
 const LIVE: &str = "src/live.rs";
 const ARCHIVED: &str = "docs/archive/old.md";
+/// More archived chunks than the largest search window of a `limit=1` query
+/// (`overfetch` 2, doubled over `ARCHIVED_REFETCH_ROUNDS` rounds: 16).
+const FLOOD: usize = 20;
 
 struct ConstEmbedder;
 
@@ -57,6 +60,7 @@ impl CodeEmbedder for ConstEmbedder {
 
 struct Fixture {
     _dir: tempfile::TempDir,
+    main: PathBuf,
     wt: PathBuf,
     store_dir: PathBuf,
 }
@@ -102,12 +106,13 @@ fn linked_worktree_with_main_index() -> Fixture {
     let store_dir = dir.path().join("store");
     Fixture {
         _dir: dir,
+        main,
         wt,
         store_dir,
     }
 }
 
-async fn seed(store: &SqliteVecCodeStore, file: &str, language: &str) {
+async fn seed_with(store: &SqliteVecCodeStore, file: &str, language: &str, dense: Vec<f32>) {
     let payload = CodePayload {
         project_id: PROJECT.into(),
         file_path: file.into(),
@@ -121,7 +126,7 @@ async fn seed(store: &SqliteVecCodeStore, file: &str, language: &str) {
         chunk_id: format!("{PROJECT}:{file}:h1"),
     };
     let embedding = EmbedOutput {
-        dense: vec![1.0, 0.0, 0.0],
+        dense,
         sparse: SparseVector {
             indices: vec![],
             values: vec![],
@@ -131,6 +136,10 @@ async fn seed(store: &SqliteVecCodeStore, file: &str, language: &str) {
         .upsert_chunks("code_chunks", &[(payload, embedding)])
         .await
         .unwrap();
+}
+
+async fn seed(store: &SqliteVecCodeStore, file: &str, language: &str) {
+    seed_with(store, file, language, vec![1.0, 0.0, 0.0]).await;
 }
 
 async fn ctx_for(root: &Path) -> ToolContext {
@@ -149,27 +158,52 @@ async fn ctx_for(root: &Path) -> ToolContext {
     }
 }
 
-/// Run the real tool body from the fixture worktree with main's chunks in the store.
-async fn search(fx: &Fixture, extra: Value) -> Value {
-    search_with(fx, extra, true).await
+/// What main's index holds.
+#[derive(Clone, Copy)]
+enum Index {
+    /// One live chunk, the changed file and one archived chunk, all at the query vector.
+    Normal,
+    /// No chunk at all.
+    Empty,
+    /// `FLOOD` archived chunks at the query vector and one live chunk away from it:
+    /// every window of a `limit=1` query holds archived chunks only.
+    Flood,
 }
 
-/// As [`search`]; `seed_main` false leaves main's index empty.
-async fn search_with(fx: &Fixture, extra: Value, seed_main: bool) -> Value {
+/// Run the real tool body from `root` with main's chunks in the store.
+async fn run(fx: &Fixture, root: &Path, extra: Value, index: Index) -> Value {
     let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
-    if seed_main {
-        seed(&store, LIVE, "rust").await;
-        seed(&store, CHANGED, "rust").await;
-        seed(&store, ARCHIVED, "markdown").await;
+    match index {
+        Index::Normal => {
+            seed(&store, LIVE, "rust").await;
+            seed(&store, CHANGED, "rust").await;
+            seed(&store, ARCHIVED, "markdown").await;
+        }
+        Index::Empty => {}
+        Index::Flood => {
+            for i in 0..FLOOD {
+                seed(&store, &format!("docs/archive/a{i}.md"), "markdown").await;
+            }
+            seed_with(&store, LIVE, "rust", vec![0.0, 1.0, 0.0]).await;
+        }
     }
     let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
-    let ctx = ctx_for(&fx.wt).await;
+    let ctx = ctx_for(root).await;
     let mut input = json!({ "query": "anything", "mode": "full" });
     for (k, v) in extra.as_object().unwrap() {
         input[k] = v.clone();
     }
     let prepared = prepare(&input, &ctx).await.unwrap();
     execute(&input, &ctx, &client, prepared).await.unwrap()
+}
+
+/// `run` from the worktree.
+async fn search_with(fx: &Fixture, extra: Value, index: Index) -> Value {
+    run(fx, &fx.wt, extra, index).await
+}
+
+async fn search(fx: &Fixture, extra: Value) -> Value {
+    search_with(fx, extra, Index::Normal).await
 }
 
 fn files(out: &Value) -> Vec<String> {
@@ -213,10 +247,58 @@ async fn include_archived_true_reaches_the_search_through_the_tool() {
 #[tokio::test]
 async fn a_worktree_whose_main_index_is_empty_is_told_to_build_main() {
     let fx = linked_worktree_with_main_index();
-    let out = search_with(&fx, json!({}), false).await;
+    let out = search_with(&fx, json!({}), Index::Empty).await;
 
     assert!(files(&out).is_empty(), "{out}");
     let hint = out["hint"].as_str().unwrap();
     assert!(hint.contains("in the main checkout"), "{hint}");
     assert!(!hint.contains("cannot be listed"), "{hint}");
+}
+
+/// A short page the refetch rounds left behind must read as truncated at every response
+/// site of the tool, not only in `search_in`.
+fn assert_short_page_is_truncated(out: &Value) {
+    assert!(
+        files(out).is_empty(),
+        "the live chunk is out of reach: {out}"
+    );
+    assert!(out["hidden_archived"].as_u64().unwrap() >= 1, "{out}");
+    assert_eq!(out["truncated"], true, "{out}");
+    assert!(
+        out["truncated_hint"].as_str().unwrap().contains("archived"),
+        "{out}"
+    );
+}
+
+#[tokio::test]
+async fn a_short_page_is_truncated_in_a_worktree_without_a_delta_index() {
+    let fx = linked_worktree_with_main_index();
+    let out = search_with(&fx, json!({ "limit": 1 }), Index::Flood).await;
+    assert!(out["approximate_note"].as_str().is_some(), "{out}");
+    assert_short_page_is_truncated(&out);
+}
+
+#[tokio::test]
+async fn a_short_page_is_truncated_in_a_plain_checkout() {
+    let fx = linked_worktree_with_main_index();
+    let out = run(&fx, &fx.main, json!({ "limit": 1 }), Index::Flood).await;
+    assert!(out.get("approximate_note").is_none(), "{out}");
+    assert_short_page_is_truncated(&out);
+}
+
+#[tokio::test]
+async fn a_short_page_is_truncated_in_a_worktree_with_a_delta_index() {
+    let fx = linked_worktree_with_main_index();
+    // A recorded dirty set is what makes the worktree's delta index "healthy": the
+    // search then takes the main-plus-delta overlay branch.
+    crate::retrieval::index_state::write_index_state_with_dirty(
+        &fx.wt,
+        &[CHANGED.to_string()],
+        crate::retrieval::index_state::ModelStamp::Preserve,
+        &[],
+    )
+    .unwrap();
+    let out = search_with(&fx, json!({ "limit": 1 }), Index::Flood).await;
+    assert!(out.get("approximate_note").is_none(), "{out}");
+    assert_short_page_is_truncated(&out);
 }
