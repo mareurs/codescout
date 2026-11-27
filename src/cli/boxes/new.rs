@@ -759,24 +759,24 @@ fn bundle_dir(root: &Path, address: &Address) -> PathBuf {
     names::scripts_dir(root, Some(address))
 }
 
-/// The folder of the collection `address`, `docs/boxes/<box>/<collection>`: the bundle files
-/// (`scripts/...`) are copied below it.
-fn collection_dir(root: &Path, address: &Address) -> PathBuf {
-    root.join(address.dir())
+/// Where the bundle file `rel` (`scripts/<rest>`) is copied: `<rest>` below [`bundle_dir`], so the
+/// root ledger's files go to `docs/boxes/scripts/` and every other collection's to its own
+/// `scripts/` folder.
+fn destination(root: &Path, address: &Address, rel: &str) -> PathBuf {
+    bundle_dir(root, address).join(rel.strip_prefix("scripts/").unwrap_or(rel))
 }
 
-/// Refuse, before anything is written, a link among the folders the copy goes through, `docs`
+/// Refuse, before anything is written: a link among the folders the copy goes through, `docs`
 /// down to the folder of the tests, whatever it points at (outside the repository the copy would
-/// write there, inside it into the scripts of another collection). A template with no files writes
-/// none. A file that exists where a copy would write one cannot occur here: [`check_box_is_free`]
-/// refuses a collection folder that holds anything, and the copy itself never overwrites.
+/// write there, inside it into the scripts of another collection); and a file that exists where a
+/// copy would write one (for the root ledger, a root verb of the same name). A template with no
+/// files writes none.
 fn check_destinations(root: &Path, address: &Address, t: &Template) -> Result<(), String> {
     if t.files.is_empty() {
         return Ok(());
     }
-    let collection = collection_dir(root, address);
     for file in &t.files {
-        let dest = collection.join(&file.rel);
+        let dest = destination(root, address, &file.rel);
         let below = dest.strip_prefix(root).unwrap_or(&dest);
         let mut at = root.to_path_buf();
         for part in below.parent().into_iter().flat_map(Path::components) {
@@ -792,7 +792,18 @@ fn check_destinations(root: &Path, address: &Address, t: &Template) -> Result<()
             }
         }
     }
-    Ok(())
+    match t
+        .files
+        .iter()
+        .map(|f| destination(root, address, &f.rel))
+        .find(|dest| dest.symlink_metadata().is_ok())
+    {
+        Some(dest) => Err(format!(
+            "{} already exists; give another name",
+            rel_of(root, &dest)
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Refuse a make of a collection whose folder holds anything. The door is looser: it ignores a
@@ -887,7 +898,7 @@ fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copy the files of `t` (`scripts/...`) into the folder of the collection `address`, as new
+/// Copy the files of `t` (`scripts/...`) into [`bundle_dir`] of the collection `address`, as new
 /// files. A copy that fails removes what it wrote, and returns the reason (with the paths the undo
 /// could not remove, when there are any).
 fn copy_bundle(root: &Path, address: &Address, t: &Template) -> Result<Copied, String> {
@@ -895,9 +906,8 @@ fn copy_bundle(root: &Path, address: &Address, t: &Template) -> Result<Copied, S
     if t.files.is_empty() {
         return Ok(copied);
     }
-    let collection = collection_dir(root, address);
     for file in &t.files {
-        let dest = collection.join(&file.rel);
+        let dest = destination(root, address, &file.rel);
         let wrote = dest
             .parent()
             .map_or(Ok(()), |dir| make_dirs(dir, &mut copied.dirs))
@@ -1765,6 +1775,42 @@ mod tests {
         let err = copy_bundle(dir.path(), &recon(), &with_files(&["scripts/note.py"])).unwrap_err();
         assert!(err.contains("note.py"), "{err}");
         assert_eq!(std::fs::read(scripts.join("note.py")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn the_destinations_are_checked_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = with_files(&["scripts/note.py", "scripts/tests/test_note.py"]);
+        assert!(check_destinations(dir.path(), &recon(), &t).is_ok());
+        let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
+        std::fs::create_dir_all(scripts.join("tests")).unwrap();
+        std::fs::write(scripts.join("tests/test_note.py"), "mine").unwrap();
+        let err = check_destinations(dir.path(), &recon(), &t).unwrap_err();
+        assert!(
+            err.contains("docs/boxes/recon/recon/scripts/tests/test_note.py") && err.contains("; "),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_root_ledger_copies_to_the_root_scripts_and_a_root_verb_of_its_name_is_a_clash() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = at(ROOT_LEDGER);
+        let t = with_files(&["scripts/note.py", "scripts/tests/test_note.py"]);
+        assert_eq!(
+            destination(dir.path(), &ledger, "scripts/tests/test_note.py"),
+            dir.path().join("docs/boxes/scripts/tests/test_note.py")
+        );
+        let copied = copy_bundle(dir.path(), &ledger, &t).unwrap();
+        assert!(dir.path().join("docs/boxes/scripts/note.py").is_file());
+        copied.undo();
+        std::fs::create_dir_all(dir.path().join("docs/boxes/scripts")).unwrap();
+        std::fs::write(dir.path().join("docs/boxes/scripts/note.py"), "mine").unwrap();
+        let err = check_destinations(dir.path(), &ledger, &t).unwrap_err();
+        assert!(
+            err.contains("docs/boxes/scripts/note.py") && err.contains("already exists; "),
+            "{err}"
+        );
     }
 
     #[test]

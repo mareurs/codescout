@@ -50,7 +50,7 @@ Give every box command `--project <main>` (the first line of `git worktree list`
 
 ## After `end`
 
-`end` writes `ended:` into the readme and removes `.codescout/box/scripts/<box>/<collection>` (the copy of the verb and its test) and `.codescout/box/state/<box>/<collection>`, so the root view has no `box missing` line for the sprint and the gate stops running its copy of the test. The answer names them on a `released:` line, and the git line it prints stages the removal.
+`end` writes `ended:` into the readme and removes the state folder `.codescout/box/state/<box>/<collection>`, so the root view has no `box missing` line for the sprint. The verb and its test stay in the collection's `scripts/`. The answer names the state folder on a `released:` line; the folder is self-ignoring and holds no tracked file, so the git line stages nothing for it.
 
 A copy that git does not hold, or that has changes git does not hold, stays: `end` cannot restore it. The answer names it on a `left:` line. Commit or remove it by hand.
 

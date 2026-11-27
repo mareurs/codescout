@@ -3712,6 +3712,91 @@ fn box_new_from_a_template_with_a_verb_makes_the_collection_with_its_scripts() {
     assert!(helped.contains("File one note."), "{helped}");
 }
 
+/// The root ledger's verbs are the root scripts: a make of `runtime/runtime` from a bundle with a
+/// verb copies it to `docs/boxes/scripts/`, where it runs, and the answer names that folder.
+#[test]
+fn box_new_from_a_bundle_with_a_verb_as_the_root_ledger_copies_to_the_root_scripts() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    let (_tmp, bundle) = recon_bundle();
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            bundle.to_str().unwrap(),
+            "runtime/runtime",
+            "--title",
+            "Runtime",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    assert!(
+        fx.root.join("docs/boxes/scripts/note.py").is_file(),
+        "{shown}"
+    );
+    assert!(
+        fx.root
+            .join("docs/boxes/scripts/tests/test_note.py")
+            .is_file(),
+        "{shown}"
+    );
+    assert!(
+        !fx.root.join("docs/boxes/runtime/runtime/scripts").exists(),
+        "no folder of scripts that never run: {shown}"
+    );
+    assert!(shown.contains("docs/boxes/scripts/"), "{shown}");
+    let help = boxed(&fx, &["note", "--help"]);
+    let helped = text(&help.stdout);
+    assert_eq!(
+        help.status.code(),
+        Some(0),
+        "{helped}\n{}",
+        text(&help.stderr)
+    );
+    assert!(helped.contains("File one note."), "{helped}");
+    let check = boxed(&fx, &["check"]);
+    let checked = text(&check.stdout);
+    assert!(!checked.contains("never run"), "{checked}");
+}
+
+/// A bundle verb named like a root verb that is there is refused before anything is written.
+#[test]
+fn a_bundle_verb_named_like_a_root_verb_is_refused_before_any_write() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    std::fs::create_dir_all(fx.root.join("docs/boxes/scripts")).unwrap();
+    std::fs::write(fx.root.join("docs/boxes/scripts/note.py"), "mine\n").unwrap();
+    let (_tmp, bundle) = recon_bundle();
+    let before = porcelain(&fx);
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            bundle.to_str().unwrap(),
+            "runtime/runtime",
+            "--title",
+            "Runtime",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.contains("docs/boxes/scripts/note.py already exists; give another name"),
+        "{shown}"
+    );
+    assert_eq!(porcelain(&fx), before, "nothing was written: {shown}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join("docs/boxes/scripts/note.py")).unwrap(),
+        "mine\n"
+    );
+    assert!(!fx.root.join("docs/boxes/runtime").exists(), "{shown}");
+    assert!(
+        !fx.root.join("docs/boxes/scripts/tests").exists(),
+        "{shown}"
+    );
+}
+
 /// Everything a make from a bundle with verbs writes sits under `docs/boxes/` (its readme, and its
 /// verbs and tests in the collection's `scripts/` folder) or `.codescout/box/`: nothing is written
 /// to `.codescout/scripts`, `.codescout/state` or `.codescout/templates`, the old folders.

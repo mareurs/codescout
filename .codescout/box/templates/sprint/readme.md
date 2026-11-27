@@ -46,7 +46,7 @@ File one entry per fact with `codescout box <box>/<collection> add`. Write more 
 
 ## The last task of the plan
 
-Run `codescout box <box>/<collection> sweep`. It prints, for every open entry, the command that places it. Run those commands, then run `codescout box <box>/<collection> end` and the git line it prints. `end` also removes the copy of the verb in `.codescout/box/scripts/<box>/<collection>` and the state folder `.codescout/box/state/<box>/<collection>`, and its git line stages that removal.
+Run `codescout box <box>/<collection> sweep`. It prints, for every open entry, the command that places it. Run those commands, then run `codescout box <box>/<collection> end` and the git line it prints. `end` removes the state folder `.codescout/box/state/<box>/<collection>`; the verb stays in the collection's `scripts/`.
 
 ## Entry template
 
