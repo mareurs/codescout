@@ -329,7 +329,6 @@ fn citers_of(
 ) -> Result<Vec<String>> {
     use crate::librarian::identity::grammar::{extract, Reference};
     use crate::librarian::identity::key_space;
-    use crate::librarian::lifecycle::layout::entry_files_of;
     let unknown = |what: &str| {
         LibrarianRecoverableError::with_hint(
             format!(
@@ -341,18 +340,12 @@ fn citers_of(
     let root = &project.git_root;
     let space = key_space::load(root)
         .map_err(|_| unknown(&format!("{} cannot be read", key_space::KEY_SPACE_FILE_REL)))?;
-    let listed = crate::librarian::lifecycle::scan::list_checkout_paths_and_entry_files(root)
+    let listed = crate::librarian::lifecycle::scan::key_space_markdown_candidates(root, &space)
         .map_err(|_| unknown("the files of the checkout cannot be listed"))?;
 
     let door = crate::librarian::read_door::ReadDoor::new(roots.to_vec());
     let mut labels = std::collections::BTreeSet::new();
-    for path in listed
-        .iter()
-        .filter(|p| p.to_ascii_lowercase().ends_with(".md"))
-        .filter(|p| !space.is_outside(p))
-        .filter(|p| entry_files_of(p).is_none_or(|f| !f.hidden))
-        .filter(|p| p.as_str() != ledger_shown)
-    {
+    for path in listed.iter().filter(|p| p.as_str() != ledger_shown) {
         let full = root.join(path);
         let Ok(text) = door.text(&full) else {
             continue;

@@ -258,8 +258,8 @@ fn rewrite_key_citations(
         return out;
     }
 
-    let listed = match crate::librarian::lifecycle::scan::list_checkout_paths_and_entry_files(root)
-    {
+    let candidates = crate::librarian::lifecycle::scan::key_space_markdown_candidates(root, &space);
+    let listed = match candidates {
         Ok(paths) => paths,
         Err(e) => {
             out.skipped = Some(format!(
@@ -270,15 +270,9 @@ fn rewrite_key_citations(
             return out;
         }
     };
-    // Markdown that lies in the key space and is on disk: `--cached` still names a file this move
-    // just renamed away until the caller stages the move.
-    let docs: Vec<&String> = listed
-        .iter()
-        .filter(|p| p.to_ascii_lowercase().ends_with(".md"))
-        .filter(|p| !space.is_outside(p))
-        .filter(|p| entry_files_of(p).is_none_or(|f| !f.hidden))
-        .filter(|p| root.join(p).exists())
-        .collect();
+    // On disk: `--cached` still names a file this move just renamed away until the caller stages
+    // the move.
+    let docs: Vec<&String> = listed.iter().filter(|p| root.join(p).exists()).collect();
 
     let moved = new_full.canonicalize().ok();
     for path in &docs {

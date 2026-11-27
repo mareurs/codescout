@@ -187,6 +187,25 @@ pub(crate) fn list_checkout_paths_and_entry_files(root: &Path) -> anyhow::Result
     listed_paths(root, &git)
 }
 
+/// The files of the checkout at `root` that can cite a key: the Markdown that [`list_checkout_paths_and_entry_files`]
+/// lists, that lies in `space` (the key space the caller loaded), and that is not a local entry file
+/// (below `.hidden/`, which is never committed). A committed entry file (below `files/`) is a
+/// candidate. Sorted. Whether a listed file is on disk, and which file the caller sets aside, are
+/// the caller's. The one listing both the key-citation rewrite of `doc(move)` and the citers
+/// refusal of `doc(rekey_prefix)` scan, so the scope of the refusal cannot drift from the scope of
+/// the rewrite. `root` must be the top level of its checkout.
+pub(crate) fn key_space_markdown_candidates(
+    root: &Path,
+    space: &crate::librarian::identity::key_space::KeySpace,
+) -> anyhow::Result<Vec<String>> {
+    Ok(list_checkout_paths_and_entry_files(root)?
+        .into_iter()
+        .filter(|p| p.to_ascii_lowercase().ends_with(".md"))
+        .filter(|p| !space.is_outside(p))
+        .filter(|p| entry_files_of(p).is_none_or(|f| !f.hidden))
+        .collect())
+}
+
 /// The documents of the checkout at `git_root` that hold `key` (E4c2-R6 (b)), as repo-relative `/`
 /// paths, sorted: the paths [`list_checkout_paths`] gives (tracked or untracked, not
 /// ignored) whose `key_of` is `key`, without the paths the repository's key-space file puts outside
@@ -414,6 +433,40 @@ mod tests {
 
     fn rel_paths(loaded: &LoadedDocs) -> Vec<&str> {
         loaded.docs.iter().map(|d| d.rel_path.as_str()).collect()
+    }
+
+    /// The candidates of a key-citation scan: Markdown that lies in the key space and is not a
+    /// hidden entry file. A non-Markdown file (git lists every file below `docs/boxes`), a path the
+    /// key-space file puts outside the key space and a `.hidden/` entry file are each left out; an
+    /// ordinary document and a committed entry file (`files/`) are in.
+    // mutation: drop one of the three filters of `key_space_markdown_candidates`.
+    #[test]
+    fn the_key_space_candidates_are_markdown_in_the_key_space_without_hidden_entry_files() {
+        let dir = checkout();
+        let root = dir.path();
+        write(
+            root,
+            ".codescout/key-space.toml",
+            "exclude = [\"contrib\"]\n",
+        );
+        for rel in [
+            "docs/a.md",
+            "docs/b.MD",
+            "contrib/evidence.md",
+            "docs/boxes/b/c/files/e/entry.md",
+            "docs/boxes/b/c/files/e/data.txt",
+            "docs/boxes/b/c/.hidden/e/local.md",
+        ] {
+            write(root, rel, "# x\n");
+        }
+        let space = crate::librarian::identity::key_space::load(root).unwrap();
+
+        let candidates = key_space_markdown_candidates(root, &space).unwrap();
+
+        assert_eq!(
+            candidates,
+            ["docs/a.md", "docs/b.MD", "docs/boxes/b/c/files/e/entry.md"]
+        );
     }
 
     fn cites_a_fixed_bug() -> String {
