@@ -3,18 +3,19 @@ kind: entry
 status: accepted
 title: A write response names the path it wrote
 anchors:
-- src/tools/core/types.rs#annotate_write_path sha256:24a6d9184e26c75be8ff42017c0eb88de7e91ad84ef1e0ad635371181b166204
+- src/tools/core/types.rs#annotate_write_path sha256:3ee8ebaa9aa3f500aa41e58577cb038824990d687bcff695cfffefa62d572e4b
 - src/librarian/tools/write_target.rs#name_answer sha256:4f84910f56ba5591d69103cae2c92552fd8c6e60aa4b46e6c311803d5d26b1fb
 - src/librarian/tools/append_entry_derived.rs#name_ledger sha256:8b9b0e316013f6f69e663f2073f00636885b667b702bc159de9173db94a13679
-- src/util/librarian_response.rs sha256:2d5fb0d46e51b55024d2fa2e4af996a1993a4e06e6976ee082bd17bbef98d04b
+- src/util/librarian_response.rs sha256:2d19d8f5b8c494ea2f21d3d462d07f43a40ab7b4568b36cbe92067cdde6bc20f
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-26 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 source: migrated from docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md on 2026-11-23
-status_since: 2026-11-26
+status_since: 2026-11-27
 ---
 
 **Decision:** A write response names the path it wrote: `annotate_write_path` in `call_content` adds `abs_path` (an absolute path) or `rel_path` (otherwise) to the answer of every non-exempt write, promoting a bare `"ok"` to `{"status":"ok", …}`; this is a bounded widening of the no-echo convention, not its repeal, and the written content is never echoed.
@@ -51,3 +52,9 @@ status_since: 2026-11-26
 **2026-10-24: a `supersedes` destination goes through the overlay, and is named through it.** `link::call` now resolves a `supersedes` destination with `resolve_write_target` before it writes, as it does the source, so from a worktree session `status: superseded` goes to the destination's shadow and the main checkout's file is untouched until `merge_worktree`; the result names the shadow path. The link edge, the `superseded_by` event and `superseded.id` still carry the `dst_id` the caller passed. This corrects item 5 of the 2026-10-17 amendment, which named the destination as passed.
 
 **2026-11-26: every derived `doc` write names itself.** The `doc` dispatcher's second mechanism (`name_the_target` with `write_target_id`) is gone. `append_entry`, `augment` and `link` run on the checkout's derived index and answer with the `key` and `rel_path` of the document whose file they wrote, built where the write is made: `write_target::name_answer` (`augment`, `link`, which promotes a bare `"ok"` to `{"status":"ok", …}`) and `append_entry_derived::name_ledger` (`append_entry`); `update_entry` always refuses. The answer carries the 16-hex `id` only where the key cannot address the file, and no `abs_path` or `requested_id`. The decision is unchanged: the guide router still reads a path from the result, now `rel_path`. The 2026-10-17 and 2026-10-24 amendments describe the retired mechanism and the old arm's overlay behaviour.
+
+**2026-11-28: a held write names no path.** `annotate_write_path` returns at once on a response that carries `pending_ack` (`is_held_write`, `src/tools/core/types.rs`; commit `4cf8b9827`, 2026-11-26). A write held for acknowledgement has written nothing, and an `abs_path` or `rel_path` on it would read like a landing that did not happen: a held `edit_file` carried both while the file was unchanged. So "every non-exempt write" in the Decision means every write that landed. The mechanism, the keying by absoluteness and the exemption list are unchanged. A check on 2026-11-28 found the other anchored code unchanged in meaning: `names_path_containing` scans the same shapes, and `doc(move)` still answers `old_abs_path` and `new_abs_path` (`src/librarian/tools/mv.rs:582-583`).
+
+## Reaffirmed
+
+2026-11-27: 2026-11-28: checked annotate_write_path, names_path_containing and the move answer at the bytes. The decision holds. One exception was missing and is now an amendment: a held write (pending_ack) gets no path (4cf8b9827). The change of librarian_response.rs in eb1fde7d1 touched only a test input.
