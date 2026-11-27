@@ -101,9 +101,8 @@ pub(crate) fn emit_session_opener(_ctx: &PostCtx<'_>, ledger: &mut GuideLedger) 
 /// the sections — the same defect with the sign flipped.
 ///
 /// One exception to "the first candidate goes first": a declaring topic that no
-/// section serves for this call's shape would ship only its preamble, a pointer
-/// and a minimum, while a later candidate has a section written for exactly this
-/// shape. That topic is set aside while another candidate remains, and used only
+/// section serves for this call's shape would ship its preamble. The preamble
+/// is set aside while another candidate remains, and used only
 /// if nothing else ships. Without it, `progressive-disclosure` (named first by the
 /// adapter on a `doc` overflow, and declaring nothing for `doc.*`) would take the
 /// call and the librarian section would wait for the next one.
@@ -261,10 +260,7 @@ mod tests {
 
     #[test]
     fn a_subagent_caller_gets_the_short_block_with_the_short_shape() {
-        // The shape is what keeps `_guide_hint` from saying "do not re-call get_guide"
-        // beside a body that tells the reader to fetch the full guide (context-injection-
-        // session-log F-20). A `Whole` shape here, with the short block, would pass every
-        // marker assertion in `guide_hint_tests`.
+        // The shape controls the primary hint as well as the separate body marker.
         let mut ledger = GuideLedger::default();
         ledger.set_caller_is_subagent(true);
         let v = json!({});
@@ -326,6 +322,10 @@ mod tests {
         assert!(
             !text.contains("## Verify at the bytes"),
             "the whole guide must not ship with the reminder"
+        );
+        assert!(
+            !text.contains("returns the full guide."),
+            "stale fetch instruction: {text}"
         );
         assert!(ledger.contains(topic), "the reminder stamps the bare topic");
         assert!(

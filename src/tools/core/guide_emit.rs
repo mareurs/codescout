@@ -17,16 +17,8 @@
 use rmcp::model::Content;
 use serde_json::Value;
 
-/// Which shape of guide content actually shipped in the second (or
-/// later) content block, so the legacy `_guide_hint` JSON field can
-/// describe THAT, not a fixed sentence written for the whole-topic
-/// world. Before this existed, `inject_hint` always emitted "Full
-/// guide auto-injected ... do not re-call get_guide" regardless of
-/// what shipped — true for `Whole`, but false for `Section` (a
-/// slice, not "the full guide") and actively backwards for
-/// `Preamble` (the whole point of the preamble fallback is that the
-/// model SHOULD re-call `get_guide(topic)`; telling it not to
-/// neutered the fallback into a ~700-byte no-op).
+/// What the response delivered in its trailing guide blocks.
+/// The primary block's `_guide_hint` describes this same delivery.
 #[derive(Clone, Copy)]
 pub(crate) enum GuideDeliveryShape {
     /// Non-declaring topic: the entire topic body shipped, once.
@@ -35,24 +27,13 @@ pub(crate) enum GuideDeliveryShape {
     /// matched slice(s) shipped — other sections may still arrive
     /// on later, differently-shaped calls this session.
     Section,
-    /// Declaring topic, no section matched this call's shape: the
-    /// topic's preamble shipped, with an explicit pointer to call
-    /// `get_guide(topic)` for the full body.
+    /// Declaring topic with no section for this call. The preamble shipped.
     Preamble,
-    /// Non-declaring topic whose body is over
-    /// [`MAX_AUTO_INJECT_GUIDE_BYTES`]: NO body shipped, only a one-line
-    /// pointer to `get_guide(topic)`. The topic is not stamped delivered.
-    Pointer,
-    /// The session opener's SHORT body, shipped to a subagent in place of the whole
-    /// guide. The topic IS stamped delivered; the hint must point at the full guide,
-    /// because `Whole`'s "do not re-call" would forbid the fetch the short body
-    /// recommends (context-injection-session-log F-20).
+    /// The topic exceeded [`MAX_AUTO_INJECT_GUIDE_BYTES`]. Only the size notice shipped.
+    Omitted,
+    /// The session opener's short body for a subagent.
     Short,
-    /// The session opener's REMINDER, shipped after a server restart in place of the whole
-    /// guide: the conversation survived, so the model holds the guide. The topic IS stamped;
-    /// like `Short`, the hint points at the full guide. `usage.db` does not store the shape,
-    /// so a reminder is told from a whole re-send by its block size (a few hundred bytes
-    /// against about 1.7 KB) in the `session-opener` delivery.
+    /// The session opener's reminder for a conversation that survived a server restart.
     Reminder,
 }
 
@@ -66,8 +47,8 @@ pub(crate) enum GuideDeliveryShape {
 /// 29.4 KB (64 saved results across one profile's transcripts, 2026-09-24).
 /// The bound is chosen so that guide + a primary block at its own inline cap
 /// (`TOOL_OUTPUT_BUFFER_THRESHOLD`, ~10 KB) still sits below that floor:
-/// 16 KiB + 10 KB = ~26 KB < 29.4 KB. A guide over this is not delivered; a
-/// pointer to `get_guide(topic)` ships instead and the topic stays unstamped.
+/// 16 KiB + 10 KB = ~26 KB < 29.4 KB. A guide over this ships a size notice
+/// and leaves the topic unstamped.
 /// Of the guides that declare no `serves:` section, only `iron-laws-detail` is over it
 /// (18,127 B, measured 2026-11-11). It is pull-only (`PULL_ONLY_GUIDE_TOPICS`), so no call
 /// triggers it and only an explicit `get_guide` returns it. The next largest, `workspace-state`,
@@ -91,7 +72,7 @@ pub(crate) const MAX_AUTO_INJECT_GUIDE_BYTES: usize = 16 * 1024;
 /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
 ///
 /// Every block this crate appends behind a tool's answer is built here: the guide blocks
-/// (whole, pointer, preamble, section), the operator rules, and the notices. Idempotent, so
+/// (whole, omission, preamble, section), the operator rules, and the notices. Idempotent, so
 /// a block that already opens with a newline (the paths banner, the status block, the build
 /// notice) is not given a second one.
 pub(crate) fn trailing_block(text: impl AsRef<str>) -> Content {
@@ -107,32 +88,21 @@ pub(crate) fn inject_hint(val: &mut Value, topic: &str, shape: GuideDeliveryShap
     let text = match shape {
         GuideDeliveryShape::Whole => format!(
             "First call this session for topic '{topic}'. \
-             Full guide auto-injected as a separate content \
-             block below; do not re-call get_guide(\"{topic}\")."
+             Full guide auto-injected as a separate content block below."
         ),
-        GuideDeliveryShape::Section => format!(
-            "Section(s) of '{topic}' auto-injected below, selected for \
-             this call. A later call gets another section only if its tool \
-             matches one; `get_guide(\"{topic}\")` returns the full topic, \
-             including sections no call delivers."
-        ),
-        GuideDeliveryShape::Preamble => format!(
-            "No section of '{topic}' declares this call shape; its \
-             preamble is below. Call `get_guide(\"{topic}\")` for the \
-             full topic."
-        ),
-        GuideDeliveryShape::Pointer => format!(
-            "Guide '{topic}' is too large to auto-inject and was NOT \
-             delivered. Call `get_guide(\"{topic}\")` to read it."
-        ),
+        GuideDeliveryShape::Section => {
+            format!("Section(s) of '{topic}' auto-injected below, selected for this call.")
+        }
+        GuideDeliveryShape::Preamble => {
+            format!("No section of '{topic}' serves this call. Its preamble is below.")
+        }
+        GuideDeliveryShape::Omitted => format!("Guide '{topic}' is too large to auto-inject."),
         GuideDeliveryShape::Short => format!(
-            "First call this session for topic '{topic}'. Its short subagent form \
-             is below; call `get_guide(\"{topic}\")` for the full guide."
+            "First call this session for topic '{topic}'. Its short subagent form is below."
         ),
-        GuideDeliveryShape::Reminder => format!(
-            "First call after a server restart, for topic '{topic}'. A reminder is below; \
-             call `get_guide(\"{topic}\")` for the full guide."
-        ),
+        GuideDeliveryShape::Reminder => {
+            format!("First call after a server restart, for topic '{topic}'. A reminder is below.")
+        }
     };
     if let Some(obj) = val.as_object_mut() {
         obj.insert("_guide_hint".to_string(), Value::String(text));
@@ -162,7 +132,7 @@ pub(crate) fn guide_block(topic: &str) -> Option<Content> {
     let body = crate::prompts::topic_body(topic)?;
     let wrapped = format!(
         "<!-- auto-injected get_guide('{topic}') — first call this session \
-         that triggers the topic. Do NOT re-call get_guide for this topic. -->\n\
+         that triggers the topic. -->\n\
          \n\
          {body}\n\
          \n\
@@ -179,7 +149,7 @@ pub(crate) fn subagent_opener_block(topic: &str) -> Content {
     let body = crate::prompts::SUBAGENT_OPENING_BODY;
     let wrapped = format!(
         "<!-- auto-injected get_guide('{topic}') subagent — first call this session \
-         that triggers the topic, short form. get_guide('{topic}') returns the full guide. -->\n\
+         that triggers the topic, short form. -->\n\
          \n\
          {body}\n\
          \n\
@@ -195,8 +165,7 @@ pub(crate) fn subagent_opener_block(topic: &str) -> Content {
 pub(crate) fn reminder_opener_block(topic: &str) -> Content {
     let body = crate::prompts::REMINDER_OPENING_BODY.trim_end();
     let wrapped = format!(
-        "<!-- auto-injected get_guide('{topic}') reminder — first call after a server restart. \
-         get_guide('{topic}') returns the full guide. -->\n\
+        "<!-- auto-injected get_guide('{topic}') reminder — first call after a server restart. -->\n\
          {body}\n\
          <!-- end auto-injected get_guide('{topic}') reminder -->"
     );
@@ -207,19 +176,10 @@ pub(crate) fn reminder_opener_block(topic: &str) -> Content {
 /// size bound passed in so a test can drive the oversize path without a guide
 /// that happens to be large.
 ///
-/// A body within `max_bytes` ships whole and stamps the bare topic. A body over
-/// it ships a one-line pointer instead and does NOT stamp the bare topic: the
-/// stamp means "the model has this", and an oversized block is the one most
-/// likely to be saved to disk by the harness and never read. An explicit
-/// `get_guide(topic)` always returns the full body and stamps the bare topic
-/// itself, so the pointer leads somewhere and a deliberate read retires it.
-///
-/// The pointer is sent once per session, under its own `<topic>#<pointer>` key
-/// (swept by `GuideLedger::re_arm` with the topic, owned by `owns_guide_key`).
-/// Unkeyed it would claim every call that names the topic, and
-/// `emit_guide_sections` stops at the first candidate that ships — a declared
-/// section for the same call would then never be reached. A spent pointer
-/// returns empty, the same as a spent whole guide, so that fallthrough survives.
+/// A body within `max_bytes` ships whole and stamps the bare topic. The size notice
+/// is sent once per session under the existing `<topic>#<pointer>` key. This leaves
+/// the topic available for delivery and lets later calls fall through to another
+/// matching guide section after the notice has shipped.
 fn whole_topic_blocks(
     topic: &str,
     emitted: &mut crate::tools::guide_ledger::GuideLedger,
@@ -251,33 +211,18 @@ fn whole_topic_blocks(
         vec![trailing_block(format!(
             "<!-- get_guide('{topic}') NOT auto-injected: {size} bytes is over the \
              {max_bytes}-byte auto-inject bound. -->\n\
-             Call `get_guide(\"{topic}\")` to read it."
+             Guide '{topic}' is too large to auto-inject."
         ))],
-        Some(GuideDeliveryShape::Pointer),
+        Some(GuideDeliveryShape::Omitted),
     )
 }
 
-/// Blocks to emit for a resolved topic, and the ledger bookkeeping for
-/// them. A topic that does not declare any `serves:` sections
-/// (`GUIDE_INDEX.declares`) keeps the exact pre-Task-8 whole-topic
-/// behaviour: one block, bare-topic ledger key, byte-identical output
-/// — this is the Phase 1 containment property, and every topic but
-/// `librarian` takes this branch today. Except that a body over
-/// [`MAX_AUTO_INJECT_GUIDE_BYTES`] ships a pointer, not the body, and does not
-/// stamp the bare topic — see `whole_topic_blocks`.
+/// Emit the relevant blocks and record their delivery in the ledger.
+/// Topics without `serves:` sections use the whole-topic size limit.
 ///
-/// A declaring topic instead resolves the call's shape
-/// (`selector` + the typed result) against the topic's declared
-/// sections. Sections already delivered this session (per
-/// `GuideSection::ledger_key`, `"{topic}#{heading}"`) are skipped —
-/// silently, not as a fallback trigger. Only when NO section
-/// declares this shape at all does the preamble fallback fire
-/// (`"{topic}#<preamble>"` key): a small preamble plus a
-/// `get_guide(topic)` pointer, never the whole topic, never silence.
-/// Falling back to the preamble is safe because a fixed shape
-/// census bounds the number of distinct call shapes, and starvation
-/// degrades to "delivered late" (a later matching call still fires
-/// the section), never "never delivered".
+/// A declaring topic matches sections against the selector and typed result.
+/// A matched section ships once under its `"{topic}#{heading}"` key. If no section
+/// matches, the preamble ships once under `"{topic}#<preamble>"`.
 ///
 /// A ledger key is inserted ONLY when its block is actually pushed —
 /// never merely computed. Marking a key emitted before knowing
@@ -302,8 +247,7 @@ pub(crate) fn guide_blocks_for(
 
     let matched = GUIDE_INDEX.match_sections(topic, selector, result);
 
-    // No section declares this call's shape at all: preamble + a
-    // pointer to the full topic, once per session.
+    // Serve the preamble once when no section declares the call's shape.
     if matched.is_empty() {
         let key = format!("{topic}#<preamble>");
         // `contains` before `insert`, never `insert`'s return value as
@@ -332,8 +276,6 @@ pub(crate) fn guide_blocks_for(
                      declares this call's shape. -->\n\
                      \n\
                      {}\n\
-                     \n\
-                     Call `get_guide(\"{topic}\")` for the full topic.\n\
                      \n\
                      <!-- end auto-injected get_guide('{topic}') preamble -->",
                         entry.preamble.trim()
@@ -461,8 +403,7 @@ pub(crate) fn section_block(
 ) -> Content {
     trailing_block(format!(
         "<!-- auto-injected get_guide('{topic}') § {} — first call this \
-             session that serves this section. Do NOT re-call get_guide for \
-             it. -->\n\
+             session that serves this section. -->\n\
              \n\
              {}\n\
              \n\
@@ -673,17 +614,13 @@ mod tests {
         assert!(matches!(shape, Some(GuideDeliveryShape::Preamble)));
         assert_eq!(blocks.len(), 1);
         let t = text(&blocks[0]);
-        for needle in [
-            "output_id",
-            "read_file(",
-            "grep PATTERN @cmd_",
-            r#"get_guide("progressive-disclosure")"#,
-        ] {
+        for needle in ["output_id", "read_file(", "grep PATTERN @cmd_"] {
             assert!(
                 t.contains(needle),
                 "the preamble must carry {needle:?}: {t}"
             );
         }
+        assert!(!t.contains(r#"get_guide("progressive-disclosure")"#), "{t}");
         assert!(t.len() < 700, "the preamble block is {} B", t.len());
     }
 
@@ -846,7 +783,7 @@ mod tests {
     #[test]
     fn an_oversize_pointer_starts_on_its_own_line() {
         let (blocks, shape) = whole_topic_blocks(a_non_declaring_topic(), &mut ledger(), 100);
-        assert!(matches!(shape, Some(GuideDeliveryShape::Pointer)));
+        assert!(matches!(shape, Some(GuideDeliveryShape::Omitted)));
         let reply = behind_a_primary(blocks);
         assert!(
             seam_defects(&reply).is_empty(),
@@ -902,9 +839,11 @@ mod tests {
         let (blocks, shape) = whole_topic_blocks(topic, &mut led, 100);
 
         assert_eq!(blocks.len(), 1);
-        assert!(matches!(shape, Some(GuideDeliveryShape::Pointer)));
+        assert!(matches!(shape, Some(GuideDeliveryShape::Omitted)));
         let pointer = text(&blocks[0]);
-        assert!(pointer.contains(&format!("get_guide(\"{topic}\")")));
+        assert!(pointer.contains("NOT auto-injected"));
+        assert!(pointer.contains("too large to auto-inject"));
+        assert!(!pointer.contains(&format!("get_guide(\"{topic}\")")));
         assert!(
             pointer.len() < 400 && pointer.len() < whole_block_len(topic),
             "a pointer is a line, not the body — got {} B",
@@ -940,7 +879,7 @@ mod tests {
 
         let mut under = ledger();
         let (_, shape) = whole_topic_blocks(topic, &mut under, size - 1);
-        assert!(matches!(shape, Some(GuideDeliveryShape::Pointer)));
+        assert!(matches!(shape, Some(GuideDeliveryShape::Omitted)));
         assert!(!under.contains(topic));
     }
 
@@ -963,9 +902,8 @@ mod tests {
         );
     }
 
-    /// The pointer cannot loop: once the model follows it, `get_guide` stamps the
-    /// bare topic (`tools/guide.rs`), and an oversize guide is then silent rather
-    /// than pointing again at something already read.
+    /// An explicit fetch stamps the bare topic. A subsequent automatic attempt
+    /// skips the size notice because the reader already received the body.
     #[test]
     fn an_explicitly_fetched_oversize_guide_is_not_pointed_at_again() {
         let topic = a_non_declaring_topic();
@@ -1026,10 +964,9 @@ mod tests {
             "a declaring topic must never stamp its bare name — that key is what \
              GuideLedger::re_arm and the whole-topic path use"
         );
-        assert!(
-            text(&blocks[0]).contains(&format!("get_guide(\"{DECLARING}\")")),
-            "the preamble's whole job is to point at the full topic"
-        );
+        let preamble = text(&blocks[0]);
+        assert!(preamble.contains("preamble — no section"));
+        assert!(!preamble.contains(&format!("get_guide(\"{DECLARING}\")")));
     }
 
     #[test]
@@ -1092,68 +1029,22 @@ mod tests {
 
     #[test]
     fn inject_hint_tells_the_truth_about_what_shipped() {
-        // Each shape's sentence must differ in the direction that matters:
-        // `Whole` says do NOT re-call; `Preamble` says DO. A single shared
-        // sentence is the bug this enum was introduced to fix, and it is not
-        // caught by asserting any one shape in isolation.
-        let mut v = json!({});
-        inject_hint(&mut v, "t", GuideDeliveryShape::Whole);
-        let whole = v["_guide_hint"].as_str().unwrap().to_string();
-
-        let mut v = json!({});
-        inject_hint(&mut v, "t", GuideDeliveryShape::Preamble);
-        let preamble = v["_guide_hint"].as_str().unwrap().to_string();
-
-        assert!(whole.contains("do not re-call"), "got: {whole}");
-        assert!(
-            preamble.contains("Call `get_guide(\"t\")`"),
-            "the preamble fallback is a no-op if it tells the reader not to fetch: {preamble}"
-        );
-        assert_ne!(whole, preamble);
-
-        // `Pointer` shipped no body: it must say so, and must not borrow the
-        // `Whole` promise that the guide is already in context.
-        let mut v = json!({});
-        inject_hint(&mut v, "t", GuideDeliveryShape::Pointer);
-        let pointer = v["_guide_hint"].as_str().unwrap().to_string();
-        assert!(
-            pointer.contains("Call `get_guide(\"t\")`"),
-            "got: {pointer}"
-        );
-        assert!(pointer.contains("NOT delivered"), "got: {pointer}");
-        assert!(!pointer.contains("do not re-call"), "got: {pointer}");
+        for (shape, expected) in [
+            (GuideDeliveryShape::Whole, "Full guide"),
+            (GuideDeliveryShape::Section, "Section(s)"),
+            (GuideDeliveryShape::Preamble, "preamble is below"),
+            (GuideDeliveryShape::Omitted, "too large to auto-inject"),
+            (GuideDeliveryShape::Short, "short subagent form"),
+            (GuideDeliveryShape::Reminder, "A reminder is below"),
+        ] {
+            let mut value = json!({});
+            inject_hint(&mut value, "librarian", shape);
+            let hint = value["_guide_hint"].as_str().unwrap();
+            assert!(hint.contains(expected), "expected {expected:?}: {hint}");
+            assert!(!hint.contains("get_guide("), "exact fetch in hint: {hint}");
+        }
     }
 
-    #[test]
-    fn the_section_hint_does_not_promise_that_every_other_section_arrives() {
-        // A topic may keep sections that no tool call delivers (the
-        // `progressive-disclosure` pull-only parts). A hint that says "other
-        // sections may arrive on later calls" sends the reader to wait for text
-        // that never comes, so the hint must name the fetch as the only way to it.
-        let mut v = json!({});
-        inject_hint(&mut v, "t", GuideDeliveryShape::Section);
-        let section = v["_guide_hint"].as_str().unwrap().to_string();
-        assert!(!section.contains("may arrive"), "got: {section}");
-        assert!(
-            section.contains("including sections no call delivers"),
-            "got: {section}"
-        );
-        assert!(
-            section.contains("`get_guide(\"t\")`"),
-            "the hint must still name the fetch: {section}"
-        );
-    }
-
-    #[test]
-    fn the_short_hint_points_at_the_full_guide_and_never_forbids_the_fetch() {
-        // `Whole` says "do not re-call". A short subagent body must say the opposite:
-        // the full guide is one `get_guide` away (context-injection-session-log F-20).
-        let mut v = json!({});
-        inject_hint(&mut v, "t", GuideDeliveryShape::Short);
-        let short = v["_guide_hint"].as_str().unwrap().to_string();
-        assert!(short.contains("get_guide(\"t\")"), "got: {short}");
-        assert!(!short.contains("do not re-call"), "got: {short}");
-    }
     #[test]
     fn the_subagent_opener_block_is_a_fraction_of_the_whole_one() {
         // Measured 2026-11-09 (bug 7579b32b1cd2362f): the pointer-only wrapped block is

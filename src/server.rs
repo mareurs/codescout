@@ -16084,15 +16084,13 @@ mod guide_hint_tests {
         let text = first_call_text(&server, Some("conv-A/testagent")).await;
         assert!(text.contains(OPEN_SHORT), "no short marker in: {text}");
         assert!(text.contains("ALWAYS VERIFY"));
-        // The hint rides the primary block. It must point at the full guide: `Whole`'s
-        // "do not re-call" would forbid the fetch the short body recommends (F-20).
         assert!(
             text.contains("short subagent form"),
             "no short hint in: {text}"
         );
         assert!(
-            !text.contains("do not re-call"),
-            "the whole-guide hint shipped: {text}"
+            !text.contains("returns the full guide."),
+            "stale fetch instruction: {text}"
         );
         assert!(!text.contains(OPEN_WHOLE), "the whole guide also shipped");
         assert!(
@@ -18722,27 +18720,13 @@ mod guide_hint_tests {
             "preamble fallback must be small, got {} B",
             guide.len()
         );
-        // The one guard that actually catches deleting the pointer line
-        // (`types.rs`'s preamble-fallback block): a bare `contains("get_guide")`
-        // is vacuous here, because `librarian.md`'s own preamble text embeds
-        // `see get_guide("tracker-conventions")` (lines 5-6) and is included
-        // verbatim in the fallback block regardless of whether the pointer
-        // line below it survives. Assert the emitted pointer sentence itself.
         assert!(
-            guide.contains("Call `get_guide(\"librarian\")` for the full topic"),
-            "fallback must point at the full topic with the actual emitted \
-             pointer sentence, got: {}",
-            guide.chars().take(600).collect::<String>()
+            !guide.contains(r#"get_guide("librarian")"#),
+            "the wrapper must not direct the caller to fetch the full topic: {guide}"
         );
-        // GuideDeliveryShape::Preamble must NOT reuse the old Whole-shape hint
-        // string ("do not re-call get_guide") — that sentence is actively
-        // backwards for the preamble fallback, whose entire point is that the
-        // caller SHOULD re-call get_guide(topic) to get the rest.
-        let hint = extract_hint(&out).unwrap_or_default();
-        assert!(
-            !hint.contains("do not re-call"),
-            "preamble-shape hint must not tell the caller to skip get_guide, got: {hint}"
-        );
+        let hint = extract_hint(&out).expect("preamble hint");
+        assert!(hint.contains("preamble is below"), "{hint}");
+        assert!(!hint.contains("get_guide("), "{hint}");
     }
 
     #[tokio::test]
@@ -18772,21 +18756,13 @@ mod guide_hint_tests {
             guide_shaped.len(),
             guide
         );
-        // Assert full equality against the exact wrapper `guide_block` builds
-        // (`types.rs`), not a `contains()` check — `contains` passes even if
-        // the wrapper text were RE-DERIVED with a one-character difference
-        // from the pre-Task-8 original (the failure mode Task 8 review's
-        // hazard 2 exists to catch: this branch must be a pass-through to the
-        // original wrapper, never a re-implementation of it). This is the
-        // sole guard on the Phase 1 containment property.
         let body = crate::prompts::topic_body("symbol-navigation").unwrap();
-        // The leading "\n" is the one deliberate difference from the pre-Task-8 wrapper: it
-        // puts the marker on a line of its own when a client lays the blocks end to end
-        // (`trailing_block`). Everything after it is still pinned byte for byte.
+        // Pin the delivered body and wrapper, including the newline that puts the marker
+        // on its own line when a client joins the content blocks.
         // docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
         let expected = format!(
             "\n<!-- auto-injected get_guide('symbol-navigation') — first call this session \
-         that triggers the topic. Do NOT re-call get_guide for this topic. -->\n\
+         that triggers the topic. -->\n\
          \n\
          {body}\n\
          \n\
