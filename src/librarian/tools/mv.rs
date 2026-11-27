@@ -164,7 +164,7 @@ struct KeyRewrite {
 /// Re-point the `[[oldkey]]` and `[[oldkey:TOKEN]]` citations of every markdown document in the
 /// key space after a move that changed the document's key.
 ///
-/// Runs AFTER the rename and the catalog re-key, so nothing here may undo or abort the move: a
+/// Runs AFTER the rename, so nothing here may undo or abort the move: a
 /// file that cannot be written is listed in [`KeyRewrite::failed`] and the rest go on.
 ///
 /// **The key space decides who has a key** (`.codescout/key-space.toml`, the rule the key gate and
@@ -394,14 +394,15 @@ fn read_before_moving(
         })
 }
 
-/// Rename a document's file and re-point the `[[old-key]]` citations of the other documents.
+/// Rename a document's file and re-point the `[[old-key]]` citations of the other documents and of
+/// the moved file.
 ///
 /// A file operation behind the write guard ([`derived_checkout_for_write`](super::derived_checkout_for_write)
 /// refuses a checkout that has not opted in, before any change). `id` is the document's key (bare or
 /// `[[repo/key]]`), resolved over the checkout's derived index; the file is `<git root>/<rel_path>` of
 /// the session's own checkout, and a linked-worktree session moves its worktree's file. No old-catalog
-/// row is read or made, no byte of the file changes except its own `[[old-key:...]]` citations, and
-/// the answer names no 16-hex id.
+/// row is read or made, no byte of the file changes except its own `[[old-key]]` and
+/// `[[old-key:TOKEN]]` citations, and the answer names no 16-hex id.
 ///
 /// Every refusal comes before the rename: a destination that is spelled outside the repository, or
 /// reaches outside it through a link, or exists; a source in a directory that is a link out of the
@@ -682,7 +683,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// A file carrying no `id:` is not asserting anything false, and
 /// `frontmatter::rewrite_frontmatter_normalizing` would *insert* a block rather than
 /// skip — stamping an `id:` is exactly what subjects a file to the librarian guard, so
-/// archiving a prose tracker like `docs/trackers/archive/skill-frictions.md` would quietly make
+/// repairing a prose tracker like `docs/trackers/archive/skill-frictions.md` would quietly make
 /// `edit_file` refuse the workflow CLAUDE.md documents for it.
 ///
 /// A file carrying a value that is *not* a catalog id — `id: ADR-{NUMBER}` in a template,
@@ -692,7 +693,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// newly guards every copy of the template, since `is_librarian_id` is false for it today.
 /// Reproduced before the fix by
 /// `doctor::tests::repair_frontmatter_id_never_rewrites_a_value_that_was_never_a_catalog_id`.
-/// The skip is silent here, as befits a best-effort post-rename step; `doctor` reports the
+/// The skip is silent here, as befits a best-effort step; `doctor` reports the
 /// condition as `frontmatter_id_is_not_a_catalog_id`.
 ///
 /// **Best-effort for the PARSE, an error for the WRITE.** Unparseable frontmatter is logged and the
@@ -1466,7 +1467,7 @@ mod tests {
         );
         assert!(
             moved.contains("id: ") && moved.contains("kind: bug"),
-            "the frontmatter the move repaired must survive the rewrite: {moved}"
+            "the frontmatter of the moved file must survive the citation rewrite: {moved}"
         );
         assert_eq!(
             result["key_citations_rewritten"],

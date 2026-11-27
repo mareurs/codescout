@@ -4253,7 +4253,7 @@ mod redesign_invariants {
             }
         }
         // A move is refused where the checkout has not opted in, and rewrites the moved file's own
-        // `[[old-key:...]]` citations.
+        // `[[old-key]]` and `[[old-key:TOKEN]]` citations.
         let runtime = crate::prompts::topic_body("librarian-runtime").expect("guide registered");
         assert!(
             !runtime.contains("`move` asks no"),
@@ -4263,15 +4263,34 @@ mod redesign_invariants {
             .split("## Writes round-trip")
             .nth(1)
             .and_then(|s| s.split("\n## ").next())
-            .expect("the runtime guide keeps its writes section");
+            .expect("the runtime guide keeps its writes section")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(
-            writers.contains("`move`"),
-            "the writers that need an opted-in checkout include `move`: {writers}"
+            writers.contains(
+                "`create`, `update`, `move`, `delete`, `append_entry`, `event_create`, `link` and \
+                 `rekey_prefix` edit files in the session's own checkout"
+            ),
+            "the writers that edit files in the session's own checkout include `move` and \
+             `rekey_prefix`: {writers}"
         );
         let librarian = crate::prompts::topic_body("librarian").expect("guide registered");
+        let librarian = librarian.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            librarian.contains("changes no byte of it except its own `[[old-key:...]]`"),
-            "the librarian guide says a move changes no byte of the file, which is false when the key changes"
+            librarian.contains(
+                "changes no byte of it except its own `[[old-key]]` and `[[old-key:TOKEN]]` \
+                 citations"
+            ),
+            "the librarian guide says a move changes no byte of the file, which is false when the key \
+             changes"
+        );
+        assert!(
+            librarian.contains(
+                "`create`, `update`, `move`, `delete`, `augment`, `append_entry`, `event_create`, \
+                 `link` and `rekey_prefix` in a checkout that has not opted in are refused"
+            ),
+            "the librarian guide lists every writer the opt-in refuses"
         );
     }
 

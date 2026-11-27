@@ -139,9 +139,10 @@ rows with no events and no augmentation. A pulled move of an artifact that carri
 leaves its old row in the catalog, cleared of everything its file supplied (title, fields,
 chunks, vectors), with its events and augmentation intact. The response lists it in
 `vanished_kept_ids` and `vanished_kept_paths` and does not count it in `removed:`; read those
-two fields after every pull. To carry its history to the file's new path, fold it in with
-`doc(action="graft", from_id=<kept id>, into_id=<new id>)`. Before 2026-11-12 reindex deleted
-such a row, and its events and augmentation survived only as `catalog_audit` images.
+two fields after every pull. The kept row stays in the catalog and is reported on every
+reindex while its file stays gone; no `doc` action carries its history to the file's new path.
+Before 2026-11-12 reindex deleted such a row, and its events and augmentation survived only as
+`catalog_audit` images.
 
 ### 3. Repair memory vectors
 

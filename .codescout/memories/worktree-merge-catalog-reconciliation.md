@@ -33,9 +33,9 @@ schema lacks `worktree_scoped_row` / the `fix` enum lacks `reseat_worktree`):**
    `classification` (`no_collision` | `collision`).
 3. **no_collision** → `librarian(action="doctor", fix="reseat_worktree")` (seeds the
    main-path id + grafts children across — durable, survives reindex).
-4. **collision** → settle file content via R-3 first, then
-   `codescout call doc '{"action":"graft","from_id":"<worktree-id>","into_id":"<main-id>"}'`; check the
-   returned `remap`/`suspicious`, rewrite live-tree citations + breadcrumb.
+4. **collision** → settle file content via R-3 first; no `doc` action folds one row into
+   another, so rewrite live-tree citations + breadcrumb and let `librarian(action="merge_worktree")`
+   fold the fork.
 5. Verify (`doctor` clean, entries+events under the surviving id), THEN
    `git worktree remove`.
 
@@ -46,10 +46,10 @@ unrecognizable and becomes a missing-file orphan that `prune_missing` deletes.
 survives removal, so `merge_worktree` works from DB state alone.)
 
 **Do NOT improvise `reindex` + manual re-augment + `prune_missing`.** A RED-baseline
-agent that couldn't discover `graft`/`reseat` did exactly this — it silently DROPS the
+agent that couldn't discover `reseat` did exactly this — it silently DROPS the
 event log (reindex makes a fresh row with no events; prune deletes the old) and relies
-on hand-copying params. `reseat`/`graft` re-point events/observations/links/event_edges
-+ migrate augmentation atomically; the improvised path does not.
+on hand-copying params. `reseat` re-points events/observations/links/event_edges
++ migrates augmentation atomically; the improvised path does not.
 
 Tools shipped on `experiments` (commits 49214372..bc1119c9 + 89fd089b); a companion
 orchestration skill was investigated and REFUTED by baseline (tools + schema

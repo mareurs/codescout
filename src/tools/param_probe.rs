@@ -403,8 +403,8 @@ pub(crate) async fn assert_all_honored<F, Fut>(
 /// `sweep` walks `schema["properties"]` and asks whether each advertised key is
 /// honored — schema→action. It cannot see a key the schema never advertises, so an
 /// action whose *required* params are absent from the schema passes it silently. That
-/// is how `doc(action="graft")` shipped advertised-but-unusable: `graft::Args`
-/// requires `from_id` and `into_id`, neither appeared among the 53 advertised
+/// is how `doc(action="graft")` shipped advertised-but-unusable: its argument struct
+/// required `from_id` and `into_id`, neither appeared among the 53 advertised
 /// properties, and the single real attempt in `usage.db` failed with
 /// `missing_required_param`.
 ///

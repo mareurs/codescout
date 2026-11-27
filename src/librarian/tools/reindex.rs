@@ -3262,8 +3262,8 @@ mod tests {
     }
 
     /// M-B: the reclaim reporting reaches the TOOL response, not just `IndexReport`: the three
-    /// ids/counts and the note, with the note saying the kept rows were KEPT, not removed. A rename of a response key, or dropping the accumulation, would leave every
-    /// indexer-level test green.
+    /// ids/counts and the note, with the note saying the kept rows were KEPT, not removed. A rename
+    /// of a response key, or dropping the accumulation, would leave every indexer-level test green.
     #[cfg(unix)]
     #[tokio::test]
     async fn reindex_response_reports_reclaimed_and_kept_escaping_rows() {
@@ -3324,8 +3324,8 @@ mod tests {
         assert!(!note.contains("graft"), "no verb folds a kept row: {note}");
     }
     /// The kept-vanished report reaches the TOOL response: the ids, the paths, the count of removals
-    /// left at zero, and a note that says the row was KEPT. Dropping the accumulation or renaming a key
-    /// would leave every indexer-level test green.
+    /// left at zero, and a note that says the row was KEPT. Dropping the accumulation or renaming a
+    /// key would leave every indexer-level test green.
     #[tokio::test]
     async fn reindex_response_reports_a_kept_vanished_row() {
         use crate::librarian::catalog::events::TestEventRowBuilder;

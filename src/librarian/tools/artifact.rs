@@ -279,7 +279,7 @@ impl Tool for Artifact {
                 },
                 "start_line": { "type": "integer", "description": "get: 1-indexed FILE line to start at" },
                 "end_line": { "type": "integer", "description": "get: 1-indexed inclusive FILE end line" },
-                "new_rel_path": { "type": "string", "description": "move: repo-relative destination; must not exist; parents are created. A move that changes the key rewrites the `[[old-key]]` citations of other documents: stage `stage_also` with the move, and re-point the files in `inbound_path_citations`." },
+                "new_rel_path": { "type": "string", "description": "move: repo-relative destination; must not exist; parents are created. A move that changes the key rewrites the `[[old-key]]` citations of the other documents and of the moved file: stage `stage_also` with the move, and re-point the files in `inbound_path_citations`." },
                 "rel_path": { "type": "string", "description": "create: relative path for new file, e.g. 'docs/plans/my-plan.md', below the active project's folder. Also accepted on find as a shorthand, where it is lifted to filter={\"rel_path\": {\"contains\": <value>}} and the lift is reported under `corrections`." },
                 "collection": { "type": "string", "description": "create: a lifecycle collection's address <box>/<collection>, or its bare name; makes an entry in it (kind = entry kind, no rel_path)" },
                 "repo": { "type": "string", "description": "create: the name of the active project's own workspace root; leave it out. Another repository is written with `workspace=<repository>`, and any other `repo` is refused." },
@@ -465,9 +465,8 @@ impl Tool for Artifact {
         // E6b-R22, R27: every document write of an opted-in checkout holds the checkout write lock
         // of its git root for the rest of the call, after the route's project lock and before the
         // catalog. A read takes none, and so does a write whose opt-in cannot be read or is absent
-        // (the writers that take the derived write guard refuse it; `move` and
-        // `rekey_prefix` write the old catalog there). No `doc` verb calls this from inside
-        // another, so it is never taken twice.
+        // (every writer refuses it itself, `derived_checkout_for_write`). No `doc` verb calls this
+        // from inside another, so it is never taken twice.
         let _checkout = if crate::librarian::adapter::librarian_call_is_write("doc", &args) {
             match super::derived_checkout(ctx) {
                 Ok(Some(project)) => Some(

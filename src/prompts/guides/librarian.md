@@ -17,7 +17,7 @@ catalog holds: links, events and augmentation params.
 
 - Name a document by its `key` (or `[[key]]`). Responses give `key` and `rel_path`, and the
   16-hex `id` only where no key names the document. `id` derives from the absolute path, so a
-  `move` re-mints it.
+  file at another path has another one.
 - `create` needs `kind`, `title` and `rel_path`, and the file must not exist: `find` first,
   so you do not make a duplicate.
 - `rel_path` is not a frontmatter field and `update` cannot change it: use `move`.
@@ -271,9 +271,10 @@ Their only catalog write keeps an existing row at that path in step. `augment` r
 the same way and stores the augmentation in the main checkout's row, made on demand.
 `append_entry` resolves `id` the same way and allocates from the ledger's file, so two
 worktrees can issue one id: the merge of their branches shows it, as a conflict at one anchor
-or as `entry_defined_twice` at two. `create`, `update`, `delete`, `augment`, `append_entry`,
-`event_create` and `link` in a checkout that has not opted in are refused, with the line to
-commit; so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
+or as `entry_defined_twice` at two. `create`, `update`, `move`, `delete`, `augment`,
+`append_entry`, `event_create`, `link` and `rekey_prefix` in a checkout that has not opted in
+are refused, with the line to commit;
+so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
 holds, which is named by its key or its path instead. A `create` writes the session's own
 checkout. A worktree write of an event, a link or a citation (an `append_entry` with `cites`)
 forks the main checkout's row of each document it names that has one, makes a row at the
@@ -297,8 +298,8 @@ commits nothing.
 <!-- serves: doc.move, doc.delete -->
 
 Relocate or archive with `doc(action="move", id=<key>, new_rel_path=…)`, never a bare `git mv`.
-`move` renames the file, changes no byte of it except its own `[[old-key:...]]`
-citations, and writes no catalog row. A move that changes the key rewrites the
+`move` renames the file, changes no byte of it except its own `[[old-key]]` and
+`[[old-key:TOKEN]]` citations, and writes no catalog row. A move that changes the key rewrites the
 `[[old-key]]` and `[[old-key:TOKEN]]` citations of the checkout's documents, the moved file
 included (`key_citations_rewritten`).
 A bare `git mv` rewrites no citation. `move` needs a checkout that has opted in, and

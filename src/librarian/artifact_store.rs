@@ -250,8 +250,8 @@ pub trait ArtifactVectorStore: Send + Sync {
     /// Returns how many were re-filed; 0 when the artifact had no vectors.
     ///
     /// **Carries no project, deliberately.** An artifact id does not say which
-    /// project it belongs to, and the one caller (`mv`) does hold a root it
-    /// could pass — which is exactly the reason not to take one. Two call sites
+    /// project it belongs to, and a caller that holds a root could pass
+    /// it — which is exactly the reason not to take one. Two call sites
     /// deriving the same project by their own routes, and disagreeing, is the
     /// mechanism that filed every non-active project's vectors under the active
     /// one (`99558134`). A signature that never claims to know the project
@@ -486,14 +486,15 @@ impl ArtifactVectorStore for QdrantArtifactStore {
 
     async fn refile(&self, old_artifact_id: &str, new_artifact_id: &str) -> Result<u64> {
         // Fans out for the same reason `delete` does: an artifact id does not
-        // name its project. Unlike `delete` this DOES have a production caller
-        // (`mv`), so the cost is real rather than hypothetical — one exact
-        // count per collection per move. Affordable because a move is rare
+        // name its project. Unlike `delete` it has no production caller today
+        // (`doc(move)` leaves the vector cache to the next index run), so a
+        // caller would pay one exact count per collection per move. Affordable
+        // because a move is rare
         // (measured over 30 days: `delete` 15, `graft` 1, against `update`'s
         // 2,555) and because `artifact_id` carries a keyword index, so each
         // probe is an index lookup rather than a scan.
         //
-        // The alternative — take the project from `mv`, which holds a root —
+        // The alternative — take the project from a caller that holds a root —
         // is the shape that caused `99558134`: a second call site deriving the
         // same value by its own route. Not repeating that for one saved probe.
         let mut total = 0u64;
@@ -658,7 +659,7 @@ impl ArtifactVectorStore for SqliteVecArtifactStore {
         // THIS BACKEND'S FAILURE IS THE MIRROR OF QDRANT'S, not the same one.
         // `artifact_chunk.artifact_id` is `REFERENCES artifact(id) ON DELETE
         // CASCADE`, and `artifact_vec_v2_cascade_delete` fires AFTER DELETE ON
-        // artifact_chunk. So when `mv`'s graft drops the old artifact row, the
+        // artifact_chunk. So when a graft (`graft_rows`) drops the old artifact row, the
         // chunks cascade away and take their vectors with them: Qdrant strands
         // vectors under a dead id, sqlite DELETES them and leaves the artifact
         // unsearchable until someone reindexes. Both silent, opposite directions.
@@ -666,7 +667,7 @@ impl ArtifactVectorStore for SqliteVecArtifactStore {
         // ORDERING IS LOAD-BEARING and is the caller's contract: this must run
         // AFTER the new artifact row exists (the FK above rejects it otherwise)
         // and BEFORE the graft drops the old one (after, there is nothing left
-        // to re-point). `mv` calls it between those two steps.
+        // to re-point). A caller runs it between those two steps; none does today.
         let cat = self.catalog.lock();
         let n = cat.conn.execute(
             "UPDATE artifact_chunk SET artifact_id = ?1 WHERE artifact_id = ?2",

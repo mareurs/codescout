@@ -412,12 +412,11 @@ pub fn ensure_slug(conn: &rusqlite::Connection, artifact_id: &str) -> Result<Str
 /// `upsert` plus an idempotent slug mint — the entry point for any call site that gives
 /// an artifact row its identity for the first time (create, update, reindex).
 ///
-/// **Not for `mv`/`graft_rows`.** A move mints a fresh `id` for the same underlying
-/// artifact while the old row (with its existing slug) still exists until `graft_rows`
-/// deletes it — mint here first and `ensure_slug`'s dedup check finds the old row's slug
-/// still "taken" and hands the new row a needless `-2` suffix, permanently (slugs are
-/// immutable once minted). Moves carry the old slug forward explicitly in `graft_rows`
-/// instead. docs/issues/archive/2026-08-21-create-mints-no-slug-so-new-entries-never-reach-the-entry-graph.md
+/// **Not for `graft_rows`.** A graft gives the same underlying artifact a fresh `id` while
+/// the old row (with its existing slug) still exists until `graft_rows` deletes it — mint
+/// here first and `ensure_slug`'s dedup check finds the old row's slug still "taken" and
+/// hands the new row a needless `-2` suffix, permanently (slugs are immutable once minted).
+/// A graft carries the old slug forward explicitly in `graft_rows` instead. docs/issues/archive/2026-08-21-create-mints-no-slug-so-new-entries-never-reach-the-entry-graph.md
 pub fn upsert_and_mint_slug(cat: &Catalog, row: &ArtifactRow) -> Result<()> {
     upsert(cat, row)?;
     ensure_slug(&cat.conn, &row.id)?;

@@ -767,11 +767,11 @@ of the MCP `doc` tool. A key (`conventions` or `[[conventions]]`) works in the i
 of every verb: `get`, `update`, `move`, `link`, `augment`, `event create` and
 `event list` included. A key that two files hold, or that no file holds, is refused as
 it is on MCP. The dispatcher stamps the audit verb (`doc.<action>`) after it resolves the keys
-it resolves itself, so a key it refuses leaves no stamp: `move`, `rekey_prefix` and `gather`
-always, and `get`, `event list`, `graph` and `state_at` in a checkout that does not read its
-derived index. The writers (`update`, `delete`, `augment`, `append_entry`, `event create`,
-`link`) and the reads of a derived-index checkout resolve their keys in the verb, after the
-stamp: a key they refuse leaves it.
+it resolves itself, so a key it refuses leaves no stamp: `gather` always, and `get`,
+`event list`, `graph` and `state_at` in a checkout that does not read its derived index. The
+writers (`update`, `move`, `delete`, `augment`, `append_entry`, `event create`, `link`,
+`rekey_prefix`) and the reads of a derived-index checkout resolve their keys in the verb, after
+the stamp: a key they refuse leaves it.
 
 ### Where `key` and `rel_path` appear
 

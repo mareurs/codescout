@@ -13793,8 +13793,12 @@ mod guide_hint_tests {
                             json!({"action": "append_entry", "id": id, "id_prefix": "T"}),
                         ),
                         ("find", json!({"action": "find"})),
-                        // No `move`: it still takes the old arm, which needs an old-catalog row
-                        // that a derived `create` does not make (E7c-1).
+                        // Last: it renames the file the calls above name.
+                        (
+                            "move",
+                            json!({"action": "move", "id": id,
+                                   "new_rel_path": "docs/specs/p50-fixture-moved.md"}),
+                        ),
                     ]);
                 }
             }
@@ -19173,8 +19177,17 @@ mod guide_hint_tests {
             .await,
         );
         shape_total(&call_tool_checked(&server, "doc", json!({"action": "find"}), "find").await);
-        // No `move`: it still takes the old arm, which needs an old-catalog row that a derived
-        // `create` does not make (E7c-1).
+        // Last: it renames the file the calls above name.
+        shape_total(
+            &call_tool_checked(
+                &server,
+                "doc",
+                json!({"action": "move", "id": id,
+                       "new_rel_path": "docs/specs/p50-fixture-moved.md"}),
+                "move",
+            )
+            .await,
+        );
 
         let whole = crate::prompts::topic_body("librarian").unwrap().len();
         assert!(

@@ -2459,7 +2459,8 @@ fn audit_payloads_holding(ctx: &ToolContext, needle: &str) -> Vec<String> {
 }
 
 /// A pre-fix `doc(move)`: rename the file (or link), seed the new id from the old row and fold
-/// the old row into it with `graft_rows`, as `tools/mv.rs` does. Returns the new id.
+/// the old row into it with `graft_rows`, as a move did before it became a file rename. Returns the
+/// new id.
 fn pre_fix_move(ctx: &ToolContext, from: &Path, to: &Path) -> String {
     std::fs::rename(from, to).unwrap();
     let old_id = crate::librarian::ids::artifact_id_from_abs(from);

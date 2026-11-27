@@ -172,11 +172,11 @@ fn explain_denied_replace(e: std::io::Error) -> anyhow::Error {
 ///
 /// **One function for every verb.** `doc(update)` and every other writer reach it through
 /// [`write_catalogued_file`]; `doc(create)` and `doc(move)` call it for the path they are about to
-/// create (before the rename or the `create_dir_all`, so the id repair that follows cannot be
-/// refused after the file has moved) and [`refuse_catalogued_dir_outside_repo`], the same
-/// decision for a directory, serves `doc(move)`'s source and `doc(delete)`. `doc(move)` and
-/// `doc(delete)` also name their root with [`managed_base`] rather than the lexical
-/// `containing_root`. The verbs therefore ask one question; the test
+/// create (before the rename or the `create_dir_all`, so a refusal leaves nothing created or
+/// moved) and [`refuse_catalogued_dir_outside_repo`], the same decision for a directory, serves
+/// `doc(move)`'s source and `doc(delete)`. `doc(delete)` also names its root with
+/// [`managed_base`] rather than the lexical `containing_root`. The verbs therefore ask one
+/// question; the test
 /// `every_verb_admits_a_row_spelled_through_a_link_to_the_managed_project` (and its F2 twin)
 /// pins the verdict of `doc(move)` and `doc(create)`; `doc(delete)`'s is pinned by
 /// `the_derived_arm_refuses_a_target_behind_a_link_out_of_the_repository`.

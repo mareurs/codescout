@@ -465,9 +465,8 @@ pub(crate) fn entry_status_refusal(remedy: &str) -> anyhow::Error {
 }
 
 /// Arm `cat`'s write roots with the caller's managed roots. Call it right after taking the catalog
-/// lock in any tool that reaches a catalog-level writer (`rekey_prefix_rows`, the sidecar
-/// write-through): those have no `ToolContext`,
-/// and the write door judges "outside" against the SAME roots `doc(move)` and `doc(delete)` use.
+/// lock in any tool that reaches a catalog-level writer (the sidecar write-through): those have
+/// no `ToolContext`, and the write door judges "outside" against the SAME roots `doc(move)` and `doc(delete)` use.
 ///
 /// Returns a guard that removes this arm when dropped; bind it (`let _armed = ...`) so it lives
 /// exactly as long as the call. Declared after the catalog lock guard it drops first, so nothing

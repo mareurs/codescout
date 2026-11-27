@@ -157,10 +157,11 @@ fn id_aliases(action: &str) -> &'static [&'static str] {
     }
 }
 
-/// Whether `action` reads the document its key names or writes it. The actions of [`key_fields`]
-/// that read are `get`, `graph`, `state_at`, `event_list` and `gather`; every other one writes or
-/// previews a write (`delete`, `rekey_prefix`), and `document_id_of` refuses it a row whose file
-/// is gone (bug 9cc05c1207754967).
+/// Whether `action` reads the document its key names or writes it. The actions this door resolves
+/// are `get`, `graph`, `state_at`, `event_list` and `gather`, all reads: the key fields of every
+/// writer are left to its verb ([`DERIVED_WRITE_ACTIONS`]). The `Write` arm answers an action that
+/// joins [`key_fields`] without joining that list, and `document_id_of` refuses it a row whose
+/// file is gone (bug 9cc05c1207754967).
 fn key_use_of(action: &str) -> KeyUse {
     match action {
         "get" | "graph" | "state_at" | "event_list" | "gather" => KeyUse::Read,

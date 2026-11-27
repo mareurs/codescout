@@ -1,6 +1,6 @@
 # `doc(action="move")` — Rename a Document
 
-Renames a document's file and rewrites the `[[old-key]]` citations of the other documents and of the moved file itself. It is a file operation: it reads and writes no catalog row, it changes no byte of the moved file except its own `[[old-key:...]]` citations, and its answer names no 16-hex id.
+Renames a document's file and rewrites the `[[old-key]]` citations of the other documents and of the moved file itself. It is a file operation: it reads and writes no catalog row, it changes no byte of the moved file except its own `[[old-key]]` and `[[old-key:TOKEN]]` citations, and its answer names no 16-hex id.
 
 ## Usage
 
@@ -53,6 +53,7 @@ Git sees a rename plus the edited citers: stage both halves of the move and ever
 
 - Destination already exists → recoverable refusal; the file stays at the source
 - A key that names no document, or several → recoverable refusal naming the field
+- A source that is a symbolic link (to a file or a directory), a directory, or not UTF-8 text → recoverable refusal; nothing moves
 - A checkout that has not opted in → recoverable refusal naming the line to commit
 
 ## When to use

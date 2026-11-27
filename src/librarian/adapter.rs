@@ -518,8 +518,8 @@ impl crate::tools::Tool for LibrarianAdapter {
     /// caller has read the guide section that warns about them
     /// ([`Tool::is_destructive`]). Decided on the EFFECT of the call, from `input`:
     ///
-    /// - `doc` `move` mints a NEW artifact id (id = sha256 of the path), dangling
-    ///   every citation of the old one, and is not a dry run.
+    /// - `doc` `move` renames the file, so every path citation of the old path dangles,
+    ///   and is not a dry run.
     /// - `doc` `delete`/`rekey_prefix` are dry runs until `force: true`, and
     ///   `doc` `update` is behind the >50% body-shrink guard until `force: true`: held
     ///   only WHEN forced. (A held call needs a declared section; `rekey_prefix`
@@ -1281,10 +1281,10 @@ fn is_mutating_doc_action(action: &str) -> bool {
 /// malformed ones with their own validation error, so in practice only a well-formed call that
 /// can write reaches the guard.)
 ///
-/// **`rekey_prefix` is deliberately NOT narrowed**, although it is also a dry run by default.
-/// Its preview calls `worktree::resolve_write_target` first, which forks a main-checkout
-/// artifact into a shadow row, a `worktree_fork` event and a lineage link when the session is
-/// a worktree — catalog writes — before `RekeyMode::Preview` runs.
+/// **`rekey_prefix` is deliberately NOT narrowed**, although it is also a dry run by default: its
+/// preview writes nothing, and the guard still answers it by the action name, the conservative
+/// direction (`doc_calls_that_can_write_are_still_refused_in_an_unactivated_worktree_repo` and
+/// `doc_call_can_write_is_keyed_on_the_effect_not_the_action_name` pin that).
 /// docs/issues/archive/2026-10-06-the-worktree-write-guard-keys-on-the-doc-action-name-and-refuses-previews-and-malformed-calls.md
 fn doc_call_can_write(input: &Value) -> bool {
     let action = input.get("action").and_then(Value::as_str).unwrap_or("");
@@ -3497,7 +3497,7 @@ mod tests {
 
     /// The other half, and the one that matters: a call that CAN write is still refused with the
     /// worktree-activation text. `rekey_prefix` is in this table although it is a dry run by
-    /// default, because its preview forks a worktree shadow row first (`resolve_write_target`).
+    /// default, because the guard keeps it whole (`doc_call_can_write`).
     /// Every input here is well-formed: a malformed call is answered by its own validation error
     /// before the guard (see `doc_malformed_calls_get_their_own_error_not_the_worktree_guard`).
     #[tokio::test]

@@ -40,7 +40,7 @@ pub struct Catalog {
     pub conn: Connection,
     /// The caller's MANAGED roots (`tools::managed_roots`, git root first) for the duration of the
     /// tool call that holds this catalog's lock. Catalog-level writers (`allocate_entry_id`,
-    /// `append_entry`, `update_entry`, `rekey_prefix_rows`, the sidecar write-through) have no
+    /// `append_entry`, `update_entry`, the sidecar write-through) have no
     /// `ToolContext`, and the write door needs a root to judge "outside" against; the tool arms it
     /// right after taking the lock (`arm_write_roots`), and holds the returned [`WriteRootsArm`]
     /// for the call. Kept as a STACK of arms: the roots in force are the newest live arm's, and a

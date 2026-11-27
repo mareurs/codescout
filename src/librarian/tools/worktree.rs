@@ -547,10 +547,11 @@ mod tests {
         );
     }
 
-    /// A move re-keys its artifact (`id = sha256(abs_path)`) and grafts the
-    /// history onto the new id. The overlay pairs shadow to main through a
+    /// A graft re-keys an artifact (`id = sha256(abs_path)`) and moves the
+    /// history onto the new id (`merge_worktree`, `doctor` and `reindex` do it
+    /// through `graft_rows`). The overlay pairs shadow to main through a
     /// `worktree_of` link, so the question this answers is whether that lineage
-    /// survives the main twin being archived mid-session.
+    /// survives the main twin being re-keyed mid-session.
     ///
     /// It does, because `graft::repoint_history` re-points `artifact_link` on
     /// BOTH endpoints (`src_id` and `dst_id`) — the shadow keeps pointing at the
@@ -599,8 +600,9 @@ mod tests {
             "baseline: the pair resolves before the move"
         );
 
-        // Archive the MAIN twin, exactly as `mv::call` now does it: seed a row at
-        // the path-derived id, then graft the old row's history onto it.
+        // Archive the MAIN twin by a graft of its row (`graft_rows`, which `merge_worktree`,
+        // `doctor` and `reindex` call): seed a row at the path-derived id, then graft the old
+        // row's history onto it.
         let archived_id = crate::librarian::ids::artifact_id_from_abs(std::path::Path::new(
             "/repo/docs/trackers/archive/t.md",
         ));

@@ -57,7 +57,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
   librarian/         — artifact catalog + the librarian/artifact tool family
     catalog/         — SQLite store, migrations, augmentation, worktree overlay
     tools/           — one file per verb: artifact.rs, find.rs, get.rs, create.rs,
-                       update.rs, mv.rs, delete.rs, graft.rs, link.rs, graph.rs,
+                       update.rs, mv.rs, delete.rs, rekey_prefix.rs, link.rs, graph.rs,
                        append_entry.rs, update_entry.rs, augment.rs, event_create.rs,
                        refresh.rs, refresh_stale.rs,
                        gather.rs, reindex.rs, context.rs, doctor.rs, link_scan/,
