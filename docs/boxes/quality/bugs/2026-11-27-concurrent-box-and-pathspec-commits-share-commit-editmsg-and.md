@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Concurrent box and pathspec commits share COMMIT_EDITMSG and can swap commit metadata
 anchors:
 - src/cli/boxes/commit.rs#commit_with sha256:bb3a35d6b6d310ef08bb27d76b4e66f6e845f02e51c6953dfae96749b955446e
+closed: 2026-11-27
 created: 2026-11-27
 entry_kind: bug
 log:
 - '2026-11-27 open created codescout:anonymous'
+- '2026-11-27 open -> landed codescout:anonymous'
+- '2026-11-27 landed -> fixed codescout:anonymous'
 severity: medium
 status_since: 2026-11-27
 ---
@@ -44,12 +47,17 @@ The observed collision also means a nonce in the message alone cannot establish 
 
 ## Fix
 
-Open. A fix needs to keep the message and tree paired when a normal same-checkout pathspec commit runs concurrently. Preserve the repository's commit hooks, including refusal and identity behavior.
+Box auto-commit and `flush` use a private index and message file. Git runs the checkout's hooks with its resolved author identity and honors the checkout's signing configuration. `git commit-tree` creates the commit with the prepared tree and its judged parent. `git update-ref` publishes it only while `HEAD` still matches that parent. A hook that changes the prepared tree causes the commit to be refused.
 
 ## Tests added
 
-The temporary hook-barrier reproduction above was run. No regression test was added yet.
+`box_commits_leave_the_checkout_commit_message_alone` exercises both commit modes and checks that they preserve the shared message file, unrelated staged paths and the author and session identity. Separate tests pin refusal after a hook changes the prepared tree, refusal when configured signing fails, and operation-marker checks in a non-UTF-8 checkout path. The existing moved-HEAD tests now verify that the guarded update preserves the peer commit and the flush records.
 
-## Resume
+## Fix provenance
 
-Turn the hook-barrier reproduction into a regression test. Check both commits' messages, the nonce, the exact trees and the entry's final state. Assess how to isolate the commit-message path while preserving normal hooks. Validate the recorded tree when using a nonce as evidence of ownership, including the auto-commit and flush paths.
+- **SHA:** `7019f9d82a3e9abb9c52aac3e9c1737a7b467545` (`experiments`)
+- **patch-id:** `a2f8acb9ab3ebfe5afc9fbecb4e1db269098d129`
+
+## Closed
+
+The regression tests passed for both box commit modes. The integration gate passed formatting, Clippy, 14,404 lean Rust tests, 14,504 default Rust tests, doc tests, and 2,825 Python tests. The subsequent rebase picked up documentation only, and the code and test paths were checked against the gated tree.
