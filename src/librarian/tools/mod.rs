@@ -724,8 +724,9 @@ pub(crate) fn derived_checkout_for_read(
 }
 
 /// The refusal of a read that has no checkout to read: the one text of a read of a checkout that
-/// has not opted in ([`derived_checkout_for_read`]), and of an umbrella read none of whose members
-/// has opted in. A project that is not a git repository is named so and gets no remedy.
+/// has not opted in ([`derived_checkout_for_read`]). A project that is not a git repository is
+/// named so and told [`no_git_remedy`]. An umbrella read none of whose members has opted in has
+/// its own text, [`umbrella_refusal`].
 pub(crate) fn read_refusal(ctx: &ToolContext) -> anyhow::Error {
     LibrarianRecoverableError::new(not_opted_in_refusal(
         project_has_no_repository(ctx),
@@ -781,19 +782,15 @@ pub(crate) fn members_refusal(
     no_git: &[String],
 ) -> String {
     let listed = members_listed(not_opted_in, no_git);
-    if not_opted_in.iter().all(|name| no_git.contains(name)) {
-        return format!(
-            "no member of the `{scope}` scope has opted in to the derived index, and {goes}: {listed}"
-        );
-    }
     format!(
         "no member of the `{scope}` scope has opted in to the derived index, and {goes}; {}, then \
          repeat the call: {listed}",
-        members_remedy()
+        members_where_instead(not_opted_in, no_git)
     )
 }
 
-/// The members that have not opted in, by name; one that is not a git repository says so.
+/// The members that have not opted in, by name; one that is not a git repository says so, with no
+/// advice of its own ([`no_git_remedy`] comes once, after the list).
 pub(crate) fn members_listed(not_opted_in: &[String], no_git: &[String]) -> String {
     not_opted_in
         .iter()
@@ -809,8 +806,29 @@ pub(crate) fn members_listed(not_opted_in: &[String], no_git: &[String]) -> Stri
 }
 
 /// Where instead for several members that have not opted in: the line to commit in the root
-/// `.gitignore` of each one that is a git repository. A directory that is not one has no remedy:
-/// it may be a parent of repositories, each of which opts in on its own.
+/// `.gitignore` of each one that is a git repository ([`members_remedy`], when one is), and, once,
+/// what to do about a directory that is not one ([`no_git_remedy`], when one is listed).
+fn members_where_instead(not_opted_in: &[String], no_git: &[String]) -> String {
+    let mut parts = Vec::new();
+    if not_opted_in.iter().any(|name| !no_git.contains(name)) {
+        parts.push(members_remedy());
+    }
+    if not_opted_in.iter().any(|name| no_git.contains(name)) {
+        parts.push(no_git_remedy());
+    }
+    parts.join("; ")
+}
+
+/// Where instead for a directory that is not a git repository: it cannot opt in, and the code
+/// cannot tell a project from a parent of repositories, so one clause covers both.
+pub(crate) fn no_git_remedy() -> String {
+    "run the call in a git repository (`workspace=<repository>`), or run `git init` in a directory \
+     that is one project"
+        .to_string()
+}
+
+/// Where instead for several members that have not opted in: the line to commit in the root
+/// `.gitignore` of each one that is a git repository.
 pub(crate) fn members_remedy() -> String {
     let line = crate::librarian::derived::guard::IGNORE_LINE;
     format!(
@@ -819,37 +837,31 @@ pub(crate) fn members_remedy() -> String {
 }
 
 /// The one line a report (`doctor`, `status`) and a page (`hints.not_opted_in_hint`) give for the
-/// members that have not opted in: their names, then the remedy ([`opt_in_remedy`] for one git
-/// member, [`members_remedy`] for several; none when no listed member is a git repository). Empty
-/// `not_opted_in` has no line.
+/// members that have not opted in: their names, then where instead ([`opt_in_remedy`] for one git
+/// member, [`members_where_instead`] otherwise). Empty `not_opted_in` has no line.
 pub(crate) fn not_opted_in_line(not_opted_in: &[String], no_git: &[String]) -> Option<String> {
     if not_opted_in.is_empty() {
         return None;
     }
     let listed = members_listed(not_opted_in, no_git);
-    let git_members = not_opted_in.iter().filter(|n| !no_git.contains(n)).count();
-    Some(match (git_members, not_opted_in.len()) {
-        (0, _) => format!("not opted in to the derived index: {listed}"),
-        (_, 1) => format!(
-            "not opted in to the derived index: {listed}; {}",
-            opt_in_remedy()
-        ),
-        _ => format!(
-            "not opted in to the derived index: {listed}; {}",
-            members_remedy()
-        ),
-    })
+    let where_instead = match (not_opted_in.len(), no_git.is_empty()) {
+        (1, true) => opt_in_remedy(),
+        _ => members_where_instead(not_opted_in, no_git),
+    };
+    Some(format!(
+        "not opted in to the derived index: {listed}; {where_instead}"
+    ))
 }
 
 /// What, why and where instead of a checkout that has not opted in: `goes` says why the verb needs
 /// the derived index (the write twin's and the read twin's text differ only here). A directory
-/// that is not a git repository (`no_repository`) is named so and gets no remedy: it cannot opt
-/// in, and the code cannot tell a project from a parent of repositories.
+/// that is not a git repository (`no_repository`) is named so and told [`no_git_remedy`].
 fn not_opted_in_refusal(no_repository: bool, goes: &str) -> String {
     if no_repository {
         format!(
             "this directory is not a git repository, so it has not opted in to the derived index, \
-             and {goes}"
+             and {goes}; {}, then repeat the call",
+            no_git_remedy()
         )
     } else {
         format!(
@@ -864,14 +876,17 @@ fn not_opted_in_refusal(no_repository: bool, goes: &str) -> String {
 /// `.gitignore` (the opt-in reads the root file at `HEAD` only).
 pub(crate) fn opt_in_remedy() -> String {
     let line = crate::librarian::derived::guard::IGNORE_LINE;
-    format!("commit the line `{line}` in the root `.gitignore`")
+    format!("commit the line `{line}` in its root `.gitignore`")
 }
 
 /// Why a reindex target is left out: it has not opted in; a git checkout is told the line to
-/// commit ([`opt_in_remedy`]), a directory that is not a git repository is named so.
+/// commit ([`opt_in_remedy`]), a directory that is not a git repository [`no_git_remedy`].
 pub(crate) fn unopted_reason(no_repository: bool) -> String {
     if no_repository {
-        "is not a git repository, so it has not opted in to the derived index".to_string()
+        format!(
+            "is not a git repository, so it has not opted in to the derived index; {}",
+            no_git_remedy()
+        )
     } else {
         format!("has not opted in to the derived index; {}", opt_in_remedy())
     }

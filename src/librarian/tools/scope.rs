@@ -316,8 +316,9 @@ pub(crate) struct Member {
 
 /// The checkouts of a scope (E4b2-R9): `checkouts` have opted in to the derived read
 /// ([`opted_in`]); `not_opted_in` names every other member, by [`checkout_name`] (a member with no
-/// git repository by its directory name), never by a path. A call reads the derived index only
-/// when `not_opted_in` is empty: pages never mix stores. `no_git` names, by directory name, the
+/// git repository by its directory name), never by a path. A call reads the derived index of the
+/// `checkouts` and names the `not_opted_in` members, which it leaves out (`mark_skipped_members`);
+/// it refuses when `checkouts` is empty. `no_git` names, by directory name, the
 /// members of `not_opted_in` that have no git repository at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Members {

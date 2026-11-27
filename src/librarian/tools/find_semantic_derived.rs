@@ -4,10 +4,10 @@
 //! derived index ([`super::derived_checkout`]) and has a derived vector store and an embedding
 //! service is answered here: the KNN of the checkout's own store, hydrated from its index, filtered
 //! by the derived structured page's evaluation, and named as the derived structured page names its
-//! items. At scopes `umbrella` and `all`, when every member checkout has opted in, each member's
-//! store answers and the pages merge ([`semantic_page_scoped`], E5c-R1, R5); a context without all
-//! three, or an umbrella with a member that has not opted in, stays on the old catalog's semantic
-//! path. A checkout whose store holds vectors for some of its chunks or none answers with what it
+//! items. At scopes `umbrella` and `all`, each opted-in member's store answers and the pages
+//! merge ([`semantic_page_scoped`], E5c-R1, R5); the members that have not opted in are named
+//! (`mark_skipped_members`) and not asked. A context without all three stays on the old catalog's
+//! semantic path. A checkout whose store holds vectors for some of its chunks or none answers with what it
 //! has; `find` puts the store's coverage beside the page.
 
 use std::collections::{HashMap, HashSet};

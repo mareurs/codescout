@@ -2081,7 +2081,7 @@ async fn an_umbrella_of_unopted_members_refuses() {
             message.contains(&format!("`{scope}` scope"))
                 && message.contains("`beta`, `gamma`, `notes` (not a git repository)")
                 && message.contains("derived index")
-                && !message.contains("git init")
+                && message.matches("git init").count() == 1
                 && message.contains("repeat the call")
                 && message.contains(crate::librarian::derived::guard::IGNORE_LINE)
                 && !message.contains("this checkout")
@@ -2097,7 +2097,7 @@ async fn an_umbrella_of_unopted_members_refuses() {
 
 /// E7e-1 I2: a member that is a non-git parent directory of the session's own opted-in checkout
 /// leaves no member opted in. The refusal does not say the session's checkout has not opted in
-/// (it has); it names the member as not a git repository and gives no remedy for it.
+/// (it has); it names the member as not a git repository and gives the one `git init` clause, once.
 // mutation: refuse with the single-checkout text ("this checkout has not opted in").
 #[tokio::test]
 async fn an_umbrella_whose_only_member_is_a_non_git_parent_of_the_opted_in_checkout_names_the_parent(
@@ -2121,7 +2121,7 @@ async fn an_umbrella_whose_only_member_is_a_non_git_parent_of_the_opted_in_check
         .message;
     assert!(
         message.contains(&format!("`{parent_name}` (not a git repository)"))
-            && !message.contains("git init")
+            && message.matches("git init").count() == 1
             && !message.contains(crate::librarian::derived::guard::IGNORE_LINE)
             && !message.contains("this checkout"),
         "{message}"
@@ -2165,9 +2165,9 @@ async fn a_member_with_no_git_is_named_as_not_a_git_repository() {
         hint.contains("`notes` (not a git repository)")
             && hint.contains("`beta`")
             && hint.contains(crate::librarian::derived::guard::IGNORE_LINE)
-            && !hint.contains("git init")
+            && hint.matches("git init").count() == 1
             && !hint.contains('\n'),
-        "names both members, the line to commit, no `git init`, on one line: {hint}"
+        "names both members, the line to commit, `git init` once, on one line: {hint}"
     );
     assert!(
         !v["hints"].to_string().contains(&*base.to_string_lossy()),

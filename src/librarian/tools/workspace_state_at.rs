@@ -2167,8 +2167,8 @@ mod tests {
             hint.contains("`notes` (not a git repository)")
                 && hint.contains("`gamma`")
                 && hint.contains(crate::librarian::derived::guard::IGNORE_LINE)
-                && !hint.contains("git init"),
-            "both members named, the line to commit, no `git init`: {hint}"
+                && hint.matches("git init").count() == 1,
+            "both members named, the line to commit, `git init` once: {hint}"
         );
         assert!(v.get("partial").is_none(), "{v}");
         assert!(

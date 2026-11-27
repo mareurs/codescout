@@ -246,7 +246,7 @@ async fn a_fully_opted_in_umbrella_skips_every_member() {
 
 /// A target with no git repository has no checkout to ask about: a context that does not read
 /// derived (`DerivedSource::Absent`, the old arm) indexes it as before. A context that reads
-/// derived (E7e-1) refuses it as not a git repository, with no remedy, and writes no row.
+/// derived (E7e-1) refuses it as not a git repository with one `git init` clause, and writes no row.
 #[tokio::test]
 async fn a_target_with_no_git_repository_is_indexed_by_the_old_arm_and_refused_when_derived_reads_are_on(
 ) {
@@ -283,7 +283,7 @@ async fn a_target_with_no_git_repository_is_indexed_by_the_old_arm_and_refused_w
     let msg = format!("{err:#}");
     assert!(
         msg.contains("(not a git repository)")
-            && !msg.contains("git init")
+            && msg.matches("git init").count() == 1
             && !msg.contains(IGNORE_LINE),
         "{msg}"
     );

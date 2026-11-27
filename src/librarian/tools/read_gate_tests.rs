@@ -547,10 +547,10 @@ async fn every_gated_read_refuses_before_it_touches_the_old_catalog() {
     }
 }
 
-/// A project that is not a git repository is named so and gets no remedy; a git checkout gets the
+/// A project that is not a git repository is named so and told `git init` or another repository; a git checkout gets the
 /// line to commit. The read and the write refusal share that branch and name no absolute path.
 #[test]
-fn a_project_with_no_repository_is_named_so_without_a_remedy_and_a_checkout_gets_the_line() {
+fn a_project_with_no_repository_is_named_so_and_told_git_init_and_a_checkout_gets_the_line() {
     let tmp = tempfile::tempdir().unwrap();
     let bare = std::fs::canonicalize(tmp.path()).unwrap().join("no-git");
     std::fs::create_dir_all(&bare).unwrap();
@@ -561,7 +561,7 @@ fn a_project_with_no_repository_is_named_so_without_a_remedy_and_a_checkout_gets
         let read = message(derived_checkout_for_read(ctx).unwrap_err(), "read");
         let write = message(derived_checkout_for_write(ctx).unwrap_err(), "write");
         for msg in [&read, &write] {
-            assert!(!msg.contains("git init"), "{msg}");
+            assert_eq!(msg.contains("git init"), !git, "{msg}");
             assert_eq!(msg.contains(IGNORE_LINE), git, "{msg}");
             assert_eq!(msg.contains("is not a git repository"), !git, "{msg}");
             assert!(msg.contains("has not opted in"), "{msg}");
