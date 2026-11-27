@@ -20,9 +20,12 @@ The gate's hot-view ambiguity test expects an ambiguity for a fixture that quali
 
 ## Symptom
 
+<!-- audit-doc-refs:ignore-refs `docs/boxes/runtime/inbox` — an illustrative fixture collection, not a path of this repository -->
 `cli::hot_view::tests::an_address_shows_its_collection_and_a_shared_bare_name_names_both` failed with expected exit `2`, actual exit `0`, and `hot view: inbox (docs/boxes/runtime/inbox)`. The preceding qualified `quality/inbox` call worked.
 
 ## Reproduction
+
+<!-- audit-doc-refs:ignore-refs `docs/boxes/quality/inbox/readme.md` `docs/boxes/runtime/inbox/readme.md` — paths inside the test fixture, not of this repository -->
 
 Run the exact test, or run `codescout hot-view inbox --project <fixture>` against a Git fixture with collection readmes at `docs/boxes/quality/inbox/readme.md` and `docs/boxes/runtime/inbox/readme.md`. Reproduced with the built binary and in both Rust lanes of the development gate on 2026-11-26/27. The same test failed in the gate before the no-shell-spawn formatter change.
 
