@@ -27,6 +27,9 @@ pub enum PrepareError {
     Untracked { target: String },
     /// The file differs from `HEAD`, in the working tree or in the index.
     Differs { target: String },
+    /// Git is told not to look at the file (assume-unchanged or skip-worktree), so `git diff`
+    /// cannot show that the file equals `HEAD`.
+    Unwatched { target: String },
     /// There is no such file.
     Missing { target: String },
     /// The read door refused the file or the OS could not read it.
@@ -58,6 +61,13 @@ impl fmt::Display for PrepareError {
                 "anchor `{target}`: the file differs from HEAD (staged or unstaged changes); \
                  commit it first, so that the hash matches committed code"
             ),
+            PrepareError::Unwatched { target } => write!(
+                f,
+                "anchor `{target}`: git is told not to look at the file (assume-unchanged or \
+                 skip-worktree), so it cannot show that the file equals HEAD; clear the flag with \
+                 `git update-index --no-assume-unchanged --no-skip-worktree -- <file>`, then \
+                 anchor it"
+            ),
             PrepareError::Missing { target } => {
                 write!(f, "anchor `{target}`: the file does not exist")
             }
@@ -76,7 +86,8 @@ impl std::error::Error for PrepareError {}
 /// Turn `targets` (`path#name_path`, `path.md#heading` or `path`, relative to `root`, the top of a
 /// git checkout) into anchors, in order, or refuse the whole call at the first target that cannot
 /// be anchored. A target string that repeats an earlier one is dropped (the first stays, order is
-/// kept), so one call never writes the same anchor twice. A target is anchored only when the file is committed as it is: tracked, not named
+/// kept), so one call never writes the same anchor twice. A target is anchored only when the file is committed as it is: tracked (with no
+/// assume-unchanged or skip-worktree flag, which `git diff` trusts), not named
 /// by `.gitignore`, inside `root`, and equal to `HEAD` in the working tree and in the index. The
 /// hash is of the working-tree text, read through the read door (which also refuses a leaf link:
 /// git compares the link's own text, not the text of the file it names), and so equals the hash of
@@ -149,10 +160,18 @@ fn prepare_one(
         target: target_string(),
         why,
     };
-    if !is_tracked(root, path).map_err(git_error)? {
-        return Err(PrepareError::Untracked {
-            target: target_string(),
-        });
+    match indexed(root, path).map_err(git_error)? {
+        Indexed::No => {
+            return Err(PrepareError::Untracked {
+                target: target_string(),
+            })
+        }
+        Indexed::Unwatched => {
+            return Err(PrepareError::Unwatched {
+                target: target_string(),
+            })
+        }
+        Indexed::Watched => {}
     }
     if differs_from_head(root, path).map_err(git_error)? {
         return Err(PrepareError::Differs {
@@ -177,19 +196,35 @@ fn literal(path: &str) -> String {
     format!(":(literal){path}")
 }
 
-/// Whether the index holds the file `path` (a directory is not a file).
-fn is_tracked(root: &Path, path: &str) -> Result<bool, String> {
+/// What the index says of the file `path`: not held, held, or held with a flag that tells git not
+/// to look at the working-tree file (assume-unchanged or skip-worktree; `git diff` trusts it).
+fn indexed(root: &Path, path: &str) -> Result<Indexed, String> {
     let mut cmd = git(root);
-    cmd.args(["ls-files", "-z", "--cached", "--"])
+    cmd.args(["ls-files", "-z", "-v", "--cached", "--"])
         .arg(literal(path));
     let out = cmd.output().map_err(|e| format!("cannot run `git`: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
-    Ok(out
-        .stdout
-        .split(|b| *b == 0)
-        .any(|listed| listed == path.as_bytes()))
+    // `-v` puts a tag and a space before each path: `H` for a plain entry, `S` for skip-worktree,
+    // a lowercase letter for assume-unchanged.
+    let tag = out.stdout.split(|b| *b == 0).find_map(|entry| match entry {
+        [tag, b' ', listed @ ..] if listed == path.as_bytes() => Some(*tag),
+        _ => None,
+    });
+    Ok(match tag {
+        None => Indexed::No,
+        Some(tag) if tag == b'S' || tag.is_ascii_lowercase() => Indexed::Unwatched,
+        Some(_) => Indexed::Watched,
+    })
+}
+
+/// What [`indexed`] found.
+#[derive(Debug, PartialEq, Eq)]
+enum Indexed {
+    No,
+    Watched,
+    Unwatched,
 }
 
 /// Whether the file differs from `HEAD`: in the working tree (`git diff HEAD`) or in the index
@@ -381,6 +416,31 @@ mod tests {
         assert!(matches!(refused(&root, "a.rs"), PrepareError::Git { .. }));
     }
 
+    // mutation: read `git ls-files` without `-v`, so a file git is told not to look at passes the
+    // HEAD rule (`git diff` trusts the flag and reports no difference).
+    #[test]
+    fn prepare_refuses_a_file_git_is_told_not_to_look_at() {
+        let (_tmp, root) = repo();
+        run_git(&root, &["update-index", "--assume-unchanged", "src/lib.rs"]);
+        run_git(&root, &["update-index", "--skip-worktree", "scripts/g.sh"]);
+        write(&root, "src/lib.rs", "fn alpha() {\n    9\n}\n");
+        write(&root, "scripts/g.sh", "echo edited\n");
+        for target in ["src/lib.rs#alpha", "scripts/g.sh"] {
+            let err = refused(&root, target);
+            assert!(matches!(err, PrepareError::Unwatched { .. }), "{err:?}");
+            assert!(err.to_string().contains("--no-assume-unchanged"), "{err}");
+        }
+        // The flag cleared, the edit shows and the file is refused as it differs.
+        run_git(
+            &root,
+            &["update-index", "--no-assume-unchanged", "src/lib.rs"],
+        );
+        assert!(matches!(
+            refused(&root, "src/lib.rs#alpha"),
+            PrepareError::Differs { .. }
+        ));
+    }
+
     #[test]
     fn prepare_hashes_a_committed_symbol() {
         let (_tmp, root) = repo();
@@ -482,6 +542,7 @@ mod tests {
             PrepareError::Ignored { target: t() },
             PrepareError::Untracked { target: t() },
             PrepareError::Differs { target: t() },
+            PrepareError::Unwatched { target: t() },
             PrepareError::Missing { target: t() },
             PrepareError::Unreadable {
                 target: t(),
