@@ -1655,7 +1655,7 @@ fn meaning_outcome(
     }
     let scope = scope.join("; ");
     let stdout = if json {
-        let value = json!({
+        let mut value = json!({
             "shown": true,
             "key": key,
             "meaning": opts.query,
@@ -1666,6 +1666,11 @@ fn meaning_outcome(
             "unparsed": answer["unparsed"].as_array().cloned().unwrap_or_default(),
             "unread": unread,
         });
+        for field in ["semantic_coverage", "hints"] {
+            if let Some(diagnostic) = answer.get(field) {
+                value[field] = diagnostic.clone();
+            }
+        }
         format!("{value}\n")
     } else {
         let mut text = String::new();
@@ -1690,6 +1695,12 @@ fn meaning_outcome(
             hits.len(),
             clipped(&opts.query)
         ));
+        if let Some(hints) = answer["hints"].as_object() {
+            for hint in hints.values().filter_map(serde_json::Value::as_str) {
+                text.push_str(hint);
+                text.push('\n');
+            }
+        }
         text
     };
     Outcome { code: 0, stdout }
@@ -3842,6 +3853,7 @@ mod tests {
         /// `(file stem, status, title)`, best first.
         ranked: Vec<(&'static str, &'static str, &'static str)>,
         fails: Option<&'static str>,
+        page_metadata: Value,
         calls: Mutex<Vec<Value>>,
     }
 
@@ -3851,6 +3863,7 @@ mod tests {
                 root: std::fs::canonicalize(r.path()).unwrap(),
                 ranked: ranked.to_vec(),
                 fails: None,
+                page_metadata: json!({}),
                 calls: Mutex::new(Vec::new()),
             }
         }
@@ -3896,7 +3909,9 @@ mod tests {
                     items.push(self.row(file, status, title));
                 }
             }
-            Ok(json!({ "items": items }))
+            let mut page = self.page_metadata.clone();
+            page["items"] = json!(items);
+            Ok(page)
         }
 
         fn root(&self) -> &Path {
@@ -4350,6 +4365,79 @@ mod tests {
             "{out:?}"
         );
         assert_eq!(main_door.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn box_semantic_index_coverage_survives_the_mcp_and_cli_routes() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\nkind: collection\ntitle: L\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
+        );
+        let hint = "Reindex the project with librarian(action=\"reindex\", scope=\"project\").";
+        let empty_hint = "Rebuild the vector store with librarian(action=\"reindex\", scope=\"project\", reembed=true).";
+        let args = strings(&["--meaning", "retries"]);
+        for (embedded, ranked, expect_hint) in [
+            (0, &[][..], Some(hint)),
+            (
+                1,
+                &[("retry-budget", "open", "Retry budget")][..],
+                Some(hint),
+            ),
+            (3, &[][..], None),
+            (3, &[][..], Some(empty_hint)),
+            (1, &[][..], Some(empty_hint)),
+        ] {
+            let mut door = RankedDoor::new(&r, ranked);
+            let coverage = json!({ "embedded": embedded, "chunks": 3 });
+            door.page_metadata["semantic_coverage"] = coverage.clone();
+            let mut expected_hints = json!({});
+            if embedded < 3 {
+                door.page_metadata["hints"]["semantic_coverage_hint"] = json!(hint);
+            }
+            if expect_hint == Some(empty_hint) {
+                door.page_metadata["hints"]["semantic_store_empty_hint"] = json!(empty_hint);
+                expected_hints["semantic_store_empty_hint"] = json!(empty_hint);
+            } else if expect_hint == Some(hint) {
+                expected_hints["semantic_coverage_hint"] = json!(hint);
+            }
+            door.page_metadata["hints"]["semantic_starved_hint"] =
+                json!("Unrelated ranking detail");
+
+            let mcp = box_query(&door, "k", "retries", 5).await.unwrap();
+            assert_eq!(mcp["count"], ranked.len());
+            assert_eq!(mcp["has_more"], false);
+            assert_eq!(mcp["semantic_coverage"], coverage, "{mcp}");
+            assert_eq!(
+                mcp.get("hints"),
+                expect_hint.map(|_| &expected_hints),
+                "{mcp}"
+            );
+
+            let text = find_through(&door, "k", &args, false).await.unwrap();
+            assert_eq!(text.code, 0);
+            assert_eq!(
+                text.stdout.contains(hint),
+                expect_hint == Some(hint),
+                "{text:?}"
+            );
+            assert_eq!(
+                text.stdout.contains(empty_hint),
+                expect_hint == Some(empty_hint),
+                "{text:?}"
+            );
+
+            let json_out = find_through(&door, "k", &args, true).await.unwrap();
+            assert_eq!(json_out.code, 0);
+            let value: Value = serde_json::from_str(&json_out.stdout).unwrap();
+            assert_eq!(value["hits"].as_array().unwrap().len(), ranked.len());
+            assert_eq!(value["semantic_coverage"], coverage, "{value}");
+            assert_eq!(
+                value.get("hints"),
+                expect_hint.map(|_| &expected_hints),
+                "{value}"
+            );
+        }
     }
 
     /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a vector store that

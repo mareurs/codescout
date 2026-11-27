@@ -255,7 +255,7 @@ pub(crate) async fn file_entry_in(
         }
     };
     let wanted = normalise(entry.title);
-    let live = live_entries(door, &bx, None).await?.0;
+    let live = live_entries(&bx);
     if let Some(existing) = live.iter().find(|e| normalise(&e.title) == wanted) {
         return Err(LiveDuplicate {
             path: existing.path.clone(),
@@ -1053,25 +1053,15 @@ fn naming_the_key_holder(bx: &BoxInfo, e: anyhow::Error) -> anyhow::Error {
     )
 }
 
-/// The live entries of the box. Without `semantic`, every live entry the box folder held when
-/// [`open_box`] read it, live as `lifecycle::listing::rows` has it (not archived, status class not
-/// `terminal`), with `false`: the folder is read whole, so no entry was left unseen. With
-/// `semantic`, one page of `doc(find, semantic=…)` restricted to the box folder, as `doc` returns it
-/// by default (archived rows are hidden, terminal ones are not, and each is `live` by its status's
-/// class): the rows directly in the box folder, without the readme,
-/// index or statistics, each entry once, in rank order. The page has room for `limit` entries plus
-/// one, so the caller can tell that more match, and the flag is true when `doc` filled the page, so
-/// rows past it were not seen (rows that are not entries, such as files in a nested folder, can use
-/// up its room).
-async fn live_entries(
+/// Ranks a page of semantic box entries and returns the source page for its diagnostics.
+/// Terminal entries are included. Archived documents, nested files and box metadata are excluded.
+/// The page also has room to detect that more entries may match.
+async fn ranked_entries(
     door: &dyn DocDoor,
     bx: &BoxInfo,
-    semantic: Option<(&str, usize)>,
-) -> Result<(Vec<Entry>, bool)> {
-    let Some((query, limit)) = semantic else {
-        let live = bx.entries.iter().filter(|e| e.live).cloned().collect();
-        return Ok((live, false));
-    };
+    query: &str,
+    limit: usize,
+) -> Result<(Vec<Entry>, bool, Value)> {
     // A semantic page holds chunk hits, up to `HITS_PER_ARTIFACT` of one artifact, and not every
     // artifact is an entry (the readme can be one). So ask for room for `limit` entries plus one
     // (to see whether more match) plus the files that are not entries, each at its most hits: then
@@ -1124,8 +1114,19 @@ async fn live_entries(
             });
         }
     }
-    Ok((entries, page_full(&page, room)))
+    let full = page_full(&page, room);
+    Ok((entries, full, page))
 }
+
+/// Reads the live entries already loaded from the box folder.
+fn live_entries(bx: &BoxInfo) -> Vec<Entry> {
+    bx.entries
+        .iter()
+        .filter(|entry| entry.live)
+        .cloned()
+        .collect()
+}
+
 /// Whether `doc(find)` filled the page of `room` rows, so rows past it were not seen. Rows it
 /// dropped after filling the page (`hints.dropped_after_page`) were on the page, so they count.
 fn page_full(page: &Value, room: usize) -> bool {
@@ -1244,9 +1245,7 @@ pub(crate) async fn box_set(
     }
     if let Some(title) = title {
         let wanted = normalise(title);
-        if let Some(other) = live_entries(door, &bx, None)
-            .await?
-            .0
+        if let Some(other) = live_entries(&bx)
             .into_iter()
             .find(|e| e.id != entry.id && normalise(&e.title) == wanted)
         {
@@ -1468,7 +1467,7 @@ fn already_closed(entry: &Entry) -> anyhow::Error {
 /// not parse and the files that could not be read.
 pub(crate) async fn box_list(door: &dyn DocDoor, box_key: &str) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Read).await?;
-    let (entries, _) = live_entries(door, &bx, None).await?;
+    let entries = live_entries(&bx);
     let terminal = bx.entries.iter().filter(|e| !e.live).count();
     let mut note = format!(
         "box `{}` has no live entry in {}; not listed: {terminal} terminal and {} archived entries",
@@ -1530,6 +1529,8 @@ fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
 /// `has_more` says whether more entries may match than `limit` let through: one entry past `limit`
 /// came back, or `doc` filled its page, so rows past it were not seen. `more_hint` then says what
 /// to do: a larger `limit` below the top one, a narrower `query` at the top (see [`more_hint`]).
+/// Coverage describes the checkout's derived index. A repair hint accompanies incomplete coverage
+/// or an empty vector store.
 pub(crate) async fn box_query(
     door: &dyn DocDoor,
     box_key: &str,
@@ -1537,7 +1538,7 @@ pub(crate) async fn box_query(
     limit: usize,
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Read).await?;
-    let (mut entries, page_full) = live_entries(door, &bx, Some((query, limit))).await?;
+    let (mut entries, page_full, page) = ranked_entries(door, &bx, query, limit).await?;
     let has_more = entries.len() > limit || page_full;
     entries.truncate(limit);
     let mut answer = listing(
@@ -1553,6 +1554,16 @@ pub(crate) async fn box_query(
     answer["has_more"] = json!(has_more);
     if has_more {
         answer["more_hint"] = json!(more_hint(&bx.key, limit));
+    }
+    if let Some(coverage) = page.get("semantic_coverage") {
+        answer["semantic_coverage"] = coverage.clone();
+    }
+    // A store that lost its vectors needs a forced re-embed, even if some markers are missing.
+    for key in ["semantic_store_empty_hint", "semantic_coverage_hint"] {
+        if let Some(hint) = page["hints"].get(key) {
+            answer["hints"][key] = hint.clone();
+            break;
+        }
     }
     Ok(answer)
 }
