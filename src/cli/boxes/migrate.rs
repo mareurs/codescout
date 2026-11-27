@@ -852,7 +852,7 @@ fn old_scripts(
         }
         let holds = holds_files(root, &rel, tracked, &mut out.caches);
         if name == STAGING {
-            out.staged = staged_scripts(root, &mut out.problems);
+            out.staged = staged_scripts(root, tracked, &mut out.problems);
             continue;
         }
         if !holds || claimed.contains(&rel) {
@@ -901,19 +901,24 @@ fn old_scripts(
 
 /// `(staging place, to)` of each verb a stopped run left at the staging place of the old scripts
 /// folder ([`staging`]): `scripts/<name>` for a root verb, `<box>/<collection>/scripts` for a
-/// collection's verbs. Anything else there is a problem.
-fn staged_scripts(root: &Path, problems: &mut Vec<String>) -> Vec<(String, String)> {
+/// collection's verbs. Anything else there is a problem that names where it goes: the verbs an
+/// older codescout staged at `<box>/<collection>/` go to its `scripts/` folder.
+fn staged_scripts(
+    root: &Path,
+    tracked: &BTreeSet<String>,
+    problems: &mut Vec<String>,
+) -> Vec<(String, String)> {
     let base = format!("{OLD_SCRIPTS_DIR}/{STAGING}");
-    let left = |path: &str| {
+    let stray = |path: &str| {
         format!(
-            "{path} is left by a stopped run of an older codescout; move it back below {OLD_SCRIPTS_DIR}/, then run again"
+            "{path} is no place a migrate run stages verbs at; move it out of {base}/ by hand, then run again"
         )
     };
     let mut out = Vec::new();
     for (box_key, is_dir) in children(root, &base, problems) {
         let at = format!("{base}/{box_key}");
         if !is_dir {
-            problems.push(left(&at));
+            problems.push(stray(&at));
             continue;
         }
         if box_key == SCRIPTS_FOLDER {
@@ -924,19 +929,39 @@ fn staged_scripts(root: &Path, problems: &mut Vec<String>) -> Vec<(String, Strin
         }
         for (key, is_dir) in children(root, &at, problems) {
             let dir = format!("{at}/{key}");
-            let inner = if is_dir {
-                children(root, &dir, problems)
-            } else {
-                Vec::new()
-            };
-            if is_dir && inner == [(SCRIPTS_FOLDER.to_string(), true)] {
+            if !is_dir {
+                problems.push(stray(&dir));
+                continue;
+            }
+            let inner = children(root, &dir, problems);
+            if inner.is_empty() {
+                continue;
+            }
+            let scripts = format!("{dir}/{SCRIPTS_FOLDER}");
+            if inner == [(SCRIPTS_FOLDER.to_string(), true)] {
                 out.push((
-                    format!("{dir}/{SCRIPTS_FOLDER}"),
+                    scripts,
                     format!("{BOXES_DIR}/{box_key}/{key}/{SCRIPTS_FOLDER}"),
                 ));
-            } else if !is_dir || !inner.is_empty() {
-                problems.push(left(&dir));
+                continue;
             }
+            let what = format!(
+                "{dir} holds the verbs of {box_key}/{key} that an older codescout staged there"
+            );
+            if inner.iter().any(|(name, _)| name == SCRIPTS_FOLDER) {
+                problems.push(format!(
+                    "{what}, beside {scripts}; move the other files into {scripts}/ by hand, then run again"
+                ));
+                continue;
+            }
+            let mv = if tracked_below(tracked, &dir) {
+                "git mv"
+            } else {
+                "mv"
+            };
+            problems.push(format!(
+                "{what}; move them to {scripts}, where this run stages them, then run again: {mv} {dir} {dir}.up && mkdir {dir} && {mv} {dir}.up {scripts}"
+            ));
         }
     }
     out
@@ -961,6 +986,59 @@ fn staged_state(root: &Path, problems: &mut Vec<String>) -> Vec<(String, String)
         }
     }
     out
+}
+
+/// The problem of the one-level old verb folder `from` (the planner's, bound for `to` under
+/// `docs/boxes/<box>/`) when it holds a folder named like its box: what an older codescout leaves
+/// when it moved `<old>/<key>` to `<old>/<box>/<key>` and stopped before the collection folder
+/// moved. Moved whole, its verbs would land one level too deep, so the run refuses and names the
+/// move that makes the folder one level again.
+fn nested_by_an_older_run(
+    root: &Path,
+    from: &str,
+    to: &str,
+    tracked: &BTreeSet<String>,
+) -> Option<String> {
+    let (box_key, _) = to.strip_prefix(&format!("{BOXES_DIR}/"))?.split_once('/')?;
+    let key = from.rsplit('/').next()?;
+    let nested = format!("{from}/{box_key}");
+    if !std::fs::symlink_metadata(root.join(&nested)).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    let what =
+        format!("{nested} holds the verbs of {box_key}/{key} that an older codescout moved there");
+    let mut others = Vec::new();
+    let mut cache = false;
+    for (name, _) in children(root, from, &mut Vec::new()) {
+        let path = format!("{from}/{name}");
+        if name == box_key {
+            continue;
+        }
+        if name == CACHE_DIR && !tracked_below(tracked, &path) {
+            cache = true;
+        } else {
+            others.push(name);
+        }
+    }
+    if !others.is_empty() {
+        return Some(format!(
+            "{what}, and {from} holds other files too ({}); merge {nested} into {from} by hand, then run again",
+            others.join(", ")
+        ));
+    }
+    let mv = if tracked_below(tracked, &nested) {
+        "git mv"
+    } else {
+        "mv"
+    };
+    let clear = if cache {
+        format!("rm -r {from}/{CACHE_DIR} && ")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{what}; move it up one level, then run again: {clear}{mv} {nested} {from}.up && rmdir {from} && {mv} {from}.up {from}"
+    ))
 }
 
 /// Read the checkout and plan the move.
@@ -1103,6 +1181,12 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
         if !from_at.exists() {
             continue;
         }
+        if plan.verb_dirs.iter().any(|(f, t)| f == from && t == to) {
+            if let Some(problem) = nested_by_an_older_run(root, from, to, &scan.tracked) {
+                plan.problems.push(problem);
+                continue;
+            }
+        }
         // A verb folder of nothing but caches has nothing to move: the caches go with the old
         // scripts folder.
         if from.starts_with(&format!("{OLD_SCRIPTS_DIR}/"))
@@ -1188,6 +1272,43 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
             work.post_path(file),
             "untracked; it moves with its folder, and the commit line adds it".to_string(),
         ));
+    }
+    // An untracked verb file moves by rename. The printed commit line adds it when it lands below
+    // a path the line adds (a tracked verb folder, a collection folder of the old layout).
+    let touched = work.touched(false);
+    for v in work
+        .verbs
+        .iter()
+        .filter(|v| v.to.starts_with(&format!("{BOXES_DIR}/")))
+    {
+        let at = if v.staged {
+            staging(&v.to)
+        } else {
+            v.from.clone()
+        };
+        let mut files = Vec::new();
+        if root.join(&at).is_dir() {
+            files_below(&root.join(&at), &at, &mut files, &mut Vec::new());
+        } else {
+            files.push(at.clone());
+        }
+        for file in files {
+            if work.scan.tracked.contains(&file)
+                || work
+                    .caches
+                    .iter()
+                    .any(|c| file.starts_with(&format!("{c}/")))
+            {
+                continue;
+            }
+            let post = format!("{}{}", v.to, &file[at.len()..]);
+            let why = if touched.holds(&post) {
+                "untracked; it moves with its folder, and the commit line adds it"
+            } else {
+                "untracked; it moves, and stays untracked: the commit line does not add it"
+            };
+            by_hand.push((post, why.to_string()));
+        }
     }
     let mut paths: Vec<(String, String)> = work
         .folders
@@ -2326,11 +2447,6 @@ mod tests {
     }
 
     // A run that stops after any stage is finished by a rerun, and the end is the end of one whole
-    // run: the same files with the same bytes, and a third plan with nothing to do. The verb folder
-    // of the root ledger's box nests (`scripts/runtime/residuals` beside the moved state folders).
-    // mutation: write the texts after the moves (a rerun then sees no old folder and leaves the
-    // readmes and citations unwritten), drop the staging rerun, or move a staged folder twice.
-    // A run that stops after any stage is finished by a rerun, and the end is the end of one whole
     // run: the same files with the same bytes, the same tracked paths, and a third plan with nothing
     // to do. The verbs of the root ledger's box land in its collection folders, the root verbs and
     // their test in `docs/boxes/scripts/`, and the state folders nest; the caches are gone, and so is
@@ -2380,8 +2496,9 @@ mod tests {
     }
 
     // The verbs of a repository already on `docs/boxes/` move into the box folders, through every
-    // stop: tracked files stay tracked at their new place, an untracked verb moves and stays
-    // untracked, the cache does not move, the state folder stays, and the old scripts folder is gone.
+    // stop: tracked files stay tracked at their new place, an untracked verb moves by rename (git
+    // does not track it until the commit line runs), the cache does not move, the state folder
+    // stays, and the old scripts folder is gone.
     // mutation: plan no verb move when no tracker folder moves, move a tracked verb with a plain
     // rename, move the state folder, or carry a `__pycache__/` along.
     #[test]
@@ -2440,7 +2557,6 @@ mod tests {
             .any(|p| p.starts_with(".codescout/box/scripts")));
     }
 
-    // mutation: count a dirty path outside what the run writes, or miss one inside a moved folder.
     // mutation: count a dirty path outside what the run writes, or miss one inside a moved folder, a
     // verb's new place, its staging place, or a root verb.
     #[test]
@@ -2606,6 +2722,152 @@ mod tests {
                 ".codescout/box/scripts/runtime/runtime holds verbs of the root ledger runtime/runtime, whose verbs are the root verbs; move them by hand into docs/boxes/scripts/",
                 "docs/boxes/runtime/residuals/scripts gets the verbs of .codescout/box/scripts/residuals and the scripts/ folder of docs/trackers/ledgers/residuals; merge them by hand",
             ]
+        );
+    }
+
+    // The staging folder holds verbs an older codescout staged at `.migrating/<box>/<key>/` (its
+    // staging place for `<box>/<key>/`): the run refuses and names the move to this run's staging
+    // place; after that move the rerun finishes it.
+    // mutation: say no destination, name another one, or move the leftover as it is.
+    #[test]
+    fn a_leftover_of_an_older_run_in_the_staging_folder_names_its_destination() {
+        let repo = boxes_repo();
+        let root = repo.path();
+        std::fs::create_dir_all(root.join(".codescout/box/scripts/.migrating/quality")).unwrap();
+        g(
+            root,
+            &[
+                "mv",
+                ".codescout/box/scripts/quality/bugs",
+                ".codescout/box/scripts/.migrating/quality/bugs",
+            ],
+        );
+        let work = prepare(root, &no_mapping(), today()).unwrap();
+        let at = ".codescout/box/scripts/.migrating/quality/bugs";
+        let command = format!("git mv {at} {at}.up && mkdir {at} && git mv {at}.up {at}/scripts");
+        assert_eq!(
+            work.plan.problems,
+            [format!(
+                "{at} holds the verbs of quality/bugs that an older codescout staged there; move them to {at}/scripts, where this run stages them, then run again: {command}"
+            )]
+        );
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let work = prepare(root, &no_mapping(), today()).unwrap();
+        assert_eq!(work.plan.problems, Vec::<String>::new());
+        assert!(work
+            .verbs
+            .iter()
+            .any(|v| v.staged && v.to == "docs/boxes/quality/bugs/scripts"));
+        apply(root, &work, None, Stage::Verbs).unwrap();
+        assert!(root
+            .join("docs/boxes/quality/bugs/scripts/find.py")
+            .is_file());
+        assert!(!root.join(".codescout/box/scripts").exists());
+    }
+
+    // A mapped box whose verb folder an older codescout already moved to `<old>/<box>/<key>/` has no
+    // one-level folder left: its verbs move to the collection's `scripts/` folder, with no problem.
+    // mutation: refuse a two-level folder of a mapped box as nested, or move it one level too deep.
+    #[test]
+    fn a_mapped_box_whose_verbs_an_older_run_moved_is_unaffected() {
+        let repo = old_repo();
+        let root = repo.path();
+        std::fs::create_dir_all(root.join(".codescout/box/scripts/runtime")).unwrap();
+        g(
+            root,
+            &[
+                "mv",
+                ".codescout/box/scripts/residuals",
+                ".codescout/box/scripts/runtime/residuals",
+            ],
+        );
+        g(root, &["commit", "-q", "-m", "an older run's verb stage"]);
+        let work = prepare(root, &mapping(), today()).unwrap();
+        assert_eq!(work.plan.problems, Vec::<String>::new());
+        assert!(work
+            .verbs
+            .iter()
+            .any(|v| v.from == ".codescout/box/scripts/runtime/residuals"
+                && v.to == "docs/boxes/runtime/residuals/scripts"));
+        apply(root, &work, None, Stage::Verbs).unwrap();
+        assert!(root
+            .join("docs/boxes/runtime/residuals/scripts/x.py")
+            .is_file());
+        assert!(!root
+            .join("docs/boxes/runtime/residuals/scripts/residuals")
+            .exists());
+    }
+
+    // An untracked verb file moves by rename; the dry run says whether the printed commit line adds
+    // it: it does below a folder the line adds (a tracked verb folder, or a collection folder of the
+    // old layout, which takes a wholly untracked verb folder too), else it stays untracked.
+    // mutation: list no untracked verb, list a cache or a state file, or say the line adds a file it
+    // does not add.
+    #[test]
+    fn an_untracked_verb_file_is_listed_by_hand_in_both_layouts() {
+        let adds = "untracked; it moves with its folder, and the commit line adds it";
+        let stays = "untracked; it moves, and stays untracked: the commit line does not add it";
+        let listed = |work: &Work| -> Vec<(String, String)> {
+            work.by_hand
+                .iter()
+                .filter(|(_, why)| why.starts_with("untracked;"))
+                .cloned()
+                .collect()
+        };
+        let want = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(p, w)| (p.to_string(), w.to_string()))
+                .collect()
+        };
+
+        let repo = boxes_repo();
+        let root = repo.path();
+        put(
+            root,
+            "docs/boxes/quality/recon/readme.md",
+            "---\ntitle: Recon\n---\n",
+        );
+        g(root, &["add", "-A", "docs/boxes"]);
+        g(root, &["commit", "-q", "-m", "recon"]);
+        put(root, ".codescout/box/scripts/quality/recon/r.py", "r\n");
+        put(root, ".codescout/box/scripts/new.py", "n\n");
+        let work = prepare(root, &no_mapping(), today()).unwrap();
+        assert_eq!(work.plan.problems, Vec::<String>::new());
+        assert_eq!(
+            listed(&work),
+            want(&[
+                ("docs/boxes/quality/bugs/scripts/draft.py", adds),
+                ("docs/boxes/quality/recon/scripts/r.py", stays),
+                ("docs/boxes/scripts/new.py", stays),
+            ])
+        );
+
+        let repo = old_repo();
+        let root = repo.path();
+        put(
+            root,
+            "docs/trackers/ledgers/extra/readme.md",
+            "---\ntitle: Extra\n---\n",
+        );
+        g(root, &["add", "-A", "docs/trackers"]);
+        g(root, &["commit", "-q", "-m", "extra"]);
+        put(root, ".codescout/box/scripts/extra/e.py", "e\n");
+        put(root, ".codescout/box/scripts/residuals/u.py", "u\n");
+        let work = prepare(root, &mapping(), today()).unwrap();
+        assert_eq!(work.plan.problems, Vec::<String>::new());
+        assert_eq!(
+            listed(&work),
+            want(&[
+                ("docs/boxes/extra/extra/scripts/e.py", adds),
+                ("docs/boxes/runtime/residuals/scripts/u.py", adds),
+            ])
         );
     }
 }

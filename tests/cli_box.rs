@@ -12600,6 +12600,121 @@ fn a_verb_folder_whose_collection_is_gone_is_a_problem_and_nothing_moves() {
     assert_eq!(tree_bytes(&fx), before, "nothing moved");
 }
 
+// An older codescout stopped after its verb stage: it nested `.codescout/box/scripts/bugs` (a box of
+// one) as `.codescout/box/scripts/bugs/bugs` and left the collection folder. The one-level folder
+// would move whole, one level too deep, so the dry run lists a problem that names the move back,
+// `--apply` refuses before any write, and after that move the run lands the verbs where they
+// belong.
+// mutation: move the nested folder whole, guess its place, or name a move that does not restore it.
+#[test]
+fn a_verb_folder_an_older_run_nested_is_refused_with_the_move_that_restores_it() {
+    let fx = old_layout_repo();
+    git(
+        &fx.root,
+        &[
+            "mv",
+            ".codescout/box/scripts/bugs",
+            ".codescout/box/scripts/bugs.tmp",
+        ],
+    );
+    std::fs::create_dir_all(fx.root.join(".codescout/box/scripts/bugs")).unwrap();
+    git(
+        &fx.root,
+        &[
+            "mv",
+            ".codescout/box/scripts/bugs.tmp",
+            ".codescout/box/scripts/bugs/bugs",
+        ],
+    );
+    git(
+        &fx.root,
+        &["commit", "-q", "-m", "an older run's verb stage"],
+    );
+    let before = tree_bytes(&fx);
+    let command = "git mv .codescout/box/scripts/bugs/bugs .codescout/box/scripts/bugs.up && rmdir .codescout/box/scripts/bugs && git mv .codescout/box/scripts/bugs.up .codescout/box/scripts/bugs";
+    let problem = format!(
+        "problem: .codescout/box/scripts/bugs/bugs holds the verbs of bugs/bugs that an older codescout moved there; move it up one level, then run again: {command}"
+    );
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.lines().any(|l| l == problem), "{stdout}");
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.lines().any(|l| l == problem), "{stdout}");
+    assert_eq!(tree_bytes(&fx), before, "nothing moved");
+
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(&fx.root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    git(&fx.root, &["commit", "-q", "-m", "the verbs one level up"]);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(fx
+        .root
+        .join("docs/boxes/bugs/bugs/scripts/dupes.py")
+        .is_file());
+    assert!(!fx.root.join("docs/boxes/bugs/bugs/scripts/bugs").exists());
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+}
+
+// The printed commit line of a verb move stages exactly the moved paths: the tracked verbs at their
+// new place, the untracked verb of a tracked verb folder (the dry run says the line adds it), and
+// not the wholly untracked verb folder (the dry run says it stays untracked).
+// mutation: list an untracked verb the line adds as staying untracked, or the other way round.
+#[test]
+fn the_commit_line_of_a_verb_move_stages_exactly_what_the_dry_run_says() {
+    let fx = boxes_layout_repo();
+    put(&fx, "docs/boxes/quality/recon/readme.md", BUGS);
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "recon"]);
+    put(&fx, ".codescout/box/scripts/quality/bugs/draft.py", "d\n");
+    put(&fx, ".codescout/box/scripts/quality/recon/r.py", "r\n");
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    for want in [
+        "by hand docs/boxes/quality/bugs/scripts/draft.py: untracked; it moves with its folder, and the commit line adds it",
+        "by hand docs/boxes/quality/recon/scripts/r.py: untracked; it moves, and stays untracked: the commit line does not add it",
+    ] {
+        assert!(stdout.lines().any(|l| l == want), "missing {want:?}:\n{stdout}");
+    }
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&fx, &stdout);
+    let committed = git(
+        &fx.root,
+        &["show", "--no-renames", "--name-status", "--format=", "HEAD"],
+    );
+    let mut committed: Vec<&str> = committed.lines().filter(|l| !l.is_empty()).collect();
+    committed.sort();
+    assert_eq!(
+        committed,
+        [
+            "A\tdocs/boxes/quality/bugs/scripts/draft.py",
+            "A\tdocs/boxes/quality/bugs/scripts/dupes.py",
+            "A\tdocs/boxes/quality/bugs/scripts/tests/test_dupes.py",
+            "A\tdocs/boxes/scripts/measure.py",
+            "A\tdocs/boxes/scripts/tests/test_measure.py",
+            "D\t.codescout/box/scripts/measure.py",
+            "D\t.codescout/box/scripts/quality/bugs/dupes.py",
+            "D\t.codescout/box/scripts/quality/bugs/tests/test_dupes.py",
+            "D\t.codescout/box/scripts/tests/test_measure.py",
+        ]
+    );
+    assert_eq!(
+        status_lines(&fx),
+        ["?? docs/boxes/quality/recon/scripts/r.py"]
+    );
+}
+
 // mutation: leave the untracked file behind, or say nothing of it.
 #[test]
 fn an_untracked_file_in_an_old_collection_moves_and_is_listed_by_hand() {
