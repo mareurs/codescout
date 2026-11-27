@@ -147,9 +147,8 @@ CREATE INDEX IF NOT EXISTS idx_augmentation_artifact ON artifact_augmentation(ar
 
 
 
--- Worktree overlay: durable registration of linked git worktrees that have
--- written to the catalog. Survives `git worktree remove`; the merge flow
--- (librarian action=merge_worktree) closes it. See
+-- Worktree overlay: registrations of linked git worktrees, left by earlier sessions. The read
+-- side (`catalog/worktree.rs`) reads them; nothing writes a row. See
 -- docs/superpowers/specs/2026-07-17-worktree-overlay-design.md.
 CREATE TABLE IF NOT EXISTS worktree_registration (
     worktree_root TEXT PRIMARY KEY,

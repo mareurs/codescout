@@ -608,11 +608,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }),
     };
 
-    // Overlay hint: a worktree session `get`-ing a main id that already has a
-    // shadow forked in THIS worktree gets pointed at it — advisory only. `get`
-    // stays id-literal and never redirects; the caller decides whether to
-    // re-`get`/write the shadow id instead. Gated on `main_root.is_some()` — a
-    // plain (non-worktree) session never runs this query and is unaffected.
+    // Overlay hint: a worktree session `get`-ing a main id that has a shadow row (a `worktree_of`
+    // link left in the catalog by an earlier session) under THIS worktree gets pointed at it —
+    // advisory only. `get` stays id-literal and never redirects. Gated on `main_root.is_some()`:
+    // a plain (non-worktree) session never runs this query and is unaffected.
     if let Some(cp) = ctx
         .current_project
         .as_deref()
@@ -629,7 +628,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         if let Some(sid) = shadow_id {
             out["overlay_hint"] = json!({
                 "shadow_id": sid,
-                "hint": "This session has forked this artifact; reads of the worktree state and all writes use the shadow id.",
+                "hint": "This worktree holds its own row of this artifact, shadow_id; this id is the main checkout's row.",
             });
         }
     }
@@ -2622,6 +2621,10 @@ mod tests {
         };
         let out = call(&ctx, json!({"id": main_id})).await.unwrap();
         assert_eq!(out["overlay_hint"]["shadow_id"], shadow_id);
+        assert_eq!(
+            out["overlay_hint"]["hint"],
+            "This worktree holds its own row of this artifact, shadow_id; this id is the main checkout's row."
+        );
         // `get` stays id-literal — it does NOT redirect the returned row itself.
         assert_eq!(out["id"], main_id);
     }
@@ -2637,7 +2640,7 @@ mod tests {
         let out = call(&ctx, json!({"id": main_id})).await.unwrap();
         assert!(
             out.get("overlay_hint").is_none(),
-            "no shadow forked yet: {out:?}"
+            "no shadow row in this worktree: {out:?}"
         );
     }
 

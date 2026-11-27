@@ -436,7 +436,8 @@ mod tests {
             &spec,
             // Floor is **action/key pairs**, not keys, and measured not chosen: 36 pairs, read
             // 2026-11-27 from the sweep's own coverage line (with the floor raised past it the
-            // assertion reports `covered 36`). Was 39 before `merge_worktree` left the schema; 30 before five prose-labelled keys were
+            // assertion reports `covered 36`). Was 39 before `merge_worktree` left the schema; 30
+            // before five prose-labelled keys were
             // re-labelled (`write`, `root`, `old_root`, `new_root`, `confirm`) and `limit` was
             // labelled for all four actions that read it; 28 on 2026-09-09, and 15 before
             // that, a figure derived when `sweep` probed only a shared key's first action — see

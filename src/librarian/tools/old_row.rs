@@ -8,8 +8,8 @@
 //! main checkout's row) and never deletes one.
 //!
 //! A typed write whose state still lives in rows (events, links, params, citations) needs a row for
-//! its document: [`ensure_old_row`] finds it, forks it with lineage from the main checkout's row in
-//! a linked worktree, or inserts it, from [`OldRowFacts`] read before the catalog lock. It is the
+//! its document: [`ensure_old_row`] finds it or inserts it, from [`OldRowFacts`] read before the
+//! catalog lock. In a linked worktree the row is a plain row at the worktree's path. It is the
 //! one creator of rows for derived writes.
 
 use std::path::{Path, PathBuf};

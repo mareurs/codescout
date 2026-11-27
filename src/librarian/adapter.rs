@@ -517,9 +517,8 @@ impl crate::tools::Tool for LibrarianAdapter {
         let forced = input.get("force").and_then(Value::as_bool) == Some(true);
         match (self.inner.name(), action) {
             ("doc", Some("move")) => true,
-            // Decided on the EFFECT: these are
-            // dry runs (or, for `update`, behind the body-shrink guard) until
-            // `force: true`, and a forced one applies. An unforced call is harmless
+            // Decided on the EFFECT: these are dry runs (or, for `update`, behind the body-shrink
+            // guard) until `force: true`, and a forced one applies. An unforced call is harmless
             // on a first call and is not held.
             ("doc", Some("delete" | "rekey_prefix" | "update")) => forced,
             _ => false,

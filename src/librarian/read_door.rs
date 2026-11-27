@@ -530,10 +530,10 @@ pub(crate) fn same_file(_opened: &std::fs::Metadata, _real: &Path) -> anyhow::Re
     Ok(())
 }
 
-#[cfg(test)]
 /// Is `row` exactly what `indexer::clear_kept_row` leaves: no file values, no content hash, no
 /// mtime? A walk always records a hash and an mtime for a file it read, so an indexed row is never
 /// mistaken for a cleared one.
+#[cfg(test)]
 pub(crate) fn cleared_by_the_read_door(
     row: &crate::librarian::catalog::artifact::ArtifactRow,
 ) -> bool {

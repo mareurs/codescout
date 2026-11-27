@@ -247,7 +247,7 @@ are refused, with the line to commit;
 so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
 holds, which is named by its key or its path instead. A `create` writes the session's own
 checkout. A worktree write of an event, a link or a citation (an `append_entry` with `cites`)
-lands on a plain row at the worktree path, and nothing else is written. A worktree refuses
+lands on a plain row at the worktree path and changes no row of the main checkout. A worktree refuses
 `commit_refresh` and an entry-prefix claim, and in the main checkout
 `update` applies them only to an existing row. Once every checkout of its umbrellas has opted
 in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document

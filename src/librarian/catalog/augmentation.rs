@@ -492,7 +492,7 @@ pub(crate) fn prefix_owners_among(
 /// catalog that has not indexed a sibling ledger yet cannot see it — a false ACCEPT, the
 /// permissive direction, which `doctor` catches after the next reindex. A linked WORKTREE is
 /// its own git root here and cannot see the main checkout's ledgers either; same direction,
-/// caught by `doctor` once `merge_worktree` brings the ledger home.
+/// caught by `doctor` after the next reindex.
 ///
 /// This form reads the owners from the old catalog's rows, and is compiled for the tests of the
 /// policy only: `doc(update)` reads the same rows through [`refuse_taken_prefixes_shown`], and

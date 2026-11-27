@@ -4238,6 +4238,37 @@ mod redesign_invariants {
         );
     }
 
+    /// `merge_worktree` is not an action and `reseat_worktree` is not a fix: a guide that names
+    /// either teaches a call that gets the unknown-action or unknown-fix refusal. The text that
+    /// names them on purpose (the `SECTION_WAIVERS` row of the census shape, the refusal tests)
+    /// is not a guide and is not scanned; nor is `shape_census.txt`, which is raw usage data.
+    ///
+    /// Scans every registered guide and every tool's description and input schema, the text
+    /// `codescout call <tool> help` renders from.
+    #[test]
+    fn no_guide_names_the_removed_overlay_verbs() {
+        let verbs = ["merge_worktree", "reseat_worktree"];
+        for &topic in crate::prompts::GUIDE_TOPICS {
+            let body = crate::prompts::topic_body(topic).expect("guide registered");
+            for verb in verbs {
+                assert!(
+                    !body.contains(verb),
+                    "guide '{topic}' names `{verb}`, which no call accepts"
+                );
+            }
+        }
+        for tool in crate::librarian::tools::all_tools() {
+            let text = format!("{}\n{}", tool.description(), tool.input_schema());
+            for verb in verbs {
+                assert!(
+                    !text.contains(verb),
+                    "the help of `{}` names `{verb}`, which no call accepts",
+                    tool.name()
+                );
+            }
+        }
+    }
+
     /// `doc(action="move")` is a rename plus the citation rewrite: it mints no id, grafts no
     /// history, refiles no vectors, and its answer carries none of the fields of those steps. No
     /// guide may say otherwise, or name a field the answer does not have.
