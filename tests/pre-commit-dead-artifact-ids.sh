@@ -194,6 +194,42 @@ run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
 eq   "10 a merge-resolved file that differs from both parents still refuses" "$RC" "1"
 has  "10 names the file and line" "$OUT" "doc.md:3"
 
+# 11. HEAD's own side already committed a dead id; the merged-in side adds a clean file.
+# Only the intersection with the diff against MERGE_HEAD keeps HEAD's file out: auditing
+# the MERGE_HEAD diff alone would pick up doc.md, which this merge never touched.
+R="$WORK/merge$RANDOM"
+mkdir -p "$R"
+git -C "$R" init -q -b main
+git -C "$R" config user.email t@t; git -C "$R" config user.name t
+printf 'base\n' > "$R/base.txt"
+git -C "$R" add base.txt >/dev/null; git -C "$R" commit -qm base
+git -C "$R" checkout -qb side
+printf '# O\n' > "$R/other.md"
+git -C "$R" add other.md >/dev/null; git -C "$R" commit -qm side
+git -C "$R" checkout -q main
+printf '# D\n\nFiled as `0000000000000000`.\n' > "$R/doc.md"
+git -C "$R" add doc.md >/dev/null; git -C "$R" commit -qm main
+git -C "$R" merge --no-ff --no-commit side >/dev/null 2>&1
+run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
+eq   "11 HEAD's own committed dead id is not audited by the merge" "$RC" "0"
+
+# 12. Octopus: a file staged unchanged from the SECOND parent is not the committer's.
+R="$WORK/merge$RANDOM"
+mkdir -p "$R"
+git -C "$R" init -q -b main
+git -C "$R" config user.email t@t; git -C "$R" config user.name t
+printf 'base\n' > "$R/base.txt"
+git -C "$R" add base.txt >/dev/null; git -C "$R" commit -qm base
+for b in a b; do
+    git -C "$R" checkout -qb "$b" main
+    [ "$b" = b ] && printf '# D\n\nFiled as `0000000000000000`.\n' > "$R/doc.md" || printf '# A\n' > "$R/a.md"
+    git -C "$R" add -A >/dev/null; git -C "$R" commit -qm "$b"
+done
+git -C "$R" checkout -q main
+git -C "$R" merge --no-commit a b >/dev/null 2>&1
+run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
+eq   "12 an octopus merge does not audit any parent's unchanged file" "$RC" "0"
+
 echo
 echo "dead-artifact-ids: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
