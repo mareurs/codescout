@@ -803,12 +803,11 @@ fn the_activate_call_a_notice_prescribes_reads_back_to_the_directory() {
         "/home/me/a\"b\\c 'd' $e `f` ü",
         "C:\\Users\\me\\work\\\"x\"",
     ] {
-        for call in [super::guards::activate_call(dir)] {
-            let (got, rest) =
-                crate::util::text::json_string_after(&call, "workspace(action='activate', path=");
-            assert_eq!(got, dir, "{call}");
-            assert_eq!(rest, ")", "{call}");
-        }
+        let call = super::guards::activate_call(dir);
+        let (got, rest) =
+            crate::util::text::json_string_after(&call, "workspace(action='activate', path=");
+        assert_eq!(got, dir, "{call}");
+        assert_eq!(rest, ")", "{call}");
     }
 }
 
