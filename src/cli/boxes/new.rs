@@ -26,7 +26,7 @@ use crate::librarian::lifecycle::schema::{
 /// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
 /// `codescout box migrate`, `codescout box new`, `codescout box decisions` and `codescout box
 /// timeline` are the binary's own commands, `scratch` is the folder scratch boxes live under,
-/// `tests` is the folder of the tests of the root verbs (`.codescout/box/scripts/tests`), and
+/// `tests` is the folder of the tests of the root verbs (`docs/boxes/scripts/tests`), and
 /// `scripts` is the folder of the code of a box: a box folder holds its collections and its
 /// `scripts/` folder, so a box or a collection of that name would be read as code, not a place
 /// for documents. `batched` is the state folder of the batched records (`.codescout/box/state/batched`, beside the
@@ -754,12 +754,12 @@ fn rel_of(root: &Path, path: &Path) -> String {
 }
 
 /// The folder the verbs of the collection `address` are copied to,
-/// `.codescout/box/scripts/<box>/<collection>` (the root ledger's verbs are the root scripts).
+/// `docs/boxes/<box>/<collection>/scripts` (the root ledger's verbs are the root scripts).
 fn bundle_dir(root: &Path, address: &Address) -> PathBuf {
     names::scripts_dir(root, Some(address))
 }
 
-/// Refuse, before anything is written: a link among the folders the copy goes through, `.codescout`
+/// Refuse, before anything is written: a link among the folders the copy goes through, `docs`
 /// down to the folder of the tests, whatever it points at (outside the repository the copy would
 /// write there, inside it into the scripts of another collection); and a file that exists where a
 /// copy would write one. A template with no files writes none.
@@ -821,7 +821,7 @@ fn check_box_is_free(root: &Path, address: &Address) -> Result<(), String> {
 }
 
 /// Refuse a new box or collection name that is the name of a root verb
-/// (`.codescout/box/scripts/<name>.py`): `codescout box <name>` would open the box and never run
+/// (`docs/boxes/scripts/<name>.py`): `codescout box <name>` would open the box and never run
 /// the verb again. A name a box or a collection has already hides the verb, and is left as it is.
 fn check_root_verbs(root: &Path, address: &Address) -> Result<(), String> {
     for (what, name) in [
@@ -1706,7 +1706,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
         let copied = copy_bundle(dir.path(), &recon(), &t).unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
+        let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         assert_eq!(
             std::fs::read(scripts.join("note.py")).unwrap(),
             b"bytes of note.py\n"
@@ -1718,7 +1718,7 @@ mod tests {
         assert_eq!(copied.files.len(), 2);
         copied.undo();
         assert!(
-            !dir.path().join(".codescout").exists(),
+            !dir.path().join("docs").exists(),
             "every folder it made is gone"
         );
         assert!(dir.path().exists());
@@ -1727,7 +1727,7 @@ mod tests {
     #[test]
     fn undo_leaves_the_folders_and_the_files_that_were_there_before() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
+        let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("keep.py"), "keep").unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
@@ -1748,7 +1748,7 @@ mod tests {
     #[test]
     fn a_copy_that_fails_removes_what_it_copied() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
+        let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         // A file stands where the folder `tests` must go: the second file cannot be written.
         std::fs::write(scripts.join("tests"), "a file").unwrap();
@@ -1765,7 +1765,7 @@ mod tests {
     #[test]
     fn a_copy_never_overwrites_a_file() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
+        let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("note.py"), "mine").unwrap();
         let err = copy_bundle(dir.path(), &recon(), &with_files(&["note.py"])).unwrap_err();
@@ -1778,13 +1778,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
         assert!(check_destinations(dir.path(), &recon(), &t).is_ok());
-        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
+        let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         std::fs::create_dir_all(scripts.join("tests")).unwrap();
         std::fs::write(scripts.join("tests/test_note.py"), "mine").unwrap();
         let err = check_destinations(dir.path(), &recon(), &t).unwrap_err();
         assert!(
-            err.contains(".codescout/box/scripts/recon/recon/tests/test_note.py")
-                && err.contains("; "),
+            err.contains("docs/boxes/recon/recon/scripts/tests/test_note.py") && err.contains("; "),
             "{err}"
         );
     }
@@ -1852,11 +1851,12 @@ mod tests {
         let t = with_files(&["note.py", "tests/test_note.py"]);
         // Each level, and a link to another folder of the repository as well as to one outside.
         for (level, link_rel) in [
-            ("codescout", ".codescout"),
-            ("scripts", ".codescout/box/scripts"),
-            ("box", ".codescout/box/scripts/recon"),
-            ("collection", ".codescout/box/scripts/recon/recon"),
-            ("tests", ".codescout/box/scripts/recon/recon/tests"),
+            ("docs", "docs"),
+            ("boxes", "docs/boxes"),
+            ("box", "docs/boxes/recon"),
+            ("collection", "docs/boxes/recon/recon"),
+            ("scripts", "docs/boxes/recon/recon/scripts"),
+            ("tests", "docs/boxes/recon/recon/scripts/tests"),
         ] {
             for outside in [true, false] {
                 let repo = tempfile::tempdir().unwrap();
@@ -1882,8 +1882,7 @@ mod tests {
         }
         // A real folder at each level is no link.
         let repo = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(repo.path().join(".codescout/box/scripts/recon/recon/tests"))
-            .unwrap();
+        std::fs::create_dir_all(repo.path().join("docs/boxes/recon/recon/scripts/tests")).unwrap();
         assert!(check_destinations(repo.path(), &recon(), &t).is_ok());
     }
 

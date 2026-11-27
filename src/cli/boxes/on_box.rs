@@ -467,16 +467,16 @@ mod tests {
     fn an_own_verb_runs_in_the_one_collection_that_has_it_and_two_refuse() {
         let d = checkout();
         let cols = [a("q", "one"), a("q", "two")];
-        let scripts = d.path().join(".codescout/box/scripts/q");
+        let boxes = d.path().join("docs/boxes/q");
         for c in ["one", "two"] {
-            std::fs::create_dir_all(scripts.join(c)).unwrap();
+            std::fs::create_dir_all(boxes.join(c).join("scripts")).unwrap();
         }
-        std::fs::write(scripts.join("one/file.py"), "\"\"\"File.\"\"\"\n").unwrap();
+        std::fs::write(boxes.join("one/scripts/file.py"), "\"\"\"File.\"\"\"\n").unwrap();
         match route(d.path(), "q", &cols, "file", &[], false) {
             Routed::To(address, _) => assert_eq!(address.to_string(), "q/one"),
             Routed::Done(out) => panic!("{out:?}"),
         }
-        std::fs::write(scripts.join("two/file.py"), "\"\"\"File.\"\"\"\n").unwrap();
+        std::fs::write(boxes.join("two/scripts/file.py"), "\"\"\"File.\"\"\"\n").unwrap();
         let Routed::Done(out) = route(d.path(), "q", &cols, "file", &[], false) else {
             panic!("two collections with the verb must refuse");
         };

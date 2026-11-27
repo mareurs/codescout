@@ -5,9 +5,9 @@
 //! that collection; a box of several opens its own view, and a core verb on it runs over its
 //! collections or in the one its entry, kind or verb names (`on_box`).
 //! A collection lives in `docs/boxes/<box>/<collection>/`, its verbs in
-//! `.codescout/box/scripts/<box>/<collection>/` and its state in
+//! `docs/boxes/<box>/<collection>/scripts/` and its state in
 //! `.codescout/box/state/<box>/<collection>/`. The root box is the repository itself: its index is
-//! `.codescout/harness.md` and its verbs sit directly in `.codescout/box/scripts/`.
+//! `.codescout/harness.md` and its verbs sit in `docs/boxes/scripts/`.
 //!
 //! Opening a collection's box prints what the box declares and lists its own verbs from the file
 //! names and the first docstring line, and starts no Python. The root view runs `py status`, which
@@ -32,7 +32,7 @@
 //!
 //! Any other core verb in the place of the key acts on the root ledger `runtime`: `codescout box add
 //! --title T` is `codescout box runtime add --title T`, moved one place by [`root::root_form`]. A
-//! root script `.codescout/box/scripts/<verb>.py` in the place of the key runs as a root verb, with no
+//! root script `docs/boxes/scripts/<verb>.py` in the place of the key runs as a root verb, with no
 //! ledger (`as_root_verb`). Both rewrites happen once per call, in `moved`, before any part of the
 //! dispatch reads it. A live box key wins over a root script of its name; a core verb name is a
 //! reserved key ([`root::is_reserved_key`]), and a key-less core verb that a live box has as its key
@@ -104,7 +104,7 @@ pub struct BoxArgs {
     /// `quality/bugs`, or a collection's bare name, such as `bugs`, when one box holds it; a box key
     /// wins over a bare collection name. Without one, the root box opens. A core verb other than
     /// `help`, `decisions` and `timeline` in its place acts on the root ledger `runtime/runtime`; a
-    /// root script `.codescout/box/scripts/<word>.py` runs as a root verb (no ledger needed).
+    /// root script `docs/boxes/scripts/<word>.py` runs as a root verb (no ledger needed).
     pub key: Option<String>,
     /// The verb to run in the box. The core verbs `add`, `check`, `close`, `decisions`, `edit`,
     /// `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline` are the box's
@@ -241,7 +241,7 @@ fn show(
         // `key` is filled before `verb`, so a verb always comes with a key.
         (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason, session),
         // A root verb: `moved` (through `as_root_verb`) moved the name of
-        // `.codescout/box/scripts/<verb>.py` into `verb` and left the key empty, so a verb with no box
+        // `docs/boxes/scripts/<verb>.py` into `verb` and left the key empty, so a verb with no box
         // key is a verb of the root.
         (None, Some(verb)) => run_a_root_verb(args, root, verb, exe, json, reason),
     }
@@ -432,7 +432,7 @@ fn read_over(
     })
 }
 
-/// Run the root verb `verb` (`.codescout/box/scripts/<verb>.py`). The verb's own output goes to the
+/// Run the root verb `verb` (`docs/boxes/scripts/<verb>.py`). The verb's own output goes to the
 /// terminal unchanged, so the outcome carries its exit code and no text; a refusal is a `NOT DONE`
 /// outcome. `reason` is set as [`run_a_verb`] sets it. A root verb is no box, so nothing it creates is
 /// committed here.
@@ -465,7 +465,7 @@ fn run_a_root_verb(
 
 /// The call `args` rewritten as a call of a root verb, or `None` when it is not one. `codescout box
 /// <name> [args…]` is a root verb when no box has the name `<name>` and
-/// `.codescout/box/scripts/<name>.py` can run: the key moves to `verb`, the key is left empty, and
+/// `docs/boxes/scripts/<name>.py` can run: the key moves to `verb`, the key is left empty, and
 /// what followed the key is the verb's arguments. A box wins: a box key, or the name of a collection
 /// of any box ([`names::names_a_box`], the rule of `check` and the root view, so a box that fails to
 /// load still wins); the binary's own root commands (`is_root_command`: `flush`, `help`, `migrate`, `new`,
@@ -669,7 +669,7 @@ pub fn evaluate_in(
 /// the key or the verb, so the answer, the card and the usage row agree. The two rewrites, in order:
 /// a core verb name in the key slot is moved to the root ledger by [`root::root_form`] (a core name
 /// never runs a script, and `check.py` of the root runs only after the core `check`); any other
-/// word that names a runnable root script `.codescout/box/scripts/<word>.py` becomes a root verb with no
+/// word that names a runnable root script `docs/boxes/scripts/<word>.py` becomes a root verb with no
 /// key through [`as_root_verb`], which needs no ledger. A live box key wins over a root script of
 /// its name. A call whose root does not resolve stays as typed, and the path it takes reports why.
 fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
@@ -1603,7 +1603,7 @@ mod tests {
     fn a_verb_that_cannot_start_is_not_done_and_not_not_shown() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"F.\"\"\"\n");
+        r.write("docs/boxes/l/l/scripts/file.py", "\"\"\"F.\"\"\"\n");
         let args = BoxArgs {
             key: Some("l".into()),
             verb: Some("file".into()),
@@ -1631,7 +1631,7 @@ mod tests {
         let readme_before =
             std::fs::read_to_string(r.path().join("docs/boxes/l/l/readme.md")).unwrap();
         r.write(
-            ".codescout/box/scripts/l/l/file.py",
+            "docs/boxes/l/l/scripts/file.py",
             "\"\"\"File one finding.\n\nMore.\"\"\"\nimport os\n",
         );
         let out = r.run(Some("l"), false);
@@ -1648,7 +1648,7 @@ mod tests {
             "{out:?}"
         );
 
-        std::fs::remove_file(r.path().join(".codescout/box/scripts/l/l/file.py")).unwrap();
+        std::fs::remove_file(r.path().join("docs/boxes/l/l/scripts/file.py")).unwrap();
         let out = r.run(Some("l"), false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.contains("own verbs: none\n"), "{out:?}");
@@ -1662,7 +1662,7 @@ mod tests {
     fn a_verb_without_a_docstring_has_an_empty_description() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/l/bare.py", "print('x')\n");
+        r.write("docs/boxes/l/l/scripts/bare.py", "print('x')\n");
         let out = r.run(Some("l"), false);
         assert!(out.stdout.contains("own verbs:\n- bare:\n"), "{out:?}");
     }
@@ -1684,9 +1684,9 @@ mod tests {
     fn a_root_verb_runs_through_box_and_a_box_key_wins_over_a_root_verb_of_its_name() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/top.py", "\"\"\"Top.\"\"\"\n");
+        r.write("docs/boxes/scripts/top.py", "\"\"\"Top.\"\"\"\n");
         r.write(
-            ".codescout/box/scripts/l.py",
+            "docs/boxes/scripts/l.py",
             "\"\"\"Same name as the box.\"\"\"\n",
         );
         let args = |key: &str, verb: Option<&str>| BoxArgs {
@@ -1745,7 +1745,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("l");
         r.entry("l", "one");
-        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write("docs/boxes/l/l/scripts/file.py", "\"\"\"File.\"\"\"\n");
         r.write(".codescout/box/state/l/l/seen.json", "{}\n");
         let hot = crate::cli::hot_view::evaluate(
             &crate::cli::hot_view::HotViewArgs {
@@ -1764,23 +1764,18 @@ mod tests {
     }
 
     #[test]
-    fn the_root_names_a_script_folder_whose_box_is_gone() {
+    fn the_root_names_a_state_folder_whose_box_is_gone() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/gone/x.py", "\"\"\"X.\"\"\"\n");
         r.write(".codescout/box/state/lost/s.json", "{}\n");
-        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write(".codescout/box/state/l/l/s.json", "{}\n");
+        r.write("docs/boxes/l/l/scripts/file.py", "\"\"\"File.\"\"\"\n");
         let out = r.run(None, false);
         assert_eq!(out.code, 0, "{out:?}");
-        assert!(out.stdout.contains("gone"), "{out:?}");
-        assert!(
-            out.stdout.contains(".codescout/box/scripts/gone"),
-            "{out:?}"
-        );
         assert!(out.stdout.contains(".codescout/box/state/lost"), "{out:?}");
         assert!(
-            !out.stdout
-                .contains("box missing: .codescout/box/scripts/l/l"),
+            !out.stdout.contains("box missing: .codescout/box/state/l/l")
+                && !out.stdout.contains("box missing: docs/boxes"),
             "a live box is not named: {out:?}"
         );
     }
@@ -1791,7 +1786,7 @@ mod tests {
         r.write(".codescout/harness.md", "# Harness\nIndex text.\n");
         r.ledger("l");
         r.entry("l", "one");
-        r.write(".codescout/box/scripts/top.py", "\"\"\"Top verb.\"\"\"\n");
+        r.write("docs/boxes/scripts/top.py", "\"\"\"Top verb.\"\"\"\n");
         r.write(".codescout/memories/a.md", "x");
         r.write(".codescout/memories/research/b.md", "x");
         r.write(".codescout/memories/a.anchors.toml", "x");
@@ -1870,7 +1865,7 @@ mod tests {
     fn json_shapes() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write("docs/boxes/l/l/scripts/file.py", "\"\"\"File.\"\"\"\n");
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
@@ -2150,7 +2145,7 @@ mod tests {
     fn a_script_verb_under_json_gets_no_card_key() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"F.\"\"\"\n");
+        r.write("docs/boxes/l/l/scripts/file.py", "\"\"\"F.\"\"\"\n");
         let hints = tempfile::tempdir().unwrap();
         let s = session("sess-a", hints.path());
         let out = call_in(&r, &s, Some("l"), Some("file"), &[], true);
@@ -2163,7 +2158,7 @@ mod tests {
     fn the_open_view_puts_the_schema_and_the_verbs_before_the_hot_view_and_the_readme_last() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write("docs/boxes/l/l/scripts/file.py", "\"\"\"File.\"\"\"\n");
         let out = r.run(Some("l"), false);
         assert_eq!(out.code, 0, "{out:?}");
         let t = &out.stdout;
@@ -2248,25 +2243,22 @@ mod tests {
     fn a_script_with_a_core_name_is_listed_as_shadowed_and_check_reports_it() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(
-            ".codescout/box/scripts/k/k/list.py",
-            "\"\"\"Shadow.\"\"\"\n",
-        );
-        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write("docs/boxes/k/k/scripts/list.py", "\"\"\"Shadow.\"\"\"\n");
+        r.write("docs/boxes/k/k/scripts/note.py", "\"\"\"N.\"\"\"\n");
         let out = r.run(Some("k"), false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.contains("own verbs:\n- note: N.\n"), "{out:?}");
         assert!(!out.stdout.contains("- list:"), "{out:?}");
         assert!(
             out.stdout
-                .contains("shadowed scripts, never run: .codescout/box/scripts/k/k/list.py\n"),
+                .contains("shadowed scripts, never run: docs/boxes/k/k/scripts/list.py\n"),
             "{out:?}"
         );
         let check = call(&r, Some("k"), Some("check"), &[], false, true);
         assert_eq!(check.code, 1, "a shadowed script is a finding: {check:?}");
         assert_eq!(
             parse(&check)["shadowed"],
-            json!([".codescout/box/scripts/k/k/list.py"]),
+            json!(["docs/boxes/k/k/scripts/list.py"]),
             "{check:?}"
         );
     }
@@ -2288,11 +2280,8 @@ mod tests {
     fn json_of_the_open_view_carries_core_schema_and_shadowed() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(
-            ".codescout/box/scripts/k/k/show.py",
-            "\"\"\"Shadow.\"\"\"\n",
-        );
-        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write("docs/boxes/k/k/scripts/show.py", "\"\"\"Shadow.\"\"\"\n");
+        r.write("docs/boxes/k/k/scripts/note.py", "\"\"\"N.\"\"\"\n");
         let v = parse(&r.run(Some("k"), true));
         assert_eq!(v["shown"], true, "{v}");
         assert_eq!(
@@ -2327,7 +2316,7 @@ mod tests {
             }),
             "{v}"
         );
-        assert_eq!(v["shadowed"], json!([".codescout/box/scripts/k/k/show.py"]));
+        assert_eq!(v["shadowed"], json!(["docs/boxes/k/k/scripts/show.py"]));
         assert_eq!(v["verbs"], json!([{"name": "note", "description": "N."}]));
         assert_eq!(v["readme"], "The readme body.");
         assert_eq!(v["hot_view"]["shown"], true, "{v}");
@@ -2344,9 +2333,9 @@ mod tests {
     fn a_box_with_check_py_lists_it_among_its_own_verbs_in_text_and_json() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write("docs/boxes/k/k/scripts/note.py", "\"\"\"N.\"\"\"\n");
         r.write(
-            ".codescout/box/scripts/k/k/check.py",
+            "docs/boxes/k/k/scripts/check.py",
             "\"\"\"Checks more.\n\nDetails.\"\"\"\n",
         );
         let out = r.run(Some("k"), false);
@@ -2375,7 +2364,7 @@ mod tests {
         assert_eq!(v["shadowed"], json!([]), "{v}");
 
         // Without a docstring the line holds the note alone.
-        r.write(".codescout/box/scripts/k/k/check.py", "print(1)\n");
+        r.write("docs/boxes/k/k/scripts/check.py", "print(1)\n");
         let out = r.run(Some("k"), false);
         assert!(
             out.stdout
@@ -2394,7 +2383,7 @@ mod tests {
     fn a_box_without_check_py_has_no_check_line_and_its_own_verbs_are_unchanged() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write("docs/boxes/k/k/scripts/note.py", "\"\"\"N.\"\"\"\n");
         let out = r.run(Some("k"), false);
         assert!(out.stdout.contains("own verbs:\n- note: N.\n\n"), "{out:?}");
         assert!(!out.stdout.contains("- check:"), "{out:?}");
@@ -2415,7 +2404,7 @@ mod tests {
         // has a script. Every other core name is answered by the binary and its script never runs.
         for verb in core::CORE.iter().map(|v| v.name).filter(|n| *n != "check") {
             r.write(
-                &format!(".codescout/box/scripts/k/k/{verb}.py"),
+                &format!("docs/boxes/k/k/scripts/{verb}.py"),
                 "\"\"\"Shadow.\"\"\"\n",
             );
             let out = call(&r, Some("k"), Some(verb), &[], false, false);
@@ -2750,7 +2739,7 @@ mod tests {
         assert_eq!(none.code, 0, "{none:?}");
         assert!(none.stdout.starts_with("no verb \"new\""), "{none:?}");
         r.write(
-            ".codescout/box/scripts/k/k/new.py",
+            "docs/boxes/k/k/scripts/new.py",
             "\"\"\"Makes a new thing.\"\"\"\n",
         );
         let some = call(&r, Some("k"), Some("help"), &["new"], false, false);
@@ -2907,7 +2896,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("k");
         r.write(
-            ".codescout/box/scripts/k/k/note.py",
+            "docs/boxes/k/k/scripts/note.py",
             "\"\"\"Files a note.\"\"\"\n",
         );
         let core_verb = call(&r, Some("k"), Some("help"), &["list"], false, false);
@@ -2927,7 +2916,7 @@ mod tests {
     fn help_of_an_unknown_verb_names_the_verbs_and_is_not_a_refusal() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write("docs/boxes/k/k/scripts/note.py", "\"\"\"N.\"\"\"\n");
         // An answer that lists what the box has, not a refusal.
         let out = call(&r, Some("k"), Some("help"), &["nope"], false, false);
         assert_eq!(out.code, 0, "{out:?}");
@@ -2943,7 +2932,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("k");
         r.write(
-            ".codescout/box/scripts/k/k/note.py",
+            "docs/boxes/k/k/scripts/note.py",
             "\"\"\"Files a note.\"\"\"\n",
         );
         // The flag the parser took before the arguments started.

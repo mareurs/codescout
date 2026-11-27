@@ -26,7 +26,9 @@ use crate::librarian::lifecycle::box_folder::{
 use crate::librarian::lifecycle::collection::{
     collection_readme, load_collection, refuse_old_layout,
 };
-use crate::librarian::lifecycle::layout::{place, Placement, PlacementError, Role, BOXES_DIR};
+use crate::librarian::lifecycle::layout::{
+    place, Placement, PlacementError, Role, BOXES_DIR, SCRIPTS_FOLDER,
+};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
 use crate::librarian::lifecycle::schema::{SchemaError, KEY_LIFETIME};
 use crate::librarian::lifecycle::write::{new_entry, NewEntry, WriteProblem};
@@ -542,8 +544,10 @@ fn place_box_readme(rel_path: &str) -> Result<(Key, String)> {
     }
 }
 
-/// Refuse a collection folder that already holds anything: the readme goes into an absent or an
-/// empty folder, and never beside files whose keys it has not checked.
+/// Refuse a collection folder that already holds anything but its `scripts/` folder: the readme
+/// goes into an absent or an empty folder, and never beside files whose keys it has not checked.
+/// The `scripts/` folder holds the verbs of the collection, never a document ([`place`]), so
+/// `box new` copies them in before the readme is written.
 fn check_folder_is_free(root: &Path, dir: &str) -> Result<()> {
     let path = root.join(dir);
     if !path.exists() {
@@ -554,9 +558,15 @@ fn check_folder_is_free(root: &Path, dir: &str) -> Result<()> {
             "{dir} is a file, not a folder; give a collection folder name that is free"
         )));
     }
-    let mut entries = std::fs::read_dir(&path)
+    let entries = std::fs::read_dir(&path)
         .map_err(|e| anyhow::Error::from(e).context(format!("could not read {dir}")))?;
-    if entries.next().is_some() {
+    let is_scripts = |e: &std::fs::DirEntry| {
+        e.file_name() == SCRIPTS_FOLDER && e.file_type().is_ok_and(|t| t.is_dir())
+    };
+    if entries
+        .into_iter()
+        .any(|e| e.map_or(true, |e| !is_scripts(&e)))
+    {
         return Err(refuse(format!(
             "the folder {dir} already holds files; give a collection folder name that is free, \
              or make entries in the collection that is there"

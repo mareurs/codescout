@@ -19,12 +19,10 @@
 //! through the catalogued write ([`write_catalogued_file`]), under the project write lock. Nothing
 //! is committed: the answer is the readme's path with the day, then the one line that commits it.
 //!
-//! The collection keeps two more folders beside its entries: the copy of its verbs
-//! (`.codescout/box/scripts/<box>/<collection>`) and the state of their runs
-//! (`.codescout/box/state/<box>/<collection>`). The end removes both ([`release_folders`]): the
-//! verb copy when git holds it with no change below it, the state folder always. A verb copy that
-//! git does not hold, or that has changes, stays. The answer names what went on a `released:` line
-//! and what stayed on a `left:` line, and the commit line carries each tracked folder it removed.
+//! The collection keeps its verbs in its own `scripts/` folder, part of the box folder, which `end`
+//! leaves as it is, and the state of their runs in `.codescout/box/state/<box>/<collection>`. The
+//! end removes the state folder ([`release_folders`]) and names it on a `released:` line; a state
+//! folder it cannot remove stays and is named on a `left:` line.
 //!
 //! [`write_catalogued_file`]: crate::librarian::util::write_catalogued_file
 
@@ -35,7 +33,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::json;
 
-use super::names::{is_root_ledger, scripts_dir, state_dir};
+use super::names::state_dir;
 use super::record::commit_line;
 use super::write::{context_of, project_flag, refused, Refusal};
 use crate::cli::hot_view::Outcome;
@@ -403,56 +401,26 @@ fn readme_of(root: &Path, dir: &str) -> Option<String> {
     Some(format!("{dir}/{name}"))
 }
 
-/// Release the folders the collection `address` keeps beside its entries: the copy of its verbs
-/// (`.codescout/box/scripts/<box>/<collection>`) and the state of their runs
-/// (`.codescout/box/state/<box>/<collection>`). An ended stream has no use for either, and a
-/// `box missing` line per folder stays in the root view while they remain. One rule keeps this to
-/// what can be undone:
-///
-/// - the verb copy goes when git holds it and shows no change below it, so a checkout restores it;
-///   a copy git does not hold, or one with changes, stays and is named in `left`;
-/// - the state folder goes whatever git says: its own `.gitignore` keeps it out of the repository,
-///   and a verb only caches there.
-///
-/// The root ledger's verbs are the root verbs, shared by every box: they never go. A folder that
-/// cannot be removed stays too, and is named. Nothing here fails the end: the readme is written by
-/// now.
+/// Release the state folder of the collection `address` (`.codescout/box/state/<box>/<collection>`):
+/// an ended stream has no use for it, and a `box missing` line stays in the root view while it
+/// remains. It goes whatever git says: its own `.gitignore` keeps it out of the repository, and a
+/// verb only caches there. The verbs of the collection sit in its `scripts/` folder, part of the
+/// box folder, and `end` moves no file of the box folder. A folder that cannot be removed stays,
+/// and is named. Nothing here fails the end: the readme is written by now.
 fn release_folders(root: &Path, address: &Address) -> (Vec<Released>, Vec<String>) {
     let (mut released, mut left) = (Vec::new(), Vec::new());
-    if is_root_ledger(address) {
+    let abs = state_dir(root, address);
+    if !abs.is_dir() {
         return (released, left);
     }
-    let rel =
-        |abs: PathBuf| crate::util::fs::to_forward_slash(abs.strip_prefix(root).unwrap_or(&abs));
-    for (dir, is_state) in [
-        (rel(scripts_dir(root, Some(address))), false),
-        (rel(state_dir(root, address)), true),
-    ] {
-        if !root.join(&dir).is_dir() {
-            continue;
-        }
-        let tracked = super::open::git(root, &["ls-files", "--", &dir]).map(|l| !l.is_empty());
-        let changed =
-            super::open::git(root, &["status", "--porcelain", "--", &dir]).map(|l| !l.is_empty());
-        if !is_state {
-            let why = match (tracked, changed) {
-                (Some(true), Some(false)) => None,
-                (Some(true), _) => Some("has changes that are not committed"),
-                (Some(false), _) => Some("not committed: git does not hold it"),
-                (None, _) => Some("not committed: git cannot say whether it holds it"),
-            };
-            if let Some(why) = why {
-                left.push(format!("{dir} ({why})"));
-                continue;
-            }
-        }
-        match std::fs::remove_dir_all(root.join(&dir)) {
-            Ok(()) => released.push(Released {
-                path: dir,
-                tracked: tracked == Some(true),
-            }),
-            Err(e) => left.push(format!("{dir} (cannot remove it: {e})")),
-        }
+    let dir = crate::util::fs::to_forward_slash(abs.strip_prefix(root).unwrap_or(&abs));
+    let tracked = super::open::git(root, &["ls-files", "--", &dir]).map(|l| !l.is_empty());
+    match std::fs::remove_dir_all(&abs) {
+        Ok(()) => released.push(Released {
+            path: dir,
+            tracked: tracked == Some(true),
+        }),
+        Err(e) => left.push(format!("{dir} (cannot remove it: {e})")),
     }
     (released, left)
 }
@@ -1140,10 +1108,11 @@ mod tests {
         );
     }
 
-    /// The verb copy and the state folder a collection keeps beside its entries, written the way
-    /// `box new` and a verb run write them. Returns `(scripts, state)`, repo-relative.
+    /// The verbs and the state folder a collection keeps: its `scripts/` folder, written the way
+    /// `box new` writes it, and the state a verb run writes. Returns `(scripts, state)`,
+    /// repo-relative.
     fn verb_copy(r: &Repo, key: &str) -> (String, String) {
-        let scripts = format!(".codescout/box/scripts/{key}/{key}");
+        let scripts = format!("docs/boxes/{key}/{key}/scripts");
         let state = format!(".codescout/box/state/{key}/{key}");
         r.write(&format!("{scripts}/sweep.py"), "\"\"\"Sweep.\"\"\"\n");
         r.write(
@@ -1155,111 +1124,74 @@ mod tests {
         (scripts, state)
     }
 
+    // mutation: let `end` remove the `scripts/` folder, or name it on the commit line; keep the
+    // state folder.
     #[test]
-    fn end_releases_the_verb_copy_and_the_state_folder_of_the_collection() {
+    fn end_keeps_the_verbs_and_releases_the_state_folder_of_the_collection() {
+        for committed in [true, false] {
+            let r = Repo::new();
+            stream(&r, "s", "");
+            entry(&r, "s", "2026-11-17-one", "done");
+            let (scripts, state) = verb_copy(&r, "s");
+            if committed {
+                commit_at(&r, ".", "2026-11-17T00:00:00Z");
+            }
+            let out = end_of(&r, "s", false);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(has_ended(&r, "s"));
+            assert!(
+                r.path().join(&scripts).join("sweep.py").is_file()
+                    && r.path()
+                        .join(&scripts)
+                        .join("tests/test_sweep.py")
+                        .is_file(),
+                "the verbs stay ({committed}): {out:?}"
+            );
+            assert!(!r.path().join(&state).exists(), "the state goes: {out:?}");
+            assert!(
+                out.stdout
+                    .lines()
+                    .any(|l| l == format!("released: {state}")),
+                "the answer names what it removed: {out:?}"
+            );
+            assert!(
+                !out.stdout.lines().any(|l| l.starts_with("left:")),
+                "{out:?}"
+            );
+            // The printed line commits the readme alone.
+            let line = out.stdout.lines().nth(1).unwrap();
+            let readme = format!("{}/readme.md", dir("s"));
+            assert!(
+                line.starts_with(&format!("git add -- {readme} && ")) && !line.contains(&scripts),
+                "{out:?}"
+            );
+            if committed {
+                let line = line.replace(
+                "git commit",
+                "git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit",
+            );
+                let ran = std::process::Command::new("sh")
+                    .current_dir(r.path())
+                    .args(["-c", &line])
+                    .output()
+                    .unwrap();
+                assert!(ran.status.success(), "{line}: {ran:?}");
+                assert_eq!(git(r.path(), &["status", "--porcelain"]), "");
+            }
+        }
+    }
+
+    #[test]
+    fn end_json_lists_the_folders_it_released() {
         let r = Repo::new();
         stream(&r, "s", "");
         entry(&r, "s", "2026-11-17-one", "done");
         let (scripts, state) = verb_copy(&r, "s");
-        commit_at(&r, ".", "2026-11-17T00:00:00Z");
-        let out = end_of(&r, "s", false);
-        assert_eq!(out.code, 0, "{out:?}");
-        assert!(
-            !r.path().join(&scripts).exists() && !r.path().join(&state).exists(),
-            "both folders are gone: {out:?}"
-        );
-        assert!(
-            out.stdout
-                .lines()
-                .any(|l| l == format!("released: {scripts}, {state}")),
-            "the answer names what it removed: {out:?}"
-        );
-        // The printed line stages the removal too, so the tree is clean once it ran.
-        let line = out.stdout.lines().nth(1).unwrap();
-        assert!(
-            line.starts_with(&format!("git add -- {}/readme.md {scripts} && ", dir("s"))),
-            "{out:?}"
-        );
-        let line = line.replace(
-            "git commit",
-            "git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit",
-        );
-        let ran = std::process::Command::new("sh")
-            .current_dir(r.path())
-            .args(["-c", &line])
-            .output()
-            .unwrap();
-        assert!(ran.status.success(), "{line}: {ran:?}");
-        assert_eq!(git(r.path(), &["status", "--porcelain"]), "");
-        let committed = git(
-            r.path(),
-            &["show", "--name-status", "--no-renames", "--format=", "HEAD"],
-        );
-        assert!(
-            committed.contains("D\t.codescout/box/scripts/s/s/sweep.py"),
-            "{committed}"
-        );
-    }
-
-    #[test]
-    fn end_leaves_a_verb_copy_git_does_not_hold_and_names_it() {
-        let r = Repo::new();
-        stream(&r, "s", "");
-        entry(&r, "s", "2026-11-17-one", "done");
-        let (scripts, state) = verb_copy(&r, "s");
-        let out = end_of(&r, "s", false);
-        assert_eq!(out.code, 0, "the stream still ends: {out:?}");
-        assert!(has_ended(&r, "s"));
-        assert!(
-            r.path().join(&scripts).join("sweep.py").is_file(),
-            "an uncommitted copy cannot be restored, so it stays: {out:?}"
-        );
-        assert!(!r.path().join(&state).exists(), "the state folder goes");
-        assert!(
-            out.stdout.lines().any(|l| l.starts_with("left: ")
-                && l.contains(&scripts)
-                && l.contains("not committed")),
-            "{out:?}"
-        );
-        assert!(
-            out.stdout
-                .lines()
-                .any(|l| l == format!("released: {state}")),
-            "{out:?}"
-        );
-    }
-
-    #[test]
-    fn end_leaves_a_verb_copy_with_changes_git_does_not_hold() {
-        let r = Repo::new();
-        stream(&r, "s", "");
-        entry(&r, "s", "2026-11-17-one", "done");
-        let (scripts, _state) = verb_copy(&r, "s");
         commit_at(&r, &scripts, "2026-11-17T00:00:00Z");
-        r.write(
-            &format!("{scripts}/sweep.py"),
-            "\"\"\"Sweep, edited by hand.\"\"\"\n",
-        );
-        let out = end_of(&r, "s", false);
-        assert_eq!(out.code, 0, "{out:?}");
-        assert!(
-            std::fs::read_to_string(r.path().join(&scripts).join("sweep.py"))
-                .unwrap()
-                .contains("edited by hand"),
-            "the edit is not lost: {out:?}"
-        );
-        assert!(
-            out.stdout
-                .lines()
-                .any(|l| l.starts_with("left: ") && l.contains(&scripts) && l.contains("changes")),
-            "{out:?}"
-        );
-        assert!(
-            !out.stdout
-                .lines()
-                .any(|l| l.starts_with("released: ") && l.contains(&scripts)),
-            "{out:?}"
-        );
+        let out = end_of(&r, "s", true);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["released"], serde_json::json!([state]), "{v}");
+        assert!(v.get("left").is_none(), "{v}");
     }
 
     #[test]
@@ -1283,27 +1215,6 @@ mod tests {
                 .any(|l| l.starts_with("released:") || l.starts_with("left:")),
             "{out:?}"
         );
-    }
-
-    #[test]
-    fn end_json_lists_the_folders_it_released_and_left() {
-        let r = Repo::new();
-        stream(&r, "s", "");
-        entry(&r, "s", "2026-11-17-one", "done");
-        let (scripts, state) = verb_copy(&r, "s");
-        commit_at(&r, &scripts, "2026-11-17T00:00:00Z");
-        let out = end_of(&r, "s", true);
-        let v: Value = serde_json::from_str(&out.stdout).unwrap();
-        assert_eq!(v["released"], serde_json::json!([scripts, state]), "{v}");
-        assert!(v.get("left").is_none(), "{v}");
-        let p = Repo::new();
-        stream(&p, "s", "");
-        entry(&p, "s", "2026-11-17-one", "done");
-        let (scripts, _) = verb_copy(&p, "s");
-        let out = end_of(&p, "s", true);
-        let v: Value = serde_json::from_str(&out.stdout).unwrap();
-        assert_eq!(v["left"].as_array().unwrap().len(), 1, "{v}");
-        assert!(v["left"][0].as_str().unwrap().contains(&scripts), "{v}");
     }
 
     /// `end` moves no file, so the files of the entries stay where they are and keep their state:

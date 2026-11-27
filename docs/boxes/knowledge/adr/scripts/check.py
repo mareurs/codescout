@@ -74,7 +74,7 @@ NOT_CITATIONS = (
     "docs/superpowers/specs/2026-11-23-adr-box-design.md",
     "docs/superpowers/plans/2026-11-23-adr-box.md",
     # The tests of this check plant old `docs/adrs/` paths as fixtures.
-    ".codescout/box/scripts/knowledge/adr/tests/test_check.py",
+    "docs/boxes/knowledge/adr/scripts/tests/test_check.py",
     # Recorded output names the path as output: the paths sit inside fenced blocks of tool
     # output captured at a date (a doc-ref audit count, an `edit_file` repro, a usage.db row
     # dump). The one prose citation of the first file is in the deleted form.

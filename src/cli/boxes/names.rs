@@ -2,8 +2,8 @@
 //!
 //! A verb name is a plain name, and a target is a plain name or an address `<box>/<collection>`:
 //! each is checked before a path is built from it. A verb is a file
-//! `.codescout/box/scripts/<box>/<collection>/<verb>.py` (the root box and its ledger `runtime`:
-//! directly in `.codescout/box/scripts/`), and its state is in
+//! `docs/boxes/<box>/<collection>/scripts/<verb>.py` (the root box and its ledger `runtime`:
+//! `docs/boxes/scripts/<verb>.py`), and its state is in
 //! `.codescout/box/state/<box>/<collection>/`. Its name is the file stem and its description is the
 //! first line of its module docstring, read as text: the binary never starts Python to list verbs.
 
@@ -14,15 +14,18 @@ use super::core;
 use super::new::ROOT_LEDGER;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::{box_keys, collection_addresses};
-use crate::librarian::lifecycle::layout::BOXES_DIR;
+use crate::librarian::lifecycle::layout::{BOXES_DIR, SCRIPTS_FOLDER};
 
-/// The one folder the box system keeps in a repository, repo-relative: templates, verbs and the
-/// state of the verbs. `SCRIPTS_DIR`, `STATE_DIR`, `TEMPLATES_DIR` and `BATCH_DIR` are this folder
-/// plus a name (a `const` cannot join `&str` constants, so each spells its literal; a unit test
-/// pins that each is so derived).
+/// The folder the box system keeps in a repository beside the box folders, repo-relative:
+/// templates and the state of the verbs. `STATE_DIR`, `TEMPLATES_DIR` and `BATCH_DIR` are this
+/// folder plus a name (a `const` cannot join `&str` constants, so each spells its literal; a unit
+/// test pins that each is so derived).
 pub const BOX_DIR: &str = ".codescout/box";
-/// Where verbs live, repo-relative.
-pub const SCRIPTS_DIR: &str = ".codescout/box/scripts";
+/// Where the root verbs live, repo-relative: the `scripts/` folder of `docs/boxes/`. The verbs of a
+/// collection live in the `scripts/` folder of the collection ([`scripts_rel`]).
+pub const SCRIPTS_DIR: &str = "docs/boxes/scripts";
+/// Where every verb lived before it moved into the box folders, repo-relative.
+pub const OLD_SCRIPTS_DIR: &str = ".codescout/box/scripts";
 /// Where a box keeps its state, repo-relative.
 pub const STATE_DIR: &str = ".codescout/box/state";
 
@@ -77,11 +80,11 @@ pub fn target_name(s: &str) -> Result<&str, String> {
 }
 
 /// The folder that holds the verbs of the collection `address`, repo-relative:
-/// `.codescout/box/scripts/<box>/<collection>`; `None` is the root box. The root ledger's verbs are
-/// the root verbs ([`is_root_ledger`]), so it names the root folder too.
+/// `docs/boxes/<box>/<collection>/scripts`; `None` is the root box ([`SCRIPTS_DIR`]). The root
+/// ledger's verbs are the root verbs ([`is_root_ledger`]), so it names the root folder too.
 fn scripts_rel(address: Option<&Address>) -> String {
     match address {
-        Some(a) if !is_root_ledger(a) => format!("{SCRIPTS_DIR}/{}/{}", a.box_key, a.collection),
+        Some(a) if !is_root_ledger(a) => format!("{}/{SCRIPTS_FOLDER}", a.dir()),
         _ => SCRIPTS_DIR.to_string(),
     }
 }
@@ -157,7 +160,7 @@ pub fn verbs(root: &Path, address: Option<&Address>) -> Vec<Verb> {
 }
 
 /// The words no box or collection may be named: the reserved keys of `codescout box`, the core
-/// verbs, the root verbs (`.codescout/box/scripts/<verb>.py`) and `tests`. The one construction
+/// verbs, the root verbs (`docs/boxes/scripts/<verb>.py`) and `tests`. The one construction
 /// of that set: `box migrate` and `codescout trackers` read it here.
 pub fn reserved_words(root: &Path) -> BTreeSet<String> {
     super::new::RESERVED_KEYS
@@ -211,8 +214,8 @@ pub fn script(root: &Path, address: Option<&Address>, name: &str) -> Option<Verb
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
 /// plain names and real directories (a linked folder is followed by `metadata`, as a path would).
-/// The callers pass `.codescout/box/scripts`, `.codescout/box/state`, `docs/boxes` and the folders
-/// of its boxes. A `__pycache__` folder (the bytecode cache Python writes beside an imported
+/// The callers pass `.codescout/box/state`, `docs/boxes` and the folders of its boxes. A name that
+/// is no plain name (`.box`, `.hidden`) is left out. A `__pycache__` folder (the bytecode cache Python writes beside an imported
 /// module) is no box and is left out.
 pub fn folders(root: &Path, base: &str) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(root.join(base)) else {
@@ -447,19 +450,19 @@ mod tests {
     #[test]
     fn the_box_folders_derive_from_one_constant() {
         use super::super::batch::BATCH_DIR;
-        use super::super::open::ROOT_VERB_TESTS_DIR;
         use super::super::templates::TEMPLATES_DIR;
         assert_eq!(BOX_DIR, ".codescout/box");
-        assert_eq!(SCRIPTS_DIR, format!("{BOX_DIR}/scripts"));
+        assert_eq!(OLD_SCRIPTS_DIR, format!("{BOX_DIR}/scripts"));
         assert_eq!(STATE_DIR, format!("{BOX_DIR}/state"));
         assert_eq!(TEMPLATES_DIR, format!("{BOX_DIR}/templates"));
         assert_eq!(BATCH_DIR, format!("{STATE_DIR}/batched"));
-        assert_eq!(ROOT_VERB_TESTS_DIR, format!("{SCRIPTS_DIR}/tests"));
-        // The relayout planner of the library keeps its own copy of the two verb folders.
-        assert_eq!(
-            crate::librarian::lifecycle::relayout::VERB_ROOTS,
-            [SCRIPTS_DIR, STATE_DIR]
-        );
+        // The root verbs sit in the `scripts/` folder of the box folders.
+        assert_eq!(SCRIPTS_DIR, format!("{BOXES_DIR}/{SCRIPTS_FOLDER}"));
+        // The relayout planner of the library keeps its own copy of the two verb folders of the
+        // old layout.
+        let roots = crate::librarian::lifecycle::relayout::VERB_ROOTS;
+        assert_eq!(roots[0], OLD_SCRIPTS_DIR);
+        assert_eq!(roots[1], STATE_DIR);
     }
 
     #[test]
@@ -494,6 +497,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_collection_verb_lives_in_the_scripts_folder_of_its_collection() {
+        assert_eq!(
+            scripts_rel(Some(&addr("quality/bugs"))),
+            "docs/boxes/quality/bugs/scripts"
+        );
+        assert_eq!(scripts_rel(None), "docs/boxes/scripts");
+        assert_eq!(
+            scripts_rel(Some(&root_ledger_address())),
+            "docs/boxes/scripts"
+        );
+    }
+
     // mutation: drop the root ledger from `scripts_rel`, or keep the one-level folder of a box key.
     #[test]
     fn the_scripts_of_the_root_ledger_are_the_root_scripts() {
@@ -509,12 +525,12 @@ mod tests {
         assert_eq!(scripts_dir(root, None), root.join(SCRIPTS_DIR));
         assert_eq!(
             scripts_dir(root, Some(&addr("quality/frictions"))),
-            root.join(SCRIPTS_DIR).join("quality").join("frictions")
+            root.join("docs/boxes/quality/frictions/scripts")
         );
         // A collection of the box `runtime` that is not the root ledger has its own folder.
         assert_eq!(
             scripts_dir(root, Some(&addr("runtime/residuals"))),
-            root.join(SCRIPTS_DIR).join("runtime").join("residuals")
+            root.join("docs/boxes/runtime/residuals/scripts")
         );
         assert_eq!(
             state_dir(root, &addr("quality/frictions")),
@@ -686,7 +702,7 @@ mod tests {
     #[test]
     fn verbs_are_py_files_sorted_by_stem() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/box/scripts/b/l");
+        let dir = d.path().join("docs/boxes/b/l/scripts");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("b.py"), "\"\"\"B.\"\"\"\n").unwrap();
         std::fs::write(dir.join("a.py"), "").unwrap();
@@ -696,8 +712,10 @@ mod tests {
         let names: Vec<_> = v.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(v[1].description, "B.");
-        // The folder of the box holds no verb of its own: only a collection has verbs.
-        std::fs::write(d.path().join(".codescout/box/scripts/b/x.py"), "").unwrap();
+        // A `scripts/` folder of the box is no verb folder of its collections.
+        let box_scripts = d.path().join("docs/boxes/b/scripts");
+        std::fs::create_dir_all(&box_scripts).unwrap();
+        std::fs::write(box_scripts.join("x.py"), "").unwrap();
         assert!(verbs(d.path(), Some(&addr("b/m"))).is_empty());
         assert!(verbs(d.path(), None).is_empty());
     }
@@ -705,7 +723,7 @@ mod tests {
     #[test]
     fn verbs_leave_out_core_names_and_shadowed_names_the_scripts_that_never_run() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/box/scripts/b/l");
+        let dir = d.path().join("docs/boxes/b/l/scripts");
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["check", "list", "note", "show"] {
             std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
@@ -720,8 +738,8 @@ mod tests {
         assert_eq!(
             shadowed(d.path(), &l),
             [
-                ".codescout/box/scripts/b/l/list.py",
-                ".codescout/box/scripts/b/l/show.py"
+                "docs/boxes/b/l/scripts/list.py",
+                "docs/boxes/b/l/scripts/show.py"
             ]
         );
         assert_eq!(
@@ -732,7 +750,7 @@ mod tests {
     #[test]
     fn script_returns_none_for_a_name_that_never_runs_a_script() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/box/scripts/b/l");
+        let dir = d.path().join("docs/boxes/b/l/scripts");
         std::fs::create_dir_all(&dir).unwrap();
         for name in [
             "add", "check", "close", "edit", "end", "find", "help", "list", "now", "promote",

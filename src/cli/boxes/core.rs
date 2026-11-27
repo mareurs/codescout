@@ -2,7 +2,7 @@
 //!
 //! `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
 //! `supersede` and `timeline` are reserved names in every box: a script
-//! `.codescout/box/scripts/<box>/<collection>/<name>.py` with one of them is never run as a verb. The one exception
+//! `docs/boxes/<box>/<collection>/scripts/<name>.py` with one of them is never run as a verb. The one exception
 //! is `check.py`, which runs after the findings of the core `check`. This module holds the table
 //! of the fifteen, which of them write ([`WRITES`]), the card that teaches them and the text of
 //! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
@@ -56,7 +56,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "end",
         usage: "codescout box <box>/<collection> end",
-        summary: "write `ended: <today>` into the readme of a stream whose work is done; no file moves, so every path and entry key stays; refuses a ledger, a stream that has ended, an entry that is not closed, a file that cannot be read as an entry, a fixed or mitigated bug entry with no fix pair, and a box of several collections (it names each), and names the file; an empty stream ends; an ended stream leaves the root view, and list --all still lists its entries; removes the verb copy (.codescout/box/scripts/<box>/<collection>/, when git holds it unchanged) and the state folder, naming them on a released: line and a copy it keeps on a left: line; commits nothing and prints the git commit line of the readme and the removed copy",
+        summary: "write `ended: <today>` into the readme of a stream whose work is done; no file moves, so every path and entry key stays; refuses a ledger, a stream that has ended, an entry that is not closed, a file that cannot be read as an entry, a fixed or mitigated bug entry with no fix pair, and a box of several collections (it names each), and names the file; an empty stream ends; an ended stream leaves the root view, and list --all still lists its entries; moves no file of the box folder, so its verbs stay in its scripts/ folder; removes the state folder of the collection (.codescout/box/state/<box>/<collection>/) and names it on a released: line; commits nothing and prints the git commit line of the readme",
     },
     CoreVerb {
         name: "find",
@@ -290,7 +290,7 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
         let mut text = format!("{}\n  {}\n", core.usage, core.summary);
         // `check` runs the box's `check.py` after its findings, so its first docstring line is
         // part of what `check` does in a box. With no key the line is left out, although the
-        // key-less `check` and `codescout box runtime check` both run `.codescout/box/scripts/check.py`
+        // key-less `check` and `codescout box runtime check` both run `docs/boxes/scripts/check.py`
         // after their findings.
         if verb == "check" {
             if let Some(check) = address
@@ -358,11 +358,7 @@ mod tests {
             "---\ntitle: K\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open}\ninitial_status: open\n---\n",
         )
         .unwrap();
-        let scripts = dir
-            .path()
-            .join(".codescout/box/scripts")
-            .join(key)
-            .join(key);
+        let scripts = collection.join("scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join(format!("{verb}.py")), text).unwrap();
         dir
@@ -709,9 +705,9 @@ mod tests {
     #[test]
     fn help_of_check_at_the_root_box_is_the_core_usage_only() {
         // With no key the help is the core usage only, although the key-less `check` runs a
-        // `check.py` directly in `.codescout/box/scripts/` after its findings.
+        // `check.py` in `docs/boxes/scripts/` after its findings.
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts");
+        let scripts = dir.path().join("docs/boxes/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("check.py"), "\"\"\"Root check.\"\"\"\n").unwrap();
         let text = help_text(dir.path(), None, Some("check")).unwrap();

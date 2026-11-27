@@ -186,7 +186,7 @@ fn a_collection_box_opens_through_the_binary() {
         "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
     )
     .unwrap();
-    let scripts = fx.root.join(".codescout/box/scripts/l/l");
+    let scripts = fx.root.join("docs/boxes/l/l/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("file.py"), "\"\"\"File one.\"\"\"\n").unwrap();
     let out = boxed(&fx, &["l"]);
@@ -244,7 +244,7 @@ fn box_with_verb(fx: &Fixture, name: &str, text: &str) {
     let dir = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
-    let scripts = fx.root.join(".codescout/box/scripts/l/l");
+    let scripts = fx.root.join("docs/boxes/l/l/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join(format!("{name}.py")), text).unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -379,6 +379,46 @@ fn the_verb_sees_its_box() {
     assert_eq!(lines[3], "True");
 }
 
+// mutation: look a verb up in `.codescout/box/scripts/<box>/<collection>/`, or list a file of the
+// `__pycache__` folder below `scripts/` as a verb, or report that folder as a missing box.
+#[test]
+fn a_verb_in_the_scripts_folder_of_its_collection_runs_and_pycache_is_no_verb() {
+    let fx = fixture();
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    let dir = fx.root.join("docs/boxes/l/l");
+    std::fs::create_dir_all(dir.join("scripts/__pycache__")).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    std::fs::write(
+        dir.join("scripts/hello.py"),
+        "\"\"\"Say hello.\"\"\"\nimport os\nprint(os.environ['CODESCOUT_BOX_KEY'])\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("scripts/__pycache__/hello.cpython-314.pyc"),
+        b"\0\0",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let out = boxed(&fx, &["l/l", "hello"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "l/l\n");
+    let out = boxed(&fx, &["l/l"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert_eq!(
+        shown.lines().filter(|l| l.starts_with("- hello")).count(),
+        1,
+        "{shown}"
+    );
+    assert!(shown.contains("- hello: Say hello.\n"), "{shown}");
+    let out = boxed(&fx, &[]);
+    let root = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{root}");
+    assert!(!root.contains("box missing"), "{root}");
+}
+
 // ---- a collection at an address ------------------------------------------------------------------
 
 const BUGS: &str = "---\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
@@ -401,18 +441,21 @@ fn collection_at(fx: &Fixture, address: &str, readme: &str) {
     std::fs::write(dir.join("readme.md"), readme).unwrap();
 }
 
-/// The verb `name` of the collection `address`, at `.codescout/box/scripts/<box>/<collection>/`.
+/// The verb `name` of the collection `address`, at `docs/boxes/<box>/<collection>/scripts/`.
 fn verb_at(fx: &Fixture, address: &str, name: &str, text: &str) {
-    let dir = fx.root.join(format!(".codescout/box/scripts/{address}"));
+    let dir = fx.root.join(format!("docs/boxes/{address}/scripts"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{name}.py")), text).unwrap();
 }
 
-/// The files below `docs/boxes/<address>/` other than its readme, repo-relative.
+/// The files below `docs/boxes/<address>/` other than its readme and its `scripts/` folder,
+/// repo-relative.
 fn entry_files(fx: &Fixture, address: &str) -> Vec<String> {
+    let scripts = fx.root.join(format!("docs/boxes/{address}/scripts"));
     entries_under(&fx.root.join(format!("docs/boxes/{address}")))
         .into_iter()
         .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n != "readme.md"))
+        .filter(|p| !p.starts_with(&scripts))
         .map(|p| {
             p.strip_prefix(&fx.root)
                 .unwrap()
@@ -423,7 +466,7 @@ fn entry_files(fx: &Fixture, address: &str) -> Vec<String> {
 }
 
 // mutation: give the verb the key as typed (`bugs`) in `CODESCOUT_BOX_KEY`, or look its script up
-// in `.codescout/box/scripts/<collection>/`.
+// in `docs/boxes/<collection>/scripts/`.
 #[test]
 fn a_verb_runs_with_the_address_as_its_key() {
     let fx = fixture();
@@ -738,12 +781,12 @@ fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entr
     opt_in(&fx);
     committing_box(&fx);
     std::fs::write(
-        fx.root.join(".codescout/box/scripts/l/l/mk.py"),
+        fx.root.join("docs/boxes/l/l/scripts/mk.py"),
         "import codescout\n\
          print(codescout.box.add(entry_kind='f', title='First', body='b'))\n",
     )
     .unwrap();
-    git(&fx.root, &["add", ".codescout/box/scripts/l/l/mk.py"]);
+    git(&fx.root, &["add", "docs/boxes/l/l/scripts/mk.py"]);
     git(&fx.root, &["commit", "-q", "-m", "the verb"]);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed(&fx, &["l", "mk"]);
@@ -1099,7 +1142,7 @@ fn the_check_py_code_passes_through_and_a_clean_box_with_check_py_exits_0() {
     assert!(text(&out.stdout).contains("no findings."));
 
     std::fs::write(
-        fx.root.join(".codescout/box/scripts/l/l/check.py"),
+        fx.root.join("docs/boxes/l/l/scripts/check.py"),
         "print('fine')\n",
     )
     .unwrap();
@@ -2442,7 +2485,6 @@ fn a_collection_the_door_would_refuse_is_refused_before_anything_is_written() {
     std::fs::write(fx.root.join("docs/notes/recon-recon.md"), "# Held\n").unwrap();
     let out = new_recon(&fx, &bundle);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
-    assert!(!fx.root.join(".codescout/box/scripts/recon").exists());
     assert!(!fx.root.join("docs/boxes/recon").exists());
     assert_eq!(rows_of(&fx, "call:doc"), doors);
 }
@@ -2537,7 +2579,7 @@ fn the_root_check_finds_no_problem_after_a_make() {
 #[test]
 fn new_refuses_a_box_named_like_a_root_verb() {
     let fx = repo_fixture();
-    let scripts = fx.root.join(".codescout/box/scripts");
+    let scripts = fx.root.join("docs/boxes/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("tally.py"), "print('x')\n").unwrap();
     for target in ["tally", "tally/notes"] {
@@ -2545,7 +2587,7 @@ fn new_refuses_a_box_named_like_a_root_verb() {
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{target}: {shown}");
         assert!(
-            shown.starts_with("NOT DONE — the box name \"tally\" is the root verb .codescout/box/scripts/tally.py; give another name"),
+            shown.starts_with("NOT DONE — the box name \"tally\" is the root verb docs/boxes/scripts/tally.py; give another name"),
             "{target}: {shown}"
         );
     }
@@ -2554,10 +2596,12 @@ fn new_refuses_a_box_named_like_a_root_verb() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the collection name \"tally\" is the root verb .codescout/box/scripts/tally.py; give another name"),
+        shown.starts_with("NOT DONE — the collection name \"tally\" is the root verb docs/boxes/scripts/tally.py; give another name"),
         "{shown}"
     );
-    assert!(!fx.root.join("docs/boxes").exists());
+    assert!(
+        !fx.root.join("docs/boxes/tally").exists() && !fx.root.join("docs/boxes/work").exists()
+    );
 }
 
 #[test]
@@ -3074,10 +3118,11 @@ const BUNDLE_NOTE_PY: &str =
     "\"\"\"File one note.\"\"\"\nimport codescout\n\n\ndef main():\n    return codescout\n";
 
 /// The test of the fixture bundle, written as a test that travels in a bundle must be: it finds its
-/// verb at `parent.parent / "note.py"` and its box key at `parent.parent.name`, loads the verb by
-/// path, starts no binary, and puts a fake `codescout` module in `sys.modules`. It asserts that the
-/// key of the box is `recon`, the key the test that runs it makes the box with: a copy that lands
-/// one folder off has another key, and the assertion fails.
+/// verb at `parent.parent / "note.py"` and its box key at the name of the collection folder (the
+/// folder above `scripts/` in the box the make wrote, the bundle folder in the bundle), loads the
+/// verb by path, starts no binary, and puts a fake `codescout` module in `sys.modules`. It asserts
+/// that the key of the box is `recon`, the key the test that runs it makes the box with: a copy
+/// that lands one folder off has another key, and the assertion fails.
 const BUNDLE_NOTE_TEST_PY: &str = r#""""Tests for the `note` verb of a bundle, in the bundle and in the box it makes."""
 import importlib.util
 import sys
@@ -3086,7 +3131,7 @@ from pathlib import Path
 
 BOX_DIR = Path(__file__).resolve().parent.parent
 VERB_PATH = BOX_DIR / "note.py"
-KEY = BOX_DIR.name
+KEY = (BOX_DIR.parent if BOX_DIR.name == "scripts" else BOX_DIR).name
 
 
 class FakeCodescout(types.ModuleType):
@@ -3176,9 +3221,17 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     found
 }
 
+/// Every folder named `scripts` below `docs/boxes/`, sorted: none when a make copied no verb.
+fn scripts_folders(fx: &Fixture) -> Vec<std::path::PathBuf> {
+    entries_under(&fx.root.join("docs/boxes"))
+        .into_iter()
+        .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n == "scripts"))
+        .collect()
+}
+
 const RECON_README: &str = "docs/boxes/recon/recon/readme.md";
-const RECON_NOTE: &str = ".codescout/box/scripts/recon/recon/note.py";
-const RECON_TEST: &str = ".codescout/box/scripts/recon/recon/tests/test_note.py";
+const RECON_NOTE: &str = "docs/boxes/recon/recon/scripts/note.py";
+const RECON_TEST: &str = "docs/boxes/recon/recon/scripts/tests/test_note.py";
 
 #[test]
 fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
@@ -3195,7 +3248,7 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     assert!(
         shown.lines().any(|l| l.starts_with("copied:")
             && l.contains("note")
-            && l.contains(".codescout/box/scripts/recon/recon/")),
+            && l.contains("docs/boxes/recon/recon/scripts/")),
         "the answer names the verb: {shown}"
     );
     assert_eq!(
@@ -3229,9 +3282,9 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
 }
 
-/// Everything a make from a bundle with verbs writes sits under `.codescout/box/` (its verbs and
-/// tests) or `docs/boxes/` (its readme): nothing is written to `.codescout/scripts`,
-/// `.codescout/state` or `.codescout/templates`, the old folders.
+/// Everything a make from a bundle with verbs writes sits under `docs/boxes/` (its readme, and its
+/// verbs and tests in the collection's `scripts/` folder) or `.codescout/box/`: nothing is written
+/// to `.codescout/scripts`, `.codescout/state` or `.codescout/templates`, the old folders.
 #[test]
 fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     let fx = repo_fixture();
@@ -3254,8 +3307,8 @@ fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     assert!(
         written
             .iter()
-            .any(|p| p.starts_with(".codescout/box/scripts/recon/recon/")),
-        "the verbs are under the box folder: {status}"
+            .any(|p| p.starts_with("docs/boxes/recon/recon/scripts/")),
+        "the verbs are in the scripts folder of the collection: {status}"
     );
     // The fixture's own configuration, its `.gitignore` and the write lock are not the box system's.
     let not_the_boxes = |p: &str| {
@@ -3356,7 +3409,7 @@ fn a_key_that_is_a_path_is_refused_as_no_key_before_a_folder_is_read() {
     );
     assert!(!shown.contains("exists"), "{shown}");
     assert_eq!(porcelain(&fx), "", "the refused make wrote nothing");
-    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    assert!(scripts_folders(&fx).is_empty());
 }
 
 /// The names of the verbs in the answer are shown as the list shows them: a control character of a
@@ -3387,7 +3440,7 @@ fn a_verb_name_with_a_control_character_is_never_printed_raw() {
     );
     assert!(fx
         .root
-        .join(".codescout/box/scripts/recon/recon/e\u{1b}sc.py")
+        .join("docs/boxes/recon/recon/scripts/e\u{1b}sc.py")
         .is_file());
 }
 
@@ -3472,7 +3525,7 @@ fn a_bare_name_that_a_template_has_is_the_template_and_says_nothing() {
     );
     assert!(!shown.contains("note:"), "{shown}");
     assert!(
-        !fx.root.join(".codescout/box/scripts").exists(),
+        scripts_folders(&fx).is_empty(),
         "the built-in has no verb: the folder was not read"
     );
 }
@@ -3497,7 +3550,7 @@ fn a_bare_name_with_a_broken_entry_of_that_name_is_refused() {
     assert!(!shown.contains("note:"), "{shown}");
     assert_eq!(shown.lines().count(), 1, "{shown}");
     assert!(!fx.root.join("docs/boxes/recon").exists());
-    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    assert!(scripts_folders(&fx).is_empty());
 }
 
 /// A bare name whose folder is itself a broken bundle gets the reason of the bundle, which names
@@ -3516,7 +3569,7 @@ fn a_bare_name_whose_folder_is_a_broken_bundle_gets_the_bundles_reason() {
         "NOT DONE — the bundle ./recon is broken: the verb `note` has no test; add tests/test_note.py\n"
     );
     assert!(!fx.root.join("docs/boxes/recon").exists());
-    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    assert!(scripts_folders(&fx).is_empty());
 }
 
 /// A name that no template has, where the working directory holds no folder of that name with a
@@ -3538,7 +3591,7 @@ fn box_new_of_a_name_with_no_template_and_no_folder_is_refused_as_before() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(text(&out.stdout), plain);
     assert!(!fx.root.join("docs/boxes").exists());
-    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    assert!(scripts_folders(&fx).is_empty());
 }
 
 /// A folder of the templates folder with no `readme.md`, named like a built-in, claims the name:
@@ -3621,7 +3674,7 @@ fn a_relative_path_is_read_from_the_folder_inside_the_repository_the_call_runs_i
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
         fx.root
-            .join(".codescout/box/scripts/mine/mine/note.py")
+            .join("docs/boxes/mine/mine/scripts/note.py")
             .is_file(),
         "{shown}"
     );
@@ -3653,7 +3706,7 @@ fn box_new_from_a_path_refuses_a_name_clash_and_writes_nothing() {
             "{shown}"
         );
         assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
-        assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
+        assert!(scripts_folders(&fx).is_empty(), "{shown}");
     }
 }
 
@@ -3695,7 +3748,7 @@ fn box_new_from_a_path_refuses_a_path_that_is_no_template_folder_and_writes_noth
             "{arg:?}: {shown}"
         );
         assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
-        assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
+        assert!(scripts_folders(&fx).is_empty(), "{shown}");
     }
 }
 
@@ -3712,9 +3765,11 @@ fn box_new_from_a_path_refuses_a_verb_without_a_test_and_writes_nothing() {
         "{shown}"
     );
     assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
-    assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
+    assert!(scripts_folders(&fx).is_empty(), "{shown}");
 }
 
+// A file where a copy would write sits in the collection folder, so the make refuses the folder as
+// taken before it looks at the destinations of the copy.
 #[test]
 fn box_new_refuses_before_writing_when_a_file_of_the_copy_exists() {
     for planted in [RECON_NOTE, RECON_TEST] {
@@ -3729,7 +3784,7 @@ fn box_new_refuses_before_writing_when_a_file_of_the_copy_exists() {
         assert_eq!(out.status.code(), Some(2), "{planted}: {shown}");
         assert!(
             shown.starts_with("NOT DONE — ")
-                && shown.contains(planted)
+                && shown.contains("docs/boxes/recon/recon holds files")
                 && shown.contains("; ")
                 && shown.lines().count() == 1,
             "{planted}: {shown}"
@@ -3742,7 +3797,7 @@ fn box_new_refuses_before_writing_when_a_file_of_the_copy_exists() {
             "{planted}: the refusal wrote nothing"
         );
         assert_eq!(
-            files_under(&fx.root.join(".codescout/box/scripts")),
+            files_under(&fx.root.join("docs/boxes/recon/recon/scripts")),
             [path],
             "{planted}: nothing else was copied"
         );
@@ -3770,16 +3825,11 @@ fn entries_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 /// A link among the folders the copy goes through is refused, whether it points outside the
 /// repository (the copy would write there) or into another folder of it, and nothing is written.
+/// A link in the collection folder or below it makes that folder taken, refused before the copy.
 #[test]
 fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
     use std::os::unix::fs::symlink;
-    for link_rel in [
-        ".codescout",
-        ".codescout/box/scripts",
-        ".codescout/box/scripts/recon",
-        ".codescout/box/scripts/recon/recon",
-        ".codescout/box/scripts/recon/recon/tests",
-    ] {
+    for link_rel in ["docs", "docs/boxes", "docs/boxes/recon"] {
         for outside in [true, false] {
             let fx = repo_fixture();
             let (_tmp, bundle) = recon_bundle();
@@ -3790,14 +3840,9 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
                 fx.root.join("elsewhere")
             };
             let link = fx.root.join(link_rel);
-            if link_rel == ".codescout" {
-                // The project's own configuration moves with the folder the link points at.
-                std::fs::rename(&link, &target).unwrap();
-            } else {
-                std::fs::create_dir_all(&target).unwrap();
-                std::fs::write(target.join("sentinel.py"), "mine\n").unwrap();
-                std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-            }
+            std::fs::create_dir_all(&target).unwrap();
+            std::fs::write(target.join("sentinel.py"), "mine\n").unwrap();
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
             symlink(&target, &link).unwrap();
             let before = entries_under(&target);
             let out = new_recon(&fx, &bundle);
@@ -3811,7 +3856,7 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
                     && shown.lines().count() == 1,
                 "{case}"
             );
-            assert!(!fx.root.join("docs/boxes").exists(), "{case}");
+            assert!(!fx.root.join("docs/boxes/recon/recon").exists(), "{case}");
             let after = entries_under(&target);
             let wrote = |names: &[std::path::PathBuf]| {
                 names
@@ -3827,12 +3872,10 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
                 wrote(&before),
                 "{case}: the copy wrote through the link"
             );
-            if link_rel != ".codescout" {
-                assert_eq!(
-                    after, before,
-                    "{case}: the folder the link points at is untouched"
-                );
-            }
+            assert_eq!(
+                after, before,
+                "{case}: the folder the link points at is untouched"
+            );
         }
     }
 }
@@ -3847,8 +3890,7 @@ fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
     let first = new_recon(&fx, &bundle);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let snapshot = |fx: &Fixture| {
-        let mut all = entries_under(&fx.root.join("docs"));
-        all.extend(entries_under(&fx.root.join(".codescout/box/scripts")));
+        let all = entries_under(&fx.root.join("docs"));
         let bytes: Vec<Vec<u8>> = [RECON_README, RECON_NOTE, RECON_TEST]
             .iter()
             .map(|p| std::fs::read(fx.root.join(p)).unwrap())
@@ -3875,41 +3917,31 @@ fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
 fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
-    // A file stands where the folder of the tests goes: no check looks at it, the second copy fails.
-    let tests = fx.root.join(".codescout/box/scripts/recon/recon/tests");
-    std::fs::create_dir_all(tests.parent().unwrap()).unwrap();
-    std::fs::write(&tests, "a file\n").unwrap();
+    // A file stands where the folder of the box `recon` goes: no check of the make looks at it, and
+    // the copy cannot make the collection's `scripts/` folder below it.
+    std::fs::create_dir_all(fx.root.join("docs/boxes")).unwrap();
+    std::fs::write(fx.root.join("docs/boxes/recon"), "a file\n").unwrap();
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — cannot copy tests/test_note.py")
+        shown.starts_with("NOT DONE — cannot copy note.py")
             && shown.contains("; ")
             && shown.lines().count() == 1,
         "{shown}"
     );
     assert!(!fx.root.join(RECON_README).exists(), "no readme: {shown}");
-    assert!(
-        !fx.root.join("docs/boxes/recon").exists(),
-        "no box folder: {shown}"
-    );
-    assert!(
-        !fx.root.join(RECON_NOTE).exists(),
-        "the first copy is undone"
-    );
-    assert_eq!(std::fs::read_to_string(&tests).unwrap(), "a file\n");
+    assert!(scripts_folders(&fx).is_empty(), "no verb: {shown}");
     assert_eq!(
-        files_under(&fx.root.join(".codescout/box/scripts")),
-        [tests],
-        "the scripts folder is as it was"
+        std::fs::read_to_string(fx.root.join("docs/boxes/recon")).unwrap(),
+        "a file\n"
     );
 }
 
 /// A document elsewhere holds the key `recon`, the key of the box readme the make writes at
 /// `docs/boxes/recon/readme.md`. The checks before the copy pass (the collection readme's key is
 /// `recon-recon`), and only the door, which checks the box readme's key, refuses it, after the
-/// copy. The copy is undone; the files that were in the scripts folder before stay, and nothing
-/// else is written.
+/// copy. The copy is undone, and nothing else is written.
 #[test]
 fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();
@@ -3918,13 +3950,6 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let holder = fx.root.join("docs/notes/recon.md");
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
     std::fs::write(&holder, "# Recon notes\n").unwrap();
-    let keep = fx.root.join(".codescout/box/scripts/recon/recon/keep.py");
-    let keep_test = fx
-        .root
-        .join(".codescout/box/scripts/recon/recon/tests/test_keep.py");
-    std::fs::create_dir_all(keep_test.parent().unwrap()).unwrap();
-    std::fs::write(&keep, "print('keep')\n").unwrap();
-    std::fs::write(&keep_test, "def test_keep():\n    pass\n").unwrap();
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "recon"]);
 
@@ -3939,15 +3964,6 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     );
     assert!(!fx.root.join(RECON_NOTE).exists(), "{shown}");
     assert!(!fx.root.join(RECON_TEST).exists(), "{shown}");
-    assert_eq!(std::fs::read(&keep).unwrap(), b"print('keep')\n");
-    assert_eq!(
-        std::fs::read(&keep_test).unwrap(),
-        b"def test_keep():\n    pass\n"
-    );
-    assert!(
-        keep_test.parent().unwrap().is_dir(),
-        "the folder that was there before stays"
-    );
     assert_eq!(
         porcelain_without_the_lock(&fx),
         "",
@@ -3968,7 +3984,7 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     std::fs::write(&holder, "# Recon notes\n").unwrap();
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "recon"]);
-    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    assert!(scripts_folders(&fx).is_empty());
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
@@ -3977,7 +3993,7 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
         "the door refused: {shown}"
     );
     assert!(
-        !fx.root.join(".codescout/box/scripts").exists(),
+        scripts_folders(&fx).is_empty(),
         "the folders the make created are gone: {shown}"
     );
     assert!(fx.root.join(".codescout").is_dir());
@@ -3992,31 +4008,6 @@ fn porcelain_without_the_lock(fx: &Fixture) -> String {
         .filter(|l| !l.starts_with("?? .codescout/write.lock"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The door fails at its file step, after its catalog row went in (the row is taken back): the
-/// copies are undone and no readme or box folder is left.
-#[test]
-fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
-    let fx = repo_fixture();
-    opt_in(&fx);
-    let (_tmp, bundle) = recon_bundle();
-    // A file stands where the folder of the box `recon` goes: no check of the make looks at it.
-    std::fs::create_dir_all(fx.root.join("docs/boxes")).unwrap();
-    std::fs::write(fx.root.join("docs/boxes/recon"), "a file\n").unwrap();
-    let out = new_recon(&fx, &bundle);
-    let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert!(
-        shown.starts_with("NOT DONE — could not write docs/boxes/recon/readme.md")
-            && shown.contains("nothing was written"),
-        "the door failed at its file step: {shown}"
-    );
-    assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
-    assert_eq!(
-        std::fs::read_to_string(fx.root.join("docs/boxes/recon")).unwrap(),
-        "a file\n"
-    );
 }
 
 #[test]
@@ -4062,7 +4053,7 @@ fn box_new_names_at_most_five_files_a_bundle_leaves_out() {
     );
     assert!(!fx
         .root
-        .join(".codescout/box/scripts/recon/recon/notes-1.txt")
+        .join("docs/boxes/recon/recon/scripts/notes-1.txt")
         .exists());
 }
 
@@ -8204,7 +8195,7 @@ fn flush_help_is_answered_in_a_linked_worktree() {
 #[test]
 fn a_root_script_named_flush_does_not_shadow_the_flush_command() {
     let fx = flush_fixture();
-    let dir = fx.root.join(".codescout/box/scripts");
+    let dir = fx.root.join("docs/boxes/scripts");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("flush.py"),
@@ -8529,6 +8520,63 @@ fn core_end_refuses_a_stream_with_an_open_entry_and_moves_nothing() {
     );
 }
 
+// mutation: let `end` remove the `scripts/` folder of the collection, or keep its state folder.
+#[test]
+fn end_leaves_the_scripts_folder_and_removes_the_state() {
+    let fx = fixture();
+    opt_in(&fx);
+    work_stream(&fx, "done");
+    let verb = fx.root.join("docs/boxes/work/work/scripts/sweep.py");
+    std::fs::create_dir_all(verb.parent().unwrap()).unwrap();
+    std::fs::write(
+        &verb,
+        "\"\"\"Sweep.\"\"\"\nimport os\nfrom codescout import box\n\
+         open(os.path.join(box.state_dir(), 'seen.json'), 'w').write('{}')\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "a verb"]);
+    // A run of the verb writes its state.
+    let out = boxed(&fx, &["work", "sweep"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let state = ".codescout/box/state/work/work";
+    assert!(fx.root.join(state).join("seen.json").is_file());
+    let out = boxed(&fx, &["work", "end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(verb.is_file(), "the verb stays: {stdout}");
+    assert!(!fx.root.join(state).exists(), "the state goes: {stdout}");
+    assert!(
+        stdout.lines().any(|l| l == format!("released: {state}")),
+        "{stdout}"
+    );
+    assert!(!stdout.lines().any(|l| l.starts_with("left:")), "{stdout}");
+    assert!(
+        !stdout.lines().nth(1).unwrap().contains("scripts"),
+        "the commit line holds the readme alone: {stdout}"
+    );
+}
+
+// mutation: look for the folder of scripts of the root ledger at its old place.
+#[test]
+fn a_scripts_folder_in_the_root_ledger_folder_never_runs_and_check_says_so() {
+    let fx = fixture();
+    opt_in(&fx);
+    runtime_box(&fx, &[]);
+    let scripts = fx.root.join("docs/boxes/runtime/runtime/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("x.py"), "print('x')\n").unwrap();
+    let out = boxed(&fx, &["check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains(
+            "docs/boxes/runtime/runtime/scripts/ is a folder of scripts that never run: the scripts of the root box are the files in docs/boxes/scripts/"
+        ),
+        "{shown}"
+    );
+}
+
 // ---- key-less verbs act on the root ledger `runtime` -------------------------------------------
 
 /// The root ledger `runtime`, made by `codescout box new runtime`, in a real git repository with
@@ -8546,7 +8594,7 @@ fn runtime_box(fx: &Fixture, scripts: &[(&str, &str)]) {
         text(&out.stdout),
         text(&out.stderr)
     );
-    let dir = fx.root.join(".codescout/box/scripts");
+    let dir = fx.root.join("docs/boxes/scripts");
     for (stem, body) in scripts {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("{stem}.py")), body).unwrap();
@@ -8906,7 +8954,7 @@ fn a_root_script_runs_without_a_key() {
     // With no root ledger: a root script is a root verb and needs none.
     let fx = fixture();
     identity_repo(&fx);
-    let dir = fx.root.join(".codescout/box/scripts");
+    let dir = fx.root.join("docs/boxes/scripts");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("hello.py"), "print('hi')\n").unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -9424,7 +9472,7 @@ fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
     }
-    let scripts = fx.root.join(".codescout/box/scripts");
+    let scripts = fx.root.join("docs/boxes/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("k.py"), "print('the script ran')\n").unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -9631,11 +9679,11 @@ fn root_check_reports_findings_and_candidates() {
     // A folder of scripts at the root ledger's address, a root script a box shadows, and a live
     // collection that a reserved word names. A folder of another collection of the box `runtime`
     // is no finding.
-    let scripts = fx.root.join(".codescout/box/scripts");
-    std::fs::create_dir_all(scripts.join("runtime/runtime")).unwrap();
-    std::fs::write(scripts.join("runtime/runtime/x.py"), "print('x')\n").unwrap();
-    std::fs::create_dir_all(scripts.join("runtime/residuals")).unwrap();
-    std::fs::write(scripts.join("runtime/residuals/y.py"), "print('y')\n").unwrap();
+    let boxes = fx.root.join("docs/boxes");
+    std::fs::create_dir_all(boxes.join("runtime/runtime/scripts")).unwrap();
+    std::fs::write(boxes.join("runtime/runtime/scripts/x.py"), "print('x')\n").unwrap();
+    std::fs::create_dir_all(boxes.join("runtime/residuals/scripts")).unwrap();
+    std::fs::write(boxes.join("runtime/residuals/scripts/y.py"), "print('y')\n").unwrap();
     // The box `frictions` hides the root script `frictions.py`; `box new` refuses that name, so the
     // box is written by hand.
     let frictions = fx.root.join("docs/boxes/frictions");
@@ -9677,8 +9725,8 @@ fn root_check_reports_findings_and_candidates() {
         .collect();
     assert_eq!(problems.len(), 4, "{v}");
     for needle in [
-        ".codescout/box/scripts/runtime/runtime/",
-        ".codescout/box/scripts/frictions.py",
+        "docs/boxes/runtime/runtime/scripts/",
+        "docs/boxes/scripts/frictions.py",
         "the box list",
         "the box help is unreachable",
     ] {
@@ -9706,7 +9754,7 @@ fn root_check_reports_findings_and_candidates() {
     let scope = v["scope"].as_str().expect(&stdout);
     for needle in [
         "docs/boxes/runtime/runtime",
-        ".codescout/box/scripts/",
+        "docs/boxes/scripts/",
         "live collections",
     ] {
         assert!(scope.contains(needle), "{needle:?} in {scope}");
@@ -9722,7 +9770,7 @@ fn root_check_reports_findings_and_candidates() {
             .lines()
             .next()
             .unwrap()
-            .contains(".codescout/box/scripts/"),
+            .contains("docs/boxes/scripts/"),
         "{shown}"
     );
     for needle in [
@@ -12514,7 +12562,7 @@ fn box_new_in_a_checkout_that_has_not_opted_in_is_refused_and_leaves_nothing() {
             "through_exclude={through_exclude}: {shown}"
         );
         assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
-        assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
+        assert!(scripts_folders(&fx).is_empty(), "{shown}");
         assert_eq!(porcelain_without_the_lock(&fx), before, "nothing changed");
         // `git status` hides what git ignores, so a leftover index is looked for on disk.
         assert!(

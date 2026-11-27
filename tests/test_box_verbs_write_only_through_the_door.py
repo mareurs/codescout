@@ -1,6 +1,6 @@
 """A box verb writes only through the door: it never opens a file for writing.
 
-`codescout box <key> <verb>` runs a script from `.codescout/box/scripts/<key>/`. A verb creates its
+`codescout box <key> <verb>` runs a script from a `scripts/` folder of `docs/boxes/`. A verb creates its
 entries with `codescout.doc.create`, which goes through the write door and records what it made.
 A verb that wrote a file itself would skip the door, the key check and the commit step. This test
 walks the syntax tree of every script, outside the `tests/` folders, and flags the calls that write. The scanner is a function
@@ -18,7 +18,14 @@ Not seen: a call built from strings (`getattr(os, name)`), or an alias (`o = os`
 import ast
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / ".codescout" / "box" / "scripts"
+BOXES = Path(__file__).resolve().parents[1] / "docs" / "boxes"
+
+
+def scripts_folders(boxes):
+    """The `scripts/` folders below `boxes` that hold verbs: the root's, a box's and a collection's."""
+    boxes = Path(boxes)
+    found = [boxes / "scripts", *boxes.glob("*/scripts"), *boxes.glob("*/*/scripts")]
+    return sorted(f for f in found if f.is_dir())
 
 ATTRIBUTE_CALLS = {"write_text", "write_bytes", "mkdir", "touch", "unlink", "rename", "rmdir"}
 OS_NAMES = {
@@ -184,9 +191,20 @@ READ_FORMS = {
 
 
 def test_no_verb_opens_a_file_for_writing():
-    assert SCRIPTS.is_dir(), f"{SCRIPTS} does not exist"
-    assert list(SCRIPTS.rglob("*.py")), "no verb found to scan"
-    assert scan(SCRIPTS) == {}
+    folders = scripts_folders(BOXES)
+    assert folders, f"no scripts/ folder below {BOXES}"
+    assert [p for f in folders for p in f.rglob("*.py")], "no verb found to scan"
+    assert {k: v for f in folders for k, v in scan(f).items()} == {}
+
+
+def test_the_scripts_folders_are_the_roots_a_boxs_and_a_collections(tmp_path):
+    for rel in ("scripts", "b/scripts", "b/c/scripts", "b/c/files"):
+        (tmp_path / rel).mkdir(parents=True)
+    assert scripts_folders(tmp_path) == [
+        tmp_path / "b" / "c" / "scripts",
+        tmp_path / "b" / "scripts",
+        tmp_path / "scripts",
+    ]
 
 
 def test_the_scanner_catches_a_planted_verb(tmp_path):

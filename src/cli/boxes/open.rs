@@ -14,7 +14,7 @@ use super::end;
 use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons, suspects_by_box};
 use super::names::{
     aim, collection_targets, folders, root_ledger_address, script, shadowed, target_name, verbs,
-    Aim, Verb, SCRIPTS_DIR, STATE_DIR,
+    Aim, Verb, STATE_DIR,
 };
 use super::new::ROOT_LEDGER_NAME;
 use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
@@ -662,35 +662,29 @@ fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Ve
         .collect()
 }
 
-/// The folder of the tests of the root verbs. Its key `tests` is one of `RESERVED_KEYS`.
-pub(super) const ROOT_VERB_TESTS_DIR: &str = ".codescout/box/scripts/tests";
-
-/// The folders of `.codescout/box/scripts/` and `.codescout/box/state/` that belong to no live
-/// collection, as repo-relative paths, scripts first: a folder `<box>` of a box that holds none of
-/// `live`, and a folder `<box>/<collection>` of a collection that `live` does not hold. Two folders
-/// belong to no box and are never listed: the folder of the batched records
-/// ([`batch::BATCH_DIR`]) and `.codescout/box/scripts/tests`, which holds the tests of the root verbs
-/// (the key `tests` is reserved for it).
+/// The folders of `.codescout/box/state/` that belong to no live collection, as repo-relative
+/// paths: a folder `<box>` of a box that holds none of `live`, and a folder `<box>/<collection>` of
+/// a collection that `live` does not hold. The folder of the batched records
+/// ([`batch::BATCH_DIR`]) belongs to no box and is never listed, and neither is a `.box` folder, the
+/// state of a box's own verbs: [`folders`] lists plain names only.
 fn missing_boxes(root: &Path, live: &[Address]) -> Vec<String> {
     let mut out = Vec::new();
-    for base in [SCRIPTS_DIR, STATE_DIR] {
-        for box_key in folders(root, base) {
-            let path = format!("{base}/{box_key}");
-            if path == super::batch::BATCH_DIR || path == ROOT_VERB_TESTS_DIR {
-                continue;
-            }
-            let held: Vec<&Address> = live
-                .iter()
-                .filter(|a| a.box_key.as_str() == box_key)
-                .collect();
-            if held.is_empty() {
-                out.push(path);
-                continue;
-            }
-            for collection in folders(root, &path) {
-                if !held.iter().any(|a| a.collection.as_str() == collection) {
-                    out.push(format!("{path}/{collection}"));
-                }
+    for box_key in folders(root, STATE_DIR) {
+        let path = format!("{STATE_DIR}/{box_key}");
+        if path == super::batch::BATCH_DIR {
+            continue;
+        }
+        let held: Vec<&Address> = live
+            .iter()
+            .filter(|a| a.box_key.as_str() == box_key)
+            .collect();
+        if held.is_empty() {
+            out.push(path);
+            continue;
+        }
+        for collection in folders(root, &path) {
+            if !held.iter().any(|a| a.collection.as_str() == collection) {
+                out.push(format!("{path}/{collection}"));
             }
         }
     }
@@ -1463,16 +1457,15 @@ mod tests {
     use crate::librarian::lifecycle::layout::BOXES_DIR;
 
     // mutation: compare a box folder with the collection names, or skip the second level, so
-    // `scripts/live/stray` (a box that is live, a collection that is not) is not reported.
+    // `state/live/stray` (a box that is live, a collection that is not) is not reported.
     #[test]
     fn a_bytecode_folder_is_not_a_missing_box_and_a_real_one_is() {
         let d = tempfile::tempdir().unwrap();
         for p in [
-            ".codescout/box/scripts/__pycache__",
             ".codescout/box/state/__pycache__",
-            ".codescout/box/scripts/nobox",
-            ".codescout/box/scripts/live/__pycache__",
-            ".codescout/box/scripts/live/stray",
+            ".codescout/box/state/nobox",
+            ".codescout/box/state/live/__pycache__",
+            ".codescout/box/state/live/stray",
             ".codescout/box/state/live/live",
         ] {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
@@ -1484,8 +1477,8 @@ mod tests {
         assert_eq!(
             missing_boxes(d.path(), &live),
             [
-                ".codescout/box/scripts/live/stray".to_string(),
-                ".codescout/box/scripts/nobox".to_string()
+                ".codescout/box/state/live/stray".to_string(),
+                ".codescout/box/state/nobox".to_string()
             ]
         );
     }
@@ -1503,30 +1496,31 @@ mod tests {
         );
     }
 
-    // mutation: drop the ROOT_VERB_TESTS_DIR filter from `missing_boxes`; every root view of a
-    // checkout whose root verbs have tests then says `box missing: .codescout/box/scripts/tests`.
+    // mutation: walk the old verb folder in `missing_boxes`, or list the `.box` folder of a box's own
+    // verb state; every root view of a checkout whose box verbs ran then says `box missing`.
     #[test]
-    fn the_folder_of_the_root_verb_tests_is_not_a_missing_box() {
+    fn the_old_verb_folder_and_the_state_of_box_verbs_are_no_missing_box() {
         let d = tempfile::tempdir().unwrap();
         for p in [
-            ".codescout/box/scripts/tests",
             ".codescout/box/scripts/other",
+            ".codescout/box/state/live/.box",
+            ".codescout/box/state/live/live",
+            ".codescout/box/state/.box",
         ] {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
         }
-        std::fs::write(d.path().join(".codescout/box/scripts/tests/test_x.py"), "").unwrap();
         std::fs::write(d.path().join(".codescout/box/scripts/other/x.py"), "").unwrap();
-        assert_eq!(
-            missing_boxes(d.path(), &[]),
-            [".codescout/box/scripts/other".to_string()]
-        );
+        let live = [Address {
+            box_key: crate::librarian::identity::key::Key::parse("live").unwrap(),
+            collection: crate::librarian::identity::key::Key::parse("live").unwrap(),
+        }];
+        assert!(missing_boxes(d.path(), &live).is_empty());
     }
 
     #[test]
     fn pycache_is_skipped_in_every_listed_folder() {
         let d = tempfile::tempdir().unwrap();
         let bases = [
-            SCRIPTS_DIR.to_string(),
             STATE_DIR.to_string(),
             BOXES_DIR.to_string(),
             // A box folder below `docs/boxes/`: `real` is listed in the base above it too.
@@ -2259,7 +2253,7 @@ mod tests {
         files.extend(runtime_entries(30));
         for s in ["s1", "s2", "s3"] {
             files.push((
-                format!(".codescout/box/scripts/{s}.py"),
+                format!("docs/boxes/scripts/{s}.py"),
                 format!("\"\"\"Script {s}.\"\"\"\n").into_bytes(),
             ));
         }
@@ -2422,7 +2416,7 @@ mod tests {
         ));
         for s in ["alpha", "beta"] {
             files.push((
-                format!(".codescout/box/scripts/{s}.py"),
+                format!("docs/boxes/scripts/{s}.py"),
                 format!("\"\"\"Script {s}.\"\"\"\n").into_bytes(),
             ));
         }
@@ -2587,7 +2581,7 @@ mod tests {
         let mut files = base_files();
         for i in 0..100 {
             files.push((
-                format!(".codescout/box/scripts/s{i:03}.py"),
+                format!("docs/boxes/scripts/s{i:03}.py"),
                 format!("\"\"\"Script {i}.\"\"\"\n").into_bytes(),
             ));
         }
@@ -2640,7 +2634,7 @@ mod tests {
         }
         for i in 0..100 {
             files.push((
-                format!(".codescout/box/scripts/{}{i:03}.py", "s".repeat(200)),
+                format!("docs/boxes/scripts/{}{i:03}.py", "s".repeat(200)),
                 b"\"\"\"S.\"\"\"\n".to_vec(),
             ));
         }

@@ -723,6 +723,32 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
     );
 }
 
+// mutation: let the free-folder check skip every folder, or none; a collection whose verbs were
+// copied in first is then refused, or one beside a stray file is made.
+#[tokio::test]
+async fn a_collection_is_made_beside_its_scripts_folder_and_refused_beside_any_other_file() {
+    let tmp = checkout(&[(
+        "docs/boxes/work/frictions/scripts/note.py",
+        "\"\"\"Note.\"\"\"\n",
+    )]);
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+    assert_eq!(v["rel_path"], json!(NEW_README), "{v}");
+    for stray in [
+        "docs/boxes/work/other/notes.md",
+        "docs/boxes/work/other/scripts",
+    ] {
+        let tmp = checkout(&[(stray, "x\n")]);
+        let ctx = mk_ctx(tmp.path());
+        let why = refusal(
+            &ctx,
+            collection_at("docs/boxes/work/other/readme.md", ledger_schema()),
+        )
+        .await;
+        assert!(why.contains("already holds files"), "{stray}: {why}");
+    }
+}
+
 /// The readme's result is `{key, rel_path, collection}` (E4c2-R6), the entry made in it at once
 /// names its path by `rel_path` and not `abs_path`, and neither call asks
 /// `key_holders_in_checkout`. The checkout is stopped, so neither call writes a row

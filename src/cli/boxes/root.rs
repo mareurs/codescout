@@ -4,7 +4,7 @@
 //! The root box owns the singleton ledger [`ROOT_LEDGER`]. `codescout box <verb> [args…]`, where
 //! `<verb>` is a core verb, acts on that ledger: [`root_form`] moves such a call one place, so the
 //! rest of the dispatch reads it as `codescout box runtime/runtime <verb> [args…]` and only the usage row
-//! tells the two apart. A root script `.codescout/box/scripts/<verb>.py` in the key position is no core
+//! tells the two apart. A root script `docs/boxes/scripts/<verb>.py` in the key position is no core
 //! verb: it runs as a root verb, with no ledger (`as_root_verb` in the parent module).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::check::{self, Addendum};
 use super::core;
-use super::names::{self, BOX_DIR, SCRIPTS_DIR, STATE_DIR};
+use super::names::{self, BOX_DIR, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::new::RESERVED_KEYS;
 use super::templates::TEMPLATES_DIR;
 use super::topics::{normal, topics_in};
@@ -25,6 +25,7 @@ use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{
     is_live_collection, load_collection_lenient, resolve, LoadedCollection,
 };
+use crate::librarian::lifecycle::layout::SCRIPTS_FOLDER;
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::table;
 
@@ -196,7 +197,7 @@ const OLD_STATE_DIR: &str = ".codescout/state";
 /// the folder that replaces it and whether git tracks it (`state` is never tracked). These are the
 /// old names, not box paths: nothing reads them but the finding of [`legacy_folder_problems`].
 const OLD_FOLDERS: [(&str, &str, bool); 3] = [
-    (".codescout/scripts", SCRIPTS_DIR, true),
+    (".codescout/scripts", OLD_SCRIPTS_DIR, true),
     (".codescout/templates", TEMPLATES_DIR, true),
     (OLD_STATE_DIR, STATE_DIR, false),
 ];
@@ -339,9 +340,9 @@ pub(super) fn old_place_pointer(root: &Path, new: &str) -> String {
 /// script that a box shadows, and a box that a reserved word names.
 fn root_problems(root: &Path) -> Vec<String> {
     let mut out = legacy_folder_problems(root);
-    // The root ledger's verbs are the root scripts, so a folder of scripts at its address never runs.
+    // The root ledger's verbs are the root scripts, so a `scripts/` folder in its folder never runs.
     if let Ok(ledger) = resolve(root, ROOT_LEDGER) {
-        let rel = format!("{SCRIPTS_DIR}/{}/{}", ledger.box_key, ledger.collection);
+        let rel = format!("{}/{SCRIPTS_FOLDER}", ledger.dir());
         if std::fs::metadata(root.join(&rel)).is_ok_and(|m| m.is_dir()) {
             out.push(format!(
                 "{rel}/ is a folder of scripts that never run: the scripts of the root box are the files in {SCRIPTS_DIR}/; move them there and remove the folder"
@@ -402,7 +403,7 @@ fn render_candidates(found: &[Candidate]) -> String {
 
 /// `codescout box check`: the findings of the ledger `runtime`, then the root findings (open entries
 /// with no topic, then four root problems: an old folder of the box system, a folder
-/// `.codescout/box/scripts/<box>/runtime/`, a root script a box shadows, a box a reserved word
+/// `docs/boxes/runtime/runtime/scripts/`, a root script a box shadows, a box a reserved word
 /// names), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
 /// names what the check read: the ledger folder, the root scripts and the keys of the live
@@ -726,13 +727,13 @@ mod tests {
     fn the_pointer_names_the_old_place_of_one_folder_or_nothing() {
         let repo = repo_with(&[".codescout/scripts/a"]);
         assert_eq!(
-            old_place_pointer(repo.path(), SCRIPTS_DIR),
+            old_place_pointer(repo.path(), OLD_SCRIPTS_DIR),
             "; .codescout/scripts is the old place of .codescout/box/scripts: run codescout box check"
         );
         assert_eq!(old_place_pointer(repo.path(), TEMPLATES_DIR), "");
         assert_eq!(old_folders_present(repo.path()), [".codescout/scripts"]);
         let repo = repo_with(&[".codescout/box/scripts/a"]);
-        assert_eq!(old_place_pointer(repo.path(), SCRIPTS_DIR), "");
+        assert_eq!(old_place_pointer(repo.path(), OLD_SCRIPTS_DIR), "");
         assert!(old_folders_present(repo.path()).is_empty());
     }
 

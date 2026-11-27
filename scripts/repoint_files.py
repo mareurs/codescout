@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REFUSAL = "NOT DONE — "
-VERB = Path(__file__).resolve().parent.parent / ".codescout" / "box" / "scripts" / "repoint.py"
+VERB = Path(__file__).resolve().parent.parent / "docs" / "boxes" / "scripts" / "repoint.py"
 NEVER_EDITED = (".codescout/audit/",)
 
 

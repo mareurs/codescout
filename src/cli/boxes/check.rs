@@ -1861,7 +1861,7 @@ mod tests {
     #[test]
     fn a_check_py_that_cannot_run_without_a_binary_is_not_done() {
         let r = Repo::new();
-        r.write(".codescout/box/scripts/l/l/check.py", "print(1)\n");
+        r.write("docs/boxes/l/l/scripts/check.py", "print(1)\n");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 2);
         assert_eq!(text, "", "nothing printed before the refusal");
@@ -1871,26 +1871,20 @@ mod tests {
     #[test]
     fn a_script_with_a_core_name_is_a_finding_and_check_py_is_not() {
         let r = Repo::new();
-        r.write(
-            ".codescout/box/scripts/l/l/find.py",
-            "\"\"\"Shadow.\"\"\"\n",
-        );
+        r.write("docs/boxes/l/l/scripts/find.py", "\"\"\"Shadow.\"\"\"\n");
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(
-            f.shadowed,
-            [".codescout/box/scripts/l/l/find.py".to_string()]
-        );
+        assert_eq!(f.shadowed, ["docs/boxes/l/l/scripts/find.py".to_string()]);
         assert!(!f.is_empty(), "a shadowed script alone is a finding");
         let text = render_text(&f, None);
         assert!(
             text.contains(
-                "- .codescout/box/scripts/l/l/find.py: a script with the name of a core verb is never run; give it another name\n"
+                "- docs/boxes/l/l/scripts/find.py: a script with the name of a core verb is never run; give it another name\n"
             ),
             "{text}"
         );
         // `check.py` runs after the findings: it is no shadowed script.
-        std::fs::remove_file(r.0.path().join(".codescout/box/scripts/l/l/find.py")).unwrap();
-        r.write(".codescout/box/scripts/l/l/check.py", "print(1)\n");
+        std::fs::remove_file(r.0.path().join("docs/boxes/l/l/scripts/find.py")).unwrap();
+        r.write("docs/boxes/l/l/scripts/check.py", "print(1)\n");
         let f = findings(r.0.path(), "l").unwrap();
         assert!(f.shadowed.is_empty(), "{f:?}");
         assert!(f.is_empty(), "{f:?}");

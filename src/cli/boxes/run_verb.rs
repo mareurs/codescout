@@ -1,5 +1,5 @@
 //! Run one verb of a collection: `<exe> py --project <root>
-//! .codescout/box/scripts/<box>/<collection>/<verb>.py <args…>`.
+//! docs/boxes/<box>/<collection>/scripts/<verb>.py <args…>`.
 //!
 //! The verb runs through `codescout py`, never through a Python found here, so it gets the
 //! project's environment and the `codescout` helper module. This function adds the variables of
@@ -31,7 +31,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::commit::CommitOutcome;
-use super::names::{plain_name, script, state_dir, target_name, verbs, SCRIPTS_DIR};
+use super::names::{plain_name, script, state_dir, target_name, verbs, OLD_SCRIPTS_DIR};
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
@@ -172,7 +172,7 @@ pub fn run_verb_with(
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let old = super::root::old_place_pointer(root, SCRIPTS_DIR);
+        let old = super::root::old_place_pointer(root, OLD_SCRIPTS_DIR);
         return Err(refuse(format!(
             "box {address} has no verb {verb:?}; its verbs: {have}{old}"
         )));
@@ -215,7 +215,7 @@ pub fn run_verb_with(
     })
 }
 
-/// Run the root verb `verb` (`.codescout/box/scripts/<verb>.py`, which belongs to no box) with `args`,
+/// Run the root verb `verb` (`docs/boxes/scripts/<verb>.py`, which belongs to no box) with `args`,
 /// through `exe py`, as [`run_verb`] runs a box's verb. A root verb gets no box variable, no state
 /// folder and no created-files channel: it is not a box, so nothing it writes is committed here.
 /// A name that is not a root verb, or that is a core name, is a [`NotDone`] that names the root verbs.
@@ -533,8 +533,8 @@ mod tests {
                 "docs/boxes/l/l/2026-11-10-one.md",
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
             ),
-            (".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n"),
-            (".codescout/box/scripts/l/l/check.py", "\"\"\"Check.\"\"\"\n"),
+            ("docs/boxes/l/l/scripts/file.py", "\"\"\"File.\"\"\"\n"),
+            ("docs/boxes/l/l/scripts/check.py", "\"\"\"Check.\"\"\"\n"),
         ] {
             let p = dir.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -621,18 +621,22 @@ mod tests {
             run.created,
             ["docs/boxes/l/l/new-a.md", "docs/boxes/l/l/new-b.md"]
         );
+        // The verbs in the collection's `scripts/` folder are there before the run too: a verb that
+        // names one did not create it.
         assert_eq!(
             run.before,
             BTreeSet::from([
                 "docs/boxes/l/l/2026-11-10-one.md".to_string(),
-                "docs/boxes/l/l/readme.md".to_string()
+                "docs/boxes/l/l/readme.md".to_string(),
+                "docs/boxes/l/l/scripts/check.py".to_string(),
+                "docs/boxes/l/l/scripts/file.py".to_string()
             ]),
             "before is the files in the folder, taken before the run"
         );
         let record = std::fs::read_to_string(r.path().join("stub.sh.record")).unwrap();
         let lines: Vec<&str> = record.lines().collect();
         let root = r.path().display().to_string();
-        let verb_path = r.path().join(".codescout/box/scripts/l/l/file.py");
+        let verb_path = r.path().join("docs/boxes/l/l/scripts/file.py");
         assert_eq!(lines[0], "py");
         assert_eq!(lines[1], "--project");
         assert_eq!(lines[2], root);
@@ -992,8 +996,9 @@ mod tests {
     #[test]
     fn a_root_verb_runs_through_py_with_the_project_and_no_box_variables() {
         let r = repo();
+        std::fs::create_dir_all(r.path().join("docs/boxes/scripts")).unwrap();
         std::fs::write(
-            r.path().join(".codescout/box/scripts/top.py"),
+            r.path().join("docs/boxes/scripts/top.py"),
             "\"\"\"Top.\"\"\"\n",
         )
         .unwrap();
@@ -1005,10 +1010,7 @@ mod tests {
         assert_eq!(lines[0], "py");
         assert_eq!(lines[1], "--project");
         assert_eq!(lines[2], r.path().to_str().unwrap());
-        assert!(
-            lines[3].ends_with(".codescout/box/scripts/top.py"),
-            "{lines:?}"
-        );
+        assert!(lines[3].ends_with("docs/boxes/scripts/top.py"), "{lines:?}");
         assert_eq!(lines[4], "{}");
         for unset in ["KEY=", "DIR=", "STATE="] {
             assert!(lines.contains(&unset), "{unset} must be empty: {lines:?}");
@@ -1022,13 +1024,14 @@ mod tests {
     #[test]
     fn a_missing_root_verb_is_refused_and_the_root_verbs_are_named() {
         let r = repo();
+        std::fs::create_dir_all(r.path().join("docs/boxes/scripts")).unwrap();
         std::fs::write(
-            r.path().join(".codescout/box/scripts/top.py"),
+            r.path().join("docs/boxes/scripts/top.py"),
             "\"\"\"Top.\"\"\"\n",
         )
         .unwrap();
         std::fs::write(
-            r.path().join(".codescout/box/scripts/list.py"),
+            r.path().join("docs/boxes/scripts/list.py"),
             "\"\"\"L.\"\"\"\n",
         )
         .unwrap();
@@ -1107,7 +1110,7 @@ mod tests {
     /// A git repository with the box `l` (`commit: batched`) and its verb `file`.
     fn batched_repo() -> T {
         let t = repo_with_readme(&readme_line("commit: batched\n"));
-        t.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
+        t.write("docs/boxes/l/l/scripts/file.py", "\"\"\"File.\"\"\"\n");
         t
     }
 
@@ -1224,9 +1227,9 @@ mod tests {
         t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
         let wt = std::fs::canonicalize(&wt).unwrap();
         // The worktree holds the committed readme but not the untracked verb: copy it.
-        std::fs::create_dir_all(wt.join(".codescout/box/scripts/l/l")).unwrap();
+        std::fs::create_dir_all(wt.join("docs/boxes/l/l/scripts")).unwrap();
         std::fs::write(
-            wt.join(".codescout/box/scripts/l/l/file.py"),
+            wt.join("docs/boxes/l/l/scripts/file.py"),
             "\"\"\"File.\"\"\"\n",
         )
         .unwrap();
