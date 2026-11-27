@@ -3,9 +3,9 @@ kind: entry
 status: accepted
 title: A dead artifact-id citation is refused at commit time on the machine that minted the id; CI makes no claim about ids
 anchors:
-- scripts/pre-commit-dead-artifact-ids.sh sha256:b205bba59291962a7a985453a0d17c5026f52ceae8e2679e6377a41d2cf794b1
+- scripts/pre-commit-dead-artifact-ids.sh sha256:0e704e4dc7647a1c904df4e1d55adcc02ece332b435713d7443fdfb6938d7dc4
 - src/librarian/tools/audit_doc_refs/mod.rs#live_ids_or_disabled sha256:87f3577001d567aac14564d77c1bf9fa0a41bad372e1334ec0df46d5fdaa965f
-- src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:78de72c2d7a0ea9cf0d102c96ca9f58404fc3e96ede2acf87903254a6afef47a
+- src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:41350a2bd10d7ee00e53e188518788080943c460d594c6c5703fadeebb2c7a9a
 - src/librarian/ids.rs#artifact_id_from_abs sha256:e227c2bf1e18e602de457a8e242fa24c89653d7411f2ad7a04293fe4771a5da0
 confidence: high
 created: 2026-11-23
@@ -13,8 +13,9 @@ entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 source: migrated from docs/adrs/2026-09-14-an-event-time-guard-cannot-own-a-state-invariant.md and docs/adrs/2026-09-14-an-id-keyed-on-an-absolute-path-cannot-be-checked-off-the-machine.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-27
 ---
 
 **Decision:** The control for a citation of an artifact id that nothing resolves is a state check, not an event: the audit `audit_doc_refs`, with `ArtifactMissing` at `high`, run at commit time over the committer's own staged Markdown, on the machine and at the path where the cited ids were minted (`scripts/pre-commit-dead-artifact-ids.sh`); `doc(move)`'s `inbound_id_citations` is an aid that tells an author what to repoint, never the control; and CI makes no claim about artifact ids, because an id keyed on an absolute path cannot be checked off the machine that minted it.
@@ -54,6 +55,10 @@ status_since: 2026-11-23
 
 **2026-10-16: the frame is the minting path, not "a developer machine".** The 2026-09-14 text said the check keeps full fidelity "on a developer machine". `live_ids_or_disabled` switches the check off only for an empty catalog. A developer whose checkout sits at another absolute path has a populated catalog, so the check runs, and every id minted at the other path misses: the 50-finding row of the clone measurement. Fidelity is a property of the machine and the path at which the citing ids were minted. The hook is only as trustworthy as that frame, and nothing in the code detects a checkout at another path; the id alone cannot tell. The decision (no CI placement, no `--reindex`) is unchanged. Trigger: `docs/issues/2026-10-16-artifact-id-adr-promises-full-fidelity-on-any-developer-machine.md` (fixed 2026-10-16).
 
+**2026-11-28: a merge commit audits only the committer's own resolutions.** `scripts/pre-commit-dead-artifact-ids.sh` keeps a staged Markdown file only if it differs from every `MERGE_HEAD` parent (commits `d537133fc` and `a7d657ac9`, 2026-11-27). A file that the other parents changed is already history, so a merge does not refuse the committer for it. The placement, the severity and the three pass-open states are unchanged. A probe on 2026-11-28 in this opted-in checkout found `[[<16-hex>]]` of a dead id as `artifact_id` / `artifact_missing` / `high`; a bare, a backticked and an `id="..."` form of the same id were not found as id citations. `default_severity` also has a `LegacyId` arm at `low` (E4d-R7); the probe did not exercise it.
+
 ## Reaffirmed
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
+
+2026-11-27: Checked at the bytes on 2026-11-28. The decision holds. The hook still reads staged Markdown only, passes open in the same states, runs the audit with --fail-on never and refuses on artifact_id / artifact_missing / high. artifact_id_from_abs and live_ids_or_disabled are unchanged in behavior (sha256 of the normalized absolute path, first 16 hex; an empty catalog disables the id check). default_severity keeps Missing, FileMissing and ArtifactMissing at high and gained a LegacyId arm at low. The one change of behavior since 2026-11-23 is the merge handling of the hook, recorded as an amendment together with a probe of what the audit finds as an id citation.
