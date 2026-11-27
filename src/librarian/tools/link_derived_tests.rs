@@ -251,9 +251,9 @@ async fn a_supersedes_link_writes_the_dst_status_then_refreshes_its_row_and_neve
     assert_eq!(kinds_of(&ctx, &src), ["superseded_by"]);
 }
 
-/// R3, R19, I-1: a link in a linked worktree writes the worktree's files; each end the main
-/// checkout has a row for is forked with lineage into a shadow at the worktree path, the edge joins
-/// the shadows, and the main checkout's files and rows stay byte-identical.
+/// R3, R19, I-1: a link in a linked worktree writes the worktree's files; each end gets a plain
+/// row at the worktree path (no fork, no lineage), the edge joins those rows, and the main
+/// checkout's files and rows stay byte-identical.
 #[tokio::test]
 async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_rows_byte_identical() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
@@ -286,10 +286,10 @@ async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_rows
     assert_eq!(rows_of(&ctx), main_before, "the main checkout's rows");
     let (src, dst) = (id_at(&wt, NEW), id_at(&wt, OLD));
     assert_eq!(links(&ctx), vec![link_row(&src, &dst, "supersedes")]);
-    for shadow in [&src, &dst] {
+    for row in [&src, &dst] {
         assert!(
-            kinds_of(&ctx, shadow).contains(&"worktree_fork".to_string()),
-            "{shadow}: forked with lineage"
+            !kinds_of(&ctx, row).contains(&"worktree_fork".to_string()),
+            "{row}: not forked"
         );
     }
     let shadow = artifact::get(&ctx.catalog.lock(), &dst).unwrap().unwrap();
@@ -459,7 +459,7 @@ async fn a_refused_link_in_a_linked_worktree_forks_nothing() {
 }
 
 /// The control: the main checkout's copy is a ledger but the worktree's copy, which the write
-/// lands on, is plain: the link is written (and forks, as before).
+/// lands on, is plain: the link is written (and rows the source at the worktree path, with no fork).
 #[tokio::test]
 async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, LEDGER_TEXT), (OLD, OLD_TEXT)]);
@@ -475,8 +475,8 @@ async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
     assert!(read(&wt.join(NEW)).contains("**Implements:** [[old-plan]]"));
     assert_eq!(read(&main.join(NEW)), LEDGER_TEXT);
     assert!(
-        kinds_of(&ctx, &id_at(&wt, NEW)).contains(&"worktree_fork".to_string()),
-        "forked with lineage"
+        !kinds_of(&ctx, &id_at(&wt, NEW)).contains(&"worktree_fork".to_string()),
+        "not forked"
     );
 }
 
@@ -1078,11 +1078,11 @@ async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_
     assert_eq!(read(&main.join(OLD)), OLD_TEXT);
 }
 
-/// A worktree link forks the main checkout's row of the end that has one (a shadow at the
-/// worktree path with a `worktree_fork` event and a `worktree_of` link) and makes a row at the
-/// worktree path, with no fork, for the end that has none; the edge joins the two.
+/// A worktree link makes a plain row at the worktree path for each end, whether or not the main
+/// checkout has a row for it (no `worktree_fork` event, no `worktree_of` link); the edge joins the
+/// two.
 #[tokio::test]
-async fn a_worktree_link_forks_the_main_row_of_an_end_that_has_one_and_rows_one_that_has_none() {
+async fn a_worktree_link_rows_each_end_at_the_worktree_path_and_forks_none() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
     let main_row = index_row(&main, NEW);
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
@@ -1092,20 +1092,16 @@ async fn a_worktree_link_forks_the_main_row_of_an_end_that_has_one_and_rows_one_
         .unwrap();
 
     let (src, dst) = (id_at(&wt, NEW), id_at(&wt, OLD));
-    assert_eq!(
-        kinds_of(&ctx, &src),
-        ["worktree_fork"],
-        "the end with a main row is forked"
+    assert!(
+        artifact::get(&ctx.catalog.lock(), &src).unwrap().is_some(),
+        "the end with a main row gets a plain row at the worktree path"
     );
+    assert!(kinds_of(&ctx, &src).is_empty(), "and no fork");
     assert!(
         artifact::get(&ctx.catalog.lock(), &dst).unwrap().is_some(),
         "the end with none gets a row at the worktree path"
     );
     assert!(kinds_of(&ctx, &dst).is_empty(), "and no fork");
     assert_eq!(links(&ctx), vec![link_row(&src, &dst, "implements")]);
-    assert_eq!(
-        count(&ctx, "artifact_link"),
-        2,
-        "the edge and one `worktree_of` link"
-    );
+    assert_eq!(count(&ctx, "artifact_link"), 1, "the edge alone");
 }

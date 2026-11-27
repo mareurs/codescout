@@ -885,15 +885,13 @@ async fn a_reserve_only_append_in_a_worktree_forks_nothing() {
 }
 
 /// A prose append WITH a cite in a linked worktree writes the worktree's own file, and rows the
-/// ledger for its `entry_cite` row (`ensure_old_row`): the main checkout's row of the ledger is
-/// forked, as the overlay forks it (a shadow row at the worktree path, one `worktree_fork` event,
-/// one `worktree_of` link), and the main row and the main file are not changed. The cite row hangs
-/// on the shadow. (Where no row exists at the main checkout's path either, `ensure_old_row` inserts
-/// one at the worktree's path instead, and nothing is forked.)
-/// Mutation: skip the worktree case of `ensure_old_row` (`old_row.rs`, the `main_root` block) -> a
-/// row is inserted at the worktree path with no `worktree_fork` event and no `worktree_of` link.
+/// ledger for its `entry_cite` row (`ensure_old_row`): a plain row at the worktree path (no shadow,
+/// no `worktree_fork` event, no `worktree_of` link), and the main row and the main file are not
+/// changed. The cite row hangs on the worktree's row.
+/// Mutation: put a fork of the main row back into `ensure_old_row` -> a `worktree_fork` event and a
+/// `worktree_of` link appear.
 #[tokio::test]
-async fn an_append_with_a_cite_in_a_worktree_forks_the_main_checkouts_row() {
+async fn an_append_with_a_cite_in_a_worktree_rows_the_ledger_at_the_worktree_path() {
     let (_tmp, main, wt, project) =
         linked_worktree(&[(LEDGER, &plain_ledger()), (CONVENTIONS, CONVENTIONS_TEXT)]);
     let main_id = id_at(&main, LEDGER);
@@ -915,17 +913,22 @@ async fn an_append_with_a_cite_in_a_worktree_forks_the_main_checkouts_row() {
     assert_eq!(out["cites"], json!(["[[conventions]]"]), "{out}");
     assert!(read(&wt.join(LEDGER)).contains("## F-1 — Cited"));
     assert_eq!(std::fs::read(main.join(LEDGER)).unwrap(), main_file);
-    assert_eq!(count(&ctx, "artifact"), 2, "the main row and its shadow");
+    assert_eq!(
+        count(&ctx, "artifact"),
+        2,
+        "the main row and the worktree's row"
+    );
     assert_eq!(
         count(&ctx, "events WHERE kind = 'worktree_fork'"),
-        1,
-        "one worktree_fork event"
+        0,
+        "no worktree_fork event"
     );
     assert_eq!(
         count(&ctx, "artifact_link WHERE rel = 'worktree_of'"),
-        1,
-        "one worktree_of link"
+        0,
+        "no worktree_of link"
     );
+    assert_eq!(count(&ctx, "worktree_registration"), 0, "no registration");
     let shadow_path = wt.join(LEDGER);
     let shadow: i64 = ctx
         .catalog
@@ -937,7 +940,7 @@ async fn an_append_with_a_cite_in_a_worktree_forks_the_main_checkouts_row() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(shadow, 1, "a shadow row at the worktree path");
+    assert_eq!(shadow, 1, "a row at the worktree path");
     assert_eq!(
         artifact::get(&ctx.catalog.lock(), &main_id)
             .unwrap()
@@ -957,7 +960,7 @@ async fn an_append_with_a_cite_in_a_worktree_forks_the_main_checkouts_row() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(on_the_shadow, 1, "the cite row hangs on the shadow");
+    assert_eq!(on_the_shadow, 1, "the cite row hangs on the worktree's row");
 }
 
 /// A cite-less append to a ledger the old catalog has no row for inserts none: the catalog holds

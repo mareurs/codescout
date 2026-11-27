@@ -7,11 +7,16 @@
 //! `librarian::tools::*`.
 
 use anyhow::Result;
+#[cfg(test)]
 use serde_json::json;
 
+#[cfg(test)]
 use super::ToolContext;
-use crate::librarian::catalog::{artifact, augmentation, events, links, worktree as reg, Catalog};
+#[cfg(test)]
+use crate::librarian::catalog::{artifact, augmentation, events, links};
+use crate::librarian::catalog::{worktree as reg, Catalog};
 use crate::librarian::current_project::CurrentProject;
+#[cfg(test)]
 use crate::librarian::ids;
 use crate::util::fs::RepoPath;
 
@@ -25,6 +30,7 @@ fn under(path: &str, root: &str) -> bool {
 /// the session is a worktree (`main_root.is_some()`), and the path is under
 /// `main_root` but NOT under the worktree's own root. False for non-worktree
 /// sessions, worktree-born rows (under the worktree root), and foreign-repo rows.
+#[cfg(test)]
 pub(crate) fn is_main_checkout_artifact(
     cp: &CurrentProject,
     row_abs_path: &std::path::Path,
@@ -40,6 +46,7 @@ pub(crate) fn is_main_checkout_artifact(
 
 /// Best-effort branch name: worktree `.git` file → gitdir → `<gitdir>/HEAD`
 /// → `ref: refs/heads/<branch>`. Filesystem-only, like current_project.rs.
+#[cfg(test)]
 fn read_branch(worktree_root: &std::path::Path) -> Option<String> {
     let gitfile = crate::util::fs::read_git_pointer(&worktree_root.join(".git"))?;
     let gitdir = gitfile.strip_prefix("gitdir:")?.trim();
@@ -50,6 +57,7 @@ fn read_branch(worktree_root: &std::path::Path) -> Option<String> {
 }
 
 /// Upsert the durable registration for a worktree session. No-op otherwise.
+#[cfg(test)]
 pub(crate) fn ensure_registration(cat: &Catalog, cp: &CurrentProject) -> Result<()> {
     let Some(main_root) = cp.main_root.as_ref() else {
         return Ok(());
@@ -65,6 +73,7 @@ pub(crate) fn ensure_registration(cat: &Catalog, cp: &CurrentProject) -> Result<
 
 /// Where the overlay fork of a main-checkout artifact lives: its id and path under the
 /// worktree root, which [`resolve_write_target`] computes when it forks.
+#[cfg(test)]
 pub(crate) fn shadow_coordinates(
     cp: &CurrentProject,
     main_root: &std::path::Path,
@@ -90,6 +99,7 @@ pub(crate) fn shadow_coordinates(
 /// NOTE (F-2, session log): the shadow's params are a base COPY + the
 /// worktree's delta. merge_worktree extracts the delta against the fork
 /// event's base — never bare-graft a seeded shadow.
+#[cfg(test)]
 pub(crate) fn resolve_write_target(
     cat: &mut Catalog,
     ctx: &ToolContext,

@@ -316,8 +316,9 @@ async fn a_superseded_by_target_with_no_row_gets_a_row_and_a_supersedes_link() {
 }
 
 /// R10, R3, I-1: a note on a single-writer document writes its text twin into the session's own
-/// checkout: in a linked worktree the worktree's file, forked with lineage (the default parent is
-/// the `worktree_fork` event), while the main checkout's file and row stay byte-identical.
+/// checkout: in a linked worktree the worktree's file, on a plain row at the worktree path (no
+/// `worktree_fork` event, so the note has no default parent), while the main checkout's file and
+/// row stay byte-identical.
 #[tokio::test]
 async fn a_note_on_a_single_writer_document_writes_the_twin_in_the_session_checkout() {
     // The main checkout.
@@ -365,13 +366,11 @@ async fn a_note_on_a_single_writer_document_writes_the_twin_in_the_session_check
         "the main row is unchanged"
     );
     let shadow_id = id_at(&wt, NOTES);
-    assert_eq!(kinds_of(&wctx, &shadow_id), ["worktree_fork", "note"]);
-    let fork = events::timeline_for_artifact(&wctx.catalog.lock(), &shadow_id, None, None, 100)
-        .unwrap()
-        .into_iter()
-        .find(|e| e.kind == "worktree_fork")
-        .unwrap();
-    assert_eq!(out["parent_event_id"], json!(fork.id), "{out}");
+    assert_eq!(kinds_of(&wctx, &shadow_id), ["note"]);
+    assert!(
+        out["parent_event_id"].is_null(),
+        "no fork event to parent the note: {out}"
+    );
 }
 
 /// A `status_change` writes the file, then the rows: the document's row describes the file as
@@ -775,10 +774,9 @@ async fn event_create_on_a_box_entry_writes_an_event_section() {
 }
 
 /// I-2 under I-1 (a): a note in a worktree on a document the main checkout has a row with two
-/// events for forks with lineage. The history the old catalog's `state_at` replays is read under
-/// the id each session's readers key the document by (`old_id_for`): the worktree's is the shadow,
-/// holding the `worktree_fork` event and the note (the note its latest event); the main checkout's
-/// keeps its two events; after `merge_worktree` the main checkout's holds every one of them.
+/// events for goes on a plain row at the worktree path. The history the old catalog's `state_at`
+/// replays is read under the id each session's readers key the document by (`old_id_for`): the
+/// worktree's row holds the note alone; the main checkout's keeps its two events.
 #[tokio::test]
 async fn state_at_in_a_worktree_after_a_typed_write_reads_the_shadow_row() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
@@ -810,13 +808,13 @@ async fn state_at_in_a_worktree_after_a_typed_write_reads_the_shadow_row() {
     assert_eq!(
         wt_id,
         id_at(&wt, PLAN),
-        "the worktree's readers key the shadow"
+        "the worktree's readers key the row at the worktree path"
     );
-    assert_eq!(kinds_of(&ctx, &wt_id), ["worktree_fork", "note"]);
+    assert_eq!(kinds_of(&ctx, &wt_id), ["note"]);
     {
         let cat = ctx.catalog.lock();
-        let shadow = artifact::get(&cat, &wt_id).unwrap().unwrap();
-        let state = super::state_at::replay_state_at(&cat, &shadow, i64::MAX).unwrap();
+        let row = artifact::get(&cat, &wt_id).unwrap().unwrap();
+        let state = super::state_at::replay_state_at(&cat, &row, i64::MAX).unwrap();
         assert_eq!(
             state.latest_event_summary.as_ref().map(|e| e["id"].clone()),
             Some(json!(note_id)),
@@ -827,30 +825,6 @@ async fn state_at_in_a_worktree_after_a_typed_write_reads_the_shadow_row() {
         kinds_of(&ctx, &main_id),
         ["reviewed", "reviewed"],
         "the main checkout's history is unchanged"
-    );
-
-    super::merge_worktree::call(&ctx, json!({"root": wt.to_str().unwrap()}))
-        .await
-        .unwrap();
-
-    let on_main: Vec<String> =
-        events::timeline_for_artifact(&ctx.catalog.lock(), &main_id, None, None, 100)
-            .unwrap()
-            .into_iter()
-            .map(|e| e.id)
-            .collect();
-    for id in [
-        "01J00000000000000000000AAA",
-        "01J00000000000000000000BBB",
-        note_id.as_str(),
-    ] {
-        assert!(on_main.iter().any(|e| e == id), "{id} on main: {on_main:?}");
-    }
-    assert!(
-        artifact::get(&ctx.catalog.lock(), &wt_id)
-            .unwrap()
-            .is_none(),
-        "the shadow is folded"
     );
 }
 
@@ -1620,12 +1594,11 @@ async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_no
     assert_eq!(read(&main.join(A)), A_TEXT);
 }
 
-/// A worktree write forks the main checkout's row of each document it names that has one (a shadow
-/// at the worktree path with a `worktree_fork` event and a `worktree_of` link) and makes a row at
-/// the worktree path, with no fork, for one that has none. The main checkout's row stays as it was.
+/// A worktree write makes a plain row at the worktree path for each document it names, whether or
+/// not the main checkout has a row for it: no fork, no `worktree_fork` event, no `worktree_of`
+/// link. The main checkout's row stays as it was.
 #[tokio::test]
-async fn a_worktree_event_forks_the_main_row_of_a_document_that_has_one_and_rows_one_that_has_none()
-{
+async fn a_worktree_event_rows_each_document_it_names_at_the_worktree_path_and_forks_none() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT), (A, A_TEXT)]);
     let main_id = id_at(&main, PLAN);
     let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
@@ -1640,8 +1613,8 @@ async fn a_worktree_event_forks_the_main_row_of_a_document_that_has_one_and_rows
 
     assert_eq!(
         kinds_of(&ctx, &id_at(&wt, PLAN)),
-        ["worktree_fork", "note"],
-        "the document the main checkout has a row for is forked"
+        ["note"],
+        "the document the main checkout has a row for gets a plain row"
     );
     assert!(
         artifact::get(&ctx.catalog.lock(), &id_at(&wt, A))
@@ -1660,8 +1633,8 @@ async fn a_worktree_event_forks_the_main_row_of_a_document_that_has_one_and_rows
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(forks, 1);
-    assert_eq!(count(&ctx, "artifact_link"), 1, "one `worktree_of` link");
+    assert_eq!(forks, 0);
+    assert_eq!(count(&ctx, "artifact_link"), 0, "no `worktree_of` link");
     assert_eq!(
         artifact::get(&ctx.catalog.lock(), &main_id).unwrap(),
         main_row_before,

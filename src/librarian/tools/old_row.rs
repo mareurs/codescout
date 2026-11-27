@@ -207,9 +207,6 @@ pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<b
 pub(crate) enum RowMade {
     /// A row was at the file's path: it keeps its id and was refreshed.
     Found,
-    /// The main checkout's row of the document was forked with lineage into a shadow at the
-    /// worktree's path, then refreshed from the worktree's file.
-    Forked,
     /// A new row, as inserted: `artifact::delete_inserted(cat, &row)` takes it back.
     Inserted(ArtifactRow),
 }
@@ -223,20 +220,17 @@ pub(crate) struct EnsuredRow {
 
 /// The old catalog's row of the file `facts` describe, made when there is none (E6b-R19): the one
 /// creator of rows for derived writes. Called on the catalog the caller holds, with no transaction
-/// open: it commits its own row work. Three cases:
+/// open: it commits its own row work. Two cases, in a main checkout and in a linked worktree alike:
 ///
 /// 1. A row at `facts.abs_path`: it keeps its id and is refreshed ([`refresh_old_row_at`]).
-/// 2. A linked-worktree session whose main checkout has a row at `<main_root>/<rel_path>`: it is
-///    forked as the overlay forks (`worktree::resolve_write_target`: a shadow at the worktree path
-///    seeded from the main row, its augmentation copied, a `worktree_fork` event, a `worktree_of`
-///    link, the registration), so `merge_worktree` folds it; the shadow is then refreshed from the
-///    worktree's file. The main row is not changed.
-/// 3. Otherwise `guard_temp_workspace_write` first, then one transaction: `artifact::insert_new`
+/// 2. Otherwise `guard_temp_workspace_write` first, then one transaction: `artifact::insert_new`
 ///    (never `upsert`) of [`OldRowFacts::new_row`] (the hash of the session's path), its slug
-///    minted, the worktree session registered. An id another path's row holds is refused naming
-///    both paths below the session's checkout, and nothing is written.
+///    minted. A worktree session's row is a plain row at the worktree's path: the id is the hash of
+///    that path, so it never meets the main checkout's row, which is not changed. An id another
+///    path's row holds is refused naming both paths below the session's checkout, and nothing is
+///    written.
 ///
-/// In every case a declared sidecar is attached when the row has no augmentation
+/// In both cases a declared sidecar is attached when the row has no augmentation
 /// ([`attach_declared_augmentation`]).
 pub(crate) fn ensure_old_row(
     cat: &mut Catalog,
@@ -258,20 +252,6 @@ pub(crate) fn ensure_old_row(
         });
     }
 
-    if let Some(main_root) = project.main_root.as_deref() {
-        if let Some(main_id) = row_id_at(cat, &main_root.join(&facts.rel_path))? {
-            let shadow_id = super::worktree::resolve_write_target(cat, ctx, &main_id)?;
-            let tx = cat.conn.unchecked_transaction()?;
-            refresh_old_row_at(cat, facts)?;
-            attach_sidecar(cat, &shadow_id, facts)?;
-            tx.commit()?;
-            return Ok(EnsuredRow {
-                id: shadow_id,
-                made: RowMade::Forked,
-            });
-        }
-    }
-
     super::temp_write_guard::guard_temp_workspace_write(
         &project.git_root,
         &cat.conn,
@@ -285,7 +265,6 @@ pub(crate) fn ensure_old_row(
         Err(InsertError::Other(e)) => return Err(e),
     }
     artifact::ensure_slug(&cat.conn, &row.id)?;
-    super::worktree::ensure_registration(cat, project)?;
     attach_sidecar(cat, &row.id, facts)?;
     tx.commit()?;
     Ok(EnsuredRow {
@@ -676,6 +655,10 @@ mod tests {
             .unwrap()
     }
 
+    fn count_in(cat: &Catalog, sql: &str) -> i64 {
+        cat.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
     fn slug_of(ctx: &ToolContext, id: &str) -> Option<String> {
         ctx.catalog
             .lock()
@@ -792,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn ensure_old_row_in_a_worktree_forks_with_lineage_when_main_has_a_row() {
+    fn ensure_old_row_in_a_worktree_inserts_a_plain_row_when_main_has_a_row() {
         let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, SPEC)]);
         let main_id = id_at(&main, PLAN);
         let ctx = session(project, &[main_row(&main, PLAN)]);
@@ -805,43 +788,22 @@ mod tests {
 
         let ensured = ensure(&ctx, PLAN).unwrap();
 
-        assert_eq!(ensured.made, RowMade::Forked);
+        assert!(matches!(ensured.made, RowMade::Inserted(_)), "{ensured:?}");
         assert_eq!(ensured.id, id_at(&wt, PLAN));
         let cat = ctx.catalog.lock();
-        let shadow = artifact::get(&cat, &ensured.id).unwrap().unwrap();
-        assert_eq!(shadow.abs_path, wt.join(PLAN));
-        assert_eq!(
-            shadow.status, "active",
-            "the shadow follows the worktree file"
-        );
-        let forks: Vec<String> = events::timeline_for_artifact(&cat, &ensured.id, None, None, 100)
-            .unwrap()
-            .into_iter()
-            .filter(|e| e.kind == super::super::worktree::FORK_EVENT_KIND)
-            .map(|e| e.artifact_id)
-            .collect();
-        assert_eq!(forks, vec![ensured.id.clone()], "one worktree_fork event");
-        let lineage: i64 = cat
-            .conn
-            .query_row(
-                "SELECT count(*) FROM artifact_link WHERE src_id = ?1 AND dst_id = ?2 AND rel = ?3",
-                rusqlite::params![ensured.id, main_id, super::super::worktree::LINEAGE_REL],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(lineage, 1, "one worktree_of link to the main row");
-        assert_eq!(
-            augmentation::get(&cat, &ensured.id)
-                .unwrap()
-                .unwrap()
-                .prompt,
-            "main prompt",
-            "the main row's augmentation is copied"
+        let row = artifact::get(&cat, &ensured.id).unwrap().unwrap();
+        assert_eq!(row.abs_path, wt.join(PLAN));
+        assert_eq!(row.status, "active", "the row follows the worktree file");
+        assert_eq!(count_in(&cat, "SELECT count(*) FROM events"), 0);
+        assert_eq!(count_in(&cat, "SELECT count(*) FROM artifact_link"), 0);
+        assert!(
+            augmentation::get(&cat, &ensured.id).unwrap().is_none(),
+            "the main row's augmentation is not copied"
         );
     }
 
     #[test]
-    fn ensure_old_row_in_a_worktree_inserts_without_lineage_when_main_has_no_row() {
+    fn ensure_old_row_in_a_worktree_inserts_a_plain_row_when_main_has_no_row() {
         let (_tmp, _main, wt, project) = linked_worktree(&[(PLAN, SPEC)]);
         let ctx = session(project, &[]);
 
@@ -851,13 +813,7 @@ mod tests {
         assert_eq!(ensured.id, id_at(&wt, PLAN));
         assert_eq!(count(&ctx, "SELECT count(*) FROM events"), 0);
         assert_eq!(count(&ctx, "SELECT count(*) FROM artifact_link"), 0);
-        let wt_key = crate::util::fs::RepoPath::from(wt.as_path()).into_string();
-        assert!(
-            crate::librarian::catalog::worktree::get(&ctx.catalog.lock(), &wt_key)
-                .unwrap()
-                .is_some(),
-            "the worktree session is registered"
-        );
+        assert_eq!(count(&ctx, "SELECT count(*) FROM worktree_registration"), 0);
     }
 
     #[test]
@@ -888,14 +844,72 @@ mod tests {
         };
         let before = main_state(&ctx);
 
-        // A fork of the main row, and an insert beside it for a document main has no row for.
-        assert_eq!(ensure(&ctx, PLAN).unwrap().made, RowMade::Forked);
-        assert_eq!(main_state(&ctx), before, "after the fork");
+        // An insert beside the main row, and one for a document main has no row for.
+        assert!(matches!(
+            ensure(&ctx, PLAN).unwrap().made,
+            RowMade::Inserted(_)
+        ));
+        assert_eq!(main_state(&ctx), before, "after the first insert");
         assert!(matches!(
             ensure(&ctx, OTHER).unwrap().made,
             RowMade::Inserted(_)
         ));
-        assert_eq!(main_state(&ctx), before, "after the insert");
+        assert_eq!(main_state(&ctx), before, "after the second insert");
+    }
+
+    /// E7d-R3: a worktree session whose main checkout has a row for the same `rel_path` gets a plain
+    /// row at its own path (the hash of the worktree file's path), and the main row is untouched.
+    #[test]
+    fn a_worktree_session_gets_a_plain_row_at_its_own_path() {
+        let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, SPEC)]);
+        let main_id = id_at(&main, PLAN);
+        let ctx = session(project, &[main_row(&main, PLAN)]);
+        let main_before = artifact::get(&ctx.catalog.lock(), &main_id).unwrap();
+
+        let ensured = ensure(&ctx, PLAN).unwrap();
+
+        assert!(matches!(ensured.made, RowMade::Inserted(_)), "{ensured:?}");
+        assert_eq!(
+            ensured.id,
+            crate::librarian::ids::artifact_id_from_abs(&wt.join(PLAN))
+        );
+        assert_ne!(ensured.id, main_id);
+        let cat = ctx.catalog.lock();
+        assert_eq!(
+            artifact::get(&cat, &ensured.id).unwrap().unwrap().abs_path,
+            wt.join(PLAN)
+        );
+        assert_eq!(
+            artifact::get(&cat, &main_id).unwrap(),
+            main_before,
+            "the main row is byte-identical"
+        );
+    }
+
+    /// E7d-R3: the write leaves none of the overlay's rows: no registration, no `worktree_of` link,
+    /// no `worktree_fork` event.
+    #[test]
+    fn a_worktree_write_leaves_no_overlay_rows() {
+        let (_tmp, main, _wt, project) = linked_worktree(&[(PLAN, SPEC)]);
+        let ctx = session(project, &[main_row(&main, PLAN)]);
+
+        ensure(&ctx, PLAN).unwrap();
+
+        assert_eq!(count(&ctx, "SELECT count(*) FROM worktree_registration"), 0);
+        assert_eq!(
+            count(
+                &ctx,
+                "SELECT count(*) FROM artifact_link WHERE rel = 'worktree_of'"
+            ),
+            0
+        );
+        assert_eq!(
+            count(
+                &ctx,
+                "SELECT count(*) FROM events WHERE kind = 'worktree_fork'"
+            ),
+            0
+        );
     }
 
     #[test]

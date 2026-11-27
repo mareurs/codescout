@@ -539,13 +539,11 @@ pub(super) struct NewArtifact<'a> {
     pub key_is_unique: bool,
 }
 
-/// The catalog writes that ride in the row's transaction: the augmentation and the worktree
-/// session's registration.
+/// The catalog write that rides in the row's transaction: the augmentation.
 fn finalize_in_tx(
     cat: &crate::librarian::catalog::Catalog,
     id: &str,
     augment: Option<&AugmentSpec>,
-    project: &crate::librarian::current_project::CurrentProject,
 ) -> Result<()> {
     if let Some(aug_spec) = augment {
         let now_ts = chrono::Utc::now()
@@ -575,9 +573,6 @@ fn finalize_in_tx(
             },
         )?;
     }
-    // A worktree-born artifact has no main-checkout twin to fork — just make
-    // sure the worktree session itself is durably registered.
-    super::worktree::ensure_registration(cat, project)?;
     Ok(())
 }
 
@@ -768,7 +763,7 @@ fn write_new_derived(
         super::old_row::OldRowFacts::read(ctx, full, &below_git_root, "generated").and_then(
             |facts| {
                 let mut cat = ctx.catalog.lock();
-                record_created_row(&mut cat, ctx, project, &facts, augment)
+                record_created_row(&mut cat, ctx, &facts, augment)
             },
         )
     } else {
@@ -802,20 +797,19 @@ fn write_new_derived(
 
 /// The row work of a derived create, on the catalog the caller holds and with no transaction open
 /// (E6b-R17, R19): [`super::old_row::ensure_old_row`] (its own transaction), then the augmentation
-/// and the registration in one short transaction ([`finalize_in_tx`]). When the second fails, a row
-/// the first inserted is taken back (`artifact::delete_inserted`); a row it found or forked names a
-/// file that existed before and stays. Returns the row's id.
+/// in one short transaction ([`finalize_in_tx`]). When the second fails, a row the first inserted is
+/// taken back (`artifact::delete_inserted`); a row it found names a file that existed before and
+/// stays. Returns the row's id.
 fn record_created_row(
     cat: &mut crate::librarian::catalog::Catalog,
     ctx: &ToolContext,
-    project: &crate::librarian::current_project::CurrentProject,
     facts: &super::old_row::OldRowFacts,
     augment: Option<&AugmentSpec>,
 ) -> Result<String> {
     let ensured = super::old_row::ensure_old_row(cat, ctx, facts)?;
     let finalized = (|| -> Result<()> {
         let tx = cat.conn.unchecked_transaction()?;
-        finalize_in_tx(cat, &ensured.id, augment, project)?;
+        finalize_in_tx(cat, &ensured.id, augment)?;
         tx.commit()?;
         Ok(())
     })();
@@ -985,14 +979,12 @@ mod tests {
             0,
             "no half-created augmentation after {marker}"
         );
-        // A worktree session's registration is committed with the row's making (`ensure_old_row`),
-        // before the augmentation is written: a failed augmentation takes the row back and leaves
-        // the registration, which the retry below finds. A failure inside the row's own transaction
-        // (the slug, the registration) rolls it back.
+        // The overlay's registration is not written: a worktree session's create leaves none,
+        // failed or not.
         assert_eq!(
             count("worktree_registration"),
-            i64::from(worktree && marker.contains("augmentation")),
-            "the registration of a failed admission"
+            0,
+            "no registration after a failed admission"
         );
         assert!(
             !root.join("pending/new.md").exists(),
@@ -1014,7 +1006,7 @@ mod tests {
         assert!(root.join("pending/new.md").is_file());
         assert_eq!(count("artifact"), 2);
         assert_eq!(count("artifact_augmentation"), 1);
-        assert_eq!(count("worktree_registration"), i64::from(worktree));
+        assert_eq!(count("worktree_registration"), 0);
         let id = id_at(&root, "pending/new.md");
         let slug: Option<String> = ctx
             .catalog
@@ -1058,12 +1050,15 @@ mod tests {
         }
     }
 
+    /// A failure of the row's own insert in a worktree session leaves no row, no augmentation and
+    /// no file: the row is made in a worktree as anywhere, with nothing beside it to roll back.
     #[tokio::test]
-    async fn failed_registration_finalization_leaves_no_partial_create() {
+    async fn failed_row_insert_in_a_worktree_leaves_no_partial_create() {
         assert_failed_catalog_finalization_is_atomic(
-            "CREATE TRIGGER fail_finalization BEFORE INSERT ON worktree_registration
-         BEGIN SELECT RAISE(ABORT, 'simulated registration failure'); END;",
-            "simulated registration failure",
+            "CREATE TRIGGER fail_finalization BEFORE INSERT ON artifact
+         WHEN NEW.abs_path LIKE '%pending/new.md'
+         BEGIN SELECT RAISE(ABORT, 'simulated row failure'); END;",
+            "simulated row failure",
             true,
         )
         .await;

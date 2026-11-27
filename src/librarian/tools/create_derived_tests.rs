@@ -353,11 +353,7 @@ async fn a_stopped_worktree_resolves_the_id_its_rowless_create_answers() {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(
-            forks,
-            i64::from(with_main_row),
-            "{label}: forked only from a main row"
-        );
+        assert_eq!(forks, 0, "{label}: no fork, with a main row or without");
         assert_eq!(row.id, id, "{label}: the row has the answered id");
         assert_eq!(row.abs_path, wt.join(KEYLESS), "{label}");
         assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
