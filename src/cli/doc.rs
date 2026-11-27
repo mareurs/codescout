@@ -1032,8 +1032,8 @@ mod tests {
     }
     // The dispatcher stamps AFTER `resolve_doc_refs`, so a key it refuses leaves `audit_ctx`
     // untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every key is
-    // refused ("no active project"). One call per verb whose key the door resolves (`move`,
-    // `gather`, `event_list`): the writers (`update`, `link`, `event_create`, `augment`, ...) leave
+    // refused ("no active project"). One call per verb whose key the door resolves (`gather`,
+    // `event_list`): the writers (`update`, `move`, `link`, `event_create`, `augment`, ...) leave
     // their keys to the verb, which resolves them over the derived index. The stamp is shared
     // state, so each starts from a fresh ctx.
     #[tokio::test]
@@ -1046,13 +1046,6 @@ mod tests {
             );
             assert_eq!(audit_ctx_verb(ctx), None, "{what}: a refused key stamped");
         };
-        let ctx = mk_ctx();
-        let out = move_call(
-            &ctx,
-            json!({"id": "conventions", "new_rel_path": "docs/m.md"}),
-        )
-        .await;
-        refused("move", out, &ctx);
         let ctx = mk_ctx();
         let out = via_artifact(&ctx, "gather", json!({"id": "conventions"})).await;
         refused("gather", out, &ctx);

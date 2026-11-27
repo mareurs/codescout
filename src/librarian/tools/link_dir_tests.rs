@@ -36,19 +36,7 @@ fn md_rules() -> Vec<crate::librarian::classify::CompiledRule> {
         .unwrap()
 }
 
-/// A repository root (a `.git` marks it, as `lookup_git_root` needs) where `link` is a symlink
-/// to a directory in a SEPARATE temp dir that holds `x.md`. Returns (outside, root, ctx).
-fn repo_with_dir_link(link: &str) -> (TempDir, TempDir, ToolContext) {
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("x.md"), DOC).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join(".git")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join(link)).unwrap();
-    let ctx = mk_ctx(root.path());
-    (outside, root, ctx)
-}
-
-/// [`repo_with_dir_link`] on an opted-in checkout, for the `doc(update)` and `doc(delete)` tests
+/// [`derived_repo_with_dir_link`]'s precursor shape, on an opted-in checkout, for the `doc(update)`, `doc(move)` and `doc(delete)` tests
 /// (E7c-1): the checkout's `link` is a symlink to a directory in a SEPARATE temp dir that holds
 /// `x.md`. Returns (outside, the checkout's temp dir, the checkout root, ctx).
 fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathBuf, ToolContext) {
@@ -86,6 +74,15 @@ fn not_indexed_refusal(id: &str) -> String {
     crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
         id,
         crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD,
+    )
+}
+
+/// A context over the opted-in checkout at `root` (a path, possibly reached through a link), its old
+/// catalog empty.
+fn derived_at(root: &Path) -> ToolContext {
+    crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(root),
+        &[],
     )
 }
 
@@ -262,23 +259,20 @@ async fn doc_delete_force_refuses_a_leaf_link_and_leaves_it_and_its_target() {
 // ---- move ---------------------------------------------------------------------------------
 
 /// DESTINATION side. `mv` checked only the SPELLING of `new_rel_path`; `create_dir_all` then
-/// built `sub/` OUTSIDE the repo, `rename` moved the document there, `moved: true` was returned,
-/// and the id repair wrote the moved file (its leaf is a regular file).
+/// built `sub/` OUTSIDE the repo, `rename` moved the document there and `moved: true` was returned.
 #[tokio::test]
 async fn doc_move_refuses_a_destination_through_a_symlinked_directory_that_leaves_the_repo() {
     let outside = tempfile::tempdir().unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join(".git")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("esc")).unwrap();
-    let ctx = mk_ctx(root.path());
-    // A document with its old-catalog row, as the old indexer makes them: `doc(create)` needs an
-    // opted-in checkout and writes no row there.
-    std::fs::write(root.path().join("doc.md"), DOC).unwrap();
-    let id = catalog_row(&ctx, &root.path().join("doc.md"));
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("doc.md", DOC)]);
+    std::os::unix::fs::symlink(outside.path(), root.join("esc")).unwrap();
+    let ctx = derived_at(&root);
 
-    let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "esc/sub/moved.md"}))
-        .await
-        .expect_err("a move out of the repository must be refused");
+    let err = mv::call(
+        &ctx,
+        json!({"id": "doc", "new_rel_path": "esc/sub/moved.md"}),
+    )
+    .await
+    .expect_err("a move out of the repository must be refused");
 
     assert!(
         msg(&err).contains("outside the repository root"),
@@ -289,44 +283,38 @@ async fn doc_move_refuses_a_destination_through_a_symlinked_directory_that_leave
         !outside.path().join("sub").exists(),
         "nothing may be built outside before the refusal"
     );
-    assert!(root.path().join("doc.md").is_file(), "the source stays put");
+    assert!(root.join("doc.md").is_file(), "the source stays put");
 }
 
 #[tokio::test]
 async fn doc_move_still_moves_through_a_directory_link_that_stays_inside() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join(".git")).unwrap();
-    std::fs::create_dir_all(root.path().join("docs/real")).unwrap();
-    std::os::unix::fs::symlink(root.path().join("docs/real"), root.path().join("alias")).unwrap();
-    let ctx = mk_ctx(root.path());
-    std::fs::write(root.path().join("doc.md"), DOC).unwrap();
-    let id = catalog_row(&ctx, &root.path().join("doc.md"));
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("doc.md", DOC)]);
+    std::fs::create_dir_all(root.join("docs/real")).unwrap();
+    std::os::unix::fs::symlink(root.join("docs/real"), root.join("alias")).unwrap();
+    let ctx = derived_at(&root);
 
-    mv::call(&ctx, json!({"id": id, "new_rel_path": "alias/moved.md"}))
+    mv::call(&ctx, json!({"id": "doc", "new_rel_path": "alias/moved.md"}))
         .await
         .expect("an in-root directory link is a legitimate destination");
 
-    assert!(root.path().join("docs/real/moved.md").is_file());
+    assert!(root.join("docs/real/moved.md").is_file());
 }
 
 /// SOURCE side: a row whose ancestor links outside would have the OUTSIDE file renamed INTO the
-/// repository, removing it from where its owner keeps it.
+/// repository, removing it from where its owner keeps it. The derived index never holds such a
+/// path, so the hex id of an old row below the link is refused before anything moves.
 #[tokio::test]
 async fn doc_move_refuses_a_source_below_a_symlinked_directory_that_leaves_the_repo() {
-    let (outside, root, ctx) = repo_with_dir_link("linkdir");
-    let id = catalog_row(&ctx, &root.path().join("linkdir/x.md"));
+    let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
+    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
 
     let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "docs/x.md"}))
         .await
         .expect_err("moving a file that lives outside the repository must be refused");
 
-    assert!(
-        msg(&err).contains("outside the repository root"),
-        "{}",
-        msg(&err)
-    );
+    assert_eq!(msg(&err), not_indexed_refusal(&id));
     assert!(outside.path().join("x.md").exists());
-    assert!(!root.path().join("docs/x.md").exists());
+    assert!(!root.join("docs/x.md").exists());
 }
 
 // ---- sidecars -----------------------------------------------------------------------------
@@ -684,44 +672,6 @@ fn monorepo() -> (TempDir, ToolContext) {
     (mono, ctx)
 }
 
-/// `doc(move)` to `pkg/docs/x.md` succeeds (the managed root is the GIT root, and the link
-/// stays inside it), and the next reindex of the PROJECT must not then reclaim the row it just
-/// minted: reclamation compared against the walk root (`mono/pkg`), under which the same path
-/// "escapes". The row, its augmentation and the grafted history were deleted.
-#[tokio::test]
-async fn a_row_moved_below_an_in_repo_link_survives_a_reindex_of_the_project() {
-    let (mono, ctx) = monorepo();
-    std::fs::write(mono.path().join("pkg/doc.md"), DOC).unwrap();
-    let id = catalog_row(&ctx, &mono.path().join("pkg/doc.md"));
-    let moved = mv::call(&ctx, json!({"id": id, "new_rel_path": "pkg/docs/x.md"}))
-        .await
-        .expect("a link that stays inside the git root is a legitimate destination");
-    let new_id = moved["id"].as_str().unwrap().to_string();
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&new_id)).unwrap();
-    assert!(
-        mono.path().join("shared/docs/x.md").is_file(),
-        "precondition: the file moved"
-    );
-
-    let report = index(&ctx, &mono.path().join("pkg"));
-
-    assert!(
-        artifact::get(&ctx.catalog.lock(), &new_id)
-            .unwrap()
-            .is_some(),
-        "the reindex must not delete the row `doc(move)` just created"
-    );
-    assert!(augmentation::get(&ctx.catalog.lock(), &new_id)
-        .unwrap()
-        .is_some());
-    assert_eq!(report.removed, 0);
-    assert!(
-        report.reclaimed_escaping_ids.is_empty(),
-        "{:?}",
-        report.reclaimed_escaping_ids
-    );
-}
-
 /// The same disagreement through `force_include`: the walk skipped (and recorded for
 /// reclamation) a file whose path resolves outside the PROJECT but inside the repository.
 #[test]
@@ -812,26 +762,24 @@ fn a_row_under_a_root_with_an_apostrophe_is_reclaimed_when_its_file_is_deleted()
     );
 }
 
-/// …and `doc(move)` in that project must not fail AFTER its rename: the id repair writes through
-/// the door with a `?`, so a refusal there left the move half done.
+/// …and `doc(move)` in that project completes: the destination and the source are judged by the
+/// door against the project the link reaches.
 #[tokio::test]
 async fn doc_move_in_a_project_reached_through_a_link_completes() {
-    let base = tempfile::tempdir().unwrap();
-    let home = base.path().join("home");
-    let data = base.path().join("data");
-    std::fs::create_dir_all(home.join(".git")).unwrap();
-    std::fs::create_dir_all(data.join("proj/.git")).unwrap();
-    std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
-    let project = home.join("proj");
-    let ctx = mk_ctx(&project);
-    std::fs::write(data.join("proj/doc.md"), DOC).unwrap();
-    let id = catalog_row(&ctx, &project.join("doc.md"));
+    // The checkout is opted in at `real`; the session reaches it through `home/proj`, a link
+    // under another repository (`home/.git`).
+    let (_tmp, real) = crate::librarian::derived::testkit::opted_in(&[("doc.md", DOC)]);
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".git")).unwrap();
+    let project = home.path().join("proj");
+    std::os::unix::fs::symlink(&real, &project).unwrap();
+    let ctx = derived_at(&project);
 
-    mv::call(&ctx, json!({"id": id, "new_rel_path": "docs/moved.md"}))
+    mv::call(&ctx, json!({"id": "doc", "new_rel_path": "docs/moved.md"}))
         .await
-        .expect("the move, including its id repair, must complete");
+        .expect("the move must complete");
 
-    assert!(data.join("proj/docs/moved.md").is_file());
+    assert!(real.join("docs/moved.md").is_file());
 }
 
 /// M1: `sub` of the checkout is a link to ANOTHER repository `S` whose artifact declares an
@@ -938,35 +886,6 @@ fn force_include_does_not_catalog_a_leaf_link_inside_an_anchor_that_leaves_the_r
     assert_eq!(report.added, 0);
 }
 
-/// LOW 2: `rename` moves a link without retargeting it, so a RELATIVE link moved to another depth
-/// dangles; the id repair's read then failed with ENOENT and left the move half done. Refused
-/// up front. The control (an absolute link) is `doc_move_of_an_absolute_leaf_link_...`. The link
-/// stays INSIDE the repository (the read door refuses one out of it before this check matters),
-/// and its row is seeded by hand: the walk skips an inside-resolving link as a second name.
-#[tokio::test]
-async fn doc_move_refuses_a_relative_leaf_link_that_would_dangle_at_the_new_depth() {
-    let base = tempfile::tempdir().unwrap();
-    let root = base.path().join("repo");
-    std::fs::create_dir_all(root.join("real")).unwrap();
-    std::fs::write(root.join("real/elsewhere.md"), DOC).unwrap();
-    std::os::unix::fs::symlink("real/elsewhere.md", root.join("outward.md")).unwrap();
-    let ctx = mk_ctx(&root);
-    let id = catalog_row(&ctx, &root.join("outward.md"));
-
-    let err = mv::call(
-        &ctx,
-        json!({"id": id, "new_rel_path": "docs/deeper/moved.md"}),
-    )
-    .await
-    .expect_err("the link would dangle at the new depth");
-
-    assert!(msg(&err).contains("RELATIVE target"), "{}", msg(&err));
-    assert!(
-        std::fs::symlink_metadata(root.join("outward.md")).is_ok(),
-        "nothing was moved"
-    );
-}
-
 /// LOW 5: the export's own containment call was load-bearing only where the write door has no
 /// root to compare against, which this fixture is (no `.git`). And a row BELOW an outward link
 /// directory wrote its sidecar and then failed to stamp the declaration; refused up front.
@@ -1060,26 +979,6 @@ async fn append_entry_in_a_project_reached_through_a_link_allocates_an_id() {
             .contains("entry_high_water_F: 1"),
         "the mark reached the ledger"
     );
-}
-
-/// The control for the relative-link refusal: moving the link within its OWN directory keeps the
-/// relative target valid, so it is allowed (the test `doc_move_refuses_a_relative_leaf_link…` is
-/// for a different directory).
-#[tokio::test]
-async fn doc_move_still_renames_a_relative_leaf_link_within_its_own_directory() {
-    let base = tempfile::tempdir().unwrap();
-    let root = base.path().join("repo");
-    std::fs::create_dir_all(root.join("real")).unwrap();
-    std::fs::write(root.join("real/elsewhere.md"), DOC).unwrap();
-    std::os::unix::fs::symlink("real/elsewhere.md", root.join("outward.md")).unwrap();
-    let ctx = mk_ctx(&root);
-    let id = catalog_row(&ctx, &root.join("outward.md"));
-
-    mv::call(&ctx, json!({"id": id, "new_rel_path": "renamed.md"}))
-        .await
-        .expect("a rename inside the same directory leaves the relative target valid");
-
-    assert!(std::fs::read_to_string(root.join("renamed.md")).is_ok());
 }
 
 // ---- the arming of the catalog-level writers, in the H3 shape ---------------------------------
@@ -1287,78 +1186,54 @@ async fn an_unarmed_writer_does_not_inherit_the_previous_calls_roots() {
     );
 }
 
-/// P7: an ABSOLUTE-target leaf link moves to another directory fine; the target is untouched. The
-/// target is INSIDE the repository: since 2026-10-18 a move reads the document first and the read
-/// door refuses a link out of the repository (`doc_move_of_a_catalogued_outward_link_...`).
+/// A committed document replaced by a link whose target is inside the repository: `doc(move)`
+/// refuses it by key and by the id of its old row (the index cannot hold a link), and neither the
+/// link nor its target is touched. A link is moved with `git mv`.
 #[tokio::test]
-async fn doc_move_of_an_absolute_leaf_link_to_another_directory_completes() {
-    let base = tempfile::tempdir().unwrap();
-    let root = base.path().join("repo");
-    std::fs::create_dir_all(root.join(".git")).unwrap();
+async fn doc_move_refuses_a_leaf_link_and_leaves_it_and_its_target() {
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("outward.md", DOC)]);
+    let link = root.join("outward.md");
+    let hex = crate::librarian::tools::testfixture::id_at(&root, "outward.md");
+    let row = TestArtifactRowBuilder::new(&hex)
+        .with_abs_path(link.clone())
+        .with_kind("spec")
+        .build();
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&root),
+        &[row],
+    );
     std::fs::create_dir_all(root.join("real")).unwrap();
     let target = root.join("real/elsewhere.md");
     let content = "---\nid: 0123456789abcdef\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n";
     std::fs::write(&target, content).unwrap();
-    std::os::unix::fs::symlink(&target, root.join("outward.md")).unwrap();
-    let ctx = mk_ctx(&root);
-    let id = catalog_row(&ctx, &root.join("outward.md"));
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
 
-    mv::call(&ctx, json!({"id": id, "new_rel_path": "sub/moved.md"}))
-        .await
-        .expect("an absolute target still resolves from any directory");
+    for id in ["outward".to_string(), hex.clone()] {
+        let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "sub/moved.md"}))
+            .await
+            .expect_err("a link is not a document the index can hold");
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{id}: {}",
+            msg(&err)
+        );
+        assert!(
+            !msg(&err).contains(&root.display().to_string()),
+            "{id}: {}",
+            msg(&err)
+        );
+    }
 
     assert_eq!(std::fs::read_to_string(&target).unwrap(), content);
-    assert!(std::fs::symlink_metadata(root.join("sub/moved.md"))
-        .unwrap()
-        .file_type()
-        .is_symlink());
-}
-
-/// L-4: `a/x.md -> ../real/x.md` moved to `b/x.md` (same depth): the relative target still
-/// resolves to the same file, so the move is allowed. The refusal is for a link that would NOT
-/// resolve to the same file.
-#[tokio::test]
-async fn doc_move_allows_a_relative_link_whose_target_still_resolves_to_the_same_file() {
-    let base = tempfile::tempdir().unwrap();
-    let root = base.path().join("repo");
-    for d in [".git", "real", "a", "b"] {
-        std::fs::create_dir_all(root.join(d)).unwrap();
-    }
-    std::fs::write(root.join("real/x.md"), DOC).unwrap();
-    std::os::unix::fs::symlink("../real/x.md", root.join("a/x.md")).unwrap();
-    let ctx = mk_ctx(&root);
-    let id = catalog_row(&ctx, &root.join("a/x.md"));
-
-    mv::call(&ctx, json!({"id": id, "new_rel_path": "b/x.md"}))
-        .await
-        .expect("same depth, same target");
-
-    assert_eq!(std::fs::read_to_string(root.join("b/x.md")).unwrap(), DOC);
-}
-
-/// L-4 / M-E: a relative target that does not START with `..` (`real.md`, a sibling of the link)
-/// dangles in any other directory, and must be refused; the first version tested the prefix.
-#[tokio::test]
-async fn doc_move_refuses_a_relative_link_whose_target_would_not_resolve_there() {
-    let base = tempfile::tempdir().unwrap();
-    let root = base.path().join("repo");
-    for d in [".git", "a"] {
-        std::fs::create_dir_all(root.join(d)).unwrap();
-    }
-    std::fs::write(root.join("a/real.md"), DOC).unwrap();
-    std::os::unix::fs::symlink("real.md", root.join("a/x.md")).unwrap();
-    let ctx = mk_ctx(&root);
-    let id = catalog_row(&ctx, &root.join("a/x.md"));
-
-    let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "b/x.md"}))
-        .await
-        .expect_err("`real.md` would not exist next to b/x.md");
-
-    assert!(msg(&err).contains("would not resolve"), "{}", msg(&err));
     assert!(
-        std::fs::symlink_metadata(root.join("a/x.md")).is_ok(),
-        "nothing moved"
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the refused move leaves the link"
     );
+    assert!(!root.join("sub/moved.md").exists());
 }
 
 /// L-3 / M-F: a row below an escaping parent whose FILE is gone is an ordinary vanished row, not
@@ -1964,21 +1839,25 @@ mod door_table {
     /// the repository: `delete_derived_tests::a_document_behind_a_link_out_of_the_repository_is_not_deleted`.)
     #[tokio::test]
     async fn a_link_to_the_parent_cannot_reach_a_sibling_repository_through_move() {
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
         let wt0 = tempfile::tempdir().unwrap();
         let w = canon(wt0.path());
         let (pp, s) = (w.join("P"), w.join("S"));
-        git(&pp);
+        opted_in_git(&pp);
         git(&s);
         file(&s.join("docs/x.md"));
         ln("..", &pp.join("up"));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(cp(&pp))
-            .build();
+        let ctx = derived_ctx(plain(&pp), &[]);
         let id = catalog_row(&ctx, &pp.join("up/S/docs/x.md"));
 
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"})).await;
 
-        assert!(mvd.is_err(), "move must refuse: {mvd:?}");
+        let e = mvd.expect_err("move must refuse");
+        assert!(
+            msg(&e).contains("derived index") || msg(&e).contains("link"),
+            "the refusal is the resolver's, not the opt-in guard's: {}",
+            msg(&e)
+        );
         assert_eq!(std::fs::read_to_string(s.join("docs/x.md")).unwrap(), DOC);
         assert!(!pp.join("moved.md").exists());
     }
@@ -1991,21 +1870,15 @@ mod door_table {
     async fn doc_move_into_a_nested_repositorys_link_back_to_the_superproject_moves_nothing() {
         let base = tempfile::tempdir().unwrap();
         let root = canon(base.path()).join("repo");
-        git(&root);
+        opted_in_git(&root);
         std::fs::create_dir_all(root.join("docs")).unwrap();
         git(&root.join("sub"));
         ln(root.join("docs"), &root.join("sub/linkdir"));
         let old = root.join("a.md");
-        let old_id = crate::librarian::ids::artifact_id_from_abs(&old);
-        std::fs::write(
-            &old,
-            format!("---\nid: {old_id}\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n"),
-        )
-        .unwrap();
-        let ctx = mk_ctx(&root);
-        let id = catalog_row(&ctx, &old);
+        std::fs::write(&old, DOC).unwrap();
+        let ctx = create_ctx(&root);
 
-        let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "sub/linkdir/a.md"}))
+        let err = mv::call(&ctx, json!({"id": "a", "new_rel_path": "sub/linkdir/a.md"}))
             .await
             .expect_err("the door refuses the destination");
 
@@ -2019,67 +1892,6 @@ mod door_table {
             !root.join("docs/a.md").exists(),
             "nothing landed in the superproject"
         );
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-        assert_eq!(row.abs_path, old, "the row still names the old path");
-    }
-
-    /// M-2: a link whose target does not exist cannot be moved: the id repair reads through it
-    /// after the rename and fails with ENOENT, leaving the link moved and the row not.
-    #[tokio::test]
-    async fn doc_move_refuses_a_dangling_link_up_front_whatever_its_target_spelling() {
-        for (label, target_abs) in [("relative", false), ("absolute", true)] {
-            let base = tempfile::tempdir().unwrap();
-            let root = canon(base.path()).join("repo");
-            for d in [".git", "real", "a", "b"] {
-                std::fs::create_dir_all(root.join(d)).unwrap();
-            }
-            let target: PathBuf = if target_abs {
-                root.join("real/gone.md")
-            } else {
-                PathBuf::from("../real/gone.md")
-            };
-            ln(&target, &root.join("a/x.md"));
-            let ctx = mk_ctx(&root);
-            let id = catalog_row(&ctx, &root.join("a/x.md"));
-
-            let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "b/x.md"}))
-                .await
-                .expect_err("a dangling link is not moved");
-
-            assert!(msg(&err).contains("dangling"), "{label}: {}", msg(&err));
-            assert!(
-                std::fs::symlink_metadata(root.join("a/x.md")).is_ok(),
-                "{label}: still in place"
-            );
-            assert!(
-                std::fs::symlink_metadata(root.join("b/x.md")).is_err(),
-                "{label}: nothing moved"
-            );
-            let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-            assert_eq!(row.abs_path, root.join("a/x.md"), "{label}: row unchanged");
-        }
-    }
-
-    /// M5 (a surviving mutant): a `./` segment must not move the landing. `./real.md` next to the
-    /// link names `a/real.md`; from `b/` it would name `b/real.md`, which does not exist.
-    #[tokio::test]
-    async fn doc_move_refuses_a_dot_slash_relative_target_that_would_not_resolve_there() {
-        let base = tempfile::tempdir().unwrap();
-        let root = canon(base.path()).join("repo");
-        for d in [".git", "a", "b"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
-        }
-        std::fs::write(root.join("a/real.md"), DOC).unwrap();
-        ln("./real.md", &root.join("a/x.md"));
-        let ctx = mk_ctx(&root);
-        let id = catalog_row(&ctx, &root.join("a/x.md"));
-
-        let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "b/x.md"}))
-            .await
-            .expect_err("`./real.md` would not resolve from b/");
-
-        assert!(msg(&err).contains("would not resolve"), "{}", msg(&err));
-        assert!(std::fs::symlink_metadata(root.join("b/x.md")).is_err());
     }
 
     /// L-2: arms are independent. The first version of the guard cleared whatever was armed, so an
@@ -2454,31 +2266,36 @@ mod door_table {
         );
     }
 
-    /// X1 through the tools: with P active, a row spelled `P/../Q/docs/x.md` is refused by `doc(move)`,
-    /// and Q's file is neither written nor moved.
+    /// X1 through the tools: with P active, the old row of a file spelled `P/../Q/docs/x.md` is
+    /// not a document of P's derived index, so `doc(move)` refuses its id, and Q's file is neither
+    /// written nor moved.
     #[tokio::test]
     async fn a_dotdot_spelling_cannot_reach_a_sibling_repository_through_move() {
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
         let t = tempfile::tempdir().unwrap();
         let w = canon(t.path());
         let (p, q) = (w.join("P"), w.join("Q"));
-        git(&p);
+        opted_in_git(&p);
         git(&q);
         file(&q.join("docs/x.md"));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(cp(&p))
-            .build();
+        let ctx = derived_ctx(plain(&p), &[]);
         let id = catalog_row(&ctx, &p.join("../Q/docs/x.md"));
 
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "stolen.md"})).await;
 
-        assert!(mvd.is_err(), "move: {mvd:?}");
+        let e = mvd.expect_err("move must refuse");
+        assert!(
+            msg(&e).contains("derived index"),
+            "the refusal is the resolver's, not the opt-in guard's: {}",
+            msg(&e)
+        );
         assert_eq!(std::fs::read_to_string(q.join("docs/x.md")).unwrap(), DOC);
         assert!(!p.join("stolen.md").exists());
     }
 
-    /// MED-2, layout C1 (root `data/proj`, row spelled `home/proj/docs/x.md`): `doc(move)` and
-    /// `doc(create)` ADMIT. Both name their root with the door, not the LEXICAL containing root,
-    /// which a row spelled through a link to the managed project does not sit under.
+    /// MED-2, layout C1 (the project `data/proj`, also reachable as `home/proj`): `doc(move)` and
+    /// `doc(create)` ADMIT. Both judge the paths they touch by the door against the project's own
+    /// root, which a link to the managed project does not put outside it.
     #[tokio::test]
     async fn every_verb_admits_a_row_spelled_through_a_link_to_the_managed_project() {
         let bt = tempfile::tempdir().unwrap();
@@ -2488,14 +2305,11 @@ mod door_table {
         opted_in_git(&data.join("proj"));
         file(&data.join("proj/docs/m.md"));
         ln(data.join("proj"), &home.join("proj"));
-        let ctx = mk_ctx(&data.join("proj"));
-        let create_ctx = create_ctx(&data.join("proj"));
-        let row = |f: &str| catalog_row(&ctx, &home.join(format!("proj/docs/{f}.md")));
-        let m = row("m");
+        let ctx = create_ctx(&data.join("proj"));
 
-        let mvd = mv::call(&ctx, json!({"id": m, "new_rel_path": "docs/moved.md"})).await;
+        let mvd = mv::call(&ctx, json!({"id": "m", "new_rel_path": "docs/moved.md"})).await;
         let crt = create::call(
-            &create_ctx,
+            &ctx,
             json!({"rel_path": "docs/new.md", "kind": "spec", "title": "T", "body": "b"}),
         )
         .await;
@@ -2519,17 +2333,15 @@ mod door_table {
         }
         git(&fp.join("sub"));
         ln(fp.join("docs"), &fp.join("sub/linkdir"));
-        let ctx = mk_ctx(&fp);
-        let create_ctx = create_ctx(&fp);
-        let plain = catalog_row(&ctx, &fp.join("plain.md"));
+        let ctx = create_ctx(&fp);
 
         let mvd = mv::call(
             &ctx,
-            json!({"id": plain, "new_rel_path": "sub/linkdir/moved.md"}),
+            json!({"id": "plain", "new_rel_path": "sub/linkdir/moved.md"}),
         )
         .await;
         let crt = create::call(
-            &create_ctx,
+            &ctx,
             json!({"rel_path": "sub/linkdir/new.md", "kind": "spec", "title": "T", "body": "b"}),
         )
         .await;
@@ -2551,32 +2363,31 @@ mod door_table {
         );
     }
 
-    // ---- MED-3: a move never renames a file whose id repair cannot proceed ------------------
+    // ---- MED-3: a move never renames a file the document read cannot take -------------------
 
-    /// Moves `a/x.md` to `b/x.md` in a fresh repository whose `a/x.md` was made by `make`, and
-    /// returns (root, ctx, id, result).
+    /// Moves `a/x.md` (key `x`) to `b/x.md` in a fresh opted-in repository whose `a/x.md` was made
+    /// by `make`, and returns (temp dir, root, ctx, result).
     async fn move_a_to_b(
         make: impl FnOnce(&Path),
     ) -> (
         TempDir,
         PathBuf,
         ToolContext,
-        String,
         anyhow::Result<serde_json::Value>,
     ) {
         let base = tempfile::tempdir().unwrap();
         let root = canon(base.path()).join("repo");
-        for d in [".git", "a", "b"] {
+        opted_in_git(&root);
+        for d in ["a", "b"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         make(&root);
-        let ctx = mk_ctx(&root);
-        let id = catalog_row(&ctx, &root.join("a/x.md"));
-        let r = mv::call(&ctx, json!({"id": id, "new_rel_path": "b/x.md"})).await;
-        (base, root, ctx, id, r)
+        let ctx = create_ctx(&root);
+        let r = mv::call(&ctx, json!({"id": "x", "new_rel_path": "b/x.md"})).await;
+        (base, root, ctx, r)
     }
 
-    fn assert_nothing_moved(root: &Path, ctx: &ToolContext, id: &str, what: &str) {
+    fn assert_nothing_moved(root: &Path, what: &str) {
         assert!(
             std::fs::symlink_metadata(root.join("a/x.md")).is_ok(),
             "{what}: source stays"
@@ -2585,14 +2396,12 @@ mod door_table {
             std::fs::symlink_metadata(root.join("b/x.md")).is_err(),
             "{what}: nothing renamed"
         );
-        let row = artifact::get(&ctx.catalog.lock(), id).unwrap().unwrap();
-        assert_eq!(row.abs_path, root.join("a/x.md"), "{what}: row unchanged");
     }
 
     #[tokio::test]
     async fn doc_move_refuses_up_front_a_file_it_cannot_read() {
         use std::os::unix::fs::PermissionsExt;
-        let (_b, root, ctx, id, r) = move_a_to_b(|root| {
+        let (_b, root, _ctx, r) = move_a_to_b(|root| {
             std::fs::write(root.join("a/x.md"), DOC).unwrap();
             std::fs::set_permissions(root.join("a/x.md"), std::fs::Permissions::from_mode(0o000))
                 .unwrap();
@@ -2606,13 +2415,17 @@ mod door_table {
             return;
         }
         let e = r.expect_err("an unreadable file is not renamed");
-        assert!(msg(&e).contains("cannot read"), "{}", msg(&e));
-        assert_nothing_moved(&root, &ctx, &id, "mode 000");
+        assert!(
+            e.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{}",
+            msg(&e)
+        );
+        assert_nothing_moved(&root, "mode 000");
     }
 
     #[tokio::test]
     async fn doc_move_refuses_up_front_a_file_that_is_not_utf8() {
-        let (_b, root, ctx, id, r) = move_a_to_b(|root| {
+        let (_b, root, _ctx, r) = move_a_to_b(|root| {
             std::fs::write(
                 root.join("a/x.md"),
                 b"---\nkind: spec\n---\n\xff\xfe body\n",
@@ -2621,83 +2434,73 @@ mod door_table {
         })
         .await;
         let e = r.expect_err("invalid UTF-8 is not renamed");
-        assert!(msg(&e).contains("cannot read"), "{}", msg(&e));
-        assert_nothing_moved(&root, &ctx, &id, "invalid utf-8");
+        assert!(
+            e.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{}",
+            msg(&e)
+        );
+        assert_nothing_moved(&root, "invalid utf-8");
     }
 
     #[tokio::test]
     async fn doc_move_refuses_up_front_a_leaf_link_to_a_directory() {
-        let (_b, root, ctx, id, r) = move_a_to_b(|root| {
+        let (_b, root, _ctx, r) = move_a_to_b(|root| {
             std::fs::create_dir_all(root.join("realdir")).unwrap();
             ln(root.join("realdir"), &root.join("a/x.md"));
         })
         .await;
         let e = r.expect_err("a link to a directory is not renamed");
-        // The read door refuses a target that is not a regular file before anything moves.
-        assert!(msg(&e).contains("not a regular file"), "{}", msg(&e));
-        assert_nothing_moved(&root, &ctx, &id, "link to a directory");
+        assert!(
+            e.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{}",
+            msg(&e)
+        );
+        assert_nothing_moved(&root, "link to a directory");
     }
 
     #[tokio::test]
     async fn doc_move_refuses_up_front_a_row_that_is_a_directory() {
-        let (_b, root, ctx, id, r) = move_a_to_b(|root| {
+        let (_b, root, _ctx, r) = move_a_to_b(|root| {
             std::fs::create_dir_all(root.join("a/x.md")).unwrap();
         })
         .await;
         let e = r.expect_err("a directory is not renamed");
-        assert!(msg(&e).contains("not a regular file"), "{}", msg(&e));
-        assert_nothing_moved(&root, &ctx, &id, "row is a directory");
+        assert!(
+            e.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{}",
+            msg(&e)
+        );
+        assert_nothing_moved(&root, "row is a directory");
     }
 
-    /// The id repair's WRITE can still fail after the rename (here a read-only file, which the
-    /// rename does not care about). The repair is best-effort, as its doc always said: the move
-    /// completes, the catalog is re-keyed with the file's real content, and the response says the
-    /// repair failed. It used to return an error with the file moved and the row not.
+    /// A rename does not care that the file is read-only: the move completes and the file keeps
+    /// its bytes (it writes none of them).
     #[tokio::test]
-    async fn doc_move_completes_and_reports_when_only_the_id_repair_write_fails() {
+    async fn doc_move_of_a_read_only_file_completes_and_keeps_its_bytes() {
         use std::os::unix::fs::PermissionsExt;
         let base = tempfile::tempdir().unwrap();
         let root = canon(base.path()).join("repo");
-        for d in [".git", "a", "b"] {
+        opted_in_git(&root);
+        for d in ["a", "b"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         let old = root.join("a/x.md");
-        let old_id = crate::librarian::ids::artifact_id_from_abs(&old);
-        std::fs::write(
-            &old,
-            format!("---\nid: {old_id}\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n"),
-        )
-        .unwrap();
+        let text = "---\nid: 0123456789abcdef\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n";
+        std::fs::write(&old, text).unwrap();
         std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o444)).unwrap();
-        let writable = std::fs::OpenOptions::new().append(true).open(&old).is_ok();
-        if writable {
+        if std::fs::OpenOptions::new().append(true).open(&old).is_ok() {
             eprintln!("SKIPPED: running as root, a read-only file is still writable");
             return;
         }
-        let ctx = mk_ctx(&root);
-        let id = catalog_row(&ctx, &old);
+        let ctx = create_ctx(&root);
 
-        let v = mv::call(&ctx, json!({"id": id, "new_rel_path": "b/x.md"}))
+        let v = mv::call(&ctx, json!({"id": "x", "new_rel_path": "b/x.md"}))
             .await
             .expect("the move completes");
 
-        assert!(
-            v["id_repair_error"].is_string(),
-            "the failure is reported: {v}"
-        );
-        assert!(root.join("b/x.md").is_file());
-        let new_id = crate::librarian::ids::artifact_id_from_abs(&root.join("b/x.md"));
-        assert!(
-            artifact::get(&ctx.catalog.lock(), &new_id)
-                .unwrap()
-                .is_some(),
-            "re-keyed"
-        );
-        let on_disk = std::fs::read_to_string(root.join("b/x.md")).unwrap();
-        assert!(
-            on_disk.contains(&old_id),
-            "the file kept its (stale) id: {on_disk}"
-        );
+        assert_eq!(v["moved"], true, "{v}");
+        assert_eq!(std::fs::read_to_string(root.join("b/x.md")).unwrap(), text);
+        assert!(!old.exists());
     }
 
     // ------------------------------- round 7 -----------------------------------------------
@@ -2853,40 +2656,6 @@ mod door_table {
         assert_eq!(std::fs::read_to_string(q.join("docs/x.md")).unwrap(), DOC);
     }
 
-    /// LOW-1: the repair of a LINK is skipped (a write would follow it to the target), and that
-    /// skip is reported in `id_repair_error`, not as null, which claims "repaired or not needed".
-    #[tokio::test]
-    async fn doc_move_reports_a_skipped_id_repair_of_a_leaf_link() {
-        let base = tempfile::tempdir().unwrap();
-        let root = canon(base.path()).join("repo");
-        git(&root);
-        // Inside the repository: a move reads the document first, and the read door refuses a
-        // link out of it (the outward case is `doc_move_of_a_catalogued_outward_link_...`).
-        std::fs::create_dir_all(root.join("real")).unwrap();
-        let target = root.join("real/elsewhere.md");
-        let old_id = crate::librarian::ids::artifact_id_from_abs(&root.join("outward.md"));
-        let content =
-            format!("---\nid: {old_id}\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n");
-        std::fs::write(&target, &content).unwrap();
-        ln(&target, &root.join("outward.md"));
-        let ctx = mk_ctx(&root);
-        let id = catalog_row(&ctx, &root.join("outward.md"));
-
-        let v = mv::call(&ctx, json!({"id": id, "new_rel_path": "sub/moved.md"}))
-            .await
-            .expect("the move itself completes");
-
-        let said = v["id_repair_error"]
-            .as_str()
-            .expect("the skipped repair is reported");
-        assert!(said.contains("symbolic link"), "{said}");
-        assert_eq!(
-            std::fs::read_to_string(&target).unwrap(),
-            content,
-            "the target is untouched"
-        );
-    }
-
     /// LOW-4: the monorepo-subproject half of the create change. `docs` is a link from the
     /// subproject `mono/pkg` to `mono/shared/docs`, INSIDE the git root. Judged against the project
     /// root alone `doc(create)` refused `docs/new.md`; judged by the door it is ADMITTED, which is
@@ -2924,8 +2693,8 @@ mod door_table {
     async fn doc_move_of_a_row_outside_every_managed_root_is_a_recoverable_refusal() {
         let base = tempfile::tempdir().unwrap();
         let root = canon(base.path()).join("repo");
-        git(&root);
-        let ctx = mk_ctx(&root);
+        opted_in_git(&root);
+        let ctx = create_ctx(&root);
         let id = catalog_row(&ctx, Path::new("/nonexistent-r7/elsewhere/x.md"));
 
         let e = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"}))
@@ -2937,10 +2706,6 @@ mod door_table {
             "{}",
             msg(&e)
         );
-        assert!(
-            msg(&e).contains("outside every managed root"),
-            "{}",
-            msg(&e)
-        );
+        assert!(msg(&e).contains("derived index"), "{}", msg(&e));
     }
 }

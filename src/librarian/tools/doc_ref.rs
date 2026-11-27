@@ -50,8 +50,9 @@ const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at
 /// (`write_target::resolve_for_write`, `resolve_many`). A write action joins this list in the
 /// commit that gives its verb the derived write guard, not before: a listed action whose verb has
 /// none would receive an unresolved key.
-pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 8] = [
+pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 9] = [
     "update",
+    "move",
     "delete",
     "append_entry",
     "event_create",
@@ -725,7 +726,7 @@ mod tests {
         let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
 
         for text in ["[[conventions:F-3]]", "conventions:F-3"] {
-            let msg = refusal(&ctx, json!({"action": "move", "id": text}));
+            let msg = refusal(&ctx, json!({"action": "gather", "id": text}));
             assert!(
                 msg.contains("`id`")
                     && msg.contains("entry_id=\"F-3\"")
@@ -941,7 +942,7 @@ mod tests {
         // The fields an action reads still resolve beside a stray one.
         let out = resolved(
             &ctx,
-            json!({"action": "move", "id": "conventions", "dst_id": "conventions"}),
+            json!({"action": "gather", "id": "conventions", "dst_id": "conventions"}),
         )
         .unwrap();
         assert_eq!(
@@ -1010,7 +1011,7 @@ mod tests {
         let ctx = ctx_with_rows(&root, &[("id-conv", "conventions.md")], true);
 
         for text in ["[[other/conventions:F-3]]", "other/conventions:F-3"] {
-            let msg = refusal(&ctx, json!({"action": "move", "id": text}));
+            let msg = refusal(&ctx, json!({"action": "gather", "id": text}));
             assert!(msg.starts_with("`id`"), "{msg}");
             assert!(!msg.contains("id=\"[[other/conventions]]\""), "{msg}");
             assert!(
@@ -1021,7 +1022,7 @@ mod tests {
             );
             // The bare key it names for this repository's document is one that resolves.
             assert_eq!(
-                resolved(&ctx, json!({"action": "move", "id": "[[conventions]]"})).unwrap()["id"],
+                resolved(&ctx, json!({"action": "gather", "id": "[[conventions]]"})).unwrap()["id"],
                 "id-conv"
             );
         }
@@ -1293,12 +1294,12 @@ mod tests {
         let before = trace(&ctx, &root.join("probe.md"));
         assert_eq!(before.3, "sentinel");
 
-        // The three refusals of the door's resolver (`move` still resolves its key there): a key
-        // no document has, a path, and an entry.
+        // The three refusals of the door's resolver (`gather` is the write that still resolves its
+        // key there): a key no document has, a path, and an entry.
         for args in [
-            json!({"action": "move", "id": "nothing-has-this-key", "new_rel_path": "x.md"}),
-            json!({"action": "move", "id": "docs/not-a-key.md", "new_rel_path": "x.md"}),
-            json!({"action": "move", "id": "[[probe:F-1]]", "new_rel_path": "x.md"}),
+            json!({"action": "gather", "id": "nothing-has-this-key"}),
+            json!({"action": "gather", "id": "docs/not-a-key.md"}),
+            json!({"action": "gather", "id": "[[probe:F-1]]"}),
         ] {
             let err = Artifact
                 .call(&ctx, args.clone())
@@ -1328,15 +1329,6 @@ mod tests {
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap();
         rows
-    }
-
-    /// The number of event rows.
-    fn event_count(ctx: &ToolContext) -> i64 {
-        ctx.catalog
-            .lock()
-            .conn
-            .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
-            .unwrap()
     }
 
     /// E4c2-R8 (bug 75cf05ec401150d3): each string of `event.also_mutates` of `event_create` names
@@ -1397,38 +1389,21 @@ mod tests {
     }
 
     /// Bug 9cc05c1207754967 (ruling P17): a file moved without `doc(move)` and before a reindex
-    /// leaves one old-catalog row with its key, at the old path. A key-resolving write by that key
-    /// (`move`: the writers resolve over the derived index and never read the old row) is refused
-    /// with the `reindex` remedy and records nothing. A read by the key still reaches the row
-    /// (`get` reports the missing file in `body_error`). Once a file is at the row's path again,
-    /// the key resolves for a write too.
+    /// leaves one old-catalog row with its key, at the old path. A read by that key still reaches
+    /// the row: `get` reports the missing file in `body_error`, and `gather` resolves the key at the
+    /// door, which refuses no read for a gone file. The writers resolve over the derived index and
+    /// never read the old row, so none of them is asked here.
     #[tokio::test]
-    async fn a_write_by_a_key_whose_one_old_row_has_no_file_is_refused_with_the_reindex_remedy() {
+    async fn a_read_by_a_key_whose_one_old_row_has_no_file_still_reaches_the_row() {
         let (_tmp, root, ctx) = fixture();
         make(&ctx, "src.md", "## Src\n\nx\n").await;
         let stale = make(&ctx, "old/plan.md", "## P\n\nx\n").await;
         std::fs::rename(root.join("old/plan.md"), root.join("plan.md")).unwrap();
-        let links_before = link_rows(&ctx, &root);
 
-        let move_plan = json!({"action": "move", "id": "plan", "new_rel_path": "docs/plan.md"});
-        let err = Artifact
-            .call(&ctx, move_plan.clone())
-            .await
-            .expect_err("a write by the key of a row with no file must be refused");
-        let rec = err
-            .downcast_ref::<LibrarianRecoverableError>()
-            .unwrap_or_else(|| panic!("not recoverable: {err:#}"));
-        assert_eq!(
-            rec.message,
-            "`id`: the key `plan` names a catalogued document whose file old/plan.md is not on \
-             disk; if it was moved or deleted, run librarian(action=\"reindex\") and retry, or \
-             pass the 16-hex id of the document you mean"
-        );
-        assert_eq!(event_count(&ctx), 0, "no event was recorded");
-        assert_eq!(mutates_edges(&ctx), Vec::<String>::new());
-        assert_eq!(link_rows(&ctx, &root), links_before, "no link was written");
+        let door = resolved(&ctx, json!({"action": "gather", "id": "plan"}))
+            .unwrap_or_else(|e| panic!("a read by key of a row with no file: {e:#}"));
+        assert_eq!(door["id"], json!(stale), "{door}");
 
-        // A read by the key still reaches the row, as before the guard.
         let got = Artifact
             .call(&ctx, json!({"action": "get", "id": "plan"}))
             .await
@@ -1440,12 +1415,6 @@ mod tests {
                 .is_some_and(|e| e.contains("No such file")),
             "{got}"
         );
-
-        // Control: with a file at the row's path again, the door resolves the key for a write.
-        std::fs::rename(root.join("plan.md"), root.join("old/plan.md")).unwrap();
-        let door = resolved(&ctx, move_plan)
-            .unwrap_or_else(|e| panic!("a write by key once the file is back: {e:#}"));
-        assert_eq!(door["id"], json!(stale), "{door}");
     }
 
     /// M11: an `event` that is not an object, an `also_mutates` that is not an array, and an item
@@ -1899,14 +1868,12 @@ mod tests {
             "precondition: the old catalog does not know the document"
         );
     }
-    /// Review Focus 6 (E4c2-R6): a key of a verb that still resolves it over the old catalog
-    /// (`move`) is refused when the old catalog holds a stale row with that key beside the live
-    /// one, holds no row with it, or holds one row whose file is gone (bug 9cc05c1207754967), even
-    /// when the derived index holds the key once. Each refusal is the old resolver's, with the
-    /// remedy of a checkout that keeps no rows and the 16-hex id. The key fields of every action
-    /// of `DERIVED_WRITE_ACTIONS` reach their verb unresolved.
+    /// Review Focus 6 (E4c2-R6): a key of a write action in `DERIVED_WRITE_ACTIONS` (`move` included)
+    /// reaches its verb unresolved when the derived index holds the key once, whatever the old
+    /// catalog holds for it: a stale row beside the live one, no row, or one row whose file is
+    /// gone (bug 9cc05c1207754967). The verb resolves it over the index and reads no old row.
     #[test]
-    fn a_write_by_a_derived_unique_key_is_refused_while_its_old_rows_are_two_none_or_gone() {
+    fn a_write_by_a_derived_unique_key_reaches_its_verb_whatever_its_old_rows_are() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let live = id_at(&root, "docs/plan.md");
         let stale = id_at(&root, "docs/old/plan.md");
@@ -1945,34 +1912,6 @@ mod tests {
             }
         }
 
-        // E6b-R25: this solo checkout keeps no old-catalog rows, so the remedy a new row can
-        // clear names the step that needs none.
-        let remedy = crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
-        assert_eq!(
-            refusal(&with_stale, json!({"action": "move", "id": "plan"})),
-            format!(
-                "`id`: the key `plan` does not name one document: the key plan is held by \
-                 2 documents (docs/old/plan.md, docs/plan.md); rename all but one, or \
-                 exclude a subtree in .codescout/key-space.toml; name the one you mean by \
-                 its 16-hex id instead, and if one of these files was moved or deleted, \
-                 {remedy}"
-            ),
-        );
-        assert_eq!(
-            refusal(&no_row, json!({"action": "move", "id": "plan"})),
-            format!(
-                "`id`: no catalogued document of this repository has the key `plan`; if \
-                 the file exists, {remedy}, or pass its 16-hex id"
-            ),
-        );
-        assert_eq!(
-            refusal(&lone_stale, json!({"action": "move", "id": "plan"})),
-            format!(
-                "`id`: the key `plan` names a catalogued document whose file \
-                 docs/old/plan.md is not on disk; if it was moved or deleted, {remedy}, \
-                 or pass the 16-hex id of the document you mean"
-            ),
-        );
         // `gather` reads, and it resolves over the old catalog on the derived path too: a read is
         // not refused for the gone file.
         assert_eq!(
@@ -2001,12 +1940,11 @@ mod tests {
     }
 
     /// E6b-R25: on a checkout whose old-catalog rows are not kept, the R14 verbs that resolve a key
-    /// through the old resolver (`move`, `gather`) refuse a key with no row naming the step that
-    /// needs no row, never "run reindex and retry" alone: a reindex makes no row there. Nothing is
-    /// written.
+    /// through the old resolver (`gather`) refuse a key with no row naming the step that needs no
+    /// row, never "run reindex and retry" alone: a reindex makes no row there. Nothing is written.
     // mutation: drop the `old_rows_maintained` arm of `resolve_one` (the remedy is then reindex's).
     #[tokio::test]
-    async fn move_and_gather_by_key_on_a_stopped_checkout_name_a_step_not_reindex() {
+    async fn gather_by_key_on_a_stopped_checkout_names_a_step_not_reindex() {
         use crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
         use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, plain};
 
@@ -2018,10 +1956,7 @@ mod tests {
         );
         let before = catalog_snapshot(&ctx, &root);
 
-        for args in [
-            json!({"action": "move", "id": "plan", "new_rel_path": "docs/moved.md"}),
-            json!({"action": "gather", "id": "[[plan]]"}),
-        ] {
+        for args in [json!({"action": "gather", "id": "[[plan]]"})] {
             let (message, _) = doc_refusal(&ctx, args.clone()).await;
             assert_eq!(
                 message,
@@ -2041,15 +1976,15 @@ mod tests {
             );
         }
         assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
-        assert!(root.join("docs/plan.md").exists() && !root.join("docs/moved.md").exists());
+        assert!(root.join("docs/plan.md").exists());
     }
 
     /// E6b-R25, E7c-1 R4: on a checkout whose old-catalog rows are not kept, a hex id with no row
-    /// is refused by `move` and `gather` with the plain reason and a step that needs no row, and
-    /// nothing is written. The step is named per verb.
+    /// is refused by `gather` with the plain reason and a step that needs no row, and nothing is
+    /// written.
     // mutation: make `old_row::refuse_rowless_if_stopped` answer `Ok(())` always.
     #[tokio::test]
-    async fn move_and_gather_by_hex_with_no_row_on_a_stopped_checkout_name_a_step() {
+    async fn gather_by_hex_with_no_row_on_a_stopped_checkout_names_a_step() {
         use crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
         use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, plain};
 
@@ -2058,13 +1993,7 @@ mod tests {
         let ctx = derived_ctx(plain(&root), &[]);
         let before = catalog_snapshot(&ctx, &root);
 
-        for (action, args) in [
-            (
-                "move",
-                json!({"action": "move", "id": hex, "new_rel_path": "docs/moved.md"}),
-            ),
-            ("gather", json!({"action": "gather", "id": hex})),
-        ] {
+        for (action, args) in [("gather", json!({"action": "gather", "id": hex}))] {
             let (message, hint) = doc_refusal(&ctx, args.clone()).await;
             assert_eq!(
                 message,
@@ -2088,7 +2017,7 @@ mod tests {
             assert!(hint.contains("`git mv`") && hint.contains("`codescout box repoint`"));
         }
         assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
-        assert!(root.join("docs/plan.md").exists() && !root.join("docs/moved.md").exists());
+        assert!(root.join("docs/plan.md").exists());
     }
 
     /// E6b-R25 applies only where rows are not kept: on a checkout that keeps them (an opted-in
@@ -2110,21 +2039,15 @@ mod tests {
         // The answers to a hex id `hex` with no row, by action.
         async fn hex_answers(ctx: &ToolContext, hex: &str) -> Vec<String> {
             let mut out = Vec::new();
-            for args in [
-                json!({"action": "move", "id": hex, "new_rel_path": "docs/moved.md"}),
-                json!({"action": "gather", "id": hex}),
-            ] {
+            for args in [json!({"action": "gather", "id": hex})] {
                 out.push(doc_refusal(ctx, args).await.0);
             }
             out
         }
         let expected_hex = |hex: &str| {
-            vec![
-                format!("unknown id `{hex}`"),
-                format!(
-                    "no augmentation for artifact '{hex}' — call doc(action=\"augment\") first"
-                ),
-            ]
+            vec![format!(
+                "no augmentation for artifact '{hex}' — call doc(action=\"augment\") first"
+            )]
         };
 
         // A mixed umbrella's opted-in member: opted in, rows kept.
@@ -2136,10 +2059,7 @@ mod tests {
             &ctx, &root
         ));
         let before = catalog_snapshot(&ctx, &root);
-        for args in [
-            json!({"action": "move", "id": "plan", "new_rel_path": "docs/moved.md"}),
-            json!({"action": "gather", "id": "plan"}),
-        ] {
+        for args in [json!({"action": "gather", "id": "plan"})] {
             assert_eq!(
                 doc_refusal(&ctx, args.clone()).await.0,
                 no_key("plan"),
@@ -2176,12 +2096,9 @@ mod tests {
         ));
         let before = catalog_snapshot(&ctx, &plain_root);
         assert_eq!(
-            doc_refusal(
-                &ctx,
-                json!({"action": "move", "id": "nothing-has-this", "new_rel_path": "x.md"})
-            )
-            .await
-            .0,
+            doc_refusal(&ctx, json!({"action": "gather", "id": "nothing-has-this"}))
+                .await
+                .0,
             no_key("nothing-has-this"),
         );
         let hex = "0123456789abcdef";
@@ -2235,6 +2152,7 @@ mod tests {
             DERIVED_WRITE_ACTIONS.as_slice(),
             [
                 "update",
+                "move",
                 "delete",
                 "append_entry",
                 "event_create",
@@ -2244,9 +2162,9 @@ mod tests {
                 "rekey_prefix"
             ]
         );
-        // An action outside the list resolves at the door (`move` stays on the old resolver).
+        // An action outside the list resolves at the door (`gather` stays on the old resolver).
         assert_eq!(
-            resolved(&open, json!({"action": "move", "id": "plan"})).unwrap()["id"],
+            resolved(&open, json!({"action": "gather", "id": "plan"})).unwrap()["id"],
             json!(live)
         );
 
@@ -2713,7 +2631,7 @@ mod tests {
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
     /// the derived index, where the old resolver refuses a key of a document it has no row for. An
     /// action that is not in the list is resolved by the old resolver in a derived context too: that
-    /// holds for `move`; the actions that have a derived arm are in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
+    /// holds for `gather`; the actions that have a derived arm are in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
     /// (the pin below then fails, and its author moves the action's assertion to the listed half).
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {
@@ -2756,7 +2674,7 @@ mod tests {
         // row for the document, the old resolver gives it in a derived context too.
         let row = [("id-plan", abs(&root, "docs/plan.md"))];
         let derived_with_row = ctx_at(&root, &row, true);
-        let action = "move";
+        let action = "gather";
         assert!(
             !DERIVED_READ_ACTIONS.contains(&action) && !DERIVED_WRITE_ACTIONS.contains(&action),
             "{action} is listed: move its assertion here to the listed half, with its own test"

@@ -1150,6 +1150,10 @@ mod link_derived_tests;
 #[cfg(test)]
 mod rekey_prefix_derived_tests;
 
+/// `doc(move)` as a file rename behind the write guard: no old-catalog row, no id, no graft.
+#[cfg(test)]
+mod mv_derived_tests;
+
 /// `get` on a lifecycle collection readme: the entry table (see `get_table`).
 #[cfg(test)]
 mod get_table_tests;

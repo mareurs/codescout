@@ -3,7 +3,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::ToolContext;
-use crate::librarian::catalog::artifact;
 use crate::util::fs::to_forward_slash;
 
 #[derive(Deserialize)]
@@ -373,6 +372,20 @@ fn destination_occupied(new_rel_path: &str) -> anyhow::Error {
     ))
 }
 
+/// Rename a document's file and re-point the `[[old-key]]` citations of the other documents.
+///
+/// A file operation behind the write guard ([`derived_checkout_for_write`](super::derived_checkout_for_write)
+/// refuses a checkout that has not opted in, before any change). `id` is the document's key (bare or
+/// `[[repo/key]]`), resolved over the checkout's derived index; the file is `<git root>/<rel_path>` of
+/// the session's own checkout, and a linked-worktree session moves its worktree's file. No old-catalog
+/// row is read or made, the file's bytes are not changed, and the answer names no 16-hex id.
+///
+/// Every refusal comes before the rename: a destination that is spelled outside the repository, or
+/// reaches outside it through a link, or exists; a source in a directory that is a link out of the
+/// repository; a file that cannot be read as text; a `fixed` or `mitigated` bug moved under `archive/`
+/// without its fix anchor; a destination that is one of codescout's protected config files. The rename
+/// publishes without replacing, so a file that appears at the destination after the check is refused
+/// with the file still at the source.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a = parse_args(args)?;
 
@@ -393,372 +406,95 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         )));
     }
 
-    // E6b-R25: a hex id with no row, on a checkout whose rows are not kept, is refused with the
-    // plain reason (the upkeep rule opens git, so it is asked with no catalog lock held, and only
-    // once the row is missing). A checkout that keeps rows gives "unknown id" below.
-    if artifact::get(&ctx.catalog.lock(), &a.id)?.is_none() {
-        super::old_row::refuse_rowless_if_stopped(ctx, "move", &a.id)?;
+    let project = super::derived_checkout_for_write(ctx)?;
+    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
+
+    // `new_rel_path` is relative to the repository root, the same root the index's `rel_path` is.
+    let root_path = project.git_root.clone();
+    let old_full = target.abs_path.clone();
+    let new_full = root_path.join(&a.new_rel_path);
+    let roots = super::managed_roots(ctx);
+
+    // Spelling is checked above; RESOLUTION is checked here. `esc/sub/moved.md` with `esc` a link out
+    // of the repository passed the spelling check, and `create_dir_all` built `sub` outside, `rename`
+    // moved the document there and `moved: true` came back (measured). The SOURCE is the mirror: a
+    // file below a link directory would have the OUTSIDE file renamed into the repository. Both go
+    // through the SAME decision `doc(update)` and `doc(delete)` make (`util::door_root`), before
+    // anything is created.
+    crate::librarian::util::refuse_catalogued_path_outside_repo(&roots, &new_full, "move to")?;
+    if let Some(src_parent) = old_full.parent() {
+        crate::librarian::util::refuse_catalogued_dir_outside_repo(
+            &roots,
+            src_parent,
+            "move from",
+        )?;
     }
 
-    // The catalog guard lives in an EXPLICIT BLOCK, and the block is the fix rather
-    // than a tidy-up. `refile` below is `async`, and this guard is a
-    // `parking_lot::MutexGuard` -- not `Send`, so holding it across that `.await`
-    // does not compile. `drop(cat)` does NOT satisfy that: the binding stays in
-    // scope for the generator's state machine even once moved, so only ending the
-    // scope works. The `Send` error is the surface symptom; the substance is that
-    // `SqliteVecArtifactStore::refile` re-acquires THIS mutex, and parking_lot's is
-    // not reentrant -- so a version that merely silenced the compiler would hang
-    // that backend on every move.
-    let (old_full, new_full, new_id, root_path, id_repair_error) = {
-        let cat = ctx.catalog.lock();
-        let row = artifact::get(&cat, &a.id)?.ok_or_else(|| {
-            super::LibrarianRecoverableError::new(format!("unknown id `{}`", a.id))
+    if new_full.exists() {
+        return Err(destination_occupied(&a.new_rel_path));
+    }
+
+    // The content is read BEFORE anything moves, and a file that cannot be read as text is refused
+    // here: the archive guard and the protected-file guard below judge it. Through the read door: a
+    // file that resolves outside its repository is refused before anything moves.
+    let content_before = crate::librarian::read_door::ReadDoor::new(roots.clone())
+        .text(&old_full)
+        .map_err(|e| match e {
+            crate::librarian::read_door::ReadError::Refused(r) => r,
+            crate::librarian::read_door::ReadError::Io(e) => {
+                super::LibrarianRecoverableError::with_hint(
+                    format!(
+                        "refusing to move `{}`: cannot read it as UTF-8 text ({e})",
+                        target.rel_path
+                    ),
+                    "Nothing was moved. Make the file readable text and repeat the call.",
+                )
+            }
         })?;
 
-        // Fork-on-first-write gate: a worktree session may not move an artifact
-        // that belongs to the main checkout — that would rename the shared
-        // file/row out from under the main checkout. Merge first, or run from
-        // the main checkout.
-        if let Some(cp) = ctx.current_project.as_deref() {
-            if super::worktree::is_main_checkout_artifact(cp, &row.abs_path) {
-                return Err(super::LibrarianRecoverableError::new(
-                "refused from a worktree session: this artifact belongs to the main checkout. \
-                 Merge the worktree (librarian action=\"merge_worktree\") or run this from the main checkout.",
-            ));
-            }
-        }
+    // Moving a `fixed`/`mitigated` bug under `archive/` takes it out of doctor's
+    // `terminal_status_without_fix_anchor` (which skips archive paths) exactly as
+    // `update`'s flip to `archived` does, so the same guard runs here, over the kind and the status
+    // of the document's row in the derived index. A record already under `archive/` was already
+    // outside that check, so a move within it is not guarded.
+    // docs/issues/archive/2026-09-28-archived-without-fix-provenance-is-unchecked.md
+    if super::doctor::in_archive_dir(&new_full) && !super::doctor::in_archive_dir(&old_full) {
+        super::doctor::refuse_unanchored_archive(
+            &target.row.kind,
+            &target.row.status,
+            &content_before,
+            "move",
+        )?;
+    }
 
-        // Find the managed root that contains this artifact — a workspace
-        // `[[roots]]` entry or the active project. `new_rel_path` is interpreted
-        // relative to that root. See `super::managed_roots`. The SAME function the door
-        // uses (`util::managed_base`): it also names a root for a row spelled through a link to
-        // the project (`home/proj/x.md` against a root of `data/proj`), which the purely lexical
-        // `containing_root` did not, so `doc(update)` wrote such a row and `doc(move)` said "no
-        // managed root contains" it.
-        let roots = super::managed_roots(ctx);
-        let root_path =
-            crate::librarian::util::managed_base(&roots, &row.abs_path).ok_or_else(|| {
-                super::LibrarianRecoverableError::new(format!(
-                    "artifact '{}' is outside every managed root — refusing to move {}",
-                    a.id,
-                    row.abs_path.display()
-                ))
-            })?;
+    // A move carries the file's bytes to the destination without passing through
+    // `atomic_write`, so the guard on codescout's own config files has to be asked here
+    // too: otherwise a markdown file holding `[security] profile = "root"` could be moved
+    // onto `.codescout/project.toml` (measured: it landed).
+    crate::config::protected_files::check_write(&new_full, &content_before)
+        .map_err(|msg| anyhow::anyhow!(msg))?;
 
-        let old_full = row.abs_path.clone();
-        let new_full = root_path.join(&a.new_rel_path);
+    if let Some(parent) = new_full.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
 
-        // Spelling is checked above; RESOLUTION is checked here. `esc/sub/moved.md` with `esc` a
-        // link out of the repository passed the spelling check, and `create_dir_all` built `sub`
-        // outside, `rename` moved the document there and `moved: true` came back (measured).
-        // The SOURCE is the mirror: a row below a link directory would have the OUTSIDE file
-        // renamed into the repository. The leaf may be a link (a rename moves the link itself),
-        // so the source is checked through its parent. Both before anything is created. Both go
-        // through the SAME decision `doc(update)` and `doc(delete)` make (`util::door_root`): the
-        // id repair that follows the move writes through that door, so a destination it would
-        // refuse must be refused HERE, while nothing has moved. (Judged against the managed root
-        // alone, a destination below a nested repository's link back into the superproject passed
-        // here, the file was renamed, and the repair was then refused: a half-done move.)
-        crate::librarian::util::refuse_catalogued_path_outside_repo(&roots, &new_full, "move to")?;
-        if let Some(src_parent) = old_full.parent() {
-            crate::librarian::util::refuse_catalogued_dir_outside_repo(
-                &roots,
-                src_parent,
-                "move from",
-            )?;
-        }
-        // A link whose target does not exist cannot be moved: the id repair that follows the
-        // move reads through it and fails with ENOENT, after the link has already moved and
-        // before the catalog row has. Refused up front, for relative and absolute targets alike.
-        if std::fs::read_link(&old_full).is_ok() && std::fs::metadata(&old_full).is_err() {
-            return Err(super::LibrarianRecoverableError::with_hint(
-                format!(
-                    "refusing to move `{}`: it is a dangling symbolic link (its target does not exist)",
-                    old_full.display()
-                ),
-                "Nothing was moved. Repair or remove the link first, or move the file it should point at.",
-            ));
-        }
-        // `rename` moves a LINK without retargeting it, so a link whose target is spelled
-        // RELATIVELY resolves against the new directory. It still means the same file when both
-        // directories reach the target the same way (`a/x.md -> ../real/x.md` moved to `b/x.md`),
-        // and dangles, or silently names ANOTHER file, when they do not (the id repair's read then
-        // failed with ENOENT after the move, leaving the move half done). The first version
-        // refused any relative link whose directory changed, which also refused the former; this
-        // compares where the target lands from each directory.
-        if old_full.parent() != new_full.parent() {
-            if let (Ok(target), Some(old_dir), Some(new_dir)) = (
-                std::fs::read_link(&old_full),
-                old_full.parent(),
-                new_full.parent(),
-            ) {
-                if target.is_relative()
-                    && crate::librarian::util::link_target_landing(old_dir, &target)
-                        != crate::librarian::util::link_target_landing(new_dir, &target)
-                {
-                    return Err(super::LibrarianRecoverableError::with_hint(
-                        format!(
-                            "refusing to move `{}`: it is a symbolic link with the RELATIVE target `{}`, \
-                             and a move does not retarget a link, so from `{}` it would not resolve to \
-                             the file it names now",
-                            old_full.display(),
-                            target.display(),
-                            new_dir.display()
-                        ),
-                        "Nothing was moved. Move it within its own directory, to a directory from which \
-                         the same relative target reaches the same file, or replace the link with \
-                         one whose target is absolute, or move the file it points at.",
-                    ));
-                }
-            }
-        }
-
-        if new_full.exists() {
-            // A destination that exists WHILE THIS ID'S OWN OLD PATH DOES NOT is a
-            // half-completed move, not an occupied path. `mv` renames before it re-keys the
-            // catalog, so a failure in between leaves the artifact at the destination with
-            // the row still naming the old one — and the two states want OPPOSITE remedies.
-            // The discriminator was already in scope (`row.abs_path`, read above) and simply
-            // not consulted, which is why the refusal used to send that caller to delete the
-            // artifact's only surviving copy.
-            // docs/issues/archive/2026-09-15-a-half-completed-move-is-refused-with-a-remedy-that-deletes-the-artifact.md
-            if !old_full.exists() {
-                return Err(super::LibrarianRecoverableError::with_hint(
-                    format!(
-                        "destination '{}' already exists, and this artifact's own recorded \
-                         path '{}' does not — a previous move of this id renamed the file \
-                         and then failed before the catalog caught up",
-                        a.new_rel_path,
-                        old_full.display()
-                    ),
-                    format!(
-                        "The file at the destination IS this artifact, and it is the only \
-                         copy — do NOT remove it. To finish the move, put it back at '{}' \
-                         and re-run this call: the catalog row still points there, so the \
-                         move then completes with its history graft intact. \
-                         `librarian(action=\"doctor\")` reports this same state as \
-                         `missing_file` against the old path.",
-                        old_full.display()
-                    ),
-                ));
-            }
+    // Published without replacing: `std::fs::rename` replaces whatever is at the destination, and a
+    // file can appear there after the `exists` check above (a concurrent `doc(create)` or a
+    // hand-made file). `rename_no_clobber` links, then removes the old name, so an occupied
+    // destination is refused with the file still at the source. A failed removal of the old name
+    // takes the link back, so the file is at one path unless that rollback fails too (the error then
+    // says so) or the process dies between the link and the remove. On a file system without hard
+    // links `rename_no_clobber` falls back to check-then-rename, which a concurrent creator can race.
+    // Windows: the link step is `CreateHardLinkW`; whether it links a symlink source itself or
+    // follows it is unverified (the Unix `linkat` does not follow).
+    if let Err(e) = crate::util::fs::rename_no_clobber(&old_full, &new_full) {
+        if e.kind() == std::io::ErrorKind::AlreadyExists
+            && std::fs::symlink_metadata(&new_full).is_ok()
+        {
             return Err(destination_occupied(&a.new_rel_path));
         }
-
-        // The content is read BEFORE anything moves, and a file that cannot be read as text is
-        // refused here. It used to be read only by the id repair AFTER the rename, so a file the
-        // repair could not read (mode 000, invalid UTF-8, a link to a directory, a row that is a
-        // directory) was renamed and the catalog row kept the old path: a half-done move, measured
-        // four ways. A rename does not change the content, so what is read here is what the repair
-        // and the row's digest need afterwards. Through the read door: a row whose file resolves
-        // outside its repository is refused here, before anything moves (a move re-keys the row
-        // from its content, which the librarian does not read through such a link).
-        let content_before = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
-            .text(&old_full)
-            .map_err(|e| match e {
-                crate::librarian::read_door::ReadError::Refused(r) => r,
-                crate::librarian::read_door::ReadError::Io(e) => {
-                    super::LibrarianRecoverableError::with_hint(
-                        format!(
-                            "refusing to move `{}`: cannot read it as UTF-8 text ({e})",
-                            old_full.display()
-                        ),
-                        "Nothing was moved. A move re-keys the document and repairs its frontmatter `id:`, \
-                         which needs its content; make the file readable text (or fix the row that names \
-                         a directory or a link to one) and re-run.",
-                    )
-                }
-            })?;
-
-        // Moving a `fixed`/`mitigated` bug under `archive/` takes it out of doctor's
-        // `terminal_status_without_fix_anchor` (which skips archive paths) exactly as
-        // `update`'s flip to `archived` does, so the same guard runs here. A record already
-        // under `archive/` was already outside that check, so a move within it is not guarded.
-        // docs/issues/archive/2026-09-28-archived-without-fix-provenance-is-unchecked.md
-        if super::doctor::in_archive_dir(&new_full) && !super::doctor::in_archive_dir(&old_full) {
-            super::doctor::refuse_unanchored_archive(
-                &row.kind,
-                &row.status,
-                &content_before,
-                "move",
-            )?;
-        }
-
-        // A move carries the file's bytes to the destination without passing through
-        // `atomic_write`, so the guard on codescout's own config files has to be asked here
-        // too: otherwise a markdown file holding `[security] profile = "root"` could be moved
-        // onto `.codescout/project.toml` (measured: it landed).
-        crate::config::protected_files::check_write(&new_full, &content_before)
-            .map_err(|msg| anyhow::anyhow!(msg))?;
-
-        if let Some(parent) = new_full.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        // Published without replacing: `std::fs::rename` replaces whatever is at the destination,
-        // and a file can appear there after the `exists` check above (a concurrent `doc(create)`
-        // or a hand-made file). `rename_no_clobber` links, then removes the old name, so an
-        // occupied destination is refused with the file still at the source, the row untouched
-        // and nothing re-keyed. A failed removal of the old name takes the link back, so the file
-        // is at one path unless that rollback fails too (the error then says so) or the process
-        // dies between the link and the remove; that error propagates as the move's did. On a
-        // file system without hard links `rename_no_clobber` falls back to check-then-rename,
-        // which a concurrent creator can race.
-        // Windows: the link step is `CreateHardLinkW`; whether it links a symlink source itself
-        // or follows it is unverified (the Unix `linkat` does not follow).
-        if let Err(e) = crate::util::fs::rename_no_clobber(&old_full, &new_full) {
-            if e.kind() == std::io::ErrorKind::AlreadyExists
-                && std::fs::symlink_metadata(&new_full).is_ok()
-            {
-                return Err(destination_occupied(&a.new_rel_path));
-            }
-            return Err(e.into());
-        }
-
-        let now = chrono::Utc::now().timestamp_millis();
-
-        // Catalog identity is `id == artifact_id_from_abs(abs_path)` — stated in
-        // `doctor.rs` and relied on by `migrate_v6`'s implicit id migration. Keeping
-        // the old id while rewriting `abs_path` leaves that invariant broken, and the
-        // next reindex's `artifact::upsert` pre-clean (`DELETE FROM artifact WHERE
-        // abs_path=? AND id != ?`) deletes the row — cascading its events, links,
-        // observations and augmentation away, silently and later.
-        //
-        // So do what `doctor`'s `reseat_worktree` does for the same situation: seed a
-        // row at the path-derived id, then graft the history across and drop the old
-        // row. `graft_rows` re-points `artifact_link` on BOTH endpoints, so a
-        // `worktree_of` lineage edge survives whether it was the shadow or the main
-        // twin that moved.
-        // docs/issues/archive/2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events.md
-        let new_id = crate::librarian::ids::artifact_id_from_abs(&new_full);
-
-        // The file's own `id:` now asserts an identity this move just invalidated.
-        // Repair it here, in the same call, because nothing downstream can: every
-        // write path into a managed artifact refuses one (`edit_file`'s markdown and raw
-        // routes both guard on the frontmatter id; `doc(update)`'s `extra`
-        // writes custom keys but never `id`), so a later repair pass has no route to
-        // the file. BL-23.
-        // BEST-EFFORT, as the function's doc always said, and now actually so: the content was read
-        // before the move, so what can still fail here is the WRITE (a read-only file, a full
-        // disk, the door refusing a path that changed under us). That must not leave the file moved
-        // and the row not, so a failure is reported (`id_repair_error`) and the move completes with
-        // the file's real, unrepaired content; `doctor` reports the stale `id:` as
-        // `frontmatter_id_mismatch`. It used to be returned as an error after the move.
-        // `Some(content_before.clone())` saves a second read: a move does not change the bytes,
-        // so passing `None` (re-read from the new path) gives the same answer unless something
-        // writes the file in between. A mutant of that argument is equivalent for that reason.
-        let (content, id_repair_error) =
-            match repair_frontmatter_id(&roots, &new_full, &new_id, Some(content_before.clone())) {
-                Ok(c) => (c, None),
-                Err(e) => {
-                    let said = match e.downcast_ref::<super::LibrarianRecoverableError>() {
-                        Some(refusal) => refusal.message.clone(),
-                        None => format!("{e:#}"),
-                    };
-                    tracing::warn!(
-                        "move: frontmatter id of {} left unrepaired: {said}",
-                        new_full.display()
-                    );
-                    (content_before, Some(said))
-                }
-            };
-
-        // Both derived AFTER the repair. A digest taken before it describes a file
-        // that no longer exists on disk, which leaves the row looking dirty on every
-        // subsequent walk.
-        let file_mtime = std::fs::metadata(&new_full)
-            .ok()
-            .and_then(|m| {
-                m.modified().ok().and_then(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .ok()
-                        .map(|d| d.as_millis() as i64)
-                })
-            })
-            .unwrap_or(now);
-        let file_sha256 = crate::librarian::util::sha_of_bytes(content.as_bytes());
-
-        let updated_row = crate::librarian::catalog::artifact::ArtifactRow {
-            id: new_id.clone(),
-            abs_path: new_full.clone(),
-            updated_at: now,
-            file_mtime,
-            file_sha256,
-            ..row.clone()
-        };
-        artifact::upsert(&cat, &updated_row)?;
-
-        // Owned: the citation scan below, outside this block, needs the root. (`managed_base`
-        // already returns an owned path, so no clone is needed here.)
-        (old_full, new_full, new_id, root_path, id_repair_error)
-    };
-
-    // Re-file the artifact's chunk vectors onto the new id, BETWEEN the upsert
-    // and the graft. Both neighbours are load-bearing: before the upsert the new
-    // artifact row does not exist and sqlite's FK rejects the re-point; after the
-    // graft the old row is gone and there is nothing left to re-point.
-    //
-    // A move is a RE-KEY, so re-filing rather than deleting is the whole point —
-    // the bytes did not change, and dropping the vectors would take the artifact
-    // out of semantic search until someone ran a `reembed`, trading one silent
-    // degradation for another. This is a payload/join-row write on both backends;
-    // nothing is re-embedded.
-    //
-    // Until 2026-09-04 neither backend did anything here, and they failed in
-    // OPPOSITE directions: Qdrant stranded the vectors under the dead id (7
-    // orphan artifacts / 126 points measured on this checkout), while sqlite let
-    // the graft's FK cascade delete the chunk rows and the
-    // artifact_vec_v2_cascade_delete trigger take their vectors with them.
-    // docs/issues/archive/2026-09-04-artifact-vector-delete-has-no-production-caller-so-every-archive-strands-its-vectors.md
-    let (vectors_refiled, vectors_refile_error) = {
-        // The guard is already gone — the block above ended its scope, which is what
-        // makes this `.await` legal at all. Nothing to drop here.
-        if new_id != a.id {
-            match ctx.artifact_store.as_ref() {
-                // A store that CONSTRUCTED and then failed at call time is the same
-                // operational fact as one that could not be constructed — the vector
-                // backend is down — reached by a different path. Only the second had
-                // a fallback until 2026-09-06, and `refile`'s own doc in
-                // `artifact_store.rs` already forbade the first: "a `refile` that
-                // failed there would turn a working archive into a refused one."
-                // It did. CI's `--features server-stack` lane ran without a Qdrant
-                // and red for four days, invisible to the documented gate because
-                // `server-stack` is not in `default`.
-                //
-                // So degrade rather than refuse: the catalog half is the half that
-                // matters, it is already written, and a `reindex` heals the vectors.
-                Some(store) => match store.refile(&a.id, &new_id).await {
-                    Ok(n) => (Some(n), None),
-                    Err(e) => (None, Some(format!("{e:#}"))),
-                },
-                // No backend configured (a lean build, or one that could not be
-                // constructed). Reported as null rather than 0: "no store to ask" and
-                // "asked, the artifact had none" are different facts, and a 0 here
-                // would assert the second while meaning the first.
-                None => (None, None),
-            }
-        } else {
-            (None, None)
-        }
-    };
-
-    // Re-acquired under a FRESH binding rather than assigning back to `cat`.
-    // Assigning back keeps the original binding live across the `.await` above as
-    // far as the generator analysis is concerned — which is why `drop` alone did
-    // not fix the `Send` error — so the rebind is load-bearing, not style.
-    let mut cat = ctx.catalog.lock();
-
-    // Two transactions (`upsert` autocommits, `graft_rows` runs its own IMMEDIATE
-    // tx) — same shape as `reseat_worktree`. A crash between them leaves both rows
-    // present with the history still on the old one: recoverable by re-running,
-    // not data loss.
-    let grafted = if new_id != a.id {
-        Some(crate::librarian::catalog::graft::graft_rows(
-            &mut cat, &a.id, &new_id,
-        )?)
-    } else {
-        None
-    };
+        return Err(e.into());
+    }
 
     // Scanned AFTER the move, so it reads the tree the caller is about to commit rather
     // than the one they started from, and excludes the artifact's own new path — a file
@@ -786,62 +522,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .file_stem()
             .and_then(|s| s.to_str());
 
-    // THE ID HALF OF THE SAME OBLIGATION, and it was missing for as long as the path half
-    // existed. `previous_id` and `id_changed` are reported three fields down and the tool
-    // schema tells the caller to "re-point prose citing the old one" — with no scan behind
-    // it, so one half was served and the other narrated. Both are the same call with a
-    // different needle. Measured 2026-09-10: two sessions hand-repointed a stale id forty
-    // minutes apart, the second having read this response and acted on the field that
-    // existed.
-    // docs/issues/archive/2026-09-10-doc-move-scans-for-inbound-path-citations-and-not-for-the-id-it-just-re-keyed.md
-    //
-    // KEPT SEPARATE FROM `citing_files` ON PURPOSE: the two are re-pointed differently — a
-    // path citation becomes the new path, an id citation becomes the new id — and a caller
-    // sizing a commit needs them apart. Merging them would also make any "the id list is
-    // non-empty" assertion vacuous.
-    //
-    // AND IT DOES NOT INHERIT THE SELF-EXCLUSION ABOVE — the empty `exclude` is deliberate,
-    // not an oversight. That exclusion exists because a file carrying its former SLUG in a
-    // superseded note cites itself, which is not work. The id case is the opposite: this
-    // call has already rewritten the moved file's frontmatter `id:` to the new value
-    // (`repair_frontmatter_id`, above), so the only way the new path can still match
-    // `previous_id` is that its BODY cites it — a dead 16-hex token in prose, which is
-    // precisely the population nothing else catches. `audit_doc_refs` scores a stale
-    // path-shaped token at `high`; there is no id-shaped equivalent, and `doctor`'s
-    // `frontmatter_id_mismatch` only reaches the frontmatter this call just fixed. Excluding
-    // the new path here would hide the one hit that is always genuine.
-    let citing_ids = files_mentioning(&root_path, &a.id, "");
-
     // THE KEY HALF of the same obligation: a key is the file stem (the folder, for a `README.md`), so
     // a move that changes it strands every `[[oldkey]]` citation in the corpus. Run AFTER the
-    // rename, the re-key and the graft, so that nothing in it can undo or abort the move: a file the
-    // write door refuses is reported in `key_citations_failed` and the rest are still rewritten.
-    // A path outside the managed root has no repo-relative spelling, so it has no key to rewrite.
-    let key_rewrite = match (
-        old_full.strip_prefix(&root_path),
-        new_full.strip_prefix(&root_path),
-    ) {
-        (Ok(old_rel), Ok(new_rel)) => rewrite_key_citations(
-            &super::managed_roots(ctx),
+    // rename, so that nothing in it can undo or abort the move: a file the write door refuses is
+    // reported in `key_citations_failed` and the rest are still rewritten.
+    let key_rewrite = match new_full.strip_prefix(&root_path) {
+        Ok(new_rel) => rewrite_key_citations(
+            &roots,
             &root_path,
-            &to_forward_slash(old_rel),
+            &target.rel_path,
             &to_forward_slash(new_rel),
             &new_full,
         ),
-        _ => KeyRewrite::default(),
+        Err(_) => KeyRewrite::default(),
     };
 
     Ok(json!({
-        "id": new_id,
-        // The id is derived from the path, so a move mints a new one. Reported
-        // explicitly: prose that cites the old id has to be re-pointed, and a
-        // caller that assumed stability would otherwise find out via a later
-        // `unknown id` error.
-        "previous_id": a.id,
-        // `null` when the file's frontmatter `id:` was repaired or needed no repair; a message
-        // when the repair did NOT happen after the rename (its write failed, or the file is a
-        // link and is never written through). The move itself stands.
-        "id_repair_error": id_repair_error,
         // The key half of the move (`rewrite_key_citations`). `old_key` and `new_key` are `null`
         // when that side's path has no key (a name outside `^[a-z0-9]+(-[a-z0-9]+)*$`).
         // `key_rewrite_skipped` is `null` when the rewrite ran and a reason when it was withheld,
@@ -872,56 +568,24 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .map(|(path, _)| to_forward_slash(&root_path.join(path)))
             .filter(|abs| *abs != to_forward_slash(&new_full))
             .collect::<Vec<_>>(),
-        "id_changed": grafted.is_some(),
-        "history_grafted": grafted.map(|r| json!({
-            "events": r.events_repointed,
-            "observations": r.observations_repointed,
-            "links": r.links_repointed,
-            "event_edges": r.event_edges_repointed,
-            // Both of these are here because their ABSENCE was the bug, twice. This
-            // object is a hand-picked projection, so a new `GraftReport` field does not
-            // reach a caller until someone adds a line here — and a graft that quietly
-            // dropped a table was, both times, reported by a `history_grafted` block
-            // that looked complete. `entry_reservation` rows were the first
-            // (`doc(move)` reset a ledger's id counter); outgoing `entry_cite` rows the
-            // second.
-            "entry_reservations": r.entry_reservations_folded,
-            "entry_citations": r.entry_citations_carried,
-        })),
         "old_abs_path": to_forward_slash(&old_full),
         "new_abs_path": to_forward_slash(&new_full),
-        // How many chunk vectors followed the artifact onto its new id.
-        // Reported because a re-file nobody can observe is indistinguishable
-        // from the bug it fixes: the pre-2026-09-04 behaviour also produced a
-        // clean `moved: true`. `null` means no vector backend was reachable —
-        // deliberately not 0, which would claim the artifact had none.
-        "vectors_refiled": vectors_refiled,
-        // Carried BESIDE `vectors_refiled` rather than omitted when absent, because
-        // the two fields only disambiguate as a pair. `refiled: null` alone is now
-        // two different facts: `error: null` means no backend was configured to ask,
-        // and `error: <text>` means one was asked and failed — the artifact's vectors
-        // are still filed under its dead id and a `reindex` is owed. Dropping the
-        // field on success would leave a reader inferring the difference from an
-        // absence, which is the shape this whole field family exists to avoid.
-        "vectors_refile_error": vectors_refile_error,
         // A move is a tracked DELETION plus an untracked ADDITION, so every
         // selector defined over index entries — `git add -u`, `git commit -a` —
         // enumerates only the first half and silently undoes the archive with a
         // green commit. Both paths were always reported; what the caller could not
         // read off two adjacent fields is that they must be staged TOGETHER, so the
-        // imperative is carried here rather than left to be inferred. At the catalog
-        // layer this move IS atomic — the split only becomes visible one tool call
-        // later, at the git layer, to a different observer.
+        // imperative is carried here rather than left to be inferred.
         // docs/issues/archive/2026-09-02-tracked-only-staging-commits-half-an-archive-move.md
         // The number that decides whether this archive is a ONE-file commit or a
         // thirteen-file one, and the only field here computed from the repo rather than
-        // from the catalog. Every path in it cites the location this move just
+        // from an index. Every path in it cites the location this move just
         // invalidated, and each must be re-pointed in the SAME commit: `audit_doc_refs`
         // scores a live path-shaped citation that no longer resolves at `high`, and
         // ordinary backticks are not an escape from it.
         //
         // Deliberately NOT derived from `cites` edges, and that is the whole point of the
-        // field. The catalog indexes markdown artifacts only, so a citation inside a `.rs`
+        // field. An index holds markdown documents only, so a citation inside a `.rs`
         // comment can never become an edge. Measured 2026-09-09 against
         // `docs/issues/archive/2026-09-01-peer-idle-timeout-test-is-the-third-load-sensitive-step.md`:
         // the link graph held THREE incoming `cites` and a repo scan found THIRTEEN citing
@@ -929,8 +593,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // number wrong by 4x, and a caller acting on it archives the file and reds CI on ten
         // live citations — which is the bug this field exists for, met by hand first.
         //
-        // `null` means the scan could not run, NOT that nothing cites the old path — the
-        // same distinction `vectors_refiled` draws above, for the same reason.
+        // `null` means the scan could not run, NOT that nothing cites the old path.
         "inbound_path_citations": citing_files
             .as_ref()
             .map(|f| f.iter().take(CITATION_SAMPLE).cloned().collect::<Vec<_>>()),
@@ -966,16 +629,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 .map(|(p, _)| p.clone())
                 .collect::<Vec<_>>()
         }),
-        // Carried BESIDE `inbound_citations_cleared` because the two only disambiguate as a
-        // pair — the same reason `vectors_refile_error` sits beside `vectors_refiled`.
+        // Carried BESIDE `inbound_citations_cleared` because the two only disambiguate as a pair.
         "citation_stem_preserved": stem_preserved,
-        // Same `null`-means-the-scan-could-not-run convention as its path twin above, and
-        // the same cap. A caller reads these as a pair: paths become the new path, ids
-        // become `id` from this very response.
-        "inbound_id_citations": citing_ids
-            .as_ref()
-            .map(|f| f.iter().take(CITATION_SAMPLE).cloned().collect::<Vec<_>>()),
-        "inbound_id_citation_count": citing_ids.as_ref().map(|f| f.len()),
         "stage_together": [to_forward_slash(&old_full), to_forward_slash(&new_full)],
         // Deliberately path-free. `stage_together` is relativized by
         // `path_strip::PATH_KEYS` and a prose string is not, so a path embedded here
@@ -1009,8 +664,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }))
 }
 
-/// Rewrite a moved file's frontmatter `id:` to the id the move just minted, and
-/// return the file's post-repair content.
+/// Rewrite a file's frontmatter `id:` to `new_id` (the row's id), and return the file's
+/// post-repair content. `doctor`'s `fix=repair_frontmatter_id` is the caller; `doc(move)` leaves
+/// the frontmatter alone.
 ///
 /// **Only a present 16-hex CATALOG id is rewritten**, and both halves of that matter.
 /// A file carrying no `id:` is not asserting anything false, and
@@ -1029,13 +685,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// The skip is silent here, as befits a best-effort post-rename step; `doctor` reports the
 /// condition as `frontmatter_id_is_not_a_catalog_id`.
 ///
-/// **Best-effort for the PARSE, an error for the WRITE.** Unparseable frontmatter must not abort the
-/// move and strand the catalog mid-update, so a parse failure is logged and the original content
-/// returned (the catalog still re-keys correctly and the file is left exactly as it was). A
-/// failure to READ or WRITE is returned as an error: `doctor`'s `repair_frontmatter_id` fix reports
-/// it as failed, and `doc(move)` (which reads first, before the rename, and passes the content in
-/// as `already_read`) turns a write failure into the `id_repair_error` field rather than an error,
-/// because by then the file has moved.
+/// **Best-effort for the PARSE, an error for the WRITE.** Unparseable frontmatter is logged and the
+/// original content returned (the file is left exactly as it was). A failure to READ or WRITE is
+/// returned as an error: `doctor`'s `repair_frontmatter_id` fix reports it as failed.
 ///
 /// BL-23 / `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md`
 pub(super) fn repair_frontmatter_id(
@@ -1064,7 +716,7 @@ pub(super) fn repair_frontmatter_id(
         Ok((None, _)) => false,
         Err(err) => {
             tracing::warn!(
-                "move: frontmatter unparseable at {}, leaving its id alone: {err:#}",
+                "repair_frontmatter_id: frontmatter unparseable at {}, leaving its id alone: {err:#}",
                 path.display()
             );
             false
@@ -1076,22 +728,20 @@ pub(super) fn repair_frontmatter_id(
 
     match crate::librarian::frontmatter::replace_scalar_line(&content, "id", new_id) {
         Some(rewritten) => {
-            // A link is NOT repaired: `rename` moved the link itself, and a write here would
-            // follow it to whatever it points at, possibly a file outside the repository whose
-            // `id:` it would overwrite (measured 2026-10-17 on a catalogued outward link).
-            // `write_catalogued_file`'s leaf rule refuses it, and that refusal is RETURNED, not
-            // swallowed: `doc(move)` reports it in `id_repair_error` (it used to return the
-            // content as though the repair had happened), `doctor` lists it as failed. The
-            // catalog re-key stands; the stale `id:` is `frontmatter_id_mismatch`.
+            // A link is NOT repaired: a write here would follow it to whatever it points at,
+            // possibly a file outside the repository whose `id:` it would overwrite (measured
+            // 2026-10-17 on a catalogued outward link). `write_catalogued_file`'s leaf rule
+            // refuses it, and that refusal is RETURNED, not swallowed: `doctor` lists it as
+            // failed, and the stale `id:` stays `frontmatter_id_mismatch`.
             crate::librarian::util::write_catalogued_file(roots, path, &rewritten)?;
             Ok(rewritten)
         }
         // The parser found an id the line scan could not: a shape neither anticipated
         // (a folded or flow-mapped `id`, say). Leave the file alone rather than fall
-        // back to a whole-block rewrite — the catalog re-key still stands on its own.
+        // back to a whole-block rewrite.
         None => {
             tracing::warn!(
-                "move: frontmatter declares an id at {} that is not on a plain `id:` line \
+                "repair_frontmatter_id: frontmatter declares an id at {} that is not on a plain `id:` line \
                  — left unrepaired",
                 path.display()
             );
@@ -1105,20 +755,25 @@ mod tests {
     use std::sync::Arc;
 
     use crate::librarian::{
-        catalog::{artifact, artifact::ArtifactRow, Catalog},
-        tools::{mv, TestToolContextBuilder, ToolContext},
+        catalog::artifact::ArtifactRow,
+        tools::{
+            mv,
+            testfixture::{derived_ctx, plain},
+            ToolContext,
+        },
         workspace::{Root, WorkspaceConfig},
     };
 
-    fn mk_ctx(tmp: &std::path::Path) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-
-        let row = ArtifactRow {
-            id: "aabbccdd11223344".into(),
-            abs_path: tmp.join("docs/trackers/foo.md"),
-            kind: "tracker".into(),
-            status: "active".into(),
-            title: Some("Foo Tracker".into()),
+    /// A row of the old catalog for the file `abs_path`. The derived index is what a move reads; a
+    /// row is here only so a test can name a document by its 16-hex id (a key shared by two
+    /// documents names neither) and see that a move leaves the row where it was.
+    fn old_row(id: &str, abs_path: std::path::PathBuf, kind: &str, status: &str) -> ArtifactRow {
+        ArtifactRow {
+            id: id.into(),
+            abs_path,
+            kind: kind.into(),
+            status: status.into(),
+            title: Some("Example".into()),
             owners: vec![],
             tags: vec![],
             topic: None,
@@ -1129,68 +784,40 @@ mod tests {
             file_mtime: 0,
             file_sha256: String::new(),
             confidence: 1.0,
-        };
-        artifact::upsert(&cat, &row).unwrap();
-
-        let src = tmp.join("docs/trackers/foo.md");
-        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(
-            &src,
-            "---\nid: aabbccdd11223344\nkind: tracker\n---\n# Foo\n",
-        )
-        .unwrap();
-
-        TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "test-repo".into(),
-                path: tmp.to_path_buf(),
-            })
-            .build()
+        }
     }
 
-    #[tokio::test]
-    async fn move_renames_file_and_updates_catalog() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
+    /// A context over the git checkout at `root` that has opted in (the committed ignore line), whose
+    /// derived index reads `files` (committed) and whose old catalog holds `rows`.
+    fn checkout_ctx(
+        root: &std::path::Path,
+        files: &[(&str, &str)],
+        rows: &[ArtifactRow],
+    ) -> ToolContext {
+        let ignore = format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE);
+        let mut all = vec![(".gitignore", ignore.as_str())];
+        all.extend_from_slice(files);
+        crate::librarian::derived::testkit::committed_checkout(root, &all);
+        let root = std::fs::canonicalize(root).unwrap();
+        derived_ctx(plain(&root), rows)
+    }
 
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
+    /// `docs/trackers/foo.md` (key `foo`) in the checkout at `tmp`, with a stale 16-hex `id:` in its
+    /// frontmatter and a row of the old catalog under that id.
+    fn mk_ctx(tmp: &std::path::Path) -> ToolContext {
+        checkout_ctx(
+            tmp,
+            &[(
+                "docs/trackers/foo.md",
+                "---\nid: aabbccdd11223344\nkind: tracker\n---\n# Foo\n",
+            )],
+            &[old_row(
+                "aabbccdd11223344",
+                tmp.join("docs/trackers/foo.md"),
+                "tracker",
+                "active",
+            )],
         )
-        .await
-        .unwrap();
-
-        assert_eq!(result["moved"], true);
-        assert!(result["old_abs_path"]
-            .as_str()
-            .unwrap()
-            .ends_with("docs/trackers/foo.md"));
-        assert!(result["new_abs_path"]
-            .as_str()
-            .unwrap()
-            .ends_with("docs/archive/foo.md"));
-
-        assert!(tmp.path().join("docs/archive/foo.md").exists());
-        assert!(!tmp.path().join("docs/trackers/foo.md").exists());
-
-        // The id is derived from the path, so a move mints a new one and reports
-        // both. History follows via `graft_rows` — see
-        // `move_carries_history_onto_the_new_id_and_survives_a_reindex`.
-        assert_eq!(result["previous_id"], "aabbccdd11223344");
-        assert_eq!(result["id_changed"], true);
-
-        let cat = ctx.catalog.lock();
-        let new_id = result["id"].as_str().unwrap();
-        let row = artifact::get(&cat, new_id).unwrap().unwrap();
-        assert!(row.abs_path.ends_with("docs/archive/foo.md"));
-        assert!(
-            artifact::get(&cat, "aabbccdd11223344").unwrap().is_none(),
-            "the old id must not linger as a second row"
-        );
     }
 
     /// A move must name the STAGING ACTION, not merely the two paths.
@@ -1224,7 +851,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -1265,41 +892,30 @@ mod tests {
         // it pinned the letter this bug removed, and a bare `contains('R')` matches any
         // capital R in any word, so it never discriminated the rename line at all.
     }
-    /// A scan that cannot run reports `null`, never an empty list.
+    /// A scan that cannot run reports `None` (`null` in the answer), never an empty list.
     ///
-    /// The tmp fixture is not a git repo, so `git grep` fails outright. An empty list here
+    /// The tmp directory is not a git repo, so `git grep` fails outright. An empty list here
     /// would assert "nothing cites the old path" on no evidence — which is the exact defect
-    /// this field was added to prevent, reproduced one layer down inside the prevention.
-    /// Same discipline as `vectors_refiled`, and the same reason: a caller cannot tell a
-    /// measured zero from an unasked question unless the two are spelled differently.
+    /// the `inbound_path_citations` field was added to prevent, reproduced one layer down
+    /// inside the prevention: a caller cannot tell a measured zero from an unasked question
+    /// unless the two are spelled differently. `call` runs inside a git checkout, so the scan is
+    /// asked here, where it can be made to fail.
     ///
     /// Mutation this kills: `.unwrap_or_default()` on the scan result, or returning
-    /// `Some(vec![])` instead of `None` when git is unavailable.
-    #[tokio::test]
-    async fn a_citation_scan_that_cannot_run_reports_null_not_an_empty_list() {
+    /// `Some(vec![])` instead of `None` when git exits non-zero.
+    #[test]
+    fn a_citation_scan_that_cannot_run_reports_null_not_an_empty_list() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
 
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert!(
-            result["inbound_path_citations"].is_null(),
-            "no git repo means the scan never ran; an empty array would claim it found nothing: {}",
-            result["inbound_path_citations"]
+        assert_eq!(
+            super::citations_with_dated_flag(tmp.path(), "foo", "docs/archive/foo.md"),
+            None,
+            "no git repo means the scan never ran; an empty list would claim it found nothing"
         );
-        assert!(
-            result["inbound_path_citation_count"].is_null(),
-            "the count must be null for the same reason the list is: {}",
-            result["inbound_path_citation_count"]
+        assert_eq!(
+            super::files_mentioning(tmp.path(), "foo", ""),
+            None,
+            "the path scan reports the same for the same reason"
         );
     }
 
@@ -1351,7 +967,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -1417,7 +1033,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -1453,52 +1069,7 @@ mod tests {
     /// failed in the direction this bug reported.
     #[tokio::test]
     async fn the_citation_scan_finds_a_dateless_slug_citation() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-
-        let row = ArtifactRow {
-            id: "aabbccdd11223345".into(),
-            abs_path: tmp.path().join("docs/issues/2026-09-13-example-bug.md"),
-            kind: "bug".into(),
-            status: "open".into(),
-            title: Some("Example Bug".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        };
-        artifact::upsert(&cat, &row).unwrap();
-
-        let src = tmp.path().join("docs/issues/2026-09-13-example-bug.md");
-        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(
-            &src,
-            "---\nid: aabbccdd11223345\nkind: bug\n---\n# Example Bug\n",
-        )
-        .unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "test-repo".into(),
-                path: tmp.path().to_path_buf(),
-            })
-            .build();
-
-        assert!(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(tmp.path())
-                .arg("init")
-                .output()
-                .is_ok_and(|o| o.status.success()),
-            "fixture needs a git repo for the scan to run at all"
-        );
+        let (tmp, ctx) = cleared_fixture().await;
 
         // The dateless form, exactly how an issue-clusters Members line cites it -- no
         // date, no path, no backticks even, since the ledger's own text above omits them
@@ -1513,7 +1084,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223345",
+                "id": "2026-09-13-example-bug",
                 "new_rel_path": "docs/issues/archive/2026-09-13-example-bug.md"
             }),
         )
@@ -1548,70 +1119,22 @@ mod tests {
         .await
     }
 
-    /// The setup `cleared_fixture` documents, for any artifact path and id: one catalogued
-    /// artifact with a frontmatter `id:` in a real git repo. `body` follows the frontmatter.
+    /// The setup `cleared_fixture` documents, for any artifact path and id: one document with a
+    /// frontmatter `id:` in a real git checkout that has opted in, and a row of the old catalog under
+    /// that id. `body` follows the frontmatter.
     #[cfg(test)]
     async fn fixture_at(
         rel: &str,
         id: &str,
         body: &str,
     ) -> (tempfile::TempDir, super::ToolContext) {
-        fixture_in("", rel, id, body).await
-    }
-
-    /// [`fixture_at`] with the managed root `root_rel` below the git checkout (`""` is the top
-    /// level). `rel` is relative to that root, and so is every path the move reports.
-    #[cfg(test)]
-    async fn fixture_in(
-        root_rel: &str,
-        rel: &str,
-        id: &str,
-        body: &str,
-    ) -> (tempfile::TempDir, super::ToolContext) {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join(root_rel);
-        let cat = Catalog::open_in_memory().unwrap();
-
-        let row = ArtifactRow {
-            id: id.into(),
-            abs_path: root.join(rel),
-            kind: "bug".into(),
-            status: "open".into(),
-            title: Some("Example Bug".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        };
-        artifact::upsert(&cat, &row).unwrap();
-
-        let src = root.join(rel);
-        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(&src, format!("---\nid: {id}\nkind: bug\n---\n{body}")).unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "test-repo".into(),
-                path: root,
-            })
-            .build();
-
-        assert!(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(tmp.path())
-                .arg("init")
-                .output()
-                .is_ok_and(|o| o.status.success()),
-            "fixture needs a git repo for the scan to run at all"
+        let text = format!("---\nid: {id}\nkind: bug\n---\n{body}");
+        let ctx = checkout_ctx(
+            tmp.path(),
+            &[(rel, text.as_str())],
+            &[old_row(id, tmp.path().join(rel), "bug", "open")],
         );
-
         (tmp, ctx)
     }
 
@@ -1664,7 +1187,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223399",
+                "id": "2026-09-13-example-bug",
                 "new_rel_path": "docs/issues/archive/2026-09-13-example-bug.md"
             }),
         )
@@ -1714,7 +1237,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223399",
+                "id": "2026-09-13-example-bug",
                 "new_rel_path": "docs/issues/archive/2026-09-13-example-bug.md"
             }),
         )
@@ -1758,7 +1281,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223399",
+                "id": "2026-09-13-example-bug",
                 "new_rel_path": "docs/issues/archive/2026-09-13-renamed-bug.md"
             }),
         )
@@ -1816,7 +1339,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -1861,6 +1384,8 @@ mod tests {
             "A capture named like the key.\n",
         );
 
+        // The capture named like the key holds that key in the index too, so the key names two
+        // documents: the 16-hex id of the old catalog's row names the one to move.
         let result = move_to(
             &ctx,
             "aabbccdd11223399",
@@ -1895,7 +1420,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-example-bug.md",
         )
         .await;
@@ -1919,7 +1444,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -1952,6 +1477,8 @@ mod tests {
         let text = "See [[2026-09-13-example-bug]].\n";
         write_citer(&tmp, "docs/a.md", text);
 
+        // Two documents hold the key, so the key names neither: the 16-hex id of the old catalog's
+        // row (its path is the document's) names the one to move.
         let result = move_to(
             &ctx,
             "aabbccdd11223399",
@@ -1986,7 +1513,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2010,7 +1537,7 @@ mod tests {
         let (tmp, ctx) = fixture_at("docs/alpha/README.md", "aabbccdd11223388", "# Alpha\n").await;
         write_citer(&tmp, "docs/a.md", "See [[alpha]] and [[alpha:F-1]].\n");
 
-        let result = move_to(&ctx, "aabbccdd11223388", "docs/beta/README.md").await;
+        let result = move_to(&ctx, "alpha", "docs/beta/README.md").await;
 
         assert_eq!(
             result["citation_stem_preserved"], true,
@@ -2044,7 +1571,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2078,7 +1605,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2106,7 +1633,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2133,7 +1660,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2155,7 +1682,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2186,7 +1713,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2222,7 +1749,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "fixtures/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2244,7 +1771,7 @@ mod tests {
         let text = "See [[2026-09-13-example-bug]].\n";
         write_citer(&tmp, "docs/a.md", text);
 
-        let result = move_to(&ctx, "aabbccdd11223399", "docs/Bad_Name.md").await;
+        let result = move_to(&ctx, "2026-09-13-example-bug", "docs/Bad_Name.md").await;
 
         assert_eq!(read_rel(&tmp, "docs/a.md"), text);
         assert_eq!(result["key_changed"], true);
@@ -2253,36 +1780,6 @@ mod tests {
             .as_str()
             .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
         assert!(why.contains("no key"), "{why}");
-    }
-
-    /// A managed root below the top level of its git checkout sees only its own subtree, and a
-    /// README at that root would take a different key. The holders and the citers elsewhere in the
-    /// repository are unknown, so nothing is rewritten and the move says why.
-    #[tokio::test]
-    async fn a_managed_root_below_the_git_top_level_rewrites_nothing() {
-        let (tmp, ctx) = fixture_in(
-            "sub",
-            "docs/2026-09-13-example-bug.md",
-            "aabbccdd11223377",
-            "# Example Bug\n",
-        )
-        .await;
-        let text = "See [[2026-09-13-example-bug]].\n";
-        write_citer(&tmp, "sub/docs/a.md", text);
-
-        let result = move_to(
-            &ctx,
-            "aabbccdd11223377",
-            "docs/archive/2026-09-13-renamed-bug.md",
-        )
-        .await;
-
-        assert_eq!(result["moved"], true);
-        assert_eq!(read_rel(&tmp, "sub/docs/a.md"), text);
-        let why = result["key_rewrite_skipped"]
-            .as_str()
-            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
-        assert!(why.contains("top level"), "{why}");
     }
 
     /// The edited files must be staged with the move: a caller who follows `stage_together` alone
@@ -2300,7 +1797,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2328,7 +1825,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2361,7 +1858,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223366",
+            "2026-09-13-example-bug",
             "docs/issues/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2388,7 +1885,7 @@ mod tests {
 
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -2440,7 +1937,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223399",
+                "id": "2026-09-13-example-bug",
                 "new_rel_path": "docs/issues/archive/2026-09-13-example-bug.md"
             }),
         )
@@ -2487,211 +1984,6 @@ mod tests {
             super::dateless_slug("2026-09-13"),
             None,
             "exactly the date with nothing after it has no slug to return"
-        );
-    }
-
-    /// The id scan reports `null` when it could not run, exactly as its path twin does.
-    ///
-    /// Mirrors `a_citation_scan_that_cannot_run_reports_null_not_an_empty_list` on purpose:
-    /// the two fields are read as a pair, so a caller who learns that `null` means "unasked"
-    /// for one and gets `[]` for the other has been told two different things by one
-    /// response. The tmp fixture is not a git repo, so the scan fails outright.
-    ///
-    /// Mutation this kills: `.unwrap_or_default()` on `citing_ids`, or seeding it with
-    /// `Some(vec![])` when git is unavailable.
-    #[tokio::test]
-    async fn the_id_scan_reports_null_when_it_cannot_run() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert!(
-            result["inbound_id_citations"].is_null(),
-            "no git repo means the id scan never ran; an empty array would claim it found \
-             nothing: {}",
-            result["inbound_id_citations"]
-        );
-        assert!(
-            result["inbound_id_citation_count"].is_null(),
-            "the count must be null for the same reason the list is: {}",
-            result["inbound_id_citation_count"]
-        );
-    }
-
-    /// The two citation lists must stay SEPARATE, and this is the assertion that pins it.
-    ///
-    /// **Why separate rather than one list:** they are re-pointed differently — a path
-    /// citation becomes the new path, an id citation becomes the new `id` from this same
-    /// response — and a caller sizing a commit needs to know how many of each. Merging them
-    /// would also make any "the id list is non-empty" assertion vacuous, because the path
-    /// citer would satisfy it.
-    ///
-    /// The fixture is built so **neither citer can satisfy the other's assertion**: one file
-    /// mentions only the stem `foo`, the other only the 16-hex id, and neither string occurs
-    /// in the other file. That is what makes a merge detectable — under a merged list both
-    /// citers appear in both fields and all four assertions below flip together.
-    ///
-    /// Mutations this kills: returning `citing_files` for `inbound_id_citations`; passing the
-    /// stem rather than `a.id` as the id scan's needle; concatenating the two.
-    #[tokio::test]
-    async fn the_two_citation_lists_stay_separate() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-
-        assert!(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(tmp.path())
-                .arg("init")
-                .output()
-                .is_ok_and(|o| o.status.success()),
-            "fixture needs a git repo for either scan to run at all"
-        );
-
-        // Cites the PATH only. The word `foo` must not appear in the id-citer below, or this
-        // file stops discriminating a merge.
-        let path_citer = tmp.path().join("docs/cites-the-path.md");
-        std::fs::create_dir_all(path_citer.parent().unwrap()).unwrap();
-        std::fs::write(&path_citer, "see `docs/trackers/foo.md`\n").unwrap();
-
-        // Cites the ID only. Deliberately says "the tracker" rather than naming the file: the
-        // stem is a substring of the path citer's text and `git grep -F` is a plain substring
-        // match, so any mention of `foo` here would put this file in BOTH lists for an honest
-        // reason and destroy the discrimination.
-        let id_citer = tmp.path().join("docs/cites-the-id.md");
-        std::fs::write(&id_citer, "the tracker `aabbccdd11223344` explains why\n").unwrap();
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        let names = |v: &serde_json::Value| -> Vec<String> {
-            v.as_array()
-                .expect("the scan ran, so the list must be present rather than null")
-                .iter()
-                .map(|x| x.as_str().unwrap_or_default().to_string())
-                .collect()
-        };
-        let paths = names(&result["inbound_path_citations"]);
-        let ids = names(&result["inbound_id_citations"]);
-
-        assert!(
-            paths.iter().any(|p| p.ends_with("cites-the-path.md")),
-            "the path citer belongs to the path list: {paths:?}"
-        );
-        assert!(
-            !paths.iter().any(|p| p.ends_with("cites-the-id.md")),
-            "an id citation is not a path citation; a merged list would put it here: {paths:?}"
-        );
-        assert!(
-            ids.iter().any(|p| p.ends_with("cites-the-id.md")),
-            "the id citer must be named so the caller can re-point it to the new id: {ids:?}"
-        );
-        assert!(
-            !ids.iter().any(|p| p.ends_with("cites-the-path.md")),
-            "a path citation is not an id citation; a merged list would put it here: {ids:?}"
-        );
-        assert_eq!(
-            result["inbound_id_citation_count"].as_u64(),
-            Some(ids.len() as u64),
-            "below the cap the count and the sample must agree, or one is derived from the \
-             wrong set"
-        );
-    }
-
-    /// The id scan must NOT exclude the moved file's own new path — the opposite of the path
-    /// scan, and the difference is the whole point of the field.
-    ///
-    /// The path scan excludes the new path because a file carrying its former SLUG in a
-    /// superseded note cites itself, which is not work. For the id the reverse holds. This
-    /// call has already rewritten the moved file's frontmatter `id:` to the new value, so the
-    /// only way the new path can still match `previous_id` is that its BODY names it — a dead
-    /// 16-hex token in prose, which is exactly the population nothing else catches.
-    /// `audit_doc_refs` scores a stale path-shaped token at `high`; there is no id-shaped
-    /// equivalent, and `frontmatter_id_mismatch` only reaches the frontmatter this call just
-    /// fixed. So the self-hit here is genuine work, and hiding it would leave the one citation
-    /// with no other backstop unreported.
-    ///
-    /// The body write below is load-bearing for the same reason the sibling test's is: without
-    /// it the moved file never matches its own old id and this assertion cannot fail. Do not
-    /// "tidy" it away.
-    ///
-    /// Mutation this kills: passing `&a.new_rel_path` as the id scan's `exclude`, i.e. copying
-    /// the path scan's call shape without thinking about which direction it runs in.
-    #[tokio::test]
-    async fn the_id_scan_reports_the_moved_files_own_body_citing_its_old_id() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-
-        assert!(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(tmp.path())
-                .arg("init")
-                .output()
-                .is_ok_and(|o| o.status.success()),
-            "fixture needs a git repo for the scan to run at all"
-        );
-
-        // A superseded note in the artifact's OWN body, naming the id it is about to lose.
-        let src = tmp.path().join("docs/trackers/foo.md");
-        let seeded = std::fs::read_to_string(&src).unwrap();
-        std::fs::write(
-            &src,
-            format!("{seeded}\nsuperseding the note filed as `aabbccdd11223344`\n"),
-        )
-        .unwrap();
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        let ids: Vec<String> = result["inbound_id_citations"]
-            .as_array()
-            .expect("the scan ran, so the list must be present rather than null")
-            .iter()
-            .map(|v| v.as_str().unwrap_or_default().to_string())
-            .collect();
-
-        assert!(
-            ids.iter().any(|p| p.ends_with("docs/archive/foo.md")),
-            "the moved file's own body cites a now-dead id and nothing else will report it: \
-             {ids:?}"
-        );
-
-        // THE CONTROL, and it is what stops this test passing under a broken frontmatter
-        // repair. The file must be listed because of the BODY note, not because its `id:` line
-        // still asserts the old value — if the repair regressed, this test would go green for
-        // the wrong reason and read as coverage of the exclusion decision.
-        let moved = std::fs::read_to_string(tmp.path().join("docs/archive/foo.md")).unwrap();
-        assert!(
-            !moved.contains("id: aabbccdd11223344"),
-            "the frontmatter id must already be repaired, or the assertion above is measuring \
-             the repair's failure rather than the exclusion decision: {moved:?}"
         );
     }
 
@@ -2769,7 +2061,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -2834,67 +2126,6 @@ mod tests {
         }
     }
 
-    /// BL-23 / `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md`.
-    ///
-    /// A move mints a new id, and the file's own `id:` keeps asserting the old one —
-    /// which resolves to nothing. This has to be repaired **here**, in the same call
-    /// as the graft, because by the time anyone notices, no write path can reach the
-    /// file: `edit_file`'s markdown and raw routes both refuse a librarian-managed
-    /// artifact, and `doc(update)`'s `extra` writes custom keys but never `id`.
-    ///
-    /// The `file_sha256` assertion is the load-bearing one. It fails if the rewrite
-    /// happens after the hash is taken — the catalog would then record a digest of a
-    /// file that no longer exists on disk, and the next reindex would see the row as
-    /// dirty on every walk.
-    #[tokio::test]
-    async fn move_rewrites_the_frontmatter_id_it_just_invalidated() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["id_changed"], true);
-        let new_id = result["id"].as_str().unwrap().to_string();
-
-        let moved = tmp.path().join("docs/archive/foo.md");
-        let text = std::fs::read_to_string(&moved).unwrap();
-        let (fm, body) = crate::librarian::frontmatter::parse(&text).unwrap();
-        let fm = fm.expect("frontmatter must survive the move");
-
-        assert_eq!(
-            fm.id.as_deref(),
-            Some(new_id.as_str()),
-            "the file must assert the id it now has, not the one it was moved away from"
-        );
-        assert_eq!(
-            fm.kind.as_deref(),
-            Some("tracker"),
-            "rewriting `id` must not disturb the other frontmatter fields"
-        );
-        assert!(
-            body.contains("# Foo"),
-            "the body must be byte-untouched, got: {body:?}"
-        );
-
-        let cat = ctx.catalog.lock();
-        let row = artifact::get(&cat, &new_id).unwrap().unwrap();
-        assert_eq!(
-            row.file_sha256,
-            crate::librarian::util::sha_of_bytes(text.as_bytes()),
-            "the recorded sha must describe the file AFTER the frontmatter rewrite — \
-             hashing before it leaves the row permanently dirty"
-        );
-    }
-
     /// The other half, and the reason this is not simply the normalizing writer.
     ///
     /// `frontmatter::rewrite_frontmatter_normalizing` inserts a frontmatter block when none exists,
@@ -2906,37 +2137,14 @@ mod tests {
     #[tokio::test]
     async fn move_does_not_stamp_an_id_onto_a_file_that_never_had_one() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-
-        let prose = tmp.path().join("docs/trackers/prose.md");
-        std::fs::write(&prose, "---\nkind: tracker\nstatus: active\n---\n# Prose\n").unwrap();
-        {
-            let cat = ctx.catalog.lock();
-            let row = ArtifactRow {
-                id: "1111222233334444".into(),
-                abs_path: prose.clone(),
-                kind: "tracker".into(),
-                status: "active".into(),
-                title: Some("Prose Tracker".into()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: 0,
-                updated_at: 0,
-                file_mtime: 0,
-                file_sha256: String::new(),
-                confidence: 1.0,
-            };
-            artifact::upsert(&cat, &row).unwrap();
-        }
+        let prose = "---\nkind: tracker\nstatus: active\n---\n# Prose\n";
+        let ctx = checkout_ctx(tmp.path(), &[("docs/trackers/prose.md", prose)], &[]);
 
         mv::call(
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "1111222233334444",
+                "id": "prose",
                 "new_rel_path": "docs/archive/prose.md"
             }),
         )
@@ -2944,29 +2152,22 @@ mod tests {
         .unwrap();
 
         let text = std::fs::read_to_string(tmp.path().join("docs/archive/prose.md")).unwrap();
-        let (fm, _) = crate::librarian::frontmatter::parse(&text).unwrap();
-        assert!(
-            fm.expect("frontmatter block preserved").id.is_none(),
+        assert_eq!(
+            text, prose,
             "a file with no id must not gain one — stamping it would newly subject a \
-             prose tracker to the librarian guard. Got: {text:?}"
+             prose tracker to the librarian guard"
         );
     }
 
-    /// BL-34, asserted at the caller.
-    ///
-    /// `frontmatter::replace_scalar_line`'s own tests prove the splice; they cannot prove
-    /// `move` *reaches for* it. That gap is exactly how the re-serialization shipped —
-    /// `move_rewrites_the_frontmatter_id_it_just_invalidated` was green throughout,
-    /// because it only ever asserted that the id changed.
+    /// BL-34, asserted at the caller: a move does not re-serialize the frontmatter block.
     ///
     /// The fixture is hand-authored YAML: flow sequence, double-quoted title, a
     /// `{Placeholder}` (valid YAML for a flow mapping), a null key. Every one is
-    /// something a parse→write round-trip rewrites.
+    /// something a parse→write round-trip rewrites. The file is the same bytes after the move,
+    /// its stale `id:` line included.
     #[tokio::test]
-    async fn move_preserves_hand_authored_frontmatter_outside_the_id_line() {
+    async fn move_leaves_hand_authored_frontmatter_byte_for_byte() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-
         let original = concat!(
             "---\n",
             "kind: tracker\n",
@@ -2978,471 +2179,25 @@ mod tests {
             "---\n",
             "\n# Foo\n",
         );
-        std::fs::write(tmp.path().join("docs/trackers/foo.md"), original).unwrap();
+        let ctx = checkout_ctx(tmp.path(), &[("docs/trackers/foo.md", original)], &[]);
 
-        let result = mv::call(
+        mv::call(
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
         .await
         .unwrap();
-        let new_id = result["id"].as_str().unwrap().to_string();
 
         let moved = std::fs::read_to_string(tmp.path().join("docs/archive/foo.md")).unwrap();
-
-        let before: Vec<&str> = original.lines().collect();
-        let after: Vec<&str> = moved.lines().collect();
         assert_eq!(
-            before.len(),
-            after.len(),
-            "the line count must not change — a re-serialized block drops null keys and \
-             expands flow values. Got:\n{moved}"
+            moved, original,
+            "a move writes no byte of the file: not the stale `id:` line, and not a re-serialized \
+             block (a round-trip drops null keys and expands flow values)"
         );
-        for (b, a) in before.iter().zip(&after) {
-            if b.starts_with("id:") {
-                continue;
-            }
-            assert_eq!(b, a, "only the id line may change. Got:\n{moved}");
-        }
-
-        // Quoting is the splice's call (`scalar_can_be_bare`), so accept either form —
-        // what matters is that the line now names the id the move minted.
-        assert!(
-            moved.contains(&format!("id: {new_id}")) || moved.contains(&format!("id: '{new_id}'")),
-            "the id line must carry the new id, got:\n{moved}"
-        );
-    }
-
-    /// A move must carry the artifact's history onto the new id, and that id
-    /// must survive the next reindex.
-    ///
-    /// Catalog identity is `id == artifact_id_from_abs(abs_path)` — stated in
-    /// `src/librarian/tools/doctor.rs` and relied on by `migrate_v6`. A move that
-    /// kept the old id while rewriting `abs_path` leaves that invariant broken,
-    /// and the next reindex's `artifact::upsert` pre-clean (`DELETE FROM artifact
-    /// WHERE abs_path=? AND id != ?`) deletes the row — cascading its events,
-    /// links, observations and augmentation away.
-    ///
-    /// Measured 2026-08-16 against the live catalog: one reindex following a
-    /// 22-tracker archive sweep took the event count from 1845 to 1834 while
-    /// reporting `removed: 0`.
-    /// docs/issues/archive/2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events.md
-    ///
-    /// **The reindex step is the whole test.** Asserting only that history
-    /// follows the move passes the moment `graft_rows` is wired up, and would
-    /// still pass if the row were left mismatched — the deletion happens later,
-    /// on a walk the test never runs.
-    #[tokio::test]
-    async fn move_carries_history_onto_the_new_id_and_survives_a_reindex() {
-        use crate::librarian::catalog::events;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        let old_id = "aabbccdd11223344";
-
-        // History the artifact accumulated while it was live.
-        {
-            let cat = ctx.catalog.lock();
-            events::insert(
-                &cat,
-                &events::TestEventRowBuilder::new(old_id, "note").build(),
-            )
-            .unwrap();
-        }
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": old_id,
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        let archived = tmp.path().join("docs/archive/foo.md");
-        let new_id = crate::librarian::ids::artifact_id_from_abs(&archived);
-
-        assert_eq!(
-            result["id"].as_str(),
-            Some(new_id.as_str()),
-            "move must report the id the artifact now has, not the one it had"
-        );
-
-        {
-            let cat = ctx.catalog.lock();
-            assert!(
-                artifact::get(&cat, old_id).unwrap().is_none(),
-                "the old id must not survive — it no longer matches the path it hashes from"
-            );
-            let row = artifact::get(&cat, &new_id)
-                .unwrap()
-                .expect("the artifact must live under the path-derived id");
-            assert!(row.abs_path.ends_with("docs/archive/foo.md"));
-            assert!(
-                events::latest_for_artifact(&cat, &new_id)
-                    .unwrap()
-                    .is_some(),
-                "the event history must be grafted onto the new id, not cascade-deleted"
-            );
-        }
-
-        // The step that matters: a walk over the repo must now hit ON CONFLICT(id)
-        // rather than the abs_path pre-clean, and leave the history alone.
-        {
-            let cat = ctx.catalog.lock();
-            let rules = crate::librarian::classify::load_rules(
-                "[[rule]]\nglob = \"**/docs/**/*.md\"\nkind = \"tracker\"\n",
-            )
-            .unwrap();
-            crate::librarian::indexer::index_repo_sync(
-                &cat,
-                &rules,
-                tmp.path(),
-                &globset::GlobSet::empty(),
-                false,
-                false,
-                false,
-            )
-            .unwrap();
-
-            assert!(
-                artifact::get(&cat, &new_id).unwrap().is_some(),
-                "the reindex must not re-key the artifact it just found in place"
-            );
-            assert!(
-                events::latest_for_artifact(&cat, &new_id)
-                    .unwrap()
-                    .is_some(),
-                "the event history must survive the reindex"
-            );
-        }
-    }
-
-    /// A `doc(move)` on a ledger holding durable outgoing citations must carry them
-    /// across AND say that it did.
-    ///
-    /// The catalog-level guard lives in `catalog::graft`; this one exists because the
-    /// number has to survive a SECOND hand-written surface. `history_grafted` is a
-    /// hand-picked projection of `GraftReport`, so a row the graft preserves but no
-    /// field names is invisible to every caller of the tool — and the bug this closes
-    /// was reported by a `move` whose return value carried a four-field INBOUND
-    /// citation block while destroying the outbound ones in silence.
-    /// docs/issues/archive/2026-09-17-graft-cascade-deletes-the-source-ledgers-outgoing-entry-citations.md
-    #[tokio::test]
-    async fn move_carries_durable_outgoing_citations_and_reports_the_count() {
-        use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
-
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        let old_id = "aabbccdd11223344";
-
-        {
-            let cat = ctx.catalog.lock();
-            cat.conn
-                .execute(
-                    "UPDATE artifact SET slug='foo-tracker' WHERE id=?1",
-                    [old_id],
-                )
-                .unwrap();
-            // `origin: "write"` is load-bearing: a scan-origin row is rebuilt by the
-            // next write-mode `link_scan`, so losing one would prove nothing. Only a
-            // durable row makes this about data no rescan can bring back.
-            entry_cite::insert_with(
-                &cat.conn,
-                &EntryCiteRow {
-                    src_slug: "foo-tracker".into(),
-                    src_local: "T-1".into(),
-                    dst_ref: "somewhere:F-2".into(),
-                    rel: "cites".into(),
-                    origin: "write".into(),
-                    created_at: 1,
-                },
-            )
-            .unwrap();
-        }
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": old_id,
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        {
-            let cat = ctx.catalog.lock();
-            let rows = entry_cite::outgoing(&cat, "foo-tracker").unwrap();
-            assert_eq!(
-                rows.len(),
-                1,
-                "the durable outgoing citation must survive the archive move — \
-                 `doc(move)` is the route CLAUDE.md mandates over `git mv` precisely \
-                 to protect catalog state"
-            );
-            assert_eq!(rows[0].origin, "write", "and must still be durable");
-        }
-
-        assert_eq!(
-            result["history_grafted"]["entry_citations"], 1,
-            "and `move` must REPORT it: a preservation no caller can observe is \
-             indistinguishable from the silent destruction it replaced, which is how \
-             this went unnoticed through a whole citation-accounting block"
-        );
-    }
-
-    /// A move RE-FILES the artifact's chunk vectors onto the new id — it does not
-    /// delete them, and it does not leave them under the dead one.
-    ///
-    /// This is the test that would have caught the shipped bug, and it has to be
-    /// here rather than in `artifact_store`: the store's own tests prove `refile`
-    /// works when called, which was never in doubt. What was broken is that
-    /// nothing called it. `move_renames_file_and_updates_catalog` passes on the
-    /// pre-fix code, and so does every other test in this module, because a
-    /// successful move and a successful move that stranded its vectors produce
-    /// byte-identical responses apart from the field added for exactly that reason.
-    ///
-    /// Both directions are asserted, and both matter, because the two backends
-    /// failed in OPPOSITE directions from this one missing call: Qdrant left the
-    /// vectors under the old id (orphans that answer queries and resolve to
-    /// nothing), while sqlite's FK cascade deleted them outright when the graft
-    /// dropped the old row. So `new == 3` alone would pass the Qdrant bug if it
-    /// also copied, and `old == 0` alone would pass a delete.
-    #[tokio::test]
-    async fn move_refiles_chunk_vectors_onto_the_new_id() {
-        use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-        // The trait, for `upsert` on the concrete fixture type.
-        use crate::librarian::artifact_store::ArtifactVectorStore;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        let row = ArtifactRow {
-            id: "aabbccdd11223344".into(),
-            abs_path: tmp.path().join("docs/trackers/foo.md"),
-            kind: "tracker".into(),
-            status: "active".into(),
-            title: Some("Foo Tracker".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        };
-        artifact::upsert(&cat, &row).unwrap();
-        let src = tmp.path().join("docs/trackers/foo.md");
-        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(
-            &src,
-            "---\nid: aabbccdd11223344\nkind: tracker\n---\n# Foo\n",
-        )
-        .unwrap();
-
-        let store = Arc::new(InMemoryArtifactStore::default());
-        // Three chunks, not one: a per-chunk bug that moved only the first would be
-        // invisible against a single-chunk fixture, which behaves identically under
-        // "re-file all" and "re-file one".
-        for (c, v) in [("c1", 0.25f32), ("c2", 0.5), ("c3", 0.75)] {
-            store
-                .upsert("p", c, "aabbccdd11223344", &[v, 1.0 - v])
-                .await
-                .unwrap();
-        }
-        // A second artifact that must not move. Without it, a `refile` that
-        // re-pointed the entire store would pass every assertion below.
-        store
-            .upsert("p", "c9", "other-art", &[9.0, 9.0])
-            .await
-            .unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "test-repo".into(),
-                path: tmp.path().to_path_buf(),
-            })
-            .with_artifact_store(store.clone())
-            .build();
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .unwrap();
-
-        let new_id = result["id"].as_str().unwrap().to_string();
-        assert_eq!(
-            result["vectors_refiled"], 3,
-            "the count is reported so a caller can tell a re-file from the no-op it replaced"
-        );
-
-        assert_eq!(
-            store.chunks_under(&new_id),
-            3,
-            "vectors did not follow the artifact"
-        );
-        assert_eq!(
-            store.chunks_under("aabbccdd11223344"),
-            0,
-            "a vector still answers under the dead id — the Qdrant-shaped orphan"
-        );
-        assert_eq!(
-            store.chunks_under("other-art"),
-            1,
-            "an unrelated artifact was re-filed"
-        );
-
-        // Vectors and chunk ids unchanged: re-filing must not re-embed, and the
-        // catalog's `artifact_chunk` rows still name these chunk ids, so a re-keyed
-        // point would be an orphan wearing the right artifact id.
-        assert_eq!(
-            store.chunk("c1"),
-            Some((new_id.clone(), vec![0.25, 0.75])),
-            "the vector was recomputed or dropped rather than re-filed"
-        );
-    }
-
-    /// A vector store that is REACHABLE-BUT-FAILING must not refuse the move.
-    ///
-    /// `artifact_store.rs`'s own `refile` doc already states the requirement —
-    /// *"`mv` calls this on every id-changing move, including … an unreachable
-    /// Qdrant. A `refile` that failed there would turn a working archive into a
-    /// refused one."* — and until this test the code could not honour it. `mv`
-    /// handled a store that could not be CONSTRUCTED (`None` → `vectors_refiled:
-    /// null`, whose own field doc reads *"no vector backend was reachable"*), and
-    /// propagated a store that constructed and then failed at CALL time. Those are
-    /// the same operational fact — Qdrant is down — reached by two paths, and only
-    /// one had a fallback.
-    ///
-    /// **The failure was invisible to the documented gate.** `server-stack` is not
-    /// in `default`, so `cargo test --workspace` never compiles the Qdrant backend;
-    /// CI's `--features server-stack` lane did, found no Qdrant, and red for four
-    /// days while every local gate stayed green. This test needs neither feature
-    /// nor daemon: it injects the failure directly, so it runs in the lean lane too.
-    ///
-    /// **Why `null` and not `0`.** The distinction is already load-bearing in this
-    /// file — `0` asserts "asked, the artifact had none", which would be a lie here
-    /// and would make a stranded-vector bug read as a clean move. The error text is
-    /// carried in a sibling field rather than dropped, because a re-file that
-    /// silently did not happen is the defect the neighbouring test exists to catch.
-    #[tokio::test]
-    async fn a_failing_vector_store_does_not_refuse_the_move() {
-        use crate::librarian::artifact_store::ArtifactVectorStore;
-
-        /// Mirrors an unreachable Qdrant: constructs fine, errors on the call.
-        /// `list_collections(artifact)` is the verbatim context string CI saw.
-        struct UnreachableStore;
-        #[async_trait::async_trait]
-        impl ArtifactVectorStore for UnreachableStore {
-            async fn upsert(&self, _: &str, _: &str, _: &str, _: &[f32]) -> anyhow::Result<()> {
-                anyhow::bail!("list_collections(artifact)")
-            }
-            async fn delete(&self, _: &str) -> anyhow::Result<()> {
-                anyhow::bail!("list_collections(artifact)")
-            }
-            async fn refile(&self, _: &str, _: &str) -> anyhow::Result<u64> {
-                anyhow::bail!("list_collections(artifact)")
-            }
-            async fn knn(
-                &self,
-                _: Option<&str>,
-                _: &[f32],
-                _: usize,
-            ) -> anyhow::Result<Vec<(String, f32)>> {
-                anyhow::bail!("list_collections(artifact)")
-            }
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        let row = ArtifactRow {
-            id: "aabbccdd11223344".into(),
-            abs_path: tmp.path().join("docs/trackers/foo.md"),
-            kind: "tracker".into(),
-            status: "active".into(),
-            title: Some("Foo Tracker".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        };
-        artifact::upsert(&cat, &row).unwrap();
-        let src = tmp.path().join("docs/trackers/foo.md");
-        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(
-            &src,
-            "---\nid: aabbccdd11223344\nkind: tracker\n---\n# Foo\n",
-        )
-        .unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "test-repo".into(),
-                path: tmp.path().to_path_buf(),
-            })
-            .with_artifact_store(Arc::new(UnreachableStore))
-            .build();
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({
-                "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
-            }),
-        )
-        .await
-        .expect(
-            "a move must not be refused because the vector store is down — the catalog \
-             half is the half that matters, and `reindex` heals the vectors",
-        );
-
-        assert_eq!(result["moved"], true);
-        assert!(
-            result["id"]
-                .as_str()
-                .is_some_and(|s| s != "aabbccdd11223344"),
-            "the re-key must still have happened: {result:#}"
-        );
-        assert!(
-            result["vectors_refiled"].is_null(),
-            "null means 'no vector backend was reachable'; 0 would claim the artifact \
-             had no vectors, which is a different and unverified fact: {result:#}"
-        );
-        // The degradation must be legible. Silence here is the failure mode the
-        // sibling test above was written to catch, one layer down.
-        assert!(
-            result["vectors_refile_error"]
-                .as_str()
-                .is_some_and(|e| e.contains("list_collections")),
-            "a re-file that did not happen must say so, or a stranded-vector bug \
-             reads as a clean move: {result:#}"
-        );
-        // The file moved on disk regardless of the store.
-        assert!(tmp.path().join("docs/archive/foo.md").exists());
-        assert!(!src.exists());
     }
 
     #[tokio::test]
@@ -3450,7 +2205,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path());
 
-        let dst = tmp.path().join("docs/archive/foo.md");
+        let dst = tmp.path().join("docs/archive/bar.md");
         std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
         std::fs::write(&dst, "already here").unwrap();
 
@@ -3458,8 +2213,8 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
-                "new_rel_path": "docs/archive/foo.md"
+                "id": "foo",
+                "new_rel_path": "docs/archive/bar.md"
             }),
         )
         .await
@@ -3467,35 +2222,21 @@ mod tests {
 
         let err = err.to_string();
         assert!(err.contains("already exists"));
-        // The other half of the discrimination added by
-        // docs/issues/archive/2026-09-15-a-half-completed-move-is-refused-with-a-remedy-that-deletes-the-artifact.md.
-        // A GENUINELY occupied destination keeps the delete-it remedy and must not be
-        // reported as a half-completed move. Without this pair the branch condition is
-        // unguarded: collapsing `if !old_full.exists()` to `if true` left all 29 tests
-        // green (measured via scripts/mutation-probe.sh, SURVIVED), because both messages
-        // say "already exists" and only the remedy differs.
         assert!(
             err.contains("delete it first"),
-            "an occupied destination really is safe to clear, so it must keep that \
-             remedy: {err}"
+            "an occupied destination really is safe to clear, so it names that remedy: {err}"
         );
         assert!(
-            !err.contains("recorded path"),
-            "and must not be reported as a half-completed move — the source file is still \
-             exactly where the catalog says it is: {err}"
+            tmp.path().join("docs/trackers/foo.md").exists(),
+            "the source stays in place"
         );
-    }
-    /// The catalog row of `id` as the three fields a refused move must leave alone.
-    fn row_fields(ctx: &ToolContext, id: &str) -> (String, std::path::PathBuf, String) {
-        let cat = ctx.catalog.lock();
-        let row = artifact::get(&cat, id).unwrap().expect("the row exists");
-        (row.id, row.abs_path, row.file_sha256)
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "already here");
     }
 
     /// The destination is free when `call` checks it, and a file appears there before the
     /// publish. The seam fires only inside `rename_no_clobber_with`, so what this test detects is
     /// a move that does NOT publish through `rename_no_clobber`: such a move replaces the occupant
-    /// silently (its bytes are lost and the catalog re-keys onto them), where the no-clobber
+    /// silently (its bytes are lost), where the no-clobber
     /// publish refuses with the SAME plain text the check gives and changes nothing. The
     /// no-clobber guarantee itself is pinned by `util::fs::no_clobber_tests`. The occupant is
     /// planted through the seam, because a file that is already there before the call is refused
@@ -3507,10 +2248,8 @@ mod tests {
         let src = tmp.path().join("docs/trackers/foo.md");
         let dst = tmp.path().join("docs/archive/foo.md");
         let src_bytes = std::fs::read(&src).unwrap();
-        let before = row_fields(&ctx, "aabbccdd11223344");
         assert!(!dst.exists(), "precondition: the destination is free");
 
-        // The hook runs under the catalog lock `call` holds, so it touches the file system only.
         let _planted = crate::util::fs::set_before_publish(|p| {
             std::fs::write(p, "RACER").unwrap();
         });
@@ -3518,7 +2257,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -3535,10 +2274,6 @@ mod tests {
             text.contains("destination 'docs/archive/foo.md' already exists")
                 && text.contains("choose a different path or delete it first"),
             "the plain occupied-destination refusal: {text}"
-        );
-        assert!(
-            !text.contains("recorded path"),
-            "the source still exists, so this is not a half-completed move: {text}"
         );
         assert_eq!(
             std::fs::read(&dst).unwrap(),
@@ -3560,61 +2295,42 @@ mod tests {
             vec!["foo.md"],
             "no staging or link residue beside the occupant"
         );
-        assert_eq!(
-            row_fields(&ctx, "aabbccdd11223344"),
-            before,
-            "the row is untouched"
-        );
-        let cat = ctx.catalog.lock();
-        assert!(
-            artifact::get(&cat, &crate::librarian::ids::artifact_id_from_abs(&dst))
-                .unwrap()
-                .is_none(),
-            "nothing was re-keyed onto the destination"
-        );
     }
 
-    /// Moving a link moves the LINK: the target keeps its bytes and the link keeps its target.
-    /// (`hard_link` on Linux does not follow a link at the source; this pins that.)
+    /// A link is no document of the derived index, so a move that names one is refused before the
+    /// rename: the link keeps its place and its target, and the target keeps its bytes.
     #[cfg(unix)]
     #[tokio::test]
-    async fn moving_a_symlink_moves_the_link_and_not_its_target() {
+    async fn a_symlink_is_refused_and_neither_it_nor_its_target_changes() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path());
         let target = tmp.path().join("docs/real.md");
-        let content = "---\nid: 0123456789abcdef\nkind: tracker\n---\n# Real\n";
+        let content = "---\nkind: tracker\n---\n# Real\n";
         std::fs::write(&target, content).unwrap();
         let link = tmp.path().join("docs/trackers/link.md");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        let id = crate::librarian::ids::artifact_id_from_abs(&link);
-        {
-            let cat = ctx.catalog.lock();
-            let mut row = artifact::get(&cat, "aabbccdd11223344").unwrap().unwrap();
-            row.id = id.clone();
-            row.abs_path = link.clone();
-            artifact::upsert(&cat, &row).unwrap();
-        }
 
-        mv::call(
+        let err = mv::call(
             &ctx,
-            serde_json::json!({ "id": id, "new_rel_path": "docs/archive/link.md" }),
+            serde_json::json!({ "id": "link", "new_rel_path": "docs/archive/link.md" }),
         )
         .await
-        .expect("an absolute in-repo link moves");
+        .expect_err("a link is no document of the index");
 
-        let moved = tmp.path().join("docs/archive/link.md");
         assert!(
-            std::fs::symlink_metadata(&moved)
+            err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .is_some(),
+            "{err:#}"
+        );
+        assert!(
+            std::fs::symlink_metadata(&link)
                 .unwrap()
                 .file_type()
                 .is_symlink(),
-            "what arrived is the link, not a copy of its target"
+            "the link stays where it was"
         );
-        assert_eq!(std::fs::read_link(&moved).unwrap(), target);
-        assert!(
-            std::fs::symlink_metadata(&link).is_err(),
-            "the old name is gone"
-        );
+        assert!(!tmp.path().join("docs/archive/link.md").exists());
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
         assert_eq!(
             std::fs::read_to_string(&target).unwrap(),
             content,
@@ -3637,8 +2353,8 @@ mod tests {
 
     /// THE ROLLBACK. The source directory is read-only and the destination is writable, so the link
     /// into the destination succeeds and removing the old name then fails with EACCES. The move
-    /// must fail with the file at ONE path (the source), no file at the destination, and the row
-    /// untouched. Without the rollback the file is left at both paths.
+    /// must fail with the file at ONE path (the source) and no file at the destination. Without
+    /// the rollback the file is left at both paths.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_source_that_cannot_be_unlinked_leaves_the_file_at_the_source_only() {
@@ -3652,7 +2368,6 @@ mod tests {
         let src = src_dir.join("foo.md");
         let dst = tmp.path().join("docs/archive/foo.md");
         let src_bytes = std::fs::read(&src).unwrap();
-        let before = row_fields(&ctx, "aabbccdd11223344");
         std::fs::set_permissions(&src_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         let _restore = RestoreMode(src_dir.clone());
 
@@ -3660,7 +2375,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -3682,80 +2397,6 @@ mod tests {
             std::fs::symlink_metadata(&dst).is_err(),
             "no file may remain at the destination: the file is at one path"
         );
-        assert_eq!(
-            row_fields(&ctx, "aabbccdd11223344"),
-            before,
-            "the row is untouched"
-        );
-    }
-
-    /// Regression: `docs/issues/archive/2026-09-15-a-half-completed-move-is-refused-with-a-remedy-that-deletes-the-artifact.md`
-    ///
-    /// `mv` moves the file before re-keying the catalog. When a later step fails, the
-    /// artifact is at the destination and the row still names the old path. The retry then
-    /// never reaches the move: the destination-exists guard refuses first, and its remedy
-    /// — *"choose a different path or delete it first"* — names the artifact's **only**
-    /// surviving copy. Following it is data loss.
-    ///
-    /// The discriminator is already in scope and simply not consulted: `row.abs_path` was
-    /// read a few lines earlier, and a destination that exists **while this id's own old
-    /// path does not** is a resumed move, not an occupied path.
-    ///
-    /// LOAD-BEARING: the ABORT trigger must fire on `artifact` INSERT, which is the write
-    /// `mv` makes AFTER the move. Move it to a table this path does not write and the
-    /// move succeeds, leaving no half-completed state for the second call to meet — every
-    /// assertion below then passes while testing nothing.
-    #[tokio::test]
-    async fn a_half_completed_move_is_named_as_one_not_reported_as_an_occupied_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        let old_path = tmp.path().join("docs/trackers/foo.md");
-        let new_path = tmp.path().join("docs/archive/foo.md");
-        let args = serde_json::json!({
-            "action": "move",
-            "id": "aabbccdd11223344",
-            "new_rel_path": "docs/archive/foo.md"
-        });
-
-        // Fail the catalog re-key AFTER the rename has already landed.
-        ctx.catalog
-            .lock()
-            .conn
-            .execute_batch(
-                "CREATE TRIGGER fail_artifact BEFORE INSERT ON artifact \
-                 BEGIN SELECT RAISE(ABORT, 'simulated upsert failure'); END;",
-            )
-            .unwrap();
-
-        mv::call(&ctx, args.clone()).await.unwrap_err();
-
-        // The half-completed state this bug is about, asserted rather than assumed.
-        assert!(
-            new_path.exists(),
-            "the rename landed, so the file is at the destination"
-        );
-        assert!(!old_path.exists(), "and it is no longer at the old path");
-
-        ctx.catalog
-            .lock()
-            .conn
-            .execute_batch("DROP TRIGGER fail_artifact;")
-            .unwrap();
-
-        // The retry. It is still refused — resuming is a separate, larger change — but the
-        // refusal must not send the caller to delete the file.
-        let err = mv::call(&ctx, args).await.unwrap_err().to_string();
-
-        assert!(
-            !err.contains("delete it first"),
-            "the destination is this artifact's ONLY copy — a remedy telling the caller to \
-             delete it is the data-loss branch this fix removes: {err}"
-        );
-        assert!(
-            err.contains("docs/trackers/foo.md"),
-            "the refusal must name the artifact's own recorded path, which is what the \
-             caller has to restore to resume: {err}"
-        );
     }
 
     #[tokio::test]
@@ -3774,7 +2415,17 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert!(err.to_string().contains("unknown id"));
+        assert!(
+            err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .is_some(),
+            "{err:#}"
+        );
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("`id`") && text.contains("derived index"),
+            "{text}"
+        );
+        assert!(tmp.path().join("docs/trackers/foo.md").exists());
     }
 
     #[tokio::test]
@@ -3791,20 +2442,12 @@ mod tests {
             rules: vec![],
             umbrellas: vec![],
         });
-        ctx.current_project = Some(Arc::new(
-            crate::librarian::current_project::CurrentProject {
-                abs_path: tmp.path().to_path_buf(),
-                git_root: tmp.path().to_path_buf(),
-                main_root: None,
-                umbrella: None,
-            },
-        ));
 
         let result = mv::call(
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -3814,20 +2457,6 @@ mod tests {
         assert_eq!(result["moved"], true);
         assert!(tmp.path().join("docs/archive/foo.md").exists());
         assert!(!tmp.path().join("docs/trackers/foo.md").exists());
-        // The id is derived from the path, so a move mints a new one and reports
-        // both. History follows via `graft_rows` — see
-        // `move_carries_history_onto_the_new_id_and_survives_a_reindex`.
-        assert_eq!(result["previous_id"], "aabbccdd11223344");
-        assert_eq!(result["id_changed"], true);
-
-        let cat = ctx.catalog.lock();
-        let new_id = result["id"].as_str().unwrap();
-        let row = artifact::get(&cat, new_id).unwrap().unwrap();
-        assert!(row.abs_path.ends_with("docs/archive/foo.md"));
-        assert!(
-            artifact::get(&cat, "aabbccdd11223344").unwrap().is_none(),
-            "the old id must not linger as a second row"
-        );
     }
 
     #[tokio::test]
@@ -3851,20 +2480,12 @@ mod tests {
             rules: vec![],
             umbrellas: vec![],
         });
-        ctx.current_project = Some(Arc::new(
-            crate::librarian::current_project::CurrentProject {
-                abs_path: child.clone(),
-                git_root: child.clone(),
-                main_root: None,
-                umbrella: None,
-            },
-        ));
 
         let result = mv::call(
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "docs/archive/foo.md"
             }),
         )
@@ -3890,7 +2511,7 @@ mod tests {
             &ctx,
             serde_json::json!({
                 "action": "move",
-                "id": "aabbccdd11223344",
+                "id": "foo",
                 "new_rel_path": "../escape/foo.md"
             }),
         )
@@ -3899,93 +2520,6 @@ mod tests {
         assert!(
             err.to_string().contains("..") || err.to_string().contains("relative"),
             "got: {err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn mv_of_main_artifact_from_worktree_is_refused() {
-        let ctx = crate::librarian::tools::worktree::test_support::wt_ctx(
-            Catalog::open_in_memory().unwrap(),
-        );
-        let main_id = {
-            let c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::test_support::seed_main_tracker(&c)
-        };
-
-        let err = mv::call(
-            &ctx,
-            serde_json::json!({"id": main_id, "new_rel_path": "docs/trackers/moved.md"}),
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("worktree"),
-            "refusal names the worktree overlay: {err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn mv_of_worktree_born_artifact_is_allowed() {
-        // Mirror of the delete-side test: an artifact born under the
-        // worktree's own root (nested inside main_root) must not be refused.
-        let tmp = tempfile::tempdir().unwrap();
-        let main_root = tmp.path().to_path_buf();
-        let wt_root = main_root.join(".worktrees/feat");
-        std::fs::create_dir_all(wt_root.join("docs")).unwrap();
-        let file_path = wt_root.join("docs/new.md");
-        std::fs::write(
-            &file_path,
-            "---\nid: mvwtbornmvwtbo1\nkind: tracker\n---\n# New\n",
-        )
-        .unwrap();
-
-        let id = "mvwtbornmvwtbo1";
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(
-            &cat,
-            &ArtifactRow {
-                id: id.into(),
-                abs_path: file_path.clone(),
-                kind: "tracker".into(),
-                status: "active".into(),
-                title: Some("Worktree-born".into()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: 0,
-                updated_at: 0,
-                file_mtime: 0,
-                file_sha256: String::new(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: wt_root.clone(),
-                    git_root: wt_root.clone(),
-                    main_root: Some(main_root.clone()),
-                    umbrella: None,
-                },
-            ))
-            .build();
-
-        let result = mv::call(
-            &ctx,
-            serde_json::json!({"id": id, "new_rel_path": "docs/moved.md"}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["moved"], true);
-        assert!(wt_root.join("docs/moved.md").exists());
-        assert!(
-            !file_path.exists(),
-            "worktree-born artifact must actually be moved, not refused"
         );
     }
 
@@ -4001,38 +2535,12 @@ mod tests {
     /// A bug at `rel`, catalogued at `status`, whose file body is `body` (hash-free unless a
     /// test adds a pointer).
     fn mk_bug_ctx(tmp: &std::path::Path, rel: &str, status: &str, body: &str) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        let path = tmp.join(rel);
-        let row = ArtifactRow {
-            id: "bbccddee11223344".into(),
-            abs_path: path.clone(),
-            kind: "bug".into(),
-            status: status.into(),
-            title: Some("Example".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        };
-        artifact::upsert(&cat, &row).unwrap();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            format!("---\nid: bbccddee11223344\nkind: bug\nstatus: {status}\n---\n{body}"),
+        let text = format!("---\nid: bbccddee11223344\nkind: bug\nstatus: {status}\n---\n{body}");
+        checkout_ctx(
+            tmp,
+            &[(rel, text.as_str())],
+            &[old_row("bbccddee11223344", tmp.join(rel), "bug", status)],
         )
-        .unwrap();
-        TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "test-repo".into(),
-                path: tmp.to_path_buf(),
-            })
-            .build()
     }
 
     #[tokio::test]
@@ -4043,10 +2551,11 @@ mod tests {
             let rel = "docs/issues/2026-09-28-example.md";
             let dest = "docs/issues/archive/2026-09-28-example.md";
             let ctx = mk_bug_ctx(tmp.path(), rel, status, "## Summary\n\nNo pointer here.\n");
+            let before = std::fs::read_to_string(tmp.path().join(rel)).unwrap();
 
             let err = mv::call(
                 &ctx,
-                serde_json::json!({"id": "bbccddee11223344", "new_rel_path": dest}),
+                serde_json::json!({"id": "2026-09-28-example", "new_rel_path": dest}),
             )
             .await
             .expect_err("an unanchored terminal bug must not be moved into archive/");
@@ -4068,11 +2577,10 @@ mod tests {
                 !tmp.path().join(dest).exists(),
                 "{status}: nothing may land in archive/"
             );
-            assert!(
-                artifact::get(&ctx.catalog.lock(), "bbccddee11223344")
-                    .unwrap()
-                    .is_some(),
-                "{status}: the row must not be re-keyed"
+            assert_eq!(
+                std::fs::read_to_string(tmp.path().join(rel)).unwrap(),
+                before,
+                "{status}: the file is not changed"
             );
         }
     }
@@ -4090,7 +2598,7 @@ mod tests {
         mv::call(
             &ctx,
             serde_json::json!({
-                "id": "bbccddee11223344",
+                "id": "2026-09-28-example",
                 "new_rel_path": "docs/issues/archive/2026-09-28-example.md"
             }),
         )
@@ -4113,7 +2621,7 @@ mod tests {
 
         mv::call(
             &ctx,
-            serde_json::json!({"id": "bbccddee11223344", "new_rel_path": dest}),
+            serde_json::json!({"id": "2026-09-28-example", "new_rel_path": dest}),
         )
         .await
         .expect("a collection named archive is no archive folder");
@@ -4139,7 +2647,7 @@ mod tests {
 
         let err = mv::call(
             &ctx,
-            serde_json::json!({"id": "bbccddee11223344", "new_rel_path": dest}),
+            serde_json::json!({"id": "2026-09-28-example", "new_rel_path": dest}),
         )
         .await
         .expect_err("a SHA with no patch-id must not discharge the move guard");
@@ -4184,7 +2692,7 @@ mod tests {
             let ctx = mk_bug_ctx(tmp.path(), rel, status, "## Summary\n\nNo pointer here.\n");
             mv::call(
                 &ctx,
-                serde_json::json!({"id": "bbccddee11223344", "new_rel_path": dest}),
+                serde_json::json!({"id": "2026-09-28-example", "new_rel_path": dest}),
             )
             .await
             .unwrap_or_else(|e| panic!("{rel} ({status}) -> {dest} must move ({why}): {e:#}"));

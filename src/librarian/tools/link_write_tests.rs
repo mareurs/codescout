@@ -256,36 +256,42 @@ async fn a_field_patch_event_on_a_catalogued_outward_link_fails_and_leaves_the_v
     );
 }
 
-/// `doc(move)` reads the document before it renames anything (it re-keys the row from the
-/// content). A catalogued outward link's content is the file behind the link, which the read door
-/// refuses, so since 2026-10-18 the move is refused up front: nothing is renamed, the id repair
-/// never runs, and the victim keeps its stale 16-hex `id:`. (Until then the link was renamed and the
-/// repair skipped; the move now refuses for the same reason every reader does.)
+/// `doc(move)` resolves its document over the derived index, which holds no link: a catalogued
+/// outward link is refused up front by its old row's id (and by key), nothing is renamed, and the
+/// victim keeps its bytes. The refusal names why, and no path.
 #[tokio::test]
-async fn doc_move_of_a_catalogued_outward_link_does_not_repair_the_id_through_the_link() {
+async fn doc_move_of_a_catalogued_outward_link_is_refused_and_leaves_the_link_and_its_target() {
     let victim_text = "---\nid: 0123456789abcdef\nkind: spec\nstatus: draft\n---\n\nbody\n";
-    let (_outside, root, ctx, victim, id) = catalogued_outward_link(victim_text);
+    let (_outside, _tmp, root, ctx, victim, id) = derived_outward_link(victim_text);
 
-    let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "docs/moved.md"}))
-        .await
-        .expect_err("a move reads the file first, and the read door refuses an outward link");
-    assert!(
-        format!("{err:#}").contains("refusing to read"),
-        "the refusal is the read door's: {err:#}"
-    );
+    for handle in [id.as_str(), "outward"] {
+        let err = mv::call(&ctx, json!({"id": handle, "new_rel_path": "docs/moved.md"}))
+            .await
+            .expect_err("a link is no document of the derived index");
+        let text = format!("{err:#}");
+        assert!(
+            err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .is_some(),
+            "{handle}: {text}"
+        );
+        assert!(
+            !text.contains(&root.display().to_string()),
+            "{handle}: names a path: {text}"
+        );
+    }
     assert_eq!(
         std::fs::read_to_string(&victim).unwrap(),
         victim_text,
-        "the id repair must not write through the link"
+        "nothing wrote through the link"
     );
     assert!(
-        std::fs::symlink_metadata(root.path().join("outward.md"))
+        std::fs::symlink_metadata(root.join("outward.md"))
             .unwrap()
             .file_type()
             .is_symlink(),
         "nothing moved: the link is where it was"
     );
-    assert!(!root.path().join("docs/moved.md").exists());
+    assert!(!root.join("docs/moved.md").exists());
 }
 
 /// `doctor fix=repair_frontmatter_id` is the other caller of the same repair writer. Since

@@ -468,33 +468,6 @@ fn canonicalize_counted(path: &std::path::Path) -> std::io::Result<std::path::Pa
     std::fs::canonicalize(path)
 }
 
-/// Where the relative symlink target `target` lands when the link sits in directory `dir`:
-/// `dir` resolved as far as it exists ([`resolve_through_existing_ancestor`]), then the target's
-/// components applied lexically (`..` pops, a name pushes). The result is a comparison key, not a
-/// path to open: two directories that give the SAME key reach the same file through the same
-/// relative target, which is what a move that cannot retarget a link needs to know. `dir` may not
-/// exist yet (the destination of a move, before its directories are created); the components below
-/// the deepest existing ancestor are plain names, so popping them is exact.
-pub(crate) fn link_target_landing(
-    dir: &std::path::Path,
-    target: &std::path::Path,
-) -> std::path::PathBuf {
-    use std::path::Component;
-    let mut out = resolve_through_existing_ancestor(dir);
-    for c in target.components() {
-        match c {
-            Component::Normal(n) => out.push(n),
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            // A rooted or prefixed target is absolute and never reaches here for a relative link.
-            Component::RootDir | Component::Prefix(_) => return target.to_path_buf(),
-        }
-    }
-    out
-}
-
 /// Escape SQL `LIKE` wildcard characters (`%`, `_`) and the escape character
 /// itself (`\`) in a *needle* (user-supplied pattern) before interpolating it
 /// into a `LIKE` clause. Callers MUST pair this with `ESCAPE '\\'` on the SQL

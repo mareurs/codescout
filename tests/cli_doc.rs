@@ -967,10 +967,6 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     // Each case: the verb's arguments and the field the refusal must name.
     for (args, field) in [
         (vec!["get", "notes"], "id"),
-        (
-            vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
-            "id",
-        ),
         (vec!["refresh", "gather", "notes"], "id"),
         (vec!["event", "list", "--id", "notes"], "id"),
     ] {
@@ -1008,10 +1004,6 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
 
     for (args, field) in [
         (vec!["get", "nobody-holds-this"], "id"),
-        (
-            vec!["move", "nobody-holds-this", "--new-rel-path", "docs/m.md"],
-            "id",
-        ),
         (vec!["refresh", "gather", "nobody-holds-this"], "id"),
         (vec!["event", "list", "--id", "nobody-holds-this"], "id"),
     ] {

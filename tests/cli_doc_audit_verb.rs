@@ -171,7 +171,7 @@ fn audited(fx: &Fixture, verb: &str, tbl: &str, op: &str) -> bool {
 fn every_cli_doc_write_verb_leaves_its_doc_action_in_the_audit_trail() {
     let fx = fixture();
     // An opted-in checkout whose old-catalog rows are kept: a `doc` write needs the first, and
-    // the audit trail of the row-based verbs (`move`) the second (E7c-1).
+    // the audit rows of the writers that keep a row (`update`, `link`, `event create`) the second.
     opt_in(fx.project.path());
     keep_rows(&fx);
 
@@ -195,7 +195,9 @@ fn every_cli_doc_write_verb_leaves_its_doc_action_in_the_audit_trail() {
             r#"{"text":"x"}"#,
         ],
     );
-    // Last: a move may re-key the artifact, and every step above addresses it by id.
+    // Last: a move changes the document's key, and every step above addresses it by it. A move
+    // writes no old-catalog row, so it leaves no audit row to read here; its stamp is pinned by
+    // `move_stamps_the_same_audit_verb_as_the_mcp_path` in `src/cli/doc.rs`.
     doc(&fx, &["move", &a, "--new-rel-path", "docs/moved.md"]);
 
     for (verb, tbl, op) in [
@@ -203,7 +205,6 @@ fn every_cli_doc_write_verb_leaves_its_doc_action_in_the_audit_trail() {
         ("doc.update", "artifact", "update"),
         ("doc.link", "artifact_link", "insert"),
         ("doc.event_create", "events", "insert"),
-        ("doc.move", "artifact", "update"),
     ] {
         assert!(
             audited(&fx, verb, tbl, op),

@@ -114,8 +114,6 @@ mod tests {
     #[test]
     fn a_move_result_names_the_paths_it_moved_between() {
         let archive = json!({
-            "id": "0123456789abcdef",
-            "previous_id": "fedcba9876543210",
             "old_abs_path": "/repo/docs/issues/2026-10-16-x.md",
             "new_abs_path": "/repo/docs/issues/archive/2026-10-16-x.md",
         });
