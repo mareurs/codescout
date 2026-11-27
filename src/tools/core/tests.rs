@@ -248,10 +248,9 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
     use serde_json::json;
     let ctx = bare_ctx().await;
 
-    // `approve_write` requires an active project
-    // *before* it reads `path`, so a bare ctx never reaches the param check — it
-    // fails with "No active project" instead, which would pass a laxer assertion
-    // for entirely the wrong reason.
+    // `approve_write` reads `path` before it asks for a project, so a bare ctx reaches the
+    // param check; the assertion below names that refusal, so an unrelated early error
+    // cannot satisfy it.
     let dir = tempfile::tempdir().unwrap();
     let rooted = rooted_ctx(dir.path()).await;
     let approve = crate::tools::approve_write::ApproveWrite
@@ -276,8 +275,7 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
         ("register_library", &register),
     ] {
         // Assert the refusal is the one under test. Without this the row can pass
-        // on an unrelated early error — `approve_write` requires an active project
-        // before reading `path`, and did exactly that on the first run.
+        // on an unrelated early error.
         assert!(
             err.contains("missing 'path'"),
             "{label}: expected the missing-`path` refusal, got something else: {err}"

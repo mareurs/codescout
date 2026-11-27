@@ -823,7 +823,7 @@ impl CodeScoutServer {
                 return Err(crate::tools::RecoverableError::with_hint(
                     "ack handle is for an out-of-scope write, not a refusal that a pin or an overwrite answers",
                     format!(
-                        "Pass it as the path: {tool_name}(path=\"{handle}\"). `ack` replays a write that a read-only activation, the worktree guard or an existing path refused."
+                        "Pass it as the path: {tool_name}(path=\"{handle}\"). `ack` replays a write that a read-only activation or an existing path refused."
                     ),
                 ));
             }
