@@ -67,8 +67,8 @@ clones the project gets only the markdown.
   from a declared sidecar. It repairs and never syncs: a live row is never overwritten, and
   `augmentations_restored` tells a run that repaired nothing from one with nothing to repair.
 - A restored tracker comes back with its shape and no rows; params never travel.
-- A file deleted and recreated gets a new `id` and orphans its augmentation: relocate with
-  `doc(action="move")`, which grafts it.
+- A file deleted and recreated gets a new `id` and orphans its augmentation. Relocate a file
+  with `doc(action="move")`, a rename: its `expects_augmentation:` declaration goes with it.
 
 **Vectors have a cache of their own**, `vector-cache.db` beside the catalog: one file per
 user, shared by every repo, worktree and profile that uses that directory (`LIBRARIAN_DB`

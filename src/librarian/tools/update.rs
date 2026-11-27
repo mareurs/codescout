@@ -491,7 +491,7 @@ fn parse_args(args: Value) -> Result<Args> {
     {
         return Err(super::LibrarianRecoverableError::with_hint(
             "doc(action=\"update\") cannot change `rel_path` — the file location is owned by the `move` action",
-            "Use doc(action=\"move\", id=..., new_rel_path=...) to rename the backing file and update the catalog atomically. `update` only modifies frontmatter fields (status, title, owners, tags, topic, time_scope, extra, body, body_edits).",
+            "Use doc(action=\"move\", id=..., new_rel_path=...) to rename the backing file; `[[old-key]]` citations are rewritten. `update` only modifies frontmatter fields (status, title, owners, tags, topic, time_scope, extra, body, body_edits).",
         ));
     }
 

@@ -695,14 +695,16 @@ hold is refused with a message that names the key and no absolute path. So is a 
 only the old catalog holds: the refusal is led by the field (`id`) and says to name the
 document by its key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and
 stores the augmentation in the main checkout's row; a linked worktree refuses it. A repository
-that has not opted in is refused by `create`, `update`, `delete`, `augment`, `append_entry`,
-`event_create` and `link`, and by the anchor write of `add --anchor`, `supersede` and
+that has not opted in is refused by `create`, `update`, `move`, `delete`, `augment`,
+`append_entry`, `event_create`, `link` and `rekey_prefix`, and by the anchor write of `add --anchor`, `supersede` and
 `reaffirm`. The box writes `add`, `supersede`, `reaffirm`, `new` and `promote --to <box>` call
 them and are refused with it; `now`, `edit`, `close` and `promote --to-file` call `update` and
 are refused by it, or, for an entry the old catalog does not hold, by the read of the entry (no
 catalogued document); `end` calls none of them. Nothing is left changed: the refusal of one of
 those `doc` writes says to commit the line `/.codescout/derived.db*` in `.gitignore` and repeat
-the call. `move` and `rekey_prefix` write the old catalog and ask no opt-in.
+the call. `move` renames the document's file and rewrites the citations of its key, and
+`rekey_prefix` rewrites the ledger and its declared sidecar: neither reads or writes an
+old-catalog row.
 (`codescout box new` copies the scripts of its template first and removes the copy when the
 door refuses.) `delete` of a document whose file is gone drops its old-catalog row at that
 path, and is refused when there is none.
@@ -912,11 +914,10 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
   addresses the document.
 
 Every `id` field also takes a key or `[[key]]` as input. In a repository that has opted in,
-`update`, `delete`, `augment`, `append_entry`, `event_create` (with the keys in its `event`) and
-`link` resolve a key over the derived index (see
-[Writing through the derived index](#writing-through-the-derived-index)). `update`, `delete`,
-`augment`, `append_entry`, `event_create` and `link` are refused in a repository that has not
-opted in. `move` and `rekey_prefix` resolve a key over the old catalog, on the
+`update`, `move`, `delete`, `augment`, `append_entry`, `event_create` (with the keys in its
+`event`), `link` and `rekey_prefix` resolve a key over the derived index (see
+[Writing through the derived index](#writing-through-the-derived-index)). They are refused in
+a repository that has not opted in. `gather` resolves a key over the old catalog, on the
 derived path too. A key resolved over the old catalog is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
 holds no row with the key, holds the key in two or more rows (a stale row beside the live
 one), or holds it in one row whose file is not on disk, neither at the row's path nor at
@@ -941,7 +942,7 @@ that removes it:
 | `librarian(context)` and its `anchor_id` | E5 |
 | `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
 | `artifact_id` in `gather`, `refresh` and `list_stale`; `goal_aggregation` | E6 |
-| `move` and `rekey_prefix` results; `requested_id`; `shadow_id` | E7 |
+| `move` results (absolute paths); `requested_id`; `shadow_id` | E7 |
 | `doctor` and `audit_log` ids | E8 |
 | `tracker_id` in `constitution-check` | no plan names it |
 | the `scope` block of `doc(find)` and `librarian(workspace_state_at)`: the session's project folder and git root as absolute paths, a checkout and not a document | no plan names it |

@@ -36,7 +36,7 @@ A key works wherever the table says `<id>`.
 | `get <id>` | `doc(action="get")` | Body / headings / line slice / links |
 | `create` | `doc(action="create")` | New artifact (`--kind`, `--title`, `--rel-path`, `--augment`) |
 | `update <id>` | `doc(action="update")` | Patch fields; `--commit-refresh` after a gather |
-| `move <id>` | `doc(action="move")` | Rename / relocate; updates path edges |
+| `move <id>` | `doc(action="move")` | Rename / relocate; rewrites the citations of the old key |
 | `link` | `doc(action="link")` | Create typed edge between two artifacts |
 | `graph <id>` | `doc(action="graph")` | BFS neighbourhood as ASCII tree |
 | `state-at <id>` | `doc(action="state_at")` | Time-travel snapshot at commit or timestamp |

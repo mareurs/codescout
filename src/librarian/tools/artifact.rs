@@ -279,7 +279,7 @@ impl Tool for Artifact {
                 },
                 "start_line": { "type": "integer", "description": "get: 1-indexed FILE line to start at" },
                 "end_line": { "type": "integer", "description": "get: 1-indexed inclusive FILE end line" },
-                "new_rel_path": { "type": "string", "description": "move: repo-relative destination; must not exist; parents are created. A move mints a new id: read `id` and `previous_id` from the response and re-point the listed citations." },
+                "new_rel_path": { "type": "string", "description": "move: repo-relative destination; must not exist; parents are created. A move that changes the key rewrites the `[[old-key]]` citations of other documents: stage `stage_also` with the move, and re-point the files in `inbound_path_citations`." },
                 "rel_path": { "type": "string", "description": "create: relative path for new file, e.g. 'docs/plans/my-plan.md', below the active project's folder. Also accepted on find as a shorthand, where it is lifted to filter={\"rel_path\": {\"contains\": <value>}} and the lift is reported under `corrections`." },
                 "collection": { "type": "string", "description": "create: a lifecycle collection's address <box>/<collection>, or its bare name; makes an entry in it (kind = entry kind, no rel_path)" },
                 "repo": { "type": "string", "description": "create: the name of the active project's own workspace root; leave it out. Another repository is written with `workspace=<repository>`, and any other `repo` is refused." },

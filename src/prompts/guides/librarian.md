@@ -246,8 +246,9 @@ A session in a linked git worktree reads the main checkout's catalog through an 
 - **Fork on first write.** The first `event_create` or `link` that names a document the main
   checkout holds a row for copies that row to a shadow row at the worktree
   path, with its fork-time base; later writes land on the shadow. A document the main checkout
-  holds no row for gets a row at the worktree path, with no fork. `augment` from a worktree and
-  `move` of a main artifact are refused: act from the main checkout. `append_entry` allocates the id
+  holds no row for gets a row at the worktree path, with no fork. `augment` from a worktree
+  is refused: act from the main checkout. `move` renames the file of the worktree's own
+  checkout. `append_entry` allocates the id
   from the worktree's own file of the ledger and forks nothing, unless the call has `cites`:
   that forks the main checkout's row of the ledger for its `entry_cite` rows.
 - **Merge** with `librarian(action="merge_worktree", root=<worktree>, dry_run=true)`, then
@@ -295,12 +296,12 @@ commits nothing.
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->
 
-Relocate or archive with `doc(action="move", new_rel_path=…)`, never a bare `git mv`.
-Identity is a hash of the absolute path, so a move mints a new id; `move` grafts the events,
-links, observations and augmentation onto it and drops the old row, in one call. A bare
-`git mv` leaves the row on the vanished path, and the next `reindex` mints a new id with none
-of that history. `id_repair_error` is non-null only when the file's `id:` could not be
-rewritten (a read-only file, a symlink); the move stands.
+Relocate or archive with `doc(action="move", id=<key>, new_rel_path=…)`, never a bare `git mv`.
+`move` renames the file, changes no byte of it, and writes no catalog row. A move that
+changes the key rewrites the `[[old-key]]` and `[[old-key:TOKEN]]` citations of the other
+documents (`key_citations_rewritten`).
+A bare `git mv` rewrites no citation. `move` needs a checkout that has opted in, and
+refuses an existing destination.
 
 **Stage both halves: `git add -- <old> <new>`; confirm both lettered in column 1 of `git
 status --short` — one `R`, or `D`+`A`. Never `R` alone: a *similarity*
@@ -308,9 +309,11 @@ verdict straddling git's 50% cutoff either way, present when stale.**
 
 Two consequences:
 
-- Re-point prose that cites the old id in the same commit: `inbound_id_citations` lists up
-  to 20, `inbound_id_citation_count` gives the total.
-- Do not cache an id across a move: the old one stops resolving at once.
+- Stage the files the rewrite edited (`stage_also`) in the same commit, and re-point prose
+  that cites the old path: `inbound_path_citations` lists up to 20,
+  `inbound_path_citation_count` gives the total.
+- Do not cache a key across a move that changes it (`key_changed`): the old key stops
+  resolving at once.
 
 `doc(action="delete", id=…)` needs a checkout that has opted in and names a document of it
 (a key, or the id of a document the index holds). When the file is already gone it drops only

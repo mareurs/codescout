@@ -4223,24 +4223,32 @@ mod redesign_invariants {
         );
     }
 
-    /// BL-26 regression: `doc(action="move")` mints a NEW id — catalog
-    /// identity is `sha256(abs_path)`, so a move cannot preserve it. What makes
-    /// `move` the right call over delete+recreate is that it *grafts* the
-    /// augmentation, events, links and observations onto the new id.
+    /// `doc(action="move")` is a rename plus the citation rewrite: it mints no id, grafts no
+    /// history, refiles no vectors, and its answer carries none of the fields of those steps. No
+    /// guide may say otherwise, or name a field the answer does not have.
     ///
     /// Scanning **every** registered guide, rather than the one that drifts, is what
-    /// catches every copy of the opposite claim — the same reasoning as guarding every
+    /// catches every copy of the claim — the same reasoning as guarding every
     /// `edit_file` write path instead of the one that was reported.
     #[test]
-    fn no_guide_claims_a_move_preserves_the_id() {
+    fn no_guide_describes_a_move_as_minting_or_grafting_an_id() {
         for &topic in crate::prompts::GUIDE_TOPICS {
             let body = crate::prompts::topic_body(topic).expect("guide registered");
-            for phrase in ["preserves `id`", "preserves the `id`", "preserves id"] {
+            for phrase in [
+                "a move mints",
+                "move` grafts",
+                "which grafts it",
+                "previous_id",
+                "id_changed",
+                "id_repair_error",
+                "history_grafted",
+                "vectors_refiled",
+                "inbound_id_citations",
+            ] {
                 assert!(
                     !body.contains(phrase),
-                    "guide '{topic}' says a move {phrase} — it mints a new one and grafts \
-                     the history onto it. Say that instead; the response carries \
-                     previous_id / id_changed."
+                    "guide '{topic}' says `{phrase}` of a move: it renames the file and rewrites \
+                     citations, and its answer has no such field."
                 );
             }
         }
@@ -4248,7 +4256,7 @@ mod redesign_invariants {
 
     /// No guide may deny the augmentation sidecar. Scanning every registered guide
     /// generalises past the copy a hand sweep would fix — the same mechanism
-    /// `no_guide_claims_a_move_preserves_the_id` above guards.
+    /// `no_guide_describes_a_move_as_minting_or_grafting_an_id` above guards.
     ///
     /// **The absence half alone would be monotone under removal:** deleting the
     /// section satisfies it exactly as a correct section does. The positive half is
