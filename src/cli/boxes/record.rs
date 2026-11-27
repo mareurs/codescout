@@ -330,6 +330,7 @@ pub(super) fn commit_line_from(stdout: &str, root: &Path, cwd: &Path, json: bool
     }
     stdout
         .replace("git add -- ", &format!("{git} add -- "))
+        .replace("git add -A -- ", &format!("{git} add -A -- "))
         .replace(" && git commit -m ", &format!(" && {git} commit -m "))
 }
 
@@ -345,14 +346,14 @@ mod tests {
         let root = std::fs::canonicalize(root.path()).unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
         let line = commit_line("k", "close", "e", &["docs/k/e.md"]).unwrap();
-        let out = format!("e\n{line}\n");
+        let out = format!("e\n{line}\ngit add -A -- docs/k && git commit -m 'm' -- docs/k\n");
         assert_eq!(commit_line_from(&out, &root, &root, false), out);
         let moved = commit_line_from(&out, &root, elsewhere.path(), false);
         let git = format!("git -C {}", super::super::new::quoted_root(&root));
         assert_eq!(
             moved,
             format!(
-                "e\n{git} add -- docs/k/e.md && {git} commit -m 'docs(trackers): k: close e' -- docs/k/e.md\n"
+                "e\n{git} add -- docs/k/e.md && {git} commit -m 'docs(trackers): k: close e' -- docs/k/e.md\n{git} add -A -- docs/k && {git} commit -m 'm' -- docs/k\n"
             )
         );
     }

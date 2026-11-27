@@ -145,7 +145,8 @@ pub(super) async fn migrate_run(args: &BoxArgs, cwd: &Path) -> Evaluated {
     };
     let words: Vec<String> = args.verb.iter().chain(args.args.iter()).cloned().collect();
     let today = chrono::Utc::now().date_naive();
-    let outcome = migrate(&root, cwd, &words, args.help, json, today).await;
+    let mut outcome = migrate(&root, cwd, &words, args.help, json, today).await;
+    outcome.stdout = super::record::commit_line_from(&outcome.stdout, &root, cwd, json);
     let reason = super::refusal_reason(&outcome.stdout);
     Evaluated {
         outcome,
