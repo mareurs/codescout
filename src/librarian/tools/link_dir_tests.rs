@@ -1853,8 +1853,12 @@ mod door_table {
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"})).await;
 
         let e = mvd.expect_err("move must refuse");
+        let want = format!(
+            "`id`: the document with id `{id}` is not in this checkout's derived index: the file at \
+             its path may be deleted, git-ignored or behind a link out of the repository"
+        );
         assert!(
-            msg(&e).contains("derived index") || msg(&e).contains("link"),
+            msg(&e).starts_with(&want),
             "the refusal is the resolver's, not the opt-in guard's: {}",
             msg(&e)
         );
@@ -2366,7 +2370,9 @@ mod door_table {
     // ---- MED-3: a move never renames a file the document read cannot take -------------------
 
     /// Moves `a/x.md` (key `x`) to `b/x.md` in a fresh opted-in repository whose `a/x.md` was made
-    /// by `make`, and returns (temp dir, root, ctx, result).
+    /// by `make`, and returns (temp dir, root, ctx, result). A file the derived index does not hold
+    /// is refused by the resolver, before `mv::call` reads it; the read refusal of `call` itself is
+    /// pinned by `mv::tests::a_file_that_is_not_utf8_is_refused_before_it_moves`.
     async fn move_a_to_b(
         make: impl FnOnce(&Path),
     ) -> (
@@ -2420,6 +2426,14 @@ mod door_table {
             "{}",
             msg(&e)
         );
+        assert!(
+            msg(&e).starts_with(
+                "the derived index of this checkout could not be read: reading a/x.md"
+            ),
+            "the resolver's refusal of a file the index cannot read: {}",
+            msg(&e)
+        );
+        assert!(msg(&e).contains("Permission denied"), "{}", msg(&e));
         assert_nothing_moved(&root, "mode 000");
     }
 
@@ -2439,6 +2453,12 @@ mod door_table {
             "{}",
             msg(&e)
         );
+        assert_eq!(
+            msg(&e),
+            "`id`: no committed or working-tree document of this checkout has the key `x`; \
+             doc(action=\"find\") lists the keys",
+            "the resolver refuses a file the index does not hold, before `call` reads it"
+        );
         assert_nothing_moved(&root, "invalid utf-8");
     }
 
@@ -2455,6 +2475,12 @@ mod door_table {
             "{}",
             msg(&e)
         );
+        assert_eq!(
+            msg(&e),
+            "`id`: no committed or working-tree document of this checkout has the key `x`; \
+             doc(action=\"find\") lists the keys",
+            "the resolver refuses a file the index does not hold, before `call` reads it"
+        );
         assert_nothing_moved(&root, "link to a directory");
     }
 
@@ -2469,6 +2495,12 @@ mod door_table {
             e.downcast_ref::<LibrarianRecoverableError>().is_some(),
             "{}",
             msg(&e)
+        );
+        assert_eq!(
+            msg(&e),
+            "`id`: no committed or working-tree document of this checkout has the key `x`; \
+             doc(action=\"find\") lists the keys",
+            "the resolver refuses a file the index does not hold, before `call` reads it"
         );
         assert_nothing_moved(&root, "row is a directory");
     }

@@ -165,11 +165,6 @@ fn guarded_write_actions() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
-/// The write actions that ask no opt-in yet: none. Every write action of `doc` is guarded or always
-/// refused; this list stays until the table above is the only partition (the test below fails to
-/// partition while it holds a name the guarded list also holds).
-const EXEMPT_UNTIL_E7C2: [&str; 0] = [];
-
 /// `update_entry` answers every call with the params refusal, before any opt-in question.
 const ALWAYS_REFUSED: [&str; 1] = ["update_entry"];
 
@@ -189,17 +184,16 @@ fn write_actions() -> Vec<String> {
         .collect()
 }
 
-/// Every write action of `doc` is in exactly one of three sets: guarded (refused on a checkout that
-/// has not opted in), exempt until E7c-2, or always refused. A write action added to `doc` without
-/// a place in one of them fails here, so it cannot write on a checkout that has not opted in
+/// Every write action of `doc` is in exactly one of two sets: guarded (refused on a checkout that
+/// has not opted in) or always refused. A write action added to `doc` without a place in one of
+/// them fails here, so it cannot write on a checkout that has not opted in
 /// unseen (the failure class of bug 2026-09-02, `librarian_call_is_write`).
 /// Mutation: add a name to the `action` enum of `Artifact::input_schema`.
 #[test]
-fn the_write_actions_of_doc_are_guarded_exempt_or_always_refused() {
+fn the_write_actions_of_doc_are_guarded_or_always_refused() {
     let guarded: Vec<&str> = guarded_write_actions().iter().map(|(a, _)| *a).collect();
     let mut known: Vec<&str> = guarded
         .iter()
-        .chain(EXEMPT_UNTIL_E7C2.iter())
         .chain(ALWAYS_REFUSED.iter())
         .copied()
         .collect();

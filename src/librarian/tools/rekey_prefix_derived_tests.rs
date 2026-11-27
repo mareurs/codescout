@@ -448,6 +448,10 @@ async fn a_sidecar_that_does_not_parse_is_refused_without_echoing_its_content() 
             text.contains(SIDECAR),
             "names the sidecar by its repo path: {text}"
         );
+        assert!(
+            !text.contains("[unclosed"),
+            "the sidecar's content is not echoed: {text}"
+        );
         assert_names_no_path(&[text], &[root.as_path()]);
     }
 

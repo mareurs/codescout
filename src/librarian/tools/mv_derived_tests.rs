@@ -260,13 +260,21 @@ async fn a_move_into_archive_keeps_the_fix_anchor_guard() {
     assert_eq!(read(&root, BUG_ARCHIVED), anchored);
 }
 
-/// R5: the answer names no 16-hex id and no field of the id repair, the graft, the vector refile
-/// or the id scan; it keeps the fields the rename and the citation rewrite fill.
+/// R5: the answer names no 16-hex id (no field of that name, and no 16-hex-digit value anywhere in
+/// it: the plan's frontmatter `id:` is one) and no field of the id repair, the graft, the vector
+/// refile or the id scan; it keeps the fields the rename and the citation rewrite fill.
+/// Mutation: put `"previous_id": "aabbccdd11223344"` into the answer.
 #[tokio::test]
 async fn a_move_response_has_no_id_fields() {
     let (_tmp, _root, ctx) = checkout();
 
     let out = mv(&ctx, "plan", "docs/archive/renamed.md").await.unwrap();
+
+    let hex16 = regex::Regex::new(r"(^|[^0-9a-fA-F])[0-9a-fA-F]{16}($|[^0-9a-fA-F])").unwrap();
+    assert!(
+        !hex16.is_match(&out.to_string()),
+        "a 16-hex value is in the answer: {out}"
+    );
 
     for field in [
         "id",

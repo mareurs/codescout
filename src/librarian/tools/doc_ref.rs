@@ -2014,7 +2014,7 @@ mod tests {
             );
             let hint = hint.expect("the refusal has a hint");
             assert!(hint.contains("edit the files directly"), "{action}: {hint}");
-            assert!(hint.contains("`git mv`") && hint.contains("`codescout box repoint`"));
+            assert!(!hint.contains("git mv"), "{action}: {hint}");
         }
         assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
         assert!(root.join("docs/plan.md").exists());

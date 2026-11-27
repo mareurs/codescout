@@ -372,6 +372,28 @@ fn destination_occupied(new_rel_path: &str) -> anyhow::Error {
     ))
 }
 
+/// The text of the document at `old_full`, read through the read door before anything moves: a
+/// file that resolves outside its repository is refused with the door's refusal, and one that
+/// cannot be read as UTF-8 text is refused naming `rel_path`. The answer is the content the archive
+/// guard and the protected-file guard judge.
+fn read_before_moving(
+    roots: Vec<std::path::PathBuf>,
+    rel_path: &str,
+    old_full: &std::path::Path,
+) -> Result<String> {
+    crate::librarian::read_door::ReadDoor::new(roots)
+        .text(old_full)
+        .map_err(|e| match e {
+            crate::librarian::read_door::ReadError::Refused(r) => r,
+            crate::librarian::read_door::ReadError::Io(e) => {
+                super::LibrarianRecoverableError::with_hint(
+                    format!("refusing to move `{rel_path}`: cannot read it as UTF-8 text ({e})"),
+                    "Nothing was moved. Make the file readable text and repeat the call.",
+                )
+            }
+        })
+}
+
 /// Rename a document's file and re-point the `[[old-key]]` citations of the other documents.
 ///
 /// A file operation behind the write guard ([`derived_checkout_for_write`](super::derived_checkout_for_write)
@@ -438,20 +460,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // The content is read BEFORE anything moves, and a file that cannot be read as text is refused
     // here: the archive guard and the protected-file guard below judge it. Through the read door: a
     // file that resolves outside its repository is refused before anything moves.
-    let content_before = crate::librarian::read_door::ReadDoor::new(roots.clone())
-        .text(&old_full)
-        .map_err(|e| match e {
-            crate::librarian::read_door::ReadError::Refused(r) => r,
-            crate::librarian::read_door::ReadError::Io(e) => {
-                super::LibrarianRecoverableError::with_hint(
-                    format!(
-                        "refusing to move `{}`: cannot read it as UTF-8 text ({e})",
-                        target.rel_path
-                    ),
-                    "Nothing was moved. Make the file readable text and repeat the call.",
-                )
-            }
-        })?;
+    let content_before = read_before_moving(roots.clone(), &target.rel_path, &old_full)?;
 
     // Moving a `fixed`/`mitigated` bug under `archive/` takes it out of doctor's
     // `terminal_status_without_fix_anchor` (which skips archive paths) exactly as
@@ -2878,6 +2887,45 @@ mod tests {
                     ]),
                 );
             },
+        );
+    }
+
+    /// The read before a rename: a file that is not UTF-8 is refused naming its repo-relative path,
+    /// the cause, and that nothing was moved; a readable one answers its text. Mutation: reword the
+    /// message, or drop `rel_path` from it.
+    #[test]
+    fn a_file_that_is_not_utf8_is_refused_before_it_moves() {
+        use crate::librarian::tools::LibrarianRecoverableError;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let bad = root.join("bad.md");
+        std::fs::write(&bad, b"---\nkind: spec\n---\n\xff\xfe body\n").unwrap();
+        let good = root.join("good.md");
+        std::fs::write(&good, "# Good\n").unwrap();
+
+        let err = super::read_before_moving(vec![root.clone()], "docs/bad.md", &bad)
+            .expect_err("invalid UTF-8 is refused");
+        let rec = err
+            .downcast::<LibrarianRecoverableError>()
+            .expect("the refusal is recoverable");
+
+        assert_eq!(
+            rec.message,
+            "refusing to move `docs/bad.md`: cannot read it as UTF-8 text (invalid utf-8 sequence \
+             of 1 bytes from index 19)"
+        );
+        assert_eq!(
+            rec.hint.as_deref(),
+            Some("Nothing was moved. Make the file readable text and repeat the call.")
+        );
+        assert!(
+            !rec.message.contains(root.to_str().unwrap()),
+            "{}",
+            rec.message
+        );
+        assert_eq!(
+            super::read_before_moving(vec![root], "docs/good.md", &good).unwrap(),
+            "# Good\n"
         );
     }
 }
