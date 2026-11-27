@@ -528,11 +528,15 @@ fn land(
 
 /// Run the verb `verb` of the whole box `box_key` as [`run_box_verb_with`] does and, when it exits
 /// 0, land each file it created in its collection, by that collection's commit mode, as
-/// [`run_and_commit_to`] lands the files of a collection verb: one commit step per collection. A
-/// created file that is in no collection of the box (outside the box folder, directly in it, in a
-/// collection that did not load before the run) is refused before any step runs: nothing is
-/// committed or recorded, the files are named and the code is 1. When the step of one collection
-/// fails, the steps of the others still run, and the code is 1.
+/// [`run_and_commit_to`] lands the files of a collection verb: one commit step per collection. The
+/// rule has two levels. First, all or none: before any step runs, every created file is checked
+/// as the step of one collection checks its files ([`refusal`] against the folder of its own
+/// collection). A file that is refused there (it existed before the verb ran, it is a link, it is no
+/// regular file), or that is in no collection of the box (outside the box folder, directly in it,
+/// in a collection that did not load before the run), refuses the whole run: nothing is committed
+/// or recorded in any collection, every file is named as left in the working tree, and the code is
+/// one. Second, once every file passed: when the step of one collection fails (a git step after the
+/// check, a hook that refuses), the steps of the others still run, and the code is 1.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_box_and_commit_to(
     exe: &Path,
@@ -566,22 +570,31 @@ pub(super) fn run_box_and_commit_to(
     }
     let box_dir = format!("{BOXES_DIR}/{box_key}");
     let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    // Level one, all or none: every created path is checked as `new_entry_paths` checks the paths
+    // of one collection, against the folder of its own collection. One refusal commits nothing.
     for path in created_paths(&ran) {
         let home = collection_dir_of(&path).and_then(|dir| homes.iter().find(|h| h.1 == dir));
-        match home {
-            Some((_, dir, _)) => groups.entry(dir.as_str()).or_default().push(path),
-            None => {
-                let why = refusal(root, &box_dir, &path, &ran.before)
-                    .unwrap_or_else(|| format!("{path} is in no collection of box {box_key}"));
-                let result = Ok(CommitOutcome::Failed {
-                    reason: why,
-                    paths: created_paths(&ran),
-                });
-                *reason = commit_reason(&result);
-                return Ok(conclude(result, &ran, out));
-            }
+        let refused = match home {
+            Some((_, dir, _)) => refusal(root, dir, &path, &ran.before),
+            None => Some(
+                refusal(root, &box_dir, &path, &ran.before)
+                    .unwrap_or_else(|| format!("{path} is in no collection of box {box_key}")),
+            ),
+        };
+        if let Some(why) = refused {
+            let result = Ok(CommitOutcome::Failed {
+                reason: why,
+                paths: created_paths(&ran),
+            });
+            *reason = commit_reason(&result);
+            return Ok(conclude(result, &ran, out));
+        }
+        if let Some((_, dir, _)) = home {
+            groups.entry(dir.as_str()).or_default().push(path);
         }
     }
+    // Level two: each collection's own step. One that fails leaves the others to run; the code
+    // is the highest, so a failed step is never hidden by a later one that succeeds.
     let mut code = ran.code;
     for (key, dir, schema) in &homes {
         let Some(paths) = groups.remove(dir.as_str()) else {

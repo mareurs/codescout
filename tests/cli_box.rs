@@ -705,6 +705,117 @@ fn a_box_verb_commits_each_entry_by_the_mode_of_its_collection_and_refuses_a_pat
     );
 }
 
+// mutation: check the created paths of a box verb against their collection only in that
+// collection's own commit step; the new entry of `b` is then committed beside the refused path.
+#[test]
+fn a_box_verb_with_one_refused_path_commits_nothing_in_any_collection() {
+    let fx = fixture();
+    opt_in(&fx);
+    identity_repo(&fx);
+    collection_at(&fx, "eval/a", &ledger_of("f", "commit: new-entries\n"));
+    collection_at(&fx, "eval/b", &ledger_of("g", "commit: new-entries\n"));
+    let old = "docs/boxes/eval/a/2026-11-01-old.md";
+    std::fs::write(
+        fx.root.join(old),
+        "---\nentry_kind: f\ntitle: Old\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n",
+    )
+    .unwrap();
+    box_verb_at(
+        &fx,
+        "eval",
+        "mixed",
+        &format!(
+            "import os\nimport codescout\n\
+             open(os.environ['CODESCOUT_BOX_CREATED'], 'a').write('{old}\\n')\n\
+             codescout.doc.create(collection='eval/b', kind='g', title='New')\n"
+        ),
+    );
+    commit_all(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed(&fx, &["eval", "mixed"]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}{}", text(&out.stdout));
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        head,
+        "no commit: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "not committed: {old} existed before the verb ran\n"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("  {old} (left in the working tree)\n")),
+        "{stderr}"
+    );
+    let untracked = git(
+        &fx.root,
+        &["status", "--porcelain", "--", "docs/boxes/eval/b"],
+    );
+    assert!(
+        untracked.starts_with("?? docs/boxes/eval/b/") && untracked.ends_with("-new.md"),
+        "the new entry of b stays untracked: {untracked}"
+    );
+    assert!(
+        stderr.lines().any(|l| l.starts_with("  docs/boxes/eval/b/")
+            && l.ends_with("-new.md (left in the working tree)")),
+        "{stderr}"
+    );
+}
+
+// mutation: let the code of the last collection's commit step stand for the run (`code = land(..)`);
+// the commit of `a` refused by the hook then hides behind the commit of `b`, and the run exits 0.
+#[test]
+fn a_box_verb_exits_1_when_one_collection_commit_fails_and_the_others_still_commit() {
+    let fx = fixture();
+    opt_in(&fx);
+    identity_repo(&fx);
+    collection_at(&fx, "eval/a", &ledger_of("f", "commit: new-entries\n"));
+    collection_at(&fx, "eval/b", &ledger_of("g", "commit: new-entries\n"));
+    box_verb_at(
+        &fx,
+        "eval",
+        "both",
+        "import codescout\n\
+         codescout.doc.create(collection='eval/a', kind='f', title='First')\n\
+         codescout.doc.create(collection='eval/b', kind='g', title='Second')\n",
+    );
+    commit_all(&fx);
+    // The hooks folder `identity_repo` set: a pre-commit hook that refuses a commit of `a`.
+    let hook = fx.root.join(".git/no-hooks/pre-commit");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nif git diff --cached --name-only | grep -q '^docs/boxes/eval/a/'; then echo 'no a'; exit 1; fi\nexit 0\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed(&fx, &["eval", "both"]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}{}", text(&out.stdout));
+    assert!(
+        stderr.contains("git commit refused: pre-commit hook"),
+        "{stderr}"
+    );
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD~1"]),
+        head,
+        "one commit: {stderr}"
+    );
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        files.lines().count() == 1
+            && files.starts_with("docs/boxes/eval/b/")
+            && files.ends_with("-second.md"),
+        "the commit of b: {files}"
+    );
+}
+
 // mutation: run a box script named like a core verb, or leave it out of the box view.
 #[test]
 fn a_box_verb_with_a_core_name_never_runs_and_the_box_view_lists_it_as_shadowed() {
