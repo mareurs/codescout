@@ -195,7 +195,7 @@ not hash, diff, or positionally parse it without allowing for that.
   (`cargo test 2>&1 | grep FAILED`) returns the filtered result plus an `unfiltered_output`
   handle to the first command's stdout. Under `CODESCOUT_GUARDS=strict` a pipe the capture
   cannot serve is refused, and so is every pipe under `run_in_background`: run the command
-  bare and grep its buffer. Details: `get_guide("iron-laws-detail")`.
+  bare and grep its buffer.
 - **A big result round-tripped into an argument.** Every read of a result over ~9 KB buffers,
   so write it to a file and pass the path where the tool takes a file parameter, instead of
   the content.

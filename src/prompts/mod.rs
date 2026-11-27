@@ -61,7 +61,7 @@ pub fn build_server_instructions(project_status: Option<&ProjectStatus>) -> Stri
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum StatusPriority {
     /// Reachable on demand elsewhere: `memory(action="list")` for the memory names,
-    /// `get_guide("workspace-state")` for the topology, `index(action="status")` for the
+    /// `workspace(action="status")` for the topology, `index(action="status")` for the
     /// index, memory `gotchas` for the Kotlin block.
     Substitutable,
     /// The user wrote it and nothing else surfaces it to the agent.
@@ -424,7 +424,7 @@ fn overflowed_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// it — and adds *what* was lost.
 ///
 /// Naming the loss is the point. An agent told which segment went can ask for it by its
-/// own route (`memory(action="list")`, `get_guide("workspace-state")`); "something was
+/// own route (`memory(action="list")`, `workspace(action="status")`); "something was
 /// trimmed" only tells it to distrust the whole block. Capped, because a note that grows
 /// with the losses it reports can consume the budget it is reporting on.
 fn trim_note(dropped: &[&'static str]) -> String {
@@ -441,21 +441,17 @@ fn trim_note(dropped: &[&'static str]) -> String {
     format!("- (status trimmed: {list})\n")
 }
 
-/// Topic names registered as compiled-in `get_guide(topic)` content.
+/// Compiled guide bodies for automatic delivery and public `scribe` help.
 ///
-/// Single source of truth: `GetGuide` uses this for tool registration
-/// and the input-schema enum; `Tool::call_content` uses [`topic_body`]
+/// The public tool uses [`PUBLIC_GUIDE_TOPICS`]; the delivery pipeline uses [`topic_body`]
 /// to inject the body when a `relevant_guide_topic()` hint fires.
 pub const GUIDE_TOPICS: &[&str] = &[
     "librarian",
-    "librarian-runtime",
     "tracker-conventions",
     "progressive-disclosure",
     "workspace-state",
-    "iron-laws-detail",
     "symbol-navigation",
     "project-activation-bootstrap",
-    "scripting",
     "scribe",
 ];
 
@@ -463,7 +459,7 @@ pub const GUIDE_TOPICS: &[&str] = &[
 ///
 /// A view over [`GUIDE_TOPICS`] (the internal registry the guard, the opener and automatic
 /// delivery read) plus `box`, whose body is built at call time and so has no registry entry.
-/// An internal topic named exactly is still served; only the advertising is narrowed.
+/// The schema, listing and explicit dispatch use this same list.
 pub const PUBLIC_GUIDE_TOPICS: &[&str] = &["box", "scribe"];
 
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
@@ -479,31 +475,10 @@ pub const PUBLIC_GUIDE_TOPICS: &[&str] = &["box", "scribe"];
 /// here, so the omission cannot pass silently. It also fails on a stale
 /// entry — a topic listed here that later gains a trigger — while
 /// `pull_only_guide_topics_are_registered_with_real_reasons` fails on one that no longer exists.
-pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
-    (
-        "librarian-runtime",
-        "Operational reference no single call shape owns (caps, scope hints, SQL \
-         semantics, classifier overrides). Section grain cannot serve it: its natural \
-         shapes (`doc.gather`, `librarian.reindex`) are declared by `librarian`, and two \
-         topics may not declare one shape.",
-    ),
-    (
-        "iron-laws-detail",
-        "The gate text and its exceptions, expanding rules the always-loaded \
-         `server_instructions` slice already states. A caller who needs the detail asks \
-         for it by exact name; no pointer to it is advertised.",
-    ),
-    (
-        "scripting",
-        "no tool call is a reliable sign that a script would be better; no pointer to \
-         it is advertised, so a caller reaches it only by asking for it by exact name",
-    ),
-    (
-        "scribe",
-        "no tool call marks the moment a finding appears; the companion hook and the fork's \
-         brief name the topic",
-    ),
-];
+pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[(
+    "scribe",
+    "no tool call marks the moment a finding appears; the companion hook and the fork's brief name the topic",
+)];
 
 /// Sections and shapes deliberately left unserved, each with its reason.
 ///
@@ -545,10 +520,8 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
         "Anti-patterns",
         "Pull-only by design (bug 7579b32b1cd2362f): general misuse notes (re-running a \
          tool instead of querying its buffer, passing a handle to a non-codescout reader) \
-         and one `run_command` note on foreground pipe capture, which `iron-laws-detail` \
-         owns. An overflow reader no longer receives them unprompted: the envelope's `hint` \
-         and the core section carry the correct pattern, and `get_guide` returns this list \
-         on request. The loss is accepted, not absent.",
+         and one `run_command` note on foreground pipe capture. The response hint and the \
+         emitted buffer-reading section already name the corrective action. The loss is accepted, not absent.",
     ),
     (
         "progressive-disclosure",
@@ -598,8 +571,8 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
         "Opted-in checkout",
         "Orientation prose on the opted-in checkout that no single call shape owns: it \
          spans `update`, `delete`, `augment`, `append_entry` and box writes from a linked \
-         worktree. `librarian-runtime` points to it by name, and `get_guide` returns it \
-         on request.",
+         worktree. Opt-in refusals explain what to commit, and the librarian MCP resource \
+         carries the full reference.",
     ),
     (
         "librarian",
@@ -663,41 +636,31 @@ pub fn shape_is_waived(topic: &str, shape: &str) -> bool {
 /// not the text, decides whether it works.
 pub const SESSION_OPENING_GUIDE: &str = "project-activation-bootstrap";
 /// The short body a SUBAGENT's session opener ships in place of the whole
-/// [`SESSION_OPENING_GUIDE`]. Not a topic: it has no entry in [`GUIDE_TOPICS`] and no
-/// `get_guide` name, and the topic key stamped in the ledger is the same bare one, so an
-/// explicit `get_guide("project-activation-bootstrap")` still returns the full guide.
+/// [`SESSION_OPENING_GUIDE`]. It stamps the same session-opener ledger key.
 /// docs/superpowers/specs/2026-11-09-subagent-bootstrap-short-variant-design.md
 pub const SUBAGENT_OPENING_BODY: &str =
     include_str!("guides/project-activation-bootstrap-subagent.md");
 
 /// The session opener's REMINDER body: what a model gets after a server restart, in place of
 /// the whole guide. The restart keeps the conversation, so the model still holds the guide;
-/// the reminder names the first step and the recon rule. An explicit
-/// `get_guide("project-activation-bootstrap")` still returns the full guide.
+/// the reminder names the first step and the recon rule.
 /// docs/superpowers/specs/2026-11-26-guide-resend-on-restart-design.md
 pub const REMINDER_OPENING_BODY: &str =
     include_str!("guides/project-activation-bootstrap-reminder.md");
 
-/// Return the compiled-in markdown body for a `get_guide(topic)` topic.
-/// `None` for unknown topics — callers that need a hard-fail should match
-/// `None` themselves; `GetGuide::call` wraps `None` into a
-/// `RecoverableError`.
-///
-/// The matched cases must stay in sync with [`GUIDE_TOPICS`]; the
-/// `prompts::tests::guide_topics_have_bodies` invariant enforces this.
+/// Return the Markdown body of a registered auto-delivery topic or `scribe`.
+/// The public tool checks its own topic list before calling this function.
+/// Keep these cases in sync with [`GUIDE_TOPICS`].
 pub fn topic_body(topic: &str) -> Option<&'static str> {
     match topic {
         "librarian" => Some(include_str!("guides/librarian.md")),
-        "librarian-runtime" => Some(include_str!("guides/librarian-runtime.md")),
         "tracker-conventions" => Some(include_str!("guides/tracker-conventions.md")),
         "progressive-disclosure" => Some(include_str!("guides/progressive-disclosure.md")),
         "workspace-state" => Some(include_str!("guides/workspace-state.md")),
-        "iron-laws-detail" => Some(include_str!("guides/iron-laws-detail.md")),
         "symbol-navigation" => Some(include_str!("guides/symbol-navigation.md")),
         "project-activation-bootstrap" => {
             Some(include_str!("guides/project-activation-bootstrap.md"))
         }
-        "scripting" => Some(include_str!("guides/scripting.md")),
         "scribe" => Some(include_str!("guides/scribe.md")),
         _ => None,
     }
@@ -739,8 +702,7 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
                  `unfiltered_output`, a handle to the first command's stdout. Still refused, for \
                  example: a last stage that is not a terminal filter, a `;`/`&&`/`||`/newline list, \
                  comment or heredoc after the first pipe, a nested or `|&` pipe, a buffer ref, and \
-                 EVERY such pipe under run_in_background (more cases are in \
-                 get_guide(iron-laws-detail)). Unbounded producers \
+                 EVERY such pipe under run_in_background. Unbounded producers \
                  are cargo/npm/pnpm/yarn/python/pytest/go/mvn/gradle/rg/fd, recursive grep, and \
                  `find` without -maxdepth. `git` is unbounded ONLY without an output limiter \
                  (-n, --max-count, -3, --show-current, --porcelain/--short, --stat) — `--oneline` is \
@@ -2004,21 +1966,17 @@ mod tests {
 
     /// An agent that reads an advertising text and follows its `get_guide("X")` pointer must reach
     /// a topic `get_guide` lists. The scope is the texts an agent is handed or told to read: the
-    /// server slice, the two openers, the guide bodies that carry a pointer, the onboarding
-    /// templates, the project's own prompt files and the tool description. Rust hints that name an
-    /// internal topic still resolve (the internal topics stay served by exact name) and leave with
-    /// automatic delivery.
+    /// server slice, the openers, shipped guide bodies, onboarding templates, the manual page,
+    /// the project's own prompt files and the tool description.
     #[test]
     fn no_advertising_text_names_a_non_public_guide() {
         use crate::tools::Tool as _;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut texts: Vec<(String, String)> = [
             "src/prompts/source.md",
-            "src/prompts/guides/project-activation-bootstrap.md",
             "src/prompts/guides/project-activation-bootstrap-subagent.md",
             "src/prompts/guides/project-activation-bootstrap-reminder.md",
-            "src/prompts/guides/scribe.md",
-            "src/prompts/guides/tracker-conventions.md",
+            "docs/manual/src/tools/get-guide.md",
             "src/prompts/memory-templates.md",
             "src/prompts/workspace_onboarding_prompt.md",
             ".codescout/system-prompt.md",
@@ -2032,6 +1990,12 @@ mod tests {
             (rel.to_string(), text)
         })
         .collect();
+        texts.extend(crate::prompts::GUIDE_TOPICS.iter().map(|&topic| {
+            (
+                format!("guide body: {topic}"),
+                crate::prompts::topic_body(topic).unwrap().into(),
+            )
+        }));
         texts.push((
             "the get_guide description".into(),
             crate::tools::guide::GetGuide::new()
@@ -2096,12 +2060,10 @@ mod tests {
         assert!(!short.contains("project-activation-bootstrap"), "{short}");
     }
 
-    /// The `scripting` guide is the only teaching surface for `codescout py`. It is pull-only,
-    /// so its text is all an agent gets: pin each commitment a script author needs, and the
-    /// 2,150-byte size the guide is held to.
+    /// Pin the usage and safety details in the scripting reference.
     #[test]
     fn scripting_guide_carries_its_required_content_within_its_size_cap() {
-        let body = crate::prompts::topic_body("scripting").expect("scripting has a body");
+        let body = include_str!("guides/scripting.md");
         assert!(
             body.len() <= 2150,
             "the scripting guide is {} bytes; the cap is 2150 — shorten wording, \
@@ -2266,12 +2228,12 @@ mod tests {
     /// The pipe-capture mechanics (the capture's limits, `capture_incomplete`, `filter_not_run`,
     /// the full list of refused forms) are owned by `iron-laws-detail`. The overflow guide states the
     /// part a reader of an overflow needs, the `unfiltered_output` handle and that a pipe the capture
-    /// cannot serve is refused, and points there. Restating the rest would add its bytes to every
+    /// cannot serve is refused. Restating the rest would add its bytes to every
     /// delivery of this guide (bug 7579b32b1cd2362f).
     #[test]
-    fn progressive_disclosure_guide_points_at_iron_laws_detail_for_the_pipe_capture_mechanics() {
+    fn progressive_disclosure_guide_teaches_the_pipe_fallback_without_internal_capture_details() {
         let pd = crate::prompts::topic_body("progressive-disclosure").expect("guide body");
-        let owner = crate::prompts::topic_body("iron-laws-detail").expect("guide body");
+        let owner = include_str!("guides/iron-laws-detail.md");
         for key in [
             "capture_incomplete",
             "filter_not_run",
@@ -2287,8 +2249,8 @@ mod tests {
             );
         }
         assert!(
-            pd.contains(r#"get_guide("iron-laws-detail")"#),
-            "the overflow guide must point at the owner of the capture mechanics"
+            pd.contains("unfiltered_output"),
+            "the overflow guide must name the buffer returned with a captured pipe"
         );
     }
 
@@ -2330,9 +2292,9 @@ mod tests {
     fn pull_only_guide_topics_are_registered_with_real_reasons() {
         for (topic, reason) in crate::prompts::PULL_ONLY_GUIDE_TOPICS {
             assert!(
-                crate::prompts::GUIDE_TOPICS.contains(topic),
-                "PULL_ONLY_GUIDE_TOPICS names `{topic}`, which is not a registered \
-                     guide topic — a rename or removal left it behind."
+                crate::prompts::GUIDE_TOPICS.contains(topic)
+                    && crate::prompts::PUBLIC_GUIDE_TOPICS.contains(topic),
+                "a pull-only topic must be registered and public: `{topic}`"
             );
             assert!(
                 reason.len() > 40,
@@ -4135,7 +4097,7 @@ mod redesign_invariants {
     /// `iron_laws_detail_gate_names_every_blocked_command`'s.
     #[test]
     fn iron_laws_detail_never_regrows_the_bounded_file_carve_out() {
-        let body = crate::prompts::topic_body("iron-laws-detail").expect("guide registered");
+        let body = include_str!("guides/iron-laws-detail.md");
         assert!(
             !body.contains("allowed on bounded files"),
             "B-9 false claim resurfaced: the shell gate has no bounded-file carve-out"
@@ -4156,7 +4118,7 @@ mod redesign_invariants {
     /// command removed from the gate stays named in the guide.
     #[test]
     fn iron_laws_detail_gate_names_every_blocked_command() {
-        let body = crate::prompts::topic_body("iron-laws-detail").expect("guide registered");
+        let body = include_str!("guides/iron-laws-detail.md");
         for cmd in crate::util::path_security::SOURCE_ACCESS_COMMANDS {
             assert!(
                 body.contains(&format!("`{cmd}`")),
@@ -4201,7 +4163,7 @@ mod redesign_invariants {
              that enables it: {line}"
         );
 
-        let guide = crate::prompts::topic_body("iron-laws-detail").expect("guide registered");
+        let guide = include_str!("guides/iron-laws-detail.md");
         let paragraph = guide
             .split("\n\n")
             .find(|p| p.starts_with("**Read-mode for source code"))
@@ -4314,7 +4276,7 @@ mod redesign_invariants {
         }
         // A move is refused where the checkout has not opted in, and rewrites the moved file's own
         // `[[old-key]]` and `[[old-key:TOKEN]]` citations.
-        let runtime = crate::prompts::topic_body("librarian-runtime").expect("guide registered");
+        let runtime = include_str!("guides/librarian-runtime.md");
         assert!(
             !runtime.contains("`move` asks no"),
             "librarian-runtime says a move asks no opt-in; the checkout must have opted in"
@@ -4378,7 +4340,7 @@ mod redesign_invariants {
             }
         }
 
-        let runtime = crate::prompts::topic_body("librarian-runtime").expect("guide registered");
+        let runtime = include_str!("guides/librarian-runtime.md");
         for token in ["expects_augmentation", "sidecar"] {
             assert!(
                 runtime.contains(token),
@@ -4394,7 +4356,7 @@ mod redesign_invariants {
     /// can corrupt it, so the safe form names every file and says to stop the processes first.
     #[test]
     fn the_runtime_guide_documents_the_vector_cache() {
-        let runtime = crate::prompts::topic_body("librarian-runtime").expect("guide registered");
+        let runtime = include_str!("guides/librarian-runtime.md");
         // The guide wraps lines, so a phrase is compared with its whitespace collapsed.
         let flat = runtime.split_whitespace().collect::<Vec<_>>().join(" ");
         for token in ["embed_cache", "reembed=true"] {
@@ -4591,7 +4553,10 @@ mod redesign_invariants {
             librarian.contains("Only `codescout box` records: the MCP `memory` tool writes the entry file and commits nothing"),
             "the librarian guide says the MCP route records nothing"
             );
-        let runtime = flat("librarian-runtime");
+        let runtime = include_str!("guides/librarian-runtime.md")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(
             runtime.contains("box writes there too, and a batched box records in that worktree's own state folder"),
             "the runtime guide says batched boxes write in a worktree"

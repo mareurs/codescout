@@ -4,34 +4,27 @@
 //! `docs/superpowers/specs/2026-05-19-mcp-prompt-channel-redesign-design.md`
 //! for the design.
 
+use crate::tools::core::{RecoverableError, Tool, ToolContext};
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 
-use crate::tools::core::{RecoverableError, Tool, ToolContext};
-
-pub struct GetGuide {
-    topics: BTreeMap<&'static str, &'static str>,
-}
+pub struct GetGuide;
 
 impl GetGuide {
     pub fn new() -> Self {
-        let mut topics: BTreeMap<&'static str, &'static str> = BTreeMap::new();
-        for &topic in crate::prompts::GUIDE_TOPICS {
-            if let Some(body) = crate::prompts::topic_body(topic) {
-                topics.insert(topic, body);
-            }
-        }
-        Self { topics }
+        Self
     }
 
     /// The text of `topic`: a registered body, or, for `box`, the card and the citation grammar
     /// built from the running binary. `None` for a name no guide has.
-    fn topic_text(&self, topic: &str) -> Option<String> {
+    fn topic_text(topic: &str) -> Option<String> {
+        if !crate::prompts::PUBLIC_GUIDE_TOPICS.contains(&topic) {
+            return None;
+        }
         if topic == "box" {
             return Some(box_topic_body());
         }
-        self.topics.get(topic).map(|body| (*body).to_string())
+        crate::prompts::topic_body(topic).map(str::to_owned)
     }
 
     /// [`Tool::call`] with the directory of the box ledgers given, so a test records the box card
@@ -51,14 +44,10 @@ impl GetGuide {
                     "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape"
                 }
             })),
-            Some(t) => match self.topic_text(t) {
+            Some(t) => match Self::topic_text(t) {
                 Some(body) => {
-                    // Participate in the per-session `guide_hints_emitted` ledger so
-                    // explicit fetches and auto-injected hints share one keyspace:
-                    //  - first fetch of `t` marks it emitted, so a later auto-inject of
-                    //    the same topic is suppressed (and an auto-inject suppresses a
-                    //    later explicit fetch's "first" status);
-                    //  - a repeat fetch is flagged so a caller still holding the guide can
+                    // Record explicit fetches in the per-session guide ledger.
+                    // A repeat fetch is flagged so a caller still holding the guide can
                     //    skip re-reading it. The flag must NOT assert that the CALLER
                     //    fetched it: without the companion's per-subagent principal stamp
                     //    the ledger is shared parent<->subagent, so a SUBAGENT's very first
@@ -206,28 +195,7 @@ mod tests {
             section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::tools::section_coverage::SectionCoverage::new(),
             )),
-            // Mid-session, not a bare default: the session opener fires on the
-            // first guide-eligible call of a truly empty ledger and appends a
-            // second content block to `call_content`'s response. Only
-            // `get_guide_large_topic_returns_full_body_inline_not_buffered` goes
-            // through `call_content`, and that is the test this seeding exists
-            // for — see its doc comment.
-            //
-            // Note for whoever extends this module: the seeded topic IS
-            // `SESSION_OPENING_GUIDE` ("project-activation-bootstrap"), so for
-            // `get_guide_returns_project_activation_bootstrap_body` the seed
-            // makes `first_fetch` false and `GetGuide::call` returns the
-            // prior-delivery note rather than the "Don't re-call" one. The
-            // BODY is byte-identical across both branches, which is all that
-            // test asserts on — but a note assertion added here would be
-            // reading the seeded branch, not the fresh one. Both note branches
-            // are covered explicitly by `repeat_fetch_keeps_body_and_flags_static`
-            // on an unaffected topic. Opener delivery itself is covered by
-            // `server::guide_hint_tests`, per `GuideLedger::mid_session`'s own
-            // doc comment.
-            guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(
-                crate::tools::guide_ledger::GuideLedger::mid_session(),
-            )),
+            guide_hints_emitted: Default::default(),
             workspace_override: None,
         }
     }
@@ -246,21 +214,24 @@ mod tests {
         assert_eq!(names, ["box", "scribe"]);
     }
 
-    /// Decision B of the design: step 1 lists two topics, and the rest stay reachable by exact
-    /// name until step 2 retires automatic delivery.
     #[tokio::test]
-    async fn an_internal_topic_named_exactly_still_returns_its_body() {
-        let g = GetGuide::new();
-        for topic in ["librarian", "tracker-conventions"] {
-            let result = g
-                .call(json!({ "topic": topic }), &ctx().await)
-                .await
-                .unwrap();
-            assert_eq!(
-                result["body"].as_str(),
-                crate::prompts::topic_body(topic),
-                "{topic}"
-            );
+    async fn an_internal_topic_named_exactly_is_refused() {
+        let guide = GetGuide::new();
+        let ctx = ctx().await;
+        let previously_pull_only = ["librarian-runtime", "iron-laws-detail", "scripting"];
+        for topic in crate::prompts::GUIDE_TOPICS
+            .iter()
+            .copied()
+            .chain(previously_pull_only)
+            .filter(|topic| !crate::prompts::PUBLIC_GUIDE_TOPICS.contains(topic))
+        {
+            let error = guide.call(json!({"topic": topic}), &ctx).await.unwrap_err();
+            let refusal = error
+                .downcast_ref::<RecoverableError>()
+                .expect("an internal name should be a recoverable refusal");
+            assert_eq!(refusal.message, format!("unknown topic '{topic}'"));
+            assert_eq!(refusal.to_body()["hint"], "available topics: box, scribe");
+            assert!(!ctx.guide_hints_emitted.lock().contains(topic));
         }
     }
 
@@ -412,79 +383,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_guide_returns_librarian_body() {
-        let g = GetGuide::new();
-        let result = g
-            .call(json!({"topic": "librarian"}), &ctx().await)
+    async fn get_guide_returns_scribe_body() {
+        let result = GetGuide::new()
+            .call(json!({"topic": "scribe"}), &ctx().await)
             .await
             .unwrap();
-        assert_eq!(result["topic"].as_str(), Some("librarian"));
-        let body = result["body"].as_str().unwrap();
-        assert!(!body.is_empty());
-        assert!(
-            body.contains("artifact"),
-            "should mention artifact in librarian guide"
-        );
-    }
-
-    #[tokio::test]
-    async fn get_guide_large_topic_returns_full_body_inline_not_buffered() {
-        // Regression: get_guide must return the ENTIRE guide inline regardless of
-        // size — never a `@tool_*` buffer handle. The `librarian` topic is ~14 KB,
-        // well above the ~10 KB (MAX_INLINE_TOKENS * 4) inline-buffer threshold, so
-        // without GetGuide's `force_inline()` override, call_content's overflow
-        // branch would divert it to the output buffer and return only a ref handle.
-        //
-        // Uses the shared `ctx()`, which starts mid-session, so the session
-        // opener does not append its extra content block here. That seeding is
-        // belt-and-braces rather than load-bearing: `call_content` builds
-        // `blocks = vec![primary]` and only then pushes any guide block, so
-        // `content.first()` is this tool's own output whatever the ledger
-        // holds. The shape assertions below are what actually carry the guard —
-        // an empty ledger would leave them green.
-        let g = GetGuide::new();
-        let ctx = ctx().await;
-
-        // Sanity: the body must actually exceed the inline threshold, otherwise
-        // this test would still pass even if `force_inline()` were removed.
-        let val = g.call(json!({"topic": "librarian"}), &ctx).await.unwrap();
-        let json_len = serde_json::to_string(&val).unwrap().len();
-        assert!(
-            json_len > 10_000,
-            "librarian guide must exceed the ~10 KB inline threshold for this \
-             test to be meaningful, got {json_len} bytes"
-        );
-
-        let content = g
-            .call_content(json!({"topic": "librarian"}), &ctx)
-            .await
-            .unwrap();
-
-        // Assert on the primary block's actual shape rather than the block
-        // count. A count is a proxy for "inline, not buffered" — and the proxy
-        // is what broke here: Phase C made `content.len() == 2` a legitimate,
-        // unrelated outcome (session opener + guide body) for a ledger that
-        // starts empty, without the guide itself ever being buffered. The
-        // property this test is named for is about the PRIMARY block's shape,
-        // so check that directly.
-        let primary = content
-            .first()
-            .expect("call_content must return at least one block");
-        let text = primary.as_text().map(|t| t.text.as_str()).unwrap_or("");
-        assert!(
-            !text.contains("@tool_"),
-            "guide must NOT be diverted to a @tool_ buffer handle, got: {}",
-            &text[..text.len().min(200)]
-        );
-        assert!(
-            text.contains("artifact"),
-            "the full librarian guide body must be present inline in the primary block"
-        );
-        assert!(
-            text.len() > 10_000,
-            "primary block must carry the full ~14 KB guide body inline, not a short \
-             buffer-ref envelope — got {} bytes",
-            text.len()
+        assert_eq!(result["topic"], "scribe");
+        assert_eq!(
+            result["body"].as_str(),
+            crate::prompts::topic_body("scribe")
         );
     }
 
@@ -516,29 +423,18 @@ mod tests {
 
     #[tokio::test]
     async fn every_topic_has_non_empty_body() {
-        // Drift guard: every topic registered in GetGuide::new() must point at
-        // an include_str! that yields a non-empty (substantive) body. Catches
-        // the "add a topic, point it at the wrong/empty file" mistake at test
-        // time rather than at session time when an LLM gets back "".
-        let g = GetGuide::new();
-        let topics: Vec<&str> = g.topics.keys().copied().collect();
-        assert!(
-            !topics.is_empty(),
-            "GetGuide must register at least one topic"
-        );
-
-        for name in topics {
-            let result = g
-                .call(json!({"topic": name}), &ctx().await)
+        let guide = GetGuide::new();
+        for &topic in crate::prompts::PUBLIC_GUIDE_TOPICS {
+            let result = guide
+                .call(json!({"topic": topic}), &ctx().await)
                 .await
-                .unwrap_or_else(|e| panic!("topic '{name}' failed: {e}"));
+                .unwrap_or_else(|error| panic!("topic '{topic}' failed: {error}"));
             let body = result["body"]
                 .as_str()
-                .unwrap_or_else(|| panic!("topic '{name}' returned no body field"));
+                .unwrap_or_else(|| panic!("topic '{topic}' returned no body field"));
             assert!(
                 body.len() > 100,
-                "topic '{name}' body suspiciously short ({} bytes) — likely empty or wrong include_str! target",
-                body.len()
+                "topic '{topic}' body is suspiciously short"
             );
         }
     }
@@ -575,10 +471,7 @@ mod tests {
         let g = GetGuide::new();
         let tc = ctx().await;
 
-        let first = g
-            .call(json!({"topic": "tracker-conventions"}), &tc)
-            .await
-            .unwrap();
+        let first = g.call(json!({"topic": "scribe"}), &tc).await.unwrap();
         assert!(!first["body"].as_str().unwrap().is_empty());
         let first_note = first["note"].as_str().expect("first fetch has a note");
         assert!(
@@ -587,15 +480,9 @@ mod tests {
         );
 
         // The fetch registered the topic in the shared ledger.
-        assert!(tc
-            .guide_hints_emitted
-            .lock()
-            .contains("tracker-conventions"));
+        assert!(tc.guide_hints_emitted.lock().contains("scribe"));
 
-        let second = g
-            .call(json!({"topic": "tracker-conventions"}), &tc)
-            .await
-            .unwrap();
+        let second = g.call(json!({"topic": "scribe"}), &tc).await.unwrap();
         // Body is still returned in full on the repeat — never a stub.
         assert_eq!(
             second["body"].as_str(),
@@ -621,49 +508,5 @@ mod tests {
             "the note must tell a caller lacking the guide to read the body it just \
              received, not to skip it; got: {second_note}"
         );
-    }
-
-    #[tokio::test]
-    async fn get_guide_returns_project_activation_bootstrap_body() {
-        let g = GetGuide::new();
-        let result = g
-            .call(
-                json!({ "topic": "project-activation-bootstrap" }),
-                &ctx().await,
-            )
-            .await
-            .unwrap();
-        let body = result["body"].as_str().expect("body must be a string");
-        assert!(body.contains("Phase 0"), "guide must include Phase 0");
-        assert!(
-            body.contains("reconnaissance"),
-            "guide must include the reconnaissance trigger"
-        );
-    }
-    /// `progressive-disclosure` declares sections, so an overflow ships only some of them. An
-    /// explicit fetch still returns the whole topic, the pull-only parts included.
-    #[tokio::test]
-    async fn get_guide_returns_every_section_of_progressive_disclosure() {
-        let g = GetGuide::new();
-        let result = g
-            .call(json!({ "topic": "progressive-disclosure" }), &ctx().await)
-            .await
-            .unwrap();
-        let body = result["body"].as_str().expect("body must be a string");
-        for heading in [
-            "## Output budgets",
-            "## Reading a buffer",
-            "## Buffer internals",
-            "the `.err` suffix",
-            "## Background jobs: start, end the turn, read after the wake",
-            "## Background jobs: when no wake arrives, and waiting on another process",
-            "## Path-relative annotation",
-            "## Anti-patterns",
-        ] {
-            assert!(
-                body.contains(heading),
-                "an explicit fetch must return every section; missing {heading:?}"
-            );
-        }
     }
 }

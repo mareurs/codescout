@@ -861,7 +861,7 @@ n body
     #[test]
     fn a_topic_without_declarations_reports_false() {
         let idx = GuideIndex::try_build().unwrap();
-        assert!(!idx.declares("iron-laws-detail"));
+        assert!(!idx.declares("scribe"));
     }
     /// `progressive-disclosure` declares its sections so an overflow ships only the parts
     /// written for the overflowing tool (bug 7579b32b1cd2362f).
@@ -1130,23 +1130,13 @@ Body Mu.
 
     #[test]
     fn every_section_citation_in_the_guides_resolves_to_a_heading() {
-        // `get_guide` takes a topic and nothing narrower, so a caller cannot follow a
-        // section-qualified citation with the tool: it must read the heading in the body it
-        // already holds. A renamed heading turns the citation into a pointer at nothing.
-        let corpus: Vec<(&'static str, &'static str)> = crate::prompts::GUIDE_TOPICS
+        // The parser's positive controls below exercise the citation forms even if
+        // the currently shipped guides contain no explicit section citations.
+        let corpus: Vec<_> = crate::prompts::GUIDE_TOPICS
             .iter()
-            .map(|t| (*t, crate::prompts::topic_body(t).unwrap()))
+            .map(|topic| (*topic, crate::prompts::topic_body(topic).unwrap()))
             .collect();
-        let (checked, dangling) = check_citations(&corpus);
-        assert!(
-            checked >= 1,
-            "the citation scan checked {checked} citations; the guides hold 1 \
-             (`workspace-state` citing `progressive-disclosure` § Path-relative annotation). The \
-             backtick-wrapped form is pinned by its own unit test below, so a lost form shows there \
-             even while the corpus holds one citation. A drop to 0 means the scanner lost a citation \
-             form, or the last citation was removed on purpose: lower this floor only for the second \
-             reason."
-        );
+        let (_, dangling) = check_citations(&corpus);
         assert!(
             dangling.is_empty(),
             "dangling guide citations:\n{}",

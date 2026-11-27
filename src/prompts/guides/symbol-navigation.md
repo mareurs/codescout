@@ -41,8 +41,8 @@ matches only type parameters.
 
 ## Related
 
-- `get_guide("progressive-disclosure")` — what to do when `symbols` output
-  overflows to a `@tool_*` buffer.
+- When `symbols` returns a buffer handle, use the response’s hint to read
+  the matching portion from that handle.
 - Iron Law 1 (`server_instructions`) — never `read_file` source; use
   `symbols(path)` for an overview, `symbols(name=..., include_body=true)` for
   bodies.

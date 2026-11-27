@@ -14,8 +14,7 @@ session: the parent and its subagents. `workspace(action="activate", path=…)` 
 - Guide hints: with the companion hook, a same-project activation keeps the set of guides
   already delivered. A genuine project switch and a server restart send a short reminder, not
   the whole `project-activation-bootstrap` guide; a switch back to the home project sends nothing.
-  Without the hook every activation clears the set. Call `get_guide(topic)` whenever you need
-  a body again.
+  Without the hook every activation clears the set.
 
 ## The home/foreign distinction
 
@@ -29,9 +28,8 @@ the turn ends.
 
 ## Path-relative annotation
 
-Path fields resolve against the active root; root-valued fields (`cwd`, `git_root`,
-`project_root`, …) stay absolute. The allowlists and what is never rewritten:
-`get_guide("progressive-disclosure")` § Path-relative annotation.
+Path fields resolve against the active or pinned root; root-valued fields
+(`cwd`, `git_root`, `project_root`, …) stay absolute.
 
 ## Subagent semantics
 

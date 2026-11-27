@@ -14892,9 +14892,9 @@ mod guide_hint_tests {
         // the REST OF THE SESSION either.
         //
         // Under the new `!contains(bootstrap)` predicate the ledger is
-        // non-empty (it holds "librarian") but still lacks the bootstrap
+        // non-empty (it holds "scribe") but still lacks the bootstrap
         // topic specifically, so the SAME call_content invocation that just
-        // inserted "librarian" also fires the opener — deterministically,
+        // inserted "scribe" also fires the opener — deterministically,
         // because the ledger check runs after `self.call()` returns within
         // one invocation. So the guide body lands on THIS first call's own
         // response, not a later one. Verified empirically: asserting on the
@@ -14905,7 +14905,7 @@ mod guide_hint_tests {
 
         let guide = tool_by_name(&server, "get_guide");
         let first = guide
-            .call_content(json!({"topic": "librarian"}), &ctx)
+            .call_content(json!({"topic": "scribe"}), &ctx)
             .await
             .unwrap();
 
@@ -16157,7 +16157,7 @@ mod guide_hint_tests {
     }
 
     #[tokio::test]
-    async fn an_explicit_fetch_after_the_short_opener_returns_the_full_guide() {
+    async fn a_subagent_cannot_fetch_the_internal_full_opener() {
         let (_dir, server) = make_server().await;
         first_call_text(&server, Some("conv-A/testagent")).await;
         let fetched = dispatch_text(
@@ -16168,9 +16168,14 @@ mod guide_hint_tests {
         )
         .await;
         assert!(
-            fetched.contains(FULL_ONLY),
-            "get_guide did not return the full body: {fetched}"
+            fetched.contains("unknown topic 'project-activation-bootstrap'"),
+            "{fetched}"
         );
+        assert!(
+            fetched.contains("available topics: box, scribe"),
+            "{fetched}"
+        );
+        assert!(!fetched.contains(FULL_ONLY), "{fetched}");
     }
 
     #[tokio::test]

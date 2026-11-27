@@ -248,60 +248,22 @@ body edits (`edits` or `heading`+`action`) in the same call.
 
 ## Iron Law 6: subagent dispatch — parent briefs
 
-**Rule:** subagents see only what you brief them with. Pass: which
-`get_guide(topic)` to call (or the content itself), prior tool
-results, file paths, symbol names, **topics already triggered this
-session**. Applies at every spawn boundary. A subagent re-discovering
-what you knew is a dispatch defect — yours, not theirs.
+Subagents see only their brief and the responses to their own calls. At every
+spawn, pass the relevant guidance, prior tool results, paths, symbols and task
+constraints. Name public topics (`box` or `scribe`) when the task needs them.
 
-**No tool gate enforces this.** Iron Law 6 is behavioral, not
-substrate-gated. The discipline is observable post-hoc: a subagent
-re-deriving what you already held — the paths you had open, a prior
-tool result, a symbol name you knew — indicates the parent
-underbriefed. A subagent calling `get_guide(topic)` is **not** that
-symptom; it is the prescribed behaviour (see the last two bullets
-below), because the auto-inject cannot reach it.
+With the companion stamp, each subagent has its own guide ledger. Without it,
+a subagent shares the parent's ledger and a guide that the parent triggered may
+be skipped. Include the rules your subagent needs in the brief, even if you
+received those rules automatically.
 
-**Why a brief is needed:** without the companion stamp, the `guide_hints_emitted`
-ledger is shared across the parent and its subagents. Once the parent triggers a
-topic hint, no subagent receives that hint independently. With the stamp, each
-subagent has its own ledger and its own auto-injects. A brief cannot know which
-case applies, so Iron Law 6 is the only channel that always delivers parent-known
-context to subagents. The ledger itself is in `get_guide("workspace-state")`.
-
-**Recursion:** applies at every spawn boundary. Grandparent →
-parent → child each pass context downward; intermediate agents do
-not relay automatically.
-
-**What "brief" means concretely:**
-- Name the relevant `get_guide(topic)` the subagent should call
-  before its first task, OR paste the relevant guide content into
-  the spawn prompt.
-- Cite prior tool results pertinent to the task (file paths, line
-  numbers, symbol names — concrete, verifiable nouns).
-- State the constraints: read-only? specific output shape?
-  time/cost budget?
-- Avoid context dumps. "Everything I know" wastes the subagent's
-  budget; "what the subagent needs to act on this task" is the bar.
-- **State which get_guide topics you've already triggered — and tell the
-  subagent to fetch them itself.** Your context is not its context: it holds
-  none of those bodies. Whether their auto-inject reaches it is not yours to
-  rely on — each subagent gets its own guide ledger only when the companion
-  hook stamps its calls; otherwise the `guide_hints_emitted` ledger is shared
-  parent↔subagent and a topic you triggered will NOT auto-inject for it. The
-  brief is therefore "I've triggered [librarian, tracker-conventions] — call
-  `get_guide` on the ones your task needs." **Never tell it the guides are
-  already loaded, and never tell it to skip a fetch as redundant** — nothing
-  is redundant in a context window that never received it.
-- **An explicit `get_guide(topic)` always returns the full body**, ledger
-  state notwithstanding — the server never withholds it. So the
-  fetch above costs one call and cannot come back empty. What the ledger
-  changes is only the accompanying *note*, which is phrased for a re-fetching
-  parent; a subagent reading it should trust the body it just received.
+The instrument for a good brief is the information the subagent can act on:
+- Name concrete paths, symbols and earlier results that bear on the task.
+- State the expected outcome and constraints, including any read-only scope.
+- Include only guidance relevant to this task.
+- Repeat this at each spawn boundary; intermediate agents relay it explicitly.
 
 ## Related
 
-- `get_guide("workspace-state")` — what shared state subagents
-  inherit, including `guide_hints_emitted`
-- `get_guide("progressive-disclosure")` — `@tool_*` / `@cmd_*`
-  buffer queries (referenced from Iron Law 3)
+- [Workspace state](workspace-state.md) explains workspace pins and guide ledgers.
+- [Progressive disclosure](progressive-disclosure.md) explains `@tool_*` and `@cmd_*` buffers.
