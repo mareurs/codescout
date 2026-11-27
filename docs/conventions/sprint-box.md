@@ -14,7 +14,7 @@ A heavy plan, run with subagents over many tasks, produces details that are true
    - `residual`: work this plan leaves undone.
    - `bug`: a defect found on the way.
    Write more than you think you need. The sweep decides what lasts.
-3. **End.** The last task of every plan reads: run `codescout box <box>/<collection> sweep`, run each command it prints, then run `codescout box <box>/<collection> end` and its git line. `end` also removes the copy of the verb and its state folder, and its git line stages that removal. `end` refuses while an entry is open, so nothing is dropped by forgetting.
+3. **End.** The last task of every plan reads: run `codescout box <box>/<collection> sweep`, run each command it prints, then run `codescout box <box>/<collection> end` and its git line. `end` also removes the state folder `.codescout/box/state/<box>/<collection>`; the verb stays in the collection's `scripts/`. `end` refuses while an entry is open, so nothing is dropped by forgetting.
 
 ## What stays as it was
 
