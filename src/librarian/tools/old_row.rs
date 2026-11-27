@@ -9,7 +9,7 @@
 //!
 //! A typed write whose state still lives in rows (events, links, params, citations) needs a row for
 //! its document: [`ensure_old_row`] finds it or inserts it, from [`OldRowFacts`] read before the
-//! catalog lock. In a linked worktree the row is a plain row at the worktree's path. It is the
+//! catalog lock. In a linked worktree it is the row at the worktree's path. It is the
 //! one creator of rows for derived writes.
 
 use std::path::{Path, PathBuf};
@@ -225,8 +225,8 @@ pub(crate) struct EnsuredRow {
 /// 1. A row at `facts.abs_path`: it keeps its id and is refreshed ([`refresh_old_row_at`]).
 /// 2. Otherwise `guard_temp_workspace_write` first, then one transaction: `artifact::insert_new`
 ///    (never `upsert`) of [`OldRowFacts::new_row`] (the hash of the session's path), its slug
-///    minted. A worktree session's row is a plain row at the worktree's path: the id is the hash of
-///    that path, so it never meets the main checkout's row, which is not changed. An id another
+///    minted. A worktree session's row is a row of its own at the worktree's path: the id is the
+///    hash of that path, so it never meets the main checkout's row, which is not changed. An id another
 ///    path's row holds is refused naming both paths below the session's checkout, and nothing is
 ///    written.
 ///

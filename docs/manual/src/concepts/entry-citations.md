@@ -97,7 +97,7 @@ the ledger was compacted, and it is expected rather than drift.
 
 In a linked worktree session `append_entry` allocates from the worktree's own file of the ledger.
 A call without `cites` makes no row at the worktree path. A call with `cites` rows the ledger for
-its `entry_cite` rows: a plain row at the worktree path, which changes no row of the main
+its `entry_cite` rows: the row at the worktree path (made when there is none), which changes no row of the main
 checkout. An entry id is
 ledger-wide state, so two worktrees that each append to the ledger can issue the same number. The
 merge of their branches shows it: a conflict where both put the section at one anchor, or, where the
