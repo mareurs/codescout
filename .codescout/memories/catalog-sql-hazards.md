@@ -37,7 +37,7 @@ and pair it with an `ESCAPE` clause; never re-inline the triple-replace. The hel
 5 unit tests plus a DRY gate, `like_escape_idiom_is_not_inlined_outside_helper`, that fails
 if the Rust idiom appears anywhere but the helper itself. Live callers:
 `src/librarian/filter.rs` (`compile_leaf`, 4 call sites), `src/librarian/catalog/gc.rs` (`detect_move_candidates`,
-`plan_rehome`, `rehome_commits`) and `src/librarian/reindex_progress.rs` (`read_all`). `resolve_cite_ref`
+`plan_rehome`, `rehome_commits`) and `src/librarian/reindex_progress.rs` (`read_all_in`). `resolve_cite_ref`
 (`src/librarian/catalog/augmentation.rs`) no longer uses the helper: its last step matches `rel_path`
 byte-exact with `substr`, because LIKE folds ASCII case. The
 extraction and its gate **shipped**, and the bug file that asked for them is closed —
@@ -100,7 +100,8 @@ wrong host.
   that query is itself logged with the IP in its arguments. The count is therefore always at
   least one, and the extra row looks exactly like a real call.
 
-And the boundary that makes both worse: **`usage.db` records only MCP calls.** Work done
+And the boundary that makes both worse: **`usage.db` records MCP calls and `codescout call`
+door calls** (the latter under a `call:<tool>` name, `src/usage/door.rs`). Work done
 through native `Bash` is invisible to it, so a task that ran entirely on shell tools audits
 as *zero activity* — indistinguishable from a task that did nothing. When a brief names
 `usage.db` as the audit path for host-safety, substitute target-side forensics instead:

@@ -12,8 +12,9 @@ log:
 - '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-23 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-26 open confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
+- '2026-11-27 open confirmed codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
 source: operator decision 2026-11-21, f7852c214 and ac236872e
-status_since: 2026-11-26
+status_since: 2026-11-27
 ---
 
 **Decision, operator 2026-11-21, "for now".** A linked worktree commits on the targeted tests (`scripts/with-slot.sh cargo test`). It runs the full gate once, at integration, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only`. The shared checkout is unchanged. Landed on `experiments` in `f7852c214` and `ac236872e`.
@@ -72,3 +73,5 @@ The log holds no rerun of those heads. A gate of `experiments` at `5654565d2`, r
 ## Reaffirmed
 
 2026-11-23: Re-read after the anchor docs/conventions/gate-ordering.md changed in b5415a8c1 (2026-11-23). That commit adds one section, "Name what failed: the GATE FAILURES block" (8 lines added, none removed), which describes how gate.sh prints the names of a red lane. The decision rests on the section "A linked worktree gates once, at integration", its cost figures and its instrument (gate_runs.py and the result line of the pool log); none of them changed, and the result line that the counting reads is still printed. The decision holds. The count owed in the Now section is still open.
+
+2026-11-27: 2026-11-27, operator ruling: keep. A linked worktree gates once, at integration. The count is 59 integration candidates, 16 red (27%), median gate 10.4 min (`python3 -I scripts/gate_runs.py --kind linked`, 161 runs). Lanes of the 16 reds, one red may fail several: lean 9, default 11, clippy 5, python 2. The causes of these reds are not read: the pool log keeps lane exits, not gate output, so the count is a rate and not a catch list; the three causes read on 2026-11-23 were a peer's defect twice and a full RAM tier once. No per-commit gate baseline exists, so this ruling does not show that a gate per commit would catch less or more. It rests on cost: a gate per commit in a worktree costs about 10 minutes each time. Open point for a later look: 9 of 16 reds fail the lean lane, and targeted tests in a worktree run with default features, so a lean-only red is invisible until integration. Revisit if the red rate rises or a lean red costs a rebase.
