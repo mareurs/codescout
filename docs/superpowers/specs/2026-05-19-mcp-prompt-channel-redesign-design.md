@@ -156,6 +156,8 @@ level.
 
 ## Surface B — `get_guide(topic)` tool
 
+<!-- audit-doc-refs:ignore-refs `src/prompts/guides/error-handling.md` — historical path in the original guide rollout. -->
+
 New file: `src/tools/guide.rs`.
 
 ```rust

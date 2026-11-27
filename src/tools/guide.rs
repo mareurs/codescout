@@ -503,6 +503,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_guide_refuses_the_retired_error_handling_topic() {
+        let guide = GetGuide::new();
+        let error = guide
+            .call(json!({"topic": "error-handling"}), &ctx().await)
+            .await
+            .unwrap_err();
+        let refusal = error.downcast_ref::<RecoverableError>().unwrap();
+        assert!(refusal.message.contains("error-handling"));
+        assert_eq!(refusal.hint(), Some("available topics: box, scribe"));
+    }
+
+    #[tokio::test]
     async fn every_topic_has_non_empty_body() {
         // Drift guard: every topic registered in GetGuide::new() must point at
         // an include_str! that yields a non-empty (substantive) body. Catches
@@ -647,7 +659,6 @@ mod tests {
             "## Background jobs: when no wake arrives, and waiting on another process",
             "## Path-relative annotation",
             "## Anti-patterns",
-            "## Related",
         ] {
             assert!(
                 body.contains(heading),

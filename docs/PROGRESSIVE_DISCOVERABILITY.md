@@ -169,8 +169,8 @@ Good:
 
 This pattern is already established in the codebase (`RecoverableError::with_hint`). Extend it to
 every recoverable failure. Which constructor to use, and when to return `anyhow::bail!` instead,
-is in `docs/conventions/error-handling-derivations.md`; `get_guide("error-handling")` is the
-caller's side of the same contract.
+is in [Tool error responses](conventions/error-handling-derivations.md). Put the recovery step
+in the response that reports the error so callers can act on it immediately.
 
 ### Pattern 5a: Severity-Tagged Guidance — `hint` / `warning` / `must_follow`
 

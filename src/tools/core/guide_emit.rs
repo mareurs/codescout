@@ -527,7 +527,7 @@ mod tests {
 
     /// A topic that declares nothing, resolved at run time rather than named.
     ///
-    /// **Load-bearing:** hard-coding one (`error-handling`, say) would break the
+    /// **Load-bearing:** hard-coding one (`iron-laws-detail`, say) would break the
     /// moment `GG-2` declares it — reading as a regression in Phase 3's corpus
     /// edit rather than as this test outliving its fixture. The `expect`
     /// message is the handover note for whoever finishes `GG-2`.

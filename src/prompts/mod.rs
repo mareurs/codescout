@@ -451,7 +451,6 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "librarian-runtime",
     "tracker-conventions",
     "progressive-disclosure",
-    "error-handling",
     "workspace-state",
     "iron-laws-detail",
     "symbol-navigation",
@@ -487,12 +486,6 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
          semantics, classifier overrides). Section grain cannot serve it: its natural \
          shapes (`doc.gather`, `librarian.reindex`) are declared by `librarian`, and two \
          topics may not declare one shape. `librarian` § Runtime tips names it.",
-    ),
-    (
-        "error-handling",
-        "How a caller reads the two error paths: `isError: false` is recoverable and \
-         carries its own guidance, `isError: true` is fatal. No tool call implies it, \
-         and the error body already says how to recover.",
     ),
     (
         "iron-laws-detail",
@@ -556,13 +549,6 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
          owns. An overflow reader no longer receives them unprompted: the envelope's `hint` \
          and the core section carry the correct pattern, and `get_guide` returns this list \
          on request. The loss is accepted, not absent.",
-    ),
-    (
-        "progressive-disclosure",
-        "Related",
-        "Pure cross-reference: one pointer to `error-handling` for inputs that overflow, \
-         not guidance a caller acts on for any one call shape. A `serves:` here would put \
-         a forwarding line on an overflow whose reader needs the core section instead.",
     ),
     (
         "progressive-disclosure",
@@ -715,7 +701,6 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
         "librarian-runtime" => Some(include_str!("guides/librarian-runtime.md")),
         "tracker-conventions" => Some(include_str!("guides/tracker-conventions.md")),
         "progressive-disclosure" => Some(include_str!("guides/progressive-disclosure.md")),
-        "error-handling" => Some(include_str!("guides/error-handling.md")),
         "workspace-state" => Some(include_str!("guides/workspace-state.md")),
         "iron-laws-detail" => Some(include_str!("guides/iron-laws-detail.md")),
         "symbol-navigation" => Some(include_str!("guides/symbol-navigation.md")),

@@ -1,29 +1,21 @@
-# error-handling — the wording the guide no longer carries
+# Tool error responses
 
-`src/prompts/guides/error-handling.md` is served to every repo. It tells a caller how to read
-the two error paths. The paragraph for authors of a codescout tool is a contributor's API, so it
-lives here. The removed text is verbatim from commit `4f444dd51`
-(`git show 4f444dd51:src/prompts/guides/error-handling.md`).
+For a failure the caller can recover from, return `RecoverableError` with guidance that
+names the next action. Its JSON body has `"ok": false`, an `error` message and any
+`hint`, `warning`, `must_follow` or structured data the producer provides.
+The MCP server marks that response `isError: false` so sibling calls can continue.
 
-## Editing the guide: what pins it
+## Transport behavior
 
-- **Scope: caller-facing.** Say what the model sees: `isError`, the `"ok": false` body, the
-  `hint` / `warning` / `must_follow` guidance and the read-only `ack="@ack_…"` text. The server
-  emits all of these (`src/server.rs`, `src/tools/core/types.rs`).
-- **Pull-only.** `PULL_ONLY_GUIDE_TOPICS` in `src/prompts/mod.rs` gives the reason. Change the
-  reason when the guide's purpose changes.
-- **No `serves:` lines.**
+- The MCP server also returns `isError: false` for transient LSP cancellation and content
+  modification errors. Those replies carry an `error` and a retry `hint`.
+- MCP fatal errors use `isError: true`. A write refused because the active project is read-only
+  also uses `isError: true` and includes the exact `ack="@ack_…"` call to replay that write.
+- `codescout call` exits 1 for errors and returns `"ok": false`. Recoverable errors use the same
+  body renderer as MCP, including any guidance fields.
 
-## How to tell them apart
+## Tool authors
 
-**Moved here:** the "For tool authors" paragraph. It tells an author when to return
-`RecoverableError` and when to return `anyhow::bail!`, and names the constructors.
-
-**Pre-cut text:**
-
-> For tool authors: return `RecoverableError::new(message)` — or the
-> `RecoverableError::with_hint(message, hint)` / `with_warning` /
-> `with_must_follow` constructors to attach severity-tagged guidance, then
-> chain `.with_extra(key, value)` for structured fields — when the failure
-> is the model's fault, bad input it can self-correct. Return
-> `anyhow::bail!` when it isn't.
+Use `RecoverableError::with_hint`, `with_warning` or `with_must_follow` for corrective
+guidance and `.with_extra(key, value)` for structured fields. Return `anyhow::bail!`
+for internal faults and hard security-boundary refusals.

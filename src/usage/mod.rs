@@ -493,9 +493,8 @@ pub(crate) fn classify_error(e: &anyhow::Error) -> (&'static str, String) {
 ///
 /// The `Ok` arm below can still emit `"recoverable_error"`, but only for a tool
 /// returning `Ok(content)` whose JSON body carries a top-level `error` key. No
-/// live tool does that — codescout's recoverable errors travel as `Err`, per
-/// `get_guide("error-handling")` — which is why that arm's existence read as
-/// coverage while the value never appeared in 57k rows.
+/// live tool does that. Codescout's recoverable errors travel as `Err`, which is
+/// why that arm's existence read as coverage while the value never appeared in 57k rows.
 ///
 /// [`RecoverableError`]: crate::tools::RecoverableError
 ///

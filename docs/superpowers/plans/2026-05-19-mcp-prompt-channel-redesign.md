@@ -15,6 +15,8 @@
 
 ## File Structure
 
+<!-- audit-doc-refs:ignore-refs `src/prompts/guides/error-handling.md` — historical path in the original guide rollout. -->
+
 **New files:**
 - `src/tools/guide.rs` — `GetGuide` tool implementation
 - `src/prompts/guides/librarian.md` — extracted from existing `librarian-guide.md`
@@ -235,6 +237,8 @@ Expected: 1,800-3,500 bytes.
 
 ### Task 5: Extract `error-handling` guide content
 
+<!-- audit-doc-refs:ignore-refs `src/prompts/guides/error-handling.md` — historical path in the original guide rollout. -->
+
 **Files:**
 - Create: `src/prompts/guides/error-handling.md`
 - Reference: `src/tools/core/types.rs` doc comments around `RecoverableError`
@@ -283,6 +287,7 @@ when it's not.
 
 - [ ] **Step 3: Verify size**
 
+<!-- audit-doc-refs:ignore-refs `src/prompts/guides/error-handling.md` — historical verification command. -->
 Run: `wc -c src/prompts/guides/error-handling.md`
 Expected: 1,200-2,000 bytes.
 
@@ -904,6 +909,8 @@ the promote-criterion fires (a friction or pattern observation
 names a gap that the topic would close).
 
 ## Live topics
+
+<!-- audit-doc-refs:ignore-refs `src/prompts/guides/error-handling.md` — historical path in the original guide rollout. -->
 
 | Topic | Source file | Last updated |
 |---|---|---|

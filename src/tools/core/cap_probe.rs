@@ -704,7 +704,7 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
         // msg.contains('5')` — NOT "glob matched" (that phrase is unasserted
         // production text at `mod.rs:930`; a prior version of this row cited it in
         // error). "cap" is the only substring the test actually pins; it composes
-        // unmodified into `call()`'s response via `?` (`get_guide("error-handling")`).
+        // unmodified into `call()`'s response via `?`.
         id: "audit_doc_refs.files",
         coverage: Coverage::Probed {
             marker: Marker::TextContains("cap"),

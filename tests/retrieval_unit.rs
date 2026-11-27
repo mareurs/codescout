@@ -232,9 +232,8 @@ fn a_malformed_project_toml_refuses_instead_of_defaulting_the_embedding_model() 
         );
 
         // The recoverable arm, not the fatal one: a user's config file is input, so a
-        // sibling parallel tool call in the same turn must survive it
-        // (`get_guide(\"error-handling\")`). Asserting the TYPE rather than the wording —
-        // this reds on a switch back to a bare `anyhow::bail!`, and survives rewording.
+        // sibling parallel tool call in the same turn must survive it. Asserting the type
+        // catches a switch back to a bare `anyhow::bail!` and survives rewording.
         let recoverable = err
             .downcast_ref::<codescout::tools::RecoverableError>()
             .expect("a malformed user config is input-driven -> RecoverableError");

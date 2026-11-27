@@ -861,7 +861,7 @@ n body
     #[test]
     fn a_topic_without_declarations_reports_false() {
         let idx = GuideIndex::try_build().unwrap();
-        assert!(!idx.declares("error-handling"));
+        assert!(!idx.declares("iron-laws-detail"));
     }
     /// `progressive-disclosure` declares its sections so an overflow ships only the parts
     /// written for the overflowing tool (bug 7579b32b1cd2362f).

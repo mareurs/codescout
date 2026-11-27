@@ -765,7 +765,7 @@ fn resolve_embed_fields_with(
                 // Input-driven: the user's own config file is malformed, and the
                 // caller can fix it or drop it. `RecoverableError` keeps this
                 // `isError: false`, so a sibling parallel tool call in the same turn
-                // is not aborted by someone else's typo (`get_guide("error-handling")`).
+                // is not aborted by someone else's typo.
                 // The hint names two actions the reader can actually perform — a
                 // guard that says only what is wrong sends nobody anywhere.
                 crate::tools::RecoverableError::with_hint(

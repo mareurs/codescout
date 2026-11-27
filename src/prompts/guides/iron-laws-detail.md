@@ -305,5 +305,3 @@ not relay automatically.
   inherit, including `guide_hints_emitted`
 - `get_guide("progressive-disclosure")` — `@tool_*` / `@cmd_*`
   buffer queries (referenced from Iron Law 3)
-- `get_guide("error-handling")` — `RecoverableError` vs
-  `anyhow::bail` (the routing rule behind gate errors)
