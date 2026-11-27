@@ -482,10 +482,11 @@ pub(crate) fn prefix_owners_among(
 /// The collision this closes is not a small-namespace problem — 37 prefixes are in use out
 /// of ~18,000 expressible — it is two authors picking the same mnemonic (`T` for tool, test
 /// and task), which nothing checked. Asked at every WRITE path that can declare a prefix:
-/// `doc(create)` and `doc(update)` (through [`refuse_taken_prefixes_shown`] and
-/// [`refuse_taken_prefixes_among`], over the derived index), and `rekey_prefix` (through
-/// `create::refuse_taken_prefixes_in_index`). A hand-edited frontmatter bypasses all three, which
-/// is what `doctor`'s `entry_prefix_declared_twice` is for.
+/// `doc(create)` and `rekey_prefix` read the owners from the checkout's derived index
+/// (`create::refuse_taken_prefixes_in_index`, through [`refuse_taken_prefixes_among`]), and
+/// `doc(update)` reads them from the old catalog's rows (through
+/// [`refuse_taken_prefixes_shown`]). A hand-edited frontmatter bypasses all three, which is what
+/// `doctor`'s `entry_prefix_declared_twice` is for.
 ///
 /// Scoped to `declaring`'s git root, falling back to its directory outside a repository. A
 /// catalog that has not indexed a sibling ledger yet cannot see it — a false ACCEPT, the
@@ -494,8 +495,9 @@ pub(crate) fn prefix_owners_among(
 /// caught by `doctor` once `merge_worktree` brings the ledger home.
 ///
 /// This form reads the owners from the old catalog's rows, and is compiled for the tests of the
-/// policy only: every production caller reads its owners from the derived index and names them
-/// below the git root ([`refuse_taken_prefixes_among`], [`refuse_taken_prefixes_shown`]).
+/// policy only: `doc(update)` reads the same rows through [`refuse_taken_prefixes_shown`], and
+/// `doc(create)` and `rekey_prefix` read the derived index ([`refuse_taken_prefixes_among`]);
+/// each names the owners below the git root.
 #[cfg(test)]
 pub(crate) fn refuse_taken_prefixes(
     conn: &rusqlite::Connection,
@@ -825,8 +827,9 @@ pub(crate) fn snapshot_block_last_line(doc: &str, anchor: &str) -> Option<String
 /// the body alone, and argued the machine-local table was safe to lose because it was
 /// "re-derivable from the committed body". That premise held only while the live body
 /// contained every id ever issued — and compaction, which moves entries out to an
-/// archive companion, lowers `body_max` by design, while a graft (`graft_rows`)
-/// cascade-deletes the reservation. With both understating, the `.max(1)` floor
+/// archive companion, lowers `body_max` by design, while the machine-local reservation is
+/// absent on a fresh clone or a second machine (`graft_rows` folds a source's reservations
+/// onto the destination row, keeping the higher mark). With both understating, the `.max(1)` floor
 /// reissued `HY-1`, and because the resolver binds a token to its sole ACTIVE definer,
 /// every historical citation silently re-pointed with no dangling or ambiguous count
 /// moving. Measured 2026-08-17;
@@ -931,11 +934,10 @@ pub fn allocate_entry_id_with_cites(
     let body_claimed = body_claimed_indices(body, id_prefix);
     let body_max = body_claimed.iter().next_back().copied();
 
-    // The COMMITTED high-water mark, and the only input that survives the three
-    // operations `body_max` and `reserved_max` cannot: a fresh clone, a
-    // graft of the ledger's row (which cascade-deletes the reservation), and
-    // compaction (which lowers `body_max` BY DESIGN when entries move to an
-    // archive companion). Accepts a number or a string, because a hand-written
+    // The COMMITTED high-water mark, and the only input that survives what
+    // `body_max` and `reserved_max` cannot: a fresh clone or a second machine (no
+    // reservation row), and compaction (which lowers `body_max` BY DESIGN when
+    // entries move to an archive companion). Accepts a number or a string, because a hand-written
     // or previously-quoted value should still be honoured rather than silently
     // read as absent — reading it as absent is exactly the reissue.
     let frontmatter_max: Option<u64> =
@@ -2935,9 +2937,11 @@ mod tests {
     /// * compaction moves entries OUT of the live body into an archive companion (the
     ///   definer still resolves from there), so `body_max` is not
     ///   monotonic;
-    /// * `graft_rows` cascade-deletes the reservation, so a move that grafted the row
-    ///   reset the counter — and archiving IS a move. A fresh clone or a second machine
-    ///   has the same effect.
+    /// * the reservation is machine-local, so a fresh clone or a second machine has none
+    ///   (the test deletes it below). `graft_rows` folds a source's reservations onto the
+    ///   destination, keeping the higher mark
+    ///   (`graft_folds_entry_reservations_taking_the_higher_mark`), so a graft does not
+    ///   reset the counter.
     ///
     /// With both understating, the `.max(1)` floor handed back `HY-1`, which the
     /// archived companion still defines. Worse than a plain collision: the resolver
@@ -3000,8 +3004,7 @@ mod tests {
         .expect("the ledger has a frontmatter block");
         std::fs::write(&live, &compacted).unwrap();
 
-        // Counter loss — what a graft cascade, a fresh clone, or a second
-        // machine each produce. Only the committed mark is left to carry the history.
+        // Counter loss — what a fresh clone or a second machine produces. Only the committed mark is left to carry the history.
         cat.conn
             .execute(
                 "DELETE FROM entry_reservation WHERE artifact_id = 'live'",

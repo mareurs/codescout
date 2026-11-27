@@ -33,11 +33,16 @@ schema lacks `worktree_scoped_row` / the `fix` enum lacks `reseat_worktree`):**
    `classification` (`no_collision` | `collision`).
 3. **no_collision** → `librarian(action="doctor", fix="reseat_worktree")` (seeds the
    main-path id + grafts children across — durable, survives reindex).
-4. **collision** → settle file content via R-3 first; no `doc` action folds one row into
-   another, so rewrite live-tree citations + breadcrumb and let `librarian(action="merge_worktree")`
-   fold the fork.
-5. Verify (`doctor` clean, entries+events under the surviving id), THEN
-   `git worktree remove`.
+4. **collision** → no tool folds a collision row. `reseat_worktree` leaves it and `doctor`
+   keeps reporting it as `collision`; `merge_worktree` of a registered root reports
+   `reseat_collision` and leaves it, and refuses a root with no registration. The ways out
+   delete the row with its events and augmentation: `librarian(action="merge_worktree",
+   root=<worktree root>, abandon=true)` for a registered root, or `librarian(action="doctor",
+   fix="prune_missing", root=<removed worktree root>, confirm=true)` for an unregistered one
+   (the root must no longer exist, so it runs after `git worktree remove`). Settle file content via R-3 and copy what must survive
+   onto the main document by hand first; rewrite live-tree citations + breadcrumb.
+5. Verify (`doctor` clean except the collision rows you chose to leave, entries+events under
+   the surviving id), THEN `git worktree remove`.
 
 **Ordering is load-bearing: reconcile BEFORE `git worktree remove`.** Detection uses
 `is_linked_worktree` (reads the worktree `.git` pointer); once removed, the row is
