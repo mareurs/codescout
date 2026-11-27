@@ -42,7 +42,7 @@ Repo-wide rules and traps that hold whatever the work stream. Each one cost a se
 
 - A new entry is `new`, and the hot view shows it until someone confirms it.
 - Confirm it with `codescout box laws reaffirm <entry>` after you checked that it still holds. Set `in-force` with a `revisit_by` date about 90 days out.
-- Anchor each entry at the files it is about (`--anchor <path>` or `--anchor <path>#<symbol>`). A call that names one of those files shows the entry's title once per agent. Name the file the rule is about, not a tool it ran through.
+- Anchor each entry at the files it is about (`--anchor <path>` or `--anchor <path>#<symbol>`). A call that names one of those files shows the entry's title once per agent. Name the file the rule is about, not a tool it ran through. A file that a live entry already holds as an anchor refuses a second entry, unless the JSON of the `add` names that entry in `"distinct_from": ["<key>"]`; with several laws on one file, file them one after the other and list the keys filed so far.
 - A law that a newer one replaces is `superseded`. One that no longer applies is `dropped`, with the reason.
 
 ## Size
