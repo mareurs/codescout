@@ -64,7 +64,7 @@ pub const NEW_USAGE: &str = concat!(
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is a name or the path of a template folder: built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<box>/<collection>/.\n",
+    "A template is a name or the path of a template folder: built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, scripts/<verb>.py, scripts/tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the scripts/ folder of the template into docs/boxes/<box>/<collection>/scripts/.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
@@ -759,17 +759,24 @@ fn bundle_dir(root: &Path, address: &Address) -> PathBuf {
     names::scripts_dir(root, Some(address))
 }
 
-/// Refuse, before anything is written: a link among the folders the copy goes through, `docs`
+/// The folder of the collection `address`, `docs/boxes/<box>/<collection>`: the bundle files
+/// (`scripts/...`) are copied below it.
+fn collection_dir(root: &Path, address: &Address) -> PathBuf {
+    root.join(address.dir())
+}
+
+/// Refuse, before anything is written, a link among the folders the copy goes through, `docs`
 /// down to the folder of the tests, whatever it points at (outside the repository the copy would
-/// write there, inside it into the scripts of another collection); and a file that exists where a
-/// copy would write one. A template with no files writes none.
+/// write there, inside it into the scripts of another collection). A template with no files writes
+/// none. A file that exists where a copy would write one cannot occur here: [`check_box_is_free`]
+/// refuses a collection folder that holds anything, and the copy itself never overwrites.
 fn check_destinations(root: &Path, address: &Address, t: &Template) -> Result<(), String> {
     if t.files.is_empty() {
         return Ok(());
     }
-    let scripts = bundle_dir(root, address);
+    let collection = collection_dir(root, address);
     for file in &t.files {
-        let dest = scripts.join(&file.rel);
+        let dest = collection.join(&file.rel);
         let below = dest.strip_prefix(root).unwrap_or(&dest);
         let mut at = root.to_path_buf();
         for part in below.parent().into_iter().flat_map(Path::components) {
@@ -785,22 +792,12 @@ fn check_destinations(root: &Path, address: &Address, t: &Template) -> Result<()
             }
         }
     }
-    match t
-        .files
-        .iter()
-        .map(|f| scripts.join(&f.rel))
-        .find(|dest| dest.symlink_metadata().is_ok())
-    {
-        Some(dest) => Err(format!(
-            "{} already exists; give another name",
-            rel_of(root, &dest)
-        )),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
-/// Refuse a make of a collection whose folder holds anything, as the door does (its rule: a
-/// collection folder that already holds files is refused). Checked for every template, before the
+/// Refuse a make of a collection whose folder holds anything. The door is looser: it ignores a
+/// `scripts/` folder in a collection folder it writes the readme into; `box new` refuses any
+/// non-empty folder, `scripts/` included. Checked for every template, before the
 /// box readme and the copies are written: a repeat of a make would otherwise write them, be refused
 /// by the door, and its remedy would lead an agent to move the verbs of the collection that is
 /// there.
@@ -890,7 +887,7 @@ fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copy the verbs and the tests of `t` into the scripts folder of the collection `address`, as new
+/// Copy the files of `t` (`scripts/...`) into the folder of the collection `address`, as new
 /// files. A copy that fails removes what it wrote, and returns the reason (with the paths the undo
 /// could not remove, when there are any).
 fn copy_bundle(root: &Path, address: &Address, t: &Template) -> Result<Copied, String> {
@@ -898,9 +895,9 @@ fn copy_bundle(root: &Path, address: &Address, t: &Template) -> Result<Copied, S
     if t.files.is_empty() {
         return Ok(copied);
     }
-    let scripts = bundle_dir(root, address);
+    let collection = collection_dir(root, address);
     for file in &t.files {
-        let dest = scripts.join(&file.rel);
+        let dest = collection.join(&file.rel);
         let wrote = dest
             .parent()
             .map_or(Ok(()), |dir| make_dirs(dir, &mut copied.dirs))
@@ -928,16 +925,13 @@ fn copy_bundle(root: &Path, address: &Address, t: &Template) -> Result<Copied, S
 /// The most files a bundle leaves out that the answer names.
 const LEFT_OUT_SHOWN: usize = 5;
 
-/// The note about the files of the bundle that are neither a verb nor a test, at most
+/// The note about the files of the bundle outside `scripts/`, at most
 /// [`LEFT_OUT_SHOWN`] of them named; `None` when there are none.
 fn left_out_note(left_out: &[String]) -> Option<String> {
     if left_out.is_empty() {
         return None;
     }
-    Some(format!(
-        "not copied, neither a verb nor a test: {}",
-        named(left_out)
-    ))
+    Some(format!("not copied, outside scripts/: {}", named(left_out)))
 }
 
 /// The `doc` door call of the make: write the readme of the box (and its catalog row).
@@ -1684,18 +1678,18 @@ mod tests {
         let names: Vec<String> = (1..=5).map(|n| format!("f{n}")).collect();
         assert_eq!(
             left_out_note(&names[..2]).unwrap(),
-            "not copied, neither a verb nor a test: f1, f2"
+            "not copied, outside scripts/: f1, f2"
         );
         assert_eq!(
             left_out_note(&names).unwrap(),
-            "not copied, neither a verb nor a test: f1, f2, f3, f4, f5"
+            "not copied, outside scripts/: f1, f2, f3, f4, f5"
         );
         let mut more = names.clone();
         more.push("f6\nx".into());
         more.push("f7".into());
         assert_eq!(
             left_out_note(&more).unwrap(),
-            "not copied, neither a verb nor a test: f1, f2, f3, f4, f5 and 2 more"
+            "not copied, outside scripts/: f1, f2, f3, f4, f5 and 2 more"
         );
         more.truncate(6);
         assert!(left_out_note(&more).unwrap().ends_with("and 1 more"));
@@ -1704,16 +1698,16 @@ mod tests {
     #[test]
     fn copy_bundle_writes_the_files_and_undo_removes_them_and_the_folders_it_made() {
         let dir = tempfile::tempdir().unwrap();
-        let t = with_files(&["note.py", "tests/test_note.py"]);
+        let t = with_files(&["scripts/note.py", "scripts/tests/test_note.py"]);
         let copied = copy_bundle(dir.path(), &recon(), &t).unwrap();
         let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         assert_eq!(
             std::fs::read(scripts.join("note.py")).unwrap(),
-            b"bytes of note.py\n"
+            b"bytes of scripts/note.py\n"
         );
         assert_eq!(
             std::fs::read(scripts.join("tests/test_note.py")).unwrap(),
-            b"bytes of tests/test_note.py\n"
+            b"bytes of scripts/tests/test_note.py\n"
         );
         assert_eq!(copied.files.len(), 2);
         copied.undo();
@@ -1730,14 +1724,14 @@ mod tests {
         let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("keep.py"), "keep").unwrap();
-        let t = with_files(&["note.py", "tests/test_note.py"]);
+        let t = with_files(&["scripts/note.py", "scripts/tests/test_note.py"]);
         let copied = copy_bundle(dir.path(), &recon(), &t).unwrap();
         assert_eq!(copied.dirs, [scripts.join("tests")]);
         copied.undo();
         assert_eq!(std::fs::read(scripts.join("keep.py")).unwrap(), b"keep");
         assert!(!scripts.join("note.py").exists() && !scripts.join("tests").exists());
         // A folder the make made that another file entered since is not removed.
-        let t = with_files(&["tests/test_x.py"]);
+        let t = with_files(&["scripts/tests/test_x.py"]);
         let copied = copy_bundle(dir.path(), &recon(), &t).unwrap();
         std::fs::write(scripts.join("tests/other.py"), "other").unwrap();
         copied.undo();
@@ -1752,7 +1746,7 @@ mod tests {
         std::fs::create_dir_all(&scripts).unwrap();
         // A file stands where the folder `tests` must go: the second file cannot be written.
         std::fs::write(scripts.join("tests"), "a file").unwrap();
-        let t = with_files(&["note.py", "tests/test_note.py"]);
+        let t = with_files(&["scripts/note.py", "scripts/tests/test_note.py"]);
         let err = copy_bundle(dir.path(), &recon(), &t).unwrap_err();
         assert!(err.contains("; ") && !err.contains('\n'), "{err}");
         assert!(
@@ -1768,24 +1762,9 @@ mod tests {
         let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("note.py"), "mine").unwrap();
-        let err = copy_bundle(dir.path(), &recon(), &with_files(&["note.py"])).unwrap_err();
+        let err = copy_bundle(dir.path(), &recon(), &with_files(&["scripts/note.py"])).unwrap_err();
         assert!(err.contains("note.py"), "{err}");
         assert_eq!(std::fs::read(scripts.join("note.py")).unwrap(), b"mine");
-    }
-
-    #[test]
-    fn the_destinations_are_checked_before_anything_is_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let t = with_files(&["note.py", "tests/test_note.py"]);
-        assert!(check_destinations(dir.path(), &recon(), &t).is_ok());
-        let scripts = dir.path().join("docs/boxes/recon/recon/scripts");
-        std::fs::create_dir_all(scripts.join("tests")).unwrap();
-        std::fs::write(scripts.join("tests/test_note.py"), "mine").unwrap();
-        let err = check_destinations(dir.path(), &recon(), &t).unwrap_err();
-        assert!(
-            err.contains("docs/boxes/recon/recon/scripts/tests/test_note.py") && err.contains("; "),
-            "{err}"
-        );
     }
 
     #[test]
@@ -1848,7 +1827,7 @@ mod tests {
     #[test]
     fn a_link_among_the_folders_of_the_copy_is_refused_wherever_it_points() {
         use std::os::unix::fs::symlink;
-        let t = with_files(&["note.py", "tests/test_note.py"]);
+        let t = with_files(&["scripts/note.py", "scripts/tests/test_note.py"]);
         // Each level, and a link to another folder of the repository as well as to one outside.
         for (level, link_rel) in [
             ("docs", "docs"),

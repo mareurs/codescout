@@ -3524,7 +3524,7 @@ const BUNDLE_NOTE_PY: &str =
     "\"\"\"File one note.\"\"\"\nimport codescout\n\n\ndef main():\n    return codescout\n";
 
 /// The test of the fixture bundle, written as a test that travels in a bundle must be: it finds its
-/// verb at `parent.parent / "note.py"` and its box key at the name of the collection folder (the
+/// verb at `parent.parent / "note.py"` (`scripts/`) and its box key at the name of the collection folder (the
 /// folder above `scripts/` in the box the make wrote, the bundle folder in the bundle), loads the
 /// verb by path, starts no binary, and puts a fake `codescout` module in `sys.modules`. It asserts
 /// that the key of the box is `recon`, the key the test that runs it makes the box with: a copy
@@ -3569,13 +3569,13 @@ const BUNDLE_README: &str = include_str!("../src/cli/boxes/templates/worklog/rea
 /// The readme of the `adr` template of this repository.
 const ADR_README: &str = include_str!("../.codescout/box/templates/adr/readme.md");
 
-/// A bundle folder `name` in `parent`: the readme, the verb `note` and its test.
+/// A bundle folder `name` in `parent`: the readme, and below `scripts/` the verb `note` and its test.
 fn bundle_in(parent: &std::path::Path, name: &str) -> std::path::PathBuf {
     let dir = parent.join(name);
-    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::create_dir_all(dir.join("scripts/tests")).unwrap();
     std::fs::write(dir.join("readme.md"), BUNDLE_README).unwrap();
-    std::fs::write(dir.join("note.py"), BUNDLE_NOTE_PY).unwrap();
-    std::fs::write(dir.join("tests/test_note.py"), BUNDLE_NOTE_TEST_PY).unwrap();
+    std::fs::write(dir.join("scripts/note.py"), BUNDLE_NOTE_PY).unwrap();
+    std::fs::write(dir.join("scripts/tests/test_note.py"), BUNDLE_NOTE_TEST_PY).unwrap();
     dir
 }
 
@@ -3686,6 +3686,30 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     );
     let open = boxed(&fx, &["recon"]);
     assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
+}
+
+/// A bundle's `scripts/` lands as the collection's `scripts/`, and the verb in it runs: its
+/// docstring is what `--help` prints.
+#[test]
+fn box_new_from_a_template_with_a_verb_makes_the_collection_with_its_scripts() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    let (_tmp, bundle) = recon_bundle();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    for rel in [RECON_README, RECON_NOTE, RECON_TEST] {
+        assert!(fx.root.join(rel).is_file(), "{rel}: {shown}");
+    }
+    let help = boxed(&fx, &["recon/recon", "note", "--help"]);
+    let helped = text(&help.stdout);
+    assert_eq!(
+        help.status.code(),
+        Some(0),
+        "{helped}\n{}",
+        text(&help.stderr)
+    );
+    assert!(helped.contains("File one note."), "{helped}");
 }
 
 /// Everything a make from a bundle with verbs writes sits under `docs/boxes/` (its readme, and its
@@ -3825,9 +3849,9 @@ fn a_verb_name_with_a_control_character_is_never_printed_raw() {
     let fx = repo_fixture();
     opt_in(&fx);
     let (_tmp, bundle) = recon_bundle();
-    std::fs::write(bundle.join("e\u{1b}sc.py"), "x = 1\n").unwrap();
+    std::fs::write(bundle.join("scripts/e\u{1b}sc.py"), "x = 1\n").unwrap();
     std::fs::write(
-        bundle.join("tests/test_e\u{1b}sc.py"),
+        bundle.join("scripts/tests/test_e\u{1b}sc.py"),
         "def test_x(): pass\n",
     )
     .unwrap();
@@ -3965,14 +3989,14 @@ fn a_bare_name_with_a_broken_entry_of_that_name_is_refused() {
 fn a_bare_name_whose_folder_is_a_broken_bundle_gets_the_bundles_reason() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
-    std::fs::remove_file(bundle.join("tests/test_note.py")).unwrap();
+    std::fs::remove_file(bundle.join("scripts/tests/test_note.py")).unwrap();
     let bundles = bundle.parent().unwrap().to_path_buf();
     let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert_eq!(
         shown,
-        "NOT DONE — the bundle ./recon is broken: the verb `note` has no test; add tests/test_note.py\n"
+        "NOT DONE — the bundle ./recon is broken: the verb `note` has no test; add scripts/tests/test_note.py\n"
     );
     assert!(!fx.root.join("docs/boxes/recon").exists());
     assert!(scripts_folders(&fx).is_empty());
@@ -3992,7 +4016,8 @@ fn box_new_of_a_name_with_no_template_and_no_folder_is_refused_as_before() {
     assert_eq!(text(&out.stdout), plain);
     // A folder of that name with no `readme.md` in it.
     std::fs::create_dir_all(tmp.path().join("recon")).unwrap();
-    std::fs::write(tmp.path().join("recon/note.py"), BUNDLE_NOTE_PY).unwrap();
+    std::fs::create_dir_all(tmp.path().join("recon/scripts")).unwrap();
+    std::fs::write(tmp.path().join("recon/scripts/note.py"), BUNDLE_NOTE_PY).unwrap();
     let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(text(&out.stdout), plain);
@@ -4007,7 +4032,8 @@ fn a_template_folder_without_a_readme_named_like_a_builtin_is_refused_with_the_r
     let fx = repo_fixture();
     let folder = fx.root.join(".codescout/box/templates/worklog");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("note.py"), BUNDLE_NOTE_PY).unwrap();
+    std::fs::create_dir_all(folder.join("scripts")).unwrap();
+    std::fs::write(folder.join("scripts/note.py"), BUNDLE_NOTE_PY).unwrap();
     let list = boxed(&fx, &["new"]);
     let shown = text(&list.stdout);
     assert_eq!(list.status.code(), Some(0), "{shown}");
@@ -4162,7 +4188,7 @@ fn box_new_from_a_path_refuses_a_path_that_is_no_template_folder_and_writes_noth
 fn box_new_from_a_path_refuses_a_verb_without_a_test_and_writes_nothing() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
-    std::fs::remove_file(bundle.join("tests/test_note.py")).unwrap();
+    std::fs::remove_file(bundle.join("scripts/tests/test_note.py")).unwrap();
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
@@ -4331,7 +4357,7 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — cannot copy note.py")
+        shown.starts_with("NOT DONE — cannot copy scripts/note.py")
             && shown.contains("; ")
             && shown.lines().count() == 1,
         "{shown}"

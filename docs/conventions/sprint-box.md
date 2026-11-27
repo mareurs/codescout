@@ -31,7 +31,7 @@ A heavy plan, run with subagents over many tasks, produces details that are true
 | `bug` | `promoted` to `bugs` | `promote <entry> --to bugs --kind bug` |
 | `note` | `done` | `close <entry> done` |
 
-The table lives in `.codescout/box/templates/sprint/sweep.py` (`COMMANDS`); a new destination is one line there.
+The table lives in `.codescout/box/templates/sprint/scripts/sweep.py` (`COMMANDS`); a new destination is one line there.
 
 `sweep` also prints what `end` will refuse, after the open entries. `stuck` is an entry whose status the readme does not declare (a hand edit such as `blocked`): close it with the `close` line it prints. `unjudged` is a file the core cannot read as an entry: fix or remove the file. With no open entry and one of these, the first line is `nothing open in <box>, but end will refuse:`. `sweep` takes no argument and refuses one.
 

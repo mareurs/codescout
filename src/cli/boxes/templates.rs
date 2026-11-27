@@ -45,10 +45,11 @@ pub enum Origin {
     Path,
 }
 
-/// A file of a bundle other than the readme: a verb or the test of a verb.
+/// A file of a bundle below its `scripts/` folder: a verb, the test of a verb, or a file the verbs read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BundleFile {
-    /// Relative to the bundle: `<verb>.py` or `tests/test_<verb>.py`.
+    /// Relative to the bundle: `scripts/<verb>.py`, `scripts/tests/test_<verb>.py` or another file
+    /// under `scripts/`.
     pub rel: String,
     pub bytes: Vec<u8>,
 }
@@ -315,12 +316,14 @@ fn read_repo_folder(folder: &Path, name: &str, repository: &Path) -> Result<Temp
     }
 }
 
-/// Read the bundle in `dir`: `readme.md`, every `*.py` directly in it (a verb) and every
-/// `tests/test_*.py` (the test of a verb); `name` is the template name. Every file is read through
+/// Read the bundle in `dir`: `readme.md` and the folder `scripts/`: `scripts/<verb>.py` is a verb,
+/// `scripts/tests/test_<verb>.py` the test of a verb, and any other file under `scripts/` is taken
+/// as it is (the files the verbs read). `name` is the template name. Every file is read through
 /// a door whose one root is the canonical folder of the bundle, so a link that leaves the bundle
-/// is refused and a link inside it is read. Any other file is named in `left_out`, and
-/// `__pycache__` and dotfiles are skipped. The error is the reason, in one line: a verb with a
-/// core name (but `check`), a verb without its test, a test without its verb.
+/// is refused and a link inside it is read. A file outside `scripts/` is named in `left_out`
+/// (a `<verb>.py` at the top with the reason `verbs live in scripts/`), and `__pycache__` and
+/// dotfiles are skipped. The error is the reason, in one line: a verb with a core name (but
+/// `check`), a verb without its test, a test without its verb.
 pub fn read_bundle(dir: &Path, name: &str, origin: Origin) -> Result<Template, String> {
     let canonical = std::fs::canonicalize(dir).map_err(|e| format!("cannot read it: {e}"))?;
     if std::fs::symlink_metadata(canonical.join(README)).is_err() {
@@ -333,7 +336,12 @@ pub fn read_bundle(dir: &Path, name: &str, origin: Origin) -> Result<Template, S
     let mut template = parse(name, &readme, origin)?;
     let listing = list_bundle(&canonical)?;
     check_verbs_and_tests(&listing.verbs, &listing.tests)?;
-    for rel in listing.verbs.iter().chain(&listing.tests) {
+    for rel in listing
+        .verbs
+        .iter()
+        .chain(&listing.tests)
+        .chain(&listing.others)
+    {
         let path = canonical.join(rel);
         let bytes = door
             .bytes(&path)
@@ -348,37 +356,46 @@ pub fn read_bundle(dir: &Path, name: &str, origin: Origin) -> Result<Template, S
     Ok(template)
 }
 
-/// The verb stems of the bundle, sorted: the `<verb>.py` files of `t`.
+/// The folder of a bundle that holds its code.
+const SCRIPTS: &str = "scripts";
+
+/// The verb stems of the bundle, sorted: the `scripts/<verb>.py` files of `t`.
 pub fn verbs(t: &Template) -> Vec<&str> {
-    let mut stems: Vec<&str> = t
-        .files
-        .iter()
-        .filter(|f| !f.rel.contains('/'))
-        .filter_map(|f| f.rel.strip_suffix(".py"))
-        .collect();
+    let mut stems: Vec<&str> = t.files.iter().filter_map(|f| verb_stem(&f.rel)).collect();
     stems.sort_unstable();
     stems
 }
 
+/// The stem of `rel` when it is `scripts/<verb>.py`.
+fn verb_stem(rel: &str) -> Option<&str> {
+    let name = rel.strip_prefix("scripts/")?;
+    if name.contains('/') {
+        return None;
+    }
+    name.strip_suffix(".py")
+}
+
 /// The path of the test of the verb `stem`: a hyphen of the verb becomes `_`.
 fn test_rel(stem: &str) -> String {
-    format!("tests/test_{}.py", stem.replace('-', "_"))
+    format!("scripts/tests/test_{}.py", stem.replace('-', "_"))
 }
 
 /// What [`list_bundle`] found, each list sorted and relative to the bundle.
 #[derive(Default)]
 struct Listing {
-    /// `<verb>.py`, directly in the bundle.
+    /// `scripts/<verb>.py`.
     verbs: Vec<String>,
-    /// `tests/test_<verb>.py`.
+    /// `scripts/tests/test_<verb>.py`.
     tests: Vec<String>,
-    /// Every other file, but the readme.
+    /// Every other file under `scripts/`.
+    others: Vec<String>,
+    /// Every file outside `scripts/`, but the readme.
     left_out: Vec<String>,
 }
 
-/// The verbs (`<verb>.py`), the tests (`tests/test_<verb>.py`) and the other files of the bundle
+/// The verbs, the tests, the other files under `scripts/` and the files outside it of the bundle
 /// at `dir`, each sorted and relative to `dir`. `__pycache__` and dotfiles are skipped; a name that
-/// is not valid UTF-8 is named by its lossy spelling among the other files and never read.
+/// is not valid UTF-8 is named by its lossy spelling among the left out and never read.
 fn list_bundle(dir: &Path) -> Result<Listing, String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, bool)>) -> Result<(), String> {
         let entries = std::fs::read_dir(dir).map_err(|e| format!("cannot read it: {e}"))?;
@@ -406,15 +423,22 @@ fn list_bundle(dir: &Path) -> Result<Listing, String> {
         if rel == README {
             continue;
         }
-        let is_test = rel
-            .strip_prefix("tests/")
+        let under = rel.strip_prefix("scripts/");
+        let is_test = under
+            .and_then(|f| f.strip_prefix("tests/"))
             .is_some_and(|f| !f.contains('/') && f.starts_with("test_") && f.ends_with(".py"));
         if !utf8 {
             listing.left_out.push(rel);
-        } else if !rel.contains('/') && rel.ends_with(".py") {
+        } else if verb_stem(&rel).is_some() {
             listing.verbs.push(rel);
         } else if is_test {
             listing.tests.push(rel);
+        } else if under.is_some() {
+            listing.others.push(rel);
+        } else if !rel.contains('/') && rel.ends_with(".py") {
+            listing
+                .left_out
+                .push(format!("{rel} (verbs live in {SCRIPTS}/)"));
         } else {
             listing.left_out.push(rel);
         }
@@ -425,10 +449,10 @@ fn list_bundle(dir: &Path) -> Result<Listing, String> {
 /// Every verb has its test, every test has its verb, and no verb has a core name (`check` is the
 /// one core name a script may have: it runs after the core `check`).
 fn check_verbs_and_tests(verbs: &[String], tests: &[String]) -> Result<(), String> {
-    let stems: Vec<&str> = verbs.iter().filter_map(|v| v.strip_suffix(".py")).collect();
+    let stems: Vec<&str> = verbs.iter().filter_map(|v| verb_stem(v)).collect();
     if let Some(stem) = stems.iter().find(|s| super::core::never_runs_a_script(s)) {
         return Err(format!(
-            "the verb `{stem}` has a core name and would never run; rename {stem}.py"
+            "the verb `{stem}` has a core name and would never run; rename {SCRIPTS}/{stem}.py"
         ));
     }
     if let Some(stem) = stems.iter().find(|s| !tests.contains(&test_rel(s))) {
@@ -442,11 +466,11 @@ fn check_verbs_and_tests(verbs: &[String], tests: &[String]) -> Result<(), Strin
         .find(|t| !stems.iter().any(|s| test_rel(s) == **t))
     {
         let wanted = test
-            .strip_prefix("tests/test_")
+            .strip_prefix("scripts/tests/test_")
             .and_then(|t| t.strip_suffix(".py"))
             .unwrap_or_default();
         return Err(format!(
-            "`{test}` has no verb; add {wanted}.py, or delete the test"
+            "`{test}` has no verb; add {SCRIPTS}/{wanted}.py, or delete the test"
         ));
     }
     Ok(())
@@ -628,7 +652,7 @@ mod tests {
             serde_json::json!(["note", "decision", "invariant", "lesson", "residual", "bug"])
         );
         let rels: Vec<&str> = t.files.iter().map(|f| f.rel.as_str()).collect();
-        assert_eq!(rels, ["sweep.py", "tests/test_sweep.py"]);
+        assert_eq!(rels, ["scripts/sweep.py", "scripts/tests/test_sweep.py"]);
         assert!(t.left_out.is_empty(), "{:?}", t.left_out);
     }
 
@@ -1125,13 +1149,20 @@ mod tests {
     fn load_reads_a_repository_bundle_with_its_verbs_and_tests() {
         let (dir, t) = folder();
         let notes = plant(&t, "notes", LEDGER);
-        put(&notes, "add-one.py", "print('one')\n");
-        put(&notes, "tests/test_add_one.py", "def test_it(): pass\n");
+        put(&notes, "scripts/add-one.py", "print('one')\n");
+        put(
+            &notes,
+            "scripts/tests/test_add_one.py",
+            "def test_it(): pass\n",
+        );
         let loaded = load(dir.path());
         assert!(loaded.broken.is_empty(), "{:?}", loaded.broken);
         let n = loaded.templates.iter().find(|t| t.name == "notes").unwrap();
         assert_eq!(n.origin, Origin::Repo);
-        assert_eq!(rels(n), ["add-one.py", "tests/test_add_one.py"]);
+        assert_eq!(
+            rels(n),
+            ["scripts/add-one.py", "scripts/tests/test_add_one.py"]
+        );
         assert_eq!(n.files[0].bytes, b"print('one')\n");
         assert_eq!(verbs(n), ["add-one"]);
         assert!(n.left_out.is_empty(), "{:?}", n.left_out);
@@ -1486,11 +1517,11 @@ mod tests {
     fn a_verb_linked_to_a_file_of_the_repository_outside_its_bundle_is_broken() {
         let (dir, t) = folder();
         let notes = plant(&t, "notes", LEDGER);
-        put(&notes, "tests/test_x.py", "def test_x(): pass\n");
+        put(&notes, "scripts/tests/test_x.py", "def test_x(): pass\n");
         put(dir.path(), "src/x.py", "REPO-SECRET = 1\n");
-        std::os::unix::fs::symlink("../../../../src/x.py", notes.join("x.py")).unwrap();
+        std::os::unix::fs::symlink("../../../../../src/x.py", notes.join("scripts/x.py")).unwrap();
         assert_eq!(
-            std::fs::read_to_string(notes.join("x.py")).unwrap(),
+            std::fs::read_to_string(notes.join("scripts/x.py")).unwrap(),
             "REPO-SECRET = 1\n",
             "the link reaches the file of the repository"
         );
@@ -1500,7 +1531,7 @@ mod tests {
             loaded.broken,
             [(
                 "notes/".to_string(),
-                "cannot read it: refusing to read `x.py`: it resolves outside the template folder"
+                "cannot read it: refusing to read `scripts/x.py`: it resolves outside the template folder"
                     .to_string()
             )]
         );
@@ -1511,8 +1542,12 @@ mod tests {
     fn bundle_with_verb(verb: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let b = plant(dir.path(), "notes", LEDGER);
-        put(&b, &format!("{verb}.py"), "x = 1\n");
-        put(&b, &format!("tests/test_{verb}.py"), "def test_x(): pass\n");
+        put(&b, &format!("scripts/{verb}.py"), "x = 1\n");
+        put(
+            &b,
+            &format!("scripts/tests/test_{verb}.py"),
+            "def test_x(): pass\n",
+        );
         (dir, b)
     }
 
@@ -1520,29 +1555,29 @@ mod tests {
     fn read_bundle_refuses_a_verb_without_its_test() {
         let dir = tempfile::tempdir().unwrap();
         let b = plant(dir.path(), "notes", LEDGER);
-        put(&b, "x.py", "x = 1\n");
+        put(&b, "scripts/x.py", "x = 1\n");
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
-        assert!(err.contains("tests/test_x.py"), "{err}");
+        assert!(err.contains("scripts/tests/test_x.py"), "{err}");
         assert!(
             err.contains("; add "),
             "the remedy follows a semicolon: {err}"
         );
         // A hyphen of the verb is `_` in the name of its test.
-        put(&b, "tests/test_x.py", "");
+        put(&b, "scripts/tests/test_x.py", "");
         assert!(read_bundle(&b, "notes", Origin::Repo).is_ok());
-        put(&b, "add-one.py", "");
+        put(&b, "scripts/add-one.py", "");
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
-        assert!(err.contains("tests/test_add_one.py"), "{err}");
+        assert!(err.contains("scripts/tests/test_add_one.py"), "{err}");
     }
 
     #[test]
     fn read_bundle_refuses_a_test_without_its_verb() {
         let dir = tempfile::tempdir().unwrap();
         let b = plant(dir.path(), "notes", LEDGER);
-        put(&b, "tests/test_y.py", "");
+        put(&b, "scripts/tests/test_y.py", "");
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
         assert!(
-            err.contains("tests/test_y.py") && err.contains("; add y.py"),
+            err.contains("scripts/tests/test_y.py") && err.contains("; add scripts/y.py"),
             "{err}"
         );
         assert!(err.contains("; "), "the remedy follows a semicolon: {err}");
@@ -1553,13 +1588,16 @@ mod tests {
         let (_dir, b) = bundle_with_verb("find");
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
         assert!(
-            err.contains("find.py") && err.contains("core name"),
+            err.contains("scripts/find.py") && err.contains("core name"),
             "{err}"
         );
         assert!(err.contains("; rename "), "{err}");
         let (_dir, b) = bundle_with_verb("check");
         let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
-        assert_eq!(rels(&t), ["check.py", "tests/test_check.py"]);
+        assert_eq!(
+            rels(&t),
+            ["scripts/check.py", "scripts/tests/test_check.py"]
+        );
         assert_eq!(verbs(&t), ["check"]);
     }
 
@@ -1567,32 +1605,59 @@ mod tests {
     fn read_bundle_skips_pycache_and_dotfiles() {
         let (_dir, b) = bundle_with_verb("x");
         put(&b, "__pycache__/x.pyc", "");
-        put(&b, "tests/__pycache__/test_x.pyc", "");
+        put(&b, "scripts/tests/__pycache__/test_x.pyc", "");
         put(&b, ".hidden.py", "");
         put(&b, ".git/config", "");
         let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
-        assert_eq!(rels(&t), ["tests/test_x.py", "x.py"]);
+        assert_eq!(rels(&t), ["scripts/tests/test_x.py", "scripts/x.py"]);
         assert!(t.left_out.is_empty(), "{:?}", t.left_out);
     }
 
     #[test]
-    fn read_bundle_names_the_files_it_leaves_out() {
+    fn read_bundle_takes_verbs_and_tests_from_scripts() {
         let (_dir, b) = bundle_with_verb("x");
+        put(&b, "scripts/add-one.py", "");
+        put(&b, "scripts/tests/test_add_one.py", "");
+        put(&b, "scripts/data/rows.json", "{}\n");
+        put(&b, "scripts/tests/helper.py", "");
+        put(&b, "scripts/tests/sub/test_deep.py", "");
+        put(&b, "scripts/tests/Test_x.py", "");
+        let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
+        assert_eq!(
+            rels(&t),
+            [
+                "scripts/add-one.py",
+                "scripts/data/rows.json",
+                "scripts/tests/Test_x.py",
+                "scripts/tests/helper.py",
+                "scripts/tests/sub/test_deep.py",
+                "scripts/tests/test_add_one.py",
+                "scripts/tests/test_x.py",
+                "scripts/x.py",
+            ],
+            "every file under scripts/ is taken as it is"
+        );
+        assert_eq!(verbs(&t), ["add-one", "x"]);
+        assert!(t.left_out.is_empty(), "{:?}", t.left_out);
+    }
+
+    #[test]
+    fn a_verb_at_the_top_of_a_bundle_is_left_out_with_the_reason() {
+        let (_dir, b) = bundle_with_verb("x");
+        put(&b, "old.py", "");
+        put(&b, "tests/test_old.py", "");
         put(&b, "notes.txt", "");
         put(&b, "data/rows.json", "");
-        put(&b, "tests/helper.py", "");
-        put(&b, "tests/sub/test_deep.py", "");
-        put(&b, "tests/Test_x.py", "");
         let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
-        assert_eq!(rels(&t), ["tests/test_x.py", "x.py"]);
+        assert_eq!(rels(&t), ["scripts/tests/test_x.py", "scripts/x.py"]);
+        assert_eq!(verbs(&t), ["x"]);
         assert_eq!(
             t.left_out,
             [
                 "data/rows.json",
                 "notes.txt",
-                "tests/Test_x.py",
-                "tests/helper.py",
-                "tests/sub/test_deep.py"
+                "old.py (verbs live in scripts/)",
+                "tests/test_old.py"
             ]
         );
     }
@@ -1613,24 +1678,32 @@ mod tests {
     #[test]
     fn read_bundle_reads_a_link_inside_the_bundle_and_refuses_one_that_leaves_it() {
         let (dir, b) = bundle_with_verb("x");
-        put(&b, "lib/impl.txt", "inside = 1\n");
-        std::fs::remove_file(b.join("x.py")).unwrap();
-        std::os::unix::fs::symlink(b.join("lib/impl.txt"), b.join("x.py")).unwrap();
+        put(&b, "scripts/lib/impl.txt", "inside = 1\n");
+        std::fs::remove_file(b.join("scripts/x.py")).unwrap();
+        std::os::unix::fs::symlink(b.join("scripts/lib/impl.txt"), b.join("scripts/x.py")).unwrap();
         let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
-        let x = t.files.iter().find(|f| f.rel == "x.py").unwrap();
+        let x = t.files.iter().find(|f| f.rel == "scripts/x.py").unwrap();
         assert_eq!(x.bytes, b"inside = 1\n");
-        assert_eq!(t.left_out, ["lib/impl.txt"]);
+        assert_eq!(
+            rels(&t),
+            [
+                "scripts/lib/impl.txt",
+                "scripts/tests/test_x.py",
+                "scripts/x.py"
+            ]
+        );
+        assert!(t.left_out.is_empty(), "{:?}", t.left_out);
 
         // A target beside the bundle, in the folder that holds it, is outside the bundle: a door
         // rooted at the parent of the bundle would admit it, the door of the bundle does not.
         let sibling = dir.path().join("elsewhere/secret.py");
         std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
         std::fs::write(&sibling, "SIBLING-SECRET = 1\n").unwrap();
-        std::fs::remove_file(b.join("x.py")).unwrap();
-        std::os::unix::fs::symlink(&sibling, b.join("x.py")).unwrap();
+        std::fs::remove_file(b.join("scripts/x.py")).unwrap();
+        std::os::unix::fs::symlink(&sibling, b.join("scripts/x.py")).unwrap();
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
         assert!(
-            err.starts_with("cannot read it: refusing to read `x.py`"),
+            err.starts_with("cannot read it: refusing to read `scripts/x.py`"),
             "{err}"
         );
         assert!(!err.contains("SIBLING-SECRET"), "{err}");
@@ -1638,11 +1711,11 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let secret = outside.path().join("secret.py");
         std::fs::write(&secret, "OUTSIDE-SECRET = 1\n").unwrap();
-        std::fs::remove_file(b.join("x.py")).unwrap();
-        std::os::unix::fs::symlink(&secret, b.join("x.py")).unwrap();
+        std::fs::remove_file(b.join("scripts/x.py")).unwrap();
+        std::os::unix::fs::symlink(&secret, b.join("scripts/x.py")).unwrap();
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
         assert!(
-            err.starts_with("cannot read it: refusing to read `x.py`"),
+            err.starts_with("cannot read it: refusing to read `scripts/x.py`"),
             "{err}"
         );
         for needle in [
@@ -1654,13 +1727,13 @@ mod tests {
         }
         assert!(!err.contains('\n'), "{err}");
         // A `tests` link to a folder outside is a file, not a folder: its tests are not taken.
-        std::fs::remove_file(b.join("x.py")).unwrap();
-        std::fs::write(b.join("x.py"), "x = 1\n").unwrap();
+        std::fs::remove_file(b.join("scripts/x.py")).unwrap();
+        std::fs::write(b.join("scripts/x.py"), "x = 1\n").unwrap();
         std::fs::write(outside.path().join("test_x.py"), "OUTSIDE-SECRET = 2\n").unwrap();
-        std::fs::remove_dir_all(b.join("tests")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), b.join("tests")).unwrap();
+        std::fs::remove_dir_all(b.join("scripts/tests")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), b.join("scripts/tests")).unwrap();
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
-        assert!(err.contains("tests/test_x.py"), "{err}");
+        assert!(err.contains("scripts/tests/test_x.py"), "{err}");
         assert!(!err.contains("OUTSIDE-SECRET"), "{err}");
     }
 }

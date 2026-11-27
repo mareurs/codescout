@@ -24,13 +24,13 @@ def main():
     # A verb's test lives beside its verb: `docs/boxes/<box>/<collection>/scripts/tests/test_<verb>.py`,
     # `docs/boxes/<box>/scripts/tests/test_<verb>.py` for a verb of a box, or
     # `docs/boxes/scripts/tests/test_<verb>.py` for a root verb. A template bundle carries the test
-    # of its verb too: `.codescout/box/templates/<name>/tests/test_<verb>.py`.
+    # of its verb too: `.codescout/box/templates/<name>/scripts/tests/test_<verb>.py`.
     boxes = root / "docs" / "boxes"
     candidates = [*(root / "tests").glob("test_*.py"),
                   *(boxes / "scripts" / "tests").glob("test_*.py"),
                   *boxes.glob("*/scripts/tests/test_*.py"),
                   *boxes.glob("*/*/scripts/tests/test_*.py"),
-                  *(root / ".codescout" / "box" / "templates").glob("*/tests/test_*.py")]
+                  *(root / ".codescout" / "box" / "templates").glob("*/scripts/tests/test_*.py")]
     inventory = sorted(path.relative_to(root).as_posix() for path in candidates if path.is_file())
     missing = sorted(HEAVY_TESTS - set(inventory))
     if missing:
