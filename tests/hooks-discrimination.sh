@@ -2093,6 +2093,24 @@ eq "directory add records route=unnamed" "$(route_of sub/b.txt)" "unnamed"
 eq "directory add leaves the owner unrecorded" "$(owner_of sub/b.txt)" "-"
 rm -rf "$T"
 
+# `names_path` matches a path by equality or by a `/`-suffix in either direction, through lookup
+# sets built once (a bulk add named thousands of paths and the scan was quadratic in them).
+# mutation: drop the lookup of the target's `/`-suffixes in `_NP_EXACT` (a token longer than the
+# path, `./a.txt` or an absolute path, then misses), or the lookup of `_NP_SUFFIX` (a token shorter
+# than the path misses).
+new_repo
+mkdir -p sub
+echo a > a.txt
+echo b > sub/b.txt
+CLAUDE_CODE_SESSION_ID="$S_A" git add -- ./a.txt
+eq "an add that names ./a.txt claims a.txt (the token is longer than the path)" "$(route_of a.txt)" "named"
+CLAUDE_CODE_SESSION_ID="$S_A" git add -- "$T/sub/b.txt"
+eq "an add that names an absolute path claims it" "$(route_of sub/b.txt)" "named"
+echo c > sub/c.txt
+(cd sub && CLAUDE_CODE_SESSION_ID="$S_A" git add -- c.txt)
+eq "an add from a subfolder claims the path it names (the token is shorter than the path)" "$(route_of sub/c.txt)" "named"
+rm -rf "$T"
+
 new_repo
 echo a > a.txt
 env -u CLAUDE_CODE_SESSION_ID git add -- a.txt

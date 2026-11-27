@@ -316,15 +316,44 @@ argv_paths() {
 names_path() {
     _np_target="$1"
     [ -n "${_NAMED:-}" ] || return 1
-    while IFS= read -r _np_tok; do
-        [ -n "$_np_tok" ] || continue
-        [ "$_np_tok" = "$_np_target" ] && return 0
-        case "$_np_target" in */"$_np_tok") return 0 ;; esac
-        case "$_np_tok" in */"$_np_target") return 0 ;; esac
+    # One lookup per candidate, not a scan of every named path: a bulk add names thousands of
+    # paths, and the scan made the run quadratic in them (1226 paths: 38 s). The sets are built
+    # once by `build_named_sets`. A token matches the target when it equals it, when it is a
+    # `/`-suffix of the target (`*/$tok`), or when the target is a `/`-suffix of the token
+    # (`*/$target`).
+    [ -n "${_NP_EXACT[$_np_target]+x}" ] && return 0
+    [ -n "${_NP_SUFFIX[$_np_target]+x}" ] && return 0
+    _np_rest="$_np_target"
+    while [[ "$_np_rest" == */* ]]; do
+        _np_rest="${_np_rest#*/}"
+        [ -n "$_np_rest" ] || break
+        [ -n "${_NP_EXACT[$_np_rest]+x}" ] && return 0
+    done
+    return 1
+}
+# The lookup sets of `names_path` and `under_named`, built once from `_NAMED`. `_NP_EXACT` holds
+# every token, `_NP_SUFFIX` every `/`-suffix of a token, `_UN_DIRS` every token with its trailing
+# `/` cut (`.` among them means the whole tree is named).
+declare -A _NP_EXACT=() _NP_SUFFIX=() _UN_DIRS=()
+build_named_sets() {
+    local tok rest
+    [ -n "${_NAMED:-}" ] || return 0
+    while IFS= read -r tok; do
+        [ -n "$tok" ] || continue
+        _NP_EXACT[$tok]=1
+        rest="$tok"
+        while [[ "$rest" == */* ]]; do
+            rest="${rest#*/}"
+            # An empty subscript is an error in bash and ends the assignment list: a token with
+            # a trailing `/` (`git add sub/`) has the empty suffix.
+            [ -n "$rest" ] && _NP_SUFFIX[$rest]=1
+        done
+        rest="${tok%/}"
+        [ -n "$rest" ] && _UN_DIRS[$rest]=1
     done <<EOF
 $_NAMED
 EOF
-    return 1
+    return 0
 }
 # Why the ROUTE is recorded and not just the owner.
 #
@@ -353,14 +382,17 @@ EOF
 under_named() {
     _un_target="$1"
     [ -n "${_NAMED:-}" ] || return 1
-    while IFS= read -r _un_tok; do
-        [ -n "$_un_tok" ] || continue
-        _un_tok="${_un_tok%/}"
-        [ "$_un_tok" = "." ] && return 0
-        case "$_un_target" in "$_un_tok"/*) return 0 ;; esac
-    done <<EOF
-$_NAMED
-EOF
+    # The same lookup as `names_path`: `.` names the whole tree, and a directory token names the
+    # target when it is one of the target's ancestor directories.
+    [ -n "${_UN_DIRS[.]+x}" ] && return 0
+    _un_rest="$_un_target"
+    _un_dir=""
+    while [[ "$_un_rest" == */* ]]; do
+        _un_dir="${_un_dir:+$_un_dir/}${_un_rest%%/*}"
+        _un_rest="${_un_rest#*/}"
+        [ -n "$_un_dir" ] || continue
+        [ -n "${_UN_DIRS[$_un_dir]+x}" ] && return 0
+    done
     return 1
 }
 
@@ -646,6 +678,7 @@ if staging_op; then
     resolve_me
     claimant="$me"
     _NAMED="$(argv_paths)"
+    build_named_sets
     # `-` here means the id was absent, which is route 1 and NOT the blanket form.
     [ "$me" = "-" ] && claim_route="id-unset" || claim_route=""
 else
