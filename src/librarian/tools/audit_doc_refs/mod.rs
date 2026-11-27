@@ -396,6 +396,12 @@ pub struct AuditArgs {
     pub fail_on: String,
     #[serde(default)]
     pub scope: Option<String>,
+    /// File of accepted findings (see `Baseline`); relative to the project root.
+    #[serde(default)]
+    pub baseline: Option<String>,
+    /// Write the findings that reach `fail_on` to `baseline`, then exit 0.
+    #[serde(default)]
+    pub write_baseline: bool,
 }
 
 fn default_true() -> bool {
@@ -851,6 +857,38 @@ async fn call_with_index_cap(
         tracker_path.as_deref(),
         &args.fail_on,
     )?;
+    // The baseline changes the exit code only: every finding stays in the report.
+    if let Some(rel) = args.baseline.as_deref() {
+        let path = repo_root.join(rel);
+        if args.write_baseline {
+            let at = findings_at_threshold(&all_findings, &args.fail_on);
+            std::fs::write(&path, Baseline::render(&at)).map_err(|e| {
+                LibrarianRecoverableError::with_hint(
+                    format!("audit_doc_refs: cannot write the baseline `{rel}`: {e}"),
+                    "pass a path inside the project that you can write",
+                )
+            })?;
+            response["exit_code"] = json!(0);
+            response["baseline_written"] = json!({ "path": rel, "findings": at.len() });
+        } else {
+            let text = std::fs::read_to_string(&path).map_err(|e| {
+                LibrarianRecoverableError::with_hint(
+                    format!("audit_doc_refs: cannot read the baseline `{rel}`: {e}"),
+                    "create it with --baseline <file> --write-baseline",
+                )
+            })?;
+            let baseline = Baseline::parse(&text);
+            response["exit_code"] = json!(exit_code_for(&all_findings, &args.fail_on, &baseline)?);
+            response["baselined"] =
+                json!(all_findings.iter().filter(|f| baseline.holds(f)).count());
+        }
+    } else if args.write_baseline {
+        return Err(LibrarianRecoverableError::with_hint(
+            "audit_doc_refs: --write-baseline needs --baseline <file>".to_string(),
+            "pass the file to write with --baseline",
+        )
+        .into());
+    }
     // Only on a failure: the answer of a run whose write landed keeps its old shape.
     if let Some(reason) = tracker_error {
         response["tracker_error"] = json!(reason);
@@ -1430,6 +1468,108 @@ fn bucket(verdict: Verdict) -> Bucket {
     }
 }
 
+/// Findings a team accepts for now, so `--fail-on` trips on a NEW finding only.
+///
+/// The file holds one `<md_file><TAB><reference>` line per accepted finding; blank lines and
+/// lines that start with `#` are ignored. The key leaves out the line number, so an edit above a
+/// finding does not make it new. Same model as a lint baseline.
+#[derive(Debug, Default)]
+pub(crate) struct Baseline(std::collections::HashSet<(String, String)>);
+
+impl Baseline {
+    pub(crate) fn parse(text: &str) -> Self {
+        let keys = text
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(file, reference)| (file.to_string(), reference.to_string()))
+            .collect();
+        Baseline(keys)
+    }
+
+    /// `raw_ref` of a `file:line` finding carries the line; the key does not.
+    fn key(f: &Finding) -> (String, String) {
+        let raw = f.candidate.raw_ref.as_str();
+        let stem = match raw.rsplit_once(':') {
+            Some((head, tail))
+                if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit() || c == '-') =>
+            {
+                head
+            }
+            _ => raw,
+        };
+        (f.candidate.md_file.clone(), stem.to_string())
+    }
+
+    pub(crate) fn holds(&self, f: &Finding) -> bool {
+        self.0.contains(&Self::key(f))
+    }
+
+    /// The file text that accepts every finding in `findings`, sorted and without duplicates.
+    pub(crate) fn render(findings: &[&Finding]) -> String {
+        let keys: std::collections::BTreeSet<(String, String)> =
+            findings.iter().map(|f| Self::key(f)).collect();
+        let mut out = String::from(
+            "# audit-doc-refs baseline: findings accepted for now. One `file<TAB>reference` per line.\n\
+             # Remove a line when its finding is fixed. Regenerate with --write-baseline.\n",
+        );
+        for (file, reference) in keys {
+            out.push_str(&format!("{file}\t{reference}\n"));
+        }
+        out
+    }
+}
+
+/// Whether a finding counts toward a `fail_on` threshold: it did not resolve, and the baseline
+/// does not hold it. Returns its severity when it counts.
+fn counting_severity(f: &Finding, baseline: &Baseline) -> Option<Severity> {
+    if bucket(f.resolution.verdict) == Bucket::Resolved || baseline.holds(f) {
+        None
+    } else {
+        Some(f.resolution.severity)
+    }
+}
+
+/// The exit code of a run: 1 when some finding the baseline does not hold reaches the
+/// `fail_on` threshold. Shares `bucket` with the counters and the ranking, which were three
+/// separate `matches!` expressions that disagreed: `ResolvedBasename` was exempt from neither,
+/// so `--fail-on low`/`any` exited 1 on a successful basename resolution that
+/// `docs/RELEASE.md` step 5 calls OK.
+fn exit_code_for(findings: &[Finding], fail_on: &str, baseline: &Baseline) -> Result<i32> {
+    let counts = |f: &Finding| counting_severity(f, baseline);
+    Ok(match fail_on {
+        "never" => 0,
+        "high" => findings.iter().any(|f| counts(f) == Some(Severity::High)) as i32,
+        "med" => findings
+            .iter()
+            .any(|f| matches!(counts(f), Some(Severity::High) | Some(Severity::Med)))
+            as i32,
+        // "any" is an undocumented pre-existing alias for "low" — kept so no
+        // existing caller's behavior silently changes.
+        "low" | "any" => findings.iter().any(|f| counts(f).is_some()) as i32,
+        other => {
+            return Err(LibrarianRecoverableError::with_hint(
+                format!("audit_doc_refs: unknown fail_on value `{other}`"),
+                "valid values: high | med | low | never",
+            ))
+        }
+    })
+}
+
+/// The findings that reach the `fail_on` threshold, for `--write-baseline`.
+fn findings_at_threshold<'a>(findings: &'a [Finding], fail_on: &str) -> Vec<&'a Finding> {
+    let none = Baseline::default();
+    findings
+        .iter()
+        .filter(|f| match (counting_severity(f, &none), fail_on) {
+            (Some(Severity::High), "high" | "med" | "low" | "any") => true,
+            (Some(Severity::Med), "med" | "low" | "any") => true,
+            (Some(_), "low" | "any") => true,
+            _ => false,
+        })
+        .collect()
+}
+
 fn build_response(
     findings: &[Finding],
     warnings: &[ParseWarning],
@@ -1503,30 +1643,7 @@ fn build_response(
     // were three separate `matches!` expressions that disagreed: `ResolvedBasename` was
     // exempt from neither, so `--fail-on low`/`any` exited 1 on a successful basename
     // resolution that `docs/RELEASE.md` step 5 calls OK.
-    let counts = |f: &Finding| -> Option<Severity> {
-        if bucket(f.resolution.verdict) == Bucket::Resolved {
-            None
-        } else {
-            Some(f.resolution.severity)
-        }
-    };
-    let exit_code: i32 = match fail_on {
-        "never" => 0,
-        "high" => findings.iter().any(|f| counts(f) == Some(Severity::High)) as i32,
-        "med" => findings
-            .iter()
-            .any(|f| matches!(counts(f), Some(Severity::High) | Some(Severity::Med)))
-            as i32,
-        // "any" is an undocumented pre-existing alias for "low" — kept so no
-        // existing caller's behavior silently changes.
-        "low" | "any" => findings.iter().any(|f| counts(f).is_some()) as i32,
-        other => {
-            return Err(LibrarianRecoverableError::with_hint(
-                format!("audit_doc_refs: unknown fail_on value `{other}`"),
-                "valid values: high | med | low | never",
-            ))
-        }
-    };
+    let exit_code = exit_code_for(findings, fail_on, &Baseline::default())?;
 
     // A legend for the reasons THIS run used, not for the whole enum. `severity_reason`
     // names the branch that fired; it does not say whether the finding is the reader's
@@ -1935,6 +2052,53 @@ mod tests {
         assert_eq!(
             result["exit_code"], 0,
             "a Med finding should not trip fail_on=high"
+        );
+    }
+
+    /// A baseline lowers the exit code only for the findings it holds: a held `high` finding
+    /// no longer trips `--fail-on high`, a different one still does, and the line number of a
+    /// `file:line` reference is not part of the key.
+    #[test]
+    fn baseline_holds_known_findings_and_trips_on_a_new_one() {
+        let known = mk_finding(Verdict::Missing, Severity::High);
+        let mut fresh = mk_finding(Verdict::Missing, Severity::High);
+        fresh.candidate.raw_ref = "src/new-gone.py".to_string();
+        let baseline = Baseline::parse(&Baseline::render(&[&known]));
+
+        assert_eq!(
+            exit_code_for(&[known.clone()], "high", &baseline).unwrap(),
+            0
+        );
+        assert_eq!(
+            exit_code_for(&[known.clone(), fresh], "high", &baseline).unwrap(),
+            1,
+            "a finding the baseline does not hold must still trip the gate"
+        );
+
+        let mut moved = known.clone();
+        moved.candidate.raw_ref = "src/gone.py:471".to_string();
+        assert!(
+            baseline.holds(&moved),
+            "the line number must not be part of the key"
+        );
+    }
+
+    /// `--write-baseline` writes what reaches the threshold and nothing below it, and the file
+    /// it writes makes the same run exit 0.
+    #[test]
+    fn written_baseline_makes_the_same_findings_pass() {
+        let high = mk_finding(Verdict::Missing, Severity::High);
+        let mut low = mk_finding(Verdict::Missing, Severity::Low);
+        low.candidate.raw_ref = "src/low-gone.py".to_string();
+        let all = [high.clone(), low];
+        let at = findings_at_threshold(&all, "high");
+        assert_eq!(at.len(), 1, "only the high finding reaches `high`");
+        let baseline = Baseline::parse(&Baseline::render(&at));
+        assert_eq!(exit_code_for(&all, "high", &baseline).unwrap(), 0);
+        assert_eq!(
+            exit_code_for(&all, "low", &baseline).unwrap(),
+            1,
+            "the low finding is not held, so a stricter gate still trips"
         );
     }
 

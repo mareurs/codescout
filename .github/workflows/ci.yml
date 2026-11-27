@@ -1046,8 +1046,11 @@ jobs:
       # 2026-05-13 semantic-anchors ADR dropped its stale src/embed/index.rs
       # citation). Gate is now `--fail-on high` so any future hi-sev
       # reintroduction fails the build.
+      # Known hi-sev findings are listed in scripts/audit-doc-refs-baseline.txt, so the gate
+      # trips on a NEW one only. Fix a finding, then delete its line; regenerate with
+      # `codescout audit-doc-refs --fail-on high --baseline <file> --write-baseline`.
       - name: Audit markdown for stale code references
-        run: ./target/release/codescout audit-doc-refs --no-emit-tracker --fail-on high --json --project .
+        run: ./target/release/codescout audit-doc-refs --no-emit-tracker --fail-on high --baseline scripts/audit-doc-refs-baseline.txt --json --project .
 
   # ITS OWN JOB, for the same reason as `rb-guard-tests` above: `shell-tests` is the known-
   # flaky lane, and this suite's assertions are meant to read as verdicts. Appended at the

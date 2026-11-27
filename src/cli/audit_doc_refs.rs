@@ -49,6 +49,15 @@ pub struct AuditArgs {
     #[arg(long = "tracker-id")]
     pub tracker_id: Option<String>,
 
+    /// File of accepted findings: `--fail-on` then trips on a finding that the file does not
+    /// list. Lines are `<md file><TAB><reference>`; the line number is not part of the key.
+    #[arg(long = "baseline")]
+    pub baseline: Option<String>,
+
+    /// With `--baseline`: write the findings that reach `--fail-on` to the file and exit 0.
+    #[arg(long = "write-baseline", requires = "baseline")]
+    pub write_baseline: bool,
+
     // THERE IS DELIBERATELY NO `--reindex`, AND ADDING ONE IS THE TRAP THIS NOTE EXISTS
     // TO CLOSE. It was built, measured, and removed on 2026-09-14.
     //
@@ -99,6 +108,10 @@ pub async fn run(args: AuditArgs) -> Result<()> {
         tool_args.insert("tracker_id".into(), Value::String(id.clone()));
     }
     tool_args.insert("fail_on".into(), Value::String(args.fail_on.clone()));
+    if let Some(b) = &args.baseline {
+        tool_args.insert("baseline".into(), Value::String(b.clone()));
+        tool_args.insert("write_baseline".into(), Value::Bool(args.write_baseline));
+    }
 
     let _lock = if takes_the_write_lock(&args) {
         Some(crate::cli::write_lock::take(&ctx, "audit-doc-refs").await?)
