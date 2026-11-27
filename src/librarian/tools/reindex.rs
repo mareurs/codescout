@@ -1011,8 +1011,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                  example a `git pull` that brings another host's rename) leaves the old row \
                  without a file. Each kept row is cleared of everything its file supplied \
                  (title, fields, chunk text, vectors) and is reported on every reindex while the \
-                 file stays gone. To carry its history to the row of the file's new path, fold it \
-                 in with `doc(action=\"graft\", from_id=<kept id>, into_id=<new id>)`.")
+                 file stays gone.")
         },
         "escaping_note": if total_reclaimed_escaping > 0
             || !escaping_kept_ids.is_empty()
@@ -1027,10 +1026,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                  and are reported on every reindex while the link stands. Removing or \
                  re-pointing the link makes the file vanish from that path, and the next \
                  reindex then keeps the row as a vanished row (`vanished_kept_ids`) with its \
-                 augmentation and events: to carry that history to the row of the file's real \
-                 location, fold it in with \
-                 `doc(action=\"graft\", from_id=<kept id>, into_id=<real id>)`. Text an embedder \
-                 already received before this was fixed cannot be recalled.")
+                 augmentation and events. Text an embedder already received before this was \
+                 fixed cannot be recalled.")
         } else {
             Value::Null
         },
@@ -3265,8 +3262,7 @@ mod tests {
     }
 
     /// M-B: the reclaim reporting reaches the TOOL response, not just `IndexReport`: the three
-    /// ids/counts and the note, with the note naming `doc(graft)` as the way to keep a kept row's
-    /// history. A rename of a response key, or dropping the accumulation, would leave every
+    /// ids/counts and the note, with the note saying the kept rows were KEPT, not removed. A rename of a response key, or dropping the accumulation, would leave every
     /// indexer-level test green.
     #[cfg(unix)]
     #[tokio::test]
@@ -3324,10 +3320,11 @@ mod tests {
         let note = v["escaping_note"]
             .as_str()
             .expect("a note when rows were reclaimed or kept");
-        assert!(note.contains("doc(action=\"graft\""), "{note}");
+        assert!(note.contains("KEPT"), "{note}");
+        assert!(!note.contains("graft"), "no verb folds a kept row: {note}");
     }
     /// The kept-vanished report reaches the TOOL response: the ids, the paths, the count of removals
-    /// left at zero, and a note that names `doc(graft)`. Dropping the accumulation or renaming a key
+    /// left at zero, and a note that says the row was KEPT. Dropping the accumulation or renaming a key
     /// would leave every indexer-level test green.
     #[tokio::test]
     async fn reindex_response_reports_a_kept_vanished_row() {
@@ -3365,7 +3362,8 @@ mod tests {
         let note = v["vanished_kept_note"]
             .as_str()
             .expect("a note when a vanished row was kept");
-        assert!(note.contains("doc(action=\"graft\""), "{note}");
+        assert!(note.contains("KEPT"), "{note}");
+        assert!(!note.contains("graft"), "no verb folds a kept row: {note}");
     }
 
     /// The control: a root where nothing vanished has an empty id list and a null note.

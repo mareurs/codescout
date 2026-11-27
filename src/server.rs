@@ -943,8 +943,8 @@ impl CodeScoutServer {
             .iter()
             .filter(|t| t.availability(caps).is_available(caps))
             .map(|t| {
-                // The advertised schema, not the callable one: `doc` lists nine of its eighteen
-                // actions here, and all eighteen stay callable (`input_schema()` is unchanged).
+                // The advertised schema, not the callable one: `doc` lists nine of its seventeen
+                // actions here, and all seventeen stay callable (`input_schema()` is unchanged).
                 let schema =
                     crate::librarian::advertised::advertised_schema(t.name(), t.input_schema());
                 let mut schema_obj = schema.as_object().cloned().unwrap_or_default();
@@ -12608,8 +12608,8 @@ mod tests {
             .await;
         assert!(err.is_err(), "unknown tool must error");
     }
-    /// The nine `doc` actions in `DOC_HIDDEN` are not advertised by `list_tools`; the full
-    /// eighteen stay in the callable schema. Asserted on `advertised_mcp_tools` (the function
+    /// The eight `doc` actions in `DOC_HIDDEN` are not advertised by `list_tools`; the full
+    /// seventeen stay in the callable schema. Asserted on `advertised_mcp_tools` (the function
     /// `list_tools` delegates to) and on the registered tool's own `input_schema()`, so a wiring
     /// that subtracted in the wrong place (the callable schema, or neither) is red.
     #[tokio::test]
@@ -12640,7 +12640,7 @@ mod tests {
             .find_tool("doc")
             .expect("`doc` is registered")
             .input_schema();
-        assert_eq!(enum_len(&callable), 18, "the callable schema keeps all 18");
+        assert_eq!(enum_len(&callable), 17, "the callable schema keeps all 17");
         // Another tool's schema is untouched by the subtraction.
         let lib_adv = advertised
             .iter()
@@ -12732,7 +12732,7 @@ mod tests {
         );
     }
 
-    /// A hidden action is not advertised and still dispatches: each of the nine, called with the
+    /// A hidden action is not advertised and still dispatches: each of the eight, called with the
     /// arguments that get it past `LibrarianAdapter`'s preflight (`probe_required`, the one table
     /// of an action's minimum type-valid arguments, plus `depth` for `graph`), is answered by
     /// ITS OWN handler, never with `unknown action`. Called with `action` alone, `link`,
@@ -12745,7 +12745,6 @@ mod tests {
         // one, so each handler answers from its own lookup or its own argument check. `link` and
         // `augment` answer with the write guard's refusal: the server's project has not opted in.
         const OWN_ANSWER: &[(&str, &str)] = &[
-            ("graft", "unknown from_id"),
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
             ("rekey_prefix", "durable_outbound_repointed"),
             ("gather", "no augmentation for artifact"),
@@ -12756,8 +12755,8 @@ mod tests {
             ("augment", "has not opted in to the derived index"),
         ];
         let (_dir, server) = make_server().await;
-        assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 9);
-        assert_eq!(OWN_ANSWER.len(), 9);
+        assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 8);
+        assert_eq!(OWN_ANSWER.len(), 8);
         for (action, _) in crate::librarian::advertised::DOC_HIDDEN {
             let mut args = crate::librarian::tools::artifact::tests::probe_required(action);
             args.insert("action".into(), serde_json::json!(action));
@@ -12789,7 +12788,7 @@ mod tests {
         }
     }
 
-    /// Hiding an action from `list_tools` changes no guard: the four write-capable hidden
+    /// Hiding an action from `list_tools` changes no guard: the three write-capable hidden
     /// actions are still writes, and the destructive ones are still held on their EFFECT. The
     /// oracle for the full matrix is `the_gate_holds_exactly_the_applied_destructive_shapes`
     /// and `doc_call_can_write` tests in `librarian/adapter.rs`; this pins the registered `doc`
@@ -12799,8 +12798,8 @@ mod tests {
         let (_dir, server) = make_server().await;
         let doc = server.find_tool("doc").expect("`doc` is registered");
         // The write guard is keyed on "not a read": every hidden mutating action is a write,
-        // `graft` included even unforced (`librarian_call_is_write`'s read set is closed).
-        for action in ["graft", "link", "rekey_prefix", "augment"] {
+        // even unforced (`librarian_call_is_write`'s read set is closed).
+        for action in ["link", "rekey_prefix", "augment"] {
             assert!(
                 doc.is_write(&serde_json::json!({ "action": action })),
                 "doc({action}) is a write"
@@ -12813,10 +12812,8 @@ mod tests {
                 "doc({action}) is a read"
             );
         }
-        // Held by the pre-call gate on the effect: forced graft/rekey_prefix, never link/augment.
+        // Held by the pre-call gate on the effect: forced rekey_prefix, never link/augment.
         for (action, forced, held) in [
-            ("graft", false, false),
-            ("graft", true, true),
             ("rekey_prefix", false, false),
             ("rekey_prefix", true, true),
             ("link", true, false),
@@ -16946,7 +16943,7 @@ mod guide_hint_tests {
 
     /// The forced shapes of the other three dry-run-by-default / guarded actions are
     /// held on their first call too; asserted at the trait method, because a held
-    /// call needs a declared section and `graft`/`rekey_prefix` have none (the gate
+    /// call needs a declared section and `rekey_prefix` has none (the gate
     /// then runs the call: it never holds without text to show).
     #[tokio::test]
     async fn a_forced_update_is_held_on_its_first_call() {
@@ -18702,11 +18699,10 @@ mod guide_hint_tests {
         // Rows are kept: `state_at` reads the old catalog's history of a row.
         let (_dir, server) = make_keyed_rowed_server().await;
         // `state_at` is a real, low-volume action that genuinely succeeds
-        // against a real artifact id; Task 6 declares nothing for it (only
-        // `graft` and `state_at` are undeclared actions on `artifact`, and
-        // `graft` additionally needs a SECOND real artifact to succeed —
-        // `state_at` only needs one, plus a bare timestamp, since a missing
-        // `commit`/`timestamp` short-circuits before the guide logic runs).
+        // against a real artifact id; Task 6 declares nothing for it (`state_at` is an
+        // undeclared action on `artifact`, and needs only one artifact plus a bare
+        // timestamp, since a missing `commit`/`timestamp` short-circuits before the
+        // guide logic runs).
         create_tracker(&server, "docs/trackers/fixture-c.md").await;
         let id = crate::librarian::ids::artifact_id_from_abs(
             &_dir.path().join("docs/trackers/fixture-c.md"),

@@ -64,9 +64,7 @@ pub(crate) fn ensure_registration(cat: &Catalog, cp: &CurrentProject) -> Result<
 }
 
 /// Where the overlay fork of a main-checkout artifact lives: its id and path under the
-/// worktree root. One computation, shared by [`resolve_write_target`] (which forks) and
-/// `old_row::planned_old_row` (a dry run's preview), so they cannot disagree about which row a
-/// write lands on.
+/// worktree root, which [`resolve_write_target`] computes when it forks.
 pub(crate) fn shadow_coordinates(
     cp: &CurrentProject,
     main_root: &std::path::Path,

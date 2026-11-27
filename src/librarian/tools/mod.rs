@@ -993,7 +993,6 @@ pub mod append_entry;
 // resolved over the index, the id allocated from the file.
 pub(crate) mod append_entry_derived;
 pub mod delete;
-pub mod graft;
 pub mod mv;
 pub mod rekey_prefix;
 pub mod update_entry;
@@ -1324,7 +1323,6 @@ mod required_param_routing_tests {
             ("update", update::call(&c, json!({})).await.unwrap_err()),
             ("move", mv::call(&c, json!({})).await.unwrap_err()),
             ("delete", delete::call(&c, json!({})).await.unwrap_err()),
-            ("graft", graft::call(&c, json!({})).await.unwrap_err()),
             (
                 "merge_worktree",
                 merge_worktree::call(&c, json!({})).await.unwrap_err(),
@@ -1360,16 +1358,7 @@ mod required_param_routing_tests {
             // sites below but not for all of the older ones (`refresh` is `gather`). For these,
             // a tool prefix alone is satisfied by ANY action's text, so require THEIR OWN.
             // `merge_worktree` is a `librarian` action, the rest are `doc` actions.
-            if [
-                "update",
-                "move",
-                "delete",
-                "graft",
-                "merge_worktree",
-                "state_at",
-            ]
-            .contains(&name)
-            {
+            if ["update", "move", "delete", "merge_worktree", "state_at"].contains(&name) {
                 assert!(
                     msg.contains(&format!("(action=\"{name}\")")),
                     "{name}: the refusal must name THIS action; got: {msg}"
@@ -1466,12 +1455,6 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
             (
-                "graft",
-                graft::call(&c, json!({"from_id": ID, "into_id": ID, "force": "true"}))
-                    .await
-                    .unwrap_err(),
-            ),
-            (
                 "move",
                 mv::call(&c, json!({"id": ID, "new_rel_path": 5}))
                     .await
@@ -1488,7 +1471,7 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
         ];
-        assert_eq!(cases.len(), 14, "anti-vacuity: every row was built");
+        assert_eq!(cases.len(), 13, "anti-vacuity: every row was built");
 
         for (action, e) in cases {
             let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
@@ -1654,11 +1637,10 @@ mod required_param_routing_tests {
     }
     /// E4c2-R9: every corrected call a refusal shows for an action that takes a document shows a
     /// key, `id="<key>"` (`src_id`/`dst_id` for `link`), never `<16-hex>`, and says that `find`
-    /// gives the key where it sends the caller there; `graft` takes 16-hex ids only and keeps its
-    /// example (I8). One row per hint text: the deserialisation hints, the second `state_at` hint,
-    /// and the two flatteners of `artifact.rs`.
+    /// gives the key where it sends the caller there. One row per hint text: the deserialisation
+    /// hints, the second `state_at` hint, and the two flatteners of `artifact.rs`.
     #[tokio::test]
-    async fn deser_hints_show_a_key_example_except_graft() {
+    async fn deser_hints_show_a_key_example() {
         use crate::librarian::tools::artifact::Artifact;
         let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
         const ID: &str = "0000000000000000";
@@ -1781,12 +1763,6 @@ mod required_param_routing_tests {
                 );
             }
         }
-
-        let graft = hint_of("graft", graft::call(&c, json!({})).await.unwrap_err());
-        assert!(
-            graft.contains("from_id=\"<16-hex>\"") && graft.contains("into_id=\"<16-hex>\""),
-            "graft takes 16-hex ids only: {graft}"
-        );
     }
 
     /// The case that gave `deser_error` its `duplicate field` branch, through a real action:

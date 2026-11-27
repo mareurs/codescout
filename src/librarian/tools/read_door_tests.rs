@@ -2062,21 +2062,6 @@ async fn context_counts_nothing_of_a_pre_fix_row_after_one_reindex() {
     assert!(!has(&hit), "{hit}");
 }
 
-/// R3-4: `doc(graft)`'s dry run prints both rows' titles. After ONE reindex the pre-fix row's is
-/// null.
-#[tokio::test]
-async fn graft_preview_prints_nothing_of_a_pre_fix_row_after_one_reindex() {
-    let (_tmp, ctx, id, p, _v) = kept_after_one_reindex().await;
-    let c = p.join("docs/control.md");
-    std::fs::write(&c, "# control\n").unwrap();
-    let cid = seed(&ctx, &c, Some("control"));
-    let v = super::graft::call(&ctx, json!({"from_id": id, "into_id": cid}))
-        .await
-        .unwrap();
-    assert!(v["would_delete_row"]["title"].is_null(), "{v}");
-    assert!(!has(&v), "{v}");
-}
-
 /// R3-3: a worktree session's write to a MAIN row forks it: a shadow row seeded from the main
 /// row, and a `worktree_fork` event carrying its fields (events are never elided). After ONE
 /// reindex of the main checkout the main row is cleared, so the fork copies nothing of the target.

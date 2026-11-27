@@ -702,7 +702,7 @@ them and are refused with it; `now`, `edit`, `close` and `promote --to-file` cal
 are refused by it, or, for an entry the old catalog does not hold, by the read of the entry (no
 catalogued document); `end` calls none of them. Nothing is left changed: the refusal of one of
 those `doc` writes says to commit the line `/.codescout/derived.db*` in `.gitignore` and repeat
-the call. `move`, `graft` and `rekey_prefix` write the old catalog and ask no opt-in.
+the call. `move` and `rekey_prefix` write the old catalog and ask no opt-in.
 (`codescout box new` copies the scripts of its template first and removes the copy when the
 door refuses.) `delete` of a document whose file is gone drops its old-catalog row at that
 path, and is refused when there is none.
@@ -941,7 +941,7 @@ that removes it:
 | `librarian(context)` and its `anchor_id` | E5 |
 | `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
 | `artifact_id` in `gather`, `refresh` and `list_stale`; `goal_aggregation` | E6 |
-| `move`, `graft` and `rekey_prefix` results; `requested_id`; `shadow_id` | E7 |
+| `move` and `rekey_prefix` results; `requested_id`; `shadow_id` | E7 |
 | `doctor` and `audit_log` ids | E8 |
 | `tracker_id` in `constitution-check` | no plan names it |
 | the `scope` block of `doc(find)` and `librarian(workspace_state_at)`: the session's project folder and git root as absolute paths, a checkout and not a document | no plan names it |

@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 /// that action reads. A parameter that a visible action also reads is absent: `augment` is read
 /// by `create`, so it stays although its label names the `augment` action only.
 pub(crate) const DOC_HIDDEN: &[(&str, &[&str])] = &[
-    ("graft", &["from_id", "into_id"]),
     ("state_at", &["commit", "timestamp"]),
     ("rekey_prefix", &["from", "to"]),
     ("gather", &[]),
@@ -36,12 +35,12 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "force",
-        "delete, graft and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades",
+        "delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades",
         "delete is a DRY RUN by default and returns what WOULD change: it cascades",
     ),
     (
         "force",
-        ", graft DELETES from_id, and rekey_prefix rewrites the ledger's markdown as well as its catalog rows.",
+        " and rekey_prefix rewrites the ledger's markdown as well as its catalog rows.",
         ".",
     ),
     (
@@ -233,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn the_nine_actions_leave_the_enum() {
+    fn the_eight_actions_leave_the_enum() {
         assert_eq!(
             enum_of(&advertised()),
             [
@@ -251,14 +250,12 @@ mod tests {
     }
 
     #[test]
-    fn the_removed_properties_are_exactly_the_seventeen() {
+    fn the_removed_properties_are_exactly_the_fifteen() {
         let removed: BTreeSet<String> = names(&callable())
             .difference(&names(&advertised()))
             .cloned()
             .collect();
         let expected: BTreeSet<String> = [
-            "from_id",
-            "into_id",
             "commit",
             "timestamp",
             "from",
@@ -278,7 +275,7 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(expected.len(), 17);
+        assert_eq!(expected.len(), 15);
         assert_eq!(removed, expected);
     }
 
@@ -319,7 +316,7 @@ mod tests {
                 );
             }
         }
-        // `scope` read `find/list_stale:` and `force` read `update/delete/graft/rekey_prefix:`;
+        // `scope` read `find/list_stale:` and `force` read `update/delete/rekey_prefix:`;
         // `augment` read `augment:`, a label that stripping would empty, and a text edit gives it
         // the label of the action that reads it.
         assert_eq!(label(&adv, "scope"), ["find"]);
@@ -362,14 +359,14 @@ mod tests {
     #[test]
     fn odd_schema_shapes_do_not_panic() {
         use serde_json::json;
-        let hidden: &[(&str, &[&str])] = &[("graft", &["from_id"])];
+        let hidden: &[(&str, &[&str])] = &[("probe", &["from_id"])];
 
         let out = without_actions(
             json!({
                 "required": ["action", "from_id"],
                 "properties": {
-                    "action": {"enum": ["find", "graft"]},
-                    "from_id": {"description": "graft: source"},
+                    "action": {"enum": ["find", "probe"]},
+                    "from_id": {"description": "probe: source"},
                     "note": {"description": 7}
                 }
             }),

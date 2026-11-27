@@ -2046,18 +2046,17 @@ mod tests {
     }
 
     /// E6b-R25, E7c-1 R4: on a checkout whose old-catalog rows are not kept, a hex id with no row
-    /// is refused by `move`, `graft` (its `from_id`, dry run and force), `gather` and
-    /// `rekey_prefix` (preview and apply: no report) with the plain reason and a step that needs
-    /// no row, and nothing is written: no row for the graft's `into_id` either. The step is named
-    /// per verb.
+    /// is refused by `move`, `gather` and `rekey_prefix` (preview and apply: no report) with the
+    /// plain reason and a step that needs no row, and nothing is written. The step is named per
+    /// verb.
     // mutation: make `old_row::refuse_rowless_if_stopped` answer `Ok(())` always.
     #[tokio::test]
-    async fn move_graft_gather_and_rekey_by_hex_with_no_row_on_a_stopped_checkout_name_a_step() {
+    async fn move_gather_and_rekey_by_hex_with_no_row_on_a_stopped_checkout_name_a_step() {
         use crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
         use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, plain};
 
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
-        let (hex, other) = (id_at(&root, "docs/plan.md"), id_at(&root, "docs/other.md"));
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let hex = id_at(&root, "docs/plan.md");
         let ctx = derived_ctx(plain(&root), &[]);
         let before = catalog_snapshot(&ctx, &root);
 
@@ -2065,14 +2064,6 @@ mod tests {
             (
                 "move",
                 json!({"action": "move", "id": hex, "new_rel_path": "docs/moved.md"}),
-            ),
-            (
-                "graft",
-                json!({"action": "graft", "from_id": hex, "into_id": other}),
-            ),
-            (
-                "graft",
-                json!({"action": "graft", "from_id": hex, "into_id": other, "force": true}),
             ),
             ("gather", json!({"action": "gather", "id": hex})),
             (
@@ -2131,9 +2122,6 @@ mod tests {
             let mut out = Vec::new();
             for args in [
                 json!({"action": "move", "id": hex, "new_rel_path": "docs/moved.md"}),
-                json!({"action": "graft", "from_id": hex, "into_id": "fedcba9876543210"}),
-                json!({"action": "graft", "from_id": hex, "into_id": "fedcba9876543210",
-                       "force": true}),
                 json!({"action": "gather", "id": hex}),
             ] {
                 out.push(doc_refusal(ctx, args).await.0);
@@ -2150,8 +2138,6 @@ mod tests {
         let expected_hex = |hex: &str| {
             vec![
                 format!("unknown id `{hex}`"),
-                format!("unknown from_id `{hex}`"),
-                format!("graft: unknown from_id `{hex}`"),
                 format!(
                     "no augmentation for artifact '{hex}' — call doc(action=\"augment\") first"
                 ),

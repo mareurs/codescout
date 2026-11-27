@@ -37,7 +37,7 @@ batched box records in that worktree's own state folder). `augment` stores in th
 checkout's row, and a linked worktree refuses it. On a checkout that has not committed the
 opt-in line each of these writes, `augment` included, is refused with the line to commit:
 get_guide("librarian") § *Opted-in checkout*. `event_create`, `link` and an `append_entry`
-with `cites` keep old rows, made on demand. `move`, `graft` and `rekey_prefix` ask no
+with `cites` keep old rows, made on demand. `move` and `rekey_prefix` ask no
 opt-in. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 

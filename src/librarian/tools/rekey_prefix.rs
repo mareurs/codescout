@@ -42,7 +42,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// and leaves the colliding headings defined, so it does not repair the collision it is
 /// offered for. This action is the surface that moves the citations WITH the id.
 ///
-/// **Dry run by default**, like `graft` and `delete`. The preview is the same code path with
+/// **Dry run by default**, like `delete`. The preview is the same code path with
 /// writes suppressed, not a second implementation that counts — see
 /// [`RekeyMode`](crate::librarian::catalog::rekey::RekeyMode) for why that distinction is
 /// load-bearing here.

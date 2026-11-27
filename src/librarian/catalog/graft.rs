@@ -84,11 +84,8 @@ fn refuse_if_handover_would_strand_citations(
     // reverse direction is refused by this same function when the OTHER row's slug is cited.
     let remedy = if from_cited == 0 {
         format!(
-            "The reverse graft works, because `{from_slug}` owns no citations: \
-             doc(action=\"graft\", from_id=`{into_id}`, into_id=`{from_id}`). Note what it \
-             does — `{into_id}` is the row that is deleted (its id and abs_path stop \
-             resolving) and `{from_id}` survives carrying `{into_slug}`'s history and slug. If \
-             that is not the row you want to keep, nothing else can be done today."
+            "`{from_slug}` owns no citations, so only the reverse direction could fold these \
+             rows, and no verb takes it. Leave the rows separate."
         )
     } else {
         format!(
@@ -122,7 +119,7 @@ fn refuse_if_handover_would_strand_citations(
 /// ([`refuse_if_handover_would_strand_citations`]). The handover would write `from_id`'s
 /// slug over it, and `entry_cite.src_slug` has no `ON UPDATE` clause, so those rows would
 /// dangle and sqlite would fail at COMMIT with a bare `FOREIGN KEY constraint failed`.
-/// Reachable through `doc(action="graft")`, which takes two arbitrary ids; the in-tree
+/// Reachable with two arbitrary ids; the in-tree
 /// `mv.rs` and `reseat_one` seed the destination slug-less and never hit it. Re-pointing
 /// the displaced slug's rows instead of refusing is a policy choice (which slug should
 /// survive) and is deliberately not made here.
@@ -160,7 +157,7 @@ pub fn graft_rows(cat: &mut Catalog, from_id: &str, into_id: &str) -> Result<Gra
     //    `from_id` has a slug that step 6 would write over it. `entry_cite.src_slug`
     //    declares no `ON UPDATE`, so the displaced slug's rows would dangle and sqlite
     //    fails at COMMIT with a bare `FOREIGN KEY constraint failed` naming nothing.
-    //    `doc(action="graft")` takes two arbitrary ids, so this is reachable — not only
+    //    `graft_rows` takes two arbitrary ids, so this is reachable — not only
     //    from the in-tree `mv`/`reseat` callers, which seed the destination slug-less.
     //    Checked inside the IMMEDIATE transaction so no writer can add a citation
     //    between the check and the handover; returning drops `tx` and rolls back
@@ -842,7 +839,7 @@ mod tests {
              loss moved no number a caller could read"
         );
     }
-    /// `doc(action="graft")` takes two arbitrary ids, so `into_id` can be an established
+    /// `graft_rows` takes two arbitrary ids, so `into_id` can be an established
     /// artifact that already owns a slug with durable outgoing citations. The handover
     /// would overwrite that slug, and `entry_cite.src_slug` has no `ON UPDATE` clause, so
     /// the old behaviour was a bare `FOREIGN KEY constraint failed` at COMMIT naming no
@@ -944,9 +941,9 @@ mod tests {
     }
     /// The refusal names only remedies that exist. "Move the citations first" named a tool
     /// nothing provides (no code updates `entry_cite.src_slug`; `rekey` moves `src_local` and
-    /// `dst_ref` only), and "graft the other way" fails identically when the OTHER row's slug
-    /// also owns citations. So the text must follow the facts: the reverse direction when it is
-    /// actually available, and an honest "none exists" when both sides are cited.
+    /// `dst_ref` only), and no `doc` action takes a row fold. So the text names no action, says
+    /// that only the reverse direction could work when the source owns no citations, and says
+    /// that neither direction can when both sides are cited.
     #[test]
     fn graft_refusal_names_only_remedies_that_exist() {
         let cite = |cat: &Catalog, slug: &str, local: &str| {
@@ -976,8 +973,8 @@ mod tests {
             cat
         };
 
-        // Only the destination is cited: the reverse direction works, and the text says so —
-        // and verifiably does: run it.
+        // Only the destination is cited: the reverse direction works at the row level, and the
+        // text names no verb for it: none exists.
         let mut cat = fresh();
         cite(&cat, "into-ledger", "F-1");
         let msg = format!("{:#}", graft_rows(&mut cat, "from", "into").unwrap_err());
@@ -986,11 +983,12 @@ mod tests {
             "no such tool exists: {msg}"
         );
         assert!(
-            msg.contains("from_id=`into`") && msg.contains("into_id=`from`"),
-            "must spell out the direction that works: {msg}"
+            msg.contains("only the reverse direction could fold these rows")
+                && !msg.contains("doc(action"),
+            "names the reverse direction and no action: {msg}"
         );
         graft_rows(&mut cat, "into", "from")
-            .expect("the direction the refusal recommends must actually succeed");
+            .expect("the reverse direction the refusal describes succeeds at the row level");
 
         // Both sides cited: neither direction can work, and the text must not pretend one can.
         let mut cat = fresh();

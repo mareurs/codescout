@@ -64,7 +64,6 @@
   - [Artifact Cutover](concepts/artifact-cutover.md)
   - [link_scan](concepts/link-scan.md)
   - [Statement Validity](concepts/statement-validity.md)
-  - [artifact (action="graft")](concepts/artifact-graft.md)
   - [Constitution](concepts/constitution-trackers.md)
   - [Tracker Migration](concepts/tracker-migration.md)
 - [LSP Idle TTL](concepts/lsp-idle-ttl.md)

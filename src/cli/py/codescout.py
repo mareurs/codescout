@@ -727,10 +727,6 @@ class _Doc:
         """Delete a document."""
         return call("doc", action="delete", **args)
 
-    def graft(self, **args):
-        """Fold one entry row's history into another."""
-        return call("doc", action="graft", **args)
-
     def link(self, **args):
         """Add a manual link between two documents."""
         return call("doc", action="link", **args)

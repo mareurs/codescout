@@ -96,7 +96,7 @@
 //! reindex's `artifact::upsert` pre-clean (`DELETE FROM artifact WHERE
 //! abs_path=? AND id != ?`) would delete it — cascading away exactly the
 //! history this exists to preserve. `collision` rows are left untouched and
-//! reported for a manual `graft`. `registered` rows (an ACTIVE
+//! reported and left as they are. `registered` rows (an ACTIVE
 //! `worktree_registration` covers them) are SKIPPED entirely and reported
 //! under `skipped` — they belong to `librarian(action="merge_worktree")`.
 //!
@@ -2347,8 +2347,7 @@ fn stamp_augmentation_declaration(
 /// Opt-in catalog repair. Two fixes: `prune_missing` — remove every row
 /// anchored under a dead/renamed repo `root`; `reseat_worktree` — re-point
 /// `no_collision` worktree-scoped rows (from `scan_worktree_scoped`) onto
-/// their main-repo path, leaving `collision` rows untouched for a manual
-/// `graft`.
+/// their main-repo path, leaving `collision` rows untouched and reported.
 async fn run_fix(
     ctx: &ToolContext,
     fix: &str,
@@ -2708,7 +2707,7 @@ async fn run_fix(
 /// including the augmentation — onto `id_m` and deletes `id_w`. A subsequent
 /// reindex now hits `ON CONFLICT(id)` (id already matches path) instead of
 /// the pre-clean `DELETE`, so nothing is lost. `collision` rows are left
-/// untouched and reported for a manual `graft`.
+/// untouched and reported.
 ///
 /// `scope` and `scope_fallback` scope the repair itself, not just the
 /// report: `scope` is a live [`scope::DoctorScope`] built from the SAME
@@ -2802,8 +2801,8 @@ fn reseat_worktree(
                 // runs its own IMMEDIATE tx) — acceptable for a manual
                 // diagnostic. A crash between them is recoverable, not data
                 // loss: either an orphan `id_m` row with no history yet, or an
-                // un-grafted `id_w` that the next run's scan reports as a
-                // `collision` against `id_m` for a manual `graft`.
+                // un-folded `id_w` that the next run's scan reports as a
+                // `collision` against `id_m`.
                 artifact::upsert(&cat, &row_m)?;
                 graft::graft_rows(&mut cat, id_w, &id_m)?;
                 reseated.push(json!({
@@ -3905,8 +3904,7 @@ fn shared_entry_overlap(
 ///   [`ids::artifact_id_from_abs`]). If both rows are augmented with the
 ///   SAME `entry_collection`, the overlapping entry ids are surfaced too
 ///   (`id_overlap`). `fix=reseat_worktree` does not consume them — it leaves a
-///   collision row untouched and reports it (`reseat_worktree_leaves_collisions_for_graft`),
-///   so the ids are for the operator deciding a `doc(action="graft")`.
+///   collision row untouched and reports it (`reseat_worktree_leaves_collisions_untouched`).
 ///
 /// Every row also carries `registered`: whether an ACTIVE
 /// `worktree_registration` covers the row's worktree root. Registered rows
@@ -20141,7 +20139,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reseat_worktree_leaves_collisions_for_graft() {
+    async fn reseat_worktree_leaves_collisions_untouched() {
         let (_tmp, main_root, worktree_root) = make_worktree_fixture();
         let wt_doc = worktree_root.join("docs/x.md");
         let main_doc = main_root.join("docs/x.md");

@@ -102,7 +102,6 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
         Some("update") => super::update::preflight(args),
         Some("move") => super::mv::preflight(args),
         Some("delete") => super::delete::preflight(args),
-        Some("graft") => super::graft::preflight(args),
         Some("link") => super::link::preflight(args),
         Some("append_entry") => super::append_entry::preflight(args),
         Some("update_entry") => super::update_entry::preflight(args),
@@ -158,7 +157,7 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
     }
     Err(LibrarianRecoverableError::with_hint(
         format!("'dry_run' is not a parameter of doc — doc(action=\"{action}\") was not run"),
-        "doc has no dry-run mode. `delete`, `graft` and `rekey_prefix` preview by default and apply \
+        "doc has no dry-run mode. `delete` and `rekey_prefix` preview by default and apply \
          only with force=true; `move` applies at once; `update` applies at once and refuses a body \
          shrink of more than half unless force=true. To preview an update, read the target with \
          doc(action=\"get\") first. Nothing was changed.",
@@ -187,7 +186,7 @@ impl Tool for Artifact {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["find", "get", "create", "update", "move", "delete", "graft", "link", "graph", "state_at", "append_entry", "update_entry", "rekey_prefix", "event_create", "event_list", "augment", "gather", "list_stale"],
+                    "enum": ["find", "get", "create", "update", "move", "delete", "link", "graph", "state_at", "append_entry", "update_entry", "rekey_prefix", "event_create", "event_list", "augment", "gather", "list_stale"],
                     "description": "Operation to perform. get = read a document."
                 },
                 "filter": {
@@ -348,7 +347,7 @@ impl Tool for Artifact {
                 "force": {
                     "type": "boolean",
                     "default": false,
-                    "description": "update/delete/graft/rekey_prefix: apply rather than preview. update — bypass the body-shrink guard, required when a body write would cut the file by >50% in bytes or lines; see get_guide(\"librarian\") § Body Editing Surfaces. delete, graft and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades to the augmentation, events, links and observations (catalog-only — the file is git-restorable, these are not), graft DELETES from_id, and rekey_prefix rewrites the ledger's markdown as well as its catalog rows. Default false."
+                    "description": "update/delete/rekey_prefix: apply rather than preview. update — bypass the body-shrink guard, required when a body write would cut the file by >50% in bytes or lines; see get_guide(\"librarian\") § Body Editing Surfaces. delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades to the augmentation, events, links and observations (catalog-only — the file is git-restorable, these are not) and rekey_prefix rewrites the ledger's markdown as well as its catalog rows. Default false."
                 },
                 "commit_refresh": {
                     "type": "boolean",
@@ -356,8 +355,6 @@ impl Tool for Artifact {
                 },
                 "src_id": { "type": "string", "description": "link: source key or id" },
                 "dst_id": { "type": "string", "description": "link: destination key or id" },
-                "from_id": { "type": "string", "description": "graft: id of the row whose history is folded in. This row is DELETED by the call — its events, links, observations and augmentation move to `into_id` first." },
-                "into_id": { "type": "string", "description": "graft: id of the surviving row that absorbs `from_id`'s history. Both ids are REQUIRED; graft is refused if either is unknown or the two are equal." },
                 "rel": { "type": "string", "description": "link: relation type (supersedes, implements, ...)" },
                 "depth": {
                     "type": "integer",
@@ -468,7 +465,7 @@ impl Tool for Artifact {
         // E6b-R22, R27: every document write of an opted-in checkout holds the checkout write lock
         // of its git root for the rest of the call, after the route's project lock and before the
         // catalog. A read takes none, and so does a write whose opt-in cannot be read or is absent
-        // (the writers that take the derived write guard refuse it; `move`, `graft` and
+        // (the writers that take the derived write guard refuse it; `move` and
         // `rekey_prefix` write the old catalog there). No `doc` verb calls this from inside
         // another, so it is never taken twice.
         let _checkout = if crate::librarian::adapter::librarian_call_is_write("doc", &args) {
@@ -498,7 +495,6 @@ impl Tool for Artifact {
             "update" => super::update::call(ctx, args).await,
             "move" => super::mv::call(ctx, args).await,
             "delete" => super::delete::call(ctx, args).await,
-            "graft" => super::graft::call(ctx, args).await,
             "link" => super::link::call(ctx, args).await,
             "graph" => super::graph::call(ctx, args).await,
             "state_at" => super::state_at::call(ctx, args).await,
@@ -829,15 +825,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn dry_run_true_is_refused_before_any_action_runs() {
         let ctx = mk_ctx();
-        for action in [
-            "find",
-            "get",
-            "update",
-            "move",
-            "delete",
-            "graft",
-            "append_entry",
-        ] {
+        for action in ["find", "get", "update", "move", "delete", "append_entry"] {
             let err = Artifact
                 .call(&ctx, serde_json::json!({"action": action, "dry_run": true}))
                 .await
@@ -1098,8 +1086,9 @@ pub(crate) mod tests {
             "doc",
             &Artifact.input_schema(),
             &probe_spec(),
-            // Read 97 on 2026-11-26: `update_entry` takes no labelled key (it only refuses).
-            97,
+            // Read 94 on 2026-11-27: `update_entry` takes no labelled key (it only refuses), and
+            // `graft`'s three (`from_id`, `into_id`, `force`) left with the action.
+            94,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],
@@ -1141,7 +1130,7 @@ pub(crate) mod tests {
             .map(|v| v.as_str().expect("enum entries are strings").to_string())
             .collect();
         assert!(
-            actions.len() >= 18,
+            actions.len() >= 17,
             "anti-vacuity floor: the callable set should not shrink; got {}",
             actions.len()
         );
@@ -1174,7 +1163,7 @@ pub(crate) mod tests {
             .iter()
             .map(|v| v.as_str().expect("enum entries are strings"))
             .collect();
-        assert!(callable.len() >= 18, "anti-vacuity floor: got {callable:?}");
+        assert!(callable.len() >= 17, "anti-vacuity floor: got {callable:?}");
         for action in &callable {
             assert!(
                 !is_unknown_action(action),
@@ -1281,14 +1270,13 @@ pub(crate) mod tests {
         }
     }
 
-    const PROBE_ACTIONS: [&str; 18] = [
+    const PROBE_ACTIONS: [&str; 17] = [
         "find",
         "get",
         "create",
         "update",
         "move",
         "delete",
-        "graft",
         "link",
         "graph",
         "state_at",
@@ -1330,10 +1318,6 @@ pub(crate) mod tests {
             "move" => {
                 m.insert("id".into(), json!(PROBE_NO_SUCH_ID));
                 m.insert("new_rel_path".into(), json!("docs/nope.md"));
-            }
-            "graft" => {
-                m.insert("from_id".into(), json!(PROBE_NO_SUCH_ID));
-                m.insert("into_id".into(), json!("1111111111111111"));
             }
             "append_entry" => {
                 m.insert("id".into(), json!(PROBE_NO_SUCH_ID));

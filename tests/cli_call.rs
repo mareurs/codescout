@@ -606,11 +606,11 @@ fn schema_prints_the_input_schema_without_a_project() {
         "--schema opened no catalog"
     );
 }
-// The MCP `list_tools` advertises nine of the eighteen `doc` actions; the door answers with the
+// The MCP `list_tools` advertises nine of the seventeen `doc` actions; the door answers with the
 // callable schema, so a script still sees every action (`src/librarian/advertised.rs`).
 // mutation: make `--schema` print the advertised schema (`advertised_schema("doc", ..)`).
 #[test]
-fn schema_lists_all_eighteen_doc_actions_including_the_unadvertised() {
+fn schema_lists_all_seventeen_doc_actions_including_the_unadvertised() {
     let empty = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     std::fs::write(state.path().join("no-startup.env"), "").unwrap();
@@ -637,8 +637,8 @@ fn schema_lists_all_eighteen_doc_actions_including_the_unadvertised() {
         .iter()
         .map(|a| a.as_str().unwrap())
         .collect();
-    assert_eq!(actions.len(), 18, "{actions:?}");
-    assert!(actions.contains(&"graft"), "{actions:?}");
+    assert_eq!(actions.len(), 17, "{actions:?}");
+    assert!(actions.contains(&"rekey_prefix"), "{actions:?}");
 }
 
 // mutation: make the door refuse an action `list_tools` does not advertise.

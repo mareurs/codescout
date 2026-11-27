@@ -344,7 +344,7 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
     let action = input.get("action").and_then(Value::as_str);
     match tool_name {
         // CRUD tool. find/get/graph/state_at/event_list/gather/list_stale are
-        // the only reads; create, update, move, delete, link, graft,
+        // the only reads; create, update, move, delete, link,
         // append_entry, update_entry, event_create and augment all mutate, as
         // does any action added after this line.
         //
@@ -463,7 +463,7 @@ impl crate::tools::Tool for LibrarianAdapter {
         // docs/issues/archive/2026-09-03-the-worktree-write-guard-covers-file-writes-and-no-doc-action.md.
         //
         // Keyed on whether THIS call can write, not on the action name: a dry-run
-        // `delete`/`graft` preview writes nothing and must reach the tool. See
+        // `delete` preview writes nothing and must reach the tool. See
         // `doc_call_can_write`.
         //
         // A call that fails its own argument validation cannot write either, so it gets the
@@ -520,16 +520,15 @@ impl crate::tools::Tool for LibrarianAdapter {
     ///
     /// - `doc` `move` mints a NEW artifact id (id = sha256 of the path), dangling
     ///   every citation of the old one, and is not a dry run.
-    /// - `doc` `delete`/`graft`/`rekey_prefix` are dry runs until `force: true`, and
+    /// - `doc` `delete`/`rekey_prefix` are dry runs until `force: true`, and
     ///   `doc` `update` is behind the >50% body-shrink guard until `force: true`: held
-    ///   only WHEN forced. (A held call needs a declared section; `graft` and
-    ///   `rekey_prefix` have none today, so the gate runs them: it never holds
-    ///   without text to show.)
+    ///   only WHEN forced. (A held call needs a declared section; `rekey_prefix`
+    ///   has none today, so the gate runs it: it never holds without text to show.)
     /// - `librarian` `merge_worktree` folds a worktree's shadow rows onto main
     ///   (or, with `abandon`, deletes them) and is a dry run only when `dry_run`
     ///   is explicitly true.
     ///
-    /// Not widened to dry-run-by-default calls: an unforced `delete`/`graft`/
+    /// Not widened to dry-run-by-default calls: an unforced `delete`/
     /// `rekey_prefix`, an unconfirmed `librarian` `fix`. Holding those would buy a
     /// stall and no protection.
     fn is_destructive(&self, input: &Value) -> bool {
@@ -541,7 +540,7 @@ impl crate::tools::Tool for LibrarianAdapter {
             // dry runs (or, for `update`, behind the body-shrink guard) until
             // `force: true`, and a forced one applies. An unforced call is harmless
             // on a first call and is not held.
-            ("doc", Some("delete" | "graft" | "rekey_prefix" | "update")) => forced,
+            ("doc", Some("delete" | "rekey_prefix" | "update")) => forced,
             ("librarian", Some("merge_worktree")) => {
                 input.get("dry_run").and_then(Value::as_bool) != Some(true)
             }
@@ -1258,7 +1257,6 @@ fn is_mutating_doc_action(action: &str) -> bool {
             | "update"
             | "move"
             | "delete"
-            | "graft"
             | "link"
             | "append_entry"
             | "update_entry"
@@ -1271,7 +1269,7 @@ fn is_mutating_doc_action(action: &str) -> bool {
 /// not the action name alone. [`is_mutating_doc_action`] is the superset of names;
 /// this narrows it by the one argument that decides whether a call applies.
 ///
-/// `delete` and `graft` are dry runs unless `force=true` (`tools/delete.rs`, `tools/graft.rs`:
+/// `delete` is a dry run unless `force=true` (`tools/delete.rs`:
 /// `if !a.force.unwrap_or(false)` returns a preview built from catalog reads alone). A preview
 /// writes nothing, so refusing it only hides the answer to "what would this do?" from the
 /// caller who asked it before choosing a workspace.
@@ -1293,7 +1291,7 @@ fn doc_call_can_write(input: &Value) -> bool {
     if !is_mutating_doc_action(action) {
         return false;
     }
-    if matches!(action, "delete" | "graft") {
+    if action == "delete" {
         return !matches!(
             input.get("force"),
             None | Some(Value::Null) | Some(Value::Bool(false))
@@ -1483,7 +1481,7 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert!(
-            advertised.len() >= 18,
+            advertised.len() >= 17,
             "anti-vacuity floor: the advertised set should not shrink; got {advertised:?}"
         );
         let mut writes = 0usize;
@@ -1500,7 +1498,7 @@ mod tests {
             );
             writes += usize::from(is_write);
         }
-        assert!(writes >= 11, "anti-vacuity floor: the writes are {writes}");
+        assert!(writes >= 10, "anti-vacuity floor: the writes are {writes}");
     }
     /// The `librarian` twin of the `doc` test above. An action `librarian` does not advertise, or
     /// none, cannot write (the handler refuses it before any arm runs) and must not be classed as
@@ -1577,7 +1575,7 @@ mod tests {
     /// discriminators are the rows that must hold: a dry-run `merge_worktree` and every
     /// UNFORCED dry-run-by-default `doc` action are NOT held (a stall with no
     /// protection), while `move`, a real `merge_worktree` and a FORCED
-    /// delete/graft/rekey_prefix/update are. A gate rewritten to return `true` for all
+    /// delete/rekey_prefix/update are. A gate rewritten to return `true` for all
     /// of `doc` passes the second set and fails the first.
     #[test]
     fn the_gate_holds_exactly_the_applied_destructive_shapes() {
@@ -1603,7 +1601,6 @@ mod tests {
         for (action, held) in [
             ("move", true),
             ("delete", false),
-            ("graft", false),
             ("rekey_prefix", false),
             ("update", false),
             ("get", false),
@@ -1618,7 +1615,6 @@ mod tests {
         // The same actions are decided on their EFFECT: `force: true` applies.
         for (action, held) in [
             ("delete", true),
-            ("graft", true),
             ("rekey_prefix", true),
             ("update", true),
             // `force` means nothing to a read, so it never holds one.
@@ -3461,10 +3457,9 @@ mod tests {
     }
 
     /// docs/issues/archive/2026-10-06-the-worktree-write-guard-keys-on-the-doc-action-name-and-refuses-previews-and-malformed-calls.md
-    /// A dry-run `delete`/`graft` writes nothing, so the guard must let it reach the tool.
-    /// The id does not exist, so the tool's own refusal is what proves it ran: `graft`'s
-    /// `unknown from_id`, and for `delete` (which needs a checkout that has opted in to the
-    /// derived index, and this one has not) the write guard's refusal.
+    /// A dry-run `delete` writes nothing, so the guard must let it reach the tool. The id does
+    /// not exist and the checkout has not opted in to the derived index, so the write guard's
+    /// refusal of `delete` is what proves the call ran.
     #[tokio::test]
     async fn doc_dry_run_previews_reach_the_tool_in_an_unactivated_worktree_repo() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3486,14 +3481,6 @@ mod tests {
             (
                 json!({"action": "delete", "id": "0000000000000000", "force": null}),
                 "has not opted in to the derived index",
-            ),
-            (
-                json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111"}),
-                "unknown from_id",
-            ),
-            (
-                json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111", "force": false}),
-                "unknown from_id",
             ),
         ] {
             let text = outcome_text(adapter.call(input.clone(), &ctx).await);
@@ -3524,7 +3511,6 @@ mod tests {
 
         for input in [
             json!({"action": "delete", "id": "0000000000000000", "force": true}),
-            json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111", "force": true}),
             json!({"action": "rekey_prefix", "id": "0000000000000000", "from": "T", "to": "SRI"}),
             json!({"action": "rekey_prefix", "id": "0000000000000000", "from": "T", "to": "SRI", "force": true}),
             json!({"action": "move", "id": "0000000000000000", "new_rel_path": "docs/x.md"}),
@@ -3598,14 +3584,6 @@ mod tests {
                 json!({"action": "delete", "id": "0000000000000000", "force": "true"}),
                 r#"invalid type: string "true", expected a boolean"#,
             ),
-            (
-                json!({"action": "graft"}),
-                "requires 'from_id' and 'into_id'",
-            ),
-            (
-                json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111", "force": "true"}),
-                r#"invalid type: string "true", expected a boolean"#,
-            ),
             (json!({"action": "link"}), "requires 'src_id'"),
             (
                 json!({"action": "append_entry"}),
@@ -3663,7 +3641,7 @@ mod tests {
             .filter(|a| is_mutating_doc_action(a))
             .collect();
         assert!(
-            mutating.len() >= 11,
+            mutating.len() >= 10,
             "anti-vacuity floor: the mutating set should not shrink; got {mutating:?}"
         );
         for action in mutating {
@@ -3681,33 +3659,33 @@ mod tests {
         for action in ["find", "get", "graph", "state_at", "event_list", "gather"] {
             assert!(!doc_call_can_write(&json!({"action": action})), "{action}");
         }
-        // `delete`/`graft` write only when `force` is exactly `true` or something unrecognised.
-        for action in ["delete", "graft"] {
+        // `delete` writes only when `force` is exactly `true` or something unrecognised.
+        let action = "delete";
+        assert!(
+            !doc_call_can_write(&json!({"action": action})),
+            "{action} bare"
+        );
+        assert!(
+            !doc_call_can_write(&json!({"action": action, "force": false})),
+            "{action} force=false"
+        );
+        assert!(
+            !doc_call_can_write(&json!({"action": action, "force": null})),
+            "{action} force=null"
+        );
+        for force in [
+            json!(true),
+            json!("true"),
+            json!("false"),
+            json!(1),
+            json!({}),
+        ] {
             assert!(
-                !doc_call_can_write(&json!({"action": action})),
-                "{action} bare"
+                doc_call_can_write(&json!({"action": action, "force": force})),
+                "{action} force={force} must keep the guard"
             );
-            assert!(
-                !doc_call_can_write(&json!({"action": action, "force": false})),
-                "{action} force=false"
-            );
-            assert!(
-                !doc_call_can_write(&json!({"action": action, "force": null})),
-                "{action} force=null"
-            );
-            for force in [
-                json!(true),
-                json!("true"),
-                json!("false"),
-                json!(1),
-                json!({}),
-            ] {
-                assert!(
-                    doc_call_can_write(&json!({"action": action, "force": force})),
-                    "{action} force={force} must keep the guard"
-                );
-            }
         }
+
         // Every other mutating action always keeps the guard, `force` or not.
         for action in [
             "create",

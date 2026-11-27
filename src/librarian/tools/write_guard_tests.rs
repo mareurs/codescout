@@ -157,11 +157,11 @@ fn guarded_write_actions() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
-/// The write actions that ask no opt-in yet: `move`, `graft` and `rekey_prefix` write the old
+/// The write actions that ask no opt-in yet: `move` and `rekey_prefix` write the old
 /// catalog by row. E7c-2 is done when they are file operations behind the guard; the list then
 /// empties, and so does this exemption (the test below fails to partition while it holds a name
 /// the guarded list also holds).
-const EXEMPT_UNTIL_E7C2: [&str; 3] = ["move", "graft", "rekey_prefix"];
+const EXEMPT_UNTIL_E7C2: [&str; 2] = ["move", "rekey_prefix"];
 
 /// `update_entry` answers every call with the params refusal, before any opt-in question.
 const ALWAYS_REFUSED: [&str; 1] = ["update_entry"];
@@ -310,4 +310,43 @@ async fn a_create_with_bad_arguments_on_a_checkout_that_has_not_opted_in_gets_th
         assert!(!msg.contains("has not opted in"), "{mode}: {msg}");
         assert!(msg.contains(says), "{mode}: {msg}");
     }
+}
+
+/// `graft` is not an action of `doc`: no rows exist to graft (spec: repo-relative artifact key,
+/// E7c-2). `callable_actions` does not list it, and a call that names it gets the refusal every
+/// unknown action gets, which names the actions `doc` accepts. Mutation: put `"graft"` back into
+/// the `action` enum of `Artifact::input_schema`.
+#[tokio::test]
+async fn graft_is_not_a_doc_action() {
+    use crate::librarian::tools::Tool;
+    use serde_json::json;
+    assert!(
+        !super::artifact::callable_actions()
+            .iter()
+            .any(|a| a == "graft"),
+        "`graft` is not callable"
+    );
+    let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let err = super::artifact::Artifact
+        .call(&ctx, json!({"action": "graft"}))
+        .await
+        .expect_err("an unknown action is refused");
+
+    let refusal = err
+        .downcast::<LibrarianRecoverableError>()
+        .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"));
+    assert!(
+        refusal
+            .message
+            .starts_with("unknown action 'graft' — expected one of: find, get,"),
+        "{}",
+        refusal.message
+    );
+    assert!(
+        !refusal.message.contains("graft,"),
+        "the list of accepted actions does not hold `graft`: {}",
+        refusal.message
+    );
 }

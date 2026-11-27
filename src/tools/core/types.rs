@@ -1592,7 +1592,7 @@ pub trait Tool: Send + Sync {
     /// Defaults to `false`. Opt in per call SHAPE, from `input` alone: this runs
     /// before the call, so nothing about the result exists to inspect. Cover only
     /// shapes a first call can silently damage. A call that is already a dry run by
-    /// default (`doc` `delete`/`graft`/`rekey_prefix`, `librarian` `fix` without
+    /// default (`doc` `delete`/`rekey_prefix`, `librarian` `fix` without
     /// `confirm`) is harmless on the first call and gains nothing from a stall; an
     /// idempotent read never belongs here. Distinct from [`Tool::is_write`], which
     /// answers a different question (the write lock) and is true for far more calls.
