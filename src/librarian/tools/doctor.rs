@@ -96,7 +96,7 @@
 //! reindex's `artifact::upsert` pre-clean (`DELETE FROM artifact WHERE
 //! abs_path=? AND id != ?`) would delete it — cascading away exactly the
 //! history this exists to preserve. `collision` rows are left untouched and
-//! reported and left as they are. `registered` rows (an ACTIVE
+//! reported. `registered` rows (an ACTIVE
 //! `worktree_registration` covers them) are SKIPPED entirely and reported
 //! under `skipped` — they belong to `librarian(action="merge_worktree")`.
 //!

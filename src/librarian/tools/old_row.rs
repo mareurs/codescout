@@ -1045,11 +1045,11 @@ mod tests {
         );
     }
 
-    /// E6b-R25 (E4a-R10): no text names an absolute path or a temp directory: the hex-id and
-    /// by-key refusals of `move` and `rekey_prefix` over the derived index, the rowless refusal of
-    /// `gather` (message and hint), its by-key refusal with the remedy of a checkout that keeps no
-    /// rows, and the refusal of a delete with nothing to delete. The rowless hint says a reindex
-    /// makes no row, so the word `reindex` is not checked here.
+    /// E6b-R25 (E4a-R10): no text names an absolute path or a temp directory: the hex-id refusals
+    /// of `move` and `rekey_prefix` and the by-key refusal of `move`, all over the derived index,
+    /// the rowless refusal of `gather` (message and hint), its by-key refusal with the remedy of a
+    /// checkout that keeps no rows, and the refusal of a delete with nothing to delete. The rowless
+    /// hint says a reindex makes no row, so the word `reindex` is not checked here.
     #[tokio::test]
     async fn refusals_name_no_absolute_path() {
         use crate::librarian::derived::testkit::opted_in;

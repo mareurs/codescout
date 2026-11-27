@@ -64,7 +64,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
                        audit_doc_refs/, legibility_scan/, merge_worktree.rs,
                        tracker_design.rs, state_at.rs, workspace_state_at.rs, timeline.rs,
                        schema_validate.rs, constitution_check.rs, goal_aggregation.rs,
-                       worktree.rs, scope.rs, render.rs, temp_write_guard.rs, rekey_prefix.rs,
+                       worktree.rs, scope.rs, render.rs, temp_write_guard.rs,
                        doctor/ (scope.rs)
                        (also present, not previously listed: audit_log.rs, librarian.rs, status.rs)
     augmentation_sidecar.rs, classify.rs, filter.rs, freshness.rs, frontmatter.rs,

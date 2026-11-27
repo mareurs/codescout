@@ -1232,8 +1232,7 @@ fn ellipsize(s: &str, max: usize) -> String {
 /// `doc()` actions that mutate the catalog or its backing files — the set
 /// [`LibrarianAdapter::call`] runs `preflight` against before
 /// dispatch. Read actions (`find`, `get`, `graph`, `state_at`, `event_list`,
-/// `gather`, `list_stale`) resolve the same tree regardless of activation and
-/// are exempt.
+/// `gather`, `list_stale`) write nothing and are exempt.
 fn is_mutating_doc_action(action: &str) -> bool {
     matches!(
         action,
@@ -1262,10 +1261,9 @@ fn is_mutating_doc_action(action: &str) -> bool {
 /// is the safe direction: validation must never be skipped for a call that can write bytes.
 /// (`artifact::preflight` answers a malformed call with its own validation error.)
 ///
-/// **`rekey_prefix` is deliberately NOT narrowed**, although it is also a dry run by default: its
-/// preview writes nothing, and the guard still answers it by the action name, the conservative
-/// direction (`doc_calls_that_can_write_are_still_refused_in_an_unactivated_worktree_repo` and
-/// `doc_call_can_write_is_keyed_on_the_effect_not_the_action_name` pin that).
+/// **`rekey_prefix` is not narrowed**, although it is also a dry run by default: its preview
+/// writes nothing, and validating it ahead of dispatch costs nothing (its `preflight` is the pure
+/// argument parse). `doc_call_can_write_is_keyed_on_the_effect_not_the_action_name` pins it.
 /// docs/issues/archive/2026-10-06-the-worktree-write-guard-keys-on-the-doc-action-name-and-refuses-previews-and-malformed-calls.md
 fn doc_call_can_write(input: &Value) -> bool {
     let action = input.get("action").and_then(Value::as_str).unwrap_or("");

@@ -33,12 +33,14 @@ schema lacks `worktree_scoped_row` / the `fix` enum lacks `reseat_worktree`):**
    `classification` (`no_collision` | `collision`).
 3. **no_collision** → `librarian(action="doctor", fix="reseat_worktree", confirm=true)`
    (seeds the main-path id + grafts children across — durable, survives reindex; without
-   `confirm=true` it is a dry run). Read `scoped_out` in the answer: a row it names is not
-   reseated. It skips the rows of a registered root; for that root run
+   `confirm=true` it is a dry run). `scoped_out` in the answer is a count per project root,
+   not a list of rows: a non-empty one counts rows outside the scope that were not reseated.
+   It skips the rows of a registered root; for that root run
    `librarian(action="merge_worktree", root=<worktree root>)` (`dry_run=true` previews). That
-   call folds each lineage shadow twin into its main row (`doctor` lists such a row as
-   `collision`), reseats a lineage-less row that has no main twin, and closes the registration
-   as `merged` unless a row holds it open. Read its `conflicts`: `reseat_collision` (a
+   call folds each lineage shadow twin that has a fork event and both rows into its main row
+   (`doctor` lists such a row as `collision`), reseats a lineage-less row that has no main twin, and closes the registration
+   as `merged` unless a row holds it open. Read its `conflicts`: `missing_fork_event` and `missing_artifact_row` (a lineage twin it
+   skipped and left untouched), `reseat_collision` (a
    lineage-less row with a main twin), `reseat_target_missing` and
    `entry_renumber_needs_markdown` (this one keeps the registration `active`) are rows it left.
 4. **rows left** (`collision` from `reseat_worktree`, or the `conflicts` above) → no tool folds
@@ -49,7 +51,9 @@ schema lacks `worktree_scoped_row` / the `fix` enum lacks `reseat_worktree`):**
    fix="prune_missing", root=<removed worktree root>, confirm=true)` (the root must be gone
    from disk and no active registration may cover it; it also deletes the root's `commits`
    rows). While the registration is `active` (a merge held it open, or you discard the whole
-   worktree instead of merging): `merge_worktree` with `abandon=true` deletes the rows and sets
+   worktree instead of merging): copy by hand what must survive (an entry held only in params is
+   lost for good; an entry in the markdown stays in its file), then `merge_worktree` with
+   `abandon=true` deletes the rows and sets
    the registration to `abandoned`, after which `merge_worktree` refuses the root.
    Settle file content via R-3; rewrite live-tree citations + breadcrumb.
 5. Verify (`doctor` clean except the rows you chose to leave, entries+events under the
