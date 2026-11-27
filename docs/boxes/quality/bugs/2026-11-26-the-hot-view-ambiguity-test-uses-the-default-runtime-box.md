@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The hot-view ambiguity test uses the default runtime box
 anchors:
 - src/cli/hot_view.rs sha256:17b537ea5824214610906c66fdd30dae3b8013d361a3ddf9c90c4b10109fa3ce
+closed: 2026-11-27
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:anonymous'
+- '2026-11-27 open -> fixed codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
 severity: low
-status_since: 2026-11-26
+status_since: 2026-11-27
 ---
 
 ## Summary
@@ -39,3 +41,7 @@ None in this report. The existing `src/cli/hot_view.rs` regression verifies the 
 ## Resume
 
 Verify both cases through the existing hot-view command and rerun the affected gate lanes.
+
+## Closed
+
+Fixed in `72ca49d60` (patch-id `a35e324068627e8858853b813ef7225b4499927e`): the test holds the name in `quality/inbox` and `work/inbox`, and `a_shared_bare_name_shows_the_runtime_collection` pins the default. The lean lane (14491 tests) passes with it. The cause was `DEFAULT_BOX = "runtime"` from `b1c84a0bf`; the rerun of `cli::boxes` and `librarian::lifecycle` after that commit did not include `cli::hot_view`.
