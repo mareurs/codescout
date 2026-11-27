@@ -424,6 +424,7 @@ mod tests {
                 body: "Body.\n",
                 status: None,
                 fields: None,
+                tags: &[],
             },
         )
         .await
@@ -508,6 +509,7 @@ mod tests {
                 body: "Body.\n",
                 status: None,
                 fields: None,
+                tags: &[],
             },
         )
         .await
@@ -538,6 +540,7 @@ mod tests {
                 body: "Body.\n",
                 status: None,
                 fields: None,
+                tags: &[],
             },
             &["src/a.rs".to_string()],
             // `Pick X` anchors `src/a.rs#f`, which overlaps this whole-file anchor: declared different.
@@ -592,6 +595,7 @@ mod tests {
                 body: "Body.\n",
                 status: None,
                 fields: None,
+                tags: &[],
             },
         )
         .await

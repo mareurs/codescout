@@ -481,8 +481,7 @@ macro_rules! lift_top_level_param {
 
 /// Argument parse for `update`: pure, no catalog or filesystem access — the refusals that name a
 /// mistake before serde sees it, the `patch: null` normalisation, and the deserialisation.
-/// `call` runs it first, and [`preflight`] runs it alone so the worktree write guard can sit
-/// behind it.
+/// `call` runs it first, and [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 fn parse_args(args: Value) -> Result<Args> {
     // `rel_path` is owned by `move`, at BOTH nesting levels. Checking only
     // `patch.rel_path` let a top-level one fall through to the generic empty-patch

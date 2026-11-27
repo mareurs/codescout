@@ -7,7 +7,7 @@ pub(crate) mod response_fit;
 pub mod types;
 pub mod write_ack;
 
-pub use guards::*;
+pub(crate) use guards::*;
 pub use params::*;
 pub(crate) use response_fit::{body_alone_overflows, response_fits, response_room};
 pub use types::*;

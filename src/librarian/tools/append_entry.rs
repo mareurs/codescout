@@ -54,7 +54,7 @@ fn default_entry() -> Value {
 }
 
 /// Argument parse for `append_entry`: pure, no catalog or filesystem access. `call` runs it
-/// first, and [`preflight`] runs it alone so the worktree write guard can sit behind it.
+/// first, and [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 fn parse_args(args: Value) -> Result<Args> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
         super::deser_error(e, "append_entry", "doc(action=\"append_entry\") requires 'id' and 'id_prefix'", "Name the ledger and its id namespace, e.g. doc(action=\"append_entry\", id=\"<key>\", id_prefix=\"R\"). Pass anchor_heading + title + body TOGETHER and the section is written for you.")

@@ -130,6 +130,7 @@ pub(crate) async fn box_add(
         body: content,
         status: None,
         fields,
+        tags: &[],
     };
     let created = file_entry(door, box_key, &entry).await.map_err(|e| {
         match e.downcast::<LiveDuplicate>() {
@@ -193,6 +194,7 @@ pub(crate) struct NewBoxEntry<'a> {
     pub(crate) body: &'a str,
     pub(crate) status: Option<&'a str>,
     pub(crate) fields: Option<&'a Value>,
+    pub(crate) tags: &'a [String],
 }
 
 /// The refusal of [`file_entry`] for a title a live entry of the box has (normalised as
@@ -447,7 +449,7 @@ fn anchors_overlap(a: &str, b: &str) -> bool {
 }
 
 /// One `doc(create)` in the box: `title` and `body` are the entry's own, `like` gives the status and
-/// the declared fields. A refusal of `doc` passes through with what the box declares
+/// the declared fields and tags. A refusal of `doc` passes through with what the box declares
 /// ([`naming_the_declared`]), or names the closed entry that holds the key
 /// ([`naming_the_key_holder`]).
 async fn create_entry(
@@ -470,6 +472,9 @@ async fn create_entry(
     }
     if let Some(fields) = like.fields {
         input["extra"] = fields.clone();
+    }
+    if !like.tags.is_empty() {
+        input["tags"] = json!(like.tags);
     }
     door.call(input)
         .await
@@ -2833,6 +2838,7 @@ mod tests {
             body: "body\n",
             status: None,
             fields: None,
+            tags: &[],
         };
         let ctx = AddContext {
             anchors: &anchors,
@@ -2965,6 +2971,7 @@ mod tests {
             body: "body\n",
             status: None,
             fields: None,
+            tags: &[],
         };
         let ctx = AddContext {
             anchors: &anchors,
@@ -4328,6 +4335,7 @@ mod tests {
                 body: SECTIONS,
                 status: Some("parked"),
                 fields: Some(&json!({"revisit_by": "2099-01-01"})),
+                tags: &[],
             },
         )
         .await

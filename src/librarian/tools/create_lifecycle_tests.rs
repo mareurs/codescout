@@ -461,7 +461,7 @@ async fn owners_topic_time_scope_and_augment_are_refused_in_entry_mode() {
     assert_nothing_written(tmp.path(), &ctx);
 }
 
-/// A malformed entry call is refused by `preflight`, which runs before the worktree write guard,
+/// A malformed entry call is refused by `preflight`, which runs before the call resolves,
 /// so the caller gets the call's own error.
 #[test]
 fn a_malformed_entry_call_is_refused_by_preflight_with_its_own_error() {

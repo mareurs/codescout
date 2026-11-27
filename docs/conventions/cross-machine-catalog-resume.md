@@ -461,13 +461,9 @@ and the **catalog**. Both bit during the 2026-08-28 pass.
   `git status --short` before every commit. The failure mode is already on record:
   `bug-fix-session-log:F-60`, *"a peer's routine commit absorbed this session's
   uncommitted `append_entry` writes."*
-- **Worktrees make an unqualified write ambiguous, and the server refuses it.**
-  With linked worktrees present and no explicit activation, `edit_file` returns
-  `Write blocked: git worktrees detected but workspace(action='activate') has not
-  been called`, naming them. Answer it with an explicit
-  `workspace(action="activate", path="<main repo>")` rather than working around it —
-  the guard is asking which tree you mean, and on a resume the answer is always the
-  main checkout.
+- **With linked worktrees present, an unpinned write lands in the active project.** The answer
+  carries `wrote_to`, the checkout it reached. On a resume that is the main checkout. To write in
+  another tree, pass `workspace=<path>` on the call; for longer work there, `workspace(action="activate")`.
 - **Subagents must not call `workspace(action="activate")`.** It mutates the
   *parent's* active project mid-turn
   (`docs/issues/archive/2026-08-23-subagent-activate-mutates-parent-active-project.md`, since fixed and archived).

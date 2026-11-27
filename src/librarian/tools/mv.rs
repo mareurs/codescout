@@ -345,7 +345,7 @@ fn rewrite_key_citations(
 const CITATION_SAMPLE: usize = 20;
 
 /// Argument parse for `move`: pure, no catalog or filesystem access. `call` runs it first, and
-/// [`preflight`] runs it alone so the worktree write guard can sit behind it.
+/// [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 fn parse_args(args: Value) -> Result<Args> {
     serde_json::from_value(args).map_err(|e| {
         super::deser_error(

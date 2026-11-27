@@ -358,6 +358,7 @@ pub(crate) async fn box_supersede_tracked(
         body: &body,
         status: entry.status,
         fields: entry.fields,
+        tags: entry.tags,
     };
     let created =
         file_entry(door, box_key, &new)
@@ -959,6 +960,7 @@ mod tests {
             body,
             status: None,
             fields: None,
+            tags: &[],
         }
     }
 

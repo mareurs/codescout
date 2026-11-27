@@ -5901,7 +5901,7 @@ fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
         ),
         (
             r#"{"entry_kind":"residual","title":"T","body":"b","source":"docs/x.md"}"#,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, distinct_from",
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, tags, distinct_from",
         ),
         (
             r#"{"title":"T","body":"b"}"#,
@@ -5942,6 +5942,35 @@ fn core_add_files_a_title_that_only_the_readme_of_the_box_has() {
             stdout.trim_end()
         ))
         .exists());
+}
+
+#[test]
+fn core_add_writes_tags_in_the_new_entry() {
+    let fx = fixture();
+    opt_in(&fx);
+    residuals_box(&fx);
+    let out = boxed_stdin(
+        &fx,
+        &["residuals", "add"],
+        r#"{"entry_kind":"residual","title":"Tagged entry","body":"Body","tags":["system","cluster/alpha"]}"#,
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let out = boxed(
+        &fx,
+        &["residuals", "list", "--tag", "cluster/alpha", "--json"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let entries = result["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{stdout}");
+    assert_eq!(entries[0]["title"], "Tagged entry", "{stdout}");
+    assert_eq!(
+        entries[0]["tags"],
+        serde_json::json!(["system", "cluster/alpha"]),
+        "{stdout}"
+    );
 }
 
 // ---- the core `now` and `edit` -------------------------------------------------------------------

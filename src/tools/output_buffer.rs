@@ -434,7 +434,7 @@ pub struct PendingAckWrite {
     /// Directory granted as a session write root when the handle is replayed.
     pub approve_dir: PathBuf,
     /// `Some(root)` marks a handle minted by a refusal that a `workspace=<root>` pin
-    /// answers: a read-only activation, or the worktree write guard. The server
+    /// answers: a read-only activation. The server
     /// replays it by pinning the call to `root` (consent for that call alone),
     /// not by approving a directory, so the session state stays as it was.
     /// `None` is an out-of-scope-write handle, replayed by the tool itself.

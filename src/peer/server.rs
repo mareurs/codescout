@@ -53,12 +53,9 @@ pub struct PeerServe {
 /// read-write, so the flag has to be set explicitly. Peer dispatch is unpinned
 /// and resolves to the default workspace, so this covers every served call.
 ///
-/// Set via `with_project_at_mut` rather than `activate(root, Some(true))`, which
-/// since 2026-09-02 would also express it correctly: `activate` additionally sets
-/// `project_chosen_this_session`, and that flag gates `guard_worktree_write`. Peer-serve was
-/// *given* its root rather than choosing
-/// it, so asserting session intent would start refusing writes on
-/// served calls. This is the narrow mutation on purpose — not a workaround.
+/// Set via `with_project_at_mut` rather than `activate(root, Some(true))`, which would also
+/// express it: peer-serve was *given* its root, so this is the narrow mutation on purpose — not a
+/// workaround.
 pub async fn build_server_for(root: &Path, read_only: bool) -> Result<PeerServe> {
     build_server_for_with_env(root, read_only, ServerEnv::from_env()).await
 }

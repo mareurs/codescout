@@ -36,8 +36,9 @@ Non-LSP languages (Lua, Bash, PHP, etc.) and all single-line edits keep the ordi
 
 - **The edit parses.** It is applied.
 - **The edit introduces a parse error** that the file did not have. Nothing is written, in a single
-  edit or in an `edits[]` batch (the batch is rejected as a whole, and the message names the first
-  structural edit). The answer is a `RecoverableError`:
+  edit or in an `edits[]` batch (the batch is rejected as a whole; the message names the structural
+  edit, or, when the batch holds several, says how many and which is first). The answer is a
+  `RecoverableError`:
 
   ```
   edit_file left the file syntactically invalid after a structural edit ("fn ") — nothing was written

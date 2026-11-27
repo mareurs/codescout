@@ -823,7 +823,7 @@ impl CodeScoutServer {
                 return Err(crate::tools::RecoverableError::with_hint(
                     "ack handle is for an out-of-scope write, not a refusal that a pin or an overwrite answers",
                     format!(
-                        "Pass it as the path: {tool_name}(path=\"{handle}\"). `ack` replays a write that a read-only activation, the worktree guard or an existing path refused."
+                        "Pass it as the path: {tool_name}(path=\"{handle}\"). `ack` replays a write that a read-only activation or an existing path refused."
                     ),
                 ));
             }
@@ -2300,29 +2300,6 @@ impl CodeScoutServer {
                 // docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md.
                 let family = crate::usage::db::normalize_err_family(&req.name, &e.to_string());
                 let mut result = route_tool_error(e);
-                // The worktree write guard refuses inside the tool, which never sees the input,
-                // so the handle is minted here, where the kept input is. The remedy the guard
-                // names is a `workspace=<root>` pin; `ack` replays it without the payload.
-                // Matched on the family because the guard's text is already pinned to it by
-                // `normalize_err_family` and its tests; a pinned call is never refused by this
-                // guard, so `workspace_override` is `None` here by construction.
-                // docs/issues/archive/2026-11-08-worktree-write-guard-refusal-makes-the-agent-resend-the-whole-write.md
-                if family == Some("worktree_activate_required") && ctx.workspace_override.is_none()
-                {
-                    if let Ok(root) = self.agent.require_project_root_for(None).await {
-                        let handle = self.output_buffer.store_pin_replayable_write(
-                            req.name.to_string(),
-                            input_for_record.clone(),
-                            root,
-                        );
-                        result.content.push(crate::tools::guide_emit::trailing_block(format!(
-                            "Nothing was written, and this call's input is kept. To make the write \
-                             to the main repo for this one call, without changing the session, call \
-                             {}(ack=\"{handle}\") and send nothing else.",
-                            req.name
-                        )));
-                    }
-                }
                 if let Some(text) =
                     family
                         .and_then(crate::prompts::refusal_predicate)
@@ -19299,10 +19276,6 @@ mod protected_config_write_tests;
 #[cfg(test)]
 #[path = "server/read_only_ack_tests.rs"]
 mod read_only_ack_tests;
-
-#[cfg(test)]
-#[path = "server/worktree_ack_tests.rs"]
-mod worktree_ack_tests;
 
 #[cfg(test)]
 #[path = "server/overwrite_ack_tests.rs"]

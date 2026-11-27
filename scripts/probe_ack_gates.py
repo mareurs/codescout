@@ -35,6 +35,9 @@ WAYS THIS MEASUREMENT RETURNS A PLAUSIBLE NUMBER INSTEAD OF AN ERROR
     `codescout_sha` before reading it. A handle
     redeemed after the retention sweep, or by a server whose row was not recorded, also reads as
     not redeemed. The rate is a floor, and for the write gates it is not a measurement.
+  - The `worktree` gate no longer exists in a binary built from the 2026-11-27 change that stops
+    refusing writes when linked worktrees exist: its rows are history. Count it only on rows of
+    older binaries.
   - An override sent up front (`acknowledge_risk=true`, `force=true`, `overwrite=true`) never
     makes a held row, so the guard never shows. Those are counted apart, as `sent up front`.
   - Retention sweeps old rows; every count is a floor of the window the database still holds.

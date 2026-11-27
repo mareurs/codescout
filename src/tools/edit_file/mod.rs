@@ -566,8 +566,6 @@ impl Tool for EditFile {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
-        super::guard_worktree_write_for_target(ctx, &input, super::WorktreeWriteTarget::File)
-            .await?;
         let input = super::maybe_replay_ack(ctx, input, "edit_file").await?;
         let path = super::require_str_param_or_hint(
             &input,
@@ -720,17 +718,26 @@ impl Tool for EditFile {
             }
 
             // All edits passed — write once (atomic to prevent corruption on crash).
-            // A batch that leaves the file unable to parse is still written, with a warning: the
-            // single edit does the same, and a refusal here would discard the other edits.
-            // A structural edit that left a parse error behind rejects the whole batch with
-            // nothing written, as `edit_code` does. Any other batch is written and warned about.
+            // A batch that holds a structural edit and leaves a parse error behind that the file
+            // did not have is rejected with nothing written, as `edit_code` does. Any other batch
+            // that leaves the file unable to parse is written with a warning, as a single edit is.
+            // The parse error belongs to the batch, not to one edit: with several structural
+            // edits the message names the first and says how many there are.
             if let Some(&(first_idx, keyword)) = structural.first() {
                 if parse_error_introduced(path, &original, &content) {
                     let old_s = edits_arr[first_idx]["old_string"].as_str().unwrap_or("");
                     let new_s = edits_arr[first_idx]["new_string"].as_str().unwrap_or("");
                     let refusal = structural_syntax_refusal(keyword, infer_edit_hint(old_s, new_s));
+                    let which = if structural.len() == 1 {
+                        format!("edit[{first_idx}]")
+                    } else {
+                        format!(
+                            "{} structural edits in this batch (the first is edit[{first_idx}])",
+                            structural.len()
+                        )
+                    };
                     return Err(super::RecoverableError::with_hint(
-                        format!("edit[{first_idx}]: {}", refusal.message),
+                        format!("{which}: {}", refusal.message),
                         refusal.hint().unwrap_or("").to_string(),
                     )
                     .into());

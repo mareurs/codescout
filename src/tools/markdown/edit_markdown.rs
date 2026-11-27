@@ -1525,7 +1525,7 @@ pub(crate) const LONG_DOCS: &str =
      **Common footgun:** reaching for `action=\"replace\"` when you meant `action=\"insert_after\"`. `replace` destroys the existing body; `insert_after` adds adjacent without loss. Verify-after-edit with `read_file(path, heading=\"...\")` on any non-trivial mutation.";
 
 /// Heading-addressed markdown edit. Reached through `edit_file`, which has already run
-/// `guard_worktree_write` and `maybe_replay_ack` and decided the call is markdown grammar.
+/// `maybe_replay_ack` and decided the call is markdown grammar.
 pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
     let path = crate::tools::require_str_param_or_hint(
         &input,

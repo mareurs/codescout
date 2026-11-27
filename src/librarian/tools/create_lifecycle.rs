@@ -50,7 +50,7 @@ fn refuse(text: impl Into<String>) -> anyhow::Error {
 }
 
 /// The checks of an entry create that read no file and no catalog. `create::parse_args` runs them,
-/// so `preflight` refuses a malformed entry call with its own error, ahead of the worktree guard.
+/// so `preflight` refuses a malformed entry call with its own error before the call resolves.
 pub(super) fn check_args(collection: &str, a: &Args) -> Result<()> {
     entry_args(collection, a).map(|_| ())
 }
@@ -332,8 +332,8 @@ struct CollectionArgs<'a> {
 }
 
 /// The checks of a collection create that read no file and no catalog. `create::parse_args` runs
-/// them, so `preflight` refuses a malformed collection call with its own error, ahead of the
-/// worktree guard and without asking for the `body` a plain create needs.
+/// them, so `preflight` refuses a malformed collection call with its own error before the
+/// call resolves and without asking for the `body` a plain create needs.
 pub(super) fn check_collection_args(a: &Args) -> Result<()> {
     collection_args(a).map(|_| ())
 }

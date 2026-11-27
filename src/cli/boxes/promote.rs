@@ -680,6 +680,7 @@ async fn deliver(
                 body: &body,
                 status: None,
                 fields: None,
+                tags: &[],
             };
             let (created, used) = match file_entry(door, to, &new).await {
                 Ok(created) => (created, title.to_string()),

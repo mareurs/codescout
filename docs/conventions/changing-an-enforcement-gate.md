@@ -78,7 +78,7 @@ matter for a gate change:
 
 | Question | Instrument |
 |---|---|
-| Would a proposed check have refused real past commits? | `python3 docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py --script <hook> --paths <dirs> --since <date> --jobs 16`. The older `python3 scripts/probe-backticked-count.py --replay` is the ledger-specific worked example |
+| Would a proposed check have refused real past commits? | `python3 docs/boxes/quality/probes/files/2026-11-26-would-a-changed-commit-hook-have-refused-real-past-commits/probe-hook-replay.py --script <hook> --paths <dirs> --since <date> --jobs 16`. The older `python3 docs/boxes/quality/probes/files/2026-11-26-would-a-check-on-backticked-counts-in-the-clusters-ledger/probe-backticked-count.py --replay` is the ledger-specific worked example |
 | Does the guard detect the defect it names? | `./scripts/mutation-probe.sh --file <p> --find '<literal>' --replace '<literal>' -- <test cmd>` |
 | How often does a gate refuse, and what would unblock it? | `python3 docs/boxes/quality/probes/files/2026-11-26-which-guard-change-would-unblock-each-command-the-il-3-gate/probe_il3_refusals.py` |
 

@@ -1196,10 +1196,9 @@ fn is_probe_pool_slot(worktree_root: &Path) -> bool {
 ///
 /// **The mutation-probe pool is not counted.** `scripts/mutation-probe.sh` keeps
 /// `<repo>.worktrees/mutation-slot-N` trees PERMANENTLY, so on this checkout the list was never
-/// empty: every session's unpinned reads carried the worktree notice and, after each reconnect,
-/// every write was refused until `activate` was called, when no worktree anybody works in existed.
-/// Both guards exist to stop a caller reading or writing the wrong TREE, and a probe slot is
-/// tooling no one opens as a workspace. A real scratch worktree is still listed, whatever it is
+/// empty, and every caller of this function (the write annotation `wrote_to`, the symbol and
+/// overview notices, the LSP init options) would have reported worktrees when no worktree
+/// anybody works in existed. A probe slot is tooling no one opens as a workspace. A real scratch worktree is still listed, whatever it is
 /// called; see [`is_probe_pool_slot`] for how narrow the skip is.
 /// docs/issues/archive/2026-09-30-the-worktree-read-notice-still-names-list-0-as-the-tree-to-activate.md
 pub fn list_git_worktrees(project_root: &Path) -> Vec<PathBuf> {
@@ -4694,9 +4693,8 @@ mod tests {
     }
 
     /// The mutation-probe pool keeps `mutation-slot-N` worktrees PERMANENTLY, so counting them
-    /// made every session's reads carry the worktree notice and every post-reconnect write be
-    /// refused ("git worktrees detected but workspace(activate) has not been called") when no
-    /// worktree anybody works in existed. They are tooling, not workspaces.
+    /// made every caller of `list_git_worktrees` report worktrees when no worktree anybody works
+    /// in existed. They are tooling, not workspaces.
     #[test]
     fn list_git_worktrees_skips_the_mutation_probe_pool() {
         let repo = tempfile::tempdir().unwrap();
@@ -10913,7 +10911,7 @@ EOF"#;
     }
 }
 /// The `.git` pointer file and the `gitdir` files under `.git/worktrees/` are read by the
-/// worktree guards on tool calls; none of them is guaranteed to be a regular file.
+/// worktree detection on tool calls; none of them is guaranteed to be a regular file.
 /// docs/issues/2026-10-20-reads-of-repository-files-that-remain-unbounded-after-the-config-loader-fix.md
 #[cfg(all(test, unix))]
 mod git_pointer_read_tests {
