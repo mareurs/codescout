@@ -2903,3 +2903,145 @@ async fn a_lineage_past_the_cap_fails_the_reindex_and_leaves_the_row() {
         "a lineage past the cap was half-elided"
     );
 }
+
+/// R4-3b, a KNOWN LIMIT kept as an expected failure: the window fork's own event is immutable
+/// (events are append-only by contract) and keeps the pre-fix values; deleting the row it hangs on
+/// cascades it, and the events delete trigger copies its payload into the audit trail. The
+/// operator remedy is in the issue (Review round 4).
+#[tokio::test]
+#[should_panic(expected = "the window fork's payload reached the trail")]
+async fn known_gap_deleting_a_window_forks_row_copies_its_payload_into_the_trail() {
+    let (_tmp, ctx, _id, _w, m) = window_fork().await;
+    crate::librarian::indexer::index_repo_sync(
+        &ctx.catalog.lock(),
+        &rules(),
+        &m,
+        &globset::GlobSet::empty(),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
+    let cat = ctx.catalog.lock();
+    let shadow: String = cat
+        .conn
+        .query_row(
+            "SELECT artifact_id FROM events WHERE kind = 'worktree_fork'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    cat.conn
+        .execute("DELETE FROM artifact WHERE id = ?1", [&shadow])
+        .unwrap();
+    let copied: i64 = cat
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM catalog_audit WHERE tbl = 'events' AND op = 'delete' \
+             AND instr(payload, ?1) > 0",
+            [MARK],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(copied, 0, "the window fork's payload reached the trail");
+}
+
+/// The pre-fix main row (stored fields from the target, history so it is kept) and a worktree
+/// session's write to it IN THE WINDOW, which forks it. Returns the context, the main id, the
+/// worktree root and the main root.
+async fn window_fork() -> (tempfile::TempDir, ToolContext, String, PathBuf, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = std::fs::canonicalize(tmp.path()).unwrap();
+    let m = project(&b);
+    target(&b.join("out"));
+    ln(b.join("out/x.md"), &m.join("docs/x.md"));
+    let w = m.join(".worktrees/feat");
+    std::fs::create_dir_all(w.join("docs")).unwrap();
+    std::fs::write(w.join(".git"), "gitdir: ../../.git/worktrees/feat\n").unwrap();
+    ln(b.join("out/x.md"), &w.join("docs/x.md"));
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_rules(rules())
+        .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
+        .with_current_project(Arc::new(
+            crate::librarian::current_project::CurrentProject {
+                abs_path: w.clone(),
+                git_root: w.clone(),
+                main_root: Some(m.clone()),
+                umbrella: None,
+            },
+        ))
+        .build();
+    let id = seed(&ctx, &m.join("docs/x.md"), Some(&format!("{MARK} title")));
+    ctx.catalog
+        .lock()
+        .conn
+        .execute(
+            "UPDATE artifact SET topic = ?2 WHERE id = ?1",
+            rusqlite::params![id, format!("{MARK}topic")],
+        )
+        .unwrap();
+    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, json!({"note": "mine"}))).unwrap();
+    // A fork of the main row, as a worktree session's write recorded it before writers stopped forking.
+    {
+        let cat = ctx.catalog.lock();
+        let main_row = artifact::get(&cat, &id).unwrap().unwrap();
+        let shadow = super::worktree::test_support::seed_shadow(&cat, &ctx, &id);
+        super::worktree::test_support::seed_fork_event(&cat, &shadow, &main_row);
+    }
+    (tmp, ctx, id, w, m)
+}
+
+/// R5-8: the operator remedy for an existing window-fork event, as the issue states it (run with
+/// the MCP server stopped). Deleting the event writes a delete image holding its payload; that
+/// image is then rewritten IN PLACE, as `elide_values` does, so the trail keeps every `seq`.
+#[tokio::test]
+async fn the_window_fork_remedy_rewrites_the_audit_payload_in_place() {
+    let (_tmp, ctx, _id, _w, _m) = window_fork().await;
+    let cat = ctx.catalog.lock();
+    let fork: String = cat
+        .conn
+        .query_row(
+            "SELECT id FROM events WHERE kind = 'worktree_fork'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let rows_before: i64 = cat
+        .conn
+        .query_row("SELECT COUNT(*) FROM catalog_audit", [], |r| r.get(0))
+        .unwrap();
+    // The issue's steps 2 and 3, verbatim but for the id.
+    cat.conn
+        .execute_batch(&format!(
+            "DELETE FROM events WHERE id = '{fork}';\n\
+             UPDATE catalog_audit SET payload = json_set(payload, '$.payload', \
+             json('{{\"elided\":\"read-door\"}}')) WHERE tbl = 'events' AND op = 'delete' \
+             AND row_id = '{fork}';"
+        ))
+        .unwrap();
+    let rows_after: i64 = cat
+        .conn
+        .query_row("SELECT COUNT(*) FROM catalog_audit", [], |r| r.get(0))
+        .unwrap();
+    let (max_seq, count): (i64, i64) = cat
+        .conn
+        .query_row("SELECT MAX(seq), COUNT(*) FROM catalog_audit", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(
+        rows_after,
+        rows_before + 1,
+        "the delete image is kept, not removed"
+    );
+    assert_eq!(max_seq, count, "no seq gap");
+    let leaking: i64 = cat
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM catalog_audit WHERE tbl = 'events' AND instr(payload, ?1) > 0",
+            [MARK],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(leaking, 0, "the fork payload is still in the trail");
+}

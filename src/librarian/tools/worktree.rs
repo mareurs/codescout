@@ -155,6 +155,43 @@ pub(crate) mod test_support {
         id
     }
 
+    /// Seeds the `worktree_fork` event of a shadow, as a fork recorded it: the main row's fields
+    /// (`base_frontmatter`) and its augmentation params (`base_params`) at fork time. Catalogs
+    /// made before writers stopped forking hold such events, and their audit trigger and cascade
+    /// are still live; the tests of those paths seed them here.
+    pub(crate) fn seed_fork_event(
+        cat: &Catalog,
+        shadow_id: &str,
+        main_row: &artifact::ArtifactRow,
+    ) {
+        let base_aug = augmentation::get(cat, &main_row.id).unwrap();
+        crate::librarian::catalog::events::insert(
+            cat,
+            &crate::librarian::catalog::events::EventRow {
+                id: ulid::Ulid::new().to_string(),
+                artifact_id: shadow_id.to_string(),
+                kind: "worktree_fork".into(),
+                payload: serde_json::json!({
+                    "main_id": main_row.id,
+                    "branch": serde_json::Value::Null,
+                    "base_params": base_aug.as_ref()
+                        .and_then(|a| serde_json::from_str::<serde_json::Value>(&a.params).ok()),
+                    "base_frontmatter": {
+                        "status": main_row.status, "title": main_row.title,
+                        "tags": main_row.tags, "topic": main_row.topic,
+                        "time_scope": main_row.time_scope, "owners": main_row.owners,
+                    },
+                })
+                .to_string(),
+                anchor_commit: None,
+                head_commit: None,
+                author: Some("worktree-overlay".into()),
+                created_at: chrono::Utc::now().timestamp_millis(),
+            },
+        )
+        .unwrap();
+    }
+
     /// Seeds the overlay state a read-side test needs for the main row `main_id`, as the session
     /// `ctx` (a linked worktree) sees it, and returns the shadow's id: the shadow row at the same
     /// relative path under the worktree root (copied from the main row, `created_at` and
