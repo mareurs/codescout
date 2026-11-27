@@ -29,6 +29,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
         super::deser_error(e, "gather", "doc(action=\"gather\") requires 'id'", "e.g. doc(action=\"gather\", id=\"<key>\"). To list stale augmented artifacts instead, call doc(action=\"list_stale\"), which needs no id.")
     })?;
+    // A checkout that has not opted in is refused before the old catalog is read.
+    super::derived_checkout_for_read(ctx)?;
 
     let (has_row, aug_row) = {
         let cat = ctx.catalog.lock();

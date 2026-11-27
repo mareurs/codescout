@@ -626,6 +626,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // above), not on where an unspecified query starts.
     let (effective_scope, scope_fallback) =
         resolve_scope(a.scope, current, UmbrellaPolicy::Literal, Scope::Project)?;
+    // A checkout that has not opted in is refused here, before any read of the old catalog
+    // (`derived_checkout_for_read`), at scope `project` and `repo`.
+    let read_checkout = if matches!(effective_scope, Scope::Project | Scope::Repo) {
+        crate::librarian::tools::derived_checkout_for_read(ctx)?
+    } else {
+        None
+    };
     // Entry-grain anchor (Layer 4). Returns `None` for anything that does not resolve to
     // a Statement, so every file-grain anchor falls through to the path below with its
     // behaviour untouched — the requirement holds by construction, not by regression test.
@@ -678,8 +685,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // E5a-R9: a topic at scope `project` takes its candidates from the checkout's derived vectors
     // when the call reads the checkout's derived index and has a derived vector store and an
     // embedder (the gate `find` uses for its semantic page). Every other call stays on the old
-    // catalog, unchanged, a checkout whose opt-in git cannot read among them. Decided before any
-    // catalog lock is taken: the derived call awaits.
+    // catalog, unchanged. A checkout that has not opted in, or whose opt-in git cannot read, was
+    // refused at the entry. Decided before any catalog lock is taken: the derived call awaits.
     let mut derived_without_old_id: Option<usize> = None;
     let derived_candidate_ids: Option<Vec<String>> = match (&topic_vec, a.anchor_id.is_none()) {
         (Some(vec), true)
@@ -687,7 +694,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 && ctx.derived_vectors.is_some()
                 && ctx.embedding.is_some() =>
         {
-            match crate::librarian::tools::derived_checkout_for_semantic(ctx) {
+            match read_checkout {
                 Some(project) => {
                     let archived_clause = if a.include_archived {
                         None

@@ -323,8 +323,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // A checkout that reads its derived index (E4d-R5): the index derives every citation edge from
     // the files, so `write=true` has no rows to write and is refused, and the report reads the
-    // index's edges for this checkout alone. Every other repository keeps the scanner below.
-    if let Some(project) = super::derived_checkout(ctx)? {
+    // index's edges for this checkout alone. A checkout that has not opted in is refused
+    // (`derived_checkout_for_read`); the scanner below runs for a context that does not read derived.
+    if let Some(project) = super::derived_checkout_for_read(ctx)? {
         if args.write {
             return Err(LibrarianRecoverableError::new(
                 derived_report::WRITE_REFUSAL,

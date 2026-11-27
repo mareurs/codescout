@@ -1793,8 +1793,8 @@ mod with_a_doc_tool {
     }
 
     /// R5, R1 (E7c-1): a box write in a linked worktree of a checkout that has not opted in is
-    /// refused: `add` by the guard of the nested `doc` write, with the line to commit, `now` by the
-    /// read of its entry (a checkout that has not opted in reads the old catalog). Nothing is
+    /// refused: `add` by the guard of the nested `doc` write, with the line to commit; `now`,
+    /// `edit` and `close` by the read of their entry (`derived_checkout_for_read`). Nothing is
     /// written: no file changes in either checkout and no derived index is made. The checkout's
     /// derived catalog is ignored only through `.git/info/exclude`, so the guard reads the
     /// committed `.gitignore`, not what git ignores.
@@ -1825,29 +1825,29 @@ mod with_a_doc_tool {
         let wt_files = box_files(&wt);
 
         for (input, guard_speaks, says) in [
-            // `now` reads the entry first, and a checkout that has not opted in reads the old
-            // catalog, so the refusal is the read's, not the guard's. Its text is pinned: a
-            // box read that moves to the derived index changes it, and this test must then go red.
+            // `now`, `edit` and `close` read the entry first, and a read of a checkout that has not
+            // opted in is refused with the line to commit (`derived_checkout_for_read`), the
+            // write guard's text with the verb of a read.
             (
                 json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
-                false,
-                "no catalogued document",
+                true,
+                "has not opted in",
             ),
             (
                 json!({
                     "action": "edit", "box": "notes", "subject": "Lock wait",
                     "new_title": "Lock timing"
                 }),
-                false,
-                "no catalogued document",
+                true,
+                "has not opted in",
             ),
             (
                 json!({
                     "action": "close", "box": "notes", "subject": "Lock wait",
                     "status": "done", "content": "c"
                 }),
-                false,
-                "no catalogued document",
+                true,
+                "has not opted in",
             ),
             (
                 json!({

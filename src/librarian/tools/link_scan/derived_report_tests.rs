@@ -27,10 +27,11 @@ fn row(root: &Path, rel: &str) -> ArtifactRow {
         .build()
 }
 
-/// A context over `root` that WOULD read the derived index (`with_derived_reads`), its old
-/// catalog holding `rows`: on a repository that has not opted in, `derived_checkout` is `None` and
-/// every read takes the old path.
-fn checkout_ctx(root: &Path, rows: &[ArtifactRow]) -> ToolContext {
+/// A context over `root` that does not read the derived index (`DerivedSource::Absent`), its old
+/// catalog holding `rows`: the old scanner's context, which no production context is (a checkout
+/// that has not opted in is refused, `derived_checkout_for_read`). The old scanner goes with
+/// `DerivedSource::Absent`.
+fn old_scanner_ctx(root: &Path, rows: &[ArtifactRow]) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
     for r in rows {
         crate::librarian::catalog::artifact::upsert(&cat, r).unwrap();
@@ -41,7 +42,6 @@ fn checkout_ctx(root: &Path, rows: &[ArtifactRow]) -> ToolContext {
             path: root.to_path_buf(),
         })
         .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
         .build()
 }
 
@@ -100,7 +100,7 @@ async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy_and_writ
     let pair = scanned_pair(&old_root);
     let files: Vec<(&str, &str)> = pair.iter().map(|(r, t)| (r.as_str(), t.as_str())).collect();
     committed_checkout(&old_root, &files);
-    let old_ctx = checkout_ctx(
+    let old_ctx = old_scanner_ctx(
         &old_root,
         &[row(&old_root, "docs/a.md"), row(&old_root, "docs/b.md")],
     );
@@ -410,7 +410,7 @@ async fn link_scan_on_the_old_path_is_unchanged() {
     let pair = scanned_pair(&root);
     let files: Vec<(&str, &str)> = pair.iter().map(|(r, t)| (r.as_str(), t.as_str())).collect();
     committed_checkout(&root, &files);
-    let ctx = checkout_ctx(&root, &[row(&root, "docs/a.md"), row(&root, "docs/b.md")]);
+    let ctx = old_scanner_ctx(&root, &[row(&root, "docs/a.md"), row(&root, "docs/b.md")]);
     assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
     let rooted = |v: &Value| {
         serde_json::to_string(v)
@@ -544,7 +544,7 @@ async fn the_guide_delivered_to_link_scan_says_what_the_derived_path_does() {
     let tmp = tempfile::tempdir().unwrap();
     let old_root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
     committed_checkout(&old_root, &[("docs/a.md", "# A\n\nSee Z-1.\n")]);
-    let old_ctx = checkout_ctx(&old_root, &[row(&old_root, "docs/a.md")]);
+    let old_ctx = old_scanner_ctx(&old_root, &[row(&old_root, "docs/a.md")]);
     assert!(
         derived_checkout(&old_ctx).unwrap().is_none(),
         "precondition"

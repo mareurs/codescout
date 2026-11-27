@@ -1622,6 +1622,7 @@ fn a_traceback_row_holds_the_end_of_stderr() {
 #[test]
 fn the_py_process_a_box_starts_writes_no_py_row() {
     let fx = fixture();
+    opt_in(&fx);
     box_with_verb(
         &fx,
         "file",
@@ -6824,10 +6825,14 @@ fn hand_written_entry(fx: &Fixture) -> String {
     key.to_string()
 }
 
-// mutation: drop the `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs`;
-// the refusal is then the catalog's bare `unknown artifact id`.
+// E7e-1: an entry file of a checkout that has not opted in is read through the derived index only,
+// so `now`, `edit` and `close` on it are refused with the line to commit and write nothing. (The
+// `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs` answers a context
+// that does not read derived, which no production context is.)
+// mutation: drop the `derived_checkout_for_read` call of `get_derived::subject`; the entry is then
+// read from the old catalog.
 #[test]
-fn core_now_edit_and_close_on_an_entry_file_with_no_catalog_row_name_the_catalog_and_reindex() {
+fn core_now_edit_and_close_on_an_entry_file_of_a_checkout_that_has_not_opted_in_are_refused() {
     let fx = fixture();
     residuals_box(&fx);
     let key = hand_written_entry(&fx);
@@ -6860,12 +6865,8 @@ fn core_now_edit_and_close_on_an_entry_file_with_no_catalog_row_name_the_catalog
         let first = stdout.lines().next().unwrap();
         assert!(first.starts_with("NOT DONE — "), "{stdout}");
         assert!(
-            first.contains("has no catalog row") && first.contains(&entry_rel(&key)),
+            first.contains("has not opted in") && first.contains("/.codescout/derived.db*"),
             "{stdout}"
-        );
-        assert!(
-            stdout.contains("librarian(action=\"reindex\")"),
-            "the hint names the repair: {stdout}"
         );
         assert_eq!(residuals_files(&fx), before, "nothing was written");
     }
@@ -10204,7 +10205,8 @@ fn a_box_add_in_a_linked_worktree_of_an_opted_in_checkout_writes_the_worktrees_f
 }
 
 /// R5, R1 (E7c-1): a box write in a linked worktree of a checkout that has not opted in is
-/// refused by the guard of the nested `doc` write, with the line to commit, and writes nothing:
+/// refused, `add` by the guard of the nested `doc` write and `now`, `edit` and `close` by the read
+/// of their entry, with the line to commit, and writes nothing:
 /// no file changes in either checkout and no derived index is left. The checkout ignores the
 /// index only through `.git/info/exclude`, which is no opt-in.
 // mutation: `derived_checkout(ctx)?.or(ctx.current_project.as_deref())` in
@@ -10231,26 +10233,26 @@ fn a_box_write_in_a_linked_worktree_of_a_checkout_that_has_not_opted_in_is_refus
             true,
             "has not opted in",
         ),
-        // `now` reads its entry first, and a checkout that has not opted in reads the old catalog,
-        // so the refusal is the read's, not the guard's. Its text is pinned: a box read that
-        // moves to the derived index changes it, and this test must then go red.
+        // `now`, `edit` and `close` read their entry first, and a read of a checkout that has not
+        // opted in is refused with the line to commit (`derived_checkout_for_read`): the write
+        // guard's text with the verb of a read.
         (
             "now",
             vec!["l", "now", "retries", r#"{"text": "measuring"}"#],
-            false,
-            "no catalogued document",
+            true,
+            "has not opted in",
         ),
         (
             "edit",
             vec!["l", "edit", "retries", "--old", "retries", "--new", "x"],
-            false,
-            "no catalogued document",
+            true,
+            "has not opted in",
         ),
         (
             "close",
             vec!["l", "close", "retries", "fixed"],
-            false,
-            "no catalogued document",
+            true,
+            "has not opted in",
         ),
     ] {
         let out = boxed_at(&fx, &wt, None, &args);

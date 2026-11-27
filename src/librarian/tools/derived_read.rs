@@ -11,7 +11,7 @@ use rusqlite::Connection;
 
 use super::doc_ref::{old_id_for, old_ids, resolve_for_read, OldIds, ReadResolution, ReadTarget};
 use super::get_derived::{read_fresh, refuse_unless_recoverable};
-use super::{derived_checkout, ToolContext};
+use super::ToolContext;
 use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
@@ -45,7 +45,7 @@ pub(super) async fn with_subject<T: Send + 'static>(
     id: &str,
     read: impl FnOnce(&Fresh, &ReadTarget, &OldIds) -> Result<T> + Send + 'static,
 ) -> Result<Read<T>> {
-    let Some(project) = derived_checkout(ctx)? else {
+    let Some(project) = super::derived_checkout_for_read(ctx)? else {
         return Ok(Read::OldCatalog(id.to_string()));
     };
     let fresh = read_fresh(project, Ok).await?;

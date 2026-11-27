@@ -177,8 +177,7 @@ pub enum DerivedSource {
 ///
 /// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
 /// for any other reason is a recoverable refusal that names no absolute path, never a switch to
-/// the old catalog; a semantic read ([`derived_checkout_for_semantic`]) reads that error as the
-/// old path instead. Takes no catalog
+/// the old catalog. Takes no catalog
 /// lock. The opt-in itself is [`opted_in`], which the members of a wider scope share (E4b2-R9).
 ///
 /// [`IGNORE_LINE`]: crate::librarian::derived::guard::IGNORE_LINE
@@ -689,30 +688,46 @@ pub(crate) fn derived_checkout_for_write(
          (activate one, or pass `workspace=<repository>`), then repeat the call"
             .to_string()
         } else {
-            format!(
-            "this checkout has not opted in to the derived index, and `doc` writes go to its files \
-             and its derived index; commit the line `{}` in `.gitignore`, then repeat the call",
-            crate::librarian::derived::guard::IGNORE_LINE
-        )
+            not_opted_in_refusal("writes go to its files and its derived index")
         },
     ))
 }
 
-/// The project whose derived vectors a semantic read takes (`find` with `semantic`, `context` with
-/// a `topic`): [`derived_checkout`], with an error (git cannot open the repository, or read its
-/// `HEAD` or committed `.gitignore`) logged and read as not derived. The call then answers on the
-/// old catalog's semantic path, as for a checkout that has not opted in, where a refusal would
-/// leave the caller with no answer at all.
-pub(crate) fn derived_checkout_for_semantic(
+/// The project a librarian read of `ctx` takes its answer from, and the one place a read learns
+/// that its checkout has not opted in:
+///
+/// - `Ok(Some(project))`: the context reads derived and the checkout has opted in
+///   ([`derived_checkout`]).
+/// - `Ok(None)`: the context does not read the derived index (`DerivedSource::Absent`, a test's)
+///   or there is no current project; the caller keeps its own handling of both.
+/// - `Err`: the context reads derived, a project exists and its checkout has not opted in; a
+///   recoverable refusal that names the line to commit and no absolute path, returned before the
+///   call reads the old catalog. A git error while reading the opt-in is [`derived_checkout`]'s own
+///   refusal, unchanged.
+///
+/// Its refusal and [`derived_checkout_for_write`]'s share one text ([`not_opted_in_refusal`]).
+pub(crate) fn derived_checkout_for_read(
     ctx: &ToolContext,
-) -> Option<&crate::librarian::current_project::CurrentProject> {
-    match derived_checkout(ctx) {
-        Ok(project) => project,
-        Err(e) => {
-            tracing::warn!("a semantic read takes the old catalog's vectors: {e:#}");
-            None
-        }
+) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+    if let Some(project) = derived_checkout(ctx)? {
+        return Ok(Some(project));
     }
+    if ctx.derived == DerivedSource::Checkout && ctx.current_project.is_some() {
+        return Err(LibrarianRecoverableError::new(not_opted_in_refusal(
+            "reads come from its derived index",
+        )));
+    }
+    Ok(None)
+}
+
+/// What, why and where instead of a checkout that has not opted in: `goes` says why the verb needs
+/// the derived index (the write twin's and the read twin's text differ only here).
+fn not_opted_in_refusal(goes: &str) -> String {
+    format!(
+        "this checkout has not opted in to the derived index, and `doc` {goes}; commit the line \
+         `{}` in `.gitignore`, then repeat the call",
+        crate::librarian::derived::guard::IGNORE_LINE
+    )
 }
 
 /// The names a write result shows on the derived path of `project` for the document it wrote at
@@ -1107,6 +1122,10 @@ mod lifecycle_update_tests;
 /// The write guard: a write needs an opted-in checkout and is refused with the line to commit.
 #[cfg(test)]
 mod write_guard_tests;
+
+/// The read gate: a read needs an opted-in checkout and is refused with the line to commit.
+#[cfg(test)]
+mod read_gate_tests;
 
 /// The derived arm of `doc(update)`: the file, the row at its path, the worktree, `field_patch`.
 #[cfg(test)]

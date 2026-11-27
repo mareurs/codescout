@@ -943,6 +943,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     )?;
 
     let current = ctx.current_project.as_deref();
+    // A checkout that has not opted in is refused here, before the old catalog is read for the
+    // worktree overlay or the page (`derived_checkout_for_read`): a structured and a semantic
+    // `find` at scope `project` or `repo` read this checkout's derived index and its vector store.
+    let read_checkout = if matches!(effective_scope, Scope::Project | Scope::Repo) {
+        super::derived_checkout_for_read(ctx)?
+    } else {
+        None
+    };
     let exclude_worktrees: Vec<String> = {
         let cat = ctx.catalog.lock();
         crate::librarian::tools::worktree::overlay_exclusions(&cat, current)?
@@ -962,26 +970,20 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `scoped_filter`: the scope's `abs_path` prefixes and worktree exclusion describe the old
     // catalog's rows, and the index holds this checkout's documents only. Built here, before any
     // catalog lock is taken: a refresh can take seconds (E4a-R20).
-    let derived_project =
-        if a.semantic.is_none() && matches!(effective_scope, Scope::Project | Scope::Repo) {
-            super::derived_checkout(ctx)?
-        } else {
-            None
-        };
+    let derived_project = read_checkout.filter(|_| a.semantic.is_none());
     // E5a-R6: a semantic `find` at scope `project` or `repo` reads the checkout's vector store beside
     // its derived index when the call reads that index and has a derived vector store and an
     // embedder. A semantic call at scope `umbrella` or `all` reads the members' stores
     // (`semantic_members`, below), and every other one (a context without all three) stays on the
-    // old catalog, unchanged. A checkout whose store lacks vectors answers from what it
-    // has, with its coverage: never from the old catalog. A checkout whose opt-in git cannot read
-    // takes the old path too, as one that has not opted in. Decided before any catalog lock is
-    // taken.
+    // old catalog, unchanged. A checkout whose store lacks vectors answers from what it has, with
+    // its coverage: never from the old catalog. A checkout that has not opted in, or whose opt-in
+    // git cannot read, was refused above. Decided before any catalog lock is taken.
     let derived_semantic = if semantic_vec.is_some()
         && matches!(effective_scope, Scope::Project | Scope::Repo)
         && ctx.derived_vectors.is_some()
         && ctx.embedding.is_some()
     {
-        super::derived_checkout_for_semantic(ctx)
+        read_checkout
     } else {
         None
     };

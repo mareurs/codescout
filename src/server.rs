@@ -11078,12 +11078,13 @@ mod tests {
         // pinned to a foreign workspace silently returned the SESSION project's
         // rows (fails silent-wrong). A pinned find must scope to the pinned
         // workspace, not the default.
-        let dir_a = tempdir().unwrap();
+        // Workspace A is an opted-in checkout too: a `doc` read of one that has not opted in is
+        // refused (E7e-1), and this test is about which workspace a pinned find scopes to.
+        let (_dir_a, root_a) = crate::librarian::derived::testkit::opted_in(&[]);
         // The default (session) workspace B is an opted-in checkout: a `doc` write needs one
         // (E7c-1).
         let (_dir_b, server) = crate::server::test_support::make_opted_in_server().await;
-        std::fs::create_dir_all(dir_a.path().join(".codescout")).unwrap();
-        let root_a = std::fs::canonicalize(dir_a.path()).unwrap();
+        std::fs::create_dir_all(root_a.join(".codescout")).unwrap();
 
         // Seed ONE tracker in the session-default workspace B via an UNPINNED
         // create — unaffected by the bug, so the fixture is stable regardless of
@@ -12720,19 +12721,21 @@ mod tests {
     async fn a_hidden_action_still_reaches_its_arm_over_the_server_call_path() {
         // What only that action's handler says for these arguments: every id is a nonexistent
         // one, so each handler answers from its own lookup or its own argument check. `link`,
-        // `augment` and `rekey_prefix` answer with the write guard's refusal: the server's project
-        // has not opted in.
+        // `augment` and `rekey_prefix` answer with the write guard's refusal on a server whose
+        // project has not opted in; the five reads need an opted-in project, which a read of one
+        // that has not is refused before its handler (E7e-1).
         const OWN_ANSWER: &[(&str, &str)] = &[
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
             ("rekey_prefix", "has not opted in to the derived index"),
-            ("gather", "no augmentation for artifact"),
+            ("gather", "the old catalog has no row for the id"),
             ("link", "has not opted in to the derived index"),
-            ("graph", "\"nodes\""),
-            ("list_stale", "No stale augmented artifacts in scope."),
-            ("event_list", "\"truncated\""),
+            ("graph", "is not in this checkout's derived index"),
+            ("list_stale", "\"items\": []"),
+            ("event_list", "is not in this checkout's derived index"),
             ("augment", "has not opted in to the derived index"),
         ];
         let (_dir, server) = make_server().await;
+        let (_dir_opted, opted_server) = crate::server::test_support::make_opted_in_server().await;
         assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 8);
         assert_eq!(OWN_ANSWER.len(), 8);
         for (action, _) in crate::librarian::advertised::DOC_HIDDEN {
@@ -12741,6 +12744,11 @@ mod tests {
             if *action == "graph" {
                 args.insert("depth".into(), serde_json::json!(1));
             }
+            let server = if ["rekey_prefix", "link", "augment"].contains(action) {
+                &server
+            } else {
+                &opted_server
+            };
             let result = server
                 .call_tool_by_name("doc", serde_json::Value::Object(args))
                 .await
@@ -13236,6 +13244,9 @@ mod guide_hint_tests {
     /// See `docs/issues/2026-09-08-the-emission-byte-ceiling-measures-the-fixtures-tempdir-path-length.md`.
     async fn make_server_with_root_prefix(prefix: &str) -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
+        // The checkout has opted in: a `doc` read of one that has not is refused (E7e-1), and
+        // these tests are about the guide a `doc` call delivers.
+        opt_in(dir.path());
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
         let ws_path = dir.path().join("librarian-workspace.toml");
         std::fs::write(&ws_path, "").unwrap();
@@ -15084,7 +15095,11 @@ mod guide_hint_tests {
     /// tool handle instead of two distinct tools.
     #[tokio::test]
     async fn a_distinct_declared_shape_delivers_its_own_section_but_a_repeat_does_not() {
-        let (_dir, server) = make_server().await;
+        let (dir, server) = make_server().await;
+        // A document of the checkout for `event_list` to name: a read of a hex id the checkout's
+        // derived index lacks is refused and delivers no guide.
+        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+        std::fs::write(dir.path().join("docs/plan.md"), "# Plan\n").unwrap();
         let ctx = shared_ctx(&server);
         warm_ledger(&ctx);
         let doc = tool_by_name(&server, "doc");
@@ -15093,10 +15108,7 @@ mod guide_hint_tests {
             .await
             .unwrap();
         let first = doc
-            .call_content(
-                json!({"action": "event_list", "id": "0123456789abcdef"}),
-                &ctx,
-            )
+            .call_content(json!({"action": "event_list", "id": "plan"}), &ctx)
             .await
             .unwrap();
         // `extract_hint` only proves SOMETHING shipped — the `_guide_hint`
@@ -15116,10 +15128,7 @@ mod guide_hint_tests {
             first_guide.chars().take(400).collect::<String>()
         );
         let second = doc
-            .call_content(
-                json!({"action": "event_list", "id": "0123456789abcdef"}),
-                &ctx,
-            )
+            .call_content(json!({"action": "event_list", "id": "plan"}), &ctx)
             .await
             .unwrap();
         assert!(

@@ -655,9 +655,9 @@ async fn call_with_index_cap(
         .clone();
 
     // `Some` when this checkout has opted in to the derived index (E4d-R7): a 16-hex citation is
-    // then linted as a legacy form, not judged by the old catalog alone. A repository that has
-    // not opted in is `None` and is audited exactly as before.
-    let derived = super::derived_checkout(ctx)?;
+    // then linted as a legacy form, not judged by the old catalog alone. A checkout that has not
+    // opted in is refused here, before the old catalog is read.
+    let derived = super::derived_checkout_for_read(ctx)?;
 
     let (globs, excludes): (Vec<String>, Vec<String>) = match args.paths.clone() {
         Some(p) => (p, Vec::new()),

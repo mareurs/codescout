@@ -1157,31 +1157,28 @@ mod tests {
         (tmp, root, ctx)
     }
 
-    /// What a scan that writes does on a checkout that has not opted in: the backlog's params
-    /// write is refused (E7b-2: the backlog keeps its state as params, which no `doc` write
-    /// changes), the refusal reaches the scan's output as `tracker_error` with no `tracker_id`,
-    /// and the backlog file is as it was. The body render, which would be refused by the write
-    /// guard on this shape, is never reached: nothing here leaves a stale body without saying so.
+    /// A scan that writes on a checkout that has not opted in is refused before it reads the old
+    /// catalog or writes anything (E7e-1): the refusal names the line to commit, no `tracker_id` or
+    /// `tracker_error` is claimed (the call answers with no output), and the backlog file is as it
+    /// was. The params write of an opted-in checkout is refused by
+    /// `ensure_tracker_is_refused_because_the_backlog_is_params_and_writes_nothing`.
     #[tokio::test]
-    async fn a_scan_that_writes_on_a_checkout_that_has_not_opted_in_reports_the_refusal() {
+    async fn a_scan_that_writes_on_a_checkout_that_has_not_opted_in_is_refused_and_writes_nothing()
+    {
         let body =
             "---\nkind: tracker\ntitle: Legibility Backlog\n---\n## Backlog (auto-managed)\n";
         let (_tmp, root, ctx) = checkout_that_has_not_opted_in(body);
 
-        let out = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
+        let err = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
             .await
-            .unwrap_or_else(|e| panic!("the scan answers with the failure in its output: {e:#}"));
+            .expect_err("a scan on a checkout that has not opted in is refused");
 
-        assert_eq!(out["ok"], json!(true), "{out}");
+        let why = err
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("a recoverable refusal")
+            .message;
         assert!(
-            out.get("tracker_id").is_none(),
-            "no tracker is claimed: {out}"
-        );
-        let why = out["tracker_error"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the failure reaches the output: {out}"));
-        assert!(
-            why.contains("codescout does not write augmentation params"),
+            why.contains("has not opted in") && why.contains("/.codescout/derived.db*"),
             "{why}"
         );
         assert_eq!(

@@ -93,6 +93,7 @@ fn printed(out: &Output) -> Value {
 #[test]
 fn a_session_id_adds_the_guide_to_the_first_call_of_a_shape_only() {
     let fx = fixture(5);
+    opt_in(&fx);
     let call = |input: &Value, session: &str| {
         let dir = fx.project.path().to_str().unwrap().to_owned();
         let out = codescout(&fx, &["call", "doc", &input.to_string(), "--project", &dir])
@@ -238,6 +239,7 @@ fn an_answer_that_cannot_be_written_fails_and_says_so() {
 #[test]
 fn an_answer_for_a_reader_that_went_away_is_not_a_failure() {
     let fx = fixture(1);
+    opt_in(&fx);
     let out = door_to(&fx, &json!({"action": "find", "kind": "spec"}), gone());
     assert_eq!(
         out.status.code(),
@@ -527,6 +529,7 @@ fn a_write_waits_for_the_lock_and_names_the_holder() {
 #[test]
 fn a_read_does_not_take_the_lock() {
     let fx = fixture(1);
+    opt_in(&fx);
     let lock = hold_the_lock(fx.project.path(), "codescout:sid-beta append_entry");
     let out = door(&fx, &json!({"action": "find", "kind": "spec"}));
     assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
@@ -851,6 +854,7 @@ fn a_failed_call_is_a_failed_row() {
 #[test]
 fn the_session_id_comes_from_the_environment() {
     let fx = fixture(1);
+    opt_in(&fx);
     with_usage_db(&fx);
     let dir = fx.project.path().to_str().unwrap().to_owned();
     let input = json!({"action": "find", "kind": "spec"}).to_string();
@@ -924,6 +928,7 @@ fn calls_refused_before_the_tool_leave_no_row() {
 #[test]
 fn a_broken_usage_db_does_not_change_the_answer() {
     let fx = fixture(1);
+    opt_in(&fx);
     let input = json!({"action": "find", "kind": "spec"});
     let usage = fx.project.path().join(".codescout/usage.db");
 
@@ -999,17 +1004,17 @@ fn eight_doors_at_once_answer_and_every_row_is_written_or_reported() {
 #[test]
 fn a_door_call_from_a_linked_worktree_writes_into_the_main_checkout() {
     let fx = fixture(5);
+    opt_in(&fx);
     let main = fx.project.path();
     with_usage_db_at(main);
 
     let wt_parent = tempfile::tempdir().unwrap();
     let wt = wt_parent.path().join("wt");
+    git(
+        main,
+        &["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()],
+    );
     std::fs::create_dir_all(wt.join(".codescout")).unwrap();
-    std::fs::write(
-        wt.join(".git"),
-        format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
-    )
-    .unwrap();
     std::fs::write(
         wt.join(".codescout/project.toml"),
         "[project]\nname = \"t\"\n",
@@ -1062,6 +1067,7 @@ fn a_door_call_from_a_linked_worktree_writes_into_the_main_checkout() {
 #[test]
 fn a_door_call_for_a_sub_project_writes_into_its_own_database() {
     let fx = fixture(5);
+    opt_in(&fx);
     let root = fx.project.path();
     with_usage_db_at(root);
     let sub = root.join("crates/foo");
@@ -1118,18 +1124,18 @@ fn a_door_call_for_a_sub_project_writes_into_its_own_database() {
 #[test]
 fn a_door_call_for_a_sub_project_inside_a_linked_worktree_writes_into_its_own_database() {
     let fx = fixture(5);
+    opt_in(&fx);
     let main = fx.project.path();
     with_usage_db_at(main);
 
     let wt_parent = tempfile::tempdir().unwrap();
     let wt = wt_parent.path().join("wt");
+    git(
+        main,
+        &["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()],
+    );
     let sub = wt.join("crates/foo");
     std::fs::create_dir_all(sub.join(".codescout")).unwrap();
-    std::fs::write(
-        wt.join(".git"),
-        format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
-    )
-    .unwrap();
     std::fs::write(
         sub.join(".codescout/project.toml"),
         "[project]\nname = \"foo\"\n",
@@ -1171,6 +1177,7 @@ fn a_door_call_for_a_sub_project_inside_a_linked_worktree_writes_into_its_own_da
 #[test]
 fn a_door_call_from_a_subdirectory_writes_one_row() {
     let fx = fixture(1);
+    opt_in(&fx);
     with_usage_db(&fx);
     let sub = fx.project.path().join("docs/sub");
     std::fs::create_dir_all(&sub).unwrap();
@@ -1205,19 +1212,19 @@ fn a_door_call_from_a_subdirectory_writes_one_row() {
 #[test]
 fn a_door_call_from_a_worktree_subdirectory_lands_in_the_main_checkout() {
     let fx = fixture(5);
+    opt_in(&fx);
     let main = fx.project.path();
     with_usage_db_at(main);
 
     let wt_parent = tempfile::tempdir().unwrap();
     let wt = wt_parent.path().join("wt");
+    git(
+        main,
+        &["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()],
+    );
     let sub = wt.join("docs");
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::create_dir_all(wt.join(".codescout")).unwrap();
-    std::fs::write(
-        wt.join(".git"),
-        format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
-    )
-    .unwrap();
     std::fs::write(
         wt.join(".codescout/project.toml"),
         "[project]\nname = \"t\"\n",
@@ -1295,6 +1302,7 @@ fn a_project_without_a_usage_db_gets_none() {
 #[test]
 fn a_door_call_under_a_held_lock_answers_unchanged_and_fast() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let input = json!({"action": "find", "kind": "spec"});
 
@@ -1340,6 +1348,7 @@ fn a_door_call_under_a_held_lock_answers_unchanged_and_fast() {
 #[test]
 fn a_door_call_leaves_the_wal_in_place() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let wal = fx.project.path().join(".codescout/usage.db-wal");
     assert!(
@@ -2184,6 +2193,7 @@ fn short_form_rows_name_their_form() {
 #[test]
 fn short_form_row_lands_in_the_named_project() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let elsewhere = tempfile::tempdir().unwrap();
     let dir = fx.project.path().to_str().unwrap().to_owned();
@@ -2229,6 +2239,7 @@ fn short_form_failure_leaves_a_failed_row() {
 #[test]
 fn short_form_get_with_a_non_hex_missing_id_is_refused_as_a_key() {
     let fx = fixture(5);
+    opt_in(&fx);
     with_usage_db(&fx);
     let out = short(&fx, &["get", "definitely-not-a-real-id"], b"");
     assert_ne!(out.status.code(), Some(0));
@@ -2243,8 +2254,8 @@ fn short_form_get_with_a_non_hex_missing_id_is_refused_as_a_key() {
         "the key refusal: {stderr}"
     );
     assert!(
-        stderr.contains("librarian(action=\"reindex\")"),
-        "names the reindex repair: {stderr}"
+        stderr.contains("doc(action=\"find\") lists the keys"),
+        "names where the keys are listed: {stderr}"
     );
     let rows = usage_rows(&fx);
     assert_eq!(rows.len(), 1, "{rows:?}");

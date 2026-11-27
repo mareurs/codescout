@@ -128,7 +128,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         )?;
         match scope {
             Scope::Project | Scope::Repo => {
-                if let Some(project) = super::derived_checkout(ctx)? {
+                if let Some(project) = super::derived_checkout_for_read(ctx)? {
                     return derived_checkout_state(ctx, &a, project, scope, scope_fallback).await;
                 }
             }

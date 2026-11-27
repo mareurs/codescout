@@ -164,7 +164,10 @@ fn run_cmd(tmp: &TempDir) -> Command {
 #[test]
 fn doc_find_on_empty_catalog_returns_empty_items_json() {
     let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    opt_in(&work);
     let assert = run_cmd(&tmp)
+        .current_dir(&work)
         .args(["doc", "find", "--json"])
         .assert()
         .success();
@@ -222,6 +225,8 @@ fn doc_find_semantic_falls_back_to_codescout_embedding_model() {
 #[test]
 fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
     let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    opt_in(&work);
     // An unknown id is an ERROR, not an Ok(null). A null could not be told from an
     // artifact that exists with an empty body, so the CLI printed "no such thing"
     // and "found it, it's empty" identically — and as a SUCCESS.
@@ -233,6 +238,7 @@ fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
     // `definitely-not-a-real-id` is now resolved as a key by the dispatcher and refused with the
     // key resolver's text; the unknown-id text below is the one a 16-hex id reaches.)
     let assert = run_cmd(&tmp)
+        .current_dir(&work)
         .args(["doc", "get", "0123456789abcdef", "--json"])
         .assert()
         .failure();
@@ -241,27 +247,31 @@ fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
         err.contains("0123456789abcdef"),
         "the error must name the id it could not resolve; got: {err}"
     );
-    // Both branches, deliberately. A re-keyed id and a never-indexed one need
-    // opposite repairs, and the caller cannot choose without being told both
-    // exist — a single-branch hint sends every reader to `reindex`, which does
-    // not help the far more common case of an id changed by an archive move.
+    // Both recovery paths, deliberately: the id may name a document of another checkout (repeat
+    // the call there), or it may be a document of this one (name it by its key, which
+    // `doc(find)` lists).
     assert!(
-        err.contains("reindex"),
-        "must name the never-indexed repair; got: {err}"
+        err.contains("`doc(find)` lists them"),
+        "must name how to find the key; got: {err}"
     );
     assert!(
-        err.contains("include_archived"),
-        "must name the re-keyed repair; got: {err}"
+        err.contains("workspace="),
+        "must name the other-checkout repair; got: {err}"
     );
 }
 
 #[test]
 fn doc_graph_missing_id_runs() {
     let tmp = TempDir::new().unwrap();
-    // Tool emits a graph with a single seed node and no edges for an unknown id —
-    // it doesn't error. Smoke confirms clap + dispatch + JSON shape.
+    let work = keyed_project(&tmp);
+    opt_in(&work);
+    // A document with no links: the tool emits a graph with a single seed node and no edges.
+    // Smoke confirms clap + dispatch + JSON shape.
+    let note = create_note(&tmp, &work, "docs/lonely.md");
+    let id = reference(&note);
     let assert = run_cmd(&tmp)
-        .args(["doc", "graph", "0123456789abcdef", "--json"])
+        .current_dir(&work)
+        .args(["doc", "graph", id.as_str().unwrap(), "--json"])
         .assert()
         .success();
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
@@ -548,7 +558,10 @@ fn doc_event_create_then_list_shows_the_event() {
 #[test]
 fn doc_refresh_list_stale_empty_catalog_succeeds() {
     let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    opt_in(&work);
     run_cmd(&tmp)
+        .current_dir(&work)
         .args(["doc", "refresh", "list-stale", "--json"])
         .assert()
         .success();
@@ -959,6 +972,7 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
 fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     let a = seeded_note(&tmp, &work, "docs/a/notes.md");
     seeded_note(&tmp, &work, "docs/b/notes.md");
     let a_id = id_at(&work, "docs/a/notes.md");
@@ -1000,19 +1014,32 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
 fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     let held = seeded_note(&tmp, &work, "docs/held.md");
 
-    for (args, field) in [
-        (vec!["get", "nobody-holds-this"], "id"),
-        (vec!["refresh", "gather", "nobody-holds-this"], "id"),
-        (vec!["event", "list", "--id", "nobody-holds-this"], "id"),
+    // `get` and `event list` resolve the key over the checkout's derived index; `gather` still
+    // resolves it over the old catalog.
+    for (args, field, scope) in [
+        (
+            vec!["get", "nobody-holds-this"],
+            "id",
+            "no committed or working-tree document of this checkout has the key `nobody-holds-this`",
+        ),
+        (
+            vec!["refresh", "gather", "nobody-holds-this"],
+            "id",
+            "no catalogued document of this repository has the key `nobody-holds-this`",
+        ),
+        (
+            vec!["event", "list", "--id", "nobody-holds-this"],
+            "id",
+            "no committed or working-tree document of this checkout has the key `nobody-holds-this`",
+        ),
     ] {
         let out = doc_in(&tmp, &work, &args).failure();
         let err = stderr_of(&out);
         assert!(
-            err.contains(
-                "no catalogued document of this repository has the key `nobody-holds-this`"
-            ),
+            err.contains(scope),
             "`doc {}` must name the scope and the key; got: {err}",
             args.join(" ")
         );
@@ -1023,7 +1050,11 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
         );
     }
     let got = doc_json(&tmp, &work, &["get", "held"]);
-    assert_eq!(got["id"], held["id"], "{got}");
+    assert_eq!(
+        names_of(&got),
+        (serde_json::json!("held"), serde_json::json!("docs/held.md")),
+        "{got} (made as {held})"
+    );
 }
 
 /// `codescout doc event list --id <not a key>`: the dispatcher's text, which names the field and what
@@ -1032,6 +1063,7 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
 fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
+    opt_in(&work);
     let out = doc_in(&tmp, &work, &["event", "list", "--id", "docs/x.md"]).failure();
     let err = stderr_of(&out);
     assert!(
@@ -1371,7 +1403,7 @@ fn cli_get_and_find_read_the_derived_index_in_an_opted_in_repository() {
 }
 
 #[test]
-fn cli_create_in_a_repository_that_is_not_opted_in_is_refused_and_a_read_makes_no_derived_db() {
+fn cli_create_and_read_in_a_repository_that_is_not_opted_in_are_refused_and_make_no_derived_db() {
     let tmp = TempDir::new().unwrap();
     // A real git repository that never committed the ignore line, and one with no git at all.
     let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
@@ -1411,9 +1443,13 @@ fn cli_create_in_a_repository_that_is_not_opted_in_is_refused_and_a_read_makes_n
                 "{said}"
             );
         }
-        // A read of a repository that has not opted in makes no `derived.db`.
-        let found = doc_json(&tmp, work, &["find"]);
-        assert!(items_of(&found).is_empty(), "{found}");
+        // A read of a repository that has not opted in is refused, and makes no `derived.db`.
+        let found = doc_in(&tmp, work, &["find"]).failure();
+        let said = stderr_of(&found);
+        assert!(
+            said.contains("has not opted in") && said.contains("/.codescout/derived.db*"),
+            "{said}"
+        );
         assert!(
             !derived_db(work).exists(),
             "{} is not opted in: no derived.db",
@@ -1635,14 +1671,16 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
     }
 
     let tmp = TempDir::new().unwrap();
-    // The control: the old catalog's read has nothing beyond the usual, so the filter hides nothing.
+    // The control: a read of a repository that has not opted in is refused, and its one line is
+    // beyond the usual, so the filter hides nothing it should show.
     let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
-    let control = doc_in(&tmp, &plain_repo, &["find"]).success();
-    assert_eq!(
-        beyond_the_usual(&stderr_of(&control)),
-        Vec::<&str>::new(),
-        "{}",
-        stderr_of(&control)
+    let control = doc_in(&tmp, &plain_repo, &["find"]).failure();
+    let control_stderr = stderr_of(&control);
+    let beyond = beyond_the_usual(&control_stderr);
+    assert_eq!(beyond.len(), 1, "{control_stderr}");
+    assert!(
+        beyond[0].starts_with("Error: this checkout has not opted in"),
+        "{control_stderr}"
     );
 
     let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);

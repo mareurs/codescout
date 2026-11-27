@@ -52,6 +52,44 @@ fn fixture_named(name: &str) -> Fixture {
     }
 }
 
+/// Opts the project's checkout in to the derived index (a committed root `.gitignore` line): a
+/// `doc` read of one that has not is refused (E7e-1). Turns the fixture's empty `.git/` into a
+/// repository.
+fn opt_in(fx: &Fixture) {
+    let root = &fx.root;
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    std::fs::remove_dir_all(root.join(".git")).unwrap();
+    git(&["init", "-q"]);
+    std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "opt in",
+    ]);
+}
+
 /// `codescout py <args>` in the fixture project, with the `pip` installer forced, state
 /// redirected and no embedder configured (the whole embedding env family is stripped and the
 /// startup dotenv points at an empty file, so the machine's own settings cannot satisfy or defeat
@@ -159,6 +197,7 @@ fn arguments_reach_the_script() {
 #[test]
 fn project_names_the_environment_when_the_caller_runs_elsewhere() {
     let fx = fixture();
+    opt_in(&fx);
     let elsewhere = tempfile::tempdir().unwrap();
     let script = fx.root.join("s.py");
     std::fs::write(
@@ -214,6 +253,7 @@ fn a_script_on_stdin_gets_its_arguments() {
 #[test]
 fn the_script_can_import_the_helper_and_call_the_door() {
     let fx = fixture();
+    opt_in(&fx);
     write_script(
         &fx,
         "s.py",
@@ -260,6 +300,7 @@ fn the_second_run_does_no_setup() {
 #[test]
 fn a_project_root_with_a_space_works() {
     let fx = fixture_named("my project");
+    opt_in(&fx);
     write_script(
         &fx,
         "s.py",

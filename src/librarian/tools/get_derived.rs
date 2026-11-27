@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use super::derived_read::{DocNames, NodeNames};
 use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadResolution};
-use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
+use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, EdgeRecord, EventRecord};
@@ -162,7 +162,7 @@ pub(super) async fn subject(
     id: &str,
     links: Option<&LinkQuery>,
 ) -> Result<Subject> {
-    let Some(project) = derived_checkout(ctx)? else {
+    let Some(project) = super::derived_checkout_for_read(ctx)? else {
         return Ok(Subject::OldCatalog(id.to_string()));
     };
     let fresh = read_fresh(project, Ok).await?;

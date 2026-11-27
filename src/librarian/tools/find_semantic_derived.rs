@@ -1798,13 +1798,14 @@ mod tests {
         semantic(&ctx, json!({"scope": "project"})).await
     }
 
-    /// A context that does not meet the opt-in answers on the old semantic path, byte for byte as a
-    /// context that never reads derived: an opted-in checkout without a derived store, and a derived
-    /// store over a checkout that has not opted in.
+    /// A context that does not meet the opt-in: an opted-in checkout without a derived store answers on
+    /// the old semantic path, byte for byte as a context that never reads derived; a derived store over
+    /// a checkout that has not opted in is refused with the line to commit, and the store is never asked
+    /// (E7e-1, R2).
     // mutation: route on `derived_checkout` alone (ignore a missing store); route on the store alone
     // (ignore the opt-in).
     #[tokio::test]
-    async fn not_opted_in_is_byte_identical_to_the_base() {
+    async fn not_opted_in_is_refused_and_a_missing_store_is_byte_identical_to_the_base() {
         let a = md("plan", "active", "A", "");
         // An opted-in checkout, but the context has no derived vector store.
         let (_t1, opted) = opted_in(&[("docs/a.md", &a)]);
@@ -1824,14 +1825,17 @@ mod tests {
             &[(".gitignore", "target/\n"), ("docs/a.md", &a)],
         );
         let store = Arc::new(InMemoryDerivedStore::new());
-        let base = old_path_answer(&plain_root, false, None).await;
-        assert_eq!(
-            base["count"], 1,
-            "precondition: the old path answers: {base}"
-        );
-        assert_eq!(
-            old_path_answer(&plain_root, true, Some(store.clone())).await,
-            base
+        let ctx = derived_ctx(plain(&plain_root), Some(store.clone()));
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "project"}))
+            .await
+            .expect_err("a checkout that has not opted in is refused");
+        let msg = err
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("recoverable")
+            .message;
+        assert!(
+            msg.contains(crate::librarian::derived::guard::IGNORE_LINE),
+            "{msg}"
         );
         assert!(
             store.knn_ks().is_empty(),
@@ -1933,12 +1937,13 @@ mod tests {
         assert!(v["hints"].get("semantic_starved").is_none(), "{v}");
     }
 
-    /// A checkout whose repository git cannot open (its config does not parse) answers a semantic
-    /// `find` on the old path, byte for byte as a context that never reads derived: the opt-in
-    /// cannot be read, so the call is not derived, and it is not refused.
-    // mutation: propagate the `derived_checkout` error (`?`) on the semantic path again.
+    /// A checkout whose repository git cannot open (its config does not parse) refuses a semantic
+    /// `find` with the refusal of `derived_checkout` itself, which names no path and not the line to
+    /// commit: the opt-in cannot be read, so the call is neither derived nor answered from the old
+    /// catalog (E7e-1, R4).
+    // mutation: read the `derived_checkout` error as the old path again, as the semantic path did.
     #[tokio::test]
-    async fn a_checkout_git_cannot_open_answers_semantic_find_on_the_old_path() {
+    async fn a_checkout_git_cannot_open_refuses_a_semantic_find() {
         let a = md("plan", "active", "A", "");
         let (_t, root) = opted_in(&[("docs/a.md", &a)]);
         std::fs::write(
@@ -1947,25 +1952,25 @@ mod tests {
         )
         .unwrap();
         let store = Arc::new(InMemoryDerivedStore::new());
-        assert!(
-            crate::librarian::tools::derived_checkout(&derived_ctx(
-                plain(&root),
-                Some(store.clone())
-            ))
-            .is_err(),
-            "precondition: the opt-in cannot be read"
-        );
+        let ctx = derived_ctx(plain(&root), Some(store.clone()));
+        let opt_in_refusal = crate::librarian::tools::derived_checkout(&ctx)
+            .expect_err("precondition: the opt-in cannot be read")
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("recoverable")
+            .message;
 
-        let base = old_path_answer(&root, false, None).await;
-        assert_eq!(
-            base["count"], 1,
-            "precondition: the old path answers: {base}"
-        );
-        let wired = old_path_answer(&root, true, Some(store.clone())).await;
-        assert!(wired.get("semantic_coverage").is_none(), "{wired}");
-        assert_eq!(
-            serde_json::to_string(&wired).unwrap(),
-            serde_json::to_string(&base).unwrap()
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "project"}))
+            .await
+            .expect_err("a semantic find on a checkout git cannot read is refused");
+
+        let msg = err
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("recoverable")
+            .message;
+        assert_eq!(msg, opt_in_refusal);
+        assert!(
+            !msg.contains(root.to_str().unwrap()),
+            "names no path: {msg}"
         );
         assert!(
             store.knn_ks().is_empty(),

@@ -329,16 +329,16 @@ async fn not_opted_in_context_is_byte_identical_to_the_base() {
     );
 }
 
-/// A checkout whose repository git cannot open (its config does not parse) answers a topic on the
-/// old path, byte for byte as a context that never reads derived, though the context has a derived
-/// store: the opt-in cannot be read, so the call is not derived, and it is not refused.
-// mutation: propagate the `derived_checkout` error (`?`) on the topic path again.
+/// A checkout whose repository git cannot open (its config does not parse) refuses a topic with the
+/// refusal of `derived_checkout` itself, which names no path and not the line to commit, though the
+/// context has a derived store: the opt-in cannot be read, so the call is neither derived nor
+/// answered from the old catalog (E7e-1, R4).
+// mutation: read the `derived_checkout` error as the old path again, as the topic path did.
 #[tokio::test]
-async fn a_checkout_git_cannot_open_answers_the_topic_on_the_old_path() {
+async fn a_checkout_git_cannot_open_refuses_the_topic() {
     let doc = |t: &str| md("spec", "active", t, "");
     let (_tmp, root) = opted_in(&[("docs/a.md", &doc("A")), ("docs/b.md", &doc("B"))]);
     let files = ["docs/a.md", "docs/b.md"];
-    let base = old_path_ctx(&root, &files, false).await;
     let mut wired = old_path_ctx(&root, &files, true).await;
     let store = Arc::new(InMemoryDerivedStore::new());
     let dyn_store: Arc<dyn DerivedVectorStore> = store.clone();
@@ -348,25 +348,24 @@ async fn a_checkout_git_cannot_open_answers_the_topic_on_the_old_path() {
         "[core\n\trepositoryformatversion = x\n",
     )
     .unwrap();
-    assert!(
-        crate::librarian::tools::derived_checkout(&wired).is_err(),
-        "precondition: the opt-in cannot be read"
-    );
+    let opt_in_refusal = crate::librarian::tools::derived_checkout(&wired)
+        .expect_err("precondition: the opt-in cannot be read")
+        .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+        .expect("recoverable")
+        .message;
 
-    let args = json!({"topic": TOPIC, "max_tokens": 5000});
-    let want = call(&base, args.clone()).await.unwrap();
-    let got = call(&wired, args)
+    let err = call(&wired, json!({"topic": TOPIC, "max_tokens": 5000}))
         .await
-        .expect("an unreadable opt-in must not refuse the topic");
-    assert_eq!(
-        included(&want).len(),
-        2,
-        "precondition: the old path packs both: {want}"
-    );
-    assert!(got.get("derived_candidates_without_old_id").is_none());
-    assert_eq!(
-        serde_json::to_vec(&got).unwrap(),
-        serde_json::to_vec(&want).unwrap()
+        .expect_err("an unreadable opt-in refuses the topic");
+
+    let msg = err
+        .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+        .expect("recoverable")
+        .message;
+    assert_eq!(msg, opt_in_refusal);
+    assert!(
+        !msg.contains(root.to_str().unwrap()),
+        "names no path: {msg}"
     );
     assert!(
         store.knn_ks().is_empty(),

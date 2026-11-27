@@ -120,9 +120,12 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         }
         // E4a-R14, E4b2-R3: with the derived read active, a derived-read action resolves its own
         // `id` (`get::call`; the others through `derived_read::with_subject`), and so its alias.
+        // A read action of a checkout that has not opted in is refused here, before any key is
+        // read from the old catalog (`derived_checkout_for_read`).
         if (field == "id" || id_aliases(&action).contains(&field))
+            && matches!(key_use_of(&action), KeyUse::Read)
+            && super::derived_checkout_for_read(ctx)?.is_some()
             && DERIVED_READ_ACTIONS.contains(&action.as_str())
-            && super::derived_checkout(ctx)?.is_some()
         {
             continue;
         }
@@ -2071,8 +2074,9 @@ mod tests {
         assert_eq!(hex_answers(&ctx, &hex).await, expected_hex(&hex));
         assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
 
-        // A checkout that has not opted in keeps its rows too: its answers are the same, and
-        // nothing is written.
+        // A checkout that has not opted in keeps its rows too, and a read of it is refused before
+        // the door resolves a key or reads the old catalog (E7e-1): the same refusal for a key and
+        // for a hex id, and nothing is written.
         let tmp = tempfile::tempdir().unwrap();
         let plain_root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         crate::librarian::derived::testkit::committed_checkout(
@@ -2096,14 +2100,15 @@ mod tests {
             &plain_root
         ));
         let before = catalog_snapshot(&ctx, &plain_root);
-        assert_eq!(
-            doc_refusal(&ctx, json!({"action": "gather", "id": "nothing-has-this"}))
+        for id in ["nothing-has-this", "0123456789abcdef"] {
+            let refusal = doc_refusal(&ctx, json!({"action": "gather", "id": id}))
                 .await
-                .0,
-            no_key("nothing-has-this"),
-        );
-        let hex = "0123456789abcdef";
-        assert_eq!(hex_answers(&ctx, hex).await, expected_hex(hex));
+                .0;
+            assert!(
+                refusal.contains("`doc` reads come from its derived index"),
+                "{id}: {refusal}"
+            );
+        }
         assert_eq!(
             catalog_snapshot(&ctx, &plain_root),
             before,
@@ -2583,7 +2588,8 @@ mod tests {
             "id-conv"
         );
 
-        // A repository that has not opted in (no ignore line) resolves it as E3 did too.
+        // A repository that has not opted in is refused at the door, before the old catalog
+        // resolves the key (E7e-1).
         let tmp = tempfile::tempdir().unwrap();
         let plain_repo = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&plain_repo, &[("docs/conventions.md", "# C\n")]);
@@ -2596,9 +2602,12 @@ mod tests {
             derived_checkout(&not_opted_in).unwrap().is_none(),
             "precondition: the repository has not opted in"
         );
-        assert_eq!(
-            resolved(&not_opted_in, json!({"action": "get", "id": "conventions"})).unwrap()["id"],
-            "id-conv"
+        let refusal = resolved(&not_opted_in, json!({"action": "get", "id": "conventions"}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("`doc` reads come from its derived index"),
+            "{refusal}"
         );
     }
     /// `artifact_id` ([`id_aliases`]) takes `id`'s derived-read exemption: with the derived read
