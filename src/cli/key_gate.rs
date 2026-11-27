@@ -520,6 +520,12 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    #[test]
+    fn parse_listing_gives_no_key_to_a_scripts_folder_markdown() {
+        let raw = b"docs/boxes/scripts/notes.md\0docs/boxes/b/scripts/README.md\0docs/boxes/b/c/scripts/readme.md\0docs/boxes/b/c/2026-11-27-a.md\0";
+        assert_eq!(parse_listing(raw).md, ["docs/boxes/b/c/2026-11-27-a.md"]);
+    }
+
     /// A temp git repo. Every git call is isolated from the machine's git config through the
     /// child's environment (never `std::env::set_var`).
     struct Repo {

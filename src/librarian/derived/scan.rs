@@ -324,6 +324,23 @@ mod tests {
     }
 
     #[test]
+    fn a_scripts_folder_markdown_is_no_document_and_takes_no_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("docs/boxes/scripts/notes.md", FILE, b"x"),
+                ("docs/boxes/b/scripts/README.md", FILE, b"x"),
+                ("docs/boxes/b/c/scripts/readme.md", FILE, b"x"),
+                ("docs/boxes/b/c/2026-11-27-a.md", FILE, b"x"),
+            ],
+        );
+        let files = scan(&repo, &KeySpace::empty());
+        let paths: Vec<&str> = files.iter().map(|f| f.rel_path.as_str()).collect();
+        assert_eq!(paths, ["docs/boxes/b/c/2026-11-27-a.md"]);
+    }
+
+    #[test]
     fn lists_only_md_blobs_sorted_by_path() {
         let dir = tempfile::tempdir().unwrap();
         let repo = repo_with(

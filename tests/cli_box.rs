@@ -1239,12 +1239,23 @@ fn a_markdown_file_in_a_scripts_folder_is_no_document_and_takes_no_key() {
     }
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "scripts"]);
+    // The door reads come from the derived index, which the checkout must opt in to.
+    opt_in(&fx);
     let out = boxed(&fx, &["l/l", "check"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("no findings"), "{stdout}");
     assert!(!stdout.contains("scripts/"), "{stdout}");
     assert!(!stdout.contains("README"), "{stdout}");
+    let got = door(&fx, &serde_json::json!({"action": "get", "id": "scripts"}));
+    let shown = format!("{}{}", text(&got.stdout), text(&got.stderr));
+    assert!(shown.contains("\"ok\":false"), "{shown}");
+    assert!(
+        shown.contains(
+            "no committed or working-tree document of this checkout has the key `scripts`"
+        ),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -2067,7 +2078,7 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
 }
 
 #[test]
-fn box_check_guides_helper_scripts_to_entry_files_and_reports_invalid_entries() {
+fn box_check_accepts_a_scripts_folder_and_reports_invalid_entries() {
     let fx = repo_fixture();
     opt_in(&fx);
     let root = boxed(&fx, &["new", "runtime", "--title", "Runtime"]);
@@ -2087,17 +2098,12 @@ fn box_check_guides_helper_scripts_to_entry_files_and_reports_invalid_entries() 
 
     let misplaced = boxed(&fx, &["work/notes", "check"]);
     let shown = text(&misplaced.stdout);
-    assert_eq!(misplaced.status.code(), Some(1), "{shown}");
+    assert_eq!(misplaced.status.code(), Some(0), "{shown}");
     assert!(
-        shown.contains("acceptance.py") && shown.contains("area.md"),
+        !shown.contains("acceptance.py") && !shown.contains("area.md"),
         "{shown}"
     );
-    assert_eq!(
-        shown.matches("Move helper scripts and fixtures").count(),
-        1,
-        "{shown}"
-    );
-    assert!(shown.contains("files/<entry-key>/"), "{shown}");
+    assert!(!shown.contains("Move helper scripts"), "{shown}");
 
     let files = collection.join("files/evaluation");
     std::fs::create_dir_all(&files).unwrap();

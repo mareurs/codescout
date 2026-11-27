@@ -17,7 +17,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use super::checks::{check, CheckPolicy, Finding};
-use super::layout::{entry_files_of, in_scripts_folder, is_box_support_path, BOXES_DIR};
+use super::layout::{entry_files_of, is_box_support_path, BOXES_DIR};
 use super::tree::{DocInput, LifecycleTree};
 use crate::librarian::read_door::{self, ReadError};
 use crate::util::git_env::GIT_REDIRECTING_ENV;
@@ -189,8 +189,8 @@ pub(crate) fn list_checkout_paths_and_entry_files(root: &Path) -> anyhow::Result
 
 /// The files of the checkout at `root` that can cite a key: the Markdown that [`list_checkout_paths_and_entry_files`]
 /// lists, that lies in `space` (the key space the caller loaded), and that is not a local entry file
-/// (below `.hidden/`, which is never committed). A committed entry file (below `files/`) is a
-/// candidate. Sorted. Whether a listed file is on disk, and which file the caller sets aside, are
+/// (below `.hidden/`, which is never committed). A committed entry file (below `files/`) and a
+/// committed file below a `scripts/` folder are candidates: both can cite a key. Sorted. Whether a listed file is on disk, and which file the caller sets aside, are
 /// the caller's. The one listing both the key-citation rewrite of `doc(move)` and the citers
 /// refusal of `doc(rekey_prefix)` scan, so the scope of the refusal cannot drift from the scope of
 /// the rewrite. `root` must be the top level of its checkout.
@@ -202,7 +202,7 @@ pub(crate) fn key_space_markdown_candidates(
         .into_iter()
         .filter(|p| p.to_ascii_lowercase().ends_with(".md"))
         .filter(|p| !space.is_outside(p))
-        .filter(|p| !in_scripts_folder(p) && entry_files_of(p).is_none_or(|f| !f.hidden))
+        .filter(|p| entry_files_of(p).is_none_or(|f| !f.hidden))
         .collect())
 }
 
@@ -455,6 +455,7 @@ mod tests {
             "contrib/evidence.md",
             "docs/boxes/b/c/files/e/entry.md",
             "docs/boxes/b/c/files/e/data.txt",
+            "docs/boxes/b/c/scripts/README.md",
             "docs/boxes/b/c/.hidden/e/local.md",
         ] {
             write(root, rel, "# x\n");
@@ -465,7 +466,12 @@ mod tests {
 
         assert_eq!(
             candidates,
-            ["docs/a.md", "docs/b.MD", "docs/boxes/b/c/files/e/entry.md"]
+            [
+                "docs/a.md",
+                "docs/b.MD",
+                "docs/boxes/b/c/files/e/entry.md",
+                "docs/boxes/b/c/scripts/README.md"
+            ]
         );
     }
 
