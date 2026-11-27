@@ -98,6 +98,18 @@ of the corpus.
 **Next:** declare in order of measured injection traffic, not alphabetically.
 `error-handling` and `untrusted-content` both state rules other surfaces cite.
 
+**Rechecked 2026-11-27.** The `error-handling` topic is explicitly pull-only.
+A `serves:` declaration matches a tool or action selector. A tool error returns
+before `Tool::call_content` reaches its guide emitter, and the server renders
+that error on a separate path. Annotating the guide alone cannot deliver a section
+on an error. A normal call selector would also apply to successful responses.
+See [T-15a](../boxes/runtime/system-retrospective-improvements/2026-11-25-sri-15-wire-the-eight-unannotated-guides-into-section-grain.md).
+
+The [box-first design](../superpowers/specs/2026-11-25-get-guide-box-first-design.md#later-steps)
+assigns the fate of internal topics to step 2. Reassess the useful parts of
+`error-handling` there against the guidance each error response already carries.
+The registry no longer contains `untrusted-content`.
+
 ## GG-3 — Extract the delivery helpers out of the 408-line trait method
 
 **Status:** done 2026-09-02 — `d0065423`, patch-id `13e5ac7b024e972aa1ead62bc1ed224fae5a2afa` (see below)
