@@ -328,6 +328,45 @@ async fn a_prompt_only_replace_keeps_the_params_and_the_sidecars_entry_collectio
     assert!(sidecar.contains("entry_collection: items"), "{sidecar}");
 }
 
+/// N-3: a replace speaks for the whole shape, so when the committed sidecar names another
+/// collection than the row, the row's `entry_collection` is published over it, without a
+/// refusal. Proposition: the call succeeds, the row keeps `items`, and the sidecar declares
+/// `items`, not `other`. Mutation: refuse an `entry_collection` drift under `Authored::All` in
+/// `augmentation_sidecar::write_through` -> this call errs, while the agreeing-sidecar test above
+/// still passes.
+#[tokio::test]
+async fn a_prompt_only_replace_publishes_the_rows_entry_collection_over_a_sidecar_that_disagrees() {
+    const SIDECAR: &str = "docs/augmentations/tasks.yaml";
+    let tasks = TASKS_TEXT.replace(
+        "entry_prefix: T\n",
+        "entry_prefix: T\nexpects_augmentation: docs/augmentations/tasks.yaml\n",
+    );
+    let (_tmp, root) = opted_in(&[
+        (TASKS, tasks.as_str()),
+        (SIDECAR, "prompt: Old.\nentry_collection: other\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
+    let id = id_at(&root, TASKS);
+    augmentation::upsert(&ctx.catalog.lock(), &aug(&id)).unwrap();
+
+    let out = call(
+        &ctx,
+        "augment",
+        json!({"id": "tasks", "augment": {"prompt": "New prompt."}}),
+    )
+    .await;
+    assert!(out.is_ok(), "{:#}", out.unwrap_err());
+
+    let row = augmentation::get(&ctx.catalog.lock(), &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.entry_collection.as_deref(), Some("items"));
+    let sidecar = std::fs::read_to_string(root.join(SIDECAR)).unwrap();
+    assert!(sidecar.contains("prompt: New prompt."), "{sidecar}");
+    assert!(sidecar.contains("entry_collection: items"), "{sidecar}");
+    assert!(!sidecar.contains("other"), "{sidecar}");
+}
+
 /// A linked-worktree session gets the refusal on every writer and forks nothing: the main
 /// checkout's worktree list and the ledger are as they were.
 #[tokio::test]
