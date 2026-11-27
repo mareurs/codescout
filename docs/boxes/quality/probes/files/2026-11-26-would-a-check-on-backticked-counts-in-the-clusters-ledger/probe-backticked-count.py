@@ -48,8 +48,18 @@ import pathlib
 import subprocess
 import sys
 
-_HERE = pathlib.Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("gate", _HERE / "pre-commit-ledger-counts.py")
+
+def _hook_dir() -> pathlib.Path:
+    """`scripts/` of the repository: $CODESCOUT_PROJECT (`codescout py` sets it), else the git
+    toplevel of the working directory. It does not depend on where this file is."""
+    env = os.environ.get("CODESCOUT_PROJECT")
+    if env:
+        return pathlib.Path(env) / "scripts"
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return pathlib.Path(top.stdout.strip() or os.getcwd()) / "scripts"
+
+
+_spec = importlib.util.spec_from_file_location("gate", _hook_dir() / "pre-commit-ledger-counts.py")
 G = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(G)
 

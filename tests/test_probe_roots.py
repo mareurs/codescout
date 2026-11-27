@@ -39,6 +39,14 @@ PROBES = [
         "docs/boxes/quality/probes/files/2026-11-26-do-the-published-start-lines-of-artifact-chunks-precede-the/probe-chunk-drift-by-root.py",
         lambda m: m.CODESCOUT,
     ),
+    (
+        "docs/boxes/quality/probes/files/2026-11-26-would-a-check-on-backticked-counts-in-the-clusters-ledger/probe-backticked-count.py",
+        lambda m: m._hook_dir().parent,
+    ),
+    (
+        "docs/boxes/quality/probes/files/2026-11-26-what-fraction-of-the-bug-files-of-a-defect-class-carry-a/probe-caveat-density.py",
+        lambda m: m._hook_dir().parent,
+    ),
 ]
 
 
@@ -51,7 +59,11 @@ def load_copy_in_deep_folder(rel: str, tmp: Path):
     spec = importlib.util.spec_from_file_location(name, copy)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
-    spec.loader.exec_module(mod)
+    # A probe that loads the ledger hook runs its import-time `reconfigure` on the three streams,
+    # which pytest's capture objects lack: hand it the real ones for the load.
+    real = {"stdin": sys.__stdin__, "stdout": sys.__stdout__, "stderr": sys.__stderr__}
+    with unittest.mock.patch.multiple(sys, **real):
+        spec.loader.exec_module(mod)
     return mod
 
 
