@@ -92,12 +92,12 @@ key that settles it.
   - `kind`: `file`, `sections`, `whole` or `files`.
   - `level`: the heading level. Required for `sections`. Refused for any other kind.
 - `target`: a table.
-  - `lifecycle`: `ledgers`, `streams` or `temp`.
-  - `key`: the collection key. Default: the stem of the first source.
-  - `archived`: write the collection under the `archive` folder of the lifecycle. Default `false`.
-    An archived collection holds only terminal entries. `apply` refuses a record whose status is
-    not terminal. Map it to a terminal status in `status_map`, or set `overrides.<record>.status`.
+  - `box`: the box the collection goes into, `docs/boxes/<box>/`.
+  - `collection`: the collection name in the box. Default: the stem of the first source.
+  - `lifetime`: `ledger` or `stream`. A `stream` needs `exit_when` in `schema`: the text that says when it ends.
+  - `ended`: a stream that has ended; the readme gets `ended: <today>`. Only a `stream` ends, and `apply` refuses `ended` with `existing`. Entries of an ended stream must have terminal statuses: map each raw status to one in `status_map`, or set `overrides.<record>.status`.
   - `existing`: add entries to a collection that exists. Default `false`.
+  - `lifecycle`, `key` and `archived` are refused, and the refusal names the key that replaces each.
 - `schema`: the collection schema, as a table. Required when `target.existing` is `false`. Refused when it is `true`.
 - `hot_view_none`: a reason for a collection with no hot view. Without it, a new collection needs `hot_cap` and `stale_after` in `schema`.
 - `readme_body`: the readme prose of the new collection.
