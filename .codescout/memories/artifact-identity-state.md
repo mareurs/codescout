@@ -16,6 +16,7 @@ E7e-1 done; not started: E7e-2..5 (reads without hex ids; `context`, `status`, `
 ## Decisions that still bind (operator)
 
 - Every project must have git; a project without git gets a suggestion to run `git init` (E8 duty, no non-git fallback for the derived index).
+- A read with no current project refuses (operator, 2026-11-28; E7e-1b): no workspace-wide read on the derived index, no old-catalog fall back. The cwd outside every workspace root is the case; the refusal names how to start from a project. Hex-id reads with no project follow E7e-2.
 - A read may write `.codescout/derived.db` (also in read-only projects).
 - Soft targets for `state_at` timing: `measure_reader_timings` prints `SOFT MISS` and does not fail. The fix when it matters is to store the first-parent line in the derived index.
 - E6 flips only in opted-in checkouts (`/.codescout/derived.db*` in the root `.gitignore`). Rollback switch `CODESCOUT_DERIVED_WRITES=0`.
