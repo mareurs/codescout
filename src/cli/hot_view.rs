@@ -280,12 +280,14 @@ mod tests {
 
     // mutation: read `collection` as a plain key only, so an address is refused, or let a bare name
     // that two boxes hold show one of them.
+    // mutation: read `collection` as a plain key only, so an address is refused, or let a bare name
+    // that two boxes hold show one of them. The boxes are not `runtime`, which wins a bare name.
     #[test]
     fn an_address_shows_its_collection_and_a_shared_bare_name_names_both() {
         let r = Repo::new();
         let readme = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n";
         r.write("docs/boxes/quality/inbox/readme.md", readme);
-        r.write("docs/boxes/runtime/inbox/readme.md", readme);
+        r.write("docs/boxes/work/inbox/readme.md", readme);
         let out = r.run("quality/inbox", false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
@@ -296,7 +298,23 @@ mod tests {
         let out = r.run("inbox", false);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
-            out.stdout.contains("quality/inbox") && out.stdout.contains("runtime/inbox"),
+            out.stdout.contains("quality/inbox") && out.stdout.contains("work/inbox"),
+            "{out:?}"
+        );
+    }
+
+    // mutation: make a bare name that the runtime box holds ambiguous again, or show another box.
+    #[test]
+    fn a_shared_bare_name_shows_the_runtime_collection() {
+        let r = Repo::new();
+        let readme = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n";
+        r.write("docs/boxes/quality/inbox/readme.md", readme);
+        r.write("docs/boxes/runtime/inbox/readme.md", readme);
+        let out = r.run("inbox", false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("hot view: inbox (docs/boxes/runtime/inbox): "),
             "{out:?}"
         );
     }
