@@ -31,7 +31,7 @@ use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
-use crate::librarian::lifecycle::naming::slug;
+use crate::librarian::lifecycle::naming::{entry_stem, slug, StemError};
 use crate::librarian::lifecycle::schema::KeyStyle;
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
@@ -39,14 +39,11 @@ use crate::memory::intent::text::replace_section;
 use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting, HeadingInfo};
 use crate::tools::RecoverableError;
 
-/// The bytes of the line a split appends to each child, besides the key of the index entry: the
-/// `\n\n**Part of:** [[` before the key (17) and the `]]\n` after it (3).
+/// The bytes of text the line a split appends to each child adds, besides the key of the index entry:
+/// the `\n\n**Part of:** [[` before the key (17) and the `]]` after it (2). The line break that then
+/// ends the body is not counted, as the cap does not count it.
 // cap-class: NOT_A_CAP — a fixed length of text this module writes, not a limit on a result
-const PART_OF_FIXED: usize = 20;
-
-/// The bytes of the date prefix `YYYY-MM-DD-` that a dated box puts before the slug of a key.
-// cap-class: NOT_A_CAP — a fixed length of text this module writes, not a limit on a result
-const DATE_PREFIX: usize = 11;
+const PART_OF_FIXED: usize = 19;
 
 /// How the box functions reach `doc` and the checkout, whichever route called them.
 #[async_trait::async_trait]
@@ -508,29 +505,31 @@ pub(crate) fn split_by_sections(body: &str) -> Option<(String, Vec<(String, Stri
     Some((intro, sections))
 }
 
-/// The refusal of a split that failed after it wrote: it names every key written so far.
+/// The refusal of a split that failed after it wrote: it names every key written so far. Before the
+/// first write nothing is in the working tree, so the refusal of `doc` is the answer, as it is for an
+/// add that does not split.
 fn after_writes(keys: &[String], cause: anyhow::Error) -> anyhow::Error {
+    if keys.is_empty() {
+        return cause;
+    }
     refuse(
         format!(
             "the split stopped after it wrote {}: {cause:#}",
-            if keys.is_empty() {
-                "nothing".to_string()
-            } else {
-                keys.join(", ")
-            }
+            keys.join(", ")
         ),
         "the written entries are in the working tree; remove them or finish the split by hand",
     )
 }
 
-/// The `add` of a body over the cap: one child entry per `## ` section, then the index entry under
-/// the title asked for, whose body is the text before the first section and a `## Parts` list of the
+/// The `add` of a body over the cap: one child entry per `## ` section, then the index entry under the
+/// title asked for, whose body is the text before the first section and a `## Parts` list of the
 /// children in order. Each child then gets a `**Part of:** [[<index key>]]` line. Everything that can
-/// refuse refuses before the first write: no section, a section that with its `**Part of:**` line is over the
-/// cap, a section title that has no slug or that the index, a live entry or another section has by title
-/// or by key, an index over the cap itself. Answers what
-/// `doc(create)` answers for the index entry, with `children` (`{title, path, key}` in order) and
-/// `split`, so every caller of [`file_entry`] names the index entry as it names any entry it filed.
+/// refuse refuses before the first write: no section; an index title that is not one line with a slug;
+/// a section that with its `**Part of:**` line is over the cap; a section title with no slug; a key no
+/// entry can have (`readme`, 16 hex characters); a section title that the index, another section or a
+/// live entry has, or a key that any entry of the box holds; an index over the cap itself. Answers
+/// what `doc(create)` answers for the index entry, with `children` (`{title, path, key}` in order)
+/// and `split`, so every caller of [`file_entry`] names the index entry as it names any entry it filed.
 async fn file_split(
     door: &dyn DocDoor,
     bx: &BoxInfo,
@@ -550,51 +549,71 @@ async fn file_split(
              headings so add splits it",
         ));
     };
-    // What `rewrite_entry` appends to a child below: the fixed text and the key of the index entry,
-    // `DATE_PREFIX` and the slug of its title in a dated box (a named box is shorter, so the bound
-    // never falls short).
-    let Some(index_slug) = slug(entry.title) else {
+    // The index entry is written last, so what `doc(create)` refuses of its title is refused here.
+    let one_line = !entry.title.contains(['\n', '\r']);
+    let Some(index_slug) = slug(entry.title).filter(|_| one_line) else {
         return Err(refuse(
             format!(
-                "the index entry `{}` has no letter or digit (a-z, 0-9), so it cannot become an \
-                 entry key",
+                "the index entry `{}` is not one line with a letter or digit (a-z, 0-9), so it \
+                 cannot become an entry key",
                 entry.title
             ),
-            "give the entry a title with a letter or digit",
+            "give the entry a one-line title with a letter or digit",
         ));
     };
-    let index_wanted = normalise(entry.title);
-    // The key a child or the index would get today, and the key a live entry holds: the stem of its file.
+    // The key a child or the index gets today, as `doc(create)` builds it, or why no entry can have
+    // it. A slug is canonical, so a bad key is the hex shape.
     let today = chrono::Utc::now().date_naive();
-    let would_be = |slug: &str| match bx.key_style {
-        KeyStyle::Dated => format!("{}-{slug}", today.format("%Y-%m-%d")),
-        KeyStyle::Name => slug.to_string(),
+    let key_of = |slug: &str| {
+        entry_stem(bx.key_style, today, slug)
+            .map(|k| k.as_str().to_string())
+            .map_err(|e| match e {
+                StemError::ReservedName(n) => format!("`{n}`, the name of the box's readme"),
+                StemError::BadKey(_) => {
+                    format!("`{slug}`, 16 hex characters: the shape of a repo id")
+                }
+            })
     };
-    let holds_key =
-        |e: &Entry, key: &str| Path::new(&e.path).file_stem().and_then(|s| s.to_str()) == Some(key);
+    // The entry of the box, live or closed, whose file has the stem `key`.
+    let holder_of = |key: &str| {
+        bx.entries
+            .iter()
+            .find(|e| Path::new(&e.path).file_stem().and_then(|s| s.to_str()) == Some(key))
+            .map(|e| format!("the entry `{}` (status `{}`)", e.title, e.status))
+    };
+    let index_key = key_of(&index_slug).map_err(|why| {
+        refuse(
+            format!("the index entry `{}` would get the key {why}", entry.title),
+            "give the entry another title",
+        )
+    })?;
     // `file_entry_in` has refused a live entry with the same normalised title already.
-    let index_key = would_be(&index_slug);
-    if let Some(held) = live.iter().find(|e| holds_key(e, &index_key)) {
+    if let Some(holder) = holder_of(&index_key) {
         return Err(refuse(
             format!(
-                "the index entry `{}` would have the title or key of the live entry `{}`",
-                entry.title, held.title
+                "the index entry `{}` would get the key `{index_key}` of {holder}",
+                entry.title
             ),
-            "give the entry another title, or update the entry that is there",
+            "give the entry another title",
         ));
     }
-    let part_of_line = PART_OF_FIXED + DATE_PREFIX + index_slug.len();
-    // Every title and key that a child must not repeat: the index first, then each section.
-    let mut seen = vec![(index_wanted, Some(index_slug), entry.title.to_string())];
+    // The text that `rewrite_entry` appends to a child below, without the line break that ends it:
+    // the cap counts the text of a body.
+    let part_of_line = PART_OF_FIXED + index_key.len();
+    // The title and key of the index and of each section before this one, which a child must not repeat.
+    let mut seen = vec![(
+        normalise(entry.title),
+        index_key,
+        format!("the index entry `{}`", entry.title),
+    )];
     for (title, text) in &sections {
-        // The line goes after the text with its trailing newline trimmed.
-        let with_line = text.trim_end().len() + part_of_line;
+        let n = text.trim().len();
+        let with_line = n + part_of_line;
         if with_line > cap as usize {
             return Err(refuse(
                 format!(
-                    "the section `{title}` is {} B, and with its Part of line {with_line} B, and box \
-                     `{key}` caps an entry at {cap} B",
-                    text.len()
+                    "the section `{title}` is {n} B, {with_line} B with its Part of line; box `{key}` \
+                     caps an entry at {cap} B"
                 ),
                 "shorten that section, or split it into sections of its own and add again",
             ));
@@ -608,26 +627,33 @@ async fn file_split(
                 "rename the heading, then add again",
             ));
         };
+        let child_key = key_of(&child_slug).map_err(|why| {
+            refuse(
+                format!("the section `{title}` would become a child entry with the key {why}"),
+                "rename the heading, then add again",
+            )
+        })?;
         let wanted = normalise(title);
-        let holder = seen
+        let clash = seen
             .iter()
-            .find(|(n, s, _)| *n == wanted || s.as_deref() == Some(&child_slug))
-            .map(|(_, _, t)| t.as_str())
+            .find(|(n, k, _)| *n == wanted || *k == child_key)
+            .map(|(n, _, holder)| {
+                let what = if *n == wanted { "title" } else { "key" };
+                format!("the {what} of {holder}")
+            })
             .or_else(|| {
                 live.iter()
-                    .find(|e| normalise(&e.title) == wanted || holds_key(e, &would_be(&child_slug)))
-                    .map(|e| e.title.as_str())
-            });
-        if let Some(holder) = holder {
+                    .find(|e| normalise(&e.title) == wanted)
+                    .map(|e| format!("the title of the live entry `{}`", e.title))
+            })
+            .or_else(|| holder_of(&child_key).map(|h| format!("the key `{child_key}` of {h}")));
+        if let Some(clash) = clash {
             return Err(refuse(
-                format!(
-                    "the section `{title}` would become a child entry with the title or key of `{holder}`, \
-                     which the index entry, a live entry or another section already has"
-                ),
+                format!("the section `{title}` would become a child entry with {clash}"),
                 "rename the heading, then add again",
             ));
         }
-        seen.push((wanted, Some(child_slug), title.clone()));
+        seen.push((wanted, child_key, format!("the section `{title}`")));
     }
     let estimate = intro.len()
         + "\n\n## Parts\n\n".len()
@@ -698,7 +724,8 @@ async fn file_split(
         "{} sections over the cap of {cap} B became child entries",
         sections.len()
     ));
-    index["bytes"] = json!(index_body.len());
+    // The text of the body, as the cap counts it and as `edit` measures the entry later.
+    index["bytes"] = json!(index_body.trim().len());
     index["entry_cap"] = json!(cap);
     Ok(index)
 }
@@ -2469,8 +2496,8 @@ mod tests {
         let why = a_split_refusal(&fx, "Big", &body).await;
 
         assert!(
-            why.contains("`A-B notes`") && why.contains("`A B notes`"),
-            "{why}"
+            why.contains("the section `A B notes` would become a child entry with the key of the section `A-B notes`"),
+            "the refusal names the one holder: {why}"
         );
     }
 
@@ -2582,8 +2609,8 @@ mod tests {
         let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
         set_cap(&fx, "notes", 200);
-        // Index key `YYYY-MM-DD-big` is 14 B, the line 20 B more: the text without its newline has
-        // `200 - 34` bytes at most.
+        // Index key `YYYY-MM-DD-big` is 14 B, the text of the line 19 B more (the line break that ends
+        // the body is not counted): the text of a section has `200 - 33` bytes at most.
         let section = |n: usize| {
             format!(
                 "Intro.\n\n## Part 1\n\n{}\n\n## Part 2\n\n{}\n",
@@ -2592,21 +2619,18 @@ mod tests {
             )
         };
 
-        let why = a_split_refusal(&fx, "Big", &section(200 - 34 + 1)).await;
-        assert!(why.contains("`Part 1`") && why.contains("201 B"), "{why}");
+        let why = a_split_refusal(&fx, "Big", &section(200 - 33 + 1)).await;
+        assert!(
+            why.contains("`Part 1` is 168 B, 201 B with its Part of line"),
+            "{why}"
+        );
 
-        let answer = add(&fx, "notes", "Big", &section(200 - 34)).await;
+        let answer = add(&fx, "notes", "Big", &section(200 - 33)).await;
         for child in answer["children"].as_array().unwrap() {
             let file = read(child["path"].as_str().unwrap());
             let body = file.splitn(3, "---\n").nth(2).unwrap();
-            // The text of a section fills `200 - 34` bytes and the line is 20 B more, after the
-            // newline that opens the body: the child is exactly at the cap.
-            assert_eq!(
-                body.strip_prefix('\n').unwrap().len(),
-                200,
-                "{} B in {file}",
-                body.len()
-            );
+            // The text of the child, as the cap counts it, is exactly at the cap.
+            assert_eq!(body.trim().len(), 200, "{} B in {file}", body.len());
         }
     }
 
@@ -2674,6 +2698,135 @@ mod tests {
         let why = a_split_refusal(&fx, "Big", &body).await;
 
         assert!(why.contains("`A.B notes`"), "{why}");
+    }
+
+    /// Gives the box `key` the readme line `key_style: name`: the key of an entry is the slug of its
+    /// title, with no date.
+    fn set_name_keys(fx: &Fixture, key: &str) {
+        let readme = format!("{}/readme.md", box_dir(fx, key));
+        let text = std::fs::read_to_string(&readme).unwrap();
+        assert!(text.contains("initial_status: open\n"), "{text}");
+        let text = text.replacen(
+            "initial_status: open\n",
+            "initial_status: open\nkey_style: name\n",
+            1,
+        );
+        std::fs::write(readme, text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_split_in_a_name_style_box_files_each_part_under_the_slug_of_its_title() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        set_name_keys(&fx, "notes");
+        let body = sections_over_the_cap(&["First part", "Second part"]);
+
+        let answer = add(&fx, "notes", "Big", &body).await;
+
+        assert_eq!(answer["entry"]["key"], json!("big"), "{answer}");
+        let keys: Vec<&str> = answer["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["first-part", "second-part"], "{answer}");
+    }
+
+    // mutation: `file_split` builds the would-be key without `entry_stem`, so its refusals are not met.
+    #[tokio::test]
+    async fn a_split_in_a_name_style_box_refuses_a_key_no_entry_can_have_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        set_name_keys(&fx, "notes");
+        // `readme` is the name of the box's readme; 16 hex characters are the shape of a repo id.
+        for name in ["Readme", "0123456789abcdef"] {
+            let body = sections_over_the_cap(&["First part", name]);
+            let why = a_split_refusal(&fx, "Big", &body).await;
+            assert!(why.contains(&format!("`{name}`")), "{name}: {why}");
+
+            let body = sections_over_the_cap(&["First part", "Second part"]);
+            let why = a_split_refusal(&fx, name, &body).await;
+            assert!(why.contains(&format!("`{name}`")), "{name}: {why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_an_index_title_of_two_lines_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let body = sections_over_the_cap(&["First part", "Second part"]);
+
+        let why = a_split_refusal(&fx, "Big\nnote", &body).await;
+
+        assert!(why.contains("one line"), "{why}");
+    }
+
+    /// A closed entry does not block its title, but its key is the one a part of the same title and
+    /// day would take.
+    // mutation: the key check of `file_split` looks at the live entries only.
+    #[tokio::test]
+    async fn a_split_refuses_a_part_with_the_key_of_a_closed_entry_of_today_and_names_it() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "A-B notes", "already here\n").await;
+        box_close(&door(&fx).await, "notes", "A-B notes", "done", "shipped")
+            .await
+            .unwrap();
+        set_cap(&fx, "notes", 200);
+
+        let section = sections_over_the_cap(&["A B notes", "Other part"]);
+        let why = a_split_refusal(&fx, "Big", &section).await;
+        assert!(
+            why.contains("`A B notes`") && why.contains("`A-B notes` (status `done`)"),
+            "{why}"
+        );
+
+        let index = sections_over_the_cap(&["First part", "Second part"]);
+        let why = a_split_refusal(&fx, "A B notes", &index).await;
+        assert!(
+            why.contains("`A B notes`") && why.contains("`A-B notes` (status `done`)"),
+            "{why}"
+        );
+    }
+
+    /// When the first part is refused nothing was written: the refusal of `doc(create)` is the answer,
+    /// with its own remedy, and says nothing of entries in the working tree.
+    // mutation: `after_writes` wraps the cause when no key was written.
+    #[tokio::test]
+    async fn a_split_whose_first_part_is_refused_answers_with_that_refusal_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let before = files_in(&fx, "notes");
+        let body = sections_over_the_cap(&["First part", "Second part"]);
+        let fields = json!({"colour": "red"});
+        let entry = NewBoxEntry {
+            kind: Some("finding"),
+            title: "Big",
+            body: &body,
+            status: None,
+            fields: Some(&fields),
+            tags: &[],
+        };
+
+        let err = file_entry(&door(&fx).await, "notes", &entry)
+            .await
+            .unwrap_err();
+
+        let text = format!("{err:#}");
+        assert!(text.contains("colour"), "{text}");
+        assert!(!text.contains("stopped after"), "{text}");
+        let hint = err
+            .downcast_ref::<RecoverableError>()
+            .and_then(|r| r.hint())
+            .unwrap_or_default()
+            .to_string();
+        assert!(!hint.contains("working tree"), "{hint}");
+        assert_eq!(files_in(&fx, "notes"), before);
     }
 
     #[tokio::test]

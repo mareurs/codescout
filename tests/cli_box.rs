@@ -5711,11 +5711,11 @@ fn core_add_over_the_cap_files_the_children_and_commits_them_with_the_index() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     let lines: Vec<&str> = shown.lines().collect();
     assert!(lines[0].ends_with("-big"), "the index key first: {shown}");
-    // The size of the index entry against the cap follows the key; the value is the domain's.
-    assert!(
-        lines[1].starts_with("bytes: ") && lines[1].ends_with(" of 200"),
-        "{shown}"
-    );
+    // The size of the index entry against the cap follows the key: the text of its body, as the cap
+    // counts it and `edit` measures it.
+    let index = std::fs::read_to_string(dir.join(format!("{}.md", lines[0]))).unwrap();
+    let index_text = index.splitn(3, "---\n").nth(2).unwrap().trim().len();
+    assert_eq!(lines[1], format!("bytes: {index_text} of 200"), "{shown}");
     assert!(
         lines[2].starts_with("split: 3 sections over the cap of 200 B became child entries: "),
         "{shown}"

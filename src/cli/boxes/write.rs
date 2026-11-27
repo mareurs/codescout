@@ -2740,11 +2740,11 @@ mod tests {
             .unwrap();
         assert!(used <= 200 && used < body.len(), "{used} {out:?}");
         assert!(lines[2].starts_with("split: "), "{out:?}");
-        // The size is that of the index entry's body, not of the whole text: the body on disk differs
-        // by the one line break the door puts at its end.
+        // The size is that of the index entry's text, as the cap counts it and `edit` measures it:
+        // the body on disk without the line breaks the door puts around it.
         let text = std::fs::read_to_string(s.wt.join(format!("docs/boxes/k/k/{key}.md"))).unwrap();
-        let on_disk = FakeDoor::split(&text).1.len();
-        assert!(used.abs_diff(on_disk) <= 1, "{used} {on_disk} {text}");
+        let on_disk = FakeDoor::split(&text).1.trim().len();
+        assert_eq!(used, on_disk, "{text}");
     }
 
     // mutation: look the box up after the input is read, as the verbs did.
