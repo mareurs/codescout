@@ -42,8 +42,7 @@ it still answers `doc`. Ending on the default lane rebuilds it, so following the
 leave the trap armed for the next
 session. Do not restate a fresh red/pass count here (re-deriving it means overwriting the
 shared `target/debug/codescout` binary and arming the trap for other sessions).
-`tests/cli_doc.rs` carries **17** `#[test]` functions (counted 2026-11-20); CLAUDE.md states no
-figure, and the last verified all-passing run was 15 tests (2026-09-05).
+`tests/cli_doc.rs` lists **40** tests (`cargo test --test cli_doc -- --list`, 2026-11-27: listed, not run; it was 17 on 2026-11-20); CLAUDE.md states no figure.
 
 **Both test lanes carry `--workspace`, and the lean one is `test` not `check`.** Bare
 `cargo test` builds only the root package's targets, so every workspace-member test is
@@ -57,7 +56,7 @@ the build commands and the binary-freshness probe: memory `development-commands`
 
 - `RecoverableError` for expected, input-driven failures → `isError: false` (sibling calls survive)
 - `anyhow::bail!` for genuine tool failures → `isError: true` (fatal)
-- Write tools return `json!("ok")` — never echo content back. Reserve richer responses only for genuinely new info (e.g. LSP diagnostics after a write).
+- Write tools return `json!("ok")`, which `annotate_write_path` (`src/tools/core/types.rs`) promotes to `{"status":"ok", "abs_path"|"rel_path": …}` naming the path written — never echo content back. Reserve richer responses only for genuinely new info (e.g. LSP diagnostics after a write).
 - See `get_guide("error-handling")` for the full decision tree
 
 ## Repair-and-Continue Input Handling
@@ -84,7 +83,7 @@ See `docs/PROGRESSIVE_DISCOVERABILITY.md` before adding or modifying any tool.
 
 ## Agent-Agnostic Design
 
-codescout serves multiple agents (Claude Code, Copilot, Gemini, Antigravity). The server must be **self-contained** — its gate logic, error messages, and instructions must guide any MCP client to the right tool without relying on external hooks:
+codescout serves multiple agents (Claude Code, GitHub Copilot, Cursor and any MCP-capable agent, as the README says). The server must be **self-contained** — its gate logic, error messages, and instructions must guide any MCP client to the right tool without relying on external hooks:
 
 - Error hints name codescout tools (`edit_code`, `grep`), never host tools (`Edit`, `Write`) — the LLM must never be nudged to sidestep codescout via native file editing.
 - The companion plugin (`codescout-companion`) adds Claude-Code-specific enforcement (PreToolUse hooks), but the server itself must not depend on it.
@@ -94,7 +93,7 @@ codescout serves multiple agents (Claude Code, Copilot, Gemini, Antigravity). Th
 
 Sibling of Agent-Agnostic Design, and the same question one layer down: users run **different models, different hardware, different corpora**. A number we measured is an observation about *our* setup, never a default for theirs. We can only ever test for us.
 
-- **A threshold expressed in the units of a third-party model's output is model-specific by construction.** `RERANK_MIN_SCORE = -5.0` is the worked example: sensible for a logit-emitting reranker, provably inert against TEI's sigmoid `[0,1]`, and no single value spans both. Same trap for `*_BOOST`, `*_WEIGHT`, overfetch multipliers, latency budgets, and batch sizes.
+- **A threshold expressed in the units of a third-party model's output is model-specific by construction.** `RERANK_MIN_SCORE = -5.0` was the worked example (the constant is no longer in the tree; the reasoning stands): sensible for a logit-emitting reranker, provably inert against TEI's sigmoid `[0,1]`, and no single value spans both. Same trap for `*_BOOST`, `*_WEIGHT`, overfetch multipliers, latency budgets, and batch sizes.
 - **Prefer scale-free forms.** Relative/rank rules (top-k, fraction of the top score, percentile of the observed batch), ratios between values we measured in the same run, or "keep everything above the largest gap in this batch". These carry no assumption about the scale, so they survive a model swap.
 - **When a constant is unavoidable, default to INERT and make the active value opt-in.** Nobody should inherit our calibration silently. A filter that is off by default and documented as needing calibration is honest; one preset to our number quietly degrades every other setup.
 - **A scale-free form does not conjure signal that is not there.** 2026-08-07: `cross-encoder/ms-marco-MiniLM-L-6-v2` (22M params, MS MARCO, lexically driven) scored a hedged correct answer at `1.05e-5` and an absurd one at `1.14e-5` — overlapping bands, so *no* rule, absolute or relative, separates them. Check that the bands separate at all before shipping any filter, and ship the probe so the user can check on their model.
@@ -119,12 +118,12 @@ Sibling of Agent-Agnostic Design, and the same question one layer down: users ru
 Any tool rename, addition, or behavior change requires updating all the prompt surfaces: the `server_instructions` and `onboarding_prompt` slices of `src/prompts/source.md`, `build_system_prompt_draft()`, and `.codescout/system-prompt.md` (`src/prompts/README.md` § Surfaces).
 The build-time test `prompt_surfaces_reference_only_real_tools` catches stale tool names; `claude_md_contains_no_deprecated_tool_names` guards `CLAUDE.md`.
 Bump `ONBOARDING_VERSION` (`src/tools/onboarding.rs`) for `onboarding_prompt` slice or `build_system_prompt_draft()` (`builders.rs`) changes — never for `server_instructions`.
-The static slice cap is **1900 characters** (`STATIC_SLICE_CHAR_BUDGET`), below the measured 2048-**char** client cliff (`CLIENT_INSTRUCTIONS_CHAR_LIMIT`, `src/prompts/mod.rs:30`). Count characters, not bytes — the old rule said "2200 bytes", which was both the wrong unit and above the cliff it existed to protect, and stayed green for months. Never raise it; move content to a `get_guide(topic)` **and wire the topic's trigger**. Full operational detail (bump matrix, verify-slice hazard) + the writing style guide live in `src/prompts/README.md`.
+The static slice cap is **1900 characters** (`STATIC_SLICE_CHAR_BUDGET`), below the measured 2048-**char** client cliff (`CLIENT_INSTRUCTIONS_CHAR_LIMIT`, `src/prompts/mod.rs:23`). Count characters, not bytes — the old rule said "2200 bytes", which was both the wrong unit and above the cliff it existed to protect, and stayed green for months. Never raise it; move content to a `get_guide(topic)` **and wire the topic's trigger**. Full operational detail (bump matrix, verify-slice hazard) + the writing style guide live in `src/prompts/README.md`.
 
 
 ## Bug Tracking
 
-Every noticed bug gets its own file in `docs/issues/`, copied from `docs/issues/_TEMPLATE.md`, which holds the procedure.
+Every noticed bug is one entry of the bugs box: `codescout box bugs` shows the open view and how to add one, and `codescout box bugs find "<words>"` searches first (CLAUDE.md § Bug Tracking). Bugs filed before 2026-11-22 stay files in `docs/issues/`.
 
 ## Commit Style
 
