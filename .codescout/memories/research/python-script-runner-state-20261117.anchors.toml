@@ -23,7 +23,7 @@ hash = "b7c896604e5e37f88ee8993fd8eb1f33dc115bd742a63757b98ae8a42efa471e"
 
 [[anchors]]
 path = "docs/PROBES.md"
-hash = "4987b4bd871c9a40f4be83d298baee1469f7451d1db2abc718ac2e9473bfb457"
+hash = "1fe8ace1c6041afad012a0ed797e772197556a29e506973fac3ca391478bca84"
 
 [[anchors]]
 path = "src/server.rs"

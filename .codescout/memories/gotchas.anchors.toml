@@ -6,10 +6,6 @@ path = "src/retrieval/code_store.rs"
 hash = "957939d2d0332718e4d784ed531653965653e44ba162fa6d1f8c8f890dbfe353"
 
 [[anchors]]
-path = "docs/PROBES.md"
-hash = "816a07e95bd43aadd86701fd059b4f3e74b97a77d634109c8420905fcd8feca8"
-
-[[anchors]]
 path = "docs/issues/archive/2026-04-24-find-symbol-kotlin-multi-session.md"
 hash = "c410966b4d72846ad81102b689b4775f08d40cb76b7bd4b4527624136176f762"
 
