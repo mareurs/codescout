@@ -840,8 +840,8 @@ fn items_are_ordered_by_date_then_key_and_include_the_supersession() {
             ),
         ]
     );
-    // One box.
-    let only_s2 = items(&docs, Some(&[k("s2")]), None);
+    // One box, by folder.
+    let only_s2 = items(&docs, Some(&["docs/boxes/s2/s2".to_string()]), None);
     assert_eq!(only_s2.len(), 2);
     assert!(only_s2.iter().all(|i| i.key == k("2026-11-18-y")));
     // `since` keeps an item on that date and every later one.
@@ -925,10 +925,11 @@ fn in_force_at_counts_creation_and_leaving_force() {
     assert_eq!(at("2026-11-10"), vec![k("2026-11-01-w"), k("2026-11-10-x")]);
     assert_eq!(at("2026-11-20"), vec![k("2026-11-01-w"), k("2026-11-12-y")]);
     assert_eq!(at("2026-11-25"), vec![k("2026-11-01-w"), k("2026-11-12-y")]);
-    // The box filter.
-    assert!(in_force_at(&docs, Some(&[k("other")]), d("2026-11-15")).is_empty());
+    // The box filter, by folder.
+    let dir = |name: &str| [format!("docs/boxes/{name}/{name}")];
+    assert!(in_force_at(&docs, Some(&dir("other")), d("2026-11-15")).is_empty());
     assert_eq!(
-        in_force_at(&docs, Some(&[k("s")]), d("2026-11-15")).len(),
+        in_force_at(&docs, Some(&dir("s")), d("2026-11-15")).len(),
         3
     );
 }

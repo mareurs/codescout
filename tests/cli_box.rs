@@ -5094,6 +5094,41 @@ fn timeline_entry_follows_a_chain_across_two_boxes() {
         text(&out.stdout)
     );
 }
+
+// mutation: filter a box's timeline by the collection key, which a collection of another box can share.
+#[test]
+fn a_box_timeline_holds_its_own_folder_only_when_another_box_has_a_collection_of_its_name() {
+    let fx = repo_fixture();
+    put(&fx, "docs/boxes/a/s/readme.md", DECISION_BOX);
+    put(&fx, "docs/boxes/b/s/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/boxes/a/s/2026-11-01-aye.md",
+        &decision_file(
+            "Aye",
+            "open",
+            "2026-11-01",
+            "",
+            "**Rests on:** [[2026-11-02-bee]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/boxes/b/s/2026-11-02-bee.md",
+        &decision_file("Bee", "open", "2026-11-02", "", ""),
+    );
+    commit_all(&fx);
+    // `bee` is loaded for `aye`'s citation, and its collection is also called `s`.
+    let out = boxed(&fx, &["a/s", "timeline"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "timeline: s (docs/boxes/a/s): 1 item\n\
+         2026-11-01 [[2026-11-01-aye]] (s) created open\n"
+    );
+}
+
 /// Three decisions in a chain over two boxes (`a` -> `b` -> `a`), and a plan file under
 /// `docs/superpowers/plans/` that shares the stem of each of them.
 fn plan_stem_chain_repo() -> Fixture {

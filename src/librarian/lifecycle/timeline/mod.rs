@@ -389,28 +389,29 @@ pub struct Item {
     pub kind: ItemKind,
 }
 
-/// The decisions of `set`, with their parsed entry and place: entries of kind `decision` in a
-/// collection of `boxes` (every collection when `None`).
+/// The decisions of `set`, with their parsed entry and place: entries of kind `decision` in one of
+/// the collection folders `boxes` (`docs/boxes/<box>/<collection>`; every collection when `None`).
+/// A folder, not a collection key: two boxes may each hold a collection of one name.
 fn decisions<'a>(
     set: &'a DocSet,
-    boxes: Option<&'a [Key]>,
+    boxes: Option<&'a [String]>,
 ) -> impl Iterator<Item = (&'a Doc, &'a EntryMeta, &'a Placement)> {
     set.docs.values().filter_map(move |doc| {
         let meta = doc.meta.as_ref().filter(|m| m.entry_kind == DECISION)?;
         let place = doc.placement.as_ref().filter(|p| p.role == Role::Entry)?;
         boxes
-            .is_none_or(|keys| keys.contains(&place.address.collection))
+            .is_none_or(|dirs| dirs.contains(&place.collection_dir))
             .then_some((doc, meta, place))
     })
 }
 
-/// The history items of the decisions in `boxes` (every box when `None`), from `since` on
-/// (inclusive; every date when `None`): every `log` item as written (a decision whose log holds no
-/// creation item gets one `Created` item from its `created` date and the first status its log
-/// shows, or its status when the log is empty), and for a superseded decision that
+/// The history items of the decisions in the collection folders `boxes` (every box when `None`),
+/// from `since` on (inclusive; every date when `None`): every `log` item as written (a decision
+/// whose log holds no creation item gets one `Created` item from its `created` date and the first
+/// status its log shows, or its status when the log is empty), and for a superseded decision that
 /// names its successor one `SupersededBy` item on the date it left force. Ordered by date, then
 /// decision key; one decision's items on one date keep their order of writing.
-pub fn items(set: &DocSet, boxes: Option<&[Key]>, since: Option<NaiveDate>) -> Vec<Item> {
+pub fn items(set: &DocSet, boxes: Option<&[String]>, since: Option<NaiveDate>) -> Vec<Item> {
     let mut out = Vec::new();
     for (doc, meta, place) in decisions(set, boxes) {
         let item = |date: NaiveDate, kind: ItemKind| Item {
@@ -470,10 +471,10 @@ pub fn items(set: &DocSet, boxes: Option<&[Key]>, since: Option<NaiveDate>) -> V
     out
 }
 
-/// The decisions of `boxes` (every box when `None`) that were in force on `date`: created on or
-/// before it, and not left force on or before it. A decision archived in force counts. Ordered by
-/// key.
-pub fn in_force_at(set: &DocSet, boxes: Option<&[Key]>, date: NaiveDate) -> Vec<Key> {
+/// The decisions of the collection folders `boxes` (every box when `None`) that were in force on
+/// `date`: created on or before it, and not left force on or before it. A decision archived in
+/// force counts. Ordered by key.
+pub fn in_force_at(set: &DocSet, boxes: Option<&[String]>, date: NaiveDate) -> Vec<Key> {
     let mut keys: Vec<Key> = decisions(set, boxes)
         .filter(|(_, meta, _)| meta.created <= date)
         .filter(|(_, meta, _)| ended_on(meta).is_none_or(|ended| ended > date))

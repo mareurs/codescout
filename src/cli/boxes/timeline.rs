@@ -514,7 +514,7 @@ fn at_reports(
     only: Option<&Only>,
     date: NaiveDate,
 ) -> Vec<AtBox> {
-    let filter: Option<Vec<Key>> = only.map(|(key, _)| vec![key.clone()]);
+    let filter: Option<Vec<String>> = only.map(|(_, dir)| vec![dir.clone()]);
     let keys = judge::in_force_at(set, filter.as_deref(), date);
     views
         .iter()
@@ -941,7 +941,7 @@ pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> 
                 (Span::Chain(chain), items)
             }
             None => {
-                let filter: Option<Vec<Key>> = only.as_ref().map(|(k, _)| vec![k.clone()]);
+                let filter: Option<Vec<String>> = only.as_ref().map(|(_, dir)| vec![dir.clone()]);
                 let span = match &only {
                     Some((k, dir)) => Span::Box {
                         key: k.to_string(),
