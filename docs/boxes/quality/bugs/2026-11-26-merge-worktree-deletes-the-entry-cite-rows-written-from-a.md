@@ -1,15 +1,18 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: merge_worktree deletes the entry_cite rows written from a worktree instead of folding them into the main row
 anchors:
 - src/librarian/tools/merge_worktree.rs sha256:aad06b05447c9c3dde1c117037134fceb106dd69f3caf7985402cc6cc3eed0b7
 - src/librarian/catalog/mod.rs sha256:0f8df3883d0a51469770f1fe18d42872b82e18ac10890726417288e8b1860c01
+closed: 2026-11-27
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-26
+- '2026-11-27 open -> landed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-11-27 landed -> fixed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+status_since: 2026-11-27
 ---
 
 ## Summary
@@ -35,3 +38,12 @@ None.
 
 ## Resume
 Decide whether to fix in the old catalog (small) or leave until E8 retires the table.
+
+## Fix provenance
+
+- **SHA:** `c887aee9bd4ee0a39d13262eeff68983cb0c96c1` (`experiments`)
+- **patch-id:** `fdf6d949e095294550f4e8873af93f0c5679c58d`
+
+## Closed
+
+Cause removed, not patched: E7d deleted the merge_worktree action (c887aee9b, 2026-11-27), and ensure_old_row no longer forks a shadow row for a worktree session (the row is its own, at the worktree path, and the main row is not changed). Verified on 2026-11-28 at HEAD: src/librarian/tools/merge_worktree.rs does not exist, and `codescout call doc '{"action":"merge_worktree"}'` answers "unknown action 'merge_worktree'". Regression test: merge_worktree_is_an_unknown_action (src/librarian/tools/librarian.rs:326), with no_guide_names_the_removed_overlay_verbs (src/prompts/mod.rs:4224). The reproduction cannot run: its second step is the removed action.
