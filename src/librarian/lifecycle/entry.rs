@@ -86,20 +86,12 @@ pub enum EntryError {
     BadValidity(String),
     #[error("{0}")]
     BadLog(String),
-    /// `anchors` does not read as a list of anchor items: the number is the 1-based position of
-    /// the first bad item, or 0 when the value is not a list at all.
-    #[error("{}", bad_anchor_text(*.0))]
+    /// An item of `anchors` does not read as an anchor: the number is its 1-based position.
+    #[error("`anchors` item {0} does not read as an anchor (`<target> sha256:<64 hex digits>`)")]
     BadAnchor(usize),
-}
-
-/// The text of `EntryError::BadAnchor`.
-fn bad_anchor_text(item: usize) -> String {
-    match item {
-        0 => "`anchors` is not a list of anchor items".to_string(),
-        n => format!(
-            "`anchors` item {n} does not read as an anchor (`<target> sha256:<64 hex digits>`)"
-        ),
-    }
+    /// `anchors` is not a list at all.
+    #[error("`anchors` is not a list of anchor items")]
+    AnchorsNotAList,
 }
 
 /// The value under `key`; a YAML null counts as absent.
@@ -249,7 +241,7 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
             })
         }
         Some(_) => {
-            errs.push(EntryError::BadAnchor(0));
+            errs.push(EntryError::AnchorsNotAList);
             Vec::new()
         }
     };
@@ -690,12 +682,18 @@ mod tests {
 
     #[test]
     fn an_anchors_value_that_is_not_a_list_of_anchor_texts_is_an_error_that_names_anchors() {
-        for bad in ["anchors: text\n", "anchors: {a: 1}\n", "anchors:\n- 7\n"] {
+        for (bad, not_a_list) in [
+            ("anchors: text\n", true),
+            ("anchors: {a: 1}\n", true),
+            ("anchors:\n- 7\n", false),
+        ] {
             let errs = parse_entry(&fm(&format!("{BASE}status: open\n{bad}"))).unwrap_err();
             assert!(
-                errs.iter()
-                    .any(|e| matches!(e, EntryError::BadAnchor(_))
-                        && e.to_string().contains("anchors")),
+                errs.iter().any(|e| (if not_a_list {
+                    matches!(e, EntryError::AnchorsNotAList)
+                } else {
+                    matches!(e, EntryError::BadAnchor(1))
+                }) && e.to_string().contains("anchors")),
                 "{bad:?}: {errs:?}"
             );
         }

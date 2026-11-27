@@ -55,11 +55,13 @@ impl fmt::Display for AnchorTarget {
     }
 }
 
-/// Why a target could not be parsed or its text could not be cut out. Lines are 1-indexed.
+/// Why a target could not be parsed or its text could not be cut out (`Unparsable`: the file's text
+/// did not parse, so the file is at fault, not the target). Lines are 1-indexed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnchorError {
     BadForm(String),
     NoGrammar { path: String },
+    Unparsable { path: String, why: String },
     SymbolNotFound { name_path: String },
     SymbolAmbiguous { name_path: String, lines: Vec<u32> },
     HeadingNotFound { heading: String },
@@ -75,6 +77,12 @@ impl fmt::Display for AnchorError {
                 "cannot anchor a symbol in `{path}`: no symbol grammar for this file type \
                  (anchor the whole file with `{path}`)"
             ),
+            AnchorError::Unparsable { path, why } => {
+                write!(
+                    f,
+                    "cannot cut a symbol out of `{path}`: the file does not parse: {why}"
+                )
+            }
             AnchorError::SymbolNotFound { name_path } => {
                 write!(f, "symbol `{name_path}` not found in the file")
             }
@@ -221,8 +229,12 @@ fn symbol_text(source: &str, path: &str, name_path: &str) -> Result<String, Anch
             path: path.to_string(),
         });
     }
-    let symbols = crate::ast::extract_symbols_from_text(source, file)
-        .map_err(|e| AnchorError::BadForm(format!("cannot parse `{path}`: {e}")))?;
+    let symbols = crate::ast::extract_symbols_from_text(source, file).map_err(|e| {
+        AnchorError::Unparsable {
+            path: path.to_string(),
+            why: e.to_string(),
+        }
+    })?;
     let mut found = Vec::new();
     collect_named(&symbols, name_path, &mut found);
     if found.is_empty() {
@@ -241,7 +253,7 @@ fn symbol_text(source: &str, path: &str, name_path: &str) -> Result<String, Anch
         [(start, end)] => Ok(source
             .lines()
             .skip(*start as usize)
-            .take((*end - *start) as usize + 1)
+            .take(end.saturating_sub(*start) as usize + 1)
             .collect::<Vec<_>>()
             .join("\n")),
         many => Err(AnchorError::SymbolAmbiguous {
@@ -386,6 +398,20 @@ mod tests {
             target_text("x", &parse_target("a.txt#f").unwrap()).unwrap_err(),
             AnchorError::NoGrammar { .. }
         ));
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_is_named_and_not_called_a_bad_target() {
+        let e = AnchorError::Unparsable {
+            path: "src/x.rs".into(),
+            why: "tree-sitter parse failed".into(),
+        };
+        let text = e.to_string();
+        assert!(
+            text.contains("`src/x.rs`") && text.contains("does not parse"),
+            "{text}"
+        );
+        assert!(!text.contains("bad anchor target"), "{text}");
     }
 
     #[test]
