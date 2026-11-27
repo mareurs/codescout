@@ -13,7 +13,7 @@ status_since: 2026-11-22
 
 **Open.** Each is small; none changes a verdict.
 
-- `anchor.rs`: a tree-sitter parse failure is reported as `BadForm` (`bad anchor target`); `NotFound` and `Ambiguous` texts do not name the file (callers prefix the target); (done in dee61137f: `parse_target` drops `./`, `//` and `/./`, so one file has one spelling and two spellings are one anchor;) a `u32` subtraction; `BadAnchor(0)` is a sentinel; no round-trip test for a heading with spaces.
+- `mod.rs`: a tree-sitter parse failure is reported as `BadForm` (`bad anchor target`); `NotFound` and `Ambiguous` texts do not name the file (callers prefix the target); (done in dee61137f: `parse_target` drops `./`, `//` and `/./`, so one file has one spelling and two spellings are one anchor;) a `u32` subtraction; `BadAnchor(0)` is a sentinel; no round-trip test for a heading with spaces.
 - `prepare`: files marked assume-unchanged or skip-worktree defeat the HEAD rule; only the root `.gitignore` is read, not nested ones. A `PreparedAnchors` newtype would enforce that the binary hashes (every in-crate caller goes through `prepare`, the seam is `pub(crate)`).
 - `timeline/load.rs`: after deleting one of two same-key files the survivor resolves to `Err(One)`; `hash_in_worktree` builds a whole `Loader` per call; data types sit in the I/O module.
 - `timeline.rs`: per-box `timeline` filters by collection key, not folder, so a live and an archived stream that share a key leak items into each other; a dead `--help` branch; (done in `1ec744727`, patch-id 5f16a707a31d0c4a766e52ed5994f8454198ae3f: `flag_value` refuses a following flag as a value, and a repeated flag is refused for `--at`, `--since` and `--entry`; `--json --json` is still accepted.)

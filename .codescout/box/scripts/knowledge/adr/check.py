@@ -120,7 +120,7 @@ def _finding(code, entry, text, note=False, repair=None):
 
 
 def normalised_hash(text):
-    """Lowercase hex SHA-256 of the normalised text, the rule of `anchor.rs::hash_text`: line ends
+    """Lowercase hex SHA-256 of the normalised text, the rule of `anchor/mod.rs::hash_text`: line ends
     become `\\n`, each line loses trailing whitespace, trailing blank lines are dropped."""
     unified = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = [line.rstrip(_WHITESPACE) for line in unified.split("\n")]

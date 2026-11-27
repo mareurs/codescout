@@ -17,7 +17,7 @@ Measured on this repository (release build, median of 10, installed binary):
 - `codescout box adr` alone: 0.82 s in the old and the new binary. The judgement of `adr` is 792 ms: 754 ms hashing 68 anchor targets (about 11 ms each) and 38 ms loading documents.
 - `laws`: 20 targets hashed in 24 ms (about 1.2 ms each).
 
-`adr` holds 58 symbol anchors (`path#symbol`) in 39 files. Each symbol anchor cuts its text with `extract_symbols_from_text` on the whole file (`src/librarian/lifecycle/anchor.rs`, `symbol_text`), and `hash_in_worktree` (`timeline/load.rs`) builds a `Loader` and reads the file per target. The cost per parse is inferred, not profiled.
+`adr` holds 58 symbol anchors (`path#symbol`) in 39 files. Each symbol anchor cuts its text with `extract_symbols_from_text` on the whole file (`src/librarian/lifecycle/anchor/mod.rs`, `symbol_text`), and `hash_in_worktree` (`timeline/load.rs`) builds a `Loader` and reads the file per target. The cost per parse is inferred, not profiled.
 
 Ideas, none tried: cache the parsed symbols of a file for the length of one judgement (at most 19 of 58 parses saved, about 0.2 s); build the `Loader` once per judgement; skip the symbol parse when the file's hash did not change since the anchor was written (the file hash is a cheap pre-check, but an anchor stores the symbol's hash, not the file's); cache hashes across calls keyed by file size and mtime.
 

@@ -317,11 +317,11 @@ mod tests {
             stat_markdown(root, dir, &mut files);
         }
         let start = std::time::Instant::now();
-        let _ = anchored_at(root, "src/librarian/lifecycle/anchor.rs");
+        let _ = anchored_at(root, "src/librarian/lifecycle/anchor/mod.rs");
         let cold = start.elapsed();
         let start = std::time::Instant::now();
         for _ in 0..100 {
-            let _ = anchored_at(root, "src/librarian/lifecycle/anchor.rs");
+            let _ = anchored_at(root, "src/librarian/lifecycle/anchor/mod.rs");
         }
         let warm = start.elapsed() / 100;
         let entries: usize = {
