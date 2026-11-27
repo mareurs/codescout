@@ -611,8 +611,13 @@ class _Box:
         return self.key().partition("/")[0]
 
     def collection(self):
-        """The collection's own name: the part of `key()` after the `/`, such as `bugs`."""
-        return self.key().partition("/")[2]
+        """The collection's own name: the part of `key()` after the `/`, such as `bugs`.
+
+        `None` when the key has no `/`: a box verb runs for the whole box and names its collection
+        on each write (`add(collection=...)`).
+        """
+        box, slash, collection = self.key().partition("/")
+        return collection if slash else None
 
     def dir(self):
         """The collection folder, relative to the repository root."""
@@ -622,20 +627,23 @@ class _Box:
         """The absolute folder the box keeps its state in; git ignores it."""
         return _environment("CODESCOUT_BOX_STATE")
 
-    def add(self, **fields):
+    def add(self, *, collection=None, **fields):
         """File a new entry in this box; return its key.
+
+        `collection` names the collection of the box to file it in (a plain name). A collection verb
+        may leave it out to write in its own collection; a box verb must name it.
 
         `fields` is the entry object of `codescout box <address> add`: `entry_kind` (or `kind`),
         `title`, `body`, and optionally `status` and `fields` (a dict). The core refuses any
         other key, and a live entry with the same title.
         """
-        return self._write("add", None, fields)
+        return self._write("add", None, fields, collection)
 
-    def now(self, entry, text):
+    def now(self, entry, text, *, collection=None):
         """Replace the `## Now` section of `entry` (a key, a fragment of one, or a title) with `text`; return its key."""
-        return self._write("now", entry, {"text": text})
+        return self._write("now", entry, {"text": text}, collection)
 
-    def edit(self, entry, old=None, new=None, *, title=None, fields=None, status=None):
+    def edit(self, entry, old=None, new=None, *, title=None, fields=None, status=None, collection=None):
         """Change `entry`; return its key.
 
         Either `old` and `new`: replace the one occurrence of `old` in the body with `new` (`""`
@@ -656,18 +664,33 @@ class _Box:
                 exit_code=2,
             )
         if sets:
-            return self._write("edit", entry, sets)
-        return self._write("edit", entry, {"old": old, "new": new})
+            return self._write("edit", entry, sets, collection)
+        return self._write("edit", entry, {"old": old, "new": new}, collection)
 
-    def close(self, entry, status, text=None):
+    def close(self, entry, status, text=None, *, collection=None):
         """Move `entry` to the terminal status `status`, with `text` as its reason; return its key."""
         fields = {"status": status}
         if text is not None:
             fields["text"] = text
-        return self._write("close", entry, fields)
+        return self._write("close", entry, fields, collection)
 
-    def _write(self, verb, entry, fields):
+    def _target(self, collection, verb_name):
+        """The address a write goes to: `<box>/<collection>`, or the key of the running verb."""
         key = self.key()
+        if collection is None:
+            if "/" not in key:
+                raise ValueError(
+                    f"a box verb names its collection: codescout.box.{verb_name}(collection=...)"
+                )
+            return key
+        if not isinstance(collection, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", collection) or ".." in collection:
+            raise ValueError(
+                f"collection must be a plain collection name of this box, without a `/`: {collection!r}"
+            )
+        return f"{key.partition('/')[0]}/{collection}"
+
+    def _write(self, verb, entry, fields, collection=None):
+        key = self._target(collection, verb)
         binary = _environment("CODESCOUT_BIN")
         project = _environment("CODESCOUT_PROJECT")
         argv = [binary, "box", "--project", project, "--json", key, verb]

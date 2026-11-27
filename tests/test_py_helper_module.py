@@ -357,7 +357,7 @@ def test_every_doc_method_is_named_after_its_action(module, stub):
 
 BOX_VARIABLES = {
     "CODESCOUT_BOX_KEY": "quality/frictions",
-    "CODESCOUT_BOX_DIR": "docs/boxes/quality/frictions",
+    "CODESCOUT_BOX_DIR": "/repo/docs/boxes/quality/frictions",
     "CODESCOUT_BOX_STATE": "/repo/.codescout/box/state/quality/frictions",
 }
 
@@ -366,7 +366,7 @@ def test_box_reads_its_three_variables(module, monkeypatch):
     for name, value in BOX_VARIABLES.items():
         monkeypatch.setenv(name, value)
     assert module.box.key() == "quality/frictions"
-    assert module.box.dir() == "docs/boxes/quality/frictions"
+    assert module.box.dir() == "/repo/docs/boxes/quality/frictions"
     assert module.box.state_dir() == "/repo/.codescout/box/state/quality/frictions"
     assert "box" in module.__all__
 
@@ -379,6 +379,37 @@ def test_box_and_collection_are_the_two_parts_of_the_address(module, monkeypatch
     with pytest.raises(module.CodescoutError) as caught:
         module.box.collection()
     assert "CODESCOUT_BOX_KEY" in str(caught.value)
+
+
+def test_collection_is_none_for_a_box_verb(module, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval")
+    assert (module.box.box(), module.box.collection()) == ("eval", None)
+
+
+def test_a_box_verb_writes_to_the_collection_it_names(module, stub, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval")
+    stub.reply(_written("e-1"))
+    assert module.box.add(collection="stats", title="t") == "e-1"
+    (made,) = stub.calls()
+    assert made["argv"][4:6] == ["eval/stats", "add"]
+    assert json.loads(made["stdin"]) == {"title": "t"}
+
+
+def test_a_collection_verb_may_name_a_sibling_collection(module, stub, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval/cases")
+    stub.reply(_written("e-1"))
+    module.box.add(collection="stats", title="t")
+    module.box.close("e-1", "done", collection="stats")
+    argvs = [c["argv"] for c in stub.calls()]
+    assert [a[4] for a in argvs] == ["eval/stats", "eval/stats"]
+
+
+@pytest.mark.parametrize("bad", ["other/x", "", "..", "a b"])
+def test_a_collection_that_is_not_a_plain_name_is_refused(module, stub, monkeypatch, bad):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval/cases")
+    with pytest.raises(ValueError):
+        module.box.add(collection=bad, title="t")
+    assert not (stub.directory / "record.jsonl").exists()
 
 
 @pytest.mark.parametrize("name", sorted(BOX_VARIABLES))
@@ -710,8 +741,8 @@ def test_read_input_and_input_error_are_exported(module):
 
 @pytest.fixture
 def in_box(module, stub, monkeypatch):
-    """A stub binary and the variables a verb of the box `frictions` runs with."""
-    monkeypatch.setenv("CODESCOUT_BOX_KEY", "frictions")
+    """A stub binary and the variables a verb of the collection `quality/frictions` runs with."""
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "quality/frictions")
     return stub
 
 
@@ -761,7 +792,7 @@ def test_each_helper_runs_its_core_verb_with_the_input_object_on_stdin(module, i
     in_box.reply(_written("e-1"))
     assert call(module.box) == "e-1"
     (made,) = in_box.calls()
-    assert made["argv"] == ["box", "--project", in_box.project, "--json", "frictions", *verb_argv]
+    assert made["argv"] == ["box", "--project", in_box.project, "--json", "quality/frictions", *verb_argv]
     assert json.loads(made["stdin"]) == sent
 
 
@@ -789,14 +820,23 @@ def test_text_with_a_tab_and_a_backslash_goes_through_as_it_is(module, in_box):
 
 
 def test_the_helpers_use_the_box_key_of_the_running_verb(module, stub, monkeypatch):
-    monkeypatch.setenv("CODESCOUT_BOX_KEY", "residuals")
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "quality/residuals")
     stub.reply(_written("r-1"))
     for call, _, _ in BOX_WRITES.values():
         call(module.box)
     argvs = [c["argv"] for c in stub.calls()]
     assert len(argvs) == len(BOX_WRITES)
-    assert [a[4] for a in argvs] == ["residuals"] * len(BOX_WRITES)
+    assert [a[4] for a in argvs] == ["quality/residuals"] * len(BOX_WRITES)
     assert [a[5] for a in argvs] == [BOX_WRITES[v][1][0] for v in BOX_WRITES]
+
+
+@pytest.mark.parametrize("verb", sorted(BOX_WRITES))
+def test_a_box_verb_that_names_no_collection_is_refused(module, stub, monkeypatch, verb):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval")
+    with pytest.raises(ValueError) as caught:
+        BOX_WRITES[verb][0](module.box)
+    assert f"codescout.box.{verb}(collection=...)" in str(caught.value)
+    assert not (stub.directory / "record.jsonl").exists()
 
 
 @pytest.mark.parametrize("verb", sorted(BOX_WRITES))

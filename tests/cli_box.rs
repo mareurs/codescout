@@ -644,8 +644,8 @@ fn a_box_verb_commits_each_entry_by_the_mode_of_its_collection_and_refuses_a_pat
         "eval",
         "score",
         "import codescout\n\
-         codescout.doc.create(collection='eval/cases', kind='case', title='Alpha')\n\
-         codescout.doc.create(collection='eval/stats', kind='stat', title='Beta')\n",
+         codescout.box.add(collection='cases', entry_kind='case', title='Alpha', body='a')\n\
+         codescout.box.add(collection='stats', entry_kind='stat', title='Beta', body='b')\n",
     );
     box_verb_at(
         &fx,
@@ -675,11 +675,7 @@ fn a_box_verb_commits_each_entry_by_the_mode_of_its_collection_and_refuses_a_pat
         "{files}"
     );
     assert!(
-        git(&fx.root, &["log", "-1", "--format=%s"]).contains("eval/cases: score filed 1 entry"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("pending: committed at the end of the turn (codescout box flush)"),
+        git(&fx.root, &["log", "-1", "--format=%s"]).contains("eval/cases: add filed 1 entry"),
         "{stderr}"
     );
     let record = std::fs::read_to_string(fx.root.join(".codescout/box/state/batched/s-eval.jsonl"))
