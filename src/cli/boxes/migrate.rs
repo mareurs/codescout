@@ -1341,6 +1341,9 @@ fn render(
     applied: Option<(Option<String>, Result<String, String>)>,
 ) -> Outcome {
     let mapping_line = match &source.label {
+        // Several collections and no mapping: say that `--mapping` groups them, and how, before the
+        // operator applies and commits boxes of one.
+        None if applied.is_none() && work.folders.len() >= 2 => "mapping: none (every collection becomes a box of one); --mapping <file> groups them: {\"boxes\": {\"<box>\": [\"<collection>\", ...]}}".to_string(),
         None => "mapping: none (every collection becomes a box of one)".to_string(),
         Some(label) => {
             let n = source.mapping.boxes.len();
@@ -1763,6 +1766,37 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("--apply"), "{text}");
+    }
+
+    // A dry run with several collections and no mapping makes a box of each; the operator who wanted
+    // them grouped learned it only after the commit. The line says that `--mapping` groups them and
+    // shows the file. One collection, or a mapping given, has no such tail.
+    // mutation: the tail is printed for one collection, with a mapping, or not at all.
+    #[test]
+    fn a_dry_run_without_a_mapping_says_that_mapping_groups_the_collections() {
+        let repo = old_repo();
+        let root = repo.path();
+        let none = MappingSource {
+            mapping: Mapping::default(),
+            label: None,
+            keep: None,
+        };
+        let work = prepare(root, &none, today()).unwrap();
+        assert!(work.folders.len() >= 2, "{:?}", work.folders.len());
+        let text = render(false, &none, &work, None).stdout;
+        let first = text.lines().next().unwrap();
+        assert!(
+            first.starts_with("mapping: none (every collection becomes a box of one)")
+                && first.contains("--mapping <file> groups them: {\"boxes\": {\"<box>\": [\"<collection>\", ...]}}"),
+            "{first}"
+        );
+        // A mapping given: no tail.
+        let given = prepare(root, &mapping(), today()).unwrap();
+        let text = render(false, &mapping(), &given, None).stdout;
+        assert!(
+            !text.lines().next().unwrap().contains("--mapping"),
+            "{text}"
+        );
     }
 
     // A run that stops after any stage is finished by a rerun, and the end is the end of one whole
