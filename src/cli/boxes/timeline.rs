@@ -714,7 +714,8 @@ impl Row {
 
     fn says(&self) -> String {
         match &self.what {
-            // The status the entry was created with; for an entry with no `log`, the one it has now.
+            // The status the entry was created with; for an entry whose log has no creation item, the first
+            // status its log shows, or the one it has now.
             What::Created { status } => format!("created {status}"),
             What::Changed { from, to } => format!("{from} -> {to}"),
             What::Confirmed { status } => format!("confirmed {status}"),
@@ -907,8 +908,9 @@ fn refuse_a_shared_key(set: &DocSet, key: &Key) -> Result<(), String> {
 
 /// `timeline`: the history of the decisions of the box `key` (`None`: of every box, archived
 /// streams included), oldest first, from `--since YYYY-MM-DD` on: one line per `created`, status
-/// change or confirmation in an entry's `log`, and per supersession. An entry with no `log` gets
-/// one `created <status>` line, with the status it has now. `--entry <entry>` follows one
+/// change or confirmation in an entry's `log`, and per supersession. An entry whose `log` has no
+/// creation item (an empty `log` included) gets one `created <status>` line: the first status its
+/// `log` shows, or the status it has now when the `log` shows none. `--entry <entry>` follows one
 /// decision's chain of predecessors and successors across boxes.
 pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);

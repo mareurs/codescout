@@ -5638,7 +5638,7 @@ fn the_help_of_decisions_and_timeline_is_their_usage_at_the_root_and_in_a_box() 
     // The text names the history of a log-less entry.
     let shown = text(&boxed(&fx, &["help", "timeline"]).stdout);
     assert!(
-        shown.contains("an entry with no log shows one `created <status>` line"),
+        shown.contains("an entry whose log has no creation item shows one `created <status>` line"),
         "{shown}"
     );
 }
@@ -7483,7 +7483,11 @@ fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     let after = text(&boxed(&fx, &["a", "decisions"]).stdout);
     assert!(
-        after.contains("1 in force, 0 suspect") && after.contains(", fresh:"),
+        after.contains("1 in force, 0 suspect")
+            && after.contains(&format!(
+                "open since {}, fresh:",
+                chrono::Utc::now().date_naive()
+            )),
         "{after}"
     );
 
@@ -7714,45 +7718,30 @@ fn the_open_view_flags_a_suspect_decision_and_lists_a_suspect_done_decision() {
     );
 }
 
-/// The `statuses:` block of the front matter of a readme of this repository, one `name: class`
-/// pair per line.
-fn repository_statuses(readme: &str) -> Vec<String> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme);
-    let body = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let front = body
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .unwrap_or_else(|| panic!("{readme}: no front matter"))
-        .0;
-    front
-        .lines()
-        .skip_while(|l| *l != "statuses:")
-        .skip(1)
-        .take_while(|l| l.starts_with("  "))
-        .map(|l| l.trim().to_string())
-        .collect()
-}
-
 /// `supersede` closes an old decision as `superseded`, and it refuses a box whose readme does not
 /// declare that status terminal. A box of this repository that holds decisions must declare it.
 #[test]
 fn the_decision_boxes_of_this_repository_declare_superseded() {
-    for readme in [
-        "docs/boxes/knowledge/horizon/readme.md",
-        "docs/boxes/runtime/residuals/readme.md",
-        "docs/boxes/runtime/context-migration/readme.md",
+    use codescout::librarian::lifecycle::{collection, schema::StatusClass};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for dir in [
+        "docs/boxes/knowledge/horizon",
+        "docs/boxes/runtime/residuals",
+        "docs/boxes/runtime/context-migration",
     ] {
-        let statuses = repository_statuses(readme);
-        assert!(
-            statuses.iter().any(|s| s == "superseded: terminal"),
-            "{readme} declares no `superseded: terminal`: {statuses:?}"
+        let loaded = collection::load_collection_dir_lenient(root, dir)
+            .unwrap_or_else(|e| panic!("{dir}: {e}"));
+        let schema = loaded.schema();
+        assert_eq!(
+            schema.statuses.get("superseded"),
+            Some(&StatusClass::Terminal),
+            "{dir} declares no `superseded: terminal`: {:?}",
+            schema.statuses
         );
-        let body =
-            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme))
-                .unwrap();
         assert!(
-            body.lines().any(|l| l == "- decision"),
-            "{readme} does not declare the kind decision"
+            schema.entry_kinds.iter().any(|k| k == "decision"),
+            "{dir} does not declare the kind decision: {:?}",
+            schema.entry_kinds
         );
     }
 }

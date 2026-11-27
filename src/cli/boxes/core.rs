@@ -101,7 +101,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "timeline",
         usage: "codescout box [<key>] timeline [--since YYYY-MM-DD] [--entry <entry>] [--json]",
-        summary: "decision history, oldest first; --entry follows one chain across boxes; an entry with no log shows one `created <status>` line with its current status",
+        summary: "decision history, oldest first; --entry follows one chain across boxes; an entry whose log has no creation item shows one `created <status>` line, with the first status its log shows, or its current status when the log shows none",
     },
 ];
 
@@ -390,6 +390,19 @@ mod tests {
             .and_then(|s| s.split("\n## ").next())
             .expect("harness.md has a section `The core verbs`");
         assert!(section.contains("fifteen verbs"), "{section}");
+        let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+        let (last, rest) = quoted.split_last().unwrap();
+        let list = format!("{} and {last}", rest.join(", "));
+        assert!(
+            section.contains(&format!(
+                "fifteen verbs that the binary answers itself: {list}."
+            )),
+            "harness.md § The core verbs does not list the verbs of CORE as `{list}`"
+        );
+        assert!(
+            section.contains("The fifteen names are reserved"),
+            "{section}"
+        );
         for name in &names {
             assert!(
                 section.contains(&format!("`{name}`")),

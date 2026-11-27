@@ -142,7 +142,7 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 
 ### D2 — One rule for how an entry ends
 
-**Decision:** in a scratch box and in a stream, an entry is terminal in exactly three ways.
+**Decision:** in a scratch box and in a stream, an entry is terminal in exactly three ways (a box that holds decisions adds a fourth, `superseded`; see the timeline spec).
 
 - `done`: the work is finished and nothing is worth keeping (a fixed friction, a completed step).
 - `promoted`: the content went to a box that lasts, or to a file; the entry carries a `**Promoted to:**` line.

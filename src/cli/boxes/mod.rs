@@ -466,8 +466,9 @@ fn run_a_root_verb(
 /// `.codescout/box/scripts/<name>.py` can run: the key moves to `verb`, the key is left empty, and
 /// what followed the key is the verb's arguments. A box wins: a box key, or the name of a collection
 /// of any box ([`names::names_a_box`], the rule of `check` and the root view, so a box that fails to
-/// load still wins); `flush`, `help` and `new` are the binary's own commands, and a core name never
-/// runs a script, so none of them is rewritten. An address `<box>/<collection>` is no script name.
+/// load still wins); the binary's own root commands (`is_root_command`: `flush`, `help`, `migrate`, `new`,
+/// `decisions` and `timeline`) are not rewritten, and a core name never runs a script, so it is not
+/// rewritten either. An address `<box>/<collection>` is no script name.
 fn as_root_verb(args: &BoxArgs, root: &Path) -> Option<BoxArgs> {
     let key = args.key.as_deref()?;
     if is_root_command(args)
