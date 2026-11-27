@@ -438,11 +438,8 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
             (None, ['"action": "delete"']),
             (None, ['"status": "archived"']),
         ],
-        # DELIBERATELY UNRULED: `Common Mistakes` is troubleshooting prose spanning every shape and
-        # `Runtime tips` is a two-line pointer to the pull-only `librarian-runtime` topic. Neither has
-        # a structural trace a rule could read without firing on ordinary activity, which is the
-        # failure this probe's zeros cannot survive. The report prints them with 0 engaged and the
-        # "rule-set scope" line names the gap, so the zero reads as a statement about the rules.
+        # Common Mistakes spans every shape. Ordinary tool activity cannot show that
+        # the reader used this troubleshooting section.
     },
 }
 

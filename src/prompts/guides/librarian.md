@@ -1,8 +1,7 @@
 # Librarian & Artifact Guide
 
-Artifacts are markdown files the librarian catalog indexes. This guide states what the
-`doc` and `librarian` schemas do not. Boxes and the citation grammar are in
-get_guide("tracker-conventions").
+Artifacts are Markdown files indexed by the librarian catalog. Use `get_guide("box")`
+for box workflows and citation syntax.
 
 ---
 
@@ -86,8 +85,8 @@ replaces the augmentation fields and resets those you omit. `merge=true` overlay
 fields you pass (prompt, `params_schema`, `render_template`). `params`, `params_path` and
 `entry_collection` are refused: params are not written.
 
-Which parts persist where, and which travel to another machine:
-get_guide("librarian-runtime") § *Where catalog state lives*.
+When `expects_augmentation` names a sidecar, `augment` writes shape changes to it.
+Commit the sidecar to share the augmentation.
 
 ### Changing ONE entry: in the box
 <!-- serves: doc.update_entry -->
@@ -297,10 +296,3 @@ the row at that path. Prefer `move`: what `delete` removes from the catalog cann
 | `doc(...)` without `action` | Every `doc` call names its `action` |
 | `filter={"eq":{"field":"kind","value":"tracker"}}` | `filter={"kind":{"eq":"tracker"}}`: a leaf is `{field:{op:value}}` |
 | `read_file` or `git mv` on a tracker | `doc(action="get")`, `doc(action="move")` |
-
----
-
-## Runtime tips
-
-Scope hints, where the catalog and the vector cache live, gather sources and classifier
-overrides: **`get_guide("librarian-runtime")`**.

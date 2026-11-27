@@ -485,7 +485,7 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
         "Operational reference no single call shape owns (caps, scope hints, SQL \
          semantics, classifier overrides). Section grain cannot serve it: its natural \
          shapes (`doc.gather`, `librarian.reindex`) are declared by `librarian`, and two \
-         topics may not declare one shape. `librarian` § Runtime tips names it.",
+         topics may not declare one shape.",
     ),
     (
         "iron-laws-detail",
@@ -600,16 +600,6 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
          spans `update`, `delete`, `augment`, `append_entry` and box writes from a linked \
          worktree. `librarian-runtime` points to it by name, and `get_guide` returns it \
          on request.",
-    ),
-    (
-        "librarian",
-        "Runtime tips",
-        "Pure cross-reference: a two-line pointer to the separate pull-only \
-         `librarian-runtime` topic, not guidance a caller acts on for any one call \
-         shape. A `requires:` edge from any declared section would deliver this \
-         forwarding pointer to every caller of that shape, most of whom never need \
-         `librarian-runtime`; the guide's own closing line already sends whoever does \
-         need it there directly.",
     ),
     (
         "librarian",

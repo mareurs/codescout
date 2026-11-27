@@ -17873,13 +17873,18 @@ mod guide_hint_tests {
             "augment must name the tracker it wrote, got {:?}",
             primary(&out)
         );
+        let guide = guide_blocks(&out).join("");
         assert!(
-            guide_blocks(&out)
-                .join("")
-                .contains("Augmentation attaches a persistent prompt to any artifact.")
+            guide.contains("Augmentation attaches a persistent prompt to any artifact.")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
             "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
             render_content(&out)
+        );
+        assert!(guide.contains("`expects_augmentation`"), "{guide}");
+        assert!(guide.contains("Commit the sidecar"), "{guide}");
+        assert!(
+            !guide.contains(r#"get_guide("librarian-runtime")"#),
+            "{guide}"
         );
     }
 
@@ -18715,6 +18720,11 @@ mod guide_hint_tests {
             .topic("librarian")
             .unwrap();
         assert!(guide.contains(entry.preamble.trim()));
+        assert!(guide.contains(r#"get_guide("box")"#), "{guide}");
+        assert!(
+            !guide.contains(r#"get_guide("tracker-conventions")"#),
+            "{guide}"
+        );
         assert!(
             guide.len() < 2000,
             "preamble fallback must be small, got {} B",
