@@ -96,15 +96,7 @@ pub(crate) struct LinkedWorktree {
 /// not name. The one worktree test of a box write, which both routes ask. A write in such a root
 /// writes the worktree's own file: `doc` resolves a box key and an entry in the worktree's index.
 pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
-    use crate::util::path_security::{is_linked_worktree, worktree_main_root};
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let checkout =
-        crate::librarian::current_project::lookup_git_root(&root).unwrap_or_else(|| root.clone());
-    if !is_linked_worktree(&checkout) {
-        return None;
-    }
-    let main = worktree_main_root(&checkout)?;
-    let main = std::fs::canonicalize(&main).unwrap_or(main);
+    let (checkout, main) = crate::librarian::current_project::linked_checkout(root)?;
     Some(LinkedWorktree { checkout, main })
 }
 
