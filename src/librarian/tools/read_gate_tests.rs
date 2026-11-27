@@ -113,7 +113,7 @@ const EXCLUDED: [(&str, &str); 4] = [
     ),
     (
         "librarian.reindex",
-        "reports the state instead of refusing (E7e-1 Task 3)",
+        "refuses when no target has opted in (reindex_refusal); an umbrella skips the unopted targets",
     ),
     (
         "librarian.audit_log",
