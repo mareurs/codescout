@@ -12035,6 +12035,114 @@ fn a_collection_named_tests_can_be_made_opened_and_checked_clean() {
     assert!(!shown.contains("unreachable"), "{shown}");
 }
 
+/// A repository with a verb at `docs/boxes/scripts/x.py` and a link `.codescout/box/scripts` to it
+/// (`target`: what the link points at), committed. Returns the fixture.
+fn repo_with_old_place_link(target: &str) -> Fixture {
+    let fx = fixture();
+    identity_repo(&fx);
+    let dir = fx.root.join("docs/boxes/scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("x.py"), "print('x')\n").unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/box")).unwrap();
+    std::os::unix::fs::symlink(target, fx.root.join(".codescout/box/scripts")).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    fx
+}
+
+const OLD_VERB_LINK_REFUSAL: &str =
+    "NOT DONE — .codescout/box/scripts is a link; remove it: rm .codescout/box/scripts\n";
+
+// A link at the old verb place is refused with the way out, in text and in JSON, and is never
+// followed to list the files at its target.
+// mutation: follow the link (read_dir of the place) instead of reading it with symlink_metadata.
+#[test]
+fn a_link_at_the_old_verb_place_is_refused_with_rm_and_never_followed() {
+    let fx = repo_with_old_place_link("../../docs/boxes/scripts");
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(text(&out.stdout), OLD_VERB_LINK_REFUSAL);
+    let out = boxed(&fx, &["--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(v["done"], false);
+    assert_eq!(
+        v["not_done"],
+        ".codescout/box/scripts is a link; remove it: rm .codescout/box/scripts"
+    );
+    assert_eq!(
+        v["old_verb_place"],
+        serde_json::json!([".codescout/box/scripts"])
+    );
+}
+
+// A dangling link is the same refusal.
+#[test]
+fn a_dangling_link_at_the_old_verb_place_is_refused_the_same() {
+    let fx = repo_with_old_place_link("../../nowhere");
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(text(&out.stdout), OLD_VERB_LINK_REFUSAL);
+}
+
+// `migrate`, a dry run or `--apply`, refuses the link before any plan: nothing moves and the
+// target stays as it was.
+// mutation: build the plan through the link.
+#[test]
+fn migrate_refuses_a_link_at_the_old_verb_place_and_moves_nothing() {
+    let fx = repo_with_old_place_link("../../docs/boxes/scripts");
+    let target = fx.root.join("docs/boxes/scripts");
+    let snapshot = || -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<_> = std::fs::read_dir(&target)
+            .unwrap()
+            .map(|e| {
+                let p = e.unwrap().path();
+                (p.display().to_string(), std::fs::read(&p).unwrap())
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let before = snapshot();
+    let status = || git(&fx.root, &["status", "--porcelain"]);
+    for args in [&["migrate"][..], &["migrate", "--apply"]] {
+        let out = boxed(&fx, args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+        assert_eq!(text(&out.stdout), OLD_VERB_LINK_REFUSAL, "{args:?}");
+        assert_eq!(snapshot(), before, "{args:?}");
+        assert_eq!(status(), "", "{args:?}");
+    }
+    assert!(
+        std::fs::symlink_metadata(fx.root.join(".codescout/box/scripts"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
+// After `rm` of the link the gate clears; a plain folder with a file is refused as before.
+#[test]
+fn removing_the_link_at_the_old_verb_place_clears_the_gate() {
+    let fx = repo_with_old_place_link("../../docs/boxes/scripts");
+    std::fs::remove_file(fx.root.join(".codescout/box/scripts")).unwrap();
+    let out = boxed(&fx, &[]);
+    let shown = text(&out.stdout);
+    assert!(!shown.contains("old place"), "{shown}");
+    assert!(!shown.contains("is a link"), "{shown}");
+    assert_ne!(out.status.code(), Some(2), "{shown}");
+    let dir = fx.root.join(".codescout/box/scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("hello.py"), "x\n").unwrap();
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stdout).starts_with("NOT DONE — the verbs use the old place"));
+}
+
 // ---- codescout box migrate ------------------------------------------------------------------------
 
 /// The readme of an old ledger: no `lifetime:` line, which the folder `ledgers/` stood for.

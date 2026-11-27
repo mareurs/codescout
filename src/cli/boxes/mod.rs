@@ -153,10 +153,26 @@ fn runs_on_the_old_layout(typed: &BoxArgs) -> bool {
 /// The first line of the refusal of a verb at the old place, `.codescout/box/scripts`.
 const OLD_VERB_PLACE_LINE: &str = "the verbs use the old place (.codescout/box/scripts/); run codescout box migrate (a dry run) first";
 
-/// The files below the old verb place `.codescout/box/scripts`, as paths under `root`, sorted. A
+/// The refusal line for a link at the old verb place, worded as `box check` words its other links.
+const OLD_VERB_PLACE_LINK_LINE: &str =
+    ".codescout/box/scripts is a link; remove it: rm .codescout/box/scripts";
+
+/// Whether `.codescout/box/scripts` under `root` is a link, to anything, existing or dangling. The
+/// link is never followed.
+fn old_verb_place_is_a_link(root: &Path) -> bool {
+    std::fs::symlink_metadata(root.join(names::OLD_SCRIPTS_DIR))
+        .is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// The files below the old verb place `.codescout/box/scripts`, as paths under `root`, sorted. The
+/// place is examined with `symlink_metadata`: a link at it is no folder and gives no file (see
+/// [`old_verb_place_is_a_link`]); a link below it counts as a file and is not followed. A
 /// `__pycache__` folder is cache, not a verb: it is left out, so a folder that holds only cache is
-/// no old place. A link is a file and is not followed.
+/// no old place.
 fn old_verb_place(root: &Path) -> Vec<String> {
+    if old_verb_place_is_a_link(root) {
+        return Vec::new();
+    }
     fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
             return;
@@ -200,6 +216,16 @@ fn old_layout_refusal(args: &BoxArgs, cwd: &Path, typed_runs_on_it: bool) -> Opt
             return Some(Outcome { code: 2, stdout });
         }
         return Some(not_done(false, &migrate::refusal_text(&found)));
+    }
+    if old_verb_place_is_a_link(&root) {
+        if wants_json(args) {
+            let stdout = format!(
+                "{}\n",
+                json!({"done": false, "not_done": OLD_VERB_PLACE_LINK_LINE, "old_verb_place": [names::OLD_SCRIPTS_DIR]})
+            );
+            return Some(Outcome { code: 2, stdout });
+        }
+        return Some(not_done(false, OLD_VERB_PLACE_LINK_LINE));
     }
     let verbs = old_verb_place(&root);
     let first = verbs.first()?;

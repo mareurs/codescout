@@ -231,6 +231,10 @@ pub(super) async fn migrate(
             stdout: super::help_stdout(json, MIGRATE_USAGE.to_string()),
         };
     }
+    // A link at the old verb place is never walked or moved through: the plan is not built.
+    if super::old_verb_place_is_a_link(root) {
+        return super::not_done(json, super::OLD_VERB_PLACE_LINK_LINE);
+    }
     let source = match load_mapping(root, cwd, opts.mapping.as_deref()) {
         Ok(source) => source,
         Err(problems) => return refused(json, "the mapping is refused; fix it", &problems),
