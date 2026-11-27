@@ -18,10 +18,6 @@ path = "src/usage/db.rs"
 hash = "6927b0e3591f9a82b69a1b4587d2242a295f8d77c314f85cf357e2e2a7c9f890"
 
 [[anchors]]
-path = ".codescout/scripts/residuals/measure-usage.py"
-hash = "b7c896604e5e37f88ee8993fd8eb1f33dc115bd742a63757b98ae8a42efa471e"
-
-[[anchors]]
 path = "docs/PROBES.md"
 hash = "1fe8ace1c6041afad012a0ed797e772197556a29e506973fac3ca391478bca84"
 
