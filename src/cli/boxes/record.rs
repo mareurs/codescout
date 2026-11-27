@@ -315,10 +315,47 @@ pub(super) fn commit_line(
     ))
 }
 
+/// `stdout` with every [`commit_line`] in it made runnable from `cwd`. The paths of a line are
+/// relative to the git root `root`, and git reads a pathspec from the directory it runs in, so a
+/// call made from a linked worktree (`--project <main>`) or from a subdirectory prints a line that
+/// fails there. From the root nothing changes; elsewhere both `git` words of the line gain
+/// `-C <root>`, as the lines of `box new` already do. `json` escapes the root for a JSON string.
+pub(super) fn commit_line_from(stdout: &str, root: &Path, cwd: &Path, json: bool) -> String {
+    if super::new::is_at_root(root, cwd) {
+        return stdout.to_string();
+    }
+    let mut git = format!("git -C {}", super::new::quoted_root(root));
+    if json {
+        git = serde_json::to_string(&git).map_or(git, |s| s[1..s.len() - 1].to_string());
+    }
+    stdout
+        .replace("git add -- ", &format!("{git} add -- "))
+        .replace(" && git commit -m ", &format!(" && {git} commit -m "))
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::librarian::session_registry::ProcProbe;
+
+    // mutation: `commit_line_from` rewrites nothing, rewrites only the first `git`, or rewrites at the root.
+    #[test]
+    fn a_commit_line_run_away_from_the_root_names_the_root_in_both_git_words() {
+        let root = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let line = commit_line("k", "close", "e", &["docs/k/e.md"]).unwrap();
+        let out = format!("e\n{line}\n");
+        assert_eq!(commit_line_from(&out, &root, &root, false), out);
+        let moved = commit_line_from(&out, &root, elsewhere.path(), false);
+        let git = format!("git -C {}", super::super::new::quoted_root(&root));
+        assert_eq!(
+            moved,
+            format!(
+                "e\n{git} add -- docs/k/e.md && {git} commit -m 'docs(trackers): k: close e' -- docs/k/e.md\n"
+            )
+        );
+    }
 
     // mutation: `pid` reads no registry, or maps `Live` to `None`.
     #[test]

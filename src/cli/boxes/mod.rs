@@ -796,9 +796,10 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let mut ran_reason = String::new();
     let (out, root) = match project_root(args, cwd) {
         Ok(root) => {
-            let out = write(args, &root, json, &mut ran_reason, session)
+            let mut out = write(args, &root, json, &mut ran_reason, session)
                 .await
                 .unwrap_or_else(|e| not_done(json, &one_line(&e)));
+            out.stdout = record::commit_line_from(&out.stdout, &root, cwd, json);
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
