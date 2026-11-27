@@ -11,7 +11,7 @@ status_since: 2026-11-26
 
 **Tool:** `read_file(path, start_line, end_line)` over a named symbol, refused by the IL-1 gate (`il1_read_overlaps_symbol`); override `force=true`.
 
-**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `scripts/probe_ack_gates.py --all`.
+**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py --all` (the attached probe).
 
 **Verdict:** `debatable`. **Severity:** `medium`.
 
