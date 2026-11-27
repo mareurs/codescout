@@ -390,6 +390,56 @@ has "F13 the first refusal names update-index / add -p as an unattributed route"
 has "F13 the first refusal names the page's section" "$out" "A hunk the recorder can attribute"
 has "F13 the first refusal says the scratch-work-tree add is the repair" "$out" "scratch work tree"
 
+# F14: commit-msg moves HEAD after git commit has read it. Git itself refuses the stale update.
+for race in intact restaged overlap; do
+    cd "$(new_repo)" || exit 1
+    echo mine > a.txt
+    as "$A" git add -- a.txt
+    before=$(head_of)
+    original=$(git rev-parse :a.txt)
+    cat > .git/hooks/commit-msg <<'HOOK'
+#!/usr/bin/env bash
+set -e
+before=$(git rev-parse HEAD)
+tree=$(git rev-parse HEAD^{tree})
+case "$COMMIT_MINE_RACE" in
+    restaged)
+        printf 'new staged bytes\n' > a.txt
+        env -u GIT_INDEX_FILE git add -- a.txt
+        ;;
+    overlap)
+        tree=$(git write-tree)
+        ;;
+esac
+peer=$(git commit-tree "$tree" -p "$before" -m 'peer moved HEAD')
+git update-ref HEAD "$peer" "$before"
+HOOK
+    chmod +x .git/hooks/commit-msg
+    out=$(as "$A" env COMMIT_MINE_RACE="$race" bash scripts/commit-mine.sh -m mine 2>&1); rc=$?
+    eq "F14 $race: git commit reports a fatal failure" "$rc" "128"
+    has "F14 $race: the Git ref-update refusal is visible" "$out" "cannot lock ref"
+    eq "F14 $race: the peer commit remains at HEAD" "$(git log -1 --format=%s)" "peer moved HEAD"
+    eq "F14 $race: the peer moved from the original HEAD" "$(git rev-parse HEAD^)" "$before"
+    case "$race" in
+        intact)
+            eq "F14 intact: the staged blob survived" "$(git rev-parse :a.txt)" "$original"
+            has "F14 intact: the helper explains how to retry" "$out" 'rerun the same `commit-mine.sh` command'
+            rm -f .git/hooks/commit-msg
+            out=$(as "$A" bash scripts/commit-mine.sh -m mine 2>&1); rc=$?
+            eq "F14 intact: retry commits the staged file" "$rc" "0"
+            eq "F14 intact: retry commits the original staged blob" "$(git rev-parse HEAD:a.txt)" "$original"
+            ;;
+        restaged)
+            eq "F14 restaged: the shared index now has different bytes" "$(git show :a.txt)" "new staged bytes"
+            hasnt "F14 restaged: the helper does not advise a retry" "$out" "rerun the same"
+            ;;
+        overlap)
+            eq "F14 overlap: the peer changed a path the caller meant to commit" "$(git rev-parse HEAD:a.txt)" "$original"
+            hasnt "F14 overlap: the helper does not advise a retry" "$out" "rerun the same"
+            ;;
+    esac
+done
+
 echo
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
