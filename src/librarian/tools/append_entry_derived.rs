@@ -11,7 +11,7 @@
 //! carries the section, its index row and the mark (or the mark alone for a reserve-only call, I-7),
 //! with no catalog lock held; then the row work: a call with cites rows the ledger through
 //! `ensure_old_row` and writes its `entry_cite` rows in one short transaction, and a cite-less call
-//! only refreshes a row already at the ledger's path (no insert, no worktree fork). A failed row
+//! only refreshes a row already at the ledger's path (no insert). A failed row
 //! write puts the ledger back
 //! ([`TwinWrite::undo`]). A section already in the file identical to the call's is adopted and
 //! nothing is written (O-2). The checkout write lock `Artifact::call` holds (R22, R27) is what
@@ -338,11 +338,11 @@ fn write_ledger(ctx: &ToolContext, path: &std::path::Path, label: &str, text: &s
 }
 
 /// The row work after the file write. A call with cites needs the ledger's row for its
-/// `entry_cite` rows: [`ensure_old_row`] (its own transaction, which may insert it or, in a linked
-/// worktree, fork the main checkout's), then one short transaction for the slug and the rows
-/// (`origin='write'`). A cite-less or reserve-only call records nothing in the catalog: it only
-/// keeps a row already at the ledger's path in step with the file ([`refresh_old_row_if_present`]),
-/// and inserts and forks nothing (R3, operator decision I-1).
+/// `entry_cite` rows: [`ensure_old_row`] (its own transaction, which finds the row at the ledger's
+/// path or inserts it there, in a linked worktree too), then one short transaction for the slug
+/// and the rows (`origin='write'`). A cite-less or reserve-only call records nothing in the
+/// catalog: it only keeps a row already at the ledger's path in step with the file
+/// ([`refresh_old_row_if_present`]), and inserts nothing (R3, operator decision I-1).
 fn record_rows(
     ctx: &ToolContext,
     target: &WriteTarget,

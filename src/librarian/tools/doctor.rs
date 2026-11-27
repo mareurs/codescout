@@ -3652,9 +3652,9 @@ fn check_frontmatter_id_matches_catalog(
             ),
         ));
     }
-    // A linked worktree's shadow legitimately declares its MAIN twin's id. The overlay's
-    // fork-on-first-write seeds a row at the worktree path while the file on disk stays a
-    // checkout of the same commit, so its frontmatter still carries the main file's id.
+    // A linked worktree's row legitimately declares its MAIN twin's id. `ensure_old_row` makes a
+    // worktree session's row at the worktree path, so its id is the hash of that path, while the
+    // file on disk is a checkout of the same commit and its frontmatter carries the main file's id.
     // Nothing moved. Reporting it as `frontmatter_id_mismatch` asserted a move that never
     // happened, and the detail text said so in as many words.
     //

@@ -1,6 +1,5 @@
-//! Worktree overlay registration rows, read side. One row per linked worktree
-//! that has written to the catalog; `active_roots` lists the roots whose
-//! shadow rows other sessions must not see.
+//! Worktree overlay registration rows, read side. `active_roots` lists the roots of the active
+//! registrations, whose shadow rows other sessions must not see; `upsert_active` seeds one for tests.
 use anyhow::Result;
 
 use super::Catalog;

@@ -927,11 +927,15 @@ The plan (slug, lineage, bound) is read before the delete and before any elision
     `known_gap_deleting_a_window_forks_row_copies_its_payload_into_the_trail`. The fork event's INSERT audit row
     carries no payload. Deleting the row it hangs on cascades the event, and the events delete trigger copies the
     payload (the pre-fix title and topic) into `catalog_audit`.
-  - **Operator remedy for an existing window-fork event.** Do this only after the worktree is merged or abandoned,
-    because `merge_worktree` needs the event. With the MCP server stopped, open the catalog with `sqlite3` and:
+  - **Operator remedy for an existing window-fork event.** With the MCP server stopped, open the catalog with
+    `sqlite3` and:
     1. Find the event: `SELECT id FROM events WHERE kind = 'worktree_fork' AND payload LIKE '%<a word of the
-       pre-fix title>%';`.
-    2. Delete it: `DELETE FROM events WHERE id = '<id>';`.
+       pre-fix title>%';`. After `doctor` `prune_missing` has pruned the shadow row, the event is gone from
+       `events` and only its delete audit row holds it: `SELECT row_id FROM catalog_audit WHERE tbl = 'events'
+       AND op = 'delete' AND payload LIKE '%"kind":"worktree_fork"%' AND payload LIKE '%<a word of the pre-fix
+       title>%';` (`row_id` is the event id).
+    2. Delete it: `DELETE FROM events WHERE id = '<id>';` (skip this step when step 1 found it in `catalog_audit`:
+       the cascade already deleted it).
     3. In the same session, before the next reindex exports the trail, rewrite the payload of the audit row that
        delete wrote, IN PLACE, as `elide_values` does. Do not delete the audit row: a `seq` gap is the trail's
        tamper signal (corrected in round 5, R5-8). The statement is: `UPDATE catalog_audit SET payload =

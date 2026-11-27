@@ -209,7 +209,7 @@ reads by content (a file under a dot directory, a page of an mdBook, a root `CLA
 Any other document takes the text, whether or not it carries `single_writer`.
 `event_create` resolves the `id`, each `also_mutates` item and a `superseded_by` target over the
 checkout's own derived index and writes its own files: from a linked worktree a document the
-worktree has no file for is refused, by its key or by the main checkout's id, and nothing forks,
+worktree has no file for is refused, by its key or by the main checkout's id,
 and a worktree copy that is a ledger refuses a note although the main checkout's file is plain.
 
 Body forensics: a body write records no event; the file and git are the record.
@@ -236,9 +236,9 @@ ledger is written. Both ends resolve over the checkout's own derived index, as a
 
 A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitignore`. There
 `update` and `delete` resolve `id` as a key over the derived index and edit the file in the
-session's own checkout; from a linked worktree that is the worktree's file, and nothing forks.
+session's own checkout; from a linked worktree that is the worktree's file.
 Their only catalog write keeps an existing row at that path in step. `augment` resolves `id`
-the same way and stores the augmentation in the main checkout's row, made on demand.
+the same way and stores the augmentation in the row at that path, made on demand; a linked worktree refuses it.
 `append_entry` resolves `id` the same way and allocates from the ledger's file, so two
 worktrees can issue one id: the merge of their branches shows it, as a conflict at one anchor
 or as `entry_defined_twice` at two. `create`, `update`, `move`, `delete`, `augment`,

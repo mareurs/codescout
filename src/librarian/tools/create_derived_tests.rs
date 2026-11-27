@@ -272,13 +272,17 @@ async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_mai
 /// the file its answer carries `id`, the hash of the session's path (R19). That id resolves in the
 /// same session: `doc(get)` names the file before any row exists, a typed write by that id rows
 /// the document at that very id, and the id still names the file after. With a main-checkout row
-/// at `<main_root>/<rel>` the typed write forks it, and the fork's shadow has the same id.
+/// at `<main_root>/<rel>` the typed write still rows the worktree path, at the same id.
 // mutation: drop the session-path match of `read_by_hex`'s no-row branch.
 #[tokio::test]
 async fn a_stopped_worktree_resolves_the_id_its_rowless_create_answers() {
     const KEYLESS: &str = "docs/Spec Notes.md";
     for with_main_row in [false, true] {
-        let label = if with_main_row { "fork" } else { "insert" };
+        let label = if with_main_row {
+            "with a main row"
+        } else {
+            "without a main row"
+        };
         let (_tmp, main, wt, project) = linked_worktree(&[]);
         let main_row = TestArtifactRowBuilder::new(&id_at(&main, KEYLESS))
             .with_abs_path(main.join(KEYLESS))

@@ -26,8 +26,8 @@ pub struct CurrentProject {
     /// Nearest enclosing `.git/` ancestor; falls back to abs_path.
     pub git_root: PathBuf,
     /// Main checkout root when `git_root` is a *linked* git worktree
-    /// (`git worktree add`); `None` for a plain checkout. Drives overlay
-    /// reads and fork-on-first-write in `librarian::tools`.
+    /// (`git worktree add`); `None` for a plain checkout. Drives the
+    /// overlay reads in `librarian::tools`.
     pub main_root: Option<PathBuf>,
     /// Umbrella name if this project is a descendant of any umbrella member.
     pub umbrella: Option<String>,

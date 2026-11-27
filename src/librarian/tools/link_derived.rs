@@ -17,8 +17,8 @@
 //! 2. the files, with no catalog lock held: a superseding link's destination `status: superseded`
 //!    ([`write_field_to_file`]), then the relation line in the source, `[[key]]` of the destination
 //!    ([`target_form`]);
-//! 3. the rows: each end through [`ensure_old_row`] (in a linked worktree, the fork
-//!    of a document the main checkout has a row for, I-1), which brings the row in step with the
+//! 3. the rows: each end through [`ensure_old_row`] (in a linked worktree, the row at the
+//!    worktree path, I-1), which brings the row in step with the
 //!    file just written (the destination's status included: never `artifact::upsert`), then one
 //!    short transaction for the edge, then the best-effort `superseded_by` event. A failure puts the
 //!    source back and, for a superseding link, says the destination already changed (its status

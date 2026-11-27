@@ -18,11 +18,11 @@
 //!    by content is skipped, as in step 4;
 //! 2. the rows, each through [`ensure_old_row`] in its own transaction: the document and every
 //!    nested target the index holds, the foreign-key ends of `events`, `event_edges` and
-//!    `artifact_link`. In a linked worktree this forks a document the main checkout has a row for
-//!    (operator decision I-1), so the default parent is the fork event. The rows
-//!    come before the files because the default parent comes from them (R17's exception);
+//!    `artifact_link`. In a linked worktree the row is the one at the worktree path (operator
+//!    decision I-1). The rows come before the files because the default parent comes from them
+//!    (R17's exception);
 //! 3. a short read under the catalog lock: the default parent, then the intent check, the one
-//!    refusal that may leave an ensured row or fork behind;
+//!    refusal that may leave an ensured row behind;
 //! 4. the file writes, with no catalog lock held: a `status_change` or `field_patch` through
 //!    [`write_field_to_file`], or the text twin of a home document (any but a ledger or a collection
 //!    index). The kind with no twin (`twin_kind_refusal`) and the document read by code are skipped
