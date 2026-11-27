@@ -401,11 +401,18 @@ pub fn load_for_box_in(
         .map(String::as_str)
         .filter(|p| box_dirs.iter().any(|d| is_under(p, d)))
         .collect();
-    let index = KeyIndex::from_paths(listed.iter().cloned());
+    let index_of = |missing: &BTreeSet<String>| {
+        KeyIndex::from_paths(listed.iter().filter(|p| !missing.contains(*p)).cloned())
+    };
     let mut loader = Loader::new(root);
 
     // The box itself.
     loader.load(box_paths.iter().copied())?;
+    // A file of the box gone from the disk names nothing, so a key it shared with one file
+    // elsewhere names that file alone. (A citation is followed only when its key names one path,
+    // and only the box is read whole, so only the box can show such a file gone before the
+    // citations are followed.)
+    let index = index_of(&loader.missing);
 
     // What the box's documents cite.
     let cited: BTreeSet<&str> = box_paths
@@ -440,12 +447,7 @@ pub fn load_for_box_in(
 
     // A listed file that was gone from the disk names nothing: a key that only it spelled
     // resolves to no document.
-    let index = KeyIndex::from_paths(
-        listed
-            .iter()
-            .filter(|p| !loader.missing.contains(*p))
-            .cloned(),
-    );
+    let index = index_of(&loader.missing);
     Ok(DocSet {
         docs: loader.docs,
         index,
@@ -834,6 +836,26 @@ mod tests {
         assert!(set.doc_of(&k("a")).is_ok());
         assert!(matches!(set.doc_of(&k("b")), Err(Resolution::None)));
         assert!(set.unreadable.is_empty());
+    }
+
+    // mutation: drop the box's missing files from the index only at the end, after the citations
+    // were followed against an index that still held them.
+    #[test]
+    fn a_key_whose_twin_in_the_box_is_gone_from_the_disk_is_followed_to_the_survivor() {
+        let r = Repo::new();
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.track(
+            "docs/boxes/l/l/a.md",
+            &decision("", "**Rests on:** [[twin]]\n"),
+        );
+        r.track("docs/boxes/l/l/twin.md", &decision("", "gone\n"));
+        r.track("docs/research/twin.md", "the survivor\n");
+        r.git(&["commit", "-q", "-m", "c"]);
+        // Still listed by git as tracked, gone from the disk.
+        std::fs::remove_file(r.root().join("docs/boxes/l/l/twin.md")).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let survivor = set.doc_of(&k("twin")).map(|d| d.rel_path.as_str());
+        assert_eq!(survivor, Ok("docs/research/twin.md"), "{:?}", paths(&set));
     }
 
     #[test]
