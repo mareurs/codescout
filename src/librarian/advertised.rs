@@ -40,7 +40,7 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "force",
-        " and rekey_prefix rewrites the ledger's markdown as well as its catalog rows.",
+        " and rekey_prefix rewrites the ledger's markdown and the sidecar it declares.",
         ".",
     ),
     (

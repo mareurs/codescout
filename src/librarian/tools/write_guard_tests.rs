@@ -154,14 +154,17 @@ fn guarded_write_actions() -> Vec<(&'static str, serde_json::Value)> {
             "link",
             json!({"src_id": "plan", "dst_id": "plan", "rel": "supersedes"}),
         ),
+        (
+            "rekey_prefix",
+            json!({"id": "plan", "from": "T", "to": "SRI", "force": true}),
+        ),
     ]
 }
 
-/// The write actions that ask no opt-in yet: `move` and `rekey_prefix` write the old
-/// catalog by row. E7c-2 is done when they are file operations behind the guard; the list then
-/// empties, and so does this exemption (the test below fails to partition while it holds a name
-/// the guarded list also holds).
-const EXEMPT_UNTIL_E7C2: [&str; 2] = ["move", "rekey_prefix"];
+/// The write actions that ask no opt-in yet: `move` writes the old catalog by row. E7c-2 is done
+/// when it is a file operation behind the guard; the list then empties, and so does this exemption
+/// (the test below fails to partition while it holds a name the guarded list also holds).
+const EXEMPT_UNTIL_E7C2: [&str; 1] = ["move"];
 
 /// `update_entry` answers every call with the params refusal, before any opt-in question.
 const ALWAYS_REFUSED: [&str; 1] = ["update_entry"];

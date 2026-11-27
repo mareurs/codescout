@@ -490,6 +490,11 @@ pub(crate) fn prefix_owners_among(
 /// permissive direction, which `doctor` catches after the next reindex. A linked WORKTREE is
 /// its own git root here and cannot see the main checkout's ledgers either; same direction,
 /// caught by `doctor` once `merge_worktree` brings the ledger home.
+///
+/// Compiled for the tests of the policy only: every production caller reads its owners from the
+/// derived index and names them below the git root ([`refuse_taken_prefixes_among`],
+/// [`refuse_taken_prefixes_shown`]).
+#[cfg(test)]
 pub(crate) fn refuse_taken_prefixes(
     conn: &rusqlite::Connection,
     declaring: &std::path::Path,

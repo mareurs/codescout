@@ -50,7 +50,7 @@ const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at
 /// (`write_target::resolve_for_write`, `resolve_many`). A write action joins this list in the
 /// commit that gives its verb the derived write guard, not before: a listed action whose verb has
 /// none would receive an unresolved key.
-pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 7] = [
+pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 8] = [
     "update",
     "delete",
     "append_entry",
@@ -58,6 +58,7 @@ pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 7] = [
     "link",
     "augment",
     "update_entry",
+    "rekey_prefix",
 ];
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
@@ -2000,12 +2001,12 @@ mod tests {
     }
 
     /// E6b-R25: on a checkout whose old-catalog rows are not kept, the R14 verbs that resolve a key
-    /// through the old resolver (`move`, `rekey_prefix`, `gather`) refuse a key with no row naming
-    /// the step that needs no row, never "run reindex and retry" alone: a reindex makes no row
-    /// there. Nothing is written.
+    /// through the old resolver (`move`, `gather`) refuse a key with no row naming the step that
+    /// needs no row, never "run reindex and retry" alone: a reindex makes no row there. Nothing is
+    /// written.
     // mutation: drop the `old_rows_maintained` arm of `resolve_one` (the remedy is then reindex's).
     #[tokio::test]
-    async fn move_rekey_and_gather_by_key_on_a_stopped_checkout_name_a_step_not_reindex() {
+    async fn move_and_gather_by_key_on_a_stopped_checkout_name_a_step_not_reindex() {
         use crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
         use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, plain};
 
@@ -2019,8 +2020,6 @@ mod tests {
 
         for args in [
             json!({"action": "move", "id": "plan", "new_rel_path": "docs/moved.md"}),
-            json!({"action": "rekey_prefix", "id": "plan", "from": "T", "to": "U"}),
-            json!({"action": "rekey_prefix", "id": "plan", "from": "T", "to": "U", "force": true}),
             json!({"action": "gather", "id": "[[plan]]"}),
         ] {
             let (message, _) = doc_refusal(&ctx, args.clone()).await;
@@ -2046,12 +2045,11 @@ mod tests {
     }
 
     /// E6b-R25, E7c-1 R4: on a checkout whose old-catalog rows are not kept, a hex id with no row
-    /// is refused by `move`, `gather` and `rekey_prefix` (preview and apply: no report) with the
-    /// plain reason and a step that needs no row, and nothing is written. The step is named per
-    /// verb.
+    /// is refused by `move` and `gather` with the plain reason and a step that needs no row, and
+    /// nothing is written. The step is named per verb.
     // mutation: make `old_row::refuse_rowless_if_stopped` answer `Ok(())` always.
     #[tokio::test]
-    async fn move_gather_and_rekey_by_hex_with_no_row_on_a_stopped_checkout_name_a_step() {
+    async fn move_and_gather_by_hex_with_no_row_on_a_stopped_checkout_name_a_step() {
         use crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
         use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, plain};
 
@@ -2066,14 +2064,6 @@ mod tests {
                 json!({"action": "move", "id": hex, "new_rel_path": "docs/moved.md"}),
             ),
             ("gather", json!({"action": "gather", "id": hex})),
-            (
-                "rekey_prefix",
-                json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
-            ),
-            (
-                "rekey_prefix",
-                json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U", "force": true}),
-            ),
         ] {
             let (message, hint) = doc_refusal(&ctx, args.clone()).await;
             assert_eq!(
@@ -2126,13 +2116,6 @@ mod tests {
             ] {
                 out.push(doc_refusal(ctx, args).await.0);
             }
-            let preview = doc_tool(
-                ctx,
-                json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
-            )
-            .await
-            .expect("a rekey preview of an id with no row answers a report");
-            out.push(format!("applied={}", preview["applied"]));
             out
         }
         let expected_hex = |hex: &str| {
@@ -2141,7 +2124,6 @@ mod tests {
                 format!(
                     "no augmentation for artifact '{hex}' — call doc(action=\"augment\") first"
                 ),
-                "applied=false".to_string(),
             ]
         };
 
@@ -2156,7 +2138,6 @@ mod tests {
         let before = catalog_snapshot(&ctx, &root);
         for args in [
             json!({"action": "move", "id": "plan", "new_rel_path": "docs/moved.md"}),
-            json!({"action": "rekey_prefix", "id": "plan", "from": "T", "to": "U"}),
             json!({"action": "gather", "id": "plan"}),
         ] {
             assert_eq!(
@@ -2259,7 +2240,8 @@ mod tests {
                 "event_create",
                 "link",
                 "augment",
-                "update_entry"
+                "update_entry",
+                "rekey_prefix"
             ]
         );
         // An action outside the list resolves at the door (`move` stays on the old resolver).

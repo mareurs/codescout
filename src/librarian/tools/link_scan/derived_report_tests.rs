@@ -483,18 +483,17 @@ async fn agent_texts(ctx: &ToolContext, root: &Path) -> (String, String) {
         .await
         .unwrap();
     (
-        rekey_next_step(ctx, root).await,
+        rekey_next_step(ctx).await,
         preview["recoverable"].as_str().unwrap().to_owned(),
     )
 }
 
 /// What `rekey_prefix` (apply) tells the caller to do next, over `ctx` whose checkout holds
-/// [`LEDGER`] at `docs/ledger.md` under `root`.
-async fn rekey_next_step(ctx: &ToolContext, root: &Path) -> String {
-    let id = id_at(root, "docs/ledger.md");
+/// [`LEDGER`] at `docs/ledger.md`.
+async fn rekey_next_step(ctx: &ToolContext) -> String {
     let rekeyed = crate::librarian::tools::rekey_prefix::call(
         ctx,
-        json!({"id": id, "from": "T", "to": "SRI", "force": true}),
+        json!({"id": "ledger", "from": "T", "to": "SRI", "force": true}),
     )
     .await
     .unwrap();
@@ -502,9 +501,8 @@ async fn rekey_next_step(ctx: &ToolContext, root: &Path) -> String {
 }
 
 /// E4d-R1: on a checkout that reads its derived index, the agent texts of `rekey_prefix` and the
-/// `delete` preview no longer send the caller to a write-mode `link_scan`, which is refused there;
-/// a repository that has not opted in keeps the text of `rekey_prefix` as it was (`delete` has no
-/// such repository any more: it refuses a checkout that has not opted in, E7c-1).
+/// `delete` preview do not send the caller to a write-mode `link_scan`, which is refused there (a
+/// repository that has not opted in is refused by both verbs, E7c-1, E7c-2).
 // mutation: send the derived path to `link_scan(write=true)` again in either text.
 #[tokio::test]
 async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link_scan() {
@@ -518,17 +516,6 @@ async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link
     assert!(
         !recoverable.contains("link_scan") && recoverable.contains("derived index"),
         "{recoverable}"
-    );
-
-    let tmp = tempfile::tempdir().unwrap();
-    let old_root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
-    committed_checkout(&old_root, &[("docs/ledger.md", LEDGER)]);
-    let old_ctx = checkout_ctx(&old_root, &[row(&old_root, "docs/ledger.md")]);
-    let old_next = rekey_next_step(&old_ctx, &old_root).await;
-    assert_eq!(
-        old_next,
-        "Citing files outside this ledger were not touched. Repoint them, then run \
-         librarian(action=\"link_scan\", write=true) to re-derive the citation edges."
     );
 }
 

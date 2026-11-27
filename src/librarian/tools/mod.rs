@@ -1146,6 +1146,10 @@ mod event_create_derived_tests;
 #[cfg(test)]
 mod link_derived_tests;
 
+/// `doc(rekey_prefix)` as a file rewrite of the ledger and its declared sidecar.
+#[cfg(test)]
+mod rekey_prefix_derived_tests;
+
 /// `get` on a lifecycle collection readme: the entry table (see `get_table`).
 #[cfg(test)]
 mod get_table_tests;

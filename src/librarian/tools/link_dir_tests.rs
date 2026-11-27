@@ -1089,17 +1089,6 @@ async fn doc_move_still_renames_a_relative_leaf_link_within_its_own_directory() 
 // tool that reaches a writer without a `ToolContext` must arm `Catalog::write_roots`; these are
 // the cases that fail when it does not.
 
-fn linked_project() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let base = tempfile::tempdir().unwrap();
-    let home = base.path().join("home");
-    let data = base.path().join("data");
-    std::fs::create_dir_all(home.join(".git")).unwrap();
-    std::fs::create_dir_all(data.join("proj/.git")).unwrap();
-    std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
-    let project = home.join("proj");
-    (base, project, data.join("proj"))
-}
-
 #[tokio::test]
 async fn doc_augment_publishes_a_sidecar_in_a_project_reached_through_a_link() {
     use crate::librarian::tools::testfixture::{derived_ctx, plain};
@@ -1150,21 +1139,25 @@ async fn a_status_change_event_writes_in_a_project_reached_through_a_link() {
 
 #[tokio::test]
 async fn rekey_prefix_rewrites_a_ledger_in_a_project_reached_through_a_link() {
-    let (_base, project, real) = linked_project();
-    std::fs::write(
-        project.join("ledger.md"),
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
+    // The checkout is opted in at `real`; the session reaches it through `home/proj`, a link
+    // under another repository (`home/.git`).
+    let (_tmp, real) = crate::librarian::derived::testkit::opted_in(&[(
+        "ledger.md",
         "---\nkind: tracker\nentry_prefix: T\n---\n\n## T-1 — a\n\nsee T-1\n",
-    )
-    .unwrap();
-    let ctx = mk_ctx(&project);
-    let id = catalog_row(&ctx, &project.join("ledger.md"));
+    )]);
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".git")).unwrap();
+    let project = home.path().join("proj");
+    std::os::unix::fs::symlink(&real, &project).unwrap();
+    let ctx = derived_ctx(plain(&project), &[]);
 
     super::rekey_prefix::call(
         &ctx,
-        json!({"id": id, "from": "T", "to": "SRI", "force": true}),
+        json!({"id": "ledger", "from": "T", "to": "SRI", "force": true}),
     )
     .await
-    .expect("the ledger body rewrite judges against the managed project");
+    .expect("the ledger rewrite judges against the managed project");
 
     let body = std::fs::read_to_string(real.join("ledger.md")).unwrap();
     assert!(body.contains("## SRI-1"), "{body}");
@@ -1413,42 +1406,40 @@ async fn an_escaping_row_whose_only_history_is_an_event_is_kept() {
     assert_eq!(report.reclaimed_escaping, 0);
 }
 
-/// L-6: `rekey_prefix`'s sidecar write ran AFTER its commit with no preflight, and its refusal
-/// hint said "after removing the stale file", which for a refused sidecar points at the file
-/// behind the link. The refusal now comes first, with nothing rewritten.
+/// L-6: a ledger whose declared sidecar leaves the repository is refused before anything is
+/// rewritten, and the refusal does not advise deleting the file behind the link.
 #[tokio::test]
 async fn rekey_prefix_refuses_a_ledger_whose_declared_sidecar_leaves_the_repo_before_rewriting() {
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("t.yaml"), "prompt: OUTSIDE\n").unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join(".git")).unwrap();
-    std::fs::create_dir_all(root.path().join("docs")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs/aug")).unwrap();
     let ledger = "---\nkind: tracker\nentry_prefix: T\nexpects_augmentation: docs/aug/t.yaml\n---\n\n## T-1 — a\n\nsee T-1\n";
-    std::fs::write(root.path().join("ledger.md"), ledger).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("ledger.md"));
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id)).unwrap();
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("ledger.md", ledger)]);
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("docs/aug")).unwrap();
+    let ctx = derived_ctx(plain(&root), &[]);
 
-    let err = super::rekey_prefix::call(
-        &ctx,
-        json!({"id": id, "from": "T", "to": "SRI", "force": true}),
-    )
-    .await
-    .expect_err("the sidecar publication would be refused");
+    for force in [false, true] {
+        let err = super::rekey_prefix::call(
+            &ctx,
+            json!({"id": "ledger", "from": "T", "to": "SRI", "force": force}),
+        )
+        .await
+        .expect_err("the sidecar write would be refused");
 
-    assert!(
-        msg(&err).contains("outside the repository root"),
-        "{}",
-        msg(&err)
-    );
-    assert!(
-        !msg(&err).contains("removing the stale file"),
-        "no advice to delete a file behind a link: {}",
-        msg(&err)
-    );
+        assert!(
+            msg(&err).contains("outside the repository root"),
+            "{}",
+            msg(&err)
+        );
+        assert!(
+            !msg(&err).contains("removing the stale file"),
+            "no advice to delete a file behind a link: {}",
+            msg(&err)
+        );
+    }
     assert_eq!(
-        std::fs::read_to_string(root.path().join("ledger.md")).unwrap(),
+        std::fs::read_to_string(root.join("ledger.md")).unwrap(),
         ledger
     );
     assert_eq!(
@@ -2135,20 +2126,16 @@ mod door_table {
     }
 
     /// L-3: a rekey PREVIEW must agree with the apply about a declared sidecar that is a dangling
-    /// in-repo link: `write_through` skips a path that is not a file, so neither refuses.
+    /// in-repo link: a sidecar that is not a file is skipped (a rekey never creates one), so
+    /// neither refuses.
     #[tokio::test]
     async fn rekey_prefix_preview_and_apply_both_pass_a_dangling_sidecar_link() {
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
         for (label, declare, mk_link) in [
             ("dangling in-repo link sidecar", true, true),
             ("no sidecar declared", false, false),
             ("declared, absent, no link", true, false),
         ] {
-            let root = tempfile::tempdir().unwrap();
-            std::fs::create_dir_all(root.path().join(".git")).unwrap();
-            std::fs::create_dir_all(root.path().join("docs/augmentations")).unwrap();
-            if mk_link {
-                ln("gone.yaml", &root.path().join("docs/augmentations/t.yaml"));
-            }
             let decl = if declare {
                 "expects_augmentation: docs/augmentations/t.yaml\n"
             } else {
@@ -2157,14 +2144,19 @@ mod door_table {
             let ledger = format!(
                 "---\nkind: tracker\nentry_prefix: T\n{decl}---\n\n## T-1 — a\n\nsee T-1\n"
             );
-            std::fs::write(root.path().join("ledger.md"), &ledger).unwrap();
-            let ctx = mk_ctx(root.path());
-            let id = catalog_row(&ctx, &root.path().join("ledger.md"));
-            augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id)).unwrap();
+            let (_tmp, root) =
+                crate::librarian::derived::testkit::opted_in(&[("ledger.md", ledger.as_str())]);
+            std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
+            if mk_link {
+                ln("gone.yaml", &root.join("docs/augmentations/t.yaml"));
+            }
+            let ctx = derived_ctx(plain(&root), &[]);
 
-            let preview =
-                super::super::rekey_prefix::call(&ctx, json!({"id": id, "from": "T", "to": "SRI"}))
-                    .await;
+            let preview = super::super::rekey_prefix::call(
+                &ctx,
+                json!({"id": "ledger", "from": "T", "to": "SRI"}),
+            )
+            .await;
             assert!(
                 preview.is_ok(),
                 "{label}: preview refused: {:?}",
@@ -2172,7 +2164,7 @@ mod door_table {
             );
             let apply = super::super::rekey_prefix::call(
                 &ctx,
-                json!({"id": id, "from": "T", "to": "SRI", "force": true}),
+                json!({"id": "ledger", "from": "T", "to": "SRI", "force": true}),
             )
             .await;
             assert!(

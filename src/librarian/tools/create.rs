@@ -837,7 +837,7 @@ fn record_created_row(
 /// their files under the git root (`prefix_owners_among`), so a file the old catalog has no row
 /// for still owns its prefix; each owner is named below the git root. A claim of the shared family
 /// alone reads no index, so such a create writes on an index that cannot be read.
-async fn refuse_taken_prefixes_in_index(
+pub(super) async fn refuse_taken_prefixes_in_index(
     project: &crate::librarian::current_project::CurrentProject,
     declaring: &std::path::Path,
     prefixes: &[String],

@@ -12742,11 +12742,12 @@ mod tests {
     #[tokio::test]
     async fn a_hidden_action_still_reaches_its_arm_over_the_server_call_path() {
         // What only that action's handler says for these arguments: every id is a nonexistent
-        // one, so each handler answers from its own lookup or its own argument check. `link` and
-        // `augment` answer with the write guard's refusal: the server's project has not opted in.
+        // one, so each handler answers from its own lookup or its own argument check. `link`,
+        // `augment` and `rekey_prefix` answer with the write guard's refusal: the server's project
+        // has not opted in.
         const OWN_ANSWER: &[(&str, &str)] = &[
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
-            ("rekey_prefix", "durable_outbound_repointed"),
+            ("rekey_prefix", "has not opted in to the derived index"),
             ("gather", "no augmentation for artifact"),
             ("link", "has not opted in to the derived index"),
             ("graph", "\"nodes\""),
