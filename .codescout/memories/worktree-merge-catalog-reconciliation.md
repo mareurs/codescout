@@ -33,29 +33,32 @@ schema lacks `worktree_scoped_row` / the `fix` enum lacks `reseat_worktree`):**
    `classification` (`no_collision` | `collision`).
 3. **no_collision** → `librarian(action="doctor", fix="reseat_worktree", confirm=true)`
    (seeds the main-path id + grafts children across — durable, survives reindex; without
-   `confirm=true` it is a dry run that reseats nothing). It skips a row of a registered root
-   (`registered`): for that root run `librarian(action="merge_worktree", root=<worktree
-   root>)` instead (it merges the rows that do not collide; `dry_run=true` previews).
-4. **collision** → no tool folds a collision row. `reseat_worktree` leaves it and `doctor`
-   keeps reporting it as `collision`; `merge_worktree` of a registered root reports
-   `reseat_collision` and leaves it, and refuses a root with no registration. The ways out
-   delete EVERY catalog row under the worktree root, not only the collision rows, with their
-   events, augmentation, links and chunks: `librarian(action="merge_worktree",
-   root=<worktree root>, abandon=true)` for a registered root (it also sets the registration
-   to `abandoned`, after which `merge_worktree` refuses the root), or `librarian(action="doctor",
-   fix="prune_missing", root=<removed worktree root>, confirm=true)` for an unregistered one
-   (the root must no longer exist; it also deletes the root's `commits` rows). So finish
-   step 3 first, so that only the collision rows are left under the root. Settle file content
-   via R-3 and copy what must survive onto the main document by hand before the exit;
-   rewrite live-tree citations + breadcrumb.
-5. Verify (`doctor` clean except the collision rows you chose to leave, entries+events under
-   the surviving id), THEN `git worktree remove`. The one departure is the `prune_missing`
-   exit of step 4, which needs the root gone: for an unregistered collision row the order is
-   copy by hand, verify, `git worktree remove`, then `prune_missing`.
+   `confirm=true` it is a dry run). Read `scoped_out` in the answer: a row it names is not
+   reseated. It skips the rows of a registered root; for that root run
+   `librarian(action="merge_worktree", root=<worktree root>)` (`dry_run=true` previews). That
+   call folds each lineage shadow twin into its main row (`doctor` lists such a row as
+   `collision`), reseats a lineage-less row that has no main twin, and closes the registration
+   as `merged` unless a row holds it open. Read its `conflicts`: `reseat_collision` (a
+   lineage-less row with a main twin), `reseat_target_missing` and
+   `entry_renumber_needs_markdown` (this one keeps the registration `active`) are rows it left.
+4. **rows left** (`collision` from `reseat_worktree`, or the `conflicts` above) → no tool folds
+   them. Both exits delete EVERY catalog row under the worktree root, not only these, with
+   their events, augmentation, links and chunks, so step 3 comes first. After a merge that
+   closed the registration, and for a root with no registration: copy by hand what must
+   survive, verify (step 5), `git worktree remove`, then `librarian(action="doctor",
+   fix="prune_missing", root=<removed worktree root>, confirm=true)` (the root must be gone
+   from disk and no active registration may cover it; it also deletes the root's `commits`
+   rows). While the registration is `active` (a merge held it open, or you discard the whole
+   worktree instead of merging): `merge_worktree` with `abandon=true` deletes the rows and sets
+   the registration to `abandoned`, after which `merge_worktree` refuses the root.
+   Settle file content via R-3; rewrite live-tree citations + breadcrumb.
+5. Verify (`doctor` clean except the rows you chose to leave, entries+events under the
+   surviving id), THEN `git worktree remove`; the `prune_missing` exit of step 4 follows the
+   removal.
 
 **Ordering is load-bearing: reconcile BEFORE `git worktree remove`** (the `prune_missing` of
-step 4 is the one step that follows it). Detection uses `is_linked_worktree` (reads the worktree `.git` pointer); once removed, the row is
-unrecognizable and becomes a missing-file orphan that `prune_missing` deletes.
+step 4 is the one step that follows it). Detection uses `is_linked_worktree` (reads the
+worktree `.git` pointer); once removed, the row is unrecognizable and becomes a missing-file orphan that `prune_missing` deletes.
 (NOTE: the overlay flow above removes this hazard — its `worktree_registration` row
 survives removal, so `merge_worktree` works from DB state alone.)
 
