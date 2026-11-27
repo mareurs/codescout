@@ -32,7 +32,7 @@ use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::timeline::in_force;
 use crate::librarian::lifecycle::timeline::load::{
-    load_for_box, repo_markdown, DocSet, KeyIndex, Resolution,
+    load_for_box, repo_markdown, superseded_by_line, DocSet, KeyIndex, Resolution,
 };
 use crate::librarian::lifecycle::write::read_entry_ignoring_anchors;
 use crate::librarian::read_door;
@@ -403,7 +403,7 @@ pub(crate) async fn box_supersede_tracked(
     }
     // The label goes at the end of the old decision's `## Closed` section (the section is created
     // when it is missing), so a reason that `close` wrote there stays.
-    let label = format!("**Superseded by:** [[{new_key}]]");
+    let label = superseded_by_line(&new_key);
     let mut closed = Vec::new();
     for (i, old) in resolved.iter().enumerate() {
         let done = rewrite_entry(

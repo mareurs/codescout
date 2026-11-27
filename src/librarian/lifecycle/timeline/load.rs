@@ -41,6 +41,12 @@ pub const DECISION_KIND: &str = "decision";
 /// as `relations::is_backward` compares labels).
 pub(super) const SUPERSEDED_BY: &str = "Superseded by";
 
+/// The line that closes a decision in favor of `new_key`: the label [`SUPERSEDED_BY`] as the loader
+/// parses it, so the writer and the reader of the line cannot drift apart.
+pub fn superseded_by_line(new_key: &str) -> String {
+    format!("**{SUPERSEDED_BY}:** [[{new_key}]]")
+}
+
 /// What a key names in the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolution<'a> {
@@ -549,6 +555,33 @@ mod tests {
 
     fn paths(set: &DocSet) -> Vec<&str> {
         set.docs.keys().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn superseded_by_line_is_what_the_loader_reads_back() {
+        for new_key in ["2026-11-10-new", "2026-11-10-a-b-c"] {
+            let r = Repo::new();
+            r.track("docs/boxes/l/l/readme.md", README);
+            let body = format!("{}\n", superseded_by_line(new_key));
+            r.track("docs/boxes/l/l/old.md", &decision("", &body));
+            let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+            let old = set.doc_of(&k("old")).unwrap();
+            let found: Vec<_> = old
+                .relations
+                .iter()
+                .filter(|rel| rel.label.eq_ignore_ascii_case(SUPERSEDED_BY))
+                .collect();
+            assert_eq!(found.len(), 1, "{new_key}: {:?}", old.relations);
+            assert!(
+                matches!(
+                    &found[0].reference,
+                    crate::librarian::identity::grammar::Reference::File { key, .. }
+                        if *key == k(new_key)
+                ),
+                "{new_key}: {:?}",
+                found[0].reference
+            );
+        }
     }
 
     #[test]
