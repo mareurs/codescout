@@ -176,15 +176,29 @@ impl WriteTransaction {
             .persist(&self.path)
             .map_err(|e| e.error)
             .context("publish memory write")?;
+        if let Err(err) = super::metadata::record_write(&self.path, self.existing(), content) {
+            tracing::warn!(path = %self.path.display(), %err, "memory dates could not be saved");
+        }
         Ok(())
+    }
+
+    pub(crate) fn mark_verified(&self) -> Result<()> {
+        let content = self
+            .existing()
+            .context("memory disappeared before verification")?;
+        super::metadata::record_verified(&self.path, content)
     }
 
     pub(super) fn delete(&self) -> Result<()> {
         match std::fs::remove_file(&self.path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
+        if let Err(err) = super::metadata::remove(&self.path) {
+            tracing::warn!(path = %self.path.display(), %err, "memory dates could not be removed");
+        }
+        Ok(())
     }
 }
 

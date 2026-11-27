@@ -62,6 +62,10 @@ fn format_read_memory(result: &Value) -> String {
             Value::Array(missing.clone())
         ));
     }
+    if let Some(line) = crate::memory::metadata::compact(&result["metadata"]) {
+        head.push_str(&line);
+        head.push_str("\n\n");
+    }
     format!("{head}{content}")
 }
 
@@ -1246,6 +1250,7 @@ impl Tool for Memory {
         // `reviewed` is the `refresh_anchors` arm: one code path under the advertised and the
         // unadvertised name. `read` with a query and no topic or box runs the `recall` arm
         // through `intent::dispatch`, which adds the scope of a zero.
+        let verify = action == "reviewed";
         let action = match action {
             "reviewed" => "refresh_anchors",
             other => other,
@@ -1391,7 +1396,15 @@ impl Tool for Memory {
                         .with_project_at(ctx.workspace_override.as_deref(), |p| {
                             match p.private_memory.read(topic)? {
                                 Some(content) => {
-                                    apply_sections_filter(content, topic, &sections, &buf, &[])
+                                    let metadata = crate::memory::metadata::memory(
+                                        &p.private_memory.topic_path(topic), &content, None
+                                    );
+                                    let extra = if metadata.as_object().is_some_and(|m| !m.is_empty()) {
+                                        vec![("metadata", metadata)]
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    apply_sections_filter(content, topic, &sections, &buf, &extra)
                                 }
                                 None => Err(topic_not_found_error(
                                     topic,
@@ -1403,6 +1416,7 @@ impl Tool for Memory {
                         .await
                 } else {
                     let dirs = resolve_memory_dirs(&input, ctx).await?;
+                    let root = ctx.agent.require_project_root_for(ctx.workspace_override.as_deref()).await.ok();
                     match dirs.read_first(topic)? {
                         Some((content, from)) => {
                             // Resolved from the OTHER layout, not the write target.
@@ -1436,6 +1450,15 @@ impl Tool for Memory {
                             // their own branch's commit.
                             if dirs.inherited.contains(&from) {
                                 extra.push(("from_main_checkout", json!(true)));
+                            }
+                            let store = crate::memory::MemoryStore::from_dir_readonly(from.clone());
+                            let anchor_path = crate::memory::anchors::anchor_path_for_topic(&from, topic);
+                            let metadata = crate::memory::metadata::memory(
+                                &store.topic_path(topic), &content,
+                                root.as_deref().map(|root| (root, anchor_path.as_path())),
+                            );
+                            if metadata.as_object().is_some_and(|m| !m.is_empty()) {
+                                extra.push(("metadata", metadata));
                             }
                             apply_sections_filter(
                                 content,
@@ -1672,6 +1695,12 @@ impl Tool for Memory {
             }
             "refresh_anchors" => {
                 let topic = require_topic_param(&input)?;
+                if verify && parse_bool_param(&input["private"]) {
+                    return ctx.agent.with_project_at(ctx.workspace_override.as_deref(), |p| {
+                        p.private_memory.review(topic, None)?;
+                        Ok(json!("ok"))
+                    }).await;
+                }
                 let root = ctx.agent.require_project_root_for(ctx.workspace_override.as_deref()).await?;
                 let memories_dir = resolve_memory_dir(&input, ctx).await.unwrap_or_else(|_| {
                     root.join(".codescout").join("memories")
@@ -1687,8 +1716,11 @@ impl Tool for Memory {
                     .into());
                 }
 
-                let refreshed =
-                    crate::memory::anchors::refresh_hashes(&root, &memories_dir, topic)?;
+                let refreshed = if verify {
+                    crate::memory::MemoryStore::from_dir_readonly(memories_dir).review(topic, Some(&root))?
+                } else {
+                    crate::memory::anchors::refresh_hashes(&root, &memories_dir, topic)?
+                };
                 if refreshed.dropped_machine_local.is_empty() && refreshed.changed.is_empty() {
                     return Ok(json!("ok"));
                 }

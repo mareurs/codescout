@@ -10,6 +10,7 @@ pub mod filter;
 pub mod guarded;
 pub mod hash;
 pub mod intent;
+pub(crate) mod metadata;
 pub mod semantic_store;
 pub mod sqlite_semantic_store;
 mod write_transaction;
@@ -371,6 +372,24 @@ impl MemoryStore {
     /// Delete a topic under the same lease used by writes.
     pub fn delete(&self, topic: &str) -> Result<()> {
         write_transaction::WriteTransaction::begin_delete(self, topic)?.delete()
+    }
+
+    /// Record an explicit verification of the revision read under the topic's write lease.
+    pub(crate) fn review(&self, topic: &str, root: Option<&Path>) -> Result<anchors::Refreshed> {
+        let transaction = write_transaction::WriteTransaction::begin(self, topic)?;
+        if transaction.existing().is_none() {
+            return Err(RecoverableError::with_hint(
+                format!("topic '{topic}' not found"),
+                "Use memory(action='list') to see available topics",
+            )
+            .into());
+        }
+        let refreshed = match root {
+            Some(root) => anchors::refresh_hashes(root, transaction.dir(), topic)?,
+            None => anchors::Refreshed::default(),
+        };
+        transaction.mark_verified()?;
+        Ok(refreshed)
     }
 
     pub(crate) fn topic_path(&self, topic: &str) -> PathBuf {

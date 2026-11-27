@@ -2616,13 +2616,17 @@ async fn a_memory_read_decides_inline_or_buffered_on_the_serialized_response() {
         ("control", "\u{1}"),
         ("euro", "\u{20ac}"),
     ];
+    let sample_dates = json!({"created": "2026-01-01", "updated": "2026-01-01"});
+    let overhead = json!({"content": "", "metadata": sample_dates})
+        .to_string()
+        .len();
     for (name, ch) in classes {
-        let per = serde_json::to_string(&json!({ "content": ch.repeat(1000) }))
-            .unwrap()
+        let per = (json!({"content": ch.repeat(1000), "metadata": sample_dates})
+            .to_string()
             .len()
-            .saturating_sub(14)
+            - overhead)
             / 1000;
-        let edge = (crate::tools::INLINE_MAX_RESPONSE_LEN - 14) / per;
+        let edge = (crate::tools::INLINE_MAX_RESPONSE_LEN - overhead) / per;
         for n in edge - 3..=edge + 3 {
             let content = ch.repeat(n);
             let topic = format!("edge-{name}-{n}");
@@ -2636,8 +2640,10 @@ async fn a_memory_read_decides_inline_or_buffered_on_the_serialized_response() {
                 .call(json!({ "action": "read", "topic": topic }), &ctx)
                 .await
                 .unwrap();
-            let serialized = serde_json::to_string(&json!({ "content": content }))
-                .unwrap()
+            assert!(result["metadata"]["created"].is_string(), "{result:.200}");
+            assert!(result["metadata"]["updated"].is_string(), "{result:.200}");
+            let serialized = json!({"content": content, "metadata": result["metadata"]})
+                .to_string()
                 .len();
             let over = crate::tools::exceeds_inline_limit_len(serialized);
             let text = result.to_string();
@@ -2670,7 +2676,15 @@ async fn a_memory_read_counts_the_missing_list_in_the_response_it_measures() {
     let tool = Memory;
     let mut buffered = 0;
     let mut inline = 0;
-    for n in 9_930..=9_995 {
+    let overhead = json!({
+        "content": "## A\n",
+        "missing": ["Nope"],
+        "metadata": {"created": "2026-01-01", "updated": "2026-01-01"}
+    })
+    .to_string()
+    .len();
+    let edge = crate::tools::INLINE_MAX_RESPONSE_LEN - overhead;
+    for n in edge - 16..=edge + 16 {
         let topic = format!("missing-edge-{n}");
         let body = format!("## A\n{}\n", "a".repeat(n));
         tool.call(
@@ -2691,6 +2705,7 @@ async fn a_memory_read_counts_the_missing_list_in_the_response_it_measures() {
             json!(["Nope"]),
             "n={n}: the unmatched section is reported: {result:.200}"
         );
+        assert!(result["metadata"]["updated"].is_string(), "{result:.200}");
         let text = result.to_string();
         assert!(
             !crate::tools::exceeds_inline_limit(&text),
@@ -4861,5 +4876,22 @@ async fn a_file_id_arm_from_the_other_layout_counts_its_paths_in_the_measure() {
     assert!(
         kept > 0 && dropped > 0,
         "the sweep must cross the edge: {kept} kept, {dropped} dropped"
+    );
+}
+
+#[test]
+fn memory_read_prints_record_dates_ahead_of_the_body() {
+    let value = json!({
+        "content": "# Topic\nBody",
+        "metadata": {
+            "created": "2026-11-03",
+            "updated": "2026-11-18",
+            "verified": "2026-11-21",
+            "anchors_changed": 1
+        }
+    });
+    assert_eq!(
+        format_read_memory(&value),
+        "Record metadata: created=2026-11-03 · updated=2026-11-18 · verified=2026-11-21 · anchors_changed=1\n\n# Topic\nBody"
     );
 }

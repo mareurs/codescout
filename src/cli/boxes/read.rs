@@ -22,8 +22,11 @@ use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
 };
+use crate::librarian::lifecycle::entry::{class_of, revisit_due};
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
+use crate::librarian::lifecycle::log::LogEvent;
 use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values};
+use crate::librarian::lifecycle::timeline::{anchor_reasons, load::hash_in_worktree};
 use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
 };
@@ -673,12 +676,53 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     // folder (`archived:` in its frontmatter), and so do its files.
     let collection_dir = node.rel_path.rsplit_once('/').map_or("", |(d, _)| d);
     let entry_files = super::files::entry_files(root, collection_dir, node.key.as_str());
+    let today = chrono::Utc::now().date_naive();
+    let mut metadata = json!({"created": node.meta.created, "status_since": since});
+    let updated = node
+        .meta
+        .log
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.event,
+                LogEvent::Changed { .. } | LogEvent::Edited { .. }
+            )
+        })
+        .map(|item| item.date)
+        .max();
+    if let Some(updated) = updated {
+        metadata["updated"] = json!(updated);
+    }
+    let confirmed = node
+        .meta
+        .log
+        .iter()
+        .filter(|item| matches!(item.event, LogEvent::Confirmed { .. }))
+        .map(|item| item.date)
+        .max();
+    if let Some(date) = confirmed {
+        metadata["status_confirmed"] = json!(date);
+    }
+    let changed = anchor_reasons(&node.meta, &|target| hash_in_worktree(root, target)).len();
+    if changed > 0 {
+        metadata["anchors_changed"] = json!(changed);
+    }
+    if let Some(revisit_by) = node.meta.revisit_by {
+        metadata["revisit_by"] = json!(revisit_by);
+        if class_of(&loaded.node().schema, &node.meta)
+            .and_then(|class| revisit_due(class, Some(revisit_by), today))
+            .is_some()
+        {
+            metadata["review_overdue"] = json!(true);
+        }
+    }
     let stdout = if json {
         let mut value = json!({
             "shown": true,
             "key": node.key.as_str(),
             "status": status,
             "status_since": since.to_string(),
+            "metadata": metadata,
             "kind": kind,
             "title": node.meta.title,
             "path": node.rel_path,
@@ -694,11 +738,20 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     } else {
         let archived = if node.archived { "  archived" } else { "" };
         let mut out = format!(
-            "{}  [{status} since {since}]  {kind}{archived}\n{}\npath: {}\n\n",
+            "{}  [{status} since {since}]  {kind}{archived}\n{}\npath: {}\n",
             node.key,
             clipped(&node.meta.title),
             node.rel_path
         );
+        // The status date is already on the first line.
+        if let Some(fields) = metadata.as_object_mut() {
+            fields.remove("status_since");
+        }
+        if let Some(line) = crate::memory::metadata::compact(&metadata) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push('\n');
         match note {
             Some(note) => out.push_str(&note),
             None => out.push_str(text.trim_matches('\n')),
@@ -2434,7 +2487,8 @@ mod tests {
 
     /// The head `show` prints for the entry `2026-11-05-new` of `entry_with_body`.
     const NEW_HEAD: &str = "2026-11-05-new  [open since 2026-11-05]  f\nNew one\n\
-                            path: docs/boxes/k/k/2026-11-05-new.md\n\n";
+                            path: docs/boxes/k/k/2026-11-05-new.md\n\
+                            Record metadata: created=2026-11-05\n\n";
 
     #[test]
     fn show_prints_the_status_line_and_the_now_section() {
@@ -2885,6 +2939,7 @@ mod tests {
                 "key": "2026-11-05-new",
                 "status": "open",
                 "status_since": "2026-11-05",
+                "metadata": {"created": "2026-11-05", "status_since": "2026-11-05"},
                 "kind": "f",
                 "title": "New one",
                 "path": "docs/boxes/k/k/2026-11-05-new.md",

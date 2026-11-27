@@ -100,6 +100,11 @@ Replace a whole topic.
 
 ### `action: "read"`
 
+A single-topic read includes its available creation, edit and explicit verification dates before
+the body. Codescout saves dates for tool writes and can recover dates for older tracked topics
+from Git. A pending edit can leave the last edit date unknown. The header can also flag changed
+anchors or edits since verification.
+
 Retrieve a stored topic, search the memories by meaning, or search one box.
 
 **Read a topic:**
@@ -221,13 +226,14 @@ Remove a memory topic that is no longer accurate or needed.
 
 ### `action: "reviewed"`
 
-Re-hash the code anchors of a topic to clear a staleness warning without rewriting the topic.
+Record an explicit verification of the topic. For shared topics, this also refreshes their code anchors.
 
 **Parameters:**
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `topic` | string | **yes** | The memory topic that was reviewed |
+| `private` | boolean | no | Record verification in the private memory store |
 
 **Example:**
 
@@ -243,7 +249,7 @@ Re-hash the code anchors of a topic to clear a staleness warning without rewriti
 
 ### Boxes
 
-A box is a folder of entries whose `readme.md` declares its entry kinds, its fields and its statuses (for example `residuals`). An entry records the state of a work stream, a finding or a decision. Pass `box` instead of `topic` to work on a box.
+A box is a folder of entries whose `readme.md` declares its entry kinds, its fields and its statuses (for example `residuals`). An entry records the state of a work stream, a finding or a decision. Pass `box` instead of `topic` to work on a box. `codescout box <key> show <entry>` includes creation and status dates, recorded changes, and overdue review or changed-anchor warnings when applicable.
 
 **Which boxes exist.** `codescout box`, run in a terminal at the repository, prints a `collections:` list with one line per box key and its hot-entry count; `codescout box <key>` opens one box: its readme text, its hot view and its verbs. From a tool call, `doc(action="find", kind="collection")` returns the box readmes (title and path; the key is the name of the folder that holds the readme, for example `.../streams/residuals/readme.md` is the box `residuals`). An unknown key is refused by the `doc` tool's not-found answer.
 
