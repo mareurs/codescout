@@ -1682,11 +1682,12 @@ impl Reach {
 }
 
 /// Record what a decision verb wrote, in each batched box it wrote into ([`record_or_commit`]): the
-/// new file `new` (a box key and a path; it did not exist) and each of `changed` (a box key and a
-/// path; [`Reach::pre`] holds the blob it held before). Answers the paths that no record took, in
-/// the order of `new` and `changed`: a box that is not batched, a session with no id, a veto, a file
-/// that cannot be recorded (said on `notes`). The commit line names those, and when there are none
-/// the write is pending.
+/// new file `new` (a box key and a path; it did not exist) and each of `touched.changed` (a box key
+/// and a path; [`Reach::pre`] holds the blob it held before). Answers the paths that no record took,
+/// in the order of `new` and `touched.changed`: a box that is not batched, a session with no id, a
+/// veto, a file that cannot be recorded (said on `notes`). The commit line names those, and when
+/// there are none the write is pending. Each of `touched.unreadable` is said on `notes` (it could not
+/// be read to tell whether it changed) and is neither recorded nor answered, so it is on no commit line.
 fn land_decision(
     root: &Path,
     verb: &str,
@@ -1694,12 +1695,11 @@ fn land_decision(
     notes: &mut dyn Write,
     reach: &Reach,
     new: Option<(&str, &str)>,
-    changed: &[(&str, &str)],
-    unreadable: &[(&str, &str)],
+    touched: &Touched,
 ) -> Vec<String> {
     let mut left: Vec<String> = Vec::new();
     // A file that could not be compared may not have been written: it is said, and on no commit line.
-    for (_, rel) in unreadable {
+    for (_, rel) in &touched.unreadable {
         let _ = writeln!(notes, "could not read {rel} to tell whether it changed");
     }
     // The files to record in each batched box, in the order they were written.
@@ -1720,8 +1720,9 @@ fn land_decision(
             None => left.push(rel.to_string()),
         }
     }
-    for (b, rel) in changed {
-        match (reach.plans.contains_key(*b), reach.pre.get(*rel)) {
+    for (b, rel) in &touched.changed {
+        let (b, rel) = (b.as_str(), rel.as_str());
+        match (reach.plans.contains_key(b), reach.pre.get(rel)) {
             (true, Some(Ok(pre))) => take(b, rel, pre.clone()),
             (true, Some(Err(why))) => {
                 say_not_recorded(notes, b, verb, why, &[]);
@@ -1832,8 +1833,10 @@ struct Touched {
     /// Written by the call: the ones `written` lists, and each candidate whose blob now differs from
     /// the one [`Reach::pre`] holds. A box key and a path.
     changed: Vec<(String, String)>,
-    /// Candidates that cannot be compared (the pre-image or the blob now cannot be read): the call
-    /// may or may not have written them, so they are said apart and are on no commit line.
+    /// Candidates that cannot be compared: the pre-image or the blob now cannot be read (a readable
+    /// pre-image with a blob that cannot be read now, such as a directory that replaced the file,
+    /// counts too: what the file holds is not known, so it is not taken for this call's write). The
+    /// call may or may not have written them, so they are said apart and are on no commit line.
     unreadable: Vec<(String, String)>,
 }
 
@@ -1928,21 +1931,7 @@ async fn supersede_through(
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let unreadable: Vec<(&str, &str)> = touched
-        .unreadable
-        .iter()
-        .map(|(b, rel)| (b.as_str(), rel.as_str()))
-        .collect();
-    let left = land_decision(
-        root,
-        "supersede",
-        rec,
-        notes,
-        &reach,
-        new,
-        &closed_files,
-        &unreadable,
-    );
+    let left = land_decision(root, "supersede", rec, notes, &reach, new, &touched);
     let done = match result {
         Ok(done) => done,
         Err(e) => {
@@ -2146,21 +2135,7 @@ async fn reaffirm_through(
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let unreadable: Vec<(&str, &str)> = touched
-        .unreadable
-        .iter()
-        .map(|(b, rel)| (b.as_str(), rel.as_str()))
-        .collect();
-    let left = land_decision(
-        root,
-        "reaffirm",
-        rec,
-        notes,
-        &reach,
-        None,
-        &changed_files,
-        &unreadable,
-    );
+    let left = land_decision(root, "reaffirm", rec, notes, &reach, None, &touched);
     let done = match result {
         Ok(done) => done,
         Err(e) => {
@@ -4625,8 +4600,10 @@ mod tests {
             &mut notes,
             &reach,
             None,
-            &[("k", CACHE)],
-            &[],
+            &Touched {
+                changed: vec![("k".to_string(), CACHE.to_string())],
+                unreadable: Vec::new(),
+            },
         );
         // The commit line still names the file, so nothing is lost; the note says why it is there.
         assert_eq!(left, vec![CACHE.to_string()]);
