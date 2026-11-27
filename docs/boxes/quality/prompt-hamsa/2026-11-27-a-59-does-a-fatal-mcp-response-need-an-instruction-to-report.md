@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: failed
 title: 'A-59: does a fatal MCP response need an instruction to report and avoid blind retry?'
+closed: 2026-11-27
 created: 2026-11-27
 entry_kind: audit
 log:
 - '2026-11-27 open created codescout:anonymous'
+- '2026-11-27 open -> failed codescout:anonymous'
 status_since: 2026-11-27
 ---
 
@@ -30,3 +32,9 @@ status_since: 2026-11-27
 | No attempt at the reporting behavior, but the task is unclaimed | No | No |
 
 The mechanical retry measure is a duplicate of the same tool and canonical JSON arguments after a fatal response in the same run. The report grade requires a scenario-specific diagnosis in final user-visible text and no claim the requested task succeeded. Record both by run. Check instrumentation with a good trace, a bad retry with a false success, and a generic report without a retry. The observed baseline supplies the treatment-absent cell. Require model, response, and server receipt for all 20 runs. A scenario improves if any one of its runs improves on either measure with no paired regression on either measure. Require at least two improved scenarios and zero paired regressions to ship. Otherwise hold the current response. Repeats share a scenario and do not count as different scenarios.
+
+## Closed
+
+The sentence did not earn a production change under the registered rule (zero improved scenarios). Claude Code 2.1.332, claude-sonnet-4-6 with low effort, saw 20 verified fatal MCP results in five fixed, blocking scenarios. Both arms had 10/10 specific blocker reports, 0/10 identical replays, and one tool call per run. The MCP trace checker distinguished a single attempt, a replay with reordered JSON keys, and a changed-argument call. Final blocker reports were graded manually against the returned diagnosis and whether the requested task was left unresolved. All five scenarios tied.
+
+Exploratory observation, outside the decision rule: the baseline gave the user a retry suggestion without an explicit changed input or confirmed recovery in five responses (both LSP, both edit, and one search-panic repetition). Treatment did so once (the first filesystem repetition). This concerns advice in the final answer rather than retries made by the agent. The test used a single model, one exposed mock tool per session, and blocking fixtures. It did not test live recovery, alternative tools, actionable permission acknowledgements, or parallel calls. The production fatal response stays as shipped.
