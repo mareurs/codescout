@@ -271,45 +271,6 @@ See `SeverityReason` in `src/librarian/tools/audit_doc_refs/mod.rs`, `finding` i
 `docs/trackers/reconnaissance-patterns.md` for the reader's side of the same coin.
 
 ---
-
-### Pattern 8: Over the Inline Budget, Return a Summary and a Handle
-
-When a result passes the inline budget, return a short summary and a **handle** to the full
-result. The agent reads the handle with what it already uses on an output stream. It does not
-learn a new reader.
-
-- **Budget:** a result over 2,500 tokens (about 10 KB; `MAX_INLINE_TOKENS`) is stored server-side.
-  The response carries a summary of about 2 KB (`COMPACT_SUMMARY_MAX_BYTES`) and the handle.
-- **Handle kinds:** `@cmd_*` (a `run_command` output), `@tool_*` (another tool's result), `@file_*`
-  (a file read) and `@bg_*` (a background job).
-- **Reading it:** `grep PATTERN @cmd_abc`, `head`, `tail`, `sed -n` or `jq` on a `@cmd_*`.
-  `read_file("@tool_xyz", json_path=…)` or `start_line`/`end_line` on a `@tool_*` or `@file_*`.
-  The agent asks for the slice it needs and pays for that slice only.
-
-**Rules:**
-
-1. **The summary gives the shape, not a cut of the content:** counts, the distribution (Pattern 2)
-   and the first lines. It never drops data silently (Core Principle).
-2. **The hint is a call the agent can copy** (Pattern 1): it names the handle, for example
-   `grep ERROR @cmd_abc`.
-3. **One result keeps one handle.** A tool that already stored its output and named it
-   (`output_id`) is not buffered a second time under `@tool_*`. See
-   [`docs/boxes/knowledge/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md`](boxes/knowledge/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md).
-4. **Do not add a reader per tool.** Agents know `grep`, `head` and `tail`. A new reading verb is a
-   second way to do one job (IRON LAW 1 in `CLAUDE.md`: one method per job).
-
-**Where no handle can exist,** the pointer is a command that prints the rest. A hook payload is the
-case: Claude Code cuts a hook payload of about 10 KB or more to a 2 KB preview, and a hook cannot
-create a buffer. The SessionStart hot view stops at 6,000 bytes. It names each view it left out and
-says `codescout box <name>` reads it (`claude-plugins:20f96f5`, patch-id
-`b8fa6fc4ad3bd363308d7d8a82b922e0c264be41`). The summary must also come first, so that it falls
-inside the preview.
-
-**Cost:** one more call when the summary does not answer. That is Iron Law 5 (few turns) paid for
-Iron Law 4 (token economy). The call is cheap, because the agent names the slice it wants.
-
----
-
 ## Anti-Patterns
 
 ### Anti-Pattern 1: Early Exit Without Metadata
@@ -458,9 +419,6 @@ When adding a tool that returns variable-length data:
 - [ ] Test: result under cap → no overflow block
 - [ ] Test: result over cap → overflow has correct `shown`, `total`, actionable `hint`
 - [ ] Test: the tool never exceeds ~25K tokens of output in any realistic scenario
-- [ ] Over the inline budget (2,500 tokens), does the response give a summary and a handle that
-      `grep`, `head`, `tail` or `read_file` can read? Where no handle can exist (a hook), does
-      it name a command that prints the rest? (Pattern 8)
 - [ ] Add the overflow→refine pattern to `server_instructions.md` if this is a new tool category
 - [ ] If the tool fetches data, does `format_for_user()` preview that data (not just count it)?
 - [ ] Is the preview capped (5–8 items) to avoid verbosity?
@@ -500,4 +458,3 @@ carry the design that survived.
 
 - **2026-02-28:** Initial version. Codified from progressive discoverability design review.
   Covers overflow hints, `by_file`, kind filters, cap rationale, and Claude Code behavior model.
-- **2026-11-27:** Pattern 8: over the inline budget, a summary and a handle.
