@@ -203,12 +203,17 @@ impl RelayoutPlan {
     /// True when nothing is left to do. `skipped` says only what was not read, and `keys` only
     /// how citations change: their work is in `rewrites`.
     pub fn is_empty(&self) -> bool {
+        self.nothing_to_write() && self.by_hand.is_empty()
+    }
+
+    /// True when the plan moves and writes nothing. A by-hand item is for a hand: it gives an
+    /// `--apply` nothing to do, so it does not count here.
+    pub fn nothing_to_write(&self) -> bool {
         self.moves.is_empty()
             && self.readmes.is_empty()
             && self.box_readmes.is_empty()
             && self.verb_dirs.is_empty()
             && self.rewrites.is_empty()
-            && self.by_hand.is_empty()
             && self.problems.is_empty()
     }
 }

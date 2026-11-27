@@ -244,7 +244,7 @@ pub(super) async fn migrate(
         Ok(recorded) => recorded,
         Err(why) => return super::not_done(json, &why),
     };
-    if work.nothing_to_do() {
+    if work.nothing_to_apply() {
         // A run that stopped after its last move: its commit line is still owed.
         if recorded == Touched::default() {
             return render(json, &source, &work, None);
@@ -911,6 +911,12 @@ impl Work {
         self.plan.is_empty() && self.plan.problems.is_empty() && self.leftovers.is_empty()
     }
 
+    /// True when an `--apply` would move and write nothing: the by-hand items alone are left. The
+    /// dry run does not send the operator to `--apply` then, and an `--apply` stops at once.
+    fn nothing_to_apply(&self) -> bool {
+        self.plan.nothing_to_write() && self.leftovers.is_empty()
+    }
+
     /// The path `path` has after the moves.
     fn post_path(&self, path: &str) -> String {
         if let Some((_, to)) = self
@@ -1377,7 +1383,7 @@ fn render(
         })
         .collect();
     let day = work.today.format("%Y-%m-%d").to_string();
-    let nothing = work.nothing_to_do();
+    let nothing = work.nothing_to_apply();
     let boxes: BTreeSet<&str> = work
         .folders
         .iter()
@@ -1730,6 +1736,33 @@ mod tests {
             g(root, &["diff", "--cached", "--name-only"]).trim(),
             "peer.txt"
         );
+    }
+
+    // A plan whose only items are by-hand fixes has nothing for `--apply` to write, so the dry run
+    // does not send the operator there, and an `--apply` writes nothing.
+    // mutation: `nothing_to_apply` counts the by-hand items as work again.
+    #[test]
+    fn a_plan_of_by_hand_items_alone_does_not_say_to_run_apply() {
+        let repo = old_repo();
+        let root = repo.path();
+        let work = prepare(root, &mapping(), today()).unwrap();
+        apply(root, &work, None, Stage::Folders).unwrap();
+        // A frontmatter is never rewritten: a citation in one is listed by hand and nothing else.
+        std::fs::write(
+            root.join("docs/fm.md"),
+            "---\nsource: docs/trackers/ledgers/runtime/2026-a.md\n---\nBody.\n",
+        )
+        .unwrap();
+        g(root, &["add", "-A"]);
+        g(root, &["commit", "-q", "-m", "migrated"]);
+        let work = prepare(root, &mapping(), today()).unwrap();
+        assert!(!work.by_hand.is_empty(), "the citation in the frontmatter");
+        let text = render(false, &mapping(), &work, None).stdout;
+        assert!(
+            text.contains("nothing to migrate except the 1 by-hand item(s) above"),
+            "{text}"
+        );
+        assert!(!text.contains("--apply"), "{text}");
     }
 
     // A run that stops after any stage is finished by a rerun, and the end is the end of one whole
