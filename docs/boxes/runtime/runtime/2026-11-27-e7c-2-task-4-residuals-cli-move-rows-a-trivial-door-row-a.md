@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'E7c-2 Task 4 residuals: CLI move rows, a trivial door row, a dead refile, the rekey_prefix guard, a provenance list'
+closed: 2026-11-27
 created: 2026-11-27
 entry_kind: residual
 log:
 - '2026-11-27 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-11-27 open -> promoted codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 status_since: 2026-11-27
 ---
 
@@ -17,3 +19,7 @@ Residuals of E7c-2 Task 4 (branch `feat/e7b2-params-refusal-20261125`), none blo
 4. `src/librarian/adapter.rs` `doc_call_can_write`: `rekey_prefix` keeps the worktree guard for a dry run, as a comment-only change of Task 4 says. Its preview now writes nothing, so it could narrow to `force` like `delete`; the two tests that pin the whole guard (`doc_calls_that_can_write_are_still_refused_in_an_unactivated_worktree_repo`, `doc_call_can_write_is_keyed_on_the_effect_not_the_action_name`) would change with it.
 5. `bundled/write_targets.py:42` `ARTIFACT_WRITE_ACTIONS` lists `graft` (a transcript scan reads past calls, so it stays) and omits `rekey_prefix`, a call that rewrites a file now. Whether the omission loses a target of `file-provenance.py` is not checked.
 6. Carried from the E7c-1 minors entry `2026-11-26-e7c-1-minors-three-test-and-comment-gaps-the-link-argument`: items 1-3 closed in Task 4 (doc_ref.rs mutation note and stale-main-row leg; `ALWAYS_REFUSED` names `update_entry_is_refused_and_writes_nothing`; the guarded-actions test checks the catalog and `.codescout/`); item 4 (the `link` rel-label order) carried; item 5 carried: the by-key rowless refusal still ends "or pass its 16-hex id" and `ROWS_STOPPED_REMEDY` does nothing for `gather`, which E7e owns (the `graft` and `move` halves are gone); item 6 (claude-plugins SKILL.md) carried, another repository.
+
+## Closed
+
+**Promoted to:** [[2026-11-27-task-4-of-e7c-2-left-six-residuals-cli-move-rows-a-trivial]]
