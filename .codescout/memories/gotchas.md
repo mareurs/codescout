@@ -6,7 +6,7 @@ The gotchas moved to the box `laws` on 2026-11-23. Read them there, not here.
 - `codescout box laws show <key>` reads one.
 - `codescout box laws find "<words>"` searches them.
 
-The 19 keys:
+The 19 gotcha keys (the box also holds laws, which are not gotchas):
 
 - `codescout-embeddings-db-may-belong-to-a-backend-that-is-not`
 - `semantic-index-fixture-projects-not-indexed`
