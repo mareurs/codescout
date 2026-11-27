@@ -23,12 +23,12 @@ src/
                        callers_check.rs, references_page.rs, scan_budget.rs
     semantic/        — semantic_search.rs, index.rs
     markdown/        — read_markdown.rs, edit_markdown.rs, frontmatter.rs
-    memory/          — per-project markdown memory (read/write/list/remember/recall; add/edit/drop on topic sections)
+    memory/          — per-project markdown memory (read, list, add, edit, now, close, drop, write, delete, reviewed; `read` with `query` searches by meaning)
     config/          — workspace activate/status/list  ← the `workspace` tool lives HERE
     edit_file/       — exact string replacement
     run_command/     — shell execution
     file_summary/    — file overview / heading maps
-    create_file.rs, read_file.rs, grep.rs, tree.rs, output.rs, output_buffer.rs,
+    create_file.rs, read_file.rs, grep.rs, grep_hidden_note.rs, tree.rs, output.rs, output_buffer.rs,
     guide.rs, guide_ledger.rs, library.rs, onboarding.rs (+ ONBOARDING_VERSION),
     probe.rs, peer.rs, rendezvous.rs, approve_write.rs, progress.rs,
     section_coverage.rs, command_summary.rs, edit_repair.rs, file_group.rs,
