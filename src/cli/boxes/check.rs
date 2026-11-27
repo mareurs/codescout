@@ -25,7 +25,7 @@ use std::path::Path;
 use super::batch::BATCH_DIR;
 use super::files::file_report;
 use super::judge::judge_box;
-use super::names::{box_verbs, script, shadowed, target_name, verbs};
+use super::names::{box_shadowed, box_verbs, script, shadowed, target_name, verbs};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, flattened, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
@@ -75,8 +75,11 @@ pub struct Findings {
     pub problems: Vec<String>,
     /// `<entry path>: <complaint>` for each entry (archived ones included) whose log ends at another status.
     pub log_disagreements: Vec<String>,
-    /// The repo-relative scripts of the box that never run because a core verb has their name.
+    /// The repo-relative scripts of the collection that never run because a core verb has their name.
     pub shadowed: Vec<String>,
+    /// The repo-relative scripts of the whole box (`docs/boxes/<box>/scripts/`) that never run
+    /// because a core verb has their name, `check.py` included.
+    pub box_shadowed: Vec<String>,
     /// The own verbs of the collection whose name a verb of the whole box also has: at the box key
     /// the box verb runs, so this one runs only at the address.
     pub hidden_by_box_verb: Vec<String>,
@@ -126,6 +129,7 @@ impl Findings {
         self.problems.is_empty()
             && self.log_disagreements.is_empty()
             && self.shadowed.is_empty()
+            && self.box_shadowed.is_empty()
             && self.hidden_by_box_verb.is_empty()
             && self.unread.is_empty()
             && self.supersedes_target_live.is_empty()
@@ -377,6 +381,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         problems,
         log_disagreements,
         shadowed: shadowed(root, &loaded.address),
+        box_shadowed: box_shadowed(root, &loaded.address.box_key),
         hidden_by_box_verb: hidden_by_box_verb(root, &loaded.address),
         unread: loaded.unread,
         supersedes_target_live,
@@ -425,6 +430,15 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .map(|file| {
             format!(
                 "{file}: a script with the name of a core verb is never run; give it another name"
+            )
+        })
+        .collect();
+    let box_shadowed: Vec<String> = f
+        .box_shadowed
+        .iter()
+        .map(|file| {
+            format!(
+                "{file}: a box script with the name of a core verb is never run (a check.py runs only from the scripts/ folder of a collection); give it another name"
             )
         })
         .collect();
@@ -490,6 +504,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("supersedes with a live target", &f.supersedes_target_live),
         ("suspect decisions", &f.suspect),
         ("shadowed scripts", &shadowed),
+        ("shadowed box scripts", &box_shadowed),
         ("hidden by a box verb", &hidden),
         ("readme over budget", &over_budget),
         ("reserved key", &reserved),
@@ -604,6 +619,7 @@ pub(super) fn check_with(
                 "problems": f.problems,
                 "log_disagreements": f.log_disagreements,
                 "shadowed": f.shadowed,
+                "box_shadowed": f.box_shadowed,
                 "hidden_by_box_verb": f.hidden_by_box_verb,
                 "unread": unread_json(&f.unread),
                 "supersedes_target_live": f.supersedes_target_live,
@@ -622,7 +638,8 @@ pub(super) fn check_with(
                     "problems": f.problems,
                     "log_disagreements": f.log_disagreements,
                     "shadowed": f.shadowed,
-                "hidden_by_box_verb": f.hidden_by_box_verb,
+                    "box_shadowed": f.box_shadowed,
+                    "hidden_by_box_verb": f.hidden_by_box_verb,
                     "unread": unread_json(&f.unread),
                     "supersedes_target_live": f.supersedes_target_live,
                     "suspect": f.suspect,

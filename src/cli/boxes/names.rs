@@ -28,6 +28,18 @@ pub const BOX_DIR: &str = ".codescout/box";
 pub const SCRIPTS_DIR: &str = "docs/boxes/scripts";
 /// Where every verb lived before it moved into the box folders, repo-relative.
 pub const OLD_SCRIPTS_DIR: &str = ".codescout/box/scripts";
+/// The names of the folders a tool writes and writes again when they are gone: Python's bytecode
+/// and the caches of pytest, mypy and ruff. Which of them is a cache says [`is_tool_cache`].
+pub const TOOL_CACHES: [&str; 4] = ["__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"];
+
+/// Whether the folder `rel` (`/`-separated, at any depth) is a regenerable tool cache: its name is
+/// one of [`TOOL_CACHES`] and git tracks no file below it (`tracked_below(rel)` says whether it
+/// does; it is asked only for a folder of such a name). A cache holds no file worth keeping: the
+/// old verb place does not count it, `migrate` does not move it and removes it with the old tree.
+pub fn is_tool_cache(rel: &str, tracked_below: impl FnOnce(&str) -> bool) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    TOOL_CACHES.contains(&name) && !tracked_below(rel)
+}
 /// Where a box keeps its state, repo-relative.
 pub const STATE_DIR: &str = ".codescout/box/state";
 
@@ -522,6 +534,26 @@ mod tests {
         let roots = crate::librarian::lifecycle::relayout::VERB_ROOTS;
         assert_eq!(roots[0], OLD_SCRIPTS_DIR);
         assert_eq!(roots[1], STATE_DIR);
+    }
+
+    // A tool cache is a folder of one of the four names, at any depth, with no tracked file below it.
+    // mutation: drop a name, match a name that is not a folder's last part, or ignore a tracked file.
+    #[test]
+    fn a_tool_cache_is_a_folder_of_a_cache_name_with_no_tracked_file_below() {
+        for name in TOOL_CACHES {
+            assert!(is_tool_cache(name, |_| false), "{name}");
+            assert!(is_tool_cache(&format!("a/b/{name}"), |_| false), "{name}");
+            assert!(!is_tool_cache(&format!("a/{name}"), |_| true), "{name}");
+        }
+        assert!(!is_tool_cache("a/.pytest_cache/v", |_| false));
+        assert!(!is_tool_cache("a/pytest_cache", |_| false));
+        assert!(!is_tool_cache("a/bugs", |_| false));
+        let mut asked = Vec::new();
+        is_tool_cache("x/.mypy_cache", |d| {
+            asked.push(d.to_string());
+            false
+        });
+        assert_eq!(asked, ["x/.mypy_cache"]);
     }
 
     #[test]

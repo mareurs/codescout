@@ -26,7 +26,7 @@ Every box has fifteen verbs that the binary answers itself: `add`, `check`, `clo
 
 Without a key, a core verb other than `help`, `decisions` and `timeline` acts on the root ledger `runtime/runtime`: `codescout box add|list|show|now|close|edit` read and write the ledger, `codescout box find` searches every live box, and `codescout box check` reports the ledger's findings and the box candidates. `codescout box runtime/runtime <verb>` is the same ledger as a normal collection view. Flags of `box` itself (`--project`, `--json`, `--help`) go before the verb.
 
-A script with a core name never answers to that name, with one exception: `check.py` in the `scripts/` folder of a collection (or the root) runs after the core `check` as its own extra check step, and the open view lists it under `own verbs:` as `check: … (runs after the core check)`. A core-named script in the `scripts/` folder of a box, `check.py` too, is never run, and neither is a script named after any other core verb; the open view lists it as `shadowed scripts, never run:`, and `codescout box <box>/<collection> check` reports it.
+A script with a core name never answers to that name, with one exception: `check.py` in the `scripts/` folder of a collection (or the root) runs after the core `check` as its own extra check step, and the open view lists it under `own verbs:` as `check: … (runs after the core check)`. A core-named script in the `scripts/` folder of a box, `check.py` too, is never run, and neither is a collection's script named after any other core verb. The open view lists the first as `shadowed box scripts, never run:` and the second as `shadowed scripts, never run:`, and `codescout box <box>/<collection> check` reports both.
 
 ## The files of an entry
 

@@ -16,8 +16,9 @@
 //! 1. Texts: the collection readmes, the rewritten files and the box readmes, each written at the
 //!    place it has before the moves, and the kept mapping. The old folders still stand, so a rerun
 //!    plans the same moves; a text already rewritten plans no rewrite.
-//! 2. Staging: the untracked `__pycache__/` folders below the old scripts folder are removed (they
-//!    are regenerable, so they never move), then every verb and state folder that exists moves to
+//! 2. Staging: the tool caches below the old scripts folder (`__pycache__/`, `.pytest_cache/`,
+//!    `.mypy_cache/`, `.ruff_cache/` with no tracked file) are removed (they are regenerable, so
+//!    they never move), then every verb and state folder that exists moves to
 //!    its staging place: `.codescout/box/scripts/.migrating/<its place below docs/boxes>`, or
 //!    `.codescout/box/state/.migrating/<box>/<key>`. So a box named like its collection
 //!    (`state/bugs` to `state/bugs/bugs`) carries no sibling along.
@@ -47,7 +48,7 @@ use anyhow::{anyhow, Context, Result};
 use chrono::NaiveDate;
 use serde_json::json;
 
-use super::names::{OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
+use super::names::{is_tool_cache, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::identity::key::is_folder_index;
@@ -90,7 +91,8 @@ pub const MIGRATE_USAGE: &str = concat!(
     "  Moves the verbs of the old place into the box folders, in both layouts:\n",
     "  .codescout/box/scripts/<key>/ and .codescout/box/scripts/<box>/<key>/ to\n",
     "  docs/boxes/<box>/<key>/scripts/, the root verbs and tests/ to docs/boxes/scripts/. Their\n",
-    "  __pycache__/ folders are removed, not moved; then .codescout/box/scripts/ goes.\n",
+    "  caches (__pycache__/, .pytest_cache/, .mypy_cache/, .ruff_cache/ with no tracked file) are\n",
+    "  removed, not moved; then .codescout/box/scripts/ goes.\n",
     "  Without --apply it is a dry run: it lists every step and writes nothing. Run the dry run first.\n",
     "  --apply          do it, under the write lock. Refused while the dry run lists a problem or a path\n",
     "                   it writes holds uncommitted changes. It commits nothing: it prints the commit line.\n",
@@ -691,8 +693,8 @@ struct Work {
     plan: RelayoutPlan,
     folders: Vec<FolderMove>,
     verbs: Vec<VerbMove>,
-    /// The untracked `__pycache__/` folders below the old scripts folder: they are removed, never
-    /// moved.
+    /// The tool cache folders below the old scripts folder ([`is_tool_cache`]): they are removed,
+    /// never moved.
     caches: Vec<String>,
     /// The old scripts folder exists: the run removes it once its verbs moved.
     old_scripts: bool,
@@ -765,9 +767,6 @@ fn tracked_at(tracked: &BTreeSet<String>, path: &str) -> bool {
     tracked.contains(path) || tracked_below(tracked, path)
 }
 
-/// The folder Python keeps its compiled files in: regenerable, so it never moves.
-const CACHE_DIR: &str = "__pycache__";
-
 /// `(name, is a folder)` of each entry of the folder `rel`, sorted; none when it does not exist.
 /// A name that is not UTF-8, or a folder that cannot be read, is a problem.
 fn children(root: &Path, rel: &str, problems: &mut Vec<String>) -> Vec<(String, bool)> {
@@ -794,15 +793,15 @@ fn children(root: &Path, rel: &str, problems: &mut Vec<String>) -> Vec<(String, 
     out
 }
 
-/// Whether the folder `rel` holds a file outside an untracked `__pycache__/` folder. Each such
-/// cache folder, `rel` itself included, goes to `caches`. A folder that cannot be read holds one.
+/// Whether the folder `rel` holds a file outside a tool cache ([`is_tool_cache`]). Each such cache
+/// folder, `rel` itself included, goes to `caches`. A folder that cannot be read holds one.
 fn holds_files(
     root: &Path,
     rel: &str,
     tracked: &BTreeSet<String>,
     caches: &mut Vec<String>,
 ) -> bool {
-    if rel.rsplit('/').next() == Some(CACHE_DIR) && !tracked_below(tracked, rel) {
+    if is_tool_cache(rel, |d| tracked_below(tracked, d)) {
         caches.push(rel.to_string());
         return false;
     }
@@ -833,7 +832,7 @@ struct OldScripts {
     moves: Vec<(String, String)>,
     /// `(staging place, to)` of each folder or file a stopped run left at its staging place.
     staged: Vec<(String, String)>,
-    /// Every untracked `__pycache__/` folder below it.
+    /// Every tool cache folder below it.
     caches: Vec<String>,
     problems: Vec<String>,
 }
@@ -1012,14 +1011,14 @@ fn nested_by_an_older_run(
     let what =
         format!("{nested} holds the verbs of {box_key}/{key} that an older codescout moved there");
     let mut others = Vec::new();
-    let mut cache = false;
+    let mut caches = Vec::new();
     for (name, _) in children(root, from, &mut Vec::new()) {
         let path = format!("{from}/{name}");
         if name == box_key {
             continue;
         }
-        if name == CACHE_DIR && !tracked_below(tracked, &path) {
-            cache = true;
+        if is_tool_cache(&path, |d| tracked_below(tracked, d)) {
+            caches.push(path);
         } else {
             others.push(name);
         }
@@ -1035,10 +1034,10 @@ fn nested_by_an_older_run(
     } else {
         "mv"
     };
-    let clear = if cache {
-        format!("rm -r {from}/{CACHE_DIR} && ")
-    } else {
+    let clear = if caches.is_empty() {
         String::new()
+    } else {
+        format!("rm -r {} && ", caches.join(" "))
     };
     Some(format!(
         "{what}; move it up one level, then run again: {clear}{mv} {nested} {from}.up && rmdir {from} && {mv} {from}.up {from}"
@@ -2012,7 +2011,7 @@ fn render(
         out.push_str(&format!("remove {OLD_SCRIPTS_DIR} once the verbs moved"));
         match work.caches.len() {
             0 => out.push('\n'),
-            n => out.push_str(&format!(", with its {n} {CACHE_DIR}/ folder(s)\n")),
+            n => out.push_str(&format!(", with its {n} cache folder(s)\n")),
         }
     }
     for (path, count, gained) in &rewrites {

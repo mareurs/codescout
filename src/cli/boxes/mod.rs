@@ -166,9 +166,9 @@ fn old_verb_place_is_a_link(root: &Path) -> bool {
 
 /// The files below the old verb place `.codescout/box/scripts`, as paths under `root`, sorted. The
 /// place is examined with `symlink_metadata`: a link at it is no folder and gives no file (see
-/// [`old_verb_place_is_a_link`]); a link below it counts as a file and is not followed. A
-/// `__pycache__` folder is cache, not a verb: it is left out, so a folder that holds only cache is
-/// no old place.
+/// [`old_verb_place_is_a_link`]); a link below it counts as a file and is not followed. A tool
+/// cache ([`names::is_tool_cache`]: `__pycache__`, `.pytest_cache`, ... with no tracked file) is
+/// not a verb: it is left out, so a folder that holds only caches is no old place.
 fn old_verb_place(root: &Path) -> Vec<String> {
     if old_verb_place_is_a_link(root) {
         return Vec::new();
@@ -182,7 +182,7 @@ fn old_verb_place(root: &Path) -> Vec<String> {
             let path = format!("{rel}/{name}");
             match entry.file_type() {
                 Ok(t) if t.is_dir() => {
-                    if name != "__pycache__" {
+                    if !names::is_tool_cache(&path, |d| tracked_below(root, d)) {
                         walk(root, &path, out);
                     }
                 }
@@ -195,6 +195,13 @@ fn old_verb_place(root: &Path) -> Vec<String> {
     walk(root, names::OLD_SCRIPTS_DIR, &mut out);
     out.sort();
     out
+}
+
+/// Whether git tracks a file below the folder `rel` of `root`. Outside a repository nothing is
+/// tracked.
+fn tracked_below(root: &Path, rel: &str) -> bool {
+    open::git(root, &["ls-files", "--", &format!(":(literal){rel}")])
+        .is_some_and(|listed| !listed.is_empty())
 }
 
 /// The refusal of a call on the old tracker layout or with the verbs at the old place, or `None`
@@ -1453,6 +1460,10 @@ mod tests {
         std::fs::create_dir_all(place.join("bugs/__pycache__")).unwrap();
         std::fs::write(place.join("__pycache__/a.pyc"), "x").unwrap();
         std::fs::write(place.join("bugs/__pycache__/b.pyc"), "x").unwrap();
+        for cache in [".pytest_cache", ".mypy_cache", ".ruff_cache"] {
+            std::fs::create_dir_all(place.join("bugs").join(cache)).unwrap();
+            std::fs::write(place.join("bugs").join(cache).join(".gitignore"), "*\n").unwrap();
+        }
         assert!(old_verb_place(dir.path()).is_empty());
         std::fs::write(place.join("zed.py"), "x").unwrap();
         std::fs::write(place.join("bugs/find.py"), "x").unwrap();

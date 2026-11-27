@@ -902,6 +902,36 @@ fn a_box_verb_with_a_core_name_never_runs_and_the_box_view_lists_it_as_shadowed(
     assert!(!shown.contains("box verbs:"), "{shown}");
 }
 
+// The check of a collection reports a core-named script of its box, `check.py` too, as a finding
+// that names the file and says it never runs: in text (exit 1) and in `--json`.
+// mutation: leave the box's shadowed scripts out of the collection check, its text or its JSON.
+#[test]
+fn a_collection_check_reports_a_core_named_box_script_that_never_runs() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "q/a", &ledger_of("f", ""));
+    box_verb_at(&fx, "q", "check", "print('SCRIPT')\n");
+    commit_all(&fx);
+    let out = boxed(&fx, &["q/a", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(!shown.contains("SCRIPT"), "{shown}");
+    assert!(
+        shown.lines().any(|l| l.contains(
+            "docs/boxes/q/scripts/check.py: a box script with the name of a core verb is never run"
+        )),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["q/a", "check", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(
+        v["box_shadowed"],
+        serde_json::json!(["docs/boxes/q/scripts/check.py"]),
+        "{v}"
+    );
+}
+
 // mutation: re-enter `codescout box` from the helper with the bare collection name; with a second
 // `bugs` collection in another box that call is ambiguous and files nothing.
 #[test]
@@ -12017,6 +12047,186 @@ fn only_bytecode_at_the_old_place_is_not_refused() {
     let shown = text(&out.stdout);
     assert!(!shown.contains("the verbs use the old place"), "{shown}");
     assert_ne!(out.status.code(), Some(2), "{shown}");
+}
+
+/// The tool caches a merge leaves at the old verb place, each with one file: git moved the tracked
+/// verbs, and the ignored caches stay (`.pytest_cache` ignores itself with its own `.gitignore`).
+const LEFT_CACHES: [(&str, &str); 5] = [
+    (
+        ".codescout/box/scripts/quality/bugs/__pycache__/dupes.cpython-312.pyc",
+        "\0",
+    ),
+    (
+        ".codescout/box/scripts/quality/bugs/.pytest_cache/.gitignore",
+        "# Created by pytest automatically.\n*\n",
+    ),
+    (
+        ".codescout/box/scripts/quality/bugs/.pytest_cache/v/cache/nodeids",
+        "[]\n",
+    ),
+    (".codescout/box/scripts/.ruff_cache/CACHEDIR.TAG", "tag\n"),
+    (".codescout/box/scripts/tests/.mypy_cache/x.json", "{}\n"),
+];
+
+/// `boxes_layout_repo` after its verbs moved and the move was committed, with [`LEFT_CACHES`] put
+/// back at the old place: the checkout a peer has after merging the move.
+fn verbs_moved_with_caches_left() -> Fixture {
+    let fx = boxes_layout_repo();
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    run_commit_line(&fx, &stdout);
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    for (rel, body) in LEFT_CACHES {
+        put(&fx, rel, body);
+    }
+    fx
+}
+
+fn assert_caches_stand(fx: &Fixture) {
+    for (rel, _) in LEFT_CACHES {
+        assert!(fx.root.join(rel).is_file(), "{rel} still stands");
+    }
+}
+
+// Tool caches left at the old verb place lock no box command, and the migrate dry run moves none
+// of them, deletes none, and plans only the removal of the old tree; `--apply` removes it.
+// mutation: count a `.pytest_cache`, `.mypy_cache` or `.ruff_cache` file as a verb at the old
+// place, plan a cache as a verb move, or delete a cache in the dry run.
+#[test]
+fn tool_caches_left_at_the_old_verb_place_lock_no_box_command() {
+    let fx = verbs_moved_with_caches_left();
+    for args in [&[][..], &["quality/bugs", "list"]] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert!(
+            !shown.contains("the verbs use the old place"),
+            "{args:?}: {shown}"
+        );
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {shown}");
+    }
+    let out = boxed(&fx, &["quality/bugs", "dupes"]);
+    assert_eq!(text(&out.stdout), "dupes\n", "{}", text(&out.stderr));
+
+    let before = tree_bytes(&fx);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        !stdout
+            .lines()
+            .any(|l| l.starts_with("verbs ") || l.starts_with("problem")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.lines().any(|l| l
+            == "remove .codescout/box/scripts once the verbs moved, with its 4 cache folder(s)"),
+        "{stdout}"
+    );
+    assert_eq!(tree_bytes(&fx), before, "the dry run wrote nothing");
+    assert_caches_stand(&fx);
+
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+}
+
+// Beside the caches, one real file at the old place: the gate refuses with the migrate line, the
+// dry run plans that file and deletes no cache, `--apply` moves it and removes the caches with the
+// emptied old tree, and the gate clears.
+// mutation: let the caches hold the old tree (a planned move into a folder that exists), move a
+// cache, or leave the old tree.
+#[test]
+fn a_real_file_beside_the_caches_is_moved_and_the_caches_go_with_the_old_tree() {
+    let fx = verbs_moved_with_caches_left();
+    put(&fx, ".codescout/box/scripts/local.py", "print('local')\n");
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert_eq!(
+        text(&out.stdout),
+        "NOT DONE — the verbs use the old place (.codescout/box/scripts/); run codescout box migrate (a dry run) first\nfound 1 file(s) at the old place, the first .codescout/box/scripts/local.py\n"
+    );
+
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let verbs: Vec<&str> = stdout.lines().filter(|l| l.starts_with("verbs ")).collect();
+    assert_eq!(
+        verbs,
+        ["verbs .codescout/box/scripts/local.py -> docs/boxes/scripts/local.py"],
+        "{stdout}"
+    );
+    assert!(
+        !stdout.lines().any(|l| l.starts_with("problem")),
+        "{stdout}"
+    );
+    assert_caches_stand(&fx);
+
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join("docs/boxes/scripts/local.py")).unwrap(),
+        "print('local')\n"
+    );
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    for dir in ["__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"] {
+        assert!(
+            !tree_bytes(&fx).iter().any(|(p, _)| p.contains(dir)),
+            "{dir} moved along"
+        );
+    }
+    let out = boxed(&fx, &[]);
+    let shown = text(&out.stdout);
+    assert!(!shown.contains("the verbs use the old place"), "{shown}");
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+}
+
+// A folder named like a cache that holds a tracked file is no cache: the gate counts the file and
+// migrate moves it with its folder.
+// mutation: decide a cache by its name alone.
+#[test]
+fn a_tracked_file_in_a_folder_named_like_a_cache_is_counted() {
+    let fx = fixture();
+    identity_repo(&fx);
+    put(
+        &fx,
+        ".codescout/box/scripts/tests/.pytest_cache/keep.txt",
+        "kept\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(
+        &fx.root,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "a tracked file in a cache-named folder",
+        ],
+    );
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).ends_with(
+            "found 1 file(s) at the old place, the first .codescout/box/scripts/tests/.pytest_cache/keep.txt\n"
+        ),
+        "{}",
+        text(&out.stdout)
+    );
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l == "verbs .codescout/box/scripts/tests -> docs/boxes/scripts/tests"),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l == "remove .codescout/box/scripts once the verbs moved"),
+        "{stdout}"
+    );
 }
 
 // `tests` is a free key: a collection of that name is made, opened and checked clean.
