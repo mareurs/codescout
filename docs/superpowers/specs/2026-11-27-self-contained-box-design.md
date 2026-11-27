@@ -1,6 +1,6 @@
 # A box holds its own code: the self-contained box
 
-Date: 2026-11-27. Status: draft for the operator's approval. Size: a project.
+Date: 2026-11-27. Status: approved by the operator on 2026-11-27. Size: a project.
 Source: a brainstorm with the operator on 2026-11-27, and the eval-harness box of the peer session
 `albert:4ea59c99` in `extended-crawler` (`docs/boxes/extraction-eval/`, branch `marius-refactor`).
 Rests on: `docs/superpowers/specs/2026-11-24-box-memories-and-attachments-design.md` (one model: the
