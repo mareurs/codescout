@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The project prompt advertises the internal scripting guide
 anchors:
 - '.codescout/system-prompt.md#Project Rules sha256:49dade1707407d667621be103699f8d856df36728b85d231ee818401f1843a37'
+closed: 2026-11-27
 created: 2026-11-27
 entry_kind: bug
 log:
 - '2026-11-27 open created codescout:anonymous'
+- '2026-11-27 open -> landed codescout:anonymous'
+- '2026-11-27 landed -> fixed codescout:anonymous'
 status_since: 2026-11-27
 ---
 
@@ -26,3 +29,12 @@ status_since: 2026-11-27
 **Tests added:** The existing public-guide contract test covers the correction.
 
 **Resume:** Record fix provenance after the integration gate passes.
+
+## Fix provenance
+
+- **SHA:** `a1110f4e34f5dfa6ed463a15f9a16de24b3990c2` (`experiments`)
+- **patch-id:** `c60f220d8f2a47ee29b4457e0b65b4f9e3c56279`
+
+## Closed
+
+The project prompt now gives the scripting import directly. The public-guide contract test passed in both Rust configurations of the integration gate.
