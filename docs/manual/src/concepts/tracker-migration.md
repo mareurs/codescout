@@ -168,6 +168,25 @@ With `--json`, a refusal prints `{"refused": [...]}`, one string per reason. A c
 that could not run prints `{"ran": false, "reason": "..."}`. A `check` that ran prints
 `{"clean": ..., "blocking": [...], "shortened": [...], "review": {...}}`.
 
+## When `apply` refuses on the old catalog
+
+`apply` reads the old catalog for the catalog-only facts of its sources, and it opens the file
+without a lock. A writer that is live can leave rows only in the `-wal` file, and an open without
+a lock reads the older rows with no error. So `apply` exits 2 while a `-wal`, `-shm` or
+`-journal` file lies beside the catalog, and again when the catalog changes during the read. The
+refusal is the only guard. Do not bypass it with `--no-old-catalog`: that flag is for a machine
+that never had an old catalog.
+
+Every codescout server of every session holds the catalog open, so the way through is:
+
+1. Stop every codescout process of the machine. The sessions that use them lose their codescout tools until they reconnect.
+2. Run `sqlite3 <old catalog> 'PRAGMA wal_checkpoint(TRUNCATE)'`.
+3. Run `apply`, and `check` after it, in the same step. Do not reconnect a session (`/mcp`) until both end: a server that starts during the read fails it with `the old catalog changed while it was read`.
+
+A job that must outlive the server of your own session is a detached script (`setsid nohup`)
+that does steps 1 to 3 and writes its result to a file. Read the file after you reconnect.
+The old catalog goes away when the artifact-identity series ends; this step goes with it.
+
 `check` gives the refusal shape in three cases only:
 
 - the mapping file does not parse;
