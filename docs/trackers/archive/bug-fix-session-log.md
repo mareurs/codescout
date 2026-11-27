@@ -7487,7 +7487,7 @@ for the real one." That is why `grep`'s and `symbols`' plain zeros were delibera
 left bare by `76e287f8`.
 
 **Status:** validated — promoted 2026-08-27 to
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, now `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md finds it)`, now `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 **Promote-when:** FIRED. Criterion was 2+ confirmations across work streams. Met at three
 in one session, six prior independent instantiations, and two peer sessions hitting the

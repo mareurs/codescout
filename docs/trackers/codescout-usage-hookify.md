@@ -572,7 +572,7 @@ because an ad-hoc grep typed into a shell has no output surface on which to anno
 scope. **A PostToolUse hook is that surface**, which is the contribution here; the class was
 already named.
 
-**Why it does not fire on every zero.** `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`
+**Why it does not fire on every zero.** `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md finds it)`
 clause 2 (the decision is now `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`) — *"a warning on every zero is equivalent to no warning"* — and its Alternative 3
 pre-rejects a blanket every-zero rule because no mechanical check can decide which negatives are
 trustworthy. So this does not try. It fires only where the **selector itself** carries a

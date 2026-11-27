@@ -191,7 +191,7 @@ The ADRs are still being written. The migration lists `docs/adrs/` again when it
 
 ## Citations
 
-- Live citations of a migrated ADR are repointed to the entry path, in every tracked file outside recorded evidence (the definition of Check): code comments and test messages, `CLAUDE.md` (§ Design Principles cites `2026-08-27-negative-results-name-their-scope`), `docs/conventions/`, `.codescout/memories/`, `.buddy/memory/`, specs and plans of any status, bugs open or closed, archives and trackers. About 165 tracked files outside `archive/` cite `docs/adrs/` today. Tools: `codescout box repoint` for catalog documents, `scripts/repoint_files.py` for other tracked files, dry run first.
+- Live citations of a migrated ADR are repointed to the entry path, in every tracked file outside recorded evidence (the definition of Check): code comments and test messages, `CLAUDE.md` (§ Design Principles cites `2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays`), `docs/conventions/`, `.codescout/memories/`, `.buddy/memory/`, specs and plans of any status, bugs open or closed, archives and trackers. About 165 tracked files outside `archive/` cite `docs/adrs/` today. Tools: `codescout box repoint` for catalog documents, `scripts/repoint_files.py` for other tracked files, dry run first.
 - Citations of a promoted ADR point at the convention. A citation of a deleted ADR becomes the path with the note `(deleted; git log --all -- <path> finds it)`. It names no SHA, because `experiments` is rebased routinely and a SHA alone dies. Check finding 9 accepts that form.
 - Recorded evidence is not changed. Its paths point at files that git history keeps.
 - After the migration, `check` finding 9 is empty.

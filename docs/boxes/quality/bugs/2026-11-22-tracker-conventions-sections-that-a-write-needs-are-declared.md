@@ -146,7 +146,7 @@ reviewed state.
   `augment` and `link` answered the bare string `"ok"`; they now answer `{"status":"ok","abs_path":…}`,
   the promotion `annotate_write_path` already makes for every other write and `annotate_write_root`
   already made in any repo with linked worktrees. The ADR it follows
-  (`docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md (deleted; git log --all -- docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md finds it)`; now `docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`) is cited and amended: its
+  (`docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md finds it)`; now `docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`) is cited and amended: its
   Revisit-when named exactly this ("a write tool needs a path it did not take from
   `input['path']`"), and the amendment says what now holds. Option (b) (routing on the input) was
   already measured and rejected there and is not done.

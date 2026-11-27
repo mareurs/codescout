@@ -274,7 +274,7 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** any. **Source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` § Deliberately out of scope, § Revisit-when (the decision is now `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
+**Owner:** any. **Source:** `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md finds it)` § Deliberately out of scope, § Revisit-when (the decision is now `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
 
 **Observed.** Not measured: whether `agent_id` survives a subagent's own compaction or resume; nested dispatch beyond the fork-seed guard (companion `3b94e5f`); clients other than Claude Code. The cross-repo key-drift guard is local only: codescout now pins the full literal (`4516d674c`), but no CI job sees both repos.
 
@@ -371,7 +371,7 @@ A missing row after a `"cleared"` response falsifies prediction 2 and means the 
 
 **Repo state.** codescout HEAD `ce69033c7` (peer commits on top of `6e85e1183`). Nothing of this session is uncommitted. Nothing is pushed in any repo (CIW-9). `prompt-engineering` carries `997b4cd`, `892d90c`, `bd67360`, `39672ce` unpushed; its untracked `scenarios/plan-opens-the-body/` and `.codescout/write.lock.holder` are not ours. The peer's staged files in codescout (`.codescout/memories/bug-triage-2026-10-27.md` and the hint-authority files) must not be touched.
 
-**Open after this session.** CIW-14 (blocked on sample and desktop transcripts), CIW-15 (policy half is the operator's), CIW-18's CI half (design), CIW-1..9 (operator). The ADR `2026-09-14-a-subagent-is-a-principal.md` still says resume and compaction are "not measured"; amending it waits for the operator's word, as does keeping the probe scripts (they lived in the scratchpad and are gone).
+**Open after this session.** CIW-14 (blocked on sample and desktop transcripts), CIW-15 (policy half is the operator's), CIW-18's CI half (design), CIW-1..9 (operator). The ADR `2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` still says resume and compaction are "not measured"; amending it waits for the operator's word, as does keeping the probe scripts (they lived in the scratchpad and are gone).
 
 **Result of the live compaction test (2026-11-05, 15:42 UTC).**
 

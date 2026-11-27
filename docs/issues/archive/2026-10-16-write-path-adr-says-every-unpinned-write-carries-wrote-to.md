@@ -21,7 +21,7 @@ severity: low
 # BUG: the write-path ADR says every unpinned write already carries `wrote_to`; only repos with linked worktrees do
 
 ## Summary
-`docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md (deleted; git log --all -- docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md finds it)` says `annotate_write_root` promotes a bare `"ok"` to `{"status":"ok","wrote_to":<root>}` "for every unpinned write", and frames its own change as narrow because a path is "already half-present as `wrote_to`". The code returns early unless the repo has linked git worktrees, so in an ordinary single-checkout repo a write answered a bare `"ok"`, and the ADR's `annotate_write_path` is the first change to that response shape there.
+`docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md finds it)` says `annotate_write_root` promotes a bare `"ok"` to `{"status":"ok","wrote_to":<root>}` "for every unpinned write", and frames its own change as narrow because a path is "already half-present as `wrote_to`". The code returns early unless the repo has linked git worktrees, so in an ordinary single-checkout repo a write answered a bare `"ok"`, and the ADR's `annotate_write_path` is the first change to that response shape there.
 
 ## Symptom (Effect)
 A reader of the ADR believes write responses already carried a path object everywhere and that `abs_path`/`rel_path` only widened it. In single-checkout repos the decision turned a bare `"ok"` into an object for every write — the no-echo convention changed more than the ADR says.
@@ -45,7 +45,7 @@ N/A.
 
 ## Fix
 
-Fixed 2026-10-16 by amending the ADR, not the code. At the bytes: `src/tools/core/types.rs` `annotate_write_root` begins `if crate::util::path_security::list_git_worktrees(root).is_empty() { return; }` (gate added in `22e60ee9`, 2026-08-27, before the ADR), so the ADR was the wrong side. `docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md (deleted; git log --all -- docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md finds it)`: Context and the "narrow widening" sentence now say `wrote_to` exists only in repos with linked worktrees, and a new `## Amendment 2026-10-16` states that in a single checkout `annotate_write_path` is the first change of the write response shape (bare `"ok"` to object). The decision is unchanged.
+Fixed 2026-10-16 by amending the ADR, not the code. At the bytes: `src/tools/core/types.rs` `annotate_write_root` begins `if crate::util::path_security::list_git_worktrees(root).is_empty() { return; }` (gate added in `22e60ee9`, 2026-08-27, before the ADR), so the ADR was the wrong side. `docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md finds it)`: Context and the "narrow widening" sentence now say `wrote_to` exists only in repos with linked worktrees, and a new `## Amendment 2026-10-16` states that in a single checkout `annotate_write_path` is the first change of the write response shape (bare `"ok"` to object). The decision is unchanged.
 
 Fix commit `2d56edc2` on branch `worktree-agent-aa532b30b45f11948` (to be merged to experiments), patch-id `9787be24db6a362ca759ab8dee4085108e823018` (`git show 2d56edc2 | git patch-id --stable`; the commit also carries the two sibling doc fixes). `src/tools/core/types.rs` was not touched.
 

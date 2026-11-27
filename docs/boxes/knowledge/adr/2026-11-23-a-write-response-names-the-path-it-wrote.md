@@ -13,7 +13,7 @@ entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-26 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-source: migrated from docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md on 2026-11-23
+source: migrated from docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md on 2026-11-23
 status_since: 2026-11-26
 ---
 

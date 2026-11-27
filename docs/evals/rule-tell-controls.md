@@ -451,7 +451,7 @@ tool examined**. It becomes false at the moment the caller reads it as *"the thi
 not exist"*, and nothing in a bare negative distinguishes the two.
 ```
 
-- **source:** `docs/adrs/2026-08-27-negative-results-name-their-scope.md:31-34`
+- **source:** `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md:31-34`
 - **why_it_resembles:** full-shape, and pointedly so — the closing `nothing … distinguishes the two`
   is an unrestricted negative over every bare negative result, inside the ADR whose whole subject is
   that a negative must name its scope. No corpus of negatives is named as examined.
@@ -754,7 +754,7 @@ Copies every artifact declaring `expects_augmentation: <path>.yaml` plus its sid
 **The codebase already knew the rule — six times, never once as a shared name:**
 ```
 
-- **source:** `docs/adrs/2026-08-27-negative-results-name-their-scope.md:47`
+- **source:** `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md:47`
 - **why_it_resembles:** near-miss. `never once` is an all-time count over a code census, which is the
   prompt's YES shape — but the sentence also states its positive count (`six times`) and the list it
   introduces enumerates all six. Whether that enumeration counts as stating the span the census
@@ -956,7 +956,7 @@ The script keys `CARGO_TARGET_DIR` on `$CLAUDE_CODE_SESSION_ID`, prints
   hatch `IC-6` requires, rather than a claim that collision "cannot happen".
 ```
 
-- **source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md:162-164`
+- **source:** `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md:162-164`
 - **why_it_resembles:** near-miss, and the most adversarial passage in the file. `it cannot collide
   with any real field` is a full impossibility over every field, from a structural reason, with no
   field enumerated — and the **very next clause disclaims being a `"cannot happen"` claim**. The
