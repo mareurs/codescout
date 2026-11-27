@@ -13,7 +13,7 @@ status_since: 2026-11-26
 
 **Tool:** `create_file`/`edit_file` outside the project root (`@ack_*` or `approve_write`), and `run_command` with `git reset --hard`, `git branch -D`, `git checkout -- .`, `git clean -f`.
 
-**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `scripts/probe_ack_gates.py --all`.
+**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py --all`.
 
 **Verdict:** `legitimate`. **Severity:** `low`.
 

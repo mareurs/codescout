@@ -13,7 +13,7 @@ status_since: 2026-11-26
 
 **Tool:** `run_command("rm -rf <path>")`, held by the dangerous-command gate (`pending_ack`, answer `@ack_*`).
 
-**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `scripts/probe_ack_gates.py --all` (d97eef558).
+**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py --all` (d97eef558).
 
 **Verdict:** `wrong-tool`. **Severity:** `medium`.
 

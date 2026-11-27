@@ -56,7 +56,7 @@
 ### Task 3: Docs, probe note, dead-code sweep
 
 **Files:**
-- Modify: `docs/manual/src/` pages that name the worktree write refusal (grep), `src/prompts/guides/*workspace-state*` if it prescribes the refusal path, `scripts/probe_ack_gates.py` docstring (the `worktree` gate is history on binaries with this commit), `docs/PROBES.md` row if it lists the gate as live.
+- Modify: `docs/manual/src/` pages that name the worktree write refusal (grep), `src/prompts/guides/*workspace-state*` if it prescribes the refusal path, `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py` docstring (the `worktree` gate is history on binaries with this commit), `docs/PROBES.md` row if it lists the gate as live.
 
 - [ ] **Step 1: Grep** `has not been called|worktree_activate_required|Write blocked: git worktrees` in `docs`, `src/prompts`, `.codescout/system-prompt.md`; rewrite each live statement to the current situation (an unpinned write lands in the active project; pin or activate to write elsewhere).
 - [ ] **Step 2: Remove** `is_project_chosen_this_session` and `activate_main_repo_call` only if `grep` shows no other user; otherwise leave.

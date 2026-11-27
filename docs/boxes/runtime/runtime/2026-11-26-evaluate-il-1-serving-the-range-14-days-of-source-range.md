@@ -19,6 +19,6 @@ topics:
 
 **Step 2, compare.** `python3 -I <T-36 folder>/il1_baseline.py .codescout/usage.db 2026-11-27`, then read it against `il1_baseline_2026-11-26.txt` in the same folder. Blind spot: the script groups by day, not by binary, so it mixes both regimes until adoption is near complete. Read: source range reads per day, bytes per read, `symbols` calls per session, calls per session. Review the change if the median daily bytes per source range read is above 4.8 KB (the highest day of the baseline) or `symbols` calls per session fall by half. The daily spread of calls per session in the baseline is 83 to 471: only a median outside it counts. Ignore 2026-12-11, a partial day.
 
-**Step 3, sanity.** `python3 scripts/probe_ack_gates.py --all --split-at 2026-11-27` must show `il1-read-symbol` SILENT or near zero per 10,000 calls. A gate that still fires says which share of sessions has not moved to the new binary.
+**Step 3, sanity.** `python3 docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py --all --split-at 2026-11-27` must show `il1-read-symbol` SILENT or near zero per 10,000 calls. A gate that still fires says which share of sessions has not moved to the new binary.
 
 **Done when:** the numbers are written in T-36 (`codescout box quality/tool-usage-patterns edit <T-36> ...`), T-36 is closed `recorded` with the verdict, and this entry is closed `done` with the figures. If a threshold is crossed, file a decision here that names the review.

@@ -1,11 +1,15 @@
-"""scripts/probe_ack_gates.py: the registry classifies a row by its class, and a new refusal is never dropped."""
+"""docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py: the registry classifies a row by its class, and a new refusal is never dropped."""
 import importlib.util
 import json
 import sqlite3
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "probe_ack_gates.py"
+SCRIPT = (
+    Path(__file__).resolve().parents[1]
+    / "docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which"
+    / "probe_ack_gates.py"
+)
 spec = importlib.util.spec_from_file_location("probe_ack_gates", SCRIPT)
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)

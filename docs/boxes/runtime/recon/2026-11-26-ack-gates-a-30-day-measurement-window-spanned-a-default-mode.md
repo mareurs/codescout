@@ -13,4 +13,4 @@ status_since: 2026-11-26
 
 **What I did:** Read the code and a per-day query before building anything. Added a correction to T-35, T-38 and T-39 (`fe14cb2be`), and dropped the plan for the `rm` exemption. Found by reading `GuardMode`, not by the probe: it has no time axis and printed 901 `cmd-rm` holds with full confidence.
 
-**Worth keeping:** A count over a window must name the regime of its first and last day. Before a plan rests on a gate count, ask what changed in the window: `git log -S` on the gate's switch, then `--since` after it. The next change to `scripts/probe_ack_gates.py` is a split by regime, so a gate with zero rows after a date warns by itself.
+**Worth keeping:** A count over a window must name the regime of its first and last day. Before a plan rests on a gate count, ask what changed in the window: `git log -S` on the gate's switch, then `--since` after it. The next change to `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py` is a split by regime, so a gate with zero rows after a date warns by itself.

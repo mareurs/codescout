@@ -6,7 +6,7 @@
 
 `guard_worktree_write` and `guard_worktree_write_for_target` stop refusing. A write whose call has no `workspace=` pin lands in the active project, the session's "current worktree", and the response already says where it landed (`wrote_to`, `annotate_write_root` in `src/tools/core/types.rs`). To write in another checkout, pin it on the call (`workspace=<abs path>`, in every tool's schema); for longer work there, `activate`.
 
-## Why (measured, `scripts/probe_ack_gates.py --all`, 2026-11-21 on, `permissive` default)
+## Why (measured, `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py --all`, 2026-11-21 on, `permissive` default)
 
 - 218 `worktree_activate_required` refusals, 23.3 per 10k calls: the highest rate of the guards not yet treated (`edit_file` 129, `create_file` 55, `edit_code` 21).
 - The next call of the same session: 103 repeat the call with `workspace=` (64 of them to the very root the refusal named), 31 `activate`, 48 meet the same refusal again.

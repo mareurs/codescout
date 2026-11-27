@@ -13,7 +13,7 @@ status_since: 2026-11-26
 
 **Tool:** `run_command` (IL-3: a pipe into a trimmer, shell access to a source file) and `edit_file` (IL-2: a structural edit).
 
-**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `scripts/probe_ack_gates.py --all`.
+**Session:** 056cf764-1d6d-4f1f-96af-91404e71612b, 2026-11-26. Instrument: `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py --all`.
 
 **Verdict:** `debatable`. **Severity:** `medium`.
 

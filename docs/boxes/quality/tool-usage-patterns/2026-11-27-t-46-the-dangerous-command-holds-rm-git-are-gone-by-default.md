@@ -16,7 +16,7 @@ status_since: 2026-11-27
 - Holds: **0** on the first group; **15** on the second: `rm` with `--force` or `--recursive` 9, `rm` matched only inside a heredoc body 2, `git branch -D` 2, `git checkout -- .` 2. The parsing is checked by that control: it finds all 15 on older binaries.
 - `probe_ack_gates.py --split-at 2026-11-21`: `cmd-rm` 891 before and 11 after, `cmd-git` 59 and 4, `cmd-other` 36 and 0.
 
-**Do not repeat:** `output_json LIKE '%pending_ack%'` also matches this session's own scripts that print the word (it counted 27 + 27 holds that do not exist). `command_held` is 0 on old rows. Both are in the docstring of `scripts/probe_ack_gates.py`.
+**Do not repeat:** `output_json LIKE '%pending_ack%'` also matches this session's own scripts that print the word (it counted 27 + 27 holds that do not exist). `command_held` is 0 on old rows. Both are in the docstring of `docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py`.
 
 **Not measured:** how many commands ran that the hold would have stopped (a `rm -rf` of the wrong directory under `permissive`); that is the price of the default and is the operator's choice (`CODESCOUT_GUARDS`).
 

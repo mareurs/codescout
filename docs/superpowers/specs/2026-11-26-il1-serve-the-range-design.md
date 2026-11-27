@@ -70,7 +70,7 @@ line 1650 of the same file stop naming a source refusal.
 
 Usage record: the classifier arm for `il1_read_overlaps_symbol` in `src/usage/db.rs` (line 1095)
 stays, so history keeps its family. The family drops to zero after the change, and the probe
-(`scripts/probe_ack_gates.py`) keeps the gate `il1-read-symbol` in its registry for the same reason.
+(`docs/boxes/quality/probes/files/2026-11-26-which-guards-hold-refuse-or-redirect-a-call-and-in-which/probe_ack_gates.py`) keeps the gate `il1-read-symbol` in its registry for the same reason.
 
 ## Surfaces that name the old behavior (change in one commit)
 
