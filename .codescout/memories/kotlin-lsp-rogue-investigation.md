@@ -1,22 +1,12 @@
-## Resolved 2026-07-08 — doc updated, 3 live captures, 2 manual kills
+# kotlin-lsp memory runaway: what holds and what to reuse
 
-Wrote up the full live-capture session into `docs/issues/archive/2026-06-19-kotlin-lsp-uncapped-jvm-heap.md`
-(new "### Live capture 2026-07-08" evidence subsection + updated "## Resume").
-Key corrected finding now documented there: the doc's prior assumption that
-`-Xmx2g` "collapses the heap component... leaving only the small native residual"
-is WRONG — native memory alone reached 35.6GB and 37.4GB on 2 of 3 captures,
-matching/exceeding the pre-fix ceiling. Fix 2 (kill LSP process group at a
-memory threshold) is now flagged as the priority, not a residual cleanup.
+Full record: `docs/issues/archive/2026-06-19-kotlin-lsp-uncapped-jvm-heap.md` (status `fixed`; its "Live capture 2026-07-08" section holds the evidence).
 
-Two of three organic kotlin-lsp spawns against codescout's own Kotlin fixture
-were killed manually this session (`kill -TERM <mux_pid> <jvm_pid>`) after
-crossing avail<15GiB — the doc now records this as the suggested Fix-2 threshold.
-The real `backend-kotlin` project's own kotlin-lsp instances stayed healthy
-(<500MB) throughout, confirming the "went rogue" report traced to codescout's
-own small Kotlin fixture, not backend-kotlin itself, despite backend-kotlin
-being the trigger for starting this investigation.
+- **`-Xmx2g` does not bound native memory.** Native memory alone reached 35.6 GB and 37.4 GB on 2 of 3 captures (2026-07-08). The flag is in the kotlin default config (`src/lsp/servers/mod.rs`, test `kotlin_caps_jvm_heap`).
+- **The real defence is `watch_memory`** (`src/lsp/mux/process.rs`). It kills the LSP process group when rss+swap passes `CODESCOUT_LSP_KILL_RSS_CEIL_MB` (default 24 GiB), or when host `MemAvailable` is low while the process is at least 8 GiB. `CODESCOUT_LSP_MEM_KILL_DISABLE=1` turns it off. Verified in the code 2026-11-27.
+- **Known limit:** a memory kill is a mid-life kill and does not count toward the LSP circuit breaker, so a slow kill, respawn, grow loop is possible. The doc proposes a per-workspace backoff. Not checked whether it landed.
+- **Where the rogue process came from:** codescout's own small Kotlin fixture, not the `backend-kotlin` project. Its instances stayed under 500 MB.
 
-Live monitor (Monitor task in that session, exact-name `pgrep -x kotlin-lsp`
-polling) is the reusable pattern for next time — avoid `pgrep -f` (self-matches
-the monitor's own script text) and avoid grepping logs for `"oom"` case-insensitive
-in this codebase (matches `Room`/`Classroom` domain vocabulary).
+Reusable monitoring pattern:
+- Poll with exact-name `pgrep -x kotlin-lsp`. `pgrep -f` matches the monitor's own script text.
+- Do not grep logs for `oom` case-insensitively: it matches `Room` and `Classroom` in this codebase.

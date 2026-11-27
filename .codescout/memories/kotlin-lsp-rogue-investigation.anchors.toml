@@ -3,4 +3,12 @@
 
 [[anchors]]
 path = "docs/issues/archive/2026-06-19-kotlin-lsp-uncapped-jvm-heap.md"
-hash = "570bd68bf3c2875d79869a98e0f49a7470363d0097d61111ae54d56edd4b430c"
+hash = "b0ac9ec437b898e41869b2bc2c153dcb51d5854024cad1260f6b37e01a9c6b4a"
+
+[[anchors]]
+path = "src/lsp/mux/process.rs"
+hash = "141fe76092aba81bf0cdaeb22269ec88aac96bdaf1bcc20be7cf6b9f0a434200"
+
+[[anchors]]
+path = "src/lsp/servers/mod.rs"
+hash = "c06b3cc57857f67301c895a40f3abed9fddb304aed535f9ae4fab7f7f09a9f3a"
