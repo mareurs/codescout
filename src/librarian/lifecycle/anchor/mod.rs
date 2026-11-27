@@ -303,6 +303,7 @@ fn heading_text(source: &str, heading: &str) -> Result<String, AnchorError> {
         }),
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
