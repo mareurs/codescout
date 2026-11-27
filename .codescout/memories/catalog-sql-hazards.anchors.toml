@@ -7,15 +7,15 @@ hash = "fbeef65c9a7cf36b957da7cf90b1466bdafead5edbfad345ceb6e6a6d5206a0f"
 
 [[anchors]]
 path = "src/librarian/catalog/mod.rs"
-hash = "3098b1043733ba236e5e5a2194c612ea9ce51448426610e4c80390462d767d78"
+hash = "32d156e9b2db94f1038592ea987fec594cf91384030264f54a7b918e301dcf58"
 
 [[anchors]]
 path = "src/librarian/filter.rs"
-hash = "b85e226f1786e3ffeb9f4acb0529ac1f66b4949fdcd4db591cb67999e31d02d9"
+hash = "758b24dbc60fd691cb0eae747cad0c84e38b23ad0f9d31e954f5518e483a991a"
 
 [[anchors]]
 path = "src/librarian/catalog/augmentation.rs"
-hash = "d3a03a37320067f3157da04db9c68c7e48fb1ddf63e12097b3c63596d4c55fbb"
+hash = "56b8a713a8036c9b776de8c0b4b07c170112d6cdcf5653ab5c66628b21dfefaf"
 
 [[anchors]]
 path = "src/librarian/catalog/gc.rs"
@@ -23,7 +23,7 @@ hash = "cfc43995332ed10b0be73b9e319ccb1daf7d804a5685a9650f69e0b5fe185b2d"
 
 [[anchors]]
 path = "src/librarian/reindex_progress.rs"
-hash = "67d20e47da7bff8c5981b5de154f0f69f9a71e1e7b1a11d8676171171fb9c36e"
+hash = "05c07779eb3d2431fd28851bd06c87708e94dcf218c82608cf09c71d21d53d3a"
 
 [[anchors]]
 path = "docs/issues/archive/2026-07-17-like-escape-idiom-duplicated-no-shared-helper.md"
@@ -35,16 +35,16 @@ hash = "e43ce8270c30af676b838cbb6987981687822a97fb3e3e938fe9b548c6d82a87"
 
 [[anchors]]
 path = "src/librarian/tools/merge_worktree.rs"
-hash = "09dec4321cfdc1b6e7301ab4475cf24bbe8c36742b18a04e9007318b7f847db6"
+hash = "b635ddae8c5eafcb0b4f0ecbfa78a2af3e3ebf6b6ecc9b60a0a2f1065aed7f05"
 
 [[anchors]]
 path = "src/librarian/tools/worktree.rs"
-hash = "9f9b191f8c807fb45e76d72d888d020b917442db2253a5b0783485799d777db3"
+hash = "c7b46b6e879e56cde64913bb40ed2db465370b4599c2250db89724fd74b42706"
 
 [[anchors]]
 path = "src/librarian/util.rs"
-hash = "9f6781d55b612c6157de7a7deb40ef8b93721c7aa43cecdb8c953738105591d6"
+hash = "430154073d37cedec0767691bce37526903048f4bb7f9bf513f8626741de18b7"
 
 [[anchors]]
 path = "docs/trackers/archive/structural-debt-refactor.md"
-hash = "ab615873cfbe71039be68a2c64b36fe9d60b781e129d90225f15c9326018fce6"
+hash = "49b747913c8b44e91b6f6b263a818ab373ba921e7afc0c466973c05fcff8cadc"
