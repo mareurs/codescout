@@ -3,14 +3,15 @@ kind: entry
 status: open
 title: Project 2 goes in steps, and the door records usage first
 anchors:
-- src/librarian/advertised.rs sha256:d41ac31c316f30af8883718f2c9e67fbfcbab72a2180cbbc2735a1703f5c08df
+- src/librarian/advertised.rs sha256:aa489bdbd101bfc4620cd12978ff0cc7587a1fb80a0827dbbf71de63be36eb14
 created: 2026-11-18
 entry_kind: decision
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
 - '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+- '2026-11-27 open confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 source: operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-22
+status_since: 2026-11-27
 when: now
 ---
 
@@ -51,3 +52,7 @@ Step 1 gives no new room, and steps 3 to 5 do not depend on step 2, so step 2 ma
 **That bug is fixed (2026-11-20, `experiments` at `31f141181`, two commits `a517969d4` and `31f141181`; patch-id of the combined diff `f5b64a6745d5c8189ed0354ffc262d5956c51098` over `git diff 903949aef 31f141181`, 14 files).** `deser_error` tells a missing field from every other serde refusal, and ten sites that wrote their own lead moved onto it. An Opus review approved with fixes; the fixes are in the second commit. Gate: green in every lane on the pre-rebase head `d8bfad5bb`; on the landed head FMT, CLIPPY and LEAN were green and DEFAULT failed one unrelated test (bug [[2026-11-22-cli-py-test-helper-output-with-stdin-panics-on-brokenpipe]], zombie, a race in a test helper, not reproduced in 300 idle runs). Two items left out are in residual `2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s`.
 
 **Revisit when:** step 1 shows that the door cannot record without a change that touches the tool call path of the MCP server, or the measurement of step 5 shows that agents that did not build the runner do not use it.
+
+## Reaffirmed
+
+2026-11-27: 2026-11-28: checked src/librarian/advertised.rs at the bytes. The decision holds and step 2 is in the code: the advertised enum is find, get, create, update, move, delete, append_entry, update_entry and event_create, and DOC_HIDDEN holds eight actions. The nine of Answer A are eight now, because graft is not an action any more (37002c66c, 2026-11-27); a call that names it gets the unknown-action refusal. doc_over_mcp = false is still set in .codescout/project.toml. Step 6 waits for the measurement of 2026-12-03.
