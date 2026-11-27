@@ -63,6 +63,8 @@ mod entry_facts;
 mod files;
 pub mod flush;
 pub mod judge;
+#[cfg(test)]
+mod judge_fixtures;
 pub mod migrate;
 mod names;
 pub use names::reserved_words;
