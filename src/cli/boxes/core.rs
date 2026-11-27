@@ -317,14 +317,7 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
         (Some(_), None) => Vec::new(),
     };
     if let Some(script) = scripts.iter().find(|v| v.name == verb) {
-        let bytes = std::fs::read(&script.path)
-            .with_context(|| format!("cannot read {}", script.path.display()))?;
-        let doc = names::docstring(&String::from_utf8_lossy(&bytes));
-        return Ok(if doc.is_empty() {
-            format!("{verb}: no description (the script has no module docstring)\n")
-        } else {
-            format!("{doc}\n")
-        });
+        return script_help(script);
     }
     let scope = key.map_or("the root box".to_string(), |k| format!("box {k:?}"));
     let own = if scripts.is_empty() {
@@ -342,6 +335,21 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
         "no verb {verb:?} in {scope}; core verbs: {}; verbs of the box: {own}\n",
         core_names()
     ))
+}
+
+/// The help of the script verb `script`: its whole module docstring, or that it has none.
+pub(super) fn script_help(script: &names::Verb) -> Result<String> {
+    let bytes = std::fs::read(&script.path)
+        .with_context(|| format!("cannot read {}", script.path.display()))?;
+    let doc = names::docstring(&String::from_utf8_lossy(&bytes));
+    Ok(if doc.is_empty() {
+        format!(
+            "{}: no description (the script has no module docstring)\n",
+            script.name
+        )
+    } else {
+        format!("{doc}\n")
+    })
 }
 
 #[cfg(test)]

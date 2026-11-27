@@ -496,6 +496,243 @@ fn a_verb_runs_with_the_address_as_its_key() {
         .is_file());
 }
 
+// ---- a verb of a whole box ---------------------------------------------------------------------
+
+/// The verb `name` of the box `box_key`, at `docs/boxes/<box>/scripts/`.
+fn box_verb_at(fx: &Fixture, box_key: &str, name: &str, text: &str) {
+    let dir = fx.root.join(format!("docs/boxes/{box_key}/scripts"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.py")), text).unwrap();
+}
+
+/// A ledger readme of the one kind `kind`, with `extra` frontmatter lines (`commit: …`).
+fn ledger_of(kind: &str, extra: &str) -> String {
+    format!(
+        "---\ntitle: {kind}\nlifetime: ledger\nentry_kinds: [{kind}]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{extra}---\nBody.\n"
+    )
+}
+
+// mutation: give a box verb the variables of a collection, look its script up in a collection's
+// `scripts/`, or leave `box_verbs` out of the box view.
+#[test]
+fn a_box_verb_runs_at_the_box_key_with_the_box_variables() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "eval/cases", &ledger_of("case", ""));
+    collection_at(&fx, "eval/stats", &ledger_of("stat", ""));
+    box_verb_at(
+        &fx,
+        "eval",
+        "score",
+        "\"\"\"Score the cases.\n\nThe rest of the docstring.\n\"\"\"\nimport os\n\
+         print(os.environ['CODESCOUT_BOX_KEY'])\n\
+         print(os.environ['CODESCOUT_BOX_DIR'])\n\
+         print(os.environ['CODESCOUT_BOX_STATE'])\n\
+         print(os.path.isabs(os.environ['CODESCOUT_BOX_CREATED']))\n",
+    );
+    let tests = fx.root.join("docs/boxes/eval/scripts/tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(tests.join("test_score.py"), "def test_score():\n    pass\n").unwrap();
+    commit_all(&fx);
+
+    let out = boxed(&fx, &["eval", "score"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[..2], ["eval", "docs/boxes/eval"], "{stdout}");
+    assert!(
+        lines[2].starts_with('/') && lines[2].ends_with("/proj/.codescout/box/state/eval/.box"),
+        "{stdout}"
+    );
+    assert_eq!(lines[3], "True", "{stdout}");
+    assert!(fx
+        .root
+        .join(".codescout/box/state/eval/.box/.gitignore")
+        .is_file());
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
+
+    let out = boxed(&fx, &["eval"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("box verbs:\n- score: Score the cases.\n"),
+        "{shown}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["eval", "--json"]).stdout)).unwrap();
+    assert_eq!(
+        v["box_verbs"],
+        serde_json::json!([{"name": "score", "description": "Score the cases."}]),
+        "{v}"
+    );
+    // The state folder of the box is no box of its own.
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(!root.contains("box missing"), "{root}");
+}
+
+// mutation: ask `aim` before the box verbs (a box of one collection then runs the collection verb),
+// or leave the hidden verb out of `check`.
+#[test]
+fn at_a_box_key_the_box_verb_comes_first_and_check_names_the_hidden_collection_verb() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "one/c", &ledger_of("f", ""));
+    box_verb_at(&fx, "one", "x", "\"\"\"The box x.\"\"\"\nprint('box')\n");
+    verb_at(&fx, "one/c", "x", "print('collection')\n");
+    commit_all(&fx);
+
+    let out = boxed(&fx, &["one", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "box\n");
+    let out = boxed(&fx, &["one/c", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "collection\n");
+
+    let out = boxed(&fx, &["one/c", "check"]);
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains(
+            "hidden by a box verb (1):\n- x: the box verb runs at codescout box one x; this one runs at codescout box one/c x\n"
+        ),
+        "{report}"
+    );
+    // The collection view of a box of one collection lists the box verbs too.
+    let shown = text(&boxed(&fx, &["one"]).stdout);
+    assert!(shown.contains("box verbs:\n- x: The box x.\n"), "{shown}");
+}
+
+// mutation: refuse a verb at a box key when the box has no verb of that name.
+#[test]
+fn a_collection_verb_at_a_box_key_still_runs_when_the_box_has_no_verb_of_that_name() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "q/a", &ledger_of("f", ""));
+    collection_at(&fx, "q/b", &ledger_of("g", ""));
+    box_verb_at(&fx, "q", "other", "print('box')\n");
+    verb_at(
+        &fx,
+        "q/b",
+        "note",
+        "import os\nprint(os.environ['CODESCOUT_BOX_KEY'])\n",
+    );
+    commit_all(&fx);
+    let out = boxed(&fx, &["q", "note"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).starts_with("q/b\n"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+// mutation: commit every created path in one collection's folder, or by the mode of the first
+// collection, or accept a path outside the box.
+#[test]
+fn a_box_verb_commits_each_entry_by_the_mode_of_its_collection_and_refuses_a_path_outside() {
+    let fx = fixture();
+    opt_in(&fx);
+    identity_repo(&fx);
+    collection_at(
+        &fx,
+        "eval/cases",
+        &ledger_of("case", "commit: new-entries\n"),
+    );
+    collection_at(&fx, "eval/stats", &ledger_of("stat", "commit: batched\n"));
+    box_verb_at(
+        &fx,
+        "eval",
+        "score",
+        "import codescout\n\
+         codescout.doc.create(collection='eval/cases', kind='case', title='Alpha')\n\
+         codescout.doc.create(collection='eval/stats', kind='stat', title='Beta')\n",
+    );
+    box_verb_at(
+        &fx,
+        "eval",
+        "stray",
+        "import os\n\
+         os.makedirs('docs/other', exist_ok=True)\n\
+         open('docs/other/x.md', 'w').write('x')\n\
+         open(os.environ['CODESCOUT_BOX_CREATED'], 'a').write('docs/other/x.md\\n')\n",
+    );
+    commit_all(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_in(&fx, Some("s-eval"), &["eval", "score"]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}{}", text(&out.stdout));
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD~1"]),
+        head,
+        "one commit: {stderr}"
+    );
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        files.lines().count() == 1
+            && files.starts_with("docs/boxes/eval/cases/")
+            && files.ends_with("-alpha.md"),
+        "{files}"
+    );
+    assert!(
+        git(&fx.root, &["log", "-1", "--format=%s"]).contains("eval/cases: score filed 1 entry"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("pending: committed at the end of the turn (codescout box flush)"),
+        "{stderr}"
+    );
+    let record = std::fs::read_to_string(fx.root.join(".codescout/box/state/batched/s-eval.jsonl"))
+        .expect("a record file for the session");
+    assert_eq!(record.lines().count(), 1, "{record}");
+    assert!(
+        record.contains("\"box\":\"eval/stats\"") && record.contains("-beta.md"),
+        "{record}"
+    );
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(
+        root.lines()
+            .any(|l| l == "pending: 1 records of session s-eval"),
+        "{root}"
+    );
+
+    let out = boxed(&fx, &["eval", "stray"]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("not committed: docs/other/x.md is outside the box folder docs/boxes/eval"),
+        "{stderr}"
+    );
+}
+
+// mutation: run a box script named like a core verb, or leave it out of the box view.
+#[test]
+fn a_box_verb_with_a_core_name_never_runs_and_the_box_view_lists_it_as_shadowed() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "q/a", &ledger_of("f", ""));
+    collection_at(&fx, "q/b", &ledger_of("g", ""));
+    box_verb_at(&fx, "q", "list", "print('SCRIPT')\n");
+    box_verb_at(&fx, "q", "check", "print('SCRIPT')\n");
+    commit_all(&fx);
+    for verb in ["list", "check"] {
+        let out = boxed(&fx, &["q", verb]);
+        assert!(
+            !text(&out.stdout).contains("SCRIPT") && !text(&out.stderr).contains("SCRIPT"),
+            "{verb}: {}",
+            text(&out.stdout)
+        );
+    }
+    let shown = text(&boxed(&fx, &["q"]).stdout);
+    assert!(
+        shown.contains(
+            "shadowed box scripts, never run: docs/boxes/q/scripts/check.py, docs/boxes/q/scripts/list.py\n"
+        ),
+        "{shown}"
+    );
+    assert!(!shown.contains("box verbs:"), "{shown}");
+}
+
 // mutation: re-enter `codescout box` from the helper with the bare collection name; with a second
 // `bugs` collection in another box that call is ambiguous and files nothing.
 #[test]

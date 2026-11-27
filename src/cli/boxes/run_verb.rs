@@ -1,5 +1,6 @@
 //! Run one verb of a collection: `<exe> py --project <root>
-//! docs/boxes/<box>/<collection>/scripts/<verb>.py <args…>`.
+//! docs/boxes/<box>/<collection>/scripts/<verb>.py <args…>`, or of a whole box
+//! (`docs/boxes/<box>/scripts/<verb>.py`).
 //!
 //! The verb runs through `codescout py`, never through a Python found here, so it gets the
 //! project's environment and the `codescout` helper module. This function adds the variables of
@@ -9,9 +10,9 @@
 //!
 //! | variable | value |
 //! |---|---|
-//! | `CODESCOUT_BOX_KEY` | the address `<box>/<collection>` |
-//! | `CODESCOUT_BOX_DIR` | the collection folder, repo-relative |
-//! | `CODESCOUT_BOX_STATE` | the absolute state folder `.codescout/box/state/<box>/<collection>`, created with a self-ignoring `.gitignore` |
+//! | `CODESCOUT_BOX_KEY` | the address `<box>/<collection>`; for a verb of a whole box, the box key `<box>` |
+//! | `CODESCOUT_BOX_DIR` | the collection folder, repo-relative; for a verb of a whole box, `docs/boxes/<box>` |
+//! | `CODESCOUT_BOX_STATE` | the absolute state folder `.codescout/box/state/<box>/<collection>` (a whole box: `.codescout/box/state/<box>/.box`), created with a self-ignoring `.gitignore` |
 //! | `CODESCOUT_BOX_CREATED` | a temporary file outside the repository; `doc.create` in the helper appends the repo-relative path of each file it creates, one per line |
 //!
 //! Stdin is the caller's. Stdout and stderr go to the caller's streams through a [`Tee`], byte for
@@ -22,7 +23,7 @@
 //! in `codescout py` ([`crate::cli::py::signals`]): this process does not end at the signal, so the verb's cleanup
 //! output still reaches the caller, and the verb's own exit code is the result.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
@@ -30,14 +31,21 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
-use super::commit::CommitOutcome;
-use super::names::{plain_name, script, state_dir, target_name, verbs, OLD_SCRIPTS_DIR};
+use super::commit::{created_paths, refusal, CommitOutcome};
+use super::names::{
+    box_script, box_state_dir, box_verbs, plain_name, script, state_dir, target_name, verbs,
+    OLD_SCRIPTS_DIR,
+};
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
 use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, Sink, Tee};
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::layout::{entry_files_of, place, BOXES_DIR};
+use crate::librarian::lifecycle::schema::CollectionSchema;
 
 /// A refusal: the verb did not start. The text is the reason of a `NOT DONE` line.
 #[derive(Debug, PartialEq, Eq)]
@@ -179,23 +187,56 @@ pub fn run_verb_with(
     };
 
     let state = state_dir(root, address);
-    make_state_dir(&state)?;
-    let before = files_in(root, &loaded.dir)?;
+    let address_text = address.to_string();
+    run_in_box(
+        exe,
+        root,
+        &found.path,
+        args,
+        BoxVars {
+            key: &address_text,
+            dir: &loaded.dir,
+            state: &state,
+        },
+        stdout,
+    )
+}
+
+/// The `CODESCOUT_BOX_*` values of one verb run: the key, the folder (repo-relative) and the
+/// absolute state folder.
+struct BoxVars<'a> {
+    key: &'a str,
+    dir: &'a str,
+    state: &'a Path,
+}
+
+/// Run `script` with `args` as a verb of the folder `vars.dir`: make its state folder, read the
+/// files below the folder, give it the four `CODESCOUT_BOX_*` variables, and read back the files
+/// it says it created.
+fn run_in_box(
+    exe: &Path,
+    root: &Path,
+    script: &Path,
+    args: &[String],
+    vars: BoxVars<'_>,
+    stdout: Sink,
+) -> Result<VerbRun> {
+    make_state_dir(vars.state)?;
+    let before = files_in(root, vars.dir)?;
     let created = tempfile::Builder::new()
         .prefix("codescout-box-created-")
         .tempfile()
         .context("cannot create the file the verb reports its created files in")?;
 
-    let address_text = address.to_string();
     let (code, stdout_tail, stderr_tail) = launch(
         exe,
         root,
-        &found.path,
+        script,
         args,
         &[
-            ("CODESCOUT_BOX_KEY", OsStr::new(&address_text)),
-            ("CODESCOUT_BOX_DIR", OsStr::new(&loaded.dir)),
-            ("CODESCOUT_BOX_STATE", state.as_os_str()),
+            ("CODESCOUT_BOX_KEY", OsStr::new(vars.key)),
+            ("CODESCOUT_BOX_DIR", OsStr::new(vars.dir)),
+            ("CODESCOUT_BOX_STATE", vars.state.as_os_str()),
             ("CODESCOUT_BOX_CREATED", created.path().as_os_str()),
         ],
         stdout,
@@ -213,6 +254,51 @@ pub fn run_verb_with(
         stdout_tail,
         stderr_tail,
     })
+}
+
+/// Run the verb `verb` of the whole box `box_key` (`docs/boxes/<box>/scripts/<verb>.py`) with
+/// `args`, through `exe py`, as [`run_verb_with`] runs a collection's verb. The verb gets
+/// `CODESCOUT_BOX_KEY=<box>`, `CODESCOUT_BOX_DIR=docs/boxes/<box>`, the state folder
+/// [`box_state_dir`] and the created-files channel; the files before the run are those below the box
+/// folder. A name that is no box verb (a core name, `check` included) is a [`NotDone`] that names
+/// the box verbs.
+pub fn run_box_verb_with(
+    exe: &Path,
+    root: &Path,
+    box_key: &Key,
+    verb: &str,
+    args: &[String],
+    stdout: Sink,
+) -> Result<VerbRun> {
+    let refuse = |reason: String| anyhow::Error::new(NotDone(reason));
+    plain_name(verb).map_err(refuse)?;
+    let Some(found) = box_script(root, box_key, verb) else {
+        let list = box_verbs(root, box_key);
+        let have = if list.is_empty() {
+            "none".to_string()
+        } else {
+            list.iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Err(refuse(format!(
+            "box {box_key} has no box verb {verb:?}; its box verbs: {have}"
+        )));
+    };
+    let dir = format!("{BOXES_DIR}/{box_key}");
+    run_in_box(
+        exe,
+        root,
+        &found.path,
+        args,
+        BoxVars {
+            key: box_key.as_str(),
+            dir: &dir,
+            state: &box_state_dir(root, box_key),
+        },
+        stdout,
+    )
 }
 
 /// Run the root verb `verb` (`docs/boxes/scripts/<verb>.py`, which belongs to no box) with `args`,
@@ -409,22 +495,127 @@ pub(super) fn run_and_commit_to(
         // The verb ran unlocked (its own door calls take the lock); the records are written under it.
         lock: Lock::Take,
     };
-    match record_or_commit(&landing, Writes::Created(&ran)) {
+    Ok(land(&landing, &ran, out, reason))
+}
+
+/// Land the files `ran` created in the collection of `landing` ([`record_or_commit`]), say what
+/// was done on `out`, and give the exit code: the verb's own, or 1 when a commit failed. A failed
+/// commit step hands its reason to `reason`: the text on `out` is for the person.
+fn land(
+    landing: &Landing<'_>,
+    ran: &VerbRun,
+    out: &mut dyn std::io::Write,
+    reason: &mut String,
+) -> i32 {
+    match record_or_commit(landing, Writes::Created(ran)) {
         Step::Commit(result) => {
             *reason = commit_reason(&result);
-            Ok(conclude(result, &ran, out))
+            conclude(result, ran, out)
         }
         Step::Pending => {
             let _ = writeln!(out, "{PENDING}");
-            Ok(ran.code)
+            ran.code
         }
         // The files are written: a record that failed is said with the lines that commit them,
         // never a `NOT DONE`.
         Step::NotRecorded(why) => {
-            say_not_recorded(out, key, verb, &why, &ran.created);
-            Ok(ran.code)
+            say_not_recorded(out, landing.key, landing.verb, &why, &ran.created);
+            ran.code
         }
-        Step::Line => Ok(ran.code),
+        Step::Line => ran.code,
+    }
+}
+
+/// Run the verb `verb` of the whole box `box_key` as [`run_box_verb_with`] does and, when it exits
+/// 0, land each file it created in its collection, by that collection's commit mode, as
+/// [`run_and_commit_to`] lands the files of a collection verb: one commit step per collection. A
+/// created file that is in no collection of the box (outside the box folder, directly in it, in a
+/// collection that did not load before the run) is refused before any step runs: nothing is
+/// committed or recorded, the files are named and the code is 1. When the step of one collection
+/// fails, the steps of the others still run, and the code is 1.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_box_and_commit_to(
+    exe: &Path,
+    root: &Path,
+    box_key: &Key,
+    verb: &str,
+    args: &[String],
+    rec: &Recorder,
+    out: &mut dyn std::io::Write,
+    reason: &mut String,
+) -> Result<i32> {
+    // Read before the verb runs, as for a collection verb: a verb cannot switch its own commit on.
+    let homes: Vec<(String, String, CollectionSchema)> = collection_addresses(root)
+        .into_iter()
+        .filter(|a| a.box_key == *box_key)
+        .filter_map(|a| {
+            let loaded = load_collection(root, &a.to_string()).ok()?;
+            let node = loaded
+                .tree
+                .collections
+                .iter()
+                .find(|c| c.dir == loaded.dir)?;
+            Some((a.to_string(), loaded.dir.clone(), node.schema.clone()))
+        })
+        .collect();
+    let ran = run_box_verb_with(exe, root, box_key, verb, args, Sink::Stdout)?;
+    if ran.code != 0 {
+        *reason = reason_of(ran.code, &ran.stdout_tail, &ran.stderr_tail);
+        say_failed_verb(&ran, out);
+        return Ok(ran.code);
+    }
+    let box_dir = format!("{BOXES_DIR}/{box_key}");
+    let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for path in created_paths(&ran) {
+        let home = collection_dir_of(&path).and_then(|dir| homes.iter().find(|h| h.1 == dir));
+        match home {
+            Some((_, dir, _)) => groups.entry(dir.as_str()).or_default().push(path),
+            None => {
+                let why = refusal(root, &box_dir, &path, &ran.before)
+                    .unwrap_or_else(|| format!("{path} is in no collection of box {box_key}"));
+                let result = Ok(CommitOutcome::Failed {
+                    reason: why,
+                    paths: created_paths(&ran),
+                });
+                *reason = commit_reason(&result);
+                return Ok(conclude(result, &ran, out));
+            }
+        }
+    }
+    let mut code = ran.code;
+    for (key, dir, schema) in &homes {
+        let Some(paths) = groups.remove(dir.as_str()) else {
+            continue;
+        };
+        let part = VerbRun {
+            created: paths,
+            ..ran.clone()
+        };
+        let landing = Landing {
+            root,
+            dir,
+            schema,
+            key,
+            verb,
+            rec,
+            lock: Lock::Take,
+        };
+        let mut said = String::new();
+        code = code.max(land(&landing, &part, out, &mut said));
+        if reason.is_empty() {
+            *reason = said;
+        }
+    }
+    Ok(code)
+}
+
+/// The collection folder `path` (repo-relative) is a file of: an entry or a file below its
+/// `files/` or `.hidden/` folder. `None` for any other path.
+fn collection_dir_of(path: &str) -> Option<String> {
+    match place(path) {
+        Some(Ok(placement)) => Some(placement.collection_dir),
+        Some(Err(_)) => None,
+        None => entry_files_of(path).map(|e| e.collection_dir),
     }
 }
 

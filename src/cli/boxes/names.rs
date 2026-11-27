@@ -3,8 +3,9 @@
 //! A verb name is a plain name, and a target is a plain name or an address `<box>/<collection>`:
 //! each is checked before a path is built from it. A verb is a file
 //! `docs/boxes/<box>/<collection>/scripts/<verb>.py` (the root box and its ledger `runtime`:
-//! `docs/boxes/scripts/<verb>.py`), and its state is in
-//! `.codescout/box/state/<box>/<collection>/`. Its name is the file stem and its description is the
+//! `docs/boxes/scripts/<verb>.py`; a whole box: `docs/boxes/<box>/scripts/<verb>.py`), and its state
+//! is in `.codescout/box/state/<box>/<collection>/` (a whole box: `.codescout/box/state/<box>/.box/`).
+//! Its name is the file stem and its description is the
 //! first line of its module docstring, read as text: the binary never starts Python to list verbs.
 
 use std::collections::BTreeSet;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use super::core;
 use super::new::ROOT_LEDGER;
+use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::{box_keys, collection_addresses};
 use crate::librarian::lifecycle::layout::{BOXES_DIR, SCRIPTS_FOLDER};
@@ -120,7 +122,13 @@ pub(super) fn state_dir(root: &Path, address: &Address) -> PathBuf {
 /// them out. Only regular `*.py` files directly in the folder count, and a file whose stem is not a
 /// plain name is left out.
 fn scripts(root: &Path, address: Option<&Address>) -> Vec<Verb> {
-    let Ok(read) = std::fs::read_dir(scripts_dir(root, address)) else {
+    scripts_in(&scripts_dir(root, address))
+}
+
+/// Every `.py` file directly in the folder `dir`, sorted by name: the rule of [`scripts`] for any
+/// `scripts/` folder (the root's, a box's or a collection's).
+fn scripts_in(dir: &Path) -> Vec<Verb> {
+    let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut out: Vec<Verb> = read
@@ -210,6 +218,58 @@ pub fn script(root: &Path, address: Option<&Address>, name: &str) -> Option<Verb
         return None;
     }
     scripts(root, address).into_iter().find(|v| v.name == name)
+}
+
+/// Whether the plain name `target` is a box key: `docs/boxes/<target>/` holds a box readme or a
+/// collection (the rule of [`aim`]). The key, or `None` for an address, a name no box has, or a
+/// name that is no key.
+pub(super) fn as_box_key(root: &Path, target: &str) -> Option<Key> {
+    plain_name(target).ok()?;
+    let key = Key::parse(target).ok()?;
+    let is_box = box_keys(root).contains(&key)
+        || collection_addresses(root).iter().any(|a| a.box_key == key);
+    is_box.then_some(key)
+}
+
+/// The folder that holds the verbs of the whole box `box_key`: `<root>/docs/boxes/<box>/scripts`.
+pub fn box_scripts_dir(root: &Path, box_key: &Key) -> PathBuf {
+    root.join(BOXES_DIR)
+        .join(box_key.as_str())
+        .join(SCRIPTS_FOLDER)
+}
+
+/// The verbs of the whole box `box_key`, sorted by name: its scripts without the ones named like a
+/// core verb. `check` is a core verb, so a box has no `check.py` verb: only a collection runs one.
+pub fn box_verbs(root: &Path, box_key: &Key) -> Vec<Verb> {
+    scripts_in(&box_scripts_dir(root, box_key))
+        .into_iter()
+        .filter(|v| !core::is_core(&v.name))
+        .collect()
+}
+
+/// The verb `name` of the whole box `box_key`, or `None`: no such script, or a core name (which
+/// never runs a box script, `check` included).
+pub fn box_script(root: &Path, box_key: &Key, name: &str) -> Option<Verb> {
+    box_verbs(root, box_key)
+        .into_iter()
+        .find(|v| v.name == name)
+}
+
+/// The scripts of the whole box `box_key` that never run because a core verb has their name (its
+/// `check.py` included), as repo-relative paths, sorted.
+pub fn box_shadowed(root: &Path, box_key: &Key) -> Vec<String> {
+    scripts_in(&box_scripts_dir(root, box_key))
+        .into_iter()
+        .filter(|v| core::is_core(&v.name))
+        .map(|v| format!("{BOXES_DIR}/{box_key}/{SCRIPTS_FOLDER}/{}.py", v.name))
+        .collect()
+}
+
+/// The folder the whole box `box_key` keeps the state of its verbs in, absolute:
+/// `<root>/.codescout/box/state/<box>/.box`. The leading `.` keeps it apart from every collection's
+/// folder, whose name is a plain name.
+pub fn box_state_dir(root: &Path, box_key: &Key) -> PathBuf {
+    root.join(STATE_DIR).join(box_key.as_str()).join(".box")
 }
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
@@ -747,6 +807,47 @@ mod tests {
             Some("check".to_string())
         );
     }
+
+    // mutation: let a box run its `check.py` or a script with a core name, or look a box verb up in
+    // the scripts of a collection.
+    #[test]
+    fn a_box_verb_lives_in_the_scripts_folder_of_its_box_and_no_core_name_is_one() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("docs/boxes/b/scripts");
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        for name in ["check", "list", "score"] {
+            std::fs::write(dir.join(format!("{name}.py")), "\"\"\"Doc.\"\"\"\n").unwrap();
+        }
+        std::fs::write(dir.join("tests/test_score.py"), "").unwrap();
+        let collection = d.path().join("docs/boxes/b/l/scripts");
+        std::fs::create_dir_all(&collection).unwrap();
+        std::fs::write(collection.join("note.py"), "").unwrap();
+        let b = crate::librarian::lifecycle::testkit::k("b");
+        assert_eq!(box_scripts_dir(d.path(), &b), dir);
+        let names: Vec<String> = box_verbs(d.path(), &b)
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert_eq!(names, ["score"]);
+        assert_eq!(
+            box_script(d.path(), &b, "score").map(|v| v.description),
+            Some("Doc.".to_string())
+        );
+        assert!(box_script(d.path(), &b, "check").is_none());
+        assert!(box_script(d.path(), &b, "note").is_none());
+        assert_eq!(
+            box_shadowed(d.path(), &b),
+            [
+                "docs/boxes/b/scripts/check.py",
+                "docs/boxes/b/scripts/list.py"
+            ]
+        );
+        assert_eq!(
+            box_state_dir(d.path(), &b),
+            d.path().join(".codescout/box/state/b/.box")
+        );
+    }
+
     #[test]
     fn script_returns_none_for_a_name_that_never_runs_a_script() {
         let d = tempfile::tempdir().unwrap();

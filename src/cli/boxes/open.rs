@@ -13,8 +13,8 @@ use super::core::CORE;
 use super::end;
 use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons, suspects_by_box};
 use super::names::{
-    aim, collection_targets, folders, root_ledger_address, script, shadowed, target_name, verbs,
-    Aim, Verb, STATE_DIR,
+    aim, box_shadowed, box_verbs, collection_targets, folders, root_ledger_address, script,
+    shadowed, target_name, verbs, Aim, Verb, STATE_DIR,
 };
 use super::new::ROOT_LEDGER_NAME;
 use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
@@ -123,6 +123,29 @@ fn own_verbs(root: &Path, address: &Address) -> Vec<(Verb, bool)> {
     list
 }
 
+/// The verbs of the whole box `box_key` and the paths of its scripts that never run (a core name),
+/// as the open views list them.
+fn box_scripts_of(root: &Path, box_key: &Key) -> (Vec<Verb>, Vec<String>) {
+    (box_verbs(root, box_key), box_shadowed(root, box_key))
+}
+
+/// The text lines of a box's own scripts: `box verbs:` and one line per verb, and the scripts that
+/// never run. Empty when the box has neither.
+fn box_script_lines(list: &[Verb], shadowed: &[String]) -> String {
+    let mut text = String::new();
+    if !list.is_empty() {
+        text.push_str(&verb_lines("box verbs", list));
+    }
+    if !shadowed.is_empty() {
+        let _ = writeln!(
+            text,
+            "shadowed box scripts, never run: {}",
+            shadowed.join(", ")
+        );
+    }
+    text
+}
+
 /// The most memory titles the open view lists; the rest is one `find` away.
 const MEMORIES_SHOWN: usize = 20;
 
@@ -162,7 +185,8 @@ fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
 
 /// Open the box of the collection `key`: what the box declares (its title, kinds, fields and
 /// statuses), its own verbs (its `check.py` among them, marked as running after the core `check`)
-/// and the scripts a core verb shadows, the hot view as `codescout
+/// and the scripts a core verb shadows (for a box of one collection, the verbs of the whole box and
+/// its shadowed scripts too), the hot view as `codescout
 /// hot-view` prints it, then the readme body. An error is a `NOT SHOWN` reason. The line or card of
 /// the core that comes first is the caller's.
 pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
@@ -197,6 +221,17 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     let schema = loaded.schema();
     let list = own_verbs(root, &loaded.address);
     let shadowed = shadowed(root, &loaded.address);
+    // A box of one collection opens on this view, so the verbs of the whole box are listed here.
+    let one_collection = collection_addresses(root)
+        .iter()
+        .filter(|a| a.box_key == loaded.address.box_key)
+        .count()
+        == 1;
+    let (box_list, box_shadowed) = if one_collection {
+        box_scripts_of(root, &loaded.address.box_key)
+    } else {
+        Default::default()
+    };
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
     let decisions = judged
         .as_ref()
@@ -241,6 +276,10 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
                 .iter()
                 .map(|(key, title)| json!({"key": key, "title": title}))
                 .collect::<Vec<_>>());
+        }
+        if one_collection {
+            value["box_verbs"] = json!(box_list.iter().map(verb_json).collect::<Vec<_>>());
+            value["shadowed_box_scripts"] = json!(box_shadowed);
         }
         if let Some((in_force, suspect)) = decisions {
             value["decisions"] = json!({"in_force": in_force, "suspect": suspect});
@@ -333,6 +372,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         if !shadowed.is_empty() {
             let _ = writeln!(text, "shadowed scripts, never run: {}", shadowed.join(", "));
         }
+        text.push_str(&box_script_lines(&box_list, &box_shadowed));
         text.push('\n');
         text.push_str(&hot.stdout);
         if !text.ends_with('\n') {
@@ -351,7 +391,8 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
 }
 
 /// Open the box `key` of no collection or of several: its title and summary, one line per
-/// collection (ended ones too, with their day), how to open one, and the body of its readme. A box
+/// collection (ended ones too, with their day), how to open one, the verbs of the whole box and its
+/// scripts that never run (`box_verbs`, `shadowed_box_scripts`), and the body of its readme. A box
 /// readme that is missing or does not parse is said in one line, and the rest is shown.
 fn open_whole_box(
     root: &Path,
@@ -367,10 +408,15 @@ fn open_whole_box(
         today,
     );
     let body = readme_body(root, &format!("{BOXES_DIR}/{key}")).unwrap_or_default();
+    let (box_list, box_shadowed) = Key::parse(key)
+        .map(|k| box_scripts_of(root, &k))
+        .unwrap_or_default();
     let stdout = if json {
         let value = json!({
             "shown": true,
             "box": key,
+            "box_verbs": box_list.iter().map(verb_json).collect::<Vec<_>>(),
+            "shadowed_box_scripts": box_shadowed,
             "title": readme.as_ref().ok().map(|r| r.title.clone()),
             "summary": readme.as_ref().ok().and_then(|r| r.summary.clone()),
             "readme_problem": readme.as_ref().err(),
@@ -417,6 +463,7 @@ fn open_whole_box(
                 "open one: codescout box {key}/<collection>; a core verb on {key} runs over them (codescout box {key} help)"
             );
         }
+        text.push_str(&box_script_lines(&box_list, &box_shadowed));
         if !body.is_empty() {
             text.push('\n');
             text.push_str(&body);

@@ -25,7 +25,7 @@ use std::path::Path;
 use super::batch::BATCH_DIR;
 use super::files::file_report;
 use super::judge::judge_box;
-use super::names::{script, shadowed, target_name};
+use super::names::{box_verbs, script, shadowed, target_name, verbs};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, flattened, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
@@ -34,6 +34,7 @@ use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, resolve, LoadedCollection, Unread,
 };
@@ -64,6 +65,8 @@ const SCRATCH_KEY: &str = "scratch";
 /// of the box (judged against the working tree and the documents they cite).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Findings {
+    /// The collection checked.
+    pub address: Address,
     /// The first line of the report: the box and what the check covers.
     pub scope: String,
     /// Tree problems: a file the lifecycle tree could not place, parse or validate. A box with
@@ -74,6 +77,9 @@ pub struct Findings {
     pub log_disagreements: Vec<String>,
     /// The repo-relative scripts of the box that never run because a core verb has their name.
     pub shadowed: Vec<String>,
+    /// The own verbs of the collection whose name a verb of the whole box also has: at the box key
+    /// the box verb runs, so this one runs only at the address.
+    pub hidden_by_box_verb: Vec<String>,
     /// The entry files the check could not read. The rest of the box is still checked; a box with
     /// an unread file is incomplete, so each is a finding. The text report says
     /// `<path>: not read: <reason>`; `--json` gives `{path, reason}`, as `list` does.
@@ -120,6 +126,7 @@ impl Findings {
         self.problems.is_empty()
             && self.log_disagreements.is_empty()
             && self.shadowed.is_empty()
+            && self.hidden_by_box_verb.is_empty()
             && self.unread.is_empty()
             && self.supersedes_target_live.is_empty()
             && self.suspect.is_empty()
@@ -279,6 +286,17 @@ fn gone_anchor_problems(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
         .collect()
 }
 
+/// The own verbs of the collection `address` whose name a verb of its whole box also has, sorted:
+/// `codescout box <box> <verb>` runs the box verb, so this one runs only at the address.
+fn hidden_by_box_verb(root: &Path, address: &Address) -> Vec<String> {
+    let of_box = box_verbs(root, &address.box_key);
+    verbs(root, Some(address))
+        .into_iter()
+        .filter(|v| of_box.iter().any(|b| b.name == v.name))
+        .map(|v| v.name)
+        .collect()
+}
+
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     target_name(key).map_err(|e| anyhow!(e))?;
@@ -351,6 +369,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     notes.extend(file_report.notes);
     let promoted_without_target = promoted_without_target(root, &loaded);
     Ok(Findings {
+        address: loaded.address.clone(),
         scope: format!(
             "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders.",
             loaded.dir
@@ -358,6 +377,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         problems,
         log_disagreements,
         shadowed: shadowed(root, &loaded.address),
+        hidden_by_box_verb: hidden_by_box_verb(root, &loaded.address),
         unread: loaded.unread,
         supersedes_target_live,
         suspect,
@@ -405,6 +425,17 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .map(|file| {
             format!(
                 "{file}: a script with the name of a core verb is never run; give it another name"
+            )
+        })
+        .collect();
+    let hidden: Vec<String> = f
+        .hidden_by_box_verb
+        .iter()
+        .map(|verb| {
+            format!(
+                "{verb}: the box verb runs at codescout box {box_key} {verb}; this one runs at codescout box {address} {verb}",
+                box_key = f.address.box_key,
+                address = f.address,
             )
         })
         .collect();
@@ -459,6 +490,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("supersedes with a live target", &f.supersedes_target_live),
         ("suspect decisions", &f.suspect),
         ("shadowed scripts", &shadowed),
+        ("hidden by a box verb", &hidden),
         ("readme over budget", &over_budget),
         ("reserved key", &reserved),
         ("tag drift", &f.tag_drift),
@@ -572,6 +604,7 @@ pub(super) fn check_with(
                 "problems": f.problems,
                 "log_disagreements": f.log_disagreements,
                 "shadowed": f.shadowed,
+                "hidden_by_box_verb": f.hidden_by_box_verb,
                 "unread": unread_json(&f.unread),
                 "supersedes_target_live": f.supersedes_target_live,
                 "suspect": f.suspect,
@@ -589,6 +622,7 @@ pub(super) fn check_with(
                     "problems": f.problems,
                     "log_disagreements": f.log_disagreements,
                     "shadowed": f.shadowed,
+                "hidden_by_box_verb": f.hidden_by_box_verb,
                     "unread": unread_json(&f.unread),
                     "supersedes_target_live": f.supersedes_target_live,
                     "suspect": f.suspect,

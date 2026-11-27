@@ -273,12 +273,18 @@ fn help_stdout(json: bool, text: String) -> String {
 /// The help of the core, or of one verb of the box `key` (`None`: the root box). An unknown verb
 /// is answered with the verbs the box has, exit 0.
 fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<Outcome> {
-    let text = match key.map(|k| names::aim(root, k)) {
-        Some(names::Aim::Box { key, collections }) => {
+    // A verb of the whole box comes first at a box key, as it does when it runs.
+    let box_verb = key
+        .and_then(|k| names::as_box_key(root, k))
+        .zip(verb)
+        .and_then(|(box_key, v)| names::box_script(root, &box_key, v));
+    let text = match (box_verb, key.map(|k| names::aim(root, k))) {
+        (Some(found), _) => core::script_help(&found),
+        (None, Some(names::Aim::Box { key, collections })) => {
             on_box::help_text(root, &key, &collections, verb)
         }
-        Some(names::Aim::Collection(target)) => core::help_text(root, Some(&target), verb),
-        None => core::help_text(root, None, verb),
+        (None, Some(names::Aim::Collection(target))) => core::help_text(root, Some(&target), verb),
+        (None, None) => core::help_text(root, None, verb),
     };
     match text {
         Ok(text) => Ok(Outcome {
@@ -309,6 +315,20 @@ fn run_a_verb(
 ) -> Result<Outcome> {
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
+    }
+    // At a box key the verb of the whole box (`docs/boxes/<box>/scripts/<verb>.py`) comes first,
+    // before a box of one collection is sent to it and before the collections are asked for the
+    // verb. A core name is never a box verb.
+    if let Some(box_key) = names::as_box_key(root, key) {
+        if verb == "help" {
+            let (rest, _) = read::without_json(&args.args, json);
+            return help(json, root, Some(key), rest.first().map(String::as_str));
+        }
+        if names::box_script(root, &box_key, verb).is_some() {
+            return Ok(run_a_box_verb(
+                args, root, &box_key, verb, exe, json, reason, session,
+            ));
+        }
     }
     // A box key wins over a bare collection name: a box of several collections reads over them,
     // or routes the verb to the one collection it is for.
@@ -400,6 +420,47 @@ fn run_in_collection(
         Err(e) => match e.downcast::<run_verb::NotDone>() {
             Ok(refused) => Ok(not_done(json, &refused.0)),
             Err(e) => Ok(not_done(json, &one_line(&e))),
+        },
+    }
+}
+
+/// Run the verb `verb` of the whole box `box_key` (`docs/boxes/<box>/scripts/<verb>.py`) and land
+/// what it created ([`run_verb::run_box_and_commit_to`]). The outcome is as [`run_in_collection`]
+/// gives it for a script verb: the exit code and no text, or a `NOT DONE`.
+#[allow(clippy::too_many_arguments)]
+fn run_a_box_verb(
+    args: &BoxArgs,
+    root: &Path,
+    box_key: &crate::librarian::identity::key::Key,
+    verb: &str,
+    exe: Result<&Path, &str>,
+    json: bool,
+    reason: &mut String,
+    session: &Session,
+) -> Outcome {
+    let exe = match exe {
+        Ok(exe) => exe,
+        Err(why) => return not_done(json, &format!("no codescout binary: {why}")),
+    };
+    let rec = record::Recorder::of(session);
+    let ran = run_verb::run_box_and_commit_to(
+        exe,
+        root,
+        box_key,
+        verb,
+        &args.args,
+        &rec,
+        &mut std::io::stderr(),
+        reason,
+    );
+    match ran {
+        Ok(code) => Outcome {
+            code,
+            stdout: String::new(),
+        },
+        Err(e) => match e.downcast::<run_verb::NotDone>() {
+            Ok(refused) => not_done(json, &refused.0),
+            Err(e) => not_done(json, &one_line(&e)),
         },
     }
 }
