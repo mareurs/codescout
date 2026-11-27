@@ -15,12 +15,12 @@ hash = "f06768c55d11e17e29791ff24fb6c69e68dc3db12306d08c63a480af635a5374"
 
 [[anchors]]
 path = "src/tools/symbol/references_page.rs"
-hash = "b8031ca14fa45e937a2072078e8fb9956a1e02b0c9ac27f981d412092aff587d"
+hash = "8000e72dd5f12a13f33f399b11c5a3be32af1479e559b464a136ebed9aae2170"
 
 [[anchors]]
-path = "docs/boxes/quality/bugs/2026-11-22-four-response-shape-defects-re-checked-from-albert-s-batch.md"
-hash = "08ca5176406d0d11b8f6b5a63a17c705e2abd4f3a3ef626c700b509517c14f9d"
+path = "src/tools/memory/recall_view.rs"
+hash = "415a67f260dcb90417e25a635b87bfde0acb45085989fea5ded43515481ec3a0"
 
 [[anchors]]
-path = "Cargo.toml"
-hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
+path = "src/server/schema_reads_tests.rs"
+hash = "23c6c9f4a18f66469a6f82a21942ce9f776c064e990d7cc02a27088aa2ac921b"
