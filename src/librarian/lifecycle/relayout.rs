@@ -471,14 +471,17 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
             })
             .map(|(a, b)| (a.as_str(), b.as_str()))
             .unwrap_or_default();
-        let (mut out, _) = rewrite_text(&rewriter, &paths, from, to, text, &mut by_hand);
+        // The line the run adds goes in BEFORE the citations are read, so a by-hand line names a line
+        // of the file the run leaves: the operator opens the moved file. The rewriter leaves the
+        // frontmatter alone, so the text it returns is the same either way.
+        let mut src = text.to_string();
         let lifetime = m.old.lifetime.name();
-        match front(&out) {
+        match front(&src) {
             None => by_hand.push((
                 to.to_string(),
                 format!("no frontmatter; add {KEY_LIFETIME}: {lifetime}"),
             )),
-            Some(f) => match top_value(&out, &f, KEY_LIFETIME) {
+            Some(f) => match top_value(&src, &f, KEY_LIFETIME) {
                 Some((_, value)) => {
                     let value = value.trim_matches(['\'', '"']);
                     if value != lifetime {
@@ -493,8 +496,8 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
                 }
                 None => {
                     let line = format!("{KEY_LIFETIME}: {lifetime}");
-                    let has_title = top_value(&out, &f, "title").is_some();
-                    out = insert_line(&out, &f, Some("title"), &line);
+                    let has_title = top_value(&src, &f, "title").is_some();
+                    src = insert_line(&src, &f, Some("title"), &line);
                     if !has_title {
                         by_hand.push((
                             to.to_string(),
@@ -504,6 +507,7 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
                 }
             },
         }
+        let (out, _) = rewrite_text(&rewriter, &paths, from, to, &src, &mut by_hand);
         if out != text {
             plan.readmes.push((to.to_string(), out));
         }
@@ -552,12 +556,14 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
             continue;
         }
         let to = new_path_of(path);
-        let (mut out, count) = rewrite_text(&rewriter, &paths, path, &to, text, &mut by_hand);
+        // As for a readme: the `archived:` line goes in first, so a by-hand line is a line of the
+        // file the run leaves.
+        let mut src = text.to_string();
         if archived.contains(path) {
-            match front(&out) {
-                Some(f) if top_value(&out, &f, KEY_ARCHIVED).is_none() => {
+            match front(&src) {
+                Some(f) if top_value(&src, &f, KEY_ARCHIVED).is_none() => {
                     let line = format!("{KEY_ARCHIVED}: {}", input.today.format("%Y-%m-%d"));
-                    out = insert_line(&out, &f, None, &line);
+                    src = insert_line(&src, &f, None, &line);
                 }
                 Some(_) => {}
                 None => by_hand.push((
@@ -569,6 +575,7 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
                 )),
             }
         }
+        let (out, count) = rewrite_text(&rewriter, &paths, path, &to, &src, &mut by_hand);
         if out != *text {
             plan.rewrites.push(Rewrite {
                 path: to,
