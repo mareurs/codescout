@@ -409,6 +409,15 @@ mod tests {
                 "harness.md § The core verbs does not name `{name}`"
             );
         }
+        let add_a_verb = harness
+            .split("\n## Add a verb")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("harness.md has a section `Add a verb`");
+        assert!(
+            add_a_verb.contains("(the fifteen of the card)"),
+            "harness.md § Add a verb does not say `(the fifteen of the card)`"
+        );
     }
 
     #[test]

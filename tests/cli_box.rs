@@ -7482,6 +7482,8 @@ fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
     assert!(entry.contains("alpha still returns a number."), "{entry}");
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     let after = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    // The decision is made today, so `open since <today>` cannot show that reaffirm moved
+    // status_since; the unit tests in src/memory/intent/decisions.rs cover that.
     assert!(
         after.contains("1 in force, 0 suspect")
             && after.contains(&format!(
