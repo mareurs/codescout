@@ -40,6 +40,7 @@ docs/boxes/quality/albert-feedback/2026-11-17-session-bridge-text-leaves-the-rec
 docs/boxes/quality/albert-feedback/2026-11-17-tree-answers-empty-directory-for-a-missing-path-a-file-max.md	src/this/does/not/exist
 docs/boxes/quality/bugs/2026-11-22-after-merge-worktree-a-main-ledger-carries-the-shadow-s.md	docs/trackers/eval-hub.md
 docs/boxes/quality/bugs/2026-11-22-after-merge-worktree-a-main-ledger-carries-the-shadow-s.md	docs/trackers/solver-probes.md
+docs/boxes/quality/bugs/2026-11-22-after-merge-worktree-a-main-ledger-carries-the-shadow-s.md	src/librarian/tools/merge_worktree.rs
 docs/boxes/quality/bugs/2026-11-22-atomic-write-s-temp-file-then-rename-pattern-is-not-detected.md	docs/trackers/web-ui-fixes-session-log.md
 docs/boxes/quality/bugs/2026-11-22-atomic-write-s-temp-file-then-rename-pattern-is-not-detected.md	scripts/dev.sh
 docs/boxes/quality/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-main-checkout-s.md	src/librarian/tools/artifact_requested_id_tests.rs
@@ -100,6 +101,7 @@ docs/boxes/quality/bugs/2026-11-26-a-failed-output-buffer-lookup-blocks-native-c
 docs/boxes/quality/bugs/2026-11-26-a-hot-view-lib-test-still-expects-a-bare-name-two-boxes-hold.md	docs/boxes/runtime/inbox
 docs/boxes/quality/bugs/2026-11-26-e7c-1-minors-three-test-and-comment-gaps-the-link-argument.md	docs/new.md
 docs/boxes/quality/bugs/2026-11-26-e7c-1-minors-three-test-and-comment-gaps-the-link-argument.md	docs/plan.md
+docs/boxes/quality/bugs/2026-11-27-commit-new-entries-commits-an-entry-while-its-collection.md	docs/boxes/extraction-eval/test-runs/readme.md
 docs/boxes/quality/codex/2026-11-26-codex-code-mode-writes-stay-unknown-after-cold-resume.md	scripts/fmt-mine.sh
 docs/boxes/quality/frictions/2026-11-10-managed-artifact-refusals-lead-with-what-is-allowed-and-end.md	docs/trackers/frictions/index.md
 docs/boxes/quality/frictions/2026-11-10-path-not-found-never-names-an-existing-neighbour.md	src/tools/run_command.rs
@@ -159,6 +161,7 @@ docs/boxes/runtime/context-migration/2026-11-25-box-repoint-rewrites-a-history-s
 docs/boxes/runtime/context-migration/2026-11-25-box-repoint-rewrites-a-history-sentence-and-a-pointer-to-a.md	docs/trackers/windows-platform-support.md
 docs/boxes/runtime/context-migration/2026-11-25-codescout-s-own-prompt-hamsa-audit-log-50-params-rows-53.md	docs/augmentations/docs-trackers-prompt-hamsa-audit-log.yaml
 docs/boxes/runtime/context-migration/2026-11-25-codescout-s-own-prompt-hamsa-audit-log-50-params-rows-53.md	docs/trackers/prompt-hamsa-audit-log.md
+docs/boxes/runtime/context-migration/2026-11-25-doc-move-lists-only-some-citing-files-and-it-does-not-touch.md	.codescout/memories/research/rust-toolchain-upgrade-20261105.anchors.toml
 docs/boxes/runtime/context-migration/2026-11-25-doc-move-lists-only-some-citing-files-and-it-does-not-touch.md	docs/trackers/rust-toolchain-upgrade.md
 docs/boxes/runtime/context-migration/2026-11-25-name-a-ledger-from-the-taxonomy-row-never-from-its-prefix-rc.md	docs/trackers/review-catches.md
 docs/boxes/runtime/context-migration/2026-11-25-prompt-hamsa-move-when-codescout-migrates-its-own-prompt.md	docs/templates/eval-pre-registration.md
@@ -200,6 +203,7 @@ docs/boxes/runtime/runtime/2026-11-23-bundled-move-four-operations-are-still-pen
 docs/boxes/runtime/runtime/2026-11-23-bundled-move-four-operations-are-still-pending-after-the.md	scripts/bump-cache.sh
 docs/boxes/runtime/runtime/2026-11-23-bundled-move-small-residue-in-history-text-comments-and.md	./scripts/fmt-mine.sh
 docs/boxes/runtime/runtime/2026-11-23-bundled-move-the-packaged-includes-gate-has-six-test-rigor.md	scripts/c.sh
+docs/boxes/runtime/runtime/2026-11-24-box-folder-move-review-findings-deferred-at-the-merge-of.md	.codescout/memories/research/python-script-runner-state-20261117.anchors.toml
 docs/boxes/runtime/runtime/2026-11-24-box-template-bundles-review-findings-deferred-at-the-merge.md	.codescout/templates
 docs/boxes/runtime/runtime/2026-11-24-box-templates-lenient-review-findings-deferred-at-the-merge.md	docs/readme.md
 docs/boxes/runtime/runtime/2026-11-24-handoff-2026-11-24-box-template-bundles-the-box-folder-and.md	.codescout/box/templates/client-log
@@ -218,6 +222,8 @@ docs/conventions/project-activation-bootstrap-derivations.md	src/tools/core/emit
 docs/evals/data/2026-09-24-rule-tell/jev-oss-clones-research.md	d16552e9981f521e
 docs/evals/data/2026-09-24-rule-tell/jev-research.md	0517d18ca272e132
 docs/evals/data/2026-09-24-rule-tell/jev-research.md	docs/trackers/local-semantic-evaluator-design.md
+docs/evals/rule-tell-controls.md	docs/adrs/2026-08-27-negative-results-name-their-scope.md
+docs/evals/rule-tell-controls.md	docs/adrs/2026-09-14-a-subagent-is-a-principal.md
 docs/evals/rule-tell-controls.md	docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md
 docs/evals/rule-tell-controls.md	docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md
 docs/evals/rule-tell-detection.md	docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md
