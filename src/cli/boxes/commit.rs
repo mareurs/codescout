@@ -1,12 +1,11 @@
-//! Commit the new entries of a verb run, by a private git index.
+//! Publish box commits from a private Git index and message.
 //!
 //! The dispatcher calls this after a verb exits 0 (spec § 6). It commits only when every condition
 //! holds, and builds the commit from a private index that holds `HEAD` plus the created files and
 //! nothing else, so another session's staged or dirty path can never ride along. Hooks run; there
 //! is no way around them here. Nothing is sent to a remote.
 //!
-//! The only variable added to a `git` child is `GIT_INDEX_FILE`, on the private-index commands.
-//! The environment is not cleared and no interpreter variable is exported.
+//! Hooks see the private index and run in the box's checkout.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -31,15 +30,11 @@ pub enum CommitOutcome {
     /// and the working tree are as before. `paths` are the files the verb reported, deduplicated,
     /// for the session to commit itself.
     NotCommitted { reason: String, paths: Vec<String> },
-    /// No commit of ours exists. For `commit_with`: `git` refused it (a hook said no, for one), or
-    /// it was undone because `HEAD` moved under it; `HEAD` and the shared index are as before and
-    /// the files stay in the working tree, untracked. For `commit_blobs`: the same, or a blob could
-    /// not be staged; nothing was committed or staged, and the records stay. The dispatcher exits
-    /// non-zero.
+    /// No commit was published. The shared index and the verb's files are left alone, and flush
+    /// records stay available to retry. The dispatcher exits non-zero.
     Failed { reason: String, paths: Vec<String> },
-    /// `git commit` succeeded and the step then went wrong (our commit cannot be identified, a
-    /// `git` run could not start, the undo found a later peer commit on top). The commit is in
-    /// the history, so the dispatcher must not call it "not committed" or invite a second run.
+    /// The commit was published and a later check or notification failed. The dispatcher must
+    /// report the published commit so the caller does not repeat the write.
     /// `HEAD` holds the paths that survive in it; for those the shared index was brought in line
     /// (or the command that does it was printed); the working tree is as the verb left it. The
     /// dispatcher exits non-zero.
@@ -86,7 +81,7 @@ impl Git<'_> {
 
     /// [`Git::run`] with `input` on the child's standard input, written from a thread of its own
     /// so a child that writes before it has read everything cannot block the run.
-    fn run_input(&self, args: &[&str], index: Option<&Path>, input: &str) -> Result<Output> {
+    fn run_input(&self, args: &[&str], index: Option<&Path>, input: &[u8]) -> Result<Output> {
         use std::io::Write;
         use std::process::Stdio;
         let mut child = self
@@ -100,7 +95,7 @@ impl Git<'_> {
         std::thread::scope(|s| {
             // A child that exits without reading closes the pipe; `wait_with_output` reports it.
             s.spawn(move || {
-                let _ = stdin.write_all(input.as_bytes());
+                let _ = stdin.write_all(input);
             });
             child.wait_with_output().context("cannot run git")
         })
@@ -245,14 +240,13 @@ fn resolve_head(git: &Git) -> Result<Option<String>> {
         .then(|| String::from_utf8_lossy(&head.stdout).trim().to_string()))
 }
 
-/// The reason when the cheap pre-check finds `HEAD` away from `base`, before the commit starts.
+/// The reason when `HEAD` moves away from the base before publication.
 fn moved_before_commit(base: &str) -> String {
     format!("{HEAD_MOVED} during the commit (it was {base}); nothing was committed")
 }
 
 /// The start of every reason that says `HEAD` moved and nothing was committed: the check against
-/// the judged base in `commit_blobs`, the pre-check before the commit starts, and the undo of a
-/// commit built on a stale `HEAD`. The outcome kinds differ (`NotCommitted`, `Failed`); the one
+/// the judged base in `commit_blobs`, the pre-check, and the guarded ref update. The outcome kinds differ (`NotCommitted`, `Failed`); the one
 /// marker is read by `head_moved`. It is valid on the reasons of those two outcomes only: the
 /// reason of a `CommitStands` (a commit exists) never starts with it.
 pub(super) const HEAD_MOVED: &str = "HEAD moved";
@@ -270,80 +264,214 @@ fn not_the_judged_base(base: &str, head: &str) -> String {
     )
 }
 
-/// Where a commit that `git commit` made stands, relative to the `base` it was built on.
+/// The result of publishing a commit from the private index.
 enum Landed {
     /// Our commit sits directly on `base`.
     OnBase { sha: String },
-    /// It was built on a `HEAD` that moved, and the undo put the peer's tip back.
-    Undone { reason: String },
-    /// Our commit is in the history and something went wrong: it cannot be identified, a `git`
-    /// run could not start, or the undo found a later peer commit on top.
+    /// Git did not publish the prepared commit.
+    Refused { reason: String },
+    /// A warning after publication.
     Stands { reason: String },
 }
 
-/// Find the commit carrying the nonce trailer `nonce` and undo it when it is not built on `base`.
-///
-/// From the first call the commit stands (or may stand): a `git` that cannot start must not read
-/// as "not committed". `HEAD` may by now be a peer's later commit, and `git commit` cannot print
-/// the full id of what it made, so OUR commit is the one carrying the nonce trailer, and only that.
-fn land(git: &Git, base: &str, nonce: &str) -> Landed {
-    let stood = |what: &str, e: anyhow::Error| Landed::Stands {
-        reason: format!("git commit succeeded; then {what} could not run: {e:#}; check git log"),
-    };
-    let log = match git.run(&["log", "-n", "50", "--format=%x01%H%x09%P%n%B"], None) {
-        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
-        Err(e) => return stood("git log", e),
-    };
-    let trailer = format!("{NONCE_KEY}: {nonce}");
-    let ours = log.split('\x01').find_map(|record| {
-        let (head, body) = record.split_once('\n')?;
-        body.lines().any(|l| l.trim_end() == trailer).then(|| {
-            let (sha, parents) = head.split_once('\t').unwrap_or((head, ""));
-            let first_parent = parents.split(' ').next().unwrap_or("");
-            (sha.to_string(), first_parent.to_string())
-        })
-    });
-    let Some((sha, parent)) = ours else {
-        return Landed::Stands {
-            reason: "git commit succeeded but its commit cannot be identified (a hook may have \
-                     rewritten the message); check git log"
-                .into(),
-        };
-    };
-    if parent == base {
-        return Landed::OnBase { sha };
+/// Git prints paths and identities using the host's byte encoding.
+fn git_os_str(bytes: &[u8]) -> Result<&std::ffi::OsStr> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::ffi::OsStr::from_bytes(bytes))
     }
-    // Built on a HEAD that moved after the private index was read: the tree lacks the peer's
-    // work. Put the peer's tip back, only while HEAD is still our commit.
-    let undo = match git.run(
-        &[
-            "update-ref",
-            "-m",
-            "codescout box: undo a commit built on a stale HEAD",
-            "HEAD",
-            &parent,
-            &sha,
-        ],
-        None,
-    ) {
-        Ok(out) => out,
-        Err(e) => return stood("the undo", e),
-    };
-    if undo.status.success() {
-        return Landed::Undone {
-            reason: format!(
-                "{HEAD_MOVED} during the commit (expected parent {base}, found {parent}); \
-                 commit {sha} was undone"
-            ),
-        };
+    #[cfg(not(unix))]
+    {
+        Ok(std::ffi::OsStr::new(std::str::from_utf8(bytes)?))
     }
-    let outcome = not_undone(git, base, &parent, &sha, &said(&undo));
-    Landed::Stands {
-        reason: format!(
-            "the commit was built on a HEAD that moved (expected parent {base}, found {parent}); \
-             commit {sha} was {outcome}"
+}
+
+/// Publish an immutable commit prepared from a private index and message. Hooks run in the
+/// caller's checkout, so they see its ordinary configuration and Git state.
+fn commit_index(
+    git: &Git,
+    index: &Path,
+    base: &str,
+    tree: &str,
+    message: &str,
+    nonce: &str,
+) -> Result<Landed> {
+    let refused = |reason| Ok(Landed::Refused { reason });
+    let failed_step = |step, out: &Output| refused(format!("{step}: {}", said(out)));
+
+    // A box commit must not consume or advance another operation's sequencer state.
+    let git_dir = git.run(&["rev-parse", "--absolute-git-dir"], None)?;
+    if !git_dir.status.success() {
+        return failed_step("cannot resolve the checkout's Git directory", &git_dir);
+    }
+    let path = git_dir
+        .stdout
+        .strip_suffix(b"\n")
+        .unwrap_or(&git_dir.stdout);
+    #[cfg(windows)]
+    let path = path.strip_suffix(b"\r").unwrap_or(path);
+    let git_dir = Path::new(git_os_str(path)?);
+    for name in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+    ] {
+        if git_dir.join(name).try_exists()? {
+            return refused(format!(
+                "git commit refused: a Git operation is in progress ({name})"
+            ));
+        }
+    }
+    if resolve_head(git)?.as_deref() != Some(base) {
+        return refused(moved_before_commit(base));
+    }
+
+    // Git's porcelain exports this effective author to all commit hooks.
+    let author = git.run(&["var", "GIT_AUTHOR_IDENT"], None)?;
+    if !author.status.success() {
+        return failed_step("git cannot determine the commit author", &author);
+    }
+    let ident = author.stdout.trim_ascii_end();
+    let email_end = ident
+        .windows(2)
+        .rposition(|pair| pair == b"> ")
+        .context("git var returned an invalid author identity")?;
+    let email_start = ident[..email_end]
+        .windows(2)
+        .rposition(|pair| pair == b" <")
+        .context("git var returned an invalid author identity")?;
+    let author_date = format!("@{}", std::str::from_utf8(&ident[email_end + 2..])?);
+    let author_env = [
+        ("GIT_AUTHOR_NAME", git_os_str(&ident[..email_start])?),
+        (
+            "GIT_AUTHOR_EMAIL",
+            git_os_str(&ident[email_start + 2..email_end])?,
         ),
+        ("GIT_AUTHOR_DATE", std::ffi::OsStr::new(&author_date)),
+    ];
+
+    let message_path = index.with_file_name("commit-message");
+    std::fs::write(&message_path, message).context("cannot write the private commit message")?;
+    let hook_command = |hook| {
+        let mut cmd = git.command(&["hook", "run", "--ignore-missing", hook], Some(index));
+        cmd.env("GIT_EDITOR", ":").envs(author_env);
+        cmd
+    };
+    for hook in ["pre-commit", "prepare-commit-msg", "commit-msg"] {
+        let mut cmd = hook_command(hook);
+        if hook != "pre-commit" {
+            cmd.arg("--").arg(&message_path);
+        }
+        if hook == "prepare-commit-msg" {
+            cmd.arg("message");
+        }
+        let out = cmd
+            .output()
+            .with_context(|| format!("cannot run {hook} hook"))?;
+        if !out.status.success() {
+            return refused(format!("git commit refused: {hook} hook\n{}", said(&out)));
+        }
     }
+
+    let staged = git.run(&["write-tree"], Some(index))?;
+    if !staged.status.success() {
+        return failed_step("git write-tree failed after the commit hooks", &staged);
+    }
+    if staged.stdout.trim_ascii() != tree.as_bytes() {
+        return refused("git commit refused: a commit hook changed the prepared tree".into());
+    }
+
+    let message = std::fs::read(&message_path).context("cannot read the private commit message")?;
+    let cleanup = git.run(&["config", "--get", "commit.cleanup"], None)?;
+    if !cleanup.status.success() && cleanup.status.code() != Some(1) {
+        return failed_step("cannot read commit.cleanup", &cleanup);
+    }
+    let message = match cleanup.stdout.trim_ascii() {
+        b"verbatim" => message,
+        mode @ (b"" | b"default" | b"whitespace" | b"strip" | b"scissors") => {
+            let args: &[&str] = if mode == b"strip" {
+                &["stripspace", "--strip-comments"]
+            } else {
+                &["stripspace"]
+            };
+            let cleaned = git.run_input(args, None, &message)?;
+            if !cleaned.status.success() {
+                return failed_step("git stripspace failed", &cleaned);
+            }
+            cleaned.stdout
+        }
+        other => {
+            return refused(format!(
+                "invalid commit.cleanup: {}",
+                String::from_utf8_lossy(other)
+            ))
+        }
+    };
+    if message.is_empty() {
+        return refused("git commit refused: empty commit message".into());
+    }
+    std::fs::write(&message_path, &message).context("cannot write the cleaned commit message")?;
+
+    let sign = git.run(&["config", "--type=bool", "--get", "commit.gpgsign"], None)?;
+    if !sign.status.success() && sign.status.code() != Some(1) {
+        return failed_step("cannot read commit.gpgsign", &sign);
+    }
+    let mut commit = git.command(&["commit-tree", tree, "-p", base, "-F"], Some(index));
+    commit.arg(&message_path).envs(author_env);
+    if sign.stdout.trim_ascii() == b"true" {
+        commit.arg("-S");
+    }
+    let out = commit.output().context("cannot run git commit-tree")?;
+    if !out.status.success() {
+        return failed_step("git commit-tree refused", &out);
+    }
+    let sha = std::str::from_utf8(&out.stdout)?.trim();
+
+    let subject = message
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    let reflog = format!("commit: {}", String::from_utf8_lossy(subject));
+    let published = git
+        .command(
+            &["update-ref", "-m", &reflog, "HEAD", sha, base],
+            Some(index),
+        )
+        .envs(author_env)
+        .output()
+        .context("cannot run git update-ref")?;
+    if !published.status.success() {
+        if matches!(resolve_head(git), Ok(Some(head)) if head != base) {
+            return refused(moved_before_commit(base));
+        }
+        return failed_step("git update-ref refused", &published);
+    }
+
+    // Post-commit hooks are notifications and cannot veto a commit which already exists.
+    #[cfg(test)]
+    if let Some(before) = git.before {
+        before("published");
+    }
+    if let Err(e) = hook_command("post-commit").output() {
+        return Ok(Landed::Stands {
+            reason: format!("git committed {sha}, but the post-commit hook could not run: {e}"),
+        });
+    }
+    let trailer = format!("{NONCE_KEY}: {nonce}");
+    if !message
+        .split(|byte| *byte == b'\n')
+        .any(|line| line.trim_ascii_end() == trailer.as_bytes())
+    {
+        return Ok(Landed::Stands {
+            reason: format!("git committed {sha}, but a hook removed the box run trailer"),
+        });
+    }
+    Ok(Landed::OnBase {
+        sha: sha.to_string(),
+    })
 }
 
 /// The files `run` created, each once, in order.
@@ -492,20 +620,12 @@ fn commit_with(
         })
     };
 
-    // Cheap pre-check; it narrows the window, the check after the commit closes it.
-    if resolve_head(git)?.as_deref() != Some(base.as_str()) {
-        return failed(moved_before_commit(&base));
-    }
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let msg = message(key, verb, &paths, &nonce);
-    let committed = step(&["commit", "-m", &msg])?;
-    if !committed.status.success() {
-        return failed(format!("git commit refused: {}", said(&committed)));
-    }
-
-    let sha = match land(git, &base, &nonce) {
+    let written = std::str::from_utf8(&written.stdout)?.trim();
+    let sha = match commit_index(git, &index, &base, written, &msg, &nonce)? {
         Landed::OnBase { sha } => sha,
-        Landed::Undone { reason } => return failed(reason),
+        Landed::Refused { reason } => return failed(reason),
         Landed::Stands { reason } => return stands(reason),
     };
 
@@ -528,14 +648,13 @@ pub struct StagedBlob {
 /// Commit `staged` in one commit, built from a private index that holds `HEAD` plus those paths at
 /// their recorded blobs. The blob is staged by id, never the file on disk, so a writer that skips
 /// the lock cannot slip bytes in between the check and the commit; a path whose blob is
-/// `Blob::Absent` is removed. The same base, nonce trailer and undo as `commit_with` protect the
-/// commit from a peer's commit on the same branch.
+/// `Blob::Absent` is removed. Both commit modes publish only if `HEAD` still names the base.
 ///
 /// `base` is the commit the caller judged the paths against. When `HEAD` is not `base`, nothing is
 /// committed: the outcome is `NotCommitted` with a reason for which [`head_moved`] holds.
 ///
 /// The message is `subject`, `body`, then the trailers: `Co-Authored-Session-Id` once for each
-/// distinct non-empty entry of `co_authors`, and the nonce trailer that names the commit. The
+/// distinct non-empty entry of `co_authors`, and the box run trailer. The
 /// `Session-Id` trailer is added by the repository's own hooks.
 ///
 /// Paths are relative to the folder `git` runs in. The shared index is brought in line, by blob id
@@ -672,20 +791,12 @@ pub(super) fn commit_blobs(
         })
     };
 
-    if resolve_head(git)?.as_deref() != Some(base.as_str()) {
-        return failed(moved_before_commit(&base));
-    }
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let msg = batch_message(subject, body, &who, &nonce);
-    // The message goes in on stdin: one argument is capped at 128 KiB, and a body that lists
-    // hundreds of paths can pass that.
-    let committed = git.run_input(&["commit", "-F", "-"], Some(&index), &msg)?;
-    if !committed.status.success() {
-        return failed(format!("git commit refused: {}", said(&committed)));
-    }
-    let sha = match land(git, &base, &nonce) {
+    let written = std::str::from_utf8(&written.stdout)?.trim();
+    let sha = match commit_index(git, &index, &base, written, &msg, &nonce)? {
         Landed::OnBase { sha } => sha,
-        Landed::Undone { reason } => return failed(reason),
+        Landed::Refused { reason } => return failed(reason),
         Landed::Stands { reason } => return stands(reason),
     };
     let kept = plan.still_in_head(git);
@@ -876,129 +987,6 @@ fn quote_path(p: &str) -> String {
     format!("'{}'", p.replace('\'', "'\\''"))
 }
 
-/// The text for a commit of ours that stands on top of a peer's commit (`parent`) because the undo
-/// found a later peer commit on the tip, so nothing was rewound. Names the peer commits whose
-/// changes ours reverts and the commands that put those changes back.
-fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> String {
-    let range = format!("{base}..{parent}");
-    let peers = match git.run(&["log", "--format=%h", &range], None) {
-        Ok(out) if out.status.success() => {
-            let listed = String::from_utf8_lossy(&out.stdout)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            (!listed.is_empty()).then_some(listed)
-        }
-        _ => None,
-    }
-    .unwrap_or_else(|| parent[..parent.len().min(12)].to_string());
-    // `-z` keeps odd names unquoted; `--no-renames` lists a rename as a delete plus an add, so the
-    // old path our commit re-added is named. The output is read as bytes: a name that is not UTF-8
-    // cannot be written into a command, so the whole list is refused and none is named in part.
-    let diff = ["diff", "-z", "--name-only", "--no-renames"];
-    let list = || -> Option<Vec<String>> {
-        let mut args: Vec<&str> = diff.to_vec();
-        args.push("--relative");
-        args.extend([base, parent]);
-        let out = git.run(&args, None).ok().filter(|o| o.status.success())?;
-        out.stdout
-            .split(|b| *b == 0)
-            .filter(|p| !p.is_empty())
-            .map(|p| String::from_utf8(p.to_vec()).ok())
-            .collect()
-    };
-    let Some(listed) = list() else {
-        return format!(
-            "NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. the paths \
-             of that commit could not be listed: run git diff --name-only {base} {parent}"
-        );
-    };
-    if listed.is_empty() {
-        // The diff ran and found nothing: the peer commits changed no path.
-        return format!(
-            "NOT undone ({why}); commit {sha} sits on top of {peers}, which changed no path, so it \
-             reverts nothing; a commit is not needed"
-        );
-    }
-    // A box root below the repository top lists only the paths under it; the rest is counted.
-    // The names are only counted, so a name that is not UTF-8 counts as one like any other.
-    // Needs git 2.28 or later (the `--no-relative` option); on a git that does not know it the call
-    // fails and the count falls back to the `could not be counted` note.
-    let full = {
-        let mut args: Vec<&str> = diff.to_vec();
-        args.push("--no-relative");
-        args.extend([base, parent]);
-        git.run(&args, None)
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| {
-                o.stdout
-                    .split(|b| *b == 0)
-                    .filter(|p| !p.is_empty())
-                    .count()
-            })
-    };
-    let outside = full.map(|all| all.saturating_sub(listed.len()));
-    // A path the peer commit deleted is not in `parent`: `git restore --source` would fail on it.
-    let (present, deleted): (Vec<String>, Vec<String>) = listed.into_iter().partition(|p| {
-        git.succeeds(&["cat-file", "-e", &format!("{parent}:./{p}")], None)
-            .unwrap_or(true)
-    });
-    let quoted = |ps: &[String]| {
-        ps.iter()
-            .map(|p| quote_path(p))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    // The commit comes last and names every path, so a deletion staged by `git rm` is committed with
-    // the restored files and a peer's other staged files stay out.
-    let mut steps = Vec::new();
-    if !present.is_empty() {
-        steps.push(format!(
-            "git --literal-pathspecs restore --source {parent} --staged --worktree -- {}",
-            quoted(&present)
-        ));
-    }
-    if !deleted.is_empty() {
-        steps.push(format!(
-            "git --literal-pathspecs rm -q --ignore-unmatch -- {}",
-            quoted(&deleted)
-        ));
-    }
-    let all: Vec<String> = present.iter().chain(&deleted).cloned().collect();
-    steps.push(format!(
-        "git --literal-pathspecs commit -m \"restore the changes of {peers}\" -- {}",
-        quoted(&all)
-    ));
-    let mut notes = Vec::new();
-    if !present.is_empty() {
-        notes.push(
-            "The restore replaces your working-tree copy of the restored paths with the copy in \
-             the peer commit."
-                .to_string(),
-        );
-    }
-    if !deleted.is_empty() {
-        notes.push("The peer deleted the paths of the git rm step.".to_string());
-    }
-    match outside {
-        Some(0) => {}
-        Some(n) => notes.push(format!(
-            "{n} more changed paths are outside this folder; list them with git diff \
-             --name-only {base} {parent}."
-        )),
-        None => notes.push(format!(
-            "Paths outside this folder could not be counted; list them with git diff \
-             --name-only {base} {parent}."
-        )),
-    }
-    format!(
-        "NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. Repair: {}. {}",
-        steps.join("; "),
-        notes.join(" ")
-    )
-}
-
 const SHARED_INDEX_TRIES: u32 = 5;
 const SHARED_INDEX_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -1133,8 +1121,12 @@ pub(super) mod tests {
     }
 
     pub(in crate::cli::boxes) fn repo_with_readme(readme_text: &str) -> T {
+        repo_with_readme_at(tempfile::tempdir().unwrap(), readme_text)
+    }
+
+    fn repo_with_readme_at(repo: tempfile::TempDir, readme_text: &str) -> T {
         let t = T {
-            repo: tempfile::tempdir().unwrap(),
+            repo,
             home: tempfile::tempdir().unwrap(),
         };
         t.g(&["init", "-q", "-b", "main"]);
@@ -1142,7 +1134,13 @@ pub(super) mod tests {
         t.g(&["config", "user.email", "t@example.com"]);
         t.g(&["config", "commit.gpgsign", "false"]);
         let hooks = t.repo.path().join(".git/hooks");
-        t.g(&["config", "core.hooksPath", hooks.to_str().unwrap()]);
+        let configured = t
+            .git()
+            .command(&["config", "core.hooksPath"], None)
+            .arg(hooks)
+            .output()
+            .unwrap();
+        assert!(configured.status.success(), "{}", said(&configured));
         t.write(&format!("{DIR}/readme.md"), readme_text);
         t.write(&format!("{DIR}/old.md"), "old\n");
         t.write("other.txt", "one\n");
@@ -1247,7 +1245,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn commit_blobs_sends_a_message_longer_than_one_argument_on_stdin() {
+    fn commit_blobs_accepts_a_message_longer_than_one_argument() {
         let t = repo(true);
         let path = format!("{DIR}/old.md");
         let staged = [id_of(&t, "recorded\n", &path)];
@@ -1334,14 +1332,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn commit_blobs_undoes_a_commit_built_on_a_moved_head() {
+    fn commit_blobs_does_not_publish_if_head_moves() {
         let t = repo(true);
         let path = format!("{DIR}/old.md");
         let staged = [id_of(&t, "recorded\n", &path)];
         t.write("peer.txt", "peer\n");
         let peer = std::cell::Cell::new(false);
         let inject = |first: &str| {
-            if first == "commit" && !peer.replace(true) {
+            if first == "update-ref" && !peer.replace(true) {
                 t.g(&["add", "peer.txt"]);
                 t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
             }
@@ -1355,7 +1353,7 @@ pub(super) mod tests {
             panic!("{out:?}");
         };
         assert!(reason.contains("HEAD moved"), "{reason}");
-        assert!(reason.contains("was undone"), "{reason}");
+        assert!(reason.contains("nothing was committed"), "{reason}");
         assert_eq!(t.g(&["rev-list", "--count", "HEAD"]), "2");
         assert_eq!(t.g(&["log", "-1", "--format=%s"]), "peer");
         assert_eq!(t.g(&["show", &format!("HEAD:{path}")]), "old");
@@ -1410,14 +1408,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn commit_blobs_finds_its_own_commit_by_the_nonce_under_a_peer_commit_with_the_same_subject() {
+    fn commit_blobs_reports_its_own_sha_under_a_peer_commit_with_the_same_subject() {
         let t = repo(true);
         let path = format!("{DIR}/old.md");
         let staged = [id_of(&t, "recorded\n", &path)];
         t.write("peer.txt", "peer\n");
         let peer = std::cell::Cell::new(false);
         let inject = |first: &str| {
-            if first == "log" && !peer.replace(true) {
+            if first == "published" && !peer.replace(true) {
                 t.g(&["add", "peer.txt"]);
                 t.g(&["commit", "-q", "-m", "docs(box): flush l", "--", "peer.txt"]);
             }
@@ -1532,7 +1530,7 @@ pub(super) mod tests {
         // After our commit, before the lookup: a peer commit changes `old.md` and brings back
         // `other.txt`, which ours removed. The shared index then holds the peer's entries.
         let inject = |first: &str| {
-            if first == "log" && !peer.replace(true) {
+            if first == "published" && !peer.replace(true) {
                 t.write(&changed, "peer version\n");
                 t.write("other.txt", "back\n");
                 t.g(&["add", &changed, "other.txt"]);
@@ -1571,7 +1569,7 @@ pub(super) mod tests {
         let CommitOutcome::CommitStands { reason, paths } = out else {
             panic!("{out:?}");
         };
-        assert!(reason.contains("cannot be identified"), "{reason}");
+        assert!(reason.contains("removed the box run trailer"), "{reason}");
         assert_eq!(paths, vec![path.clone(), "other.txt".to_string()]);
         assert_eq!(t.g(&["log", "-1", "--format=%s"]), "rewritten");
         assert_eq!(t.g(&["rev-list", "--count", "HEAD"]), "2");
@@ -1590,7 +1588,7 @@ pub(super) mod tests {
         let peer = std::cell::Cell::new(false);
         // A peer commit brings `other.txt` back after ours removed it.
         let inject = |first: &str| {
-            if first == "log" && !peer.replace(true) {
+            if first == "published" && !peer.replace(true) {
                 t.write("other.txt", "back\n");
                 t.g(&["add", "other.txt"]);
                 t.g(&["commit", "-q", "-m", "peer", "--", "other.txt"]);
@@ -1616,7 +1614,7 @@ pub(super) mod tests {
         let peer = std::cell::Cell::new(false);
         // After our commit, before the lookup: a peer commit deletes `old.md` from the tip.
         let inject = |first: &str| {
-            if first == "log" && !peer.replace(true) {
+            if first == "published" && !peer.replace(true) {
                 t.g(&["rm", "-q", "--cached", &path]);
                 t.g(&["commit", "-q", "-m", "peer deletes"]);
             }
@@ -1928,10 +1926,9 @@ pub(super) mod tests {
         let entry = new_entry(&t, "n.md");
         t.write("peer.txt", "peer\n");
         let peer = std::cell::Cell::new(false);
-        // The peer commits `peer.txt` right before our `git commit` starts, after the private index
-        // was built from the old tip: the window the commit of the private index has.
+        // Advance HEAD immediately before our guarded ref update.
         let inject = |first: &str| {
-            if first == "commit" && !peer.replace(true) {
+            if first == "update-ref" && !peer.replace(true) {
                 t.g(&["add", "peer.txt"]);
                 t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
             }
@@ -1945,7 +1942,7 @@ pub(super) mod tests {
             panic!("{out:?}");
         };
         assert!(reason.contains("HEAD moved"), "{reason}");
-        assert!(reason.contains("was undone"), "{reason}");
+        assert!(reason.contains("nothing was committed"), "{reason}");
         assert_eq!(t.g(&["rev-list", "--count", "HEAD"]), "2");
         // The tip is the peer's commit with its file intact, and the entry is untracked.
         assert_eq!(t.g(&["log", "-1", "--format=%s"]), "peer");
@@ -1965,6 +1962,135 @@ pub(super) mod tests {
         std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         #[cfg(unix)] // `from_mode` exists only on unix
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn box_commit_checks_git_operations_in_non_utf8_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"repo-\xff\n"));
+        std::fs::create_dir(&parent).unwrap();
+        let t = repo_with_readme_at(tempfile::tempdir_in(parent).unwrap(), &readme(true));
+        let base = t.g(&["rev-parse", "HEAD"]);
+        let marker = t.repo.path().join(".git/MERGE_HEAD");
+        std::fs::write(&marker, format!("{base}\n")).unwrap();
+        let entry = new_entry(&t, "n.md");
+
+        let out = t.commit(&[&entry], &[]);
+
+        let CommitOutcome::Failed { reason, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("MERGE_HEAD"), "{reason}");
+        assert_eq!(t.g(&["rev-parse", "HEAD"]), base);
+
+        std::fs::remove_file(marker).unwrap();
+        let out = t.commit(&[&entry], &[]);
+        assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_commit_hook_cannot_change_the_prepared_tree() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        let before = t.state();
+        hook(
+            &t,
+            "pre-commit",
+            "git update-index --force-remove -- other.txt",
+        );
+
+        let out = t.commit(&[&entry], &[]);
+
+        let CommitOutcome::Failed { reason, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert!(
+            reason.contains("a commit hook changed the prepared tree"),
+            "{reason}"
+        );
+        assert_eq!(t.state(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configured_signing_failure_refuses_to_publish() {
+        let t = repo(true);
+        t.g(&["config", "commit.gpgsign", "true"]);
+        t.g(&["config", "gpg.program", "/codescout-test-no-such-signer"]);
+        let entry = new_entry(&t, "n.md");
+        let before = t.state();
+
+        let out = t.commit(&[&entry], &[]);
+
+        let CommitOutcome::Failed { reason, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("sign"), "{reason}");
+        assert_eq!(t.state(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn box_commits_leave_the_checkout_commit_message_alone() {
+        for flush in [false, true] {
+            let t = repo(true);
+            let shared_message = t.repo.path().join(".git/COMMIT_EDITMSG");
+            std::fs::write(&shared_message, "a separate commit's message\n").unwrap();
+            hook(
+                &t,
+                "prepare-commit-msg",
+                "test \"$2\" = message || exit 1\nprintf 'Session-Id: box-test\\n' >> \"$1\"",
+            );
+            hook(
+                &t,
+                "pre-commit",
+                "test \"$GIT_AUTHOR_NAME\" = t && test \"$GIT_AUTHOR_EMAIL\" = t@example.com && printf '%s\\n' \"$GIT_AUTHOR_DATE\" > hook-author-date",
+            );
+            hook(&t, "post-commit", "git rev-parse HEAD > published-head");
+            let entry = new_entry(&t, "n.md");
+            t.write("peer.txt", "peer\n");
+            t.g(&["add", "peer.txt"]);
+
+            let result = if flush {
+                let staged = [id_of(&t, "recorded entry\n", &entry)];
+                commit_blobs_by(&t.git(), &staged, &[]).unwrap()
+            } else {
+                t.commit(&[&entry], &[])
+            };
+
+            let CommitOutcome::Committed { sha, ref paths } = result else {
+                panic!("{result:?}");
+            };
+            assert_eq!(paths, std::slice::from_ref(&entry));
+            assert_eq!(sha, t.g(&["rev-parse", "HEAD"]));
+            assert_eq!(t.g(&["show", "--name-only", "--format=", &sha]), entry);
+            assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "peer.txt");
+            assert_eq!(
+                std::fs::read_to_string(t.repo.path().join("published-head"))
+                    .unwrap()
+                    .trim(),
+                sha
+            );
+            let author_date =
+                std::fs::read_to_string(t.repo.path().join("hook-author-date")).unwrap();
+            assert_eq!(
+                author_date.split_once(' ').unwrap().0,
+                format!("@{}", t.g(&["log", "-1", "--format=%at"]))
+            );
+            let message = t.g(&["log", "-1", "--format=%B"]);
+            assert!(message.contains("Session-Id: box-test"), "{message}");
+            assert!(message.contains("Codescout-Box-Run: "), "{message}");
+            assert_eq!(
+                std::fs::read_to_string(&shared_message).unwrap(),
+                "a separate commit's message\n",
+                "flush={flush}"
+            );
+        }
     }
 
     #[test]
@@ -1995,7 +2121,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_hook_that_rewrites_the_message_makes_the_commit_unidentifiable_and_it_stays() {
+    fn a_hook_that_removes_the_nonce_leaves_the_commit_published() {
         let t = repo(true);
         hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
         let entry = new_entry(&t, "n.md");
@@ -2003,9 +2129,8 @@ pub(super) mod tests {
         let CommitOutcome::CommitStands { reason, .. } = out else {
             panic!("{out:?}");
         };
-        assert!(reason.contains("cannot be identified"), "{reason}");
-        assert!(reason.contains("check git log"), "{reason}");
-        // Its parent is the base, so nothing was undone: the commit is the tip.
+        assert!(reason.contains("removed the box run trailer"), "{reason}");
+        assert!(reason.contains(&t.g(&["rev-parse", "HEAD"])), "{reason}");
         assert_eq!(t.g(&["log", "-1", "--format=%s"]), "rewritten");
         assert_eq!(t.g(&["rev-list", "--count", "HEAD"]), "2");
         // The shared index was brought in line: the entry is tracked and clean, not `D ` + `??`.
@@ -2031,7 +2156,7 @@ pub(super) mod tests {
         // After our commit, before the lookup: a peer's commit with the very same subject lands on
         // top. It is the newest commit with that subject, so a lookup by subject would name it.
         let inject = |first: &str| {
-            if first == "log" && !peer.replace(true) {
+            if first == "published" && !peer.replace(true) {
                 t.g(&["add", "peer.txt"]);
                 t.g(&[
                     "commit",
@@ -2057,61 +2182,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_undo_is_a_compare_and_swap_and_does_not_rewind_a_later_peer_commit() {
-        let t = repo(true);
-        let entry = new_entry(&t, "n.md");
-        t.write("peer.txt", "peer\n");
-        t.write("peer2.txt", "peer2\n");
-        let state = std::cell::Cell::new(0);
-        let inject = |first: &str| {
-            if first == "commit" && state.get() == 0 {
-                state.set(1);
-                t.g(&["add", "peer.txt"]);
-                t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
-            }
-            // Right before the undo: a second peer commit lands on top of our stale commit.
-            if first == "log" && state.get() == 1 {
-                state.set(2);
-                t.g(&["add", "peer2.txt"]);
-                t.g(&["commit", "-q", "-m", "peer two", "--", "peer2.txt"]);
-            }
-        };
-        let git = Git {
-            before: Some(&inject),
-            ..t.git()
-        };
-        let count = { t.g(&["rev-list", "--count", "HEAD"]) };
-        let base = t.g(&["rev-parse", "HEAD"]);
-        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
-        let CommitOutcome::CommitStands { reason, .. } = out else {
-            panic!("{out:?}");
-        };
-        assert!(reason.contains("NOT undone"), "{reason}");
-        // The message says what to do: the peer commits that are reverted, and the repair that
-        // restores the peer's paths from the first of them.
-        let parent = t.g(&["rev-parse", "HEAD~2"]);
-        let short = t.g(&["log", "--format=%h", &format!("{base}..{parent}")]);
-        assert_eq!(short.lines().count(), 1, "{short}");
-        assert!(
-            reason.contains(&format!("reverts the changes of {short} on the tip")),
-            "{reason}"
-        );
-        assert!(
-            reason.contains(&format!(
-                "git --literal-pathspecs restore --source {parent} --staged --worktree -- 'peer.txt'; git --literal-pathspecs commit -m \"restore the changes of {short}\" -- 'peer.txt'. The restore replaces your working-tree copy of the restored paths with the copy in the peer commit."
-            )),
-            "{reason}"
-        );
-        assert!(!reason.contains("git checkout"), "{reason}");
-        assert_eq!(t.g(&["log", "-1", "--format=%s"]), "peer two");
-        // base + peer + ours + peer two.
-        assert_eq!(
-            t.g(&["rev-list", "--count", "HEAD"]),
-            (count.parse::<u32>().unwrap() + 3).to_string()
-        );
-    }
-
-    #[test]
     fn a_stand_whose_path_is_gone_from_head_lists_it_nowhere() {
         let t = repo(true);
         hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
@@ -2120,7 +2190,7 @@ pub(super) mod tests {
         // After our commit, before the lookup: a peer commit deletes the entry from the tip. Our
         // commit still stands (its parent is the base), but `HEAD` no longer holds the entry.
         let inject = |first: &str| {
-            if first == "log" && !peer.replace(true) {
+            if first == "published" && !peer.replace(true) {
                 t.g(&["add", &entry]);
                 t.g(&["rm", "-q", "--cached", &entry]);
                 t.g(&["commit", "-q", "-m", "peer deletes the entry"]);
@@ -2134,92 +2204,11 @@ pub(super) mod tests {
         let CommitOutcome::CommitStands { reason, paths } = out else {
             panic!("{out:?}");
         };
-        assert!(reason.contains("cannot be identified"), "{reason}");
+        assert!(reason.contains("removed the box run trailer"), "{reason}");
         assert!(paths.is_empty(), "{paths:?}");
         // No path was staged for a file that no commit holds, and the file is still on disk.
         assert_eq!(t.g(&["ls-files", "--", &entry]), "");
         assert!(t.repo.path().join(&entry).is_file());
-    }
-
-    #[test]
-    fn the_repair_text_quotes_paths_and_says_what_to_do_about_a_deleted_one() {
-        let t = repo(true);
-        let entry = new_entry(&t, "n.md");
-        let odd = "my peer's file.txt";
-        let gone = format!("{DIR}/old.md");
-        // Names that `git diff --name-only` C-quotes, and a file the peer renames.
-        let accent = "caf\u{e9}.txt";
-        let dq = "q\"uote.txt";
-        t.write("ren.txt", "r\n");
-        t.g(&["add", "ren.txt"]);
-        t.g(&["commit", "-q", "-m", "ren"]);
-        t.write(odd, "peer\n");
-        t.write(accent, "peer\n");
-        t.write(dq, "peer\n");
-        t.write("peer2.txt", "peer2\n");
-        let state = std::cell::Cell::new(0);
-        let inject = |first: &str| {
-            // One peer commit adds odd names, renames a tracked file and deletes another, right
-            // before ours.
-            if first == "commit" && state.get() == 0 {
-                state.set(1);
-                t.g(&["add", odd, accent, dq]);
-                t.g(&["mv", "ren.txt", "renamed.txt"]);
-                t.g(&["rm", "-q", &gone]);
-                t.g(&["commit", "-q", "-m", "peer"]);
-            }
-            // Then a second peer commit lands on top of ours, so the undo is refused.
-            if first == "log" && state.get() == 1 {
-                state.set(2);
-                t.g(&["add", "peer2.txt"]);
-                t.g(&["commit", "-q", "-m", "peer two", "--", "peer2.txt"]);
-            }
-        };
-        let git = Git {
-            before: Some(&inject),
-            ..t.git()
-        };
-        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
-        let CommitOutcome::CommitStands { reason, .. } = out else {
-            panic!("{out:?}");
-        };
-        assert!(reason.contains("NOT undone"), "{reason}");
-        let parent = t.g(&["rev-parse", "HEAD~2"]);
-        let restore =
-            format!("git --literal-pathspecs restore --source {parent} --staged --worktree -- ");
-        let rm = "git --literal-pathspecs rm -q --ignore-unmatch -- ";
-        let at = |needle: &str| {
-            reason
-                .find(needle)
-                .unwrap_or_else(|| panic!("{needle}: {reason}"))
-        };
-        let restore_at = at(&restore);
-        let rm_at = at(rm);
-        // The commit is the last step, after the restore and after the removals.
-        assert!(
-            restore_at < rm_at && rm_at < at("git --literal-pathspecs commit -m"),
-            "{reason}"
-        );
-        assert!(!reason.contains("then commit"), "{reason}");
-        assert!(!reason.contains("peer's"), "{reason}");
-        let restored = &reason[restore_at..rm_at];
-        for p in [
-            "'my peer'\\''s file.txt'",
-            "'caf\u{e9}.txt'",
-            "'q\"uote.txt'",
-            "'renamed.txt'",
-        ] {
-            assert!(restored.contains(p), "{p} not restored: {reason}");
-        }
-        // The peer's rename deleted `ren.txt`, which our commit re-added: it is removed, not restored.
-        let removed = &reason[rm_at..];
-        assert!(removed.contains("'ren.txt'"), "{reason}");
-        assert!(removed.contains(&format!("'{gone}'")), "{reason}");
-        assert!(
-            removed.contains("The peer deleted the paths of the git rm step."),
-            "{reason}"
-        );
-        assert!(!reason.contains("\\303"), "{reason}");
     }
 
     #[cfg(unix)] // the git wrapper is made executable with a unix mode
@@ -2227,8 +2216,7 @@ pub(super) mod tests {
     fn a_git_that_stops_working_after_the_commit_does_not_read_as_not_committed() {
         let t = repo(true);
         let entry = new_entry(&t, "n.md");
-        // `git` on the child's PATH is a wrapper of the real one; the hook deletes it right before
-        // the lookup of the commit, so that run cannot start.
+        // Remove the Git wrapper after publication, before the post-commit notification.
         let real = Command::new("sh")
             .args(["-c", "command -v git"])
             .output()
@@ -2239,7 +2227,7 @@ pub(super) mod tests {
         std::fs::write(&wrapper, format!("#!/bin/sh\nexec {real} \"$@\"\n")).unwrap();
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
         let inject = |first: &str| {
-            if first == "log" {
+            if first == "published" {
                 let _ = std::fs::remove_file(&wrapper);
             }
         };
@@ -2251,10 +2239,10 @@ pub(super) mod tests {
             panic!("{out:?}");
         };
         assert!(
-            reason.contains("git commit succeeded; then git log could not run"),
+            reason.contains("post-commit hook could not run"),
             "{reason}"
         );
-        assert!(reason.contains("check git log"), "{reason}");
+        assert!(reason.contains(&t.g(&["rev-parse", "HEAD"])), "{reason}");
     }
 
     #[test]
@@ -2336,7 +2324,7 @@ pub(super) mod tests {
         // After our commit, before the lookup: a peer commit deletes the entry from the tip. Our
         // commit is still found (its parent is the base) and the outcome is `Committed`.
         let inject = |first: &str| {
-            if first == "log" && !peer.replace(true) {
+            if first == "published" && !peer.replace(true) {
                 t.g(&["add", &entry]);
                 t.g(&["rm", "-q", "--cached", &entry]);
                 t.g(&["commit", "-q", "-m", "peer deletes the entry"]);
@@ -2350,380 +2338,6 @@ pub(super) mod tests {
         assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
         // No path was staged for a file that no commit holds.
         assert_eq!(t.g(&["ls-files", "--", &entry]), "");
-    }
-
-    /// Our commit lands after a first peer commit (`first`) and a second one (`second`) lands on top
-    /// of it, so the undo is refused. Returns the reason of the stand.
-    fn not_undone_after(t: &T, first: &dyn Fn(), second: &dyn Fn()) -> String {
-        let entry = new_entry(t, "n.md");
-        let state = std::cell::Cell::new(0);
-        let inject = |step: &str| {
-            if step == "commit" && state.get() == 0 {
-                state.set(1);
-                first();
-            }
-            if step == "log" && state.get() == 1 {
-                state.set(2);
-                second();
-            }
-        };
-        let git = Git {
-            before: Some(&inject),
-            ..t.git()
-        };
-        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
-        let CommitOutcome::CommitStands { reason, .. } = out else {
-            panic!("{out:?}");
-        };
-        assert!(reason.contains("NOT undone"), "{reason}");
-        reason
-    }
-
-    #[test]
-    fn the_repair_for_a_peer_that_only_deleted_paths_is_a_rm_and_no_restore() {
-        let t = repo(true);
-        let gone = format!("{DIR}/old.md");
-        t.write("peer2.txt", "peer2\n");
-        let reason = not_undone_after(
-            &t,
-            &|| {
-                t.g(&["rm", "-q", &gone]);
-                t.g(&["commit", "-q", "-m", "peer deletes"]);
-            },
-            &|| {
-                t.g(&["add", "peer2.txt"]);
-                t.g(&["commit", "-q", "-m", "peer two", "--", "peer2.txt"]);
-            },
-        );
-        assert!(
-            reason.contains("git --literal-pathspecs rm -q --ignore-unmatch -- "),
-            "{reason}"
-        );
-        assert!(!reason.contains("then commit"), "{reason}");
-        assert!(
-            reason.contains("git --literal-pathspecs commit -m \"restore the changes of "),
-            "{reason}"
-        );
-        assert!(
-            reason.contains("The peer deleted the paths of the git rm step."),
-            "{reason}"
-        );
-        assert!(
-            !reason.contains("git --literal-pathspecs restore"),
-            "{reason}"
-        );
-    }
-
-    #[test]
-    fn a_diff_that_fails_is_unlistable_and_not_a_peer_that_changed_no_path() {
-        let t = repo(true);
-        let head = t.g(&["rev-parse", "HEAD"]);
-        let zeros = "0".repeat(40);
-        // `zeros` resolves to no commit, so `git diff` fails.
-        let text = not_undone(&t.git(), &zeros, &head, "abc", "why");
-        assert!(text.contains("could not be listed"), "{text}");
-        assert!(!text.contains("changed no path"), "{text}");
-    }
-
-    #[test]
-    fn an_empty_peer_commit_is_named_and_not_called_unlistable() {
-        let t = repo(true);
-        let reason = not_undone_after(
-            &t,
-            &|| {
-                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty"]);
-            },
-            &|| {
-                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty two"]);
-            },
-        );
-        assert!(!reason.contains("could not be listed"), "{reason}");
-        assert!(reason.contains("changed no path"), "{reason}");
-    }
-
-    // mutation: start the Stands reason with the marker again, so `head_moved` reads it.
-    #[test]
-    fn a_stand_on_a_moved_head_is_not_a_head_moved_reason() {
-        let t = repo(true);
-        let reason = not_undone_after(
-            &t,
-            &|| {
-                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty"]);
-            },
-            &|| {
-                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty two"]);
-            },
-        );
-        assert!(
-            reason.starts_with("the commit was built on a HEAD that moved"),
-            "{reason}"
-        );
-        assert!(
-            !head_moved(&reason),
-            "a commit that stands is not `moved`: {reason}"
-        );
-    }
-
-    /// The peer's first commit adds `peer.txt`, a second one lands on top of ours.
-    fn peer_adds_peer_txt(t: &T) -> String {
-        t.write("peer.txt", "peer\n");
-        t.write("peer2.txt", "peer2\n");
-        not_undone_after(
-            t,
-            &|| {
-                t.g(&["add", "peer.txt"]);
-                t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
-            },
-            &|| {
-                t.g(&["add", "peer2.txt"]);
-                t.g(&["commit", "-q", "-m", "peer two", "--", "peer2.txt"]);
-            },
-        )
-    }
-
-    #[test]
-    fn repair_text_has_no_apostrophe_or_parenthesis_in_the_commands() {
-        let t = repo(true);
-        let reason = peer_adds_peer_txt(&t);
-        assert!(!reason.contains("peer's"), "{reason}");
-        assert!(
-            reason.contains("git --literal-pathspecs commit -m \"restore the changes of "),
-            "{reason}"
-        );
-        let after = reason.split("Repair: ").nth(1).expect(&reason);
-        let commands = after.split(". ").next().unwrap();
-        assert!(!commands.contains('('), "{reason}");
-        // Outside the single quotes of a path there is no `'`.
-        let mut open = false;
-        for c in commands.chars() {
-            if c == '\'' {
-                open = !open;
-            }
-        }
-        assert!(!open, "{reason}");
-        assert!(
-            !commands.replace("'peer.txt'", "").contains('\''),
-            "{reason}"
-        );
-        assert!(
-            reason.contains("replaces your working-tree copy"),
-            "{reason}"
-        );
-    }
-
-    #[test]
-    fn repair_text_commits_by_pathspec() {
-        let t = repo(true);
-        let reason = peer_adds_peer_txt(&t);
-        let at = reason
-            .find("git --literal-pathspecs commit -m")
-            .expect(&reason);
-        assert!(reason[at..].contains(" -- 'peer.txt'"), "{reason}");
-        assert!(!reason.contains("then commit"), "{reason}");
-    }
-
-    #[cfg(unix)] // a file name with a raw byte needs the unix `OsStrExt`
-    #[test]
-    #[cfg_attr(
-        target_os = "macos",
-        ignore = "APFS refuses a non-UTF-8 file name (EILSEQ); see FS_KEEPS_NON_UTF8_NAMES"
-    )]
-    fn repair_text_with_a_non_utf8_path_says_could_not_be_listed() {
-        use std::os::unix::ffi::OsStrExt;
-        let t = repo(true);
-        let base = t.g(&["rev-parse", "HEAD"]);
-        let name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
-        std::fs::write(t.repo.path().join(name), "x\n").unwrap();
-        t.g(&["add", "-A"]);
-        t.g(&["commit", "-q", "-m", "peer non-utf8"]);
-        let parent = t.g(&["rev-parse", "HEAD"]);
-        let text = not_undone(&t.git(), &base, &parent, "abc", "why");
-        assert!(text.contains("could not be listed"), "{text}");
-        assert!(!text.contains("git --literal-pathspecs restore"), "{text}");
-        assert!(
-            text.contains(&format!("git diff --name-only {base} {parent}")),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn repair_text_names_paths_outside_a_subdirectory_root() {
-        let t = repo(true);
-        let base = t.g(&["rev-parse", "HEAD"]);
-        t.write("sub/a.txt", "a\n");
-        t.write("other/b.txt", "b\n");
-        t.g(&["add", "sub/a.txt", "other/b.txt"]);
-        t.g(&["commit", "-q", "-m", "peer"]);
-        let parent = t.g(&["rev-parse", "HEAD"]);
-        let sub = t.repo.path().join("sub");
-        let git = Git {
-            root: &sub,
-            ..t.git()
-        };
-        let text = not_undone(&git, &base, &parent, "abc", "why");
-        assert!(
-            text.contains("1 more changed paths are outside this folder"),
-            "{text}"
-        );
-        assert!(
-            text.contains(&format!("git diff --name-only {base} {parent}")),
-            "{text}"
-        );
-        assert!(text.contains("'a.txt'"), "{text}");
-        assert!(!text.contains("b.txt"), "{text}");
-    }
-    #[test]
-    fn repair_commands_read_paths_literally_and_leave_other_files_alone() {
-        let t = repo(true);
-        t.write("i.txt", "base\n");
-        t.g(&["add", "i.txt"]);
-        t.g(&["commit", "-q", "-m", "i"]);
-        let base = t.g(&["rev-parse", "HEAD"]);
-        // The peer adds a name that is a glob pattern matching `i.txt`.
-        t.write("[id].txt", "peer\n");
-        t.g(&["add", "[id].txt"]);
-        t.g(&["commit", "-q", "-m", "peer"]);
-        let parent = t.g(&["rev-parse", "HEAD"]);
-        // Our own unstaged edit, and another session's staged file.
-        t.write("i.txt", "mine\n");
-        t.write("x.txt", "x\n");
-        t.g(&["add", "x.txt"]);
-        let text = not_undone(&t.git(), &base, &parent, "abc", "why");
-        for c in ["restore", "commit"] {
-            assert!(
-                text.contains(&format!("git --literal-pathspecs {c}")),
-                "{text}"
-            );
-        }
-        let commands = text
-            .split("Repair: ")
-            .nth(1)
-            .and_then(|s| s.split(". The ").next())
-            .expect(&text);
-        let mut sh = Command::new("sh");
-        sh.args(["-c", commands]).current_dir(t.repo.path());
-        for (k, v) in &t.git().set {
-            sh.env(k, v);
-        }
-        // The pasted commands run `git` in a shell of their own: a hook or a parent git that exports
-        // `GIT_INDEX_FILE` and the like must not redirect them.
-        for k in &t.git().unset {
-            sh.env_remove(k);
-        }
-        // The assertion below reads git's English text; `LC_ALL=C` makes git ignore `LANGUAGE`,
-        // which would otherwise select an installed catalog.
-        sh.env("LC_ALL", "C");
-        let out = sh.output().unwrap();
-        // Positive control: the shell ran the pasted commands. Measured: the shell exits 1 and prints
-        // git commit's "no changes added to commit" on stdout, because `commit` ran with the literal
-        // path `[id].txt` and had nothing to commit for it. Without these assertions, a shell that ran
-        // nothing would leave the checks below true.
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(out.status.code(), Some(1), "{out:?}");
-        // `restore` is `;`-joined to `commit`, so the exit status says nothing of it: an empty stderr
-        // (measured) shows it did not fail.
-        assert!(out.stderr.is_empty(), "{out:?}");
-        assert!(stdout.contains("no changes added to commit"), "{stdout}");
-        // The glob did not reach `i.txt`: it keeps our edit, is not committed, and `x.txt` stays staged.
-        assert_eq!(
-            std::fs::read_to_string(t.repo.path().join("i.txt")).unwrap(),
-            "mine\n"
-        );
-        assert_eq!(t.g(&["rev-parse", "HEAD"]), parent);
-        assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "x.txt");
-    }
-
-    #[test]
-    fn the_outside_count_does_not_follow_a_diff_relative_setting() {
-        let t = repo(true);
-        t.g(&["config", "diff.relative", "true"]);
-        let base = t.g(&["rev-parse", "HEAD"]);
-        t.write("sub/a.txt", "a\n");
-        t.write("other/b.txt", "b\n");
-        t.g(&["add", "sub/a.txt", "other/b.txt"]);
-        t.g(&["commit", "-q", "-m", "peer"]);
-        let parent = t.g(&["rev-parse", "HEAD"]);
-        let sub = t.repo.path().join("sub");
-        let git = Git {
-            root: &sub,
-            ..t.git()
-        };
-        let text = not_undone(&git, &base, &parent, "abc", "why");
-        assert!(
-            text.contains("1 more changed paths are outside this folder"),
-            "{text}"
-        );
-    }
-
-    #[cfg(unix)] // a file name with a raw byte needs the unix `OsStrExt`
-    #[test]
-    #[cfg_attr(
-        target_os = "macos",
-        ignore = "APFS refuses a non-UTF-8 file name (EILSEQ); see FS_KEEPS_NON_UTF8_NAMES"
-    )]
-    fn a_non_utf8_path_outside_a_subdirectory_root_is_counted() {
-        use std::os::unix::ffi::OsStrExt;
-        let t = repo(true);
-        let base = t.g(&["rev-parse", "HEAD"]);
-        t.write("sub/a.txt", "a\n");
-        std::fs::create_dir_all(t.repo.path().join("other")).unwrap();
-        let name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
-        std::fs::write(t.repo.path().join("other").join(name), "x\n").unwrap();
-        t.g(&["add", "-A"]);
-        t.g(&["commit", "-q", "-m", "peer"]);
-        let parent = t.g(&["rev-parse", "HEAD"]);
-        let sub = t.repo.path().join("sub");
-        let git = Git {
-            root: &sub,
-            ..t.git()
-        };
-        let text = not_undone(&git, &base, &parent, "abc", "why");
-        assert!(text.contains("git --literal-pathspecs restore"), "{text}");
-        assert!(text.contains("'a.txt'"), "{text}");
-        assert!(
-            text.contains("1 more changed paths are outside this folder"),
-            "{text}"
-        );
-    }
-
-    #[cfg(unix)] // the git wrapper is made executable with a unix mode
-    #[test]
-    fn a_full_diff_that_fails_says_the_outside_paths_could_not_be_counted() {
-        let t = repo(true);
-        let base = t.g(&["rev-parse", "HEAD"]);
-        t.write("sub/a.txt", "a\n");
-        t.g(&["add", "-A"]);
-        t.g(&["commit", "-q", "-m", "peer"]);
-        let parent = t.g(&["rev-parse", "HEAD"]);
-        // `git` on the child's PATH is a wrapper of the real one that fails a `diff` without
-        // `--relative`, which is the run that counts the paths outside the root.
-        let real = Command::new("sh")
-            .args(["-c", "command -v git"])
-            .output()
-            .unwrap();
-        let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
-        let bin = tempfile::tempdir().unwrap();
-        let wrapper = bin.path().join("git");
-        std::fs::write(
-            &wrapper,
-            format!(
-                "#!/bin/sh\ncase \" $* \" in\n*\" --relative \"*) ;;\n*\" diff \"*) exit 1 ;;\nesac\nexec {real} \"$@\"\n"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let sub = t.repo.path().join("sub");
-        let mut git = Git {
-            root: &sub,
-            ..t.git()
-        };
-        git.set.push(("PATH".into(), bin.path().into()));
-        let text = not_undone(&git, &base, &parent, "abc", "why");
-        assert!(text.contains("git --literal-pathspecs restore"), "{text}");
-        assert!(
-            text.contains("Paths outside this folder could not be counted"),
-            "{text}"
-        );
     }
 
     #[cfg(unix)] // a symbolic link needs the unix `symlink` call

@@ -1014,14 +1014,14 @@ mod tests {
 
     // mutation: remove the records when the commit step fails.
     #[test]
-    fn head_moving_during_flush_undoes_the_commit_and_keeps_every_record() {
+    fn head_moving_during_flush_prevents_publication_and_keeps_every_record() {
         let t = repo();
         add(&t, "s1", A, "a\n", 1);
         let records = file_text(&t, "s1").unwrap();
         t.write("peer.txt", "peer\n");
         let fired = std::cell::Cell::new(false);
         let peer = |first: &str| {
-            if first == "commit" && !fired.replace(true) {
+            if first == "update-ref" && !fired.replace(true) {
                 t.g(&["add", "peer.txt"]);
                 t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
             }
@@ -1037,16 +1037,20 @@ mod tests {
         )
         .unwrap();
         assert!(fired.get(), "the peer committed");
-        // Window 3: the move is caught after `git commit`, by the undo in `land`.
+        // The peer moves HEAD right as the guarded ref update starts.
         let moved = report.moved.clone().expect("HEAD moved is reported");
         assert!(
-            moved.contains("was undone"),
-            "the undo caught it, not a pre-check: {moved}"
+            moved.contains("nothing was committed"),
+            "expected a refusal from the guarded ref update: {moved}"
         );
         assert_eq!(report.failed, None, "HEAD moving is not a failure");
         assert_eq!(report.sha, None);
         assert!(report.committed.is_empty(), "{report:?}");
-        assert_eq!(message(&t, "HEAD"), "peer", "the flush commit is undone");
+        assert_eq!(
+            message(&t, "HEAD"),
+            "peer",
+            "the peer commit stays at the tip"
+        );
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
     }
 
@@ -1554,14 +1558,14 @@ mod tests {
     #[test]
     fn a_commit_that_stands_removes_only_the_records_of_the_paths_head_holds_as_recorded() {
         let t = repo();
-        // The message loses its nonce trailer, so the commit cannot be identified and stands.
+        // The hook removes the run trailer. The published commit still stands.
         hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
         add(&t, "s1", A, "a\n", 1);
         add(&t, "s1", B, "b\n", 2);
         let fired = std::cell::Cell::new(false);
-        // After the commit, as its nonce is looked up: a peer commits another version of B.
+        // Immediately after publication, a peer commits another version of B.
         let peer = |first: &str| {
-            if first == "log" && !fired.replace(true) {
+            if first == "published" && !fired.replace(true) {
                 t.write(B, "peer b\n");
                 t.g(&["add", B]);
                 t.g(&["commit", "-q", "-m", "peer", "--", B]);
@@ -1579,7 +1583,7 @@ mod tests {
         .unwrap();
         assert!(fired.get());
         let note = report.stands.clone().expect("the commit stands");
-        assert!(note.contains("cannot be identified"), "{note}");
+        assert!(note.contains("removed the box run trailer"), "{note}");
         assert_eq!(report.committed, vec![A.to_string()]);
         assert_eq!(show(&t, A), "a");
         assert_eq!(show(&t, B), "peer b");
@@ -1689,7 +1693,7 @@ mod tests {
         let root = t.repo.path();
         let lock_held_at_commit = std::cell::Cell::new(None);
         let probe = |first: &str| {
-            if first == "commit" {
+            if first == "update-ref" {
                 use fs4::fs_std::FileExt;
                 let file = crate::agent::open_lock_file(root).unwrap();
                 lock_held_at_commit.set(Some(file.try_lock_exclusive().is_err()));
