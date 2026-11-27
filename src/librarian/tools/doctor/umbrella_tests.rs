@@ -1323,3 +1323,90 @@ async fn a_tracked_home_resolved_on_the_derived_path_is_named_by_its_key() {
         "{detail}"
     );
 }
+
+/// E7e-1 (re-review R1): a `TRACKED` home whose old row lies in a member that has not opted in is
+/// read from nothing: no "home closed" and no "resolves to no artifact" finding about it. The
+/// control: the same caveat naming a closed home whose row lies outside any not-opted-in member
+/// is reported.
+// mutation: drop the `serves_nothing` filter of the home lookup in `scan_terminal_status_with_caveat`.
+#[tokio::test]
+async fn a_tracked_home_in_a_member_that_has_not_opted_in_yields_no_finding() {
+    const HOME: &str = "00000000000000c9";
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let bug = doc(
+        "bug",
+        "fixed",
+        "B",
+        &format!("unverified: \"TRACKED {HOME} the rest\"\n"),
+        "Body.\n",
+    );
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/issues/2026-01-07-b.md", bug.as_str())],
+    );
+    let osib = member_not_opted_in(&base, "osib", "osib");
+    let in_osib = TestArtifactRowBuilder::new(HOME)
+        .with_abs_path(osib.join("docs/plan.md"))
+        .with_status("fixed")
+        .build();
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[in_osib], true);
+
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert!(
+        rows(&report, "terminal_status_with_caveat").is_empty(),
+        "no finding about a home read from a member that has not opted in: {report:#}"
+    );
+
+    let elsewhere = TestArtifactRowBuilder::new(HOME)
+        .with_abs_path(base.join("elsewhere/plan.md"))
+        .with_status("fixed")
+        .build();
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[elsewhere], true);
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+    assert_eq!(
+        rows(&report, "terminal_status_with_caveat").len(),
+        1,
+        "control: the closed home elsewhere is reported: {report:#}"
+    );
+}
+
+/// E7e-1 (re-review R2): an admit-only check reads no old row of a member that has not opted in:
+/// a `commits` row whose `git_root` lies under it and holds a backslash gives no
+/// `backslash_in_git_root`. The control: the same row under an opted-in member is reported.
+// mutation: remove only `|| self.serves_nothing(abs_path)` from `DoctorScope::admit_with`.
+#[tokio::test]
+async fn an_admit_only_old_row_of_a_member_that_has_not_opted_in_is_not_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/notes/a.md", KEY_DOC)]);
+    let osib = member_not_opted_in(&base, "osib", "osib");
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[], true);
+    let commit = |hash: &str, root: &std::path::Path| {
+        ctx.catalog
+            .lock()
+            .conn
+            .execute(
+                "INSERT INTO commits(hash, git_root) VALUES (?1, ?2)",
+                rusqlite::params![hash, format!("{}/sub\\x", root.display())],
+            )
+            .unwrap();
+    };
+
+    commit("h-osib", &osib);
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+    assert_eq!(
+        report["summary"]["by_check"]["backslash_in_git_root"], 0,
+        "{report:#}"
+    );
+
+    commit("h-alpha", &alpha);
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+    assert_eq!(
+        report["summary"]["by_check"]["backslash_in_git_root"], 1,
+        "control: the opted-in member's row is reported: {report:#}"
+    );
+}

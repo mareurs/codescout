@@ -6828,11 +6828,21 @@ fn scan_terminal_status_with_caveat(
                         }
                         Some(Some(s.to_string()))
                     }
-                    None => conn
-                        .query_row("SELECT status FROM artifact WHERE id = ?1", [home], |r| {
-                            r.get(0)
-                        })
-                        .optional()?,
+                    None => {
+                        // A home whose old row lies under a checkout that has not opted in is
+                        // read from nothing (E7e-1): no finding about that home.
+                        let row: Option<(String, Option<String>)> = conn
+                            .query_row(
+                                "SELECT abs_path, status FROM artifact WHERE id = ?1",
+                                [home],
+                                |r| Ok((r.get(0)?, r.get(1)?)),
+                            )
+                            .optional()?;
+                        match row {
+                            Some((abs_path, _)) if scope.serves_nothing(&abs_path) => continue,
+                            row => row.map(|(_, status)| status),
+                        }
+                    }
                 };
                 match home_status {
                     None => Some(format!(
