@@ -898,18 +898,35 @@ fn find_args(args: &[String]) -> Result<(FindArgs, Vec<String>), String> {
     }
     let text = words.join(" ");
     if text.trim().is_empty() {
-        return Err(format!(
-            "`find` needs a text to look for; usage: {}",
-            usage("find")
-        ));
+        // A tag with no text is a search by tag: every entry that carries it, with no line to show.
+        if tag.is_none() {
+            return Err(format!(
+                "`find` needs a text to look for; usage: {}",
+                usage("find")
+            ));
+        }
+        notes.push("no text given: every entry that carries the tag is listed".to_string());
     }
     Ok((FindArgs { text, all, tag }, notes))
 }
 
+/// What the scope line says the entries do: `hold "<text>"`, or `carry the tag` when the call gave
+/// a tag and no text.
+fn held(text: &str) -> String {
+    if text.trim().is_empty() {
+        "carry the tag".to_string()
+    } else {
+        format!("hold \"{}\"", clipped(text))
+    }
+}
+
 /// The first line of `body` that holds `needle` (already lowercase, compared with the line in
 /// lowercase), with its 1-based number in `file`, of which `body` is the end: the lines of the
-/// frontmatter count. The line is trimmed.
+/// frontmatter count. The line is trimmed. An empty `needle` is a search by tag alone: no line.
 fn first_matching_line(file: &str, body: &str, needle: &str) -> Option<(usize, String)> {
+    if needle.is_empty() {
+        return None;
+    }
     let before = file[..file.len() - body.len()].matches('\n').count();
     body.lines()
         .enumerate()
@@ -1036,10 +1053,10 @@ fn find_in(
             "live entries"
         };
         text.push_str(&format!(
-            "{} of {} {which} of {key} hold \"{}\" ({})\n",
+            "{} of {} {which} of {key} {} ({})\n",
             hits.len(),
             searched.len(),
-            clipped(&opts.text),
+            held(&opts.text),
             scope.join("; ")
         ));
         text
@@ -1273,9 +1290,9 @@ fn find_over(
             None => format!("{boxes} {}", if boxes == 1 { "box" } else { "boxes" }),
         };
         text.push_str(&format!(
-            "{} of {searched} {which} of {over} hold \"{}\" ({})\n",
+            "{} of {searched} {which} of {over} {} ({})\n",
             hits.len(),
-            clipped(&opts.text),
+            held(&opts.text),
             scope.join("; ")
         ));
         text
@@ -4679,6 +4696,42 @@ mod tests {
         );
     }
 
+    // `find --tag T` with no text lists every entry that carries the tag, as `list --tag` does, and
+    // says that no text was given. The entries show no matching line: there is no text to match.
+    // With no text and no tag there is still nothing to look for.
+    // mutation: `find_args` refuses a tag with no text again, or `first_matching_line` takes an empty
+    // text for a match and shows the first line of each entry.
+    #[test]
+    fn find_with_a_tag_and_no_text_lists_the_entries_that_carry_the_tag() {
+        let r = tagged_box();
+        // A body with a line: an empty text would match it, if the search did not skip the line.
+        r.write(
+            "docs/boxes/k/k/2026-11-05-new.md",
+            "---\nentry_kind: f\ntitle: New one\nstatus: open\nstatus_since: 2026-11-05\n\
+             created: 2026-11-05\ntags: [system, harness-script]\n---\nA body line.\n",
+        );
+        let out = find(r.path(), "k", &strings(&["--tag", "system"]), false).unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines[0], "2026-11-05-new  open  New one", "{out:?}");
+        assert_eq!(lines[1], "2026-11-01-old  open  Old one", "{out:?}");
+        assert!(!out.stdout.contains("  L"), "no matching line: {out:?}");
+        assert!(
+            lines[2].starts_with("2 of 2 live entries of k carry the tag ("),
+            "{out:?}"
+        );
+        assert!(lines[2].contains("tag system"), "{out:?}");
+        assert!(
+            out.stdout
+                .contains("note: no text given: every entry that carries the tag is listed"),
+            "{out:?}"
+        );
+        // No text and no tag: nothing to look for.
+        let out = find(r.path(), "k", &strings(&["--all"]), false).unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("needs a text to look for"), "{out:?}");
+    }
+
     #[test]
     fn list_tag_that_no_entry_carries_names_the_tag_the_scope_and_the_tags_in_use() {
         let r = tagged_box();
@@ -4793,7 +4846,7 @@ mod tests {
     }
 
     #[test]
-    fn find_tag_without_a_word_is_ignored_and_without_a_text_is_refused() {
+    fn find_tag_without_a_word_is_ignored_and_without_text_or_tag_is_refused() {
         let r = tagged_box();
         // A `--tag` with no word is ignored, and the text is searched.
         for rest in [&["one", "--tag"][..], &["one", "--tag="]] {
@@ -4805,8 +4858,8 @@ mod tests {
                 "{rest:?}: {out:?}"
             );
         }
-        // A tag and no text leave nothing to look for: the one refusal.
-        let out = find_of(&r, &["--tag", "system"]);
+        // Neither a text nor a tag leaves nothing to look for: the one refusal.
+        let out = find_of(&r, &["--all"]);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
         assert!(out.stdout.contains("`find` needs a text"), "{out:?}");
