@@ -248,7 +248,7 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
     use serde_json::json;
     let ctx = bare_ctx().await;
 
-    // `approve_write` runs `guard_worktree_write` and requires an active project
+    // `approve_write` requires an active project
     // *before* it reads `path`, so a bare ctx never reaches the param check — it
     // fails with "No active project" instead, which would pass a laxer assertion
     // for entirely the wrong reason.
@@ -276,7 +276,7 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
         ("register_library", &register),
     ] {
         // Assert the refusal is the one under test. Without this the row can pass
-        // on an unrelated early error — `approve_write` runs `guard_worktree_write`
+        // on an unrelated early error — `approve_write` requires an active project
         // before reading `path`, and did exactly that on the first run.
         assert!(
             err.contains("missing 'path'"),
@@ -753,230 +753,44 @@ async fn a_caller_owed_no_notice_gets_its_result_shape_untouched() {
     assert_eq!(out.len(), 1);
 }
 
-/// docs/issues/archive/2026-08-16-worktree-write-guard-is-dead-code-in-production.md
-///
-/// The discriminating case the bug named: a project resolved only through
-/// `Agent::new(Some(root))` (the startup/cwd-fallback path) is NOT a choice,
-/// so a write with worktrees present must be refused even though
-/// `is_project_explicitly_activated` is true for that same agent.
+/// An unpinned write is served in the active project when a linked worktree exists: the answer
+/// carries `wrote_to` (see `annotate_write_root`), so the caller learns where it landed instead of
+/// being refused. Measured 2026-11-27: 218 refusals, 103 of them answered by the same call with
+/// `workspace=`, 64 of those to the root the refusal named.
 #[tokio::test]
-async fn guard_worktree_write_refuses_when_only_resolved_at_startup() {
+async fn an_unpinned_write_is_not_refused_when_a_linked_worktree_exists() {
+    use crate::tools::Tool;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("main");
     std::fs::create_dir_all(&root).unwrap();
     seed_linked_worktree(&root, "feat");
     let ctx = rooted_ctx(&root).await;
 
-    assert!(
-        ctx.agent.is_project_explicitly_activated().await,
-        "startup resolution still sets the legacy flag"
-    );
-    let result = guard_worktree_write(&ctx).await;
-    assert!(
-        result.is_err(),
-        "startup resolution is not a choice; the write must be refused"
-    );
+    let target = root.join("served.txt");
+    let result = crate::tools::create_file::CreateFile
+        .call(
+            serde_json::json!({ "path": target.to_string_lossy(), "content": "payload" }),
+            &ctx,
+        )
+        .await;
+    assert!(result.is_ok(), "the write must be served: {result:?}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "payload");
+
+    // A pinned call is unchanged: the pin still decides where the bytes land.
+    let mut pinned_ctx = rooted_ctx(&root).await;
+    pinned_ctx.workspace_override = Some(root.clone());
+    crate::tools::create_file::CreateFile
+        .call(
+            serde_json::json!({ "path": "pinned.txt", "content": "x" }),
+            &pinned_ctx,
+        )
+        .await
+        .expect("a pinned write is served");
+    assert!(root.join("pinned.txt").exists());
 }
 
-/// The other half: once the caller has actually called `activate`, the write
-/// must go through.
-#[tokio::test]
-async fn guard_worktree_write_allows_after_explicit_activate() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_linked_worktree(&root, "feat");
-    let ctx = rooted_ctx(&root).await;
-    ctx.agent.activate(root.clone(), None).await.unwrap();
-
-    let result = guard_worktree_write(&ctx).await;
-    assert!(
-        result.is_ok(),
-        "the caller chose; the write must be allowed"
-    );
-}
-
-/// The overwhelmingly common case — no linked worktrees at all — must never
-/// start refusing writes just because `activate` was never called.
-#[tokio::test]
-async fn guard_worktree_write_allows_when_no_worktrees_exist() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(root.join(".git")).unwrap();
-    let ctx = rooted_ctx(&root).await;
-
-    let result = guard_worktree_write(&ctx).await;
-    assert!(
-        result.is_ok(),
-        "no worktrees means no ambiguity; the write must be allowed"
-    );
-}
-
-/// A linked worktree whose ROOT is `<repo>.worktrees/mutation-slot-N`, the mutation-probe pool's
-/// own layout. `seed_linked_worktree` cannot make one: it names its roots `wt-<name>`.
-fn seed_probe_pool_slot(root: &std::path::Path, n: u32) -> std::path::PathBuf {
-    let slot = root
-        .parent()
-        .unwrap()
-        .join("main.worktrees")
-        .join(format!("mutation-slot-{n}"));
-    std::fs::create_dir_all(&slot).unwrap();
-    let entry = root
-        .join(".git")
-        .join("worktrees")
-        .join(format!("mutation-slot-{n}"));
-    std::fs::create_dir_all(&entry).unwrap();
-    std::fs::write(entry.join("gitdir"), format!("{}/.git\n", slot.display())).unwrap();
-    slot
-}
-
-/// The write half of the same quiet: this is the refusal that interrupted every post-reconnect
-/// write ("git worktrees detected but workspace(action='activate') has not been called").
-#[tokio::test]
-async fn guard_worktree_write_allows_when_only_probe_pool_slots_exist() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_probe_pool_slot(&root, 0);
-    let ctx = rooted_ctx(&root).await;
-
-    assert!(
-        guard_worktree_write(&ctx).await.is_ok(),
-        "only the probe pool exists, so there is no worktree to confuse a write with"
-    );
-}
-
-#[tokio::test]
-/// The partner, and the reason the skip is not "worktrees are noise": a REAL worktree beside the
-/// pool must still arm the write guard.
-async fn a_real_worktree_beside_probe_pool_slots_still_arms_the_write_guard() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_probe_pool_slot(&root, 0);
-    seed_linked_worktree(&root, "feat");
-    let ctx = rooted_ctx(&root).await;
-
-    assert!(
-        guard_worktree_write(&ctx).await.is_err(),
-        "a real worktree still makes an unchosen write ambiguous"
-    );
-}
-
-/// The refusal's REMEDY, which the three cases above do not touch — they assert
-/// `is_err()` / `is_ok()` and nothing about what the caller is told to do.
-///
-/// `list_git_worktrees` pushes in `std::fs::read_dir` order with no sort, so a
-/// hint naming `wt_list[0]` prescribes a path the FILESYSTEM chose. On the real
-/// checkout that is another session's mutation-probe worktree, and activating it
-/// makes that tree this session's HOME project — so writes land in the wrong
-/// checkout and mint worktree-scoped catalog rows under `id = sha256(abs_path)`.
-///
-/// Asserted as a PAIR because either half alone is monotone: "names the root" is
-/// satisfied by a hint that also names a worktree, and "does not name the
-/// worktree" is satisfied by an empty hint. Only together do they pin the shape.
-/// Deliberately about the SHAPE, not the prose — it must survive rewording and
-/// red on the regression that actually happened.
-///
-/// docs/issues/archive/2026-09-18-the-worktree-write-block-names-an-arbitrary-worktree-as-the-remedy.md
-#[tokio::test]
-async fn guard_worktree_write_hint_names_the_main_repo_not_an_arbitrary_worktree() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    // `seed_linked_worktree` puts the tree BESIDE `root`, never under it. That is
-    // load-bearing here: if the worktree were a descendant, `root`'s path would be
-    // a prefix of it and the two assertions below would stop being independent.
-    let wt = seed_linked_worktree(&root, "feat");
-    let ctx = rooted_ctx(&root).await;
-    // Compare against the CANONICAL form, which is the form the hint is built from:
-    // on Windows the project root is held verbatim (`\\?\C:\...`), so the raw tempdir
-    // path is never a substring of a correct hint. That redded all three windows-latest
-    // lanes at f918548c. It also made the NEGATIVE assertion below vacuous there — a
-    // raw `wt` can never appear in a verbatim-form hint, so it passed on any hint at
-    // all. Canonicalizing both keeps the pair discriminating on every platform — the
-    // house rule at `src/agent/build_check.rs` (`canonical`): canonicalize BOTH sides
-    // before comparing, never one. macOS was green only by accident: its raw `/var/...`
-    // tempdir is a substring of the canonical `/private/var/...` the hint carries.
-    let root = std::fs::canonicalize(&root).unwrap();
-    let wt = std::fs::canonicalize(&wt).unwrap();
-
-    let err = guard_worktree_write(&ctx).await.unwrap_err();
-    let rec = err
-        .downcast_ref::<RecoverableError>()
-        .expect("the block must stay recoverable so sibling parallel calls survive");
-    let hint = rec
-        .guidance
-        .as_ref()
-        .expect("a refusal whose whole point is naming a route must carry guidance")
-        .text();
-
-    // The hint carries the path as a JSON string literal (`activate_call`), so a Windows
-    // backslash is written `\\`: compare the quoted form, which is what a caller pastes.
-    assert!(
-        hint.contains(&crate::util::text::json_quote(&root.display().to_string())),
-        "the hint must name the main repo — the answer in essentially every case; got: {hint}"
-    );
-    assert!(
-        !hint.contains(&crate::util::text::json_quote(&wt.display().to_string())),
-        "the hint must not prescribe a worktree the caller never named; got: {hint}"
-    );
-}
-
-/// A write held for acknowledgement is replayed as `edit_file(path="@ack_…")`. The worktree guard
-/// judged the handle's SPELLING, which resolves nowhere, so it kept the project guard and refused the
-/// replay of a write to a directory outside every project with "git worktrees detected but
-/// workspace(action='activate') has not been called" (seen 2026-11-26 on a sibling directory). The
-/// guard must judge the file the handle stands for.
-///
-/// The control keeps the other direction: a handle that stands for nothing is still judged by the
-/// project guard.
-///
-/// Mutation that must kill this: read `input["path"]` as it is, with no look at the pending write.
-#[tokio::test]
-async fn the_worktree_guard_judges_the_target_of_an_ack_handle_not_its_spelling() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_root, ctx) = worktree_repo_ctx(&tmp).await;
-    let outside_dir = tmp.path().join("sibling");
-    std::fs::create_dir_all(&outside_dir).unwrap();
-    let target = outside_dir.join("probe.txt");
-    std::fs::write(&target, "alpha\n").unwrap();
-    let handle = ctx.output_buffer.store_pending_write(
-        "edit_file".to_string(),
-        serde_json::json!({
-            "path": target.to_string_lossy(),
-            "old_string": "alpha",
-            "new_string": "ALPHA",
-        }),
-        outside_dir.clone(),
-    );
-
-    let by_handle = guard_worktree_write_for_target(
-        &ctx,
-        &serde_json::json!({ "path": handle }),
-        WorktreeWriteTarget::File,
-    )
-    .await;
-    assert!(
-        by_handle.is_ok(),
-        "the replay of a held write to a directory outside every project is not a project \
-         selection question; got {by_handle:?}"
-    );
-
-    let unknown = guard_worktree_write_for_target(
-        &ctx,
-        &serde_json::json!({ "path": "@ack_00000000" }),
-        WorktreeWriteTarget::File,
-    )
-    .await;
-    assert!(
-        unknown.is_err(),
-        "a handle that stands for no pending write keeps the project guard"
-    );
-}
-
-/// `activate_main_repo_call` and `activate_call` write the directory as a JSON string literal, so
-/// the call a worktree notice prescribes reads back to the directory it names. Fed a `&str` that is
+/// `activate_call` writes the directory as a JSON string literal, so
+/// the call a notice prescribes reads back to the directory it names. Fed a `&str` that is
 /// not a real directory, so it runs on every platform.
 #[test]
 fn the_activate_call_a_notice_prescribes_reads_back_to_the_directory() {
@@ -991,88 +805,13 @@ fn the_activate_call_a_notice_prescribes_reads_back_to_the_directory() {
         "/home/me/a\"b\\c 'd' $e `f` ü",
         "C:\\Users\\me\\work\\\"x\"",
     ] {
-        for call in [
-            super::guards::activate_main_repo_call(std::path::Path::new(dir)),
-            super::guards::activate_call(dir),
-        ] {
+        for call in [super::guards::activate_call(dir)] {
             let (got, rest) =
                 crate::util::text::json_string_after(&call, "workspace(action='activate', path=");
             assert_eq!(got, dir, "{call}");
             assert_eq!(rest, ")", "{call}");
         }
     }
-}
-
-/// docs/issues/archive/2026-09-02-the-write-guard-refuses-a-correctly-pinned-call.md
-///
-/// A per-call `workspace=` pin names the write target explicitly — which is the
-/// very ambiguity this guard exists to resolve — and it is the remedy
-/// `get_guide("workspace-state")` prefers OVER `activate`, because activation is
-/// process-wide and flipping it moves the substrate under a peer mid-task. The
-/// guard read `workspace_override` only to build its refusal message, so a
-/// caller who followed that advice on a write was refused, and the only
-/// satisfiable remedy left was the one the docs warn against.
-///
-/// Driven through a real write tool rather than the guard alone, deliberately:
-/// the guard is one `?` at the top of `CreateFile::call`, so an `Ok(())` in
-/// isolation would not prove the pin also reaches the resolver that decides
-/// WHERE the bytes land. The `.exists()` assertion on the pinned root is what
-/// makes that a claim about the write and not about the guard's return value.
-///
-/// The unpinned half is not symmetry for its own sake: without it, a
-/// `guard_worktree_write` gutted to `Ok(())` satisfies the pinned assertion —
-/// the two halves are monotone in opposite directions and only the pair
-/// discriminates.
-#[tokio::test]
-async fn create_file_pinned_to_its_tree_is_allowed_while_the_same_call_unpinned_is_refused() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_linked_worktree(&root, "feat");
-    let mut ctx = rooted_ctx(&root).await;
-    assert!(
-        !ctx.agent.is_project_chosen_this_session().await,
-        "fixture precondition: startup resolution is not a choice, so the guard \
-         is armed for both halves below"
-    );
-
-    // Half 1 — nothing names a tree, so the write is refused.
-    let unpinned = crate::tools::create_file::CreateFile
-        .call(
-            serde_json::json!({"path": "unpinned.txt", "content": "x"}),
-            &ctx,
-        )
-        .await;
-    let err = unpinned.expect_err("an unpinned write with worktrees present must be refused");
-    assert!(
-        err.to_string().contains("Write blocked"),
-        "must be refused BY THIS GUARD, not by some later resolver — otherwise \
-         half 2 proves nothing about the guard. Got: {err}"
-    );
-    assert!(
-        !root.join("unpinned.txt").exists(),
-        "a refused write must have no side effect"
-    );
-    assert!(
-        !ctx.agent.is_project_chosen_this_session().await,
-        "the refused call must not have flipped the session flag — otherwise \
-         half 2 passes for the wrong reason"
-    );
-
-    // Half 2 — same context, same tool, pin naming the tree.
-    ctx.workspace_override = Some(root.clone());
-    crate::tools::create_file::CreateFile
-        .call(
-            serde_json::json!({"path": "pinned.txt", "content": "x"}),
-            &ctx,
-        )
-        .await
-        .expect("a write pinned to its own tree names the target; it must be allowed");
-    assert!(
-        root.join("pinned.txt").exists(),
-        "the pin must resolve the write INTO the pinned tree, not merely satisfy \
-         the guard"
-    );
 }
 
 #[tokio::test]

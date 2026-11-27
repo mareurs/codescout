@@ -422,11 +422,8 @@ pub(crate) const WRITE_ROOT_ANNOTATION_EXEMPT: &[&str] =
 /// Name the checkout an UNPINNED write landed in, when the repo has linked
 /// worktrees.
 ///
-/// The third member of the family with [`guard_worktree_write`] and the removed
-/// worktree read notice, and the one covering the case both of those miss.
-/// Each of them gates on `is_project_chosen_this_session`, so both fall silent
-/// the moment a session calls `activate` — which is exactly when the leak this
-/// closes happens. A subagent pinning its writes per call drops the pin on one;
+/// An unpinned write is never refused for the sake of a worktree: this annotation is how the
+/// caller learns where it landed. A subagent pinning its writes per call drops the pin on one;
 /// that write resolves against the session default and answers with a bare
 /// `status: ok`, indistinguishable from the calls that landed correctly.
 ///

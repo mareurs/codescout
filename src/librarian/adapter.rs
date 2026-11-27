@@ -453,28 +453,12 @@ impl crate::tools::Tool for LibrarianAdapter {
     }
 
     async fn call(&self, input: Value, ctx: &crate::tools::ToolContext) -> Result<Value> {
-        // `doc()` bundles read and write actions under one tool name. Only the
-        // mutating ones need the same worktree-activation choice edit_file /
-        // edit_code / edit_markdown / create_file / approve_write already
-        // require — otherwise doc(append_entry) writes silently to a tree
-        // edit_file on the same path would refuse. This is the one place that
-        // sees BOTH the core ToolContext (`.agent`, which the guard reads) and
-        // the tool's `action` argument. See
-        // docs/issues/archive/2026-09-03-the-worktree-write-guard-covers-file-writes-and-no-doc-action.md.
-        //
-        // Keyed on whether THIS call can write, not on the action name: a dry-run
-        // `delete`/`graft` preview writes nothing and must reach the tool. See
-        // `doc_call_can_write`.
-        //
-        // A call that fails its own argument validation cannot write either, so it gets the
-        // tool's corrected-call error rather than "Write blocked": `preflight` is the pure
-        // parse each write tool begins with, run ahead of the guard. It never writes, so
-        // running it first cannot let a write past the guard.
+        // A `doc()` call that fails its own argument validation gets the tool's corrected-call
+        // error before any resolution below: `preflight` is the pure parse each write tool begins
+        // with, and it never writes. Keyed on whether THIS call can write (`doc_call_can_write`):
+        // a dry-run `delete`/`graft` preview reaches the tool unchanged.
         if self.inner.name() == "doc" && doc_call_can_write(&input) {
             crate::librarian::tools::artifact::preflight(&input)
-                .map_err(bridge_recoverable_error)?;
-            crate::tools::guard_worktree_write(ctx)
-                .await
                 .map_err(bridge_recoverable_error)?;
         }
 
@@ -1247,7 +1231,7 @@ fn ellipsize(s: &str, max: usize) -> String {
 }
 
 /// `doc()` actions that mutate the catalog or its backing files — the set
-/// [`LibrarianAdapter::call`] must run `guard_worktree_write` against before
+/// [`LibrarianAdapter::call`] runs `preflight` against before
 /// dispatch. Read actions (`find`, `get`, `graph`, `state_at`, `event_list`,
 /// `gather`, `list_stale`) resolve the same tree regardless of activation and
 /// are exempt.
@@ -3101,12 +3085,6 @@ mod tests {
         adapter_over(false)
     }
 
-    /// [`adapter_for_test`] over a context that reads the derived index, as production builds it:
-    /// a `doc` write runs on an opted-in checkout only (E7c-1).
-    fn derived_adapter_for_test() -> LibrarianAdapter {
-        adapter_over(true)
-    }
-
     fn adapter_over(derived: bool) -> LibrarianAdapter {
         let builder = crate::librarian::tools::TestToolContextBuilder::new(
             crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
@@ -3184,21 +3162,6 @@ mod tests {
         );
     }
 
-    /// Mirrors `seed_linked_worktree` in `src/tools/core/tests.rs`: makes `root`
-    /// look like a checkout with one linked worktree, the way
-    /// `list_git_worktrees` reads it.
-    fn seed_linked_worktree_for_guard(root: &std::path::Path, name: &str) {
-        let wt_root = root.parent().unwrap().join(format!("wt-{name}"));
-        std::fs::create_dir_all(&wt_root).unwrap();
-        let entry = root.join(".git").join("worktrees").join(name);
-        std::fs::create_dir_all(&entry).unwrap();
-        std::fs::write(
-            entry.join("gitdir"),
-            format!("{}/.git\n", wt_root.display()),
-        )
-        .unwrap();
-    }
-
     /// A core `crate::tools::ToolContext` rooted at `root`, not yet activated
     /// this session — mirrors `rooted_ctx` in `src/tools/core/tests.rs`. Needed
     /// here (not shared with that module) because `LibrarianAdapter::call`
@@ -3224,95 +3187,6 @@ mod tests {
         }
     }
 
-    /// Closes docs/issues/archive/2026-09-03-the-worktree-write-guard-covers-file-writes-and-no-doc-action.md:
-    /// a `doc` mutation must be refused exactly like `edit_file` would be, when
-    /// worktrees exist and this session never chose one via `activate`.
-    #[tokio::test]
-    async fn doc_mutation_is_blocked_when_worktrees_exist_and_not_activated() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        seed_linked_worktree_for_guard(&root, "feat");
-        let ctx = core_ctx_for_guard(&root).await;
-        let adapter = adapter_for_test();
-
-        let input = json!({
-            "action": "create",
-            "kind": "bug",
-            "title": "x",
-            "rel_path": "docs/issues/x.md",
-            "body": "# x",
-        });
-        let result = adapter.call(input, &ctx).await;
-
-        assert!(
-            result.is_err(),
-            "a doc mutation with worktrees present and no activate() must be refused"
-        );
-        assert!(
-            result.unwrap_err().to_string().contains("Write blocked"),
-            "must be the worktree-activation refusal specifically, not some other failure"
-        );
-    }
-
-    /// The other half: once `activate` has been called this session, the same
-    /// mutation must go through (mirrors
-    /// `guard_worktree_write_allows_after_explicit_activate` in
-    /// `src/tools/core/tests.rs`).
-    #[tokio::test]
-    async fn doc_mutation_allowed_after_explicit_activate() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        // An opted-in checkout: a `doc` write needs one (E7c-1).
-        crate::librarian::derived::testkit::committed_checkout(
-            &root,
-            &[(
-                ".gitignore",
-                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
-            )],
-        );
-        seed_linked_worktree_for_guard(&root, "feat");
-        let ctx = core_ctx_for_guard(&root).await;
-        ctx.agent.activate(root.clone(), None).await.unwrap();
-        let adapter = derived_adapter_for_test();
-
-        let input = json!({
-            "action": "create",
-            "kind": "bug",
-            "title": "x",
-            "rel_path": "docs/issues/x.md",
-            "body": "# x",
-        });
-        let result = adapter.call(input, &ctx).await;
-
-        assert!(
-            result.is_ok(),
-            "the caller chose this session; the doc mutation must be allowed: {:?}",
-            result.err()
-        );
-    }
-
-    /// A read action (`find`) must never be gated by the worktree-activation
-    /// guard — only the ten mutating actions the bug names.
-    #[tokio::test]
-    async fn doc_read_is_not_blocked_by_worktree_guard() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        seed_linked_worktree_for_guard(&root, "feat");
-        let ctx = core_ctx_for_guard(&root).await;
-        let adapter = adapter_for_test();
-
-        let input = json!({"action": "find"});
-        let result = adapter.call(input, &ctx).await;
-
-        if let Err(e) = &result {
-            assert!(
-                !e.to_string().contains("Write blocked"),
-                "a read action must never be refused by the worktree-write guard: {e}"
-            );
-        }
-    }
     /// E4b2-R10: a librarian call carries the `tool_timeout_secs` of the project it resolves to,
     /// the value the server bounds the call with, so a fan-out waits half of the project's own.
     // mutation: return the default whatever the project says.
@@ -3450,205 +3324,9 @@ mod tests {
         );
     }
 
-    /// The text of a call's outcome, whichever way the adapter reports a refusal. The worktree
-    /// guard and an inner tool's own refusal both surface as an error here, so a test that only
-    /// checks `is_err()` cannot tell which one fired — which is the whole point of these tests.
-    fn outcome_text(result: anyhow::Result<Value>) -> String {
-        match result {
-            Ok(v) => v.to_string(),
-            Err(e) => e.to_string(),
-        }
-    }
-
-    /// docs/issues/archive/2026-10-06-the-worktree-write-guard-keys-on-the-doc-action-name-and-refuses-previews-and-malformed-calls.md
-    /// A dry-run `delete`/`graft` writes nothing, so the guard must let it reach the tool.
-    /// The id does not exist, so the tool's own refusal is what proves it ran: `graft`'s
-    /// `unknown from_id`, and for `delete` (which needs a checkout that has opted in to the
-    /// derived index, and this one has not) the write guard's refusal.
-    #[tokio::test]
-    async fn doc_dry_run_previews_reach_the_tool_in_an_unactivated_worktree_repo() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        seed_linked_worktree_for_guard(&root, "feat");
-        let ctx = core_ctx_for_guard(&root).await;
-        let adapter = adapter_for_test();
-
-        for (input, tool_text) in [
-            (
-                json!({"action": "delete", "id": "0000000000000000"}),
-                "has not opted in to the derived index",
-            ),
-            (
-                json!({"action": "delete", "id": "0000000000000000", "force": false}),
-                "has not opted in to the derived index",
-            ),
-            (
-                json!({"action": "delete", "id": "0000000000000000", "force": null}),
-                "has not opted in to the derived index",
-            ),
-            (
-                json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111"}),
-                "unknown from_id",
-            ),
-            (
-                json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111", "force": false}),
-                "unknown from_id",
-            ),
-        ] {
-            let text = outcome_text(adapter.call(input.clone(), &ctx).await);
-            assert!(
-                !text.contains("Write blocked"),
-                "a dry-run preview writes nothing and must not be refused by the worktree guard: {input} -> {text}"
-            );
-            assert!(
-                text.contains(tool_text),
-                "the call must have reached the tool, which refuses an unknown id with `{tool_text}`: {input} -> {text}"
-            );
-        }
-    }
-
-    /// The other half, and the one that matters: a call that CAN write is still refused with the
-    /// worktree-activation text. `rekey_prefix` is in this table although it is a dry run by
-    /// default, because its preview forks a worktree shadow row first (`resolve_write_target`).
-    /// Every input here is well-formed: a malformed call is answered by its own validation error
-    /// before the guard (see `doc_malformed_calls_get_their_own_error_not_the_worktree_guard`).
-    #[tokio::test]
-    async fn doc_calls_that_can_write_are_still_refused_in_an_unactivated_worktree_repo() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        seed_linked_worktree_for_guard(&root, "feat");
-        let ctx = core_ctx_for_guard(&root).await;
-        let adapter = adapter_for_test();
-
-        for input in [
-            json!({"action": "delete", "id": "0000000000000000", "force": true}),
-            json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111", "force": true}),
-            json!({"action": "rekey_prefix", "id": "0000000000000000", "from": "T", "to": "SRI"}),
-            json!({"action": "rekey_prefix", "id": "0000000000000000", "from": "T", "to": "SRI", "force": true}),
-            json!({"action": "move", "id": "0000000000000000", "new_rel_path": "docs/x.md"}),
-            json!({"action": "update", "id": "0000000000000000", "patch": {"status": "done"}}),
-        ] {
-            let text = outcome_text(adapter.call(input.clone(), &ctx).await);
-            assert!(
-                text.contains("Write blocked"),
-                "a call that can write must still hit the worktree guard: {input} -> {text}"
-            );
-        }
-    }
-
-    /// A `workspace=` pin answers the guard's question outright, so a pinned call reaches the
-    /// tool whether it previews or applies. Unchanged by this fix; pinned here so the fix cannot
-    /// quietly make a pinned write need `activate` again.
-    #[tokio::test]
-    async fn doc_calls_pinned_to_a_workspace_reach_the_tool_in_an_unactivated_worktree_repo() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        seed_linked_worktree_for_guard(&root, "feat");
-        let mut ctx = core_ctx_for_guard(&root).await;
-        ctx.workspace_override = Some(root.clone());
-        let adapter = adapter_for_test();
-
-        for input in [
-            json!({"action": "delete", "id": "0000000000000000"}),
-            json!({"action": "delete", "id": "0000000000000000", "force": true}),
-        ] {
-            let text = outcome_text(adapter.call(input.clone(), &ctx).await);
-            assert!(
-                !text.contains("Write blocked"),
-                "a pinned call must never be refused by the worktree guard: {input} -> {text}"
-            );
-            assert!(
-                text.contains("has not opted in to the derived index"),
-                "a pinned call must reach the tool: {input} -> {text}"
-            );
-        }
-    }
-
-    /// docs/issues/archive/2026-10-06-the-worktree-write-guard-keys-on-the-doc-action-name-and-refuses-previews-and-malformed-calls.md
-    /// A call that fails its own argument validation cannot write, so it must get the tool's
-    /// corrected-call error, not "Write blocked". One row per mutating action, plus the pure
-    /// pre-parse refusals (`update` + `rel_path`, `update_entry` + `entry`) and two ill-typed
-    /// `force` values — a string `"true"` is refused by the tool's own parse, so it never reaches
-    /// a write either. Asserts on the TEXT: `is_err()` cannot tell the guard from the tool.
-    #[tokio::test]
-    async fn doc_malformed_calls_get_their_own_error_not_the_worktree_guard() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        seed_linked_worktree_for_guard(&root, "feat");
-        let ctx = core_ctx_for_guard(&root).await;
-        let adapter = adapter_for_test();
-
-        for (input, tool_text) in [
-            (json!({"action": "create"}), "requires 'rel_path'"),
-            (json!({"action": "update"}), "requires 'id'"),
-            (
-                json!({"action": "update", "id": "0000000000000000", "patch": {"rel_path": "x.md"}}),
-                "cannot change `rel_path`",
-            ),
-            (
-                json!({"action": "move"}),
-                "requires 'id' and 'new_rel_path'",
-            ),
-            (json!({"action": "delete"}), "requires 'id'"),
-            (
-                json!({"action": "delete", "id": "0000000000000000", "force": "true"}),
-                r#"invalid type: string "true", expected a boolean"#,
-            ),
-            (
-                json!({"action": "graft"}),
-                "requires 'from_id' and 'into_id'",
-            ),
-            (
-                json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111", "force": "true"}),
-                r#"invalid type: string "true", expected a boolean"#,
-            ),
-            (json!({"action": "link"}), "requires 'src_id'"),
-            (
-                json!({"action": "append_entry"}),
-                "requires 'id' and 'id_prefix'",
-            ),
-            (
-                json!({"action": "update_entry"}),
-                "keeps its entries in augmentation params",
-            ),
-            (
-                json!({"action": "update_entry", "id": "0000000000000000", "entry_collection": "c", "entry_id": "T-1", "entry": {}}),
-                "keeps its entries in augmentation params",
-            ),
-            (
-                json!({"action": "rekey_prefix"}),
-                "requires 'id', 'from' and 'to'",
-            ),
-            (json!({"action": "event_create"}), "requires 'id'"),
-            (
-                json!({"action": "event_create", "id": "0000000000000000"}),
-                "requires an `event` object",
-            ),
-            (json!({"action": "augment"}), "requires 'id'"),
-            (
-                json!({"action": "augment", "id": "0000000000000000"}),
-                "requires an `augment` object",
-            ),
-        ] {
-            let text = outcome_text(adapter.call(input.clone(), &ctx).await);
-            assert!(
-                !text.contains("Write blocked"),
-                "a malformed call writes nothing and must get its own validation error, not the worktree guard: {input} -> {text}"
-            );
-            assert!(
-                text.contains(tool_text),
-                "expected the tool's own validation text `{tool_text}`: {input} -> {text}"
-            );
-        }
-    }
-
     /// Drift guard for `artifact::preflight`: it is a third hand-kept list beside the schema enum
     /// and `is_mutating_doc_action`, and a mutating action missing from it falls to `_ => Ok(())`,
-    /// so its malformed calls would meet the worktree guard again with the suite still green.
+    /// so its malformed calls would skip the pre-dispatch validation with the suite still green.
     /// Every required-argument write action refuses a bare `{action}` call, so an action that
     /// answers `Ok` has no arm. The oracle is the schema enum, not a literal list here.
     #[test]

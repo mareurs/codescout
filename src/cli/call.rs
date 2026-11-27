@@ -7,8 +7,7 @@
 //! the MCP dispatcher applies, and the project write lock for a call the server would also treat
 //! as a write.
 //!
-//! It does NOT run `guard_worktree_write` (`LibrarianAdapter::call`): that guard reads the
-//! server's agent state, which a CLI process does not have.
+//! It runs no server-side session state: a CLI process has no agent state to read.
 //!
 //! **Output contract.** One JSON value on stdout. Success prints the tool's result and exits 0; in a
 //! Claude Code session (`CLAUDE_CODE_SESSION_ID` set) the first call of each shape also carries one

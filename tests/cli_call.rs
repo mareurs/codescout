@@ -688,8 +688,8 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
-// The door cannot run `guard_worktree_write` (it needs the server's agent state). This pins what
-// it does instead: a write aimed at a linked worktree lands in that worktree.
+// The door has no server agent state. This pins what it does: a write aimed at a linked
+// worktree lands in that worktree.
 // mutation: resolve the project to the main checkout in `open_ctx`'s caller.
 #[test]
 fn a_write_from_a_linked_worktree_lands_in_that_worktree() {
