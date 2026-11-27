@@ -168,7 +168,7 @@ pub fn verbs(root: &Path, address: Option<&Address>) -> Vec<Verb> {
 }
 
 /// The words no box or collection may be named: the reserved keys of `codescout box`, the core
-/// verbs, the root verbs (`docs/boxes/scripts/<verb>.py`) and `tests`. The one construction
+/// verbs and the root verbs (`docs/boxes/scripts/<verb>.py`). The one construction
 /// of that set: `box migrate` and `codescout trackers` read it here.
 pub fn reserved_words(root: &Path) -> BTreeSet<String> {
     super::new::RESERVED_KEYS
@@ -176,7 +176,6 @@ pub fn reserved_words(root: &Path) -> BTreeSet<String> {
         .map(|s| s.to_string())
         .chain(core::CORE.iter().map(|v| v.name.to_string()))
         .chain(verbs(root, None).into_iter().map(|v| v.name))
-        .chain(std::iter::once("tests".to_string()))
         .collect()
 }
 

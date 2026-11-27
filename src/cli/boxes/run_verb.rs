@@ -34,7 +34,6 @@ use anyhow::{Context, Result};
 use super::commit::{created_paths, refusal, CommitOutcome};
 use super::names::{
     box_script, box_state_dir, box_verbs, plain_name, script, state_dir, target_name, verbs,
-    OLD_SCRIPTS_DIR,
 };
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
@@ -180,9 +179,8 @@ pub fn run_verb_with(
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let old = super::root::old_place_pointer(root, OLD_SCRIPTS_DIR);
         return Err(refuse(format!(
-            "box {address} has no verb {verb:?}; its verbs: {have}{old}"
+            "box {address} has no verb {verb:?}; its verbs: {have}"
         )));
     };
 

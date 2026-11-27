@@ -150,26 +150,71 @@ fn runs_on_the_old_layout(typed: &BoxArgs) -> bool {
     matches!(typed.key.as_deref(), Some("migrate" | "help"))
 }
 
-/// The refusal of a call on the old tracker layout, or `None` when the call may go on: a call that
-/// [`runs_on_the_old_layout`] as typed, every request for help, and a call whose root does not
-/// resolve (its own path reports why). Nothing is written: this runs before anything else of the
-/// call.
+/// The first line of the refusal of a verb at the old place, `.codescout/box/scripts`.
+const OLD_VERB_PLACE_LINE: &str = "the verbs use the old place (.codescout/box/scripts/); run codescout box migrate (a dry run) first";
+
+/// The files below the old verb place `.codescout/box/scripts`, as paths under `root`, sorted. A
+/// `__pycache__` folder is cache, not a verb: it is left out, so a folder that holds only cache is
+/// no old place. A link is a file and is not followed.
+fn old_verb_place(root: &Path) -> Vec<String> {
+    fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = format!("{rel}/{name}");
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => {
+                    if name != "__pycache__" {
+                        walk(root, &path, out);
+                    }
+                }
+                Ok(_) => out.push(path),
+                Err(_) => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, names::OLD_SCRIPTS_DIR, &mut out);
+    out.sort();
+    out
+}
+
+/// The refusal of a call on the old tracker layout or with the verbs at the old place, or `None`
+/// when the call may go on: a call that [`runs_on_the_old_layout`] as typed, every request for
+/// help, and a call whose root does not resolve (its own path reports why). Nothing is written:
+/// this runs before anything else of the call.
 fn old_layout_refusal(args: &BoxArgs, cwd: &Path, typed_runs_on_it: bool) -> Option<Outcome> {
     if typed_runs_on_it || asks_for_help(args) {
         return None;
     }
-    let found = migrate::old_layout(&project_root(args, cwd).ok()?);
-    if found.is_empty() {
-        return None;
+    let root = project_root(args, cwd).ok()?;
+    let found = migrate::old_layout(&root);
+    if !found.is_empty() {
+        if wants_json(args) {
+            let stdout = format!(
+                "{}\n",
+                json!({"done": false, "not_done": migrate::OLD_LAYOUT, "old_layout": found})
+            );
+            return Some(Outcome { code: 2, stdout });
+        }
+        return Some(not_done(false, &migrate::refusal_text(&found)));
     }
+    let verbs = old_verb_place(&root);
+    let first = verbs.first()?;
     if wants_json(args) {
         let stdout = format!(
             "{}\n",
-            json!({"done": false, "not_done": migrate::OLD_LAYOUT, "old_layout": found})
+            json!({"done": false, "not_done": OLD_VERB_PLACE_LINE, "old_verb_place": verbs})
         );
         return Some(Outcome { code: 2, stdout });
     }
-    Some(not_done(false, &migrate::refusal_text(&found)))
+    let reason = format!(
+        "{OLD_VERB_PLACE_LINE}\nfound {} file(s) at the old place, the first {first}",
+        verbs.len()
+    );
+    Some(not_done(false, &reason))
 }
 
 /// The git root the call works in: `--project` (or `.`) taken from `cwd`, then the git root at or
@@ -1371,6 +1416,27 @@ mod tests {
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("readme.md"), "x\n").unwrap();
         dir
+    }
+
+    #[test]
+    fn the_old_verb_place_lists_its_files_sorted_and_leaves_bytecode_out() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(old_verb_place(dir.path()).is_empty());
+        let place = dir.path().join(".codescout/box/scripts");
+        std::fs::create_dir_all(place.join("__pycache__")).unwrap();
+        std::fs::create_dir_all(place.join("bugs/__pycache__")).unwrap();
+        std::fs::write(place.join("__pycache__/a.pyc"), "x").unwrap();
+        std::fs::write(place.join("bugs/__pycache__/b.pyc"), "x").unwrap();
+        assert!(old_verb_place(dir.path()).is_empty());
+        std::fs::write(place.join("zed.py"), "x").unwrap();
+        std::fs::write(place.join("bugs/find.py"), "x").unwrap();
+        assert_eq!(
+            old_verb_place(dir.path()),
+            [
+                ".codescout/box/scripts/bugs/find.py",
+                ".codescout/box/scripts/zed.py"
+            ]
+        );
     }
 
     // Proves the word test and the refusal; the order against `moved` is pinned through the

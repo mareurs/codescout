@@ -239,6 +239,10 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
                     "after the move",
                 )
             };
+            if new == OLD_SCRIPTS_DIR {
+                // The verbs are read from the box folders now: `migrate` places them.
+                sentence.push_str("; then run codescout box migrate");
+            }
             if old == OLD_STATE_DIR && pending {
                 sentence.push_str(&format!(
                     "; it holds pending records: run codescout box flush {then}"
@@ -509,10 +513,15 @@ mod tests {
             ),
         ] {
             let repo = repo_with(&[&format!("{old}/a")]);
+            let then = if old.ends_with("/scripts") {
+                "; then run codescout box migrate"
+            } else {
+                ""
+            };
             assert_eq!(
                 root_problems(repo.path()),
                 [format!(
-                    "{old} is the old place of {new}; move it: mkdir -p .codescout/box && {mv}"
+                    "{old} is the old place of {new}; move it: mkdir -p .codescout/box && {mv}{then}"
                 )],
                 "{old}"
             );
@@ -585,7 +594,7 @@ mod tests {
         assert_eq!(
             problems,
             [
-                ".codescout/scripts and .codescout/box/scripts both exist; merge them by hand",
+                ".codescout/scripts and .codescout/box/scripts both exist; merge them by hand; then run codescout box migrate",
                 ".codescout/state and .codescout/box/state both exist; merge them by hand; it holds pending records: run codescout box flush after merging them",
             ]
         );
@@ -630,7 +639,7 @@ mod tests {
         assert_eq!(
             root_problems(repo.path()),
             [
-                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts"
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
             ]
         );
     }
@@ -646,7 +655,7 @@ mod tests {
             assert_eq!(
                 root_problems(repo.path()),
                 [
-                    ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts"
+                    ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
                 ],
                 "{real}"
             );
@@ -657,7 +666,7 @@ mod tests {
             ]);
             assert_eq!(
                 root_problems(repo.path()),
-                [".codescout/scripts and .codescout/box/scripts both exist; merge them by hand"],
+                [".codescout/scripts and .codescout/box/scripts both exist; merge them by hand; then run codescout box migrate"],
                 "{real}"
             );
         }
@@ -687,7 +696,7 @@ mod tests {
         assert_eq!(
             root_problems(repo.path()),
             [
-                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts"
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
             ]
         );
         std::fs::remove_file(cache.join("f0.pyc")).unwrap();
@@ -758,7 +767,7 @@ mod tests {
             refusal(&asked("check"), repo.path(), false),
             Some(format!(
                 "{reason}\n{}\n{}",
-                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts",
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate",
                 ".codescout/templates holds only cache files; remove it: rm -rf .codescout/templates"
             ))
         );

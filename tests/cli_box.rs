@@ -3046,15 +3046,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)",
+            "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the box name \"help\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)",
+            "the box name \"help\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the box name \"scratch\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)",
+            "the box name \"scratch\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -4832,7 +4832,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline); give another name",
+        "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, timeline); give another name",
         "{v}"
     );
 }
@@ -6053,7 +6053,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the box name \"{key}\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)"
+                "NOT DONE — the box name \"{key}\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, timeline)"
             )),
             "{shown}"
         );
@@ -8583,7 +8583,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the box name \"flush\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)"
+            "NOT DONE — the box name \"flush\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, timeline)"
         ),
         "{shown}"
     );
@@ -10334,7 +10334,7 @@ fn root_check_names_the_move_of_an_old_folder() {
     assert_eq!(
         problems,
         [
-            ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts",
+            ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate",
             ".codescout/templates is the old place of .codescout/box/templates; move it: mkdir -p .codescout/box && git mv .codescout/templates .codescout/box/templates",
             ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush after the move",
         ]
@@ -10384,11 +10384,6 @@ fn root_check_says_to_remove_an_old_folder_of_cache_files_and_a_link() {
         [".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts"]
     );
     std::fs::create_dir_all(fx.root.join(".codescout/box/scripts/frictions")).unwrap();
-    std::fs::write(
-        fx.root.join(".codescout/box/scripts/frictions/find.py"),
-        "x\n",
-    )
-    .unwrap();
     assert_eq!(
         root_problems(&fx),
         [".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts"]
@@ -10397,7 +10392,7 @@ fn root_check_says_to_remove_an_old_folder_of_cache_files_and_a_link() {
     std::fs::write(fx.root.join(".codescout/scripts/frictions/old.py"), "x\n").unwrap();
     assert_eq!(
         root_problems(&fx),
-        [".codescout/scripts and .codescout/box/scripts both exist; merge them by hand"]
+        [".codescout/scripts and .codescout/box/scripts both exist; merge them by hand; then run codescout box migrate"]
     );
     // The remedy of the cache-only sentence leaves the check clean.
     std::fs::remove_dir_all(fx.root.join(".codescout/scripts")).unwrap();
@@ -10432,7 +10427,7 @@ fn root_check_without_a_ledger_still_names_an_old_folder() {
     assert_eq!(
         shown,
         "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n\
-         .codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts\n\
+         .codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate\n\
          .codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state\n"
     );
     // Another key-less call keeps its refusal as it was.
@@ -10466,17 +10461,12 @@ fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
             no_template.trim_end()
         )
     );
-    // An old scripts folder changes the verb refusal only.
+    // An old scripts folder changes neither refusal: the gate of the old verb place reads
+    // `.codescout/box/scripts`, and `box check` names `.codescout/scripts`.
     std::fs::remove_dir_all(fx.root.join(".codescout/templates")).unwrap();
     std::fs::create_dir_all(fx.root.join(".codescout/scripts")).unwrap();
     assert_eq!(template(&fx), no_template);
-    assert_eq!(
-        verb(&fx),
-        format!(
-            "{}; .codescout/scripts is the old place of .codescout/box/scripts: run codescout box check\n",
-            no_verb.trim_end()
-        )
-    );
+    assert_eq!(verb(&fx), no_verb);
 }
 
 // The root view has one line for the old folders that exist, and none when there is none.
@@ -11986,6 +11976,63 @@ fn a_typed_migrate_runs_on_the_old_layout_even_when_a_root_script_takes_the_word
         stdout.contains("move docs/trackers/ledgers/bugs -> docs/boxes/bugs/bugs (1 file(s))"),
         "{stdout}"
     );
+}
+
+// ---- the old verb place ---------------------------------------------------------------------------
+
+const OLD_VERB_REFUSAL: &str = "NOT DONE — the verbs use the old place (.codescout/box/scripts/); run codescout box migrate (a dry run) first\nfound 1 file(s) at the old place, the first .codescout/box/scripts/hello.py\n";
+
+// A verb still at `.codescout/box/scripts/` is refused by every box command but `migrate` and `help`.
+// mutation: refuse `migrate` or `help` too, or never refuse.
+#[test]
+fn a_verb_at_the_old_place_refuses_every_box_command_until_migrate() {
+    let fx = fixture();
+    identity_repo(&fx);
+    let dir = fx.root.join(".codescout/box/scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("hello.py"), "print('hi')\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    for args in [&[][..], &["l/l", "list"], &["l/l", "hello"]] {
+        let out = boxed(&fx, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(text(&out.stdout), OLD_VERB_REFUSAL, "{args:?}");
+    }
+    for args in [&["migrate"][..], &["help"]] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {shown}");
+        assert!(!shown.contains("the verbs use the old place"), "{shown}");
+    }
+}
+
+// A folder that holds only bytecode is no old place.
+#[test]
+fn only_bytecode_at_the_old_place_is_not_refused() {
+    let fx = fixture();
+    let dir = fx.root.join(".codescout/box/scripts/__pycache__");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("hello.cpython-312.pyc"), "x").unwrap();
+    let out = boxed(&fx, &[]);
+    let shown = text(&out.stdout);
+    assert!(!shown.contains("the verbs use the old place"), "{shown}");
+    assert_ne!(out.status.code(), Some(2), "{shown}");
+}
+
+// `tests` is a free key: a collection of that name is made, opened and checked clean.
+#[test]
+fn a_collection_named_tests_can_be_made_opened_and_checked_clean() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    let made = boxed(&fx, &["new", "worklog", "x/tests", "--title", "T"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    let opened = boxed(&fx, &["x/tests"]);
+    assert_eq!(opened.status.code(), Some(0), "{}", text(&opened.stdout));
+    let checked = boxed(&fx, &["x/tests", "check"]);
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stdout));
+    let root = boxed(&fx, &[]);
+    let shown = text(&root.stdout);
+    assert!(!shown.contains("unreachable"), "{shown}");
 }
 
 // ---- codescout box migrate ------------------------------------------------------------------------
