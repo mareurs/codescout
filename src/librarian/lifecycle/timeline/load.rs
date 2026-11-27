@@ -386,10 +386,16 @@ fn is_under(path: &str, dir: &str) -> bool {
 /// shares it); the returned index holds every listed path whose file exists, so a reader can say
 /// why a key did not resolve. Only the files named above are parsed.
 pub fn load_for_box(root: &Path, box_dirs: &[String]) -> anyhow::Result<DocSet> {
-    load_with(root, repo_markdown(root)?, box_dirs)
+    load_for_box_in(root, repo_markdown(root)?, box_dirs)
 }
 
-fn load_with(root: &Path, listed: Vec<String>, box_dirs: &[String]) -> anyhow::Result<DocSet> {
+/// [`load_for_box`] over a list of the repository's markdown (see [`repo_markdown`]) that the
+/// caller already holds, so a caller that needs the list for more than the load lists it once.
+pub fn load_for_box_in(
+    root: &Path,
+    listed: Vec<String>,
+    box_dirs: &[String],
+) -> anyhow::Result<DocSet> {
     let box_paths: Vec<&str> = listed
         .iter()
         .map(String::as_str)
@@ -458,7 +464,7 @@ pub fn load_all_decision_boxes(root: &Path) -> anyhow::Result<DocSet> {
         .map(|placement| placement.collection_dir)
         .collect();
     let dirs: Vec<String> = dirs.into_iter().collect();
-    load_with(root, listed, &dirs)
+    load_for_box_in(root, listed, &dirs)
 }
 
 /// What an anchor's target hashes to in the working tree.
@@ -582,6 +588,27 @@ mod tests {
                 found[0].reference
             );
         }
+    }
+
+    #[test]
+    fn load_for_box_in_gives_the_docset_of_load_for_box() {
+        let r = Repo::new();
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.track("docs/boxes/l/l/a.md", &decision("", "x\n"));
+        r.track(
+            "docs/boxes/l/l/b.md",
+            &decision("", "**Rests on:** [[a]]\n"),
+        );
+        // Written but not added: git lists it, so both paths must load it.
+        r.write("docs/boxes/l/l/c.md", &decision("", "untracked\n"));
+        let dirs = ["docs/boxes/l/l".to_string()];
+        let listed = repo_markdown(r.root()).unwrap();
+        assert!(listed.iter().any(|p| p.ends_with("/c.md")), "{listed:?}");
+        let via_list = load_for_box_in(r.root(), listed, &dirs).unwrap();
+        let direct = load_for_box(r.root(), &dirs).unwrap();
+        assert_eq!(paths(&via_list), paths(&direct));
+        assert_eq!(via_list.docs, direct.docs);
+        assert!(paths(&via_list).contains(&"docs/boxes/l/l/c.md"));
     }
 
     #[test]

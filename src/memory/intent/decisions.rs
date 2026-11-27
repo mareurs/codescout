@@ -32,7 +32,7 @@ use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::timeline::in_force;
 use crate::librarian::lifecycle::timeline::load::{
-    load_for_box, repo_markdown, superseded_by_line, DocSet, KeyIndex, Resolution,
+    load_for_box_in, repo_markdown, superseded_by_line, DocSet, KeyIndex, Resolution,
 };
 use crate::librarian::lifecycle::write::read_entry_ignoring_anchors;
 use crate::librarian::read_door;
@@ -114,7 +114,8 @@ struct Old {
 /// Reads only: nothing is written.
 async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Result<Vec<Old>> {
     let root = door.root();
-    let index = KeyIndex::from_paths(repo_markdown(root)?);
+    let listed = repo_markdown(root)?;
+    let index = KeyIndex::from_paths(listed.clone());
     // The folder of each old, so that one load reads each box once.
     let mut placed = Vec::new();
     for old in olds {
@@ -161,7 +162,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
         .chain(std::iter::once(new_dir.to_string()))
         .collect();
     let dirs: Vec<String> = dirs.into_iter().collect();
-    let set: DocSet = load_for_box(root, &dirs)?;
+    let set: DocSet = load_for_box_in(root, listed, &dirs)?;
     let mut resolved = Vec::new();
     for (key, path, placement) in placed {
         let doc = set.doc_of(&key).map_err(|_| {
