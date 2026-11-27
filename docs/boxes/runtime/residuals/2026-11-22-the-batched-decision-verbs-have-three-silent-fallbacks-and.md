@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: done
 title: The batched decision verbs have three silent fallbacks and four untested cases
+closed: 2026-11-27
 created: 2026-11-22
 direction: box
 entry_kind: finding
 log:
 - '2026-11-22 open created codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+- '2026-11-27 open -> done codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
 source: Opus review of fc5712385 (fix/box-batched-supersede-20261122)
-status_since: 2026-11-22
+status_since: 2026-11-27
 ---
 
 Minor findings of the review of the batched `supersede` and `reaffirm` recording.
@@ -20,3 +22,7 @@ A. `land_decision` does not route a closed old through `changed_files` as `close
 B. Two silent fallbacks put a file on the commit line with no `not recorded:` note: `supersede_reach(...).unwrap_or_default()` in `supersede_through`, and the `_ => left.push` arm of `land_decision` for a batched box that has no pre-image in `reach.pre`. Both are safe and unexplained. Split `(true, None)` out to a `say_not_recorded` note.
 
 C. Test gaps: `git config codescout.boxCommit false` for the decision verbs (every file on the line); the `Some(Err)` pre path (an old that is a symlink) and its note text; a supersede across two batched boxes (a mutation that uses the plan of `key` for every group passes today); the failure path of the other residual of this date.
+
+## Closed
+
+Verified 2026-11-27: B and C are done (the (true, None) arm of land_decision says 'was not read before the write', write.rs:1734, with a test at :4613). A is moot: changed_files (record.rs:239) is one element, because an entry is archived where it stands, so no write moves a file and routing olds through it would change nothing.
