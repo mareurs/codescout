@@ -152,7 +152,7 @@ fn an_unmapped_collection_becomes_a_box_of_one() {
         pairs(&[
             (
                 ".codescout/box/scripts/bugs",
-                ".codescout/box/scripts/bugs/bugs"
+                "docs/boxes/bugs/bugs/scripts"
             ),
             (
                 ".codescout/box/state/bugs",
@@ -229,11 +229,11 @@ fn a_mapped_collection_moves_into_its_box() {
         pairs(&[
             (
                 ".codescout/box/scripts/adr",
-                ".codescout/box/scripts/knowledge/adr"
+                "docs/boxes/knowledge/adr/scripts"
             ),
             (
                 ".codescout/box/scripts/horizon",
-                ".codescout/box/scripts/knowledge/horizon"
+                "docs/boxes/knowledge/horizon/scripts"
             ),
             (
                 ".codescout/box/state/adr",
@@ -1155,8 +1155,8 @@ fn a_second_plan_after_the_moves_is_empty() {
         "---\ntitle: A\nsource: docs/trackers/ledgers/bugs/2026-b.md\n---\nSee [[knowledge-horizon]], docs/boxes/quality/bugs/2026-b.md and [b](2026-b.md).\n"
     );
     assert_eq!(
-        tree[".codescout/box/scripts/quality/bugs/find.py"],
-        "\"\"\"Find. Lives in .codescout/box/scripts/quality/bugs/find.py.\"\"\"\n"
+        tree["docs/boxes/quality/bugs/scripts/find.py"],
+        "\"\"\"Find. Lives in docs/boxes/quality/bugs/scripts/find.py.\"\"\"\n"
     );
     assert_eq!(
         tree["docs/boxes/recon/recon/readme.md"],
@@ -1194,7 +1194,7 @@ fn runtime_tree(with_runtime_scripts: bool) -> BTreeMap<String, String> {
         (".codescout/box/state/runtime/s.json", "{}\n"),
         (
             "docs/notes.md",
-            "old .codescout/box/scripts/residuals/x.py new .codescout/box/scripts/runtime/residuals/x.py\n",
+            "old .codescout/box/scripts/residuals/x.py new docs/boxes/runtime/residuals/scripts/x.py\n",
         ),
     ]);
     if with_runtime_scripts {
@@ -1228,8 +1228,8 @@ fn a_box_named_like_its_collection_takes_every_verb_folder_once() {
     assert_eq!(plan.problems, Vec::<String>::new());
     apply(&mut tree, &plan);
     for path in [
-        ".codescout/box/scripts/runtime/residuals/x.py",
-        ".codescout/box/scripts/runtime/runtime/a.py",
+        "docs/boxes/runtime/residuals/scripts/x.py",
+        "docs/boxes/runtime/runtime/scripts/a.py",
         ".codescout/box/state/runtime/residuals/t.json",
         ".codescout/box/state/runtime/runtime/s.json",
     ] {
@@ -1242,18 +1242,22 @@ fn a_box_named_like_its_collection_takes_every_verb_folder_once() {
     // A citation already in its new form is left; the old one is rewritten once.
     assert_eq!(
         tree["docs/notes.md"],
-        "old .codescout/box/scripts/runtime/residuals/x.py new .codescout/box/scripts/runtime/residuals/x.py\n"
+        "old docs/boxes/runtime/residuals/scripts/x.py new docs/boxes/runtime/residuals/scripts/x.py\n"
     );
     assert_eq!(
-        tree[".codescout/box/scripts/runtime/residuals/x.py"],
-        "# .codescout/box/scripts/runtime/residuals/x.py\n"
+        tree["docs/boxes/runtime/residuals/scripts/x.py"],
+        "# docs/boxes/runtime/residuals/scripts/x.py\n"
     );
     let second = runtime_plan(&m, &tree, None);
     assert!(second.is_empty(), "{second:#?}");
 }
 
+// The root ledger's verbs are the root verbs, files at the top of the old scripts folder: the
+// planner plans no folder for them (`codescout box migrate` moves those files to
+// `docs/boxes/scripts/`). Its state folder nests like any other.
+// mutation: plan a scripts folder for the root ledger, or skip its state folder.
 #[test]
-fn the_root_ledger_keeps_its_scripts_at_the_root_and_moves_its_state() {
+fn the_root_ledger_keeps_its_verbs_at_the_root_and_moves_its_state() {
     let m = mapping(r#"{"boxes": {"runtime": ["runtime", "residuals"]}}"#);
     let mut tree = runtime_tree(false);
     let plan = runtime_plan(&m, &tree, Some("runtime/runtime"));
@@ -1262,7 +1266,7 @@ fn the_root_ledger_keeps_its_scripts_at_the_root_and_moves_its_state() {
         pairs(&[
             (
                 ".codescout/box/scripts/residuals",
-                ".codescout/box/scripts/runtime/residuals"
+                "docs/boxes/runtime/residuals/scripts"
             ),
             (
                 ".codescout/box/state/residuals",
@@ -1275,7 +1279,7 @@ fn the_root_ledger_keeps_its_scripts_at_the_root_and_moves_its_state() {
         ])
     );
     apply(&mut tree, &plan);
-    assert!(tree.contains_key(".codescout/box/scripts/runtime/residuals/x.py"));
+    assert!(tree.contains_key("docs/boxes/runtime/residuals/scripts/x.py"));
     assert!(tree.contains_key(".codescout/box/state/runtime/runtime/s.json"));
     assert!(runtime_plan(&m, &tree, Some("runtime/runtime")).is_empty());
 }

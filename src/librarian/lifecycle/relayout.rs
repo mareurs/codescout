@@ -8,9 +8,11 @@
 //! a line.
 //!
 //! `verb_dirs` is applied in two phases: every existing `from` folder is first moved to a
-//! temporary name, then each temporary name to its `to`. The pairs nest when a box has the key of
-//! one of its collections (`scripts/runtime` → `scripts/runtime/runtime` beside `scripts/residuals`
-//! → `scripts/runtime/residuals`), so a move in list order would carry a sibling along.
+//! temporary name, then each temporary name to its `to`. The state pairs nest when a box has the
+//! key of one of its collections (`state/runtime` → `state/runtime/runtime` beside
+//! `state/residuals` → `state/runtime/residuals`), so a move in list order would carry a sibling
+//! along. The verb pairs land in the `scripts/` folder of the new collection folder
+//! (`.codescout/box/scripts/residuals` → `docs/boxes/runtime/residuals/scripts`).
 //!
 //! A path rewrite fires after any character that does not continue a name, so
 //! `abc123:docs/trackers/...` and `../other-repo/docs/trackers/...` are rewritten too; the dry run
@@ -40,9 +42,10 @@ mod tests;
 /// The `skip` of a mapping that names none: recorded evidence, whose text is never rewritten.
 pub const DEFAULT_SKIP: [&str; 2] = [".codescout/audit/", "docs/research/data/"];
 
-/// The folders that hold the verbs and the state of a collection: `<root>/<key>` in the old
-/// layout, `<root>/<box>/<key>` in the new one. The same folders as the box CLI's `SCRIPTS_DIR` and
-/// `STATE_DIR` (`cli::boxes::names`, which the library layer does not import).
+/// The folders that hold the verbs and the state of a collection in the old layout: `<root>/<key>`.
+/// The verbs move to `docs/boxes/<box>/<key>/scripts/`, the state to `<state>/<box>/<key>`. The
+/// same folders as the box CLI's `OLD_SCRIPTS_DIR` and `STATE_DIR` (`cli::boxes::names`, which the
+/// library layer does not import).
 pub(crate) const VERB_ROOTS: [&str; 2] = [".codescout/box/scripts", ".codescout/box/state"];
 
 /// Which box each old collection goes to, and the path prefixes whose files are never read.
@@ -394,18 +397,21 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
         if !box_keys.contains(key.as_str()) {
             plan.keys.push((key.clone(), new_key));
         }
-        // The root ledger's verbs are the root verbs at the top of the scripts folder: its scripts
-        // folder does not move. Its state folder nests like any other.
+        // The root ledger's verbs are the root verbs at the top of the old scripts folder: no
+        // scripts folder is planned for it (`codescout box migrate` moves those files to
+        // `docs/boxes/scripts/`). Its state folder nests like any other. Every other collection's
+        // verbs land in the `scripts/` folder of its new collection folder.
         let is_root_ledger = input.root_ledger.as_deref() == Some(address.as_str());
-        for root in VERB_ROOTS {
-            if is_root_ledger && root == VERB_ROOTS[0] {
-                continue;
-            }
+        if !is_root_ledger {
             plan.verb_dirs.push((
-                format!("{root}/{key}"),
-                format!("{root}/{}/{key}", m.box_key),
+                format!("{}/{key}", VERB_ROOTS[0]),
+                format!("{}/{SCRIPTS_FOLDER}", m.new_dir),
             ));
         }
+        plan.verb_dirs.push((
+            format!("{}/{key}", VERB_ROOTS[1]),
+            format!("{}/{}/{key}", VERB_ROOTS[1], m.box_key),
+        ));
     }
     // The old keys of the collections whose readme an earlier run moved: a late folder that moves
     // now without a readme, and each collection an earlier run moved. A `[[key]]` a late branch

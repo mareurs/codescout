@@ -12125,7 +12125,7 @@ fn migrate_dry_run_writes_nothing_and_lists_every_move() {
         "readme docs/boxes/recon/recon/readme.md: lifetime stream",
         "box docs/boxes/bugs/readme.md",
         "box docs/boxes/recon/readme.md",
-        "verbs .codescout/box/scripts/bugs -> .codescout/box/scripts/bugs/bugs",
+        "verbs .codescout/box/scripts/bugs -> docs/boxes/bugs/bugs/scripts",
         "rewrite docs/notes.md: 3 citation(s)",
     ] {
         assert!(lines.contains(&want), "missing {want:?}:\n{stdout}");
@@ -12166,7 +12166,7 @@ fn migrate_apply_moves_with_git_mv_and_keeps_entry_counts() {
     for moved in [
         "docs/trackers/ledgers/bugs/2026-11-10-x.md -> docs/boxes/bugs/bugs/2026-11-10-x.md",
         "docs/trackers/streams/recon/2026-11-12-f.md -> docs/boxes/recon/recon/2026-11-12-f.md",
-        ".codescout/box/scripts/bugs/dupes.py -> .codescout/box/scripts/bugs/bugs/dupes.py",
+        ".codescout/box/scripts/bugs/dupes.py -> docs/boxes/bugs/bugs/scripts/dupes.py",
     ] {
         assert!(
             status
@@ -12237,7 +12237,7 @@ fn migrate_with_a_mapping_groups_collections() {
         "move docs/trackers/ledgers/bugs -> docs/boxes/quality/bugs (4 file(s))",
         "move docs/trackers/streams/recon -> docs/boxes/quality/recon (2 file(s))",
         "box docs/boxes/quality/readme.md",
-        "verbs .codescout/box/scripts/bugs -> .codescout/box/scripts/quality/bugs",
+        "verbs .codescout/box/scripts/bugs -> docs/boxes/quality/bugs/scripts",
     ] {
         assert!(
             stdout.lines().any(|l| l == want),
@@ -12254,7 +12254,7 @@ fn migrate_with_a_mapping_groups_collections() {
     assert!(fx.root.join("docs/boxes/quality/recon/readme.md").is_file());
     assert!(fx
         .root
-        .join(".codescout/box/scripts/quality/bugs/dupes.py")
+        .join("docs/boxes/quality/bugs/scripts/dupes.py")
         .is_file());
     let out = boxed(&fx, &["quality/bugs", "check"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
@@ -12453,7 +12453,7 @@ fn a_destination_that_already_exists_refuses_before_anything_moves() {
     let mapping = quality_mapping(&fx);
     put(
         &fx,
-        ".codescout/box/scripts/quality/bugs/other.py",
+        "docs/boxes/quality/bugs/scripts/other.py",
         "print(1)\n",
     );
     git(&fx.root, &["add", "-A"]);
@@ -12466,9 +12466,137 @@ fn a_destination_that_already_exists_refuses_before_anything_moves() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{stdout}");
     assert!(
-        stdout.contains(".codescout/box/scripts/quality/bugs exists"),
+        stdout.contains("docs/boxes/quality/bugs/scripts exists"),
         "{stdout}"
     );
+    assert_eq!(tree_bytes(&fx), before, "nothing moved");
+}
+
+/// A real repository already on `docs/boxes/`, everything committed, whose verbs are still at the
+/// old place: the collection `quality/bugs` with a verb and its test, and a root verb with its
+/// test.
+fn boxes_layout_repo() -> Fixture {
+    let fx = fixture();
+    identity_repo(&fx);
+    put(
+        &fx,
+        "docs/boxes/quality/readme.md",
+        "---\nkind: box\ntitle: Quality\n---\n",
+    );
+    put(&fx, "docs/boxes/quality/bugs/readme.md", BUGS);
+    put(
+        &fx,
+        ".codescout/box/scripts/quality/bugs/dupes.py",
+        "\"\"\"Find duplicate bugs.\"\"\"\nprint('dupes')\n",
+    );
+    put(
+        &fx,
+        ".codescout/box/scripts/quality/bugs/tests/test_dupes.py",
+        "def test(): pass\n",
+    );
+    put(&fx, ".codescout/box/scripts/measure.py", "print('m')\n");
+    put(
+        &fx,
+        ".codescout/box/scripts/tests/test_measure.py",
+        "def test(): pass\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    fx
+}
+
+// A repository already on `docs/boxes/` has work to do while it holds the old scripts folder: the
+// dry run lists each verb move and writes nothing; `--apply` moves them with `git mv`, so the
+// tracked files stay tracked; the old folder is gone; the commit line commits it all, and a rerun
+// reports nothing to do.
+// mutation: plan nothing when no tracker folder moves, move with a plain rename, leave the old
+// scripts folder, or leave a moved path out of the commit line.
+#[test]
+fn migrate_moves_the_verbs_of_a_docs_boxes_repository_into_the_box_folders() {
+    let fx = boxes_layout_repo();
+    let before = tree_bytes(&fx);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    for want in [
+        "verbs .codescout/box/scripts/measure.py -> docs/boxes/scripts/measure.py",
+        "verbs .codescout/box/scripts/quality/bugs -> docs/boxes/quality/bugs/scripts",
+        "verbs .codescout/box/scripts/tests -> docs/boxes/scripts/tests",
+        "remove .codescout/box/scripts once the verbs moved",
+    ] {
+        assert!(lines.contains(&want), "missing {want:?}:\n{stdout}");
+    }
+    assert!(
+        lines.last().is_some_and(|l| l.starts_with("summary: ")
+            && l.contains("3 verb move(s)")
+            && l.contains("a dry run, nothing written")),
+        "{stdout}"
+    );
+    assert_eq!(tree_bytes(&fx), before, "the dry run wrote nothing");
+
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let status = status_lines(&fx);
+    for moved in [
+        ".codescout/box/scripts/quality/bugs/dupes.py -> docs/boxes/quality/bugs/scripts/dupes.py",
+        ".codescout/box/scripts/quality/bugs/tests/test_dupes.py -> docs/boxes/quality/bugs/scripts/tests/test_dupes.py",
+        ".codescout/box/scripts/measure.py -> docs/boxes/scripts/measure.py",
+        ".codescout/box/scripts/tests/test_measure.py -> docs/boxes/scripts/tests/test_measure.py",
+    ] {
+        assert!(
+            status
+                .iter()
+                .any(|l| l.starts_with('R') && l.ends_with(moved)),
+            "a staged rename {moved}: {status:#?}"
+        );
+    }
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+    run_commit_line(&fx, &stdout);
+    assert_eq!(status_lines(&fx), Vec::<String>::new(), "it was committed");
+    let out = boxed(&fx, &["quality/bugs", "dupes"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "dupes\n");
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout.lines().last(),
+        Some("nothing to migrate"),
+        "{stdout}"
+    );
+}
+
+// mutation: plan the move of a folder whose collection is gone, or move the others before the
+// refusal.
+#[test]
+fn a_verb_folder_whose_collection_is_gone_is_a_problem_and_nothing_moves() {
+    let fx = boxes_layout_repo();
+    put(
+        &fx,
+        ".codescout/box/scripts/quality/gone/x.py",
+        "print(1)\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(
+        &fx.root,
+        &["commit", "-q", "-m", "a folder of no collection"],
+    );
+    let before = tree_bytes(&fx);
+    let problem = "problem: .codescout/box/scripts/quality/gone holds the verbs of quality/gone, and no collection docs/boxes/quality/gone exists; move them by hand or remove them";
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.lines().any(|l| l == problem), "{stdout}");
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT DONE — the plan holds 1 problem(s)"),
+        "{stdout}"
+    );
+    assert!(stdout.lines().any(|l| l == problem), "{stdout}");
     assert_eq!(tree_bytes(&fx), before, "nothing moved");
 }
 
@@ -12841,7 +12969,7 @@ fn a_stopped_apply_is_finished_by_a_rerun_through_the_cli() {
         match stop {
             "verbs" => assert!(
                 fx.root
-                    .join(".codescout/box/scripts/.migrating/bugs/bugs/dupes.py")
+                    .join(".codescout/box/scripts/.migrating/bugs/bugs/scripts/dupes.py")
                     .is_file(),
                 "the scripts folder is staged"
             ),
