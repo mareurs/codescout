@@ -1353,6 +1353,63 @@ fn a_box_readme_has_no_summary_when_its_first_collection_has_none() {
     );
 }
 
+// A mapping that puts a collection a first run already moved into another box cannot be applied:
+// migrate moves collections out of `docs/trackers`, not between boxes. The problem names where the
+// collection is and the move that regroups it, not only that it does not exist.
+// mutation: the problem keeps the old text, which says no collection exists.
+#[test]
+fn a_mapping_that_regroups_a_moved_collection_names_where_it_is_and_the_git_mv() {
+    let m = mapping(r#"{"boxes": {"runtime": ["recon", "ghost"]}}"#);
+    let tf = files(&[("docs/boxes/recon/recon/readme.md", &readme("Recon"))]);
+    let plan = plan_of(&m, Vec::new(), &tf);
+    assert_eq!(
+        plan.problems,
+        [
+            "the mapping puts ghost in runtime, and no collection ghost exists in docs/trackers or in docs/boxes/runtime",
+            "the mapping puts recon in runtime, and recon is already in box recon: migrate does not move a collection between boxes; run git mv docs/boxes/recon/recon docs/boxes/runtime/recon (and its folders under .codescout/box/scripts and .codescout/box/state, if it has any), then run it again",
+        ]
+    );
+}
+
+// A rerun after a late branch: a file an earlier run moved still points, by a relative link, at a
+// collection that moves only now. The link is rewritten like one in a file that moves in this run,
+// and a link that holds, or that points at a place nothing moves, is left alone.
+// mutation: a file that stays where it is has its relative links skipped.
+#[test]
+fn a_rerun_rewrites_a_relative_link_in_a_file_an_earlier_run_moved() {
+    let m = Mapping::default();
+    let tf = files(&[
+        ("docs/boxes/bugs/bugs/readme.md", &readme("Bugs")),
+        (
+            "docs/boxes/bugs/bugs/e.md",
+            "[late](../../../trackers/ledgers/recon/y.md) [kept](../../../../README.md) [same](readme.md)\n",
+        ),
+    ]);
+    let mut i = input(
+        &m,
+        vec![old(
+            "ledgers",
+            "recon",
+            &["readme.md", "y.md"],
+            Some(&readme("Recon")),
+        )],
+        &tf,
+    );
+    i.moved = pairs(&[("docs/trackers/ledgers/bugs", "docs/boxes/bugs/bugs")]);
+    let plan = plan_relayout(&i);
+    assert_eq!(plan.by_hand, Vec::<(String, String)>::new());
+    let e = plan
+        .rewrites
+        .iter()
+        .find(|r| r.path == "docs/boxes/bugs/bugs/e.md")
+        .unwrap_or_else(|| panic!("e.md is not rewritten: {:#?}", plan.rewrites));
+    assert_eq!(
+        e.text,
+        "[late](../../recon/recon/y.md) [kept](../../../../README.md) [same](readme.md)\n"
+    );
+    assert_eq!(e.count, 1);
+}
+
 // A late branch cites an entry of a collection an earlier run moved: the citation is rewritten, and
 // a pair whose old folder moves now is left to the move.
 // mutation: leave `moved` out of the rewriter's paths, or let a `moved` pair win over a folder that

@@ -285,9 +285,14 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
             if !by_key.contains_key(c.as_str())
                 && !has_readme(text_files, &format!("{BOXES_DIR}/{box_key}/{c}"))
             {
-                plan.problems.push(format!(
-                    "the mapping puts {c} in {box_key}, and no collection {c} exists in docs/trackers or in {BOXES_DIR}/{box_key}"
-                ));
+                plan.problems.push(match box_holding(text_files, c, box_key) {
+                    Some(other) => format!(
+                        "the mapping puts {c} in {box_key}, and {c} is already in box {other}: migrate does not move a collection between boxes; run git mv {BOXES_DIR}/{other}/{c} {BOXES_DIR}/{box_key}/{c} (and its folders under .codescout/box/scripts and .codescout/box/state, if it has any), then run it again"
+                    ),
+                    None => format!(
+                        "the mapping puts {c} in {box_key}, and no collection {c} exists in docs/trackers or in {BOXES_DIR}/{box_key}"
+                    ),
+                });
             }
         }
     }
@@ -641,6 +646,20 @@ fn refused_name(old: &OldCollection, box_key: &str, reserved: &BTreeSet<String>)
         }
     }
     None
+}
+
+/// The first box other than `except` that already holds the collection `key`: a folder
+/// `docs/boxes/<box>/<key>` with a readme. `None` when no box does.
+fn box_holding(text_files: &BTreeMap<String, String>, key: &str, except: &str) -> Option<String> {
+    let prefix = format!("{BOXES_DIR}/");
+    text_files
+        .keys()
+        .filter_map(|path| path.strip_prefix(&prefix))
+        .filter_map(|rest| rest.split_once('/'))
+        .map(|(box_key, _)| box_key)
+        .filter(|box_key| *box_key != except)
+        .find(|box_key| has_readme(text_files, &format!("{BOXES_DIR}/{box_key}/{key}")))
+        .map(str::to_string)
 }
 
 /// True when `text_files` holds a readme directly in `dir`.
