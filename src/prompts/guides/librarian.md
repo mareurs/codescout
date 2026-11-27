@@ -168,9 +168,6 @@ A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitigno
 
 What the `fix` schema does not say:
 
-- `reseat_worktree` takes the report's `scope`. It skips a row whose worktree is still
-  registered (the row carries `"registered": true`): run `merge_worktree` for those.
-  Collisions are reported and left as they are.
 - `repair_frontmatter_id` stamps no id into a file that has none, because that would put
   the file under the librarian guard.
 - `mint_slugs` is the one mode `scope` and `root` do not narrow. It writes only

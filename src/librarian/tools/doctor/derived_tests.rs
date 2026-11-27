@@ -122,7 +122,6 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
         [
             "abs_path_must_be_absolute",
             "abs_path_outside_managed_roots",
-            "active_worktree_registration_root_missing",
             "ads_colon_in_abs_path",
             "archived_fix_sha_unresolvable",
             "augmentation_declaration_unparseable",
@@ -166,7 +165,6 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
             "unregistered_worktree_dir",
             "unterminated_fence",
             "validity_unparseable",
-            "worktree_scoped_row",
         ],
         "the old path's by_check key set is the declared checks of E4d's base commit"
     );
@@ -856,7 +854,7 @@ async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
         serde_json::to_string(&report["summary"]["by_check"]).unwrap(),
         concat!(
             r#"{"abs_path_must_be_absolute":0,"abs_path_outside_managed_roots":0,"#,
-            r#""active_worktree_registration_root_missing":0,"ads_colon_in_abs_path":0,"#,
+            r#""ads_colon_in_abs_path":0,"#,
             r#""archived_fix_sha_unresolvable":3,"augmentation_declaration_unparseable":0,"#,
             r#""augmentation_declared_but_absent":0,"backslash_in_abs_path":0,"#,
             r#""backslash_in_git_root":0,"cited_prefix_with_no_definer":0,"#,
@@ -876,7 +874,7 @@ async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
             r#""row_behind_file":0,"sidecar_shape_drift":0,"sidecar_unparseable":0,"#,
             r#""snapshot_drift":0,"terminal_status_with_caveat":1,"#,
             r#""terminal_status_without_fix_anchor":1,"unregistered_worktree_dir":0,"#,
-            r#""unterminated_fence":1,"validity_unparseable":1,"worktree_scoped_row":0}"#,
+            r#""unterminated_fence":1,"validity_unparseable":1}"#,
         ),
         "the old path's by_check, keys and counts"
     );
@@ -1000,9 +998,9 @@ async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
     );
 }
 
-/// The 24 checks that read the old catalog on every path (E4d-R9: rows, overlay, params,
+/// The 22 checks that read the old catalog on every path (E4d-R9: rows, params,
 /// augmentation and schema), and the three that read no catalog (45-47).
-const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 27] = [
+const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 25] = [
     "abs_path_must_be_absolute",
     "backslash_in_abs_path",
     "ads_colon_in_abs_path",
@@ -1014,8 +1012,6 @@ const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 27] = [
     "frontmatter_id_is_not_a_catalog_id",
     "frontmatter_status_mismatch",
     "backslash_in_git_root",
-    "worktree_scoped_row",
-    "active_worktree_registration_root_missing",
     "retired_object_still_present",
     "snapshot_drift",
     "params_behind_body",
@@ -1265,9 +1261,9 @@ async fn not_run_is_an_empty_list_on_a_derived_run_and_absent_on_the_old_path() 
     );
 }
 
-/// The eleven catalog-row checks E6b-R20 does not run on a checkout whose old-catalog rows are
+/// The ten catalog-row checks E6b-R20 does not run on a checkout whose old-catalog rows are
 /// no longer kept, spelled as R20 lists them.
-pub(super) const ROW_UPKEEP_CHECKS: [&str; 11] = [
+pub(super) const ROW_UPKEEP_CHECKS: [&str; 10] = [
     "abs_path_must_be_absolute",
     "backslash_in_abs_path",
     "ads_colon_in_abs_path",
@@ -1278,11 +1274,10 @@ pub(super) const ROW_UPKEEP_CHECKS: [&str; 11] = [
     "frontmatter_id_mismatch",
     "frontmatter_id_is_not_a_catalog_id",
     "frontmatter_status_mismatch",
-    "worktree_scoped_row",
 ];
 
 /// [`ROW_UPKEEP_CHECKS`] in `Check::ALL` order, the order `summary.not_run` lists them in for
-/// one checkout. Every name is a declared check (the list keeps all eleven).
+/// one checkout. Every name is a declared check (the list keeps all ten).
 pub(super) fn row_upkeep_in_check_order() -> Vec<&'static str> {
     let ordered: Vec<&'static str> = Check::ALL
         .iter()

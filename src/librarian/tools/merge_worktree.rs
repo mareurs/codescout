@@ -54,10 +54,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     let mut cat = ctx.catalog.lock();
     let Some(registration) = reg::get(&cat, &root)? else {
-        return Err(LibrarianRecoverableError::with_hint(
-            format!("no worktree registration for `{root}`"),
-            "Unregistered legacy rows: use librarian(action=\"doctor\") + fix=\"reseat_worktree\" instead.",
-        ));
+        return Err(LibrarianRecoverableError::new(format!(
+            "no worktree registration for `{root}`"
+        )));
     };
     if registration.status != "active" {
         return Err(LibrarianRecoverableError::new(format!(

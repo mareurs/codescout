@@ -35,7 +35,7 @@ pub struct DoctorArgs {
     #[arg(long = "fail-on-violations")]
     pub fail_on_violations: bool,
 
-    /// Run a repair instead of the read-only scan: `prune_missing`, `reseat_worktree`,
+    /// Run a repair instead of the read-only scan: `prune_missing`,
     /// `rehome`, `repair_frontmatter_id`, `mint_slugs`, `export_augmentations`.
     ///
     /// Every fix is a DRY RUN until `--confirm`. `export_augmentations` is the reason
@@ -49,7 +49,7 @@ pub struct DoctorArgs {
     #[arg(long)]
     pub confirm: bool,
 
-    /// `--fix=prune_missing` / `--fix=reseat_worktree`: the root to operate on. Omit on
+    /// `--fix=prune_missing`: the root to operate on. Omit on
     /// `prune_missing` for batch mode over every dead root.
     #[arg(long)]
     pub root: Option<String>,

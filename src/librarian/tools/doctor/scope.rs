@@ -64,13 +64,9 @@ use shared_scope::{apply_scope, Scope};
 /// Nothing here can stand in for a fetch that never happened.
 #[derive(Debug)]
 pub(super) struct DoctorScope {
-    // Read by `reseat_worktree` (`src/librarian/tools/doctor.rs`), which builds
-    // this fix's response `"scope"` field from `scope.scope` via
-    // `ScopeApplied::to_json()` — the same shape the report path emits. Task 6
-    // (2026-09-09) made this the field's first production reader; before that
-    // it was read only from `#[cfg(test)]` code and needed `#[allow(dead_code)]`
-    // to pass `-D warnings`. Re-verify with `cargo clippy` before re-adding that
-    // annotation if this field's only reader is ever removed again.
+    // Read by the report (`src/librarian/tools/doctor.rs`) to decide whether its hint
+    // collapses scoped-out rows. Re-verify with `cargo clippy` before re-adding
+    // `#[allow(dead_code)]` if this field's only reader is ever removed.
     pub scope: Scope,
     /// Managed roots for the lexical half. Empty means everything is in scope and
     /// [`Self::contains`] short-circuits to `true` — and this is `Scope::All`'s case

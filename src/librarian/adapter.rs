@@ -3580,7 +3580,6 @@ mod tests {
             .expect("fix must carry a description");
         for mode in [
             "prune_missing",
-            "reseat_worktree",
             "rehome",
             "repair_frontmatter_id",
             "mint_slugs",

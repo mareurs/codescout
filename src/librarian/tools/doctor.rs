@@ -30,14 +30,7 @@
 //! 6. `backslash_in_git_root` — `commits.git_root` carries paths too;
 //!    the same forward-slash invariant applies (commits.rs writes via
 //!    `RepoPath::from_path(...).into_string()` post-#66).
-//! 7. `worktree_scoped_row` — flags catalog rows whose abs_path is under a
-//!    linked git worktree; classifies no_collision vs collision, and flags
-//!    `registered` (an ACTIVE `worktree_registration` covers the row's
-//!    worktree root — pending `librarian(action="merge_worktree")`, not a
-//!    reseat). Unregistered rows still feed `fix=reseat_worktree`, which is
-//!    now the LEGACY fallback for catalog drift the overlay never saw. Row-
-//!    grain scoped like every other check in this list (Task 6).
-//! 8. `abs_path_outside_managed_roots` — every `artifact.abs_path` must
+//! 7. `abs_path_outside_managed_roots` — every `artifact.abs_path` must
 //!    resolve under some managed root, i.e. the precondition
 //!    `doc(move)` / `doc(delete)` enforce via `containing_root`.
 //!    Added after WIN-30, where that resolution silently failed for every
@@ -48,7 +41,7 @@
 //!    so the detail names the roots tried. Skipped when no roots are
 //!    configured, and for rows already flagged by
 //!    `abs_path_must_be_absolute`.
-//! 9. `declared_root_missing` — every `[[project]]` in `.codescout/workspace.toml`
+//! 8. `declared_root_missing` — every `[[project]]` in `.codescout/workspace.toml`
 //!    must declare a `root` that resolves to a directory under the root owning
 //!    that file. The only check here that reads config rather than catalog, and
 //!    the only defect class that is unreviewable by construction: the file is
@@ -56,13 +49,13 @@
 //!    config declared eight sibling repos as sub-projects for a month while
 //!    `activate` kept reporting the real tree. Skipped, loudly, in a linked
 //!    worktree — see `scan_declared_project_roots`.
-//! 10. `terminal_status_with_caveat` — a bug file whose `status` is terminal and
-//!     whose `unverified:` field is non-empty. The reader half of the `unverified:`
-//!     convention: authors write the caveat, the canonical triage query filters on
-//!     `status`, and every caveated record has a terminal one by construction — so
-//!     without this the field only moved the problem from prose into frontmatter.
-//!     Archived files are included on purpose; see `scan_terminal_status_with_caveat`.
-//! 11. `archived_fix_sha_unresolvable` — a bug file whose DECLARED fix SHA no
+//! 9. `terminal_status_with_caveat` — a bug file whose `status` is terminal and
+//!    whose `unverified:` field is non-empty. The reader half of the `unverified:`
+//!    convention: authors write the caveat, the canonical triage query filters on
+//!    `status`, and every caveated record has a terminal one by construction — so
+//!    without this the field only moved the problem from prose into frontmatter.
+//!    Archived files are included on purpose; see `scan_terminal_status_with_caveat`.
+//! 10. `archived_fix_sha_unresolvable` — a bug file whose DECLARED fix SHA no
 //!     longer names an object in this repo. Scans only the structured
 //!     `## Fix provenance` triple (54 of 350 archived files); freeform prose is
 //!     skipped rather than swept, because sampled prose names reproduction
@@ -83,27 +76,8 @@
 //! acts on); a
 //! fix run returns `pruned` counts instead.
 //!
-//! A second opt-in fix, `fix=reseat_worktree`, consumes `scan_worktree_scoped`
-//! violations — now the same scoped set the report itself shows (Task 6):
-//! `no_collision` rows are durably re-seeded at the main-repo
-//! path — a fresh row is written at `id_m = artifact_id_from_abs(main_path)`
-//! and [`crate::librarian::catalog::graft::graft_rows`] folds the worktree
-//! row's entire history (events, links, event_edges, and the git-invisible
-//! `append_entry` augmentation) onto it before deleting the worktree row. The
-//! id CHANGES (`id_w` -> `id_m`): catalog identity is
-//! `id == artifact_id_from_abs(abs_path)`, so a bare `abs_path` UPDATE that
-//! kept `id_w` would leave the row mismatched, and the next MAIN-repo
-//! reindex's `artifact::upsert` pre-clean (`DELETE FROM artifact WHERE
-//! abs_path=? AND id != ?`) would delete it — cascading away exactly the
-//! history this exists to preserve. `collision` rows are left untouched and
-//! reported. `registered` rows (an ACTIVE
-//! `worktree_registration` covers them) are SKIPPED entirely and reported
-//! under `skipped` — they belong to `librarian(action="merge_worktree")`.
-//!
-//! `fix=prune_missing` carries the same registration guard in the other
-//! direction: it refuses to prune a dead root an ACTIVE registration still
-//! covers, so a `git worktree remove` before merge can't silently delete the
-//! catalog's only remaining record of that worktree's unmerged history.
+//! `fix=prune_missing` prunes a dead root like any other: a dry run first,
+//! `confirm=true` to write. A `worktree_registration` row of the root stays.
 
 use std::path::{Path, PathBuf};
 
@@ -112,9 +86,6 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::librarian::catalog::artifact::{self, ArtifactRow};
-use crate::librarian::catalog::graft;
-use crate::librarian::catalog::worktree;
 use crate::librarian::{current_project, ids};
 
 use super::derived_read::DocNames;
@@ -229,7 +200,6 @@ impl Check {
                 | Check::FrontmatterIdMismatch
                 | Check::FrontmatterIdIsNotACatalogId
                 | Check::FrontmatterStatusMismatch
-                | Check::WorktreeScopedRow
         )
     }
 
@@ -307,8 +277,7 @@ impl Check {
     pub fn is_informational(self) -> bool {
         matches!(
             self,
-            Check::ActiveWorktreeRegistrationRootMissing
-                | Check::ClaimHeldByLiveSession
+            Check::ClaimHeldByLiveSession
                 | Check::ClaimUnresolvableHere
                 | Check::OpenBugUnderLiveEdit
                 | Check::RetiredObjectStillPresent
@@ -334,24 +303,12 @@ impl Check {
     /// looking that up in `cited_from_here` (which holds artifact ids) would be a
     /// category error, not merely a guaranteed miss.
     ///
-    /// **`WorktreeScopedRow` is the second exclusion, added 2026-09-09 whole-branch
-    /// review round 2, C1 (Critical) — read-membership and mutation-authority are
-    /// different questions, and this list only answers the first one.**
-    /// `Check::WorktreeScopedRow` shares its `admit` gate with `fix=reseat_worktree`
-    /// (Task 6): the SAME exemption that lets a cited, umbrella-member foreign row
-    /// surface in the read-only report also let `reseat_worktree` perform a
-    /// `graft::graft_rows` delete+reseed on that row in a repo the caller never
-    /// named — reproduced with default scope, no `umbrella` configured, and no
-    /// `confirm` passed at all, because `run_fix` then did not gate on `confirm` for
-    /// every fix (since closed: `reseat_worktree` and `prune_missing` with a `root` both
-    /// preview until `confirm=true`). **The ruling this list must honor going forward: relevance SURFACES a
-    /// finding; it must never AUTHORIZE a mutation.** A future `Check` variant whose
+    /// **Relevance SURFACES a finding; it must never AUTHORIZE a mutation** (2026-09-09
+    /// whole-branch review round 2, C1: read-membership and mutation-authority are different
+    /// questions, and this list only answers the first one). A future `Check` variant whose
     /// `fix=` mode writes — not merely reports — must be excluded here even if its
     /// `id`/`abs_path` pair is a perfectly genuine artifact reference, because
-    /// genuineness was never the risk; the write was. See
-    /// `reseat_worktree_does_not_reseat_a_cited_foreign_worktree_row` for the
-    /// regression test — confirmed by mutation: re-adding `WorktreeScopedRow` here
-    /// reds it (the cited foreign row gets reseated).
+    /// genuineness was never the risk; the write was.
     ///
     /// **`RowBehindFile` is INCLUDED, added 2026-09-16 with the check, and the guard is
     /// what forced the decision rather than letting it default.** It gates through
@@ -444,7 +401,6 @@ impl Check {
 declare_checks! {
     AbsPathMustBeAbsolute => "abs_path_must_be_absolute",
     AbsPathOutsideManagedRoots => "abs_path_outside_managed_roots",
-    ActiveWorktreeRegistrationRootMissing => "active_worktree_registration_root_missing",
     AdsColonInAbsPath => "ads_colon_in_abs_path",
     ArchivedFixShaUnresolvable => "archived_fix_sha_unresolvable",
     AugmentationDeclarationUnparseable => "augmentation_declaration_unparseable",
@@ -490,7 +446,6 @@ declare_checks! {
     UnregisteredWorktreeDir => "unregistered_worktree_dir",
     UnterminatedFence => "unterminated_fence",
     ValidityUnparseable => "validity_unparseable",
-    WorktreeScopedRow => "worktree_scoped_row",
 }
 
 /// One violation of a doctor invariant.
@@ -618,10 +573,7 @@ struct Args {
 /// can never name a different set (2026-09-09 review, Important 2 / Minor 7). One row-grain
 /// check is deliberately absent: `abs_path_outside_managed_roots` folds into its own
 /// dedicated `outside_scope_refused_by_project` map instead (see the comment at the fold
-/// site). `worktree_scoped_row` (Task 6) now scopes like every other row-grain check — its
-/// admit gate lives inside `scan_worktree_scoped`, shared by both the report path and the
-/// `fix=reseat_worktree` repair, so the two cannot disagree by construction; see the
-/// `reseat_worktree` doc comment for how the repair publishes its own scoped-out tally.
+/// site).
 /// `row_checks_scoped_by_project_covers_every_admitting_check` below guards
 /// this array against falling behind a new `scope.admit(...)` call site.
 ///
@@ -643,8 +595,7 @@ struct Args {
 /// **Membership is by CHECK NAME rather than by scan, and that is load-bearing rather
 /// than incidental.** `frontmatter_id_mismatch` and `frontmatter_id_is_not_a_catalog_id`
 /// are emitted from inside [`scan_artifact_paths`]' row loop, a scan that must NOT be
-/// scoped wholesale — it owns `outside_roots_by_project` and reports rows that
-/// `fix=reseat_worktree` will touch machine-wide. A per-scan gate cannot express "these
+/// scoped wholesale — it owns `outside_roots_by_project`. A per-scan gate cannot express "these
 /// two names from that scan, and nothing else it emits".
 ///
 /// Typed as [`Check`] rather than `&[&str]` so a renamed variant is a compile error here
@@ -698,7 +649,6 @@ const ROW_GRAIN_SCOPED_CHECKS: &[Check] = &[
     Check::ClaimHeldByLiveSession,
     Check::ClaimHeldByDeadSession,
     Check::ClaimUnresolvableHere,
-    Check::WorktreeScopedRow,
     // 2026-09-09 whole-branch review round 2, C3 (Critical): these eight were the
     // unconditionally-pushed checks the review named — five from `scan_artifact_paths`
     // (dynamic `scope.admit(&v.check, ...)` call site, so `row_checks_scoped_by_project_
@@ -991,7 +941,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // `old_root` is the self-documenting name the move-candidate hint
         // and validate_rehome_request's own error text both surface;
         // `root` is accepted as a fallback for back-compat and remains
-        // the only name prune_missing/reseat_worktree callers use.
+        // the only name prune_missing callers use.
         let old_root_arg = args.old_root.as_deref().or(args.root.as_deref());
         return run_fix(
             ctx,
@@ -999,7 +949,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             old_root_arg,
             args.new_root.as_deref(),
             args.confirm,
-            args.scope,
         )
         .await;
     }
@@ -1061,7 +1010,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     all_violations.extend(declared_root_violations);
     all_violations.extend(unregistered_worktree_violations);
-    all_violations.extend(scan_active_registrations_with_missing_root(ctx, &cat.conn)?);
     all_violations.extend(retired_vector_violations);
     // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14). The old
     // path runs every row-upkeep check: the old catalog's rows are its store (E6b-R20).
@@ -1109,7 +1057,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // introduced between this line and the old fold site would have tallied into
     // `scoped_out` but reached no published map.)
     all_violations.extend(scan_commits_git_root(&cat.conn, &mut doctor_scope)?);
-    all_violations.extend(scan_worktree_scoped(&mut doctor_scope, &cat.conn)?);
     // The CONTENT half of the file/catalog pair, and the direction that had no instrument
     // until 2026-09-07. Its id sibling runs inside `scan_artifact_paths`' row loop above;
     // this one needs the row's `status` column as well, so it takes its own query rather
@@ -1290,16 +1237,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `params_behind_body_scopes_by_abs_path_not_by_git_root` below for the
     // discriminating test, and `scope_repo_admits_a_path_under_git_root_that_project_
     // scope_refuses` in `scope.rs` for the scope-layer precedent this mirrors.
-    //
-    // `worktree_scoped_row` (Task 6) closes the one exception this file used to carry.
-    // Its repair, `fix=reseat_worktree`, took no root and reseated every unregistered
-    // worktree-scoped row in the catalog regardless of what the report showed, so
-    // narrowing only the report would have understated what `confirm=true` was about
-    // to do. The fix scopes the REPAIR first, not just the report: `scan_worktree_scoped`
-    // gates its own row loop with a single `admit()` call shared by both the report
-    // path and `reseat_worktree`, so the two cannot disagree by construction — see
-    // `reseat_worktree`'s doc comment for how the repair publishes its own scoped-out
-    // tally.
     let mut row_checks_scoped_by_project: std::collections::BTreeMap<String, usize> =
         Default::default();
     // Ruling 17, Critical 1 (2026-09-09 review, round 2 — PROMOTED this round to fix
@@ -1737,9 +1674,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "{total_scoped} row-grain finding(s) ({check_list}) across \
              {n_projects} other \
              project root(s) were scoped OUT of this report — see \
-             catalog_health.row_checks_scoped_by_project. worktree_scoped_row's repair \
-             (fix=reseat_worktree) is scoped the same way, and reports its own scope \
-             and scoped-out tally in its result — the two can never disagree."
+             catalog_health.row_checks_scoped_by_project."
         ));
     }
     // Task 7 (relevance exemption's denominator): fires only at 0, because a nonzero
@@ -2047,29 +1982,11 @@ fn rehome_call(old_root: &str, new_root: &str) -> String {
     )
 }
 
-/// The remedy for a root an ACTIVE worktree registration covers: the two `merge_worktree` calls
-/// (merge, or discard with `abandon=true`) and the fix to retry. `root` is the path the caller gave,
-/// written as a JSON string literal in both calls.
-fn merge_worktree_remedy(root: &str, retry: &str) -> String {
-    let root = crate::util::text::json_quote(root);
-    format!(
-        "merge it first via librarian(action=\"merge_worktree\", root={root}), or if the worktree is being discarded, librarian(action=\"merge_worktree\", root={root}, abandon=true) — then retry {retry}"
-    )
-}
-
-/// Validate a `prune_missing` request without touching the catalog beyond a
-/// read-only registration check. Returns the validated dead-root path, or a
-/// `RecoverableError` for an unsupported fix, a missing/relative root, a root
-/// that still exists (a live root's rows are not orphans — per-file
-/// deletions belong to reindex's walk, not a bulk prune), or a root an
-/// ACTIVE `worktree_registration` still covers (pruning it would delete the
-/// catalog's only remaining record of an unmerged worktree's history — that
-/// belongs to `librarian(action="merge_worktree")`, not a bulk prune).
-fn validate_prune_request<'a>(
-    fix: &str,
-    root: Option<&'a str>,
-    conn: &rusqlite::Connection,
-) -> Result<&'a std::path::Path> {
+/// Validate a `prune_missing` request without touching the catalog. Returns the
+/// validated dead-root path, or a `RecoverableError` for an unsupported fix, a
+/// missing/relative root, or a root that still exists (a live root's rows are
+/// not orphans — per-file deletions belong to reindex's walk, not a bulk prune).
+fn validate_prune_request<'a>(fix: &str, root: Option<&'a str>) -> Result<&'a std::path::Path> {
     if fix != "prune_missing" {
         return Err(LibrarianRecoverableError::new(format!(
             "unknown fix '{fix}' — supported: prune_missing (requires root=<absolute path of the dead/renamed repo root>)"
@@ -2091,15 +2008,6 @@ fn validate_prune_request<'a>(
             "root '{root}' still exists on disk — prune_missing only removes rows under a dead/renamed root; nothing pruned"
         )));
     }
-    let root_str = crate::util::fs::RepoPath::from_path(root_path).to_string();
-    if worktree::covering_conn(conn, &root_str)?.is_some() {
-        return Err(LibrarianRecoverableError::with_hint(
-            format!(
-                "root '{root}' is covered by an ACTIVE worktree registration — pruning would delete the catalog's only record of an unmerged worktree's history"
-            ),
-            merge_worktree_remedy(root, "prune_missing"),
-        ));
-    }
     Ok(root_path)
 }
 
@@ -2107,15 +2015,11 @@ fn validate_prune_request<'a>(
 /// validated `(old_root, new_root)` path pair, or a `RecoverableError` for a
 /// missing/relative `old_root`/`new_root`, an `old_root` that still exists
 /// on disk (rehome only migrates rows from a path that is gone — a live
-/// root's rows are not orphans), a `new_root` that does not exist (rehoming
-/// onto a missing directory would leave the catalog pointing at nothing), or
-/// an `old_root` an ACTIVE `worktree_registration` still covers (mirrors
-/// `validate_prune_request`'s guard — that history belongs to
-/// `librarian(action="merge_worktree")`, not a bulk rehome).
+/// root's rows are not orphans), or a `new_root` that does not exist (rehoming
+/// onto a missing directory would leave the catalog pointing at nothing).
 fn validate_rehome_request<'a>(
     old_root: Option<&'a str>,
     new_root: Option<&'a str>,
-    conn: &rusqlite::Connection,
 ) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
     let old = old_root.ok_or_else(|| {
         LibrarianRecoverableError::new(
@@ -2142,15 +2046,6 @@ fn validate_rehome_request<'a>(
         return Err(LibrarianRecoverableError::new(format!(
             "new_root '{new}' does not exist — cannot rehome onto a missing directory"
         )));
-    }
-    let old_str = crate::util::fs::RepoPath::from_path(op).to_string();
-    if worktree::covering_conn(conn, &old_str)?.is_some() {
-        return Err(LibrarianRecoverableError::with_hint(
-            format!(
-                "old_root '{old}' is covered by an ACTIVE worktree registration — rehoming would orphan the catalog's only record of an unmerged worktree's history"
-            ),
-            merge_worktree_remedy(old, "rehome"),
-        ));
     }
     Ok((op.to_path_buf(), np.to_path_buf()))
 }
@@ -2344,17 +2239,15 @@ fn stamp_augmentation_declaration(
     Ok(())
 }
 
-/// Opt-in catalog repair. Two fixes: `prune_missing` — remove every row
-/// anchored under a dead/renamed repo `root`; `reseat_worktree` — re-point
-/// `no_collision` worktree-scoped rows (from `scan_worktree_scoped`) onto
-/// their main-repo path, leaving `collision` rows untouched and reported.
+/// Opt-in catalog repair: `prune_missing` removes every row anchored under a
+/// dead/renamed repo `root`; `rehome`, `repair_frontmatter_id`, `mint_slugs` and
+/// `export_augmentations` are the other four. Each is a dry run until `confirm=true`.
 async fn run_fix(
     ctx: &ToolContext,
     fix: &str,
     root: Option<&str>,
     new_root: Option<&str>,
     confirm: bool,
-    scope: Option<super::scope::Scope>,
 ) -> Result<Value> {
     match fix {
         "prune_missing" => {
@@ -2363,7 +2256,7 @@ async fn run_fix(
                 Some(_) => {
                     // Single-root path. Like every other fix it is a dry run until
                     // `confirm=true`; the batch arm below has always honoured that.
-                    let root_path = validate_prune_request(fix, root, &cat.conn)?;
+                    let root_path = validate_prune_request(fix, root)?;
                     let root_str = root_path.to_string_lossy();
                     if !confirm {
                         let (artifact_rows, commit_rows) = count_dead_root(&cat.conn, root_path)?;
@@ -2393,25 +2286,12 @@ async fn run_fix(
                         let (mut ta, mut tc) = (0usize, 0usize);
                         for r in &dead_roots {
                             let (a, c) = count_dead_root(&cat.conn, r)?;
-                            let root_str = crate::util::fs::RepoPath::from_path(r).to_string();
-                            let covered = worktree::covering_conn(&cat.conn, &root_str)?.is_some();
-                            if covered {
-                                // Mirror the apply-time skip so the dry-run
-                                // preview's totals never promise more than
-                                // `confirm=true` would actually delete.
-                                rows.push(json!({
-                                    "root": r.to_string_lossy(),
-                                    "artifact_rows": a, "commit_rows": c,
-                                    "would_skip": "active worktree registration",
-                                }));
-                            } else {
-                                ta += a;
-                                tc += c;
-                                rows.push(json!({
-                                    "root": r.to_string_lossy(),
-                                    "artifact_rows": a, "commit_rows": c,
-                                }));
-                            }
+                            ta += a;
+                            tc += c;
+                            rows.push(json!({
+                                "root": r.to_string_lossy(),
+                                "artifact_rows": a, "commit_rows": c,
+                            }));
                         }
                         return Ok(json!({
                             "fix": "prune_missing", "mode": "dry_run",
@@ -2423,14 +2303,6 @@ async fn run_fix(
                     let mut results = Vec::new();
                     let (mut ta, mut tc) = (0usize, 0usize);
                     for r in &dead_roots {
-                        let root_str = crate::util::fs::RepoPath::from_path(r).to_string();
-                        if worktree::covering_conn(&cat.conn, &root_str)?.is_some() {
-                            results.push(json!({
-                                "root": r.to_string_lossy(),
-                                "skipped": "active worktree registration — merge_worktree first",
-                            }));
-                            continue;
-                        }
                         let (a, c) = prune_dead_root(&cat.conn, r)?;
                         ta += a;
                         tc += c;
@@ -2446,22 +2318,6 @@ async fn run_fix(
                     }))
                 }
             }
-        }
-        "reseat_worktree" => {
-            // Require, not Literal — same reasoning as the report path's own
-            // resolve_scope call above `call()`'s catalog lock: `reseat_worktree`
-            // is a search-shaped repair (it finds rows, then acts on the ones
-            // found), so `all` without an umbrella has nothing to widen to.
-            let (effective_scope, scope_fallback) = super::scope::resolve_scope(
-                scope,
-                ctx.current_project.as_deref(),
-                super::scope::UmbrellaPolicy::Require,
-                super::scope::Scope::Project,
-            )?;
-            let cat = ctx.catalog.lock();
-            let mut doctor_scope = scope::DoctorScope::new(effective_scope, ctx, &cat.conn)?;
-            drop(cat);
-            reseat_worktree(ctx, &mut doctor_scope, scope_fallback, confirm)
         }
         // Sweep-all WITHIN ONE ROOT, dry-run by default. Reuses `mv`'s repair so the
         // invariant has exactly one implementation: a move writes the new id going
@@ -2550,7 +2406,7 @@ async fn run_fix(
         }
         "rehome" => {
             let cat = ctx.catalog.lock();
-            let (old, new) = validate_rehome_request(root, new_root, &cat.conn)?;
+            let (old, new) = validate_rehome_request(root, new_root)?;
             let plan = crate::librarian::catalog::gc::plan_rehome(&cat.conn, &old, &new)?;
             if plan.rows.is_empty() && plan.collisions.is_empty() {
                 return Err(LibrarianRecoverableError::new(format!(
@@ -2676,187 +2532,10 @@ async fn run_fix(
             }))
         }
         other => Err(LibrarianRecoverableError::new(format!(
-            "unknown fix '{other}' — expected 'prune_missing', 'reseat_worktree', \
-             'rehome', 'repair_frontmatter_id', 'mint_slugs', or 'export_augmentations'"
+            "unknown fix '{other}' — expected 'prune_missing', 'rehome', \
+             'repair_frontmatter_id', 'mint_slugs', or 'export_augmentations'"
         ))),
     }
-}
-
-/// `fix=reseat_worktree`: consume `scan_worktree_scoped` violations. Rows
-/// where an ACTIVE `worktree_registration` covers the worktree root
-/// (`detail.registered == true`) are SKIPPED — they are pending
-/// `librarian(action="merge_worktree")`, which folds registered shadows onto
-/// their main-repo counterparts via the overlay, not this legacy reseat
-/// path; reseating them here would sever the row from the registration
-/// bookkeeping `merge_worktree` depends on. Skipped rows are reported under
-/// `skipped`, not silently dropped.
-///
-/// For each remaining (unregistered) `no_collision` row (`id_w`, at the
-/// worktree path), durably re-seed a row at the main-repo path instead of a
-/// bare `abs_path` UPDATE. Catalog identity is `id ==
-/// artifact_id_from_abs(abs_path)`; keeping `id_w` while pointing `abs_path`
-/// at the main path would leave that invariant broken, and the next
-/// MAIN-repo reindex's [`artifact::upsert`] pre-clean (`DELETE FROM
-/// artifact WHERE abs_path=? AND id != ?`) would delete the row — cascading
-/// away its events / links / event_edges / augmentation (the git-invisible
-/// `append_entry` history this feature exists to preserve).
-///
-/// Instead: seed a fresh row at `id_m = artifact_id_from_abs(main_path)`
-/// (`no_collision` means nothing lives there yet, so the pre-clean deletes
-/// nothing), then [`graft::graft_rows`] folds `id_w`'s entire history —
-/// including the augmentation — onto `id_m` and deletes `id_w`. A subsequent
-/// reindex now hits `ON CONFLICT(id)` (id already matches path) instead of
-/// the pre-clean `DELETE`, so nothing is lost. `collision` rows are left
-/// untouched and reported.
-///
-/// `scope` and `scope_fallback` scope the repair itself, not just the
-/// report: `scope` is a live [`scope::DoctorScope`] built from the SAME
-/// `resolve_scope` call the report path uses (`Scope::Project` default,
-/// `UmbrellaPolicy::Require`), threaded through `scan_worktree_scoped`'s
-/// one shared `admit()` gate — so this function can only reseat a row the
-/// report would also have shown. The response's `"scope"` /
-/// `"scope_fallback"` / `"scoped_out"` fields mirror the report path's own,
-/// so an operator can tell which root it applied to and what it excluded
-/// after the fact.
-///
-/// **`confirm=false` (or omitted) is a DRY RUN, the same contract every other
-/// `fix=` mode honours.** Candidate rows are reported under `would_reseat` and
-/// nothing is written; `confirm=true` applies them and reports them under
-/// `reseated`. Both arrays are ALWAYS present, one of them empty, so a caller
-/// keying on `reseated` reads zero from a preview rather than `null` — an absent
-/// key is a silence, and this response is read by an operator deciding whether a
-/// destructive re-key already happened.
-///
-/// **The preview and the apply walk one loop and share every gate**, which is
-/// what makes them unable to disagree: the same `admit()` scope gate, the same
-/// `registered` skip, the same `no_collision` classification, and the same
-/// `artifact::get` race check (a row that vanished since the scan is dropped from
-/// the preview exactly as it is from the apply, so the preview never promises a
-/// row `confirm=true` would not find). This mirrors `prune_missing`'s dry run,
-/// whose own comment records the same obligation — *"the dry-run preview's totals
-/// never promise more than `confirm=true` would actually delete"*.
-///
-/// This closes `docs/issues/archive/2026-09-10-reseat-worktree-applies-immediately-and-drops-confirm.md`
-/// (`IC-15`, a parameter accepted then silently dropped). Before it, this function
-/// took no `confirm` parameter at all and `run_fix`'s `"reseat_worktree"` arm called
-/// straight into it, so there was no dry-run branch to take and no call to
-/// authorise — every no-collision row the scope admitted was re-keyed on the same
-/// call that reported it. Three doc surfaces documented that exception while it
-/// stood; all three are back to the unqualified rule.
-fn reseat_worktree(
-    ctx: &ToolContext,
-    scope: &mut scope::DoctorScope,
-    scope_fallback: bool,
-    confirm: bool,
-) -> Result<Value> {
-    let mut cat = ctx.catalog.lock();
-    // Owned Vec: the immutable borrow of `cat.conn` ends here, before the
-    // mutable `graft_rows` calls below.
-    let violations = scan_worktree_scoped(scope, &cat.conn)?;
-    let mut reseated = Vec::new();
-    let mut would_reseat = Vec::new();
-    let mut collisions = Vec::new();
-    let mut skipped = Vec::new();
-    for v in &violations {
-        let Some(id_w) = v.artifact_id.as_deref() else {
-            continue;
-        };
-        let detail: Value = serde_json::from_str(&v.detail).unwrap_or_default();
-        if detail["registered"].as_bool() == Some(true) {
-            skipped.push(json!({
-                "id": id_w,
-                "main_path": detail["main_path"].clone(),
-                "reason": "registered — pending librarian(action=\"merge_worktree\"), not reseat_worktree",
-            }));
-            continue;
-        }
-        let main_path = detail["main_path"].as_str().unwrap_or_default();
-        match detail["classification"].as_str() {
-            Some("no_collision") => {
-                let Some(row_w) = artifact::get(&cat, id_w)? else {
-                    continue; // race: row vanished since the scan; nothing to reseat
-                };
-                let id_m = ids::artifact_id_from_abs(Path::new(main_path));
-                if !confirm {
-                    // Dry run. Reached only AFTER every gate the apply path passes
-                    // through — scope admission, the `registered` skip, the
-                    // `no_collision` match and the `artifact::get` race check above —
-                    // so this row is one `confirm=true` would genuinely have written.
-                    // Placing the branch here rather than at the top of the function
-                    // is the whole point: an early return would preview a population
-                    // derived by different code from the one that applies.
-                    would_reseat.push(json!({
-                        "old_id": id_w,
-                        "new_id": id_m,
-                        "new_path": main_path,
-                    }));
-                    continue;
-                }
-                let row_m = ArtifactRow {
-                    id: id_m.clone(),
-                    abs_path: PathBuf::from(main_path),
-                    ..row_w
-                };
-                // Two separate transactions (`upsert` autocommits; `graft_rows`
-                // runs its own IMMEDIATE tx) — acceptable for a manual
-                // diagnostic. A crash between them is recoverable, not data
-                // loss: either an orphan `id_m` row with no history yet, or an
-                // un-folded `id_w` that the next run's scan reports as a
-                // `collision` against `id_m`.
-                artifact::upsert(&cat, &row_m)?;
-                graft::graft_rows(&mut cat, id_w, &id_m)?;
-                reseated.push(json!({
-                    "old_id": id_w,
-                    "new_id": id_m,
-                    "new_path": main_path,
-                }));
-            }
-            _ => collisions.push(json!({
-                "id": id_w,
-                "main_path": main_path,
-                "into_id": detail["collision_with"].clone(),
-            })),
-        }
-    }
-    drop(cat);
-    // The repair publishes its own scoped-out tally — the mirror of the report
-    // path's own `"scope"` block. Without this, a scoped run's `confirm=true`
-    // could reseat fewer rows than an earlier unscoped report promised, with
-    // nothing in the response saying why: an action whose announcement doesn't
-    // match what it did. `scoped_out` sits at top level, a sibling of
-    // `reseated` / `collisions` / `skipped` — it names a fourth disposition of
-    // a considered row, not a property of `scope` itself.
-    let scoped_out = scope
-        .scoped_out()
-        .get("worktree_scoped_row")
-        .cloned()
-        .unwrap_or_default();
-    let mut out = json!({
-        "fix": "reseat_worktree",
-        "mode": if confirm { "applied" } else { "dry_run" },
-        "reseated": reseated,
-        "would_reseat": would_reseat,
-        "collisions": collisions,
-        "skipped": skipped,
-        "scoped_out": scoped_out,
-        "scope": super::scope::ScopeApplied {
-            scope: scope.scope,
-            abs_path: ctx.current_project.as_deref().map(|c| c.abs_path.clone()),
-            git_root: ctx.current_project.as_deref().map(|c| c.git_root.clone()),
-            umbrella: ctx.current_project.as_deref().and_then(|c| c.umbrella.clone()),
-        }
-        .to_json(),
-        "scope_fallback": scope_fallback,
-    });
-    if !confirm {
-        // Emitted on every dry run, including one with nothing to apply — the
-        // shape `prune_missing`'s dry-run branch already uses. A reader comparing
-        // the two repairs should not have to work out why they differ, and
-        // `mode` plus an empty `would_reseat` already says "nothing to do"
-        // unambiguously without the hint having to hedge.
-        out["hint"] = json!("re-run with confirm=true to apply these reseats");
-    }
-    Ok(out)
 }
 
 /// Delete every catalog row anchored under a dead repo `root`: `artifact` rows
@@ -3695,69 +3374,6 @@ fn scan_unregistered_worktree_dirs(ctx: &ToolContext) -> (Vec<Violation>, Value)
     });
     (out, health)
 }
-/// `active_worktree_registration_root_missing`: an ACTIVE `worktree_registration` of this
-/// project whose worktree root no longer exists on disk.
-///
-/// **Why it needs its own check.** `derive_dead_roots` reads `artifact` rows only, and the
-/// `prune_missing` guard refuses a dead root an ACTIVE registration covers, on purpose: pruning
-/// would delete the catalog's only record of that worktree's unmerged history. Nothing merges or
-/// abandons a registration when `git worktree remove` deletes the directory, so the registration
-/// stays active and its shadow rows stay in the catalog — measured 2026-11-03 as 13 rows in two
-/// registrations (bug `bad49b228663df9a`). No report named them until a person queried by hand.
-///
-/// **Informational, with no `fix=`.** The remedy is a catalog operation on a machine-local
-/// database (`merge_worktree`, or `abandon=true` to discard), not an edit to this repo, and the
-/// choice between the two is the owner's: merging keeps the history, abandoning deletes it.
-/// A merge skips a shadow row whose renumber would, or may, split an entry between params and
-/// markdown and leaves the registration active, so merging a second time skips it again. The
-/// conflict records which source decided and its remedy names the exits: restoring the branch
-/// at its tip helps only when the merge could not read the source (the directory being gone,
-/// the source is read there), and abandoning drops entries held only in params.
-///
-/// Scoped to registrations whose `main_root` is the active project's main checkout, so a shared
-/// catalog does not report another project's worktrees. Project grain like
-/// [`scan_unregistered_worktree_dirs`]: `id: None`, a named `EXEMPT` entry in
-/// `every_declared_check_is_scope_gated_or_a_named_exemption`.
-fn scan_active_registrations_with_missing_root(
-    ctx: &ToolContext,
-    conn: &rusqlite::Connection,
-) -> Result<Vec<Violation>> {
-    let Some(cp) = ctx.current_project.as_deref() else {
-        return Ok(Vec::new());
-    };
-    let main = cp.main_root.as_deref().unwrap_or(cp.git_root.as_path());
-    let main = crate::util::fs::RepoPath::from_path(main).into_string();
-    let mut stmt = conn.prepare(
-        "SELECT worktree_root FROM worktree_registration \
-         WHERE status = 'active' AND main_root = ?1 ORDER BY worktree_root",
-    )?;
-    let roots: Vec<String> = stmt
-        .query_map(rusqlite::params![main], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(roots
-        .into_iter()
-        .filter(|root| !Path::new(root).exists())
-        .map(|root| {
-            let remedy = merge_worktree_remedy(&root, "this check");
-            Violation::new(
-                Check::ActiveWorktreeRegistrationRootMissing.as_str(),
-                None,
-                root.clone(),
-                format!(
-                    "informational: the worktree `{root}` is registered as ACTIVE, but its \
-                     directory is gone, so its shadow rows are still in the catalog and nothing \
-                     will merge them. The choice is the owner's: merging keeps the worktree's \
-                     history, abandoning deletes it, and an entry held only in params is lost \
-                     for good. A merge skips a row whose renumber would, or may, split an entry \
-                     between params and markdown and leaves the registration active, so merging \
-                     again skips it again; the skipped row's conflict records which source \
-                     decided and its remedy names the exits (restoring the branch at its tip \
-                     helps only when the merge could not read the source). {remedy}"
-                ),
-            )
-        })
-        .collect())
-}
 
 /// 2026-09-09 whole-branch review round 2, C3 (Critical): this scan used to take
 /// no `DoctorScope` parameter at all and pushed every firing row
@@ -3812,7 +3428,7 @@ fn main_path_for(abs_path: &Path, worktree_root: &Path, main_root: &Path) -> Opt
 /// MAIN twin's. `None` when `abs_path` is not inside a linked worktree, or the main root
 /// cannot be resolved.
 ///
-/// Filesystem-only, exactly like [`scan_worktree_scoped`]'s own resolution — an ancestor
+/// Filesystem-only: an ancestor
 /// walk for a `.git` *file*, then a re-root. That is what lets
 /// [`check_frontmatter_id_matches_catalog`] use it without a connection, which it does not
 /// have.
@@ -3823,168 +3439,6 @@ fn worktree_twin_id(abs_path: &Path) -> Option<String> {
     let main_root = current_project::worktree_main_root(worktree_root)?;
     let main_path = main_path_for(abs_path, worktree_root, &main_root)?;
     Some(ids::artifact_id_from_abs(&main_path))
-}
-
-/// Reads `artifact_augmentation.entry_collection` + `params` for `artifact_id`.
-/// `None` if the row is unaugmented.
-fn augmentation_entry_collection(
-    conn: &rusqlite::Connection,
-    artifact_id: &str,
-) -> Result<Option<(Option<String>, String)>> {
-    let row = conn
-        .query_row(
-            "SELECT entry_collection, params FROM artifact_augmentation WHERE artifact_id = ?1",
-            rusqlite::params![artifact_id],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    Ok(row)
-}
-
-/// Extracts the `id` field of every object in `params_json[collection]`
-/// (skipping entries with no string `id`). Best-effort: malformed JSON or a
-/// missing/non-array collection yields an empty list rather than an error —
-/// this feeds diagnostic detail, not the collision classification itself.
-fn entry_ids(params_json: &str, collection: &str) -> Vec<String> {
-    let Ok(parsed) = serde_json::from_str::<Value>(params_json) else {
-        return Vec::new();
-    };
-    parsed
-        .get(collection)
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|e| e.get("id").and_then(Value::as_str).map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Given both sides of a `worktree_scoped_row` collision, returns the
-/// overlapping entry ids IF both rows are augmented with the SAME non-null
-/// `entry_collection` name. `None` means that precondition isn't met (either
-/// row unaugmented, or the collection names differ/are absent) — distinct
-/// from `Some(vec![])`, which means the precondition held but nothing
-/// actually overlapped.
-fn shared_entry_overlap(
-    conn: &rusqlite::Connection,
-    row_id: &str,
-    other_id: &str,
-) -> Result<Option<Vec<String>>> {
-    let Some((row_collection, row_params)) = augmentation_entry_collection(conn, row_id)? else {
-        return Ok(None);
-    };
-    let Some((other_collection, other_params)) = augmentation_entry_collection(conn, other_id)?
-    else {
-        return Ok(None);
-    };
-    let (Some(rc), Some(oc)) = (row_collection, other_collection) else {
-        return Ok(None);
-    };
-    if rc != oc {
-        return Ok(None);
-    }
-    let row_ids = entry_ids(&row_params, &rc);
-    let other_ids = entry_ids(&other_params, &oc);
-    Ok(Some(
-        row_ids
-            .into_iter()
-            .filter(|i| other_ids.contains(i))
-            .collect(),
-    ))
-}
-
-/// Flags artifact rows whose `abs_path` lives inside a linked git worktree.
-/// For each such row, computes the row's would-be path in the MAIN repo and
-/// classifies whether a catalog row already exists there:
-///
-/// - `no_collision` — no row at the main-repo path; the worktree-scoped row
-///   is merely absent from the main catalog view, not conflicting with it.
-/// - `collision` — a row already exists at the main-repo path (same
-///   [`ids::artifact_id_from_abs`]). If both rows are augmented with the
-///   SAME `entry_collection`, the overlapping entry ids are surfaced too
-///   (`id_overlap`). `fix=reseat_worktree` does not consume them — it leaves a
-///   collision row untouched and reports it (`reseat_worktree_leaves_collisions_untouched`).
-///
-/// Every row also carries `registered`: whether an ACTIVE
-/// `worktree_registration` covers the row's worktree root. Registered rows
-/// are pending a `librarian(action="merge_worktree")`, not a `reseat` —
-/// `fix=reseat_worktree` skips them (see [`reseat_worktree`]) and the detail
-/// carries a `hint` pointing at `merge_worktree` instead.
-///
-/// Filesystem-only: walks each `abs_path`'s ancestor directories looking for
-/// one [`current_project::is_linked_worktree`] recognizes (a `.git` *file*
-/// containing a `gitdir: .../worktrees/<name>` pointer) — no `git` subprocess.
-fn scan_worktree_scoped(
-    scope: &mut scope::DoctorScope,
-    conn: &rusqlite::Connection,
-) -> Result<Vec<Violation>> {
-    // Ordered for the same reason as `scan_artifact_paths` — a report whose row
-    // order shifts after a VACUUM is one nobody can diff against a prior run.
-    let mut stmt = conn.prepare("SELECT id, abs_path FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-
-    let mut violations = Vec::new();
-    for (id, abs_path) in &rows {
-        let path = Path::new(abs_path);
-        let Some(worktree_root) = path
-            .ancestors()
-            .find(|a| current_project::is_linked_worktree(a))
-        else {
-            continue;
-        };
-        let Some(main_root) = current_project::worktree_main_root(worktree_root) else {
-            continue;
-        };
-        let Some(main_path) = main_path_for(path, worktree_root, &main_root) else {
-            continue;
-        };
-        let main_id = ids::artifact_id_from_abs(&main_path);
-        let main_path_str = crate::util::fs::RepoPath::from_path(&main_path).to_string();
-
-        let exists_at_main: bool = conn
-            .query_row(
-                "SELECT 1 FROM artifact WHERE id = ?1",
-                rusqlite::params![main_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-
-        let worktree_root_str = crate::util::fs::RepoPath::from_path(worktree_root).to_string();
-        let registered = worktree::covering_conn(conn, &worktree_root_str)?.is_some();
-
-        let mut detail = json!({
-            "main_path": main_path_str,
-            "classification": if exists_at_main { "collision" } else { "no_collision" },
-            "registered": registered,
-        });
-
-        if exists_at_main {
-            detail["collision_with"] = json!(main_id);
-            if let Some(overlap) = shared_entry_overlap(conn, id, &main_id)? {
-                detail["id_overlap"] = json!(overlap);
-            }
-        }
-
-        if registered {
-            detail["hint"] = json!("pending merge — use librarian(action=\"merge_worktree\")");
-        }
-
-        if !scope.admit("worktree_scoped_row", id, abs_path) {
-            continue;
-        }
-
-        violations.push(Violation::new(
-            "worktree_scoped_row",
-            Some(id.clone()),
-            abs_path.clone(),
-            detail.to_string(),
-        ));
-    }
-    Ok(violations)
 }
 
 fn check_backslash(id: &str, abs_path: &str, check_name: &str) -> Option<Violation> {
@@ -4228,8 +3682,6 @@ fn check_frontmatter_id_matches_catalog(
     // The message below states the disjunction rather than picking one — see
     // docs/issues/archive/2026-09-05-frontmatter-id-mismatch-asserts-a-move-for-worktree-minted-ids.md,
     // measured 8 of 8 live instances as the foreign-checkout cause, zero as an actual move.
-    // And the row is not silently dropped either way: `scan_worktree_scoped` already reports
-    // it, with `collision_with` naming this very id.
     // docs/issues/archive/2026-08-19-repair-frontmatter-id-rewrites-files-in-registered-worktrees.md
     if worktree_twin_id(Path::new(abs_path)).as_deref() == Some(declared.as_str()) {
         return None;
@@ -6708,8 +6160,7 @@ fn scan_premature_archive_citation(
             // immediately before the push, so `admit()` fires only for a path that has already
             // been confirmed to carry an actual premature citation. (Round-2 fix: the earlier
             // up-front gate inflated `row_checks_scoped_by_project` for rows with no citation
-            // at all — see `worktree_scoped_row_now_scopes_with_every_other_check`, which
-            // caught it firing for a plain `# plain\n` worktree row with no archive citation.)
+            // at all.)
             // `id` is passed as `""` — the query above never selects an artifact id, and this
             // check is deliberately NOT on `admits_relevance_exemption`'s allow-list (same
             // reasoning as `backslash_in_git_root`), so the relevance-exemption branch never
@@ -7647,8 +7098,7 @@ fn scan_sidecar_shape_drift(
         // to fire. (Round-2 fix: the up-front gate this comment used to describe called
         // `admit()` for every augmented row regardless of outcome, so a foreign row with no
         // drift still tallied into `row_checks_scoped_by_project` under
-        // `sidecar_shape_drift` — see `worktree_scoped_row_now_scopes_with_every_other_check`,
-        // which caught it.) Both findings still share one check name in the `admit()` call —
+        // `sidecar_shape_drift`. Both findings still share one check name in the `admit()` call —
         // `sidecar_shape_drift` — because both are about the same (id, abs_path) pair. Both
         // `SidecarShapeDrift` and `SidecarUnparseable` ARE on `admits_relevance_exemption`'s
         // allow-list, but only `sidecar_shape_drift`'s membership is ever read here — the
@@ -9465,7 +8915,6 @@ mod tests {
     use super::*;
     use crate::librarian::catalog::artifact::{self, upsert as art_upsert, TestArtifactRowBuilder};
     use crate::librarian::catalog::augmentation;
-    use crate::librarian::catalog::events::{self, TestEventRowBuilder};
     use crate::librarian::catalog::worktree as reg;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::testfixture::{
@@ -17515,11 +16964,6 @@ mod tests {
             // foreign-repo row for a scope gate to refuse. Same structural reason as
             // DeclaredRootMissing: there is no other project's tree for it to have read.
             Check::UnregisteredWorktreeDir.as_str(),
-            // scan_active_registrations_with_missing_root reads only registrations whose
-            // `main_root` is the ACTIVE project's own main checkout and emits id: None with
-            // the registered worktree root it just read — never a catalogued artifact's
-            // abs_path, so there is no foreign-repo row for a scope gate to refuse.
-            Check::ActiveWorktreeRegistrationRootMissing.as_str(),
             // scan_retired_vector_collections asks the artifact store which collections its
             // retired naming scheme left behind and emits id: None with a `qdrant:<name>` path
             // it just read off the daemon — never a catalogued artifact's abs_path, so there
@@ -17587,11 +17031,8 @@ mod tests {
     /// agreeing — the developer must then look at `Foo` and decide, on purpose,
     /// whether it belongs in the `matches!` arms or joins the named exclusions.
     ///
-    /// 2026-09-09 whole-branch review round 2, C1: the exclusion count moved from 1
-    /// to 2 when `Check::WorktreeScopedRow` was removed — see
-    /// `admits_relevance_exemption`'s own doc comment for why (relevance surfacing
-    /// and mutation authority are different questions, and `WorktreeScopedRow`
-    /// shares its `admit` gate with a WRITE, `fix=reseat_worktree`).
+    /// 2026-09-09 whole-branch review round 2, C1: relevance surfacing and mutation authority
+    /// are different questions — see `admits_relevance_exemption`'s own doc comment.
     ///
     /// 2026-09-16: 2 to 3 with `Check::RetiredObjectStillPresent`, which is the case this
     /// test was written for — the count changed, nothing else did, and the choice had to be
@@ -17620,11 +17061,6 @@ mod tests {
              prefix, not an artifact id"
         );
         assert!(
-            !Check::WorktreeScopedRow.admits_relevance_exemption(),
-            "WorktreeScopedRow must stay excluded — it shares its admit() gate with \
-             fix=reseat_worktree, a WRITE, and relevance must never authorize a mutation"
-        );
-        assert!(
             !Check::RetiredObjectStillPresent.admits_relevance_exemption(),
             "RetiredObjectStillPresent must stay excluded — it emits id: None against a \
              machine-local database, so there is no artifact for relevance to be a property \
@@ -17643,12 +17079,6 @@ mod tests {
              property OF"
         );
         assert!(
-            !Check::ActiveWorktreeRegistrationRootMissing.admits_relevance_exemption(),
-            "ActiveWorktreeRegistrationRootMissing must stay excluded — it emits id: None for a \
-             registration it read itself, so there is no artifact for relevance to be a \
-             property OF"
-        );
-        assert!(
             !Check::DuplicateKey.admits_relevance_exemption()
                 && !Check::InvalidKey.admits_relevance_exemption(),
             "the key checks must stay excluded — they read the derived `problem` table of the \
@@ -17657,7 +17087,7 @@ mod tests {
         );
         assert_eq!(
             Check::ALL.len() - allow_listed,
-            8,
+            6,
             "Check::ALL grew or shrank without a matching, deliberate update to \
              admits_relevance_exemption's matches! arms — a new check defaults to \
              EXCLUDED (the safe polarity), but that exclusion must be a choice this \
@@ -19073,10 +18503,10 @@ mod tests {
         "a\"b\\c 'd' ünï 日本",
     ];
 
-    /// The two builders take a `&str` that is not a directory, so this runs on every platform: the
+    /// The builder takes a `&str` that is not a directory, so this runs on every platform: the
     /// roots read back from their JSON string literals, in every place a root is written.
     #[test]
-    fn the_rehome_and_merge_worktree_calls_read_back_to_their_roots() {
+    fn the_rehome_call_reads_back_to_its_roots() {
         for (old, new) in [
             ("/gone/plain", "/here/plain"),
             ("/gone/q\"uote", "/here/back\\slash"),
@@ -19089,58 +18519,6 @@ mod tests {
             let (got_new, rest) = crate::util::text::json_string_after(rest, ", new_root=");
             assert_eq!(got_new, new, "{call}");
             assert_eq!(rest, ")", "{call}");
-
-            let remedy = merge_worktree_remedy(old, "prune_missing");
-            let (first, rest) = crate::util::text::json_string_after(&remedy, "root=");
-            assert_eq!(first, old, "{remedy}");
-            let (second, rest) = crate::util::text::json_string_after(rest, "root=");
-            assert_eq!(second, old, "{remedy}");
-            assert!(rest.starts_with(", abandon=true) "), "{remedy}");
-            assert!(remedy.ends_with("then retry prune_missing"), "{remedy}");
-        }
-    }
-
-    /// `prune_missing` and `rehome` refuse a root an ACTIVE worktree registration covers, and the
-    /// remedy they print names that root in two `merge_worktree` calls. The root is the caller's
-    /// own string, so the calls read back to it exactly (no forward-slash rewrite).
-    #[cfg(unix)]
-    #[test]
-    fn the_refusal_of_a_covered_root_prints_merge_worktree_calls_that_read_back_to_it() {
-        for name in ROUTE_ROOT_NAMES {
-            let cat = Catalog::open_in_memory().unwrap();
-            let root = format!("/cs_route_probe_dead_root/{name}");
-            assert!(!std::path::Path::new(&root).exists());
-            let root_str =
-                crate::util::fs::RepoPath::from_path(std::path::Path::new(&root)).to_string();
-            reg::upsert_active(&cat, &root_str, &root_str, None, 1000).unwrap();
-            let live = std::env::temp_dir();
-            let live = live.to_str().unwrap();
-
-            let prune = validate_prune_request("prune_missing", Some(&root), &cat.conn)
-                .expect_err("a covered root must be refused");
-            let rehome = validate_rehome_request(Some(&root), Some(live), &cat.conn)
-                .expect_err("a covered old_root must be refused");
-            for (what, err, retry) in [
-                ("prune_missing", prune, "prune_missing"),
-                ("rehome", rehome, "rehome"),
-            ] {
-                let hint = err
-                    .downcast_ref::<LibrarianRecoverableError>()
-                    .and_then(|e| e.hint.clone())
-                    .unwrap_or_else(|| panic!("{what} {name:?}: no hint: {err:#}"));
-                let (first, rest) = crate::util::text::json_string_after(&hint, "root=");
-                assert_eq!(first, root, "{what} {name:?}: {hint}");
-                let (second, rest) = crate::util::text::json_string_after(rest, "root=");
-                assert_eq!(second, root, "{what} {name:?}: {hint}");
-                assert!(
-                    rest.starts_with(", abandon=true) "),
-                    "{what} {name:?}: {hint}"
-                );
-                assert!(
-                    hint.ends_with(&format!("then retry {retry}")),
-                    "{what} {name:?}: {hint}"
-                );
-            }
         }
     }
 
@@ -19212,14 +18590,12 @@ mod tests {
 
     #[test]
     fn validate_prune_request_gates() {
-        let cat = Catalog::open_in_memory().unwrap();
-
         // unknown fix → refused (rejected before any path check)
-        assert!(validate_prune_request("zap", Some("/gone"), &cat.conn).is_err());
+        assert!(validate_prune_request("zap", Some("/gone")).is_err());
         // missing root → refused
-        assert!(validate_prune_request("prune_missing", None, &cat.conn).is_err());
+        assert!(validate_prune_request("prune_missing", None).is_err());
         // relative root → refused (relative on every platform)
-        assert!(validate_prune_request("prune_missing", Some("relative/path"), &cat.conn).is_err());
+        assert!(validate_prune_request("prune_missing", Some("relative/path")).is_err());
 
         // live root refused — an existing absolute dir is not an orphan. Derive it from
         // the OS temp dir so the path is absolute AND present on every platform (Unix
@@ -19227,51 +18603,43 @@ mod tests {
         // broke this test under wine / windows (BUG 36d475f3).
         let live = std::env::temp_dir();
         let live = live.to_str().expect("temp_dir path is valid UTF-8");
-        assert!(validate_prune_request("prune_missing", Some(live), &cat.conn).is_err());
+        assert!(validate_prune_request("prune_missing", Some(live)).is_err());
 
         // dead absolute root → accepted. Build a temp-dir-rooted path that does not
         // exist, so it is absolute on every platform.
         let dead = std::env::temp_dir().join("codescout-nonexistent-root-6f3a1c9e");
         assert!(!dead.exists(), "test fixture path must not exist");
         let dead = dead.to_str().expect("temp path is valid UTF-8");
-        assert!(validate_prune_request("prune_missing", Some(dead), &cat.conn).is_ok());
+        assert!(validate_prune_request("prune_missing", Some(dead)).is_ok());
     }
 
     #[test]
     fn validate_rehome_gates() {
         let dir = tempfile::tempdir().unwrap();
-        let cat = Catalog::open(&dir.path().join("c.db")).unwrap();
         let live = dir.path().join("live");
         std::fs::create_dir_all(&live).unwrap();
         // Absolute-but-missing on every platform; see `dead_root`.
         let gone_old = dead_root("rehome-gates-old");
         let gone_new = dead_root("rehome-gates-new");
         // new_root must exist
-        assert!(validate_rehome_request(Some(&gone_old), Some(&gone_new), &cat.conn).is_err());
+        assert!(validate_rehome_request(Some(&gone_old), Some(&gone_new)).is_err());
         // old_root must NOT exist
         assert!(validate_rehome_request(
             Some(live.to_str().unwrap()),
-            Some(live.to_str().unwrap()),
-            &cat.conn
+            Some(live.to_str().unwrap())
         )
         .is_err());
         // both required + absolute
-        assert!(validate_rehome_request(None, Some(live.to_str().unwrap()), &cat.conn).is_err());
-        assert!(validate_rehome_request(
-            Some("relative/old"),
-            Some(live.to_str().unwrap()),
-            &cat.conn
-        )
-        .is_err());
-        // new_root is required
-        assert!(validate_rehome_request(Some(&gone_old), None, &cat.conn).is_err());
-        // new_root must be absolute
-        assert!(validate_rehome_request(Some(&gone_old), Some("relative/new"), &cat.conn).is_err());
-        // happy path: old gone, new exists
+        assert!(validate_rehome_request(None, Some(live.to_str().unwrap())).is_err());
         assert!(
-            validate_rehome_request(Some(&gone_old), Some(live.to_str().unwrap()), &cat.conn)
-                .is_ok()
+            validate_rehome_request(Some("relative/old"), Some(live.to_str().unwrap())).is_err()
         );
+        // new_root is required
+        assert!(validate_rehome_request(Some(&gone_old), None).is_err());
+        // new_root must be absolute
+        assert!(validate_rehome_request(Some(&gone_old), Some("relative/new")).is_err());
+        // happy path: old gone, new exists
+        assert!(validate_rehome_request(Some(&gone_old), Some(live.to_str().unwrap())).is_ok());
     }
 
     #[tokio::test]
@@ -19408,37 +18776,6 @@ mod tests {
             err.to_string().contains("no catalog rows found"),
             "got: {err}"
         );
-    }
-
-    /// `rehome` must refuse an `old_root` that an ACTIVE registration still
-    /// covers, mirroring `prune_missing_refuses_root_with_active_registration`
-    /// — rehoming out from under an unmerged worktree's only catalog record
-    /// would silently orphan its history the same way pruning would.
-    #[test]
-    fn validate_rehome_request_refuses_old_root_with_active_registration() {
-        let dir = tempfile::tempdir().unwrap();
-        let cat = Catalog::open(&dir.path().join("c.db")).unwrap();
-        let new_root = dir.path().join("new");
-        std::fs::create_dir_all(&new_root).unwrap();
-        let dead_root =
-            std::env::temp_dir().join("codescout-nonexistent-rehome-registered-root-3f8a5d2c");
-        assert!(!dead_root.exists(), "test fixture path must not exist");
-        let dead_root_str = dead_root.to_str().expect("temp path is valid UTF-8");
-        let normalized = crate::util::fs::RepoPath::from_path(&dead_root).to_string();
-        reg::upsert_active(&cat, &normalized, &normalized, None, 1000).unwrap();
-
-        let err = validate_rehome_request(
-            Some(dead_root_str),
-            Some(new_root.to_str().unwrap()),
-            &cat.conn,
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("merge_worktree"),
-            "hint names merge_worktree: {msg}"
-        );
-        assert!(msg.contains("abandon"), "hint names abandon=true: {msg}");
     }
 
     #[test]
@@ -19694,73 +19031,118 @@ mod tests {
         assert!(artifact::get(&ctx.catalog.lock(), "t1").unwrap().is_none());
     }
 
-    /// A dead root an ACTIVE worktree registration covers must be excluded
-    /// from the dry-run `totals` (marked `would_skip` instead) so the preview
-    /// promises exactly what `confirm=true` will actually delete — before this
-    /// fix the dry-run counted every dead root's rows even though the
-    /// apply-time skip would leave the covered root untouched.
+    /// A dead root an ACTIVE `worktree_registration` covers is pruned like any dead root: the dry
+    /// run lists its rows (single-root and batch), and without `confirm` nothing changes.
     #[tokio::test]
-    async fn prune_missing_batch_dry_run_excludes_worktree_covered_root_from_totals() {
+    async fn a_registered_dead_root_is_listed_by_prune_missing_without_confirm() {
         let cat = Catalog::open_in_memory().unwrap();
         let live_parent = tempfile::tempdir().unwrap();
-        let covered_root = live_parent.path().join("repo");
-        // Seed the RepoPath-normalised (forward-slash) shape that production
-        // writers store. `to_string_lossy()` on a joined PathBuf yields
-        // BACKSLASHES on Windows, while `count_dead_root` builds its LIKE
-        // prefix through `RepoPath::from_path` — so a backslash seed matched
-        // nothing there and the per-root count came back 0.
-        seed_artifact(
-            &cat,
-            "wt",
-            &crate::util::fs::RepoPath::from_path(&covered_root.join("x.md")).into_string(),
-        );
-        let covered_root_str = crate::util::fs::RepoPath::from_path(&covered_root).to_string();
-        reg::upsert_active(&cat, &covered_root_str, &covered_root_str, None, 1000).unwrap();
-        // A second, uncovered dead root so the totals assertion isn't
-        // vacuously true either way.
-        seed_artifact(
-            &cat,
-            "uncovered",
-            &format!("{}/repo/y.md", dead_root("prune-uncovered")),
-        );
+        let dead = live_parent.path().join("repo");
+        let dead_str = crate::util::fs::RepoPath::from_path(&dead).to_string();
+        seed_artifact(&cat, "wt", &format!("{dead_str}/x.md"));
+        reg::upsert_active(&cat, &dead_str, &dead_str, None, 1000).unwrap();
         let ctx = TestToolContextBuilder::new(cat).build();
 
-        let v = call(&ctx, json!({ "fix": "prune_missing" })).await.unwrap();
-        assert_eq!(v["mode"], "dry_run");
+        let single = call(&ctx, json!({ "fix": "prune_missing", "root": dead_str }))
+            .await
+            .expect("a registered dead root is a valid prune_missing root");
+        assert_eq!(single["mode"], "dry_run");
+        assert_eq!(single["would_prune"]["artifact_rows"].as_u64().unwrap(), 1);
 
-        let rows = v["dead_roots"].as_array().unwrap();
-        let covered_row = rows
-            .iter()
-            .find(|r| {
-                // Normalise both sides. The dry-run row's `root` is a PathBuf
-                // built out of the (forward-slash) seeded abs_path, while
-                // `covered_root` is a tempdir join that renders with BACKSLASHES
-                // on Windows — comparing the raw strings compares two spellings
-                // of the same path and never matches there.
-                crate::util::fs::RepoPath::from_path(std::path::Path::new(
-                    r["root"].as_str().unwrap(),
-                ))
-                .to_string()
-                    == covered_root_str
+        let batch = call(&ctx, json!({ "fix": "prune_missing" })).await.unwrap();
+        assert_eq!(batch["mode"], "dry_run");
+        let listed = batch["dead_roots"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "{batch}");
+        assert!(listed[0].get("would_skip").is_none(), "{batch}");
+        assert_eq!(batch["totals"]["artifact_rows"].as_u64().unwrap(), 1);
+
+        let cat = ctx.catalog.lock();
+        assert!(artifact::get(&cat, "wt").unwrap().is_some());
+        let regs: i64 = cat
+            .conn
+            .query_row("SELECT COUNT(*) FROM worktree_registration", [], |r| {
+                r.get(0)
             })
-            .expect("covered root present in dry-run preview");
-        assert!(
-            covered_row["would_skip"]
-                .as_str()
-                .expect("covered root marked would_skip")
-                .contains("active worktree registration"),
-            "would_skip names the guard: {covered_row}"
-        );
-        assert_eq!(
-            covered_row["artifact_rows"].as_u64().unwrap(),
-            1,
-            "per-root counts are still shown even for a covered root"
-        );
+            .unwrap();
+        assert_eq!(regs, 1, "a dry run changes no row");
+    }
 
-        assert_eq!(
-            v["totals"]["artifact_rows"].as_u64().unwrap(),
-            1,
-            "only the uncovered root's row counts toward the aggregate total"
+    /// Measured (E7d Task 2, step 2): `prune_missing confirm=true` deletes the `artifact` and
+    /// `commits` rows under the root and nothing else; the root's `worktree_registration` row
+    /// stays (the table has no foreign key to `artifact`, and `prune_dead_root` names two
+    /// tables).
+    #[tokio::test]
+    async fn prune_missing_confirm_leaves_the_registration_row_of_the_root_it_prunes() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let live_parent = tempfile::tempdir().unwrap();
+        let dead = live_parent.path().join("repo");
+        let dead_str = crate::util::fs::RepoPath::from_path(&dead).to_string();
+        seed_artifact(&cat, "wt", &format!("{dead_str}/x.md"));
+        reg::upsert_active(&cat, &dead_str, &dead_str, None, 1000).unwrap();
+        let ctx = TestToolContextBuilder::new(cat).build();
+
+        let v = call(
+            &ctx,
+            json!({ "fix": "prune_missing", "root": dead_str, "confirm": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(v["mode"], "applied");
+        assert_eq!(v["pruned"]["artifact_rows"].as_u64().unwrap(), 1);
+
+        let cat = ctx.catalog.lock();
+        assert!(artifact::get(&cat, "wt").unwrap().is_none());
+        let regs: i64 = cat
+            .conn
+            .query_row("SELECT COUNT(*) FROM worktree_registration", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(regs, 1, "the registration row is not deleted");
+    }
+
+    #[tokio::test]
+    async fn reseat_worktree_is_an_unknown_fix() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let ctx = TestToolContextBuilder::new(cat).build();
+        let err = call(&ctx, json!({ "fix": "reseat_worktree" }))
+            .await
+            .expect_err("reseat_worktree is not a fix");
+        let msg = err.to_string();
+        assert!(msg.contains("unknown fix 'reseat_worktree'"), "{msg}");
+        let expected = msg
+            .split("expected")
+            .nth(1)
+            .expect("the refusal lists the fixes");
+        for fix in [
+            "prune_missing",
+            "rehome",
+            "repair_frontmatter_id",
+            "mint_slugs",
+            "export_augmentations",
+        ] {
+            assert!(expected.contains(fix), "{fix} is listed: {msg}");
+        }
+        assert!(!expected.contains("reseat_worktree"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_no_overlay_check() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let ctx = ctx_rooted_at(cat, std::path::Path::new("/tmp/whatever"));
+        let out = call(&ctx, json!({})).await.unwrap();
+        let by_check = out["summary"]["by_check"].as_object().unwrap();
+        assert!(
+            !by_check.contains_key("worktree_scoped_row"),
+            "{by_check:?}"
+        );
+        assert!(
+            !by_check.contains_key("active_worktree_registration_root_missing"),
+            "{by_check:?}"
+        );
+        assert!(
+            by_check.contains_key("unregistered_worktree_dir"),
+            "{by_check:?}"
         );
     }
 
@@ -19797,66 +19179,6 @@ mod tests {
         );
     }
 
-    /// The worktree-registration skip is the ONLY delete-safety guard in the
-    /// batch path: a dead root an ACTIVE `worktree_registration` still covers
-    /// must be reported `skipped`, not pruned, or the catalog's only record of
-    /// an unmerged worktree's history is deleted out from under it. If the
-    /// `.is_some()` check in `run_fix` were inverted (or removed), this test
-    /// fails: the row would be gone and `totals.artifact_rows` would be 1.
-    #[tokio::test]
-    async fn prune_missing_batch_skips_dead_root_covered_by_active_registration() {
-        let cat = Catalog::open_in_memory().unwrap();
-        // A real tempdir boundary (exists on disk) pins the derived dead root
-        // to exactly `dead_root`, mirroring
-        // `derive_dead_roots_groups_gone_subtrees_and_skips_live_dir_files`.
-        let live_parent = tempfile::tempdir().unwrap();
-        let dead_root = live_parent.path().join("repo");
-        seed_artifact(&cat, "wt", &dead_root.join("x.md").to_string_lossy());
-        let dead_root_str = crate::util::fs::RepoPath::from_path(&dead_root).to_string();
-        reg::upsert_active(&cat, &dead_root_str, &dead_root_str, None, 1000).unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let v = call(&ctx, json!({ "fix": "prune_missing", "confirm": true }))
-            .await
-            .unwrap();
-
-        assert_eq!(v["mode"], "applied");
-        let pruned = v["pruned"].as_array().unwrap();
-        assert_eq!(pruned.len(), 1, "the one dead root must be reported");
-        let msg = pruned[0]["skipped"]
-            .as_str()
-            .expect("covered root reports 'skipped', not 'artifact_rows'");
-        assert!(
-            msg.contains("active worktree registration"),
-            "skip reason names the guard: {msg}"
-        );
-        assert_eq!(
-            v["totals"]["artifact_rows"].as_u64().unwrap(),
-            0,
-            "nothing pruned while the registration is active"
-        );
-        assert!(
-            artifact::get(&ctx.catalog.lock(), "wt").unwrap().is_some(),
-            "seeded row must survive — the registration guard protects it"
-        );
-    }
-
-    #[test]
-    fn scan_worktree_scoped_empty_when_no_worktree_rows() {
-        let cat = Catalog::open_in_memory().unwrap();
-        // Plain rows with no linked-worktree ancestor anywhere on disk —
-        // the scan must not flag anything (safe default).
-        seed_artifact(&cat, "plain", "/tmp/plain/doc.md");
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let violations = scan_worktree_scoped(&mut ds, &cat.conn).unwrap();
-        assert!(violations.is_empty());
-    }
-
     /// Builds a real `<tmp>/main` + linked-worktree-under-main layout on disk
     /// (a `.git` FILE at the worktree root pointing `gitdir:` back at the
     /// main repo's `.git/worktrees/<name>`), matching exactly what
@@ -19880,675 +19202,15 @@ mod tests {
         (tmp, main_root, worktree_root)
     }
 
-    #[test]
-    fn scan_worktree_scoped_classifies_no_collision() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        let wt_doc = worktree_root.join("docs/x.md");
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let wt_row = TestArtifactRowBuilder::new("wt-row")
-            .with_abs_path(wt_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &wt_row).unwrap();
-
-        // Proves is_linked_worktree/worktree_main_root actually fired: with
-        // no real .git-file layout on disk this would be empty (see the
-        // no-worktree-rows test above). Here it must find exactly the one
-        // seeded row.
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let violations = scan_worktree_scoped(&mut ds, &cat.conn).unwrap();
-        assert_eq!(violations.len(), 1, "the worktree-scoped row is flagged");
-        let v = &violations[0];
-        assert_eq!(v.check, "worktree_scoped_row");
-        assert_eq!(v.artifact_id.as_deref(), Some("wt-row"));
-
-        let detail: serde_json::Value = serde_json::from_str(&v.detail).unwrap();
-        assert_eq!(detail["classification"], "no_collision");
-        assert!(detail.get("collision_with").is_none());
-        let main_doc = main_root.join("docs/x.md");
-        assert_eq!(
-            detail["main_path"],
-            crate::util::fs::RepoPath::from_path(&main_doc).to_string()
-        );
-    }
-
-    #[test]
-    fn scan_worktree_scoped_classifies_collision_and_overlap() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        let wt_doc = worktree_root.join("docs/x.md");
-        let main_doc = main_root.join("docs/x.md");
-        // The collision classifier computes the main-path id via
-        // artifact_id_from_abs and checks whether a row with that id
-        // exists — so the seeded main-side row's id MUST be exactly that.
-        let main_id = crate::librarian::ids::artifact_id_from_abs(&main_doc);
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let wt_row = TestArtifactRowBuilder::new("wt-row")
-            .with_abs_path(wt_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &wt_row).unwrap();
-        let main_row = TestArtifactRowBuilder::new(&main_id)
-            .with_abs_path(main_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &main_row).unwrap();
-
-        // Augment both sides with the SAME entry_collection name but
-        // partially-overlapping id sets — "b" is the only shared id.
-        augmentation::upsert(&cat, &aug_row("wt-row", "items", &["a", "b"])).unwrap();
-        augmentation::upsert(&cat, &aug_row(&main_id, "items", &["b", "c"])).unwrap();
-
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let violations = scan_worktree_scoped(&mut ds, &cat.conn).unwrap();
-        assert_eq!(
-            violations.len(),
-            1,
-            "only the worktree-side row is scanned; the main-side row has no \
-             linked-worktree ancestor and is skipped"
-        );
-        let v = &violations[0];
-        assert_eq!(v.artifact_id.as_deref(), Some("wt-row"));
-
-        let detail: serde_json::Value = serde_json::from_str(&v.detail).unwrap();
-        assert_eq!(detail["classification"], "collision");
-        assert_eq!(detail["collision_with"], main_id);
-        assert_eq!(
-            detail["main_path"],
-            crate::util::fs::RepoPath::from_path(&main_doc).to_string()
-        );
-        let overlap: Vec<String> = detail["id_overlap"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(overlap, vec!["b".to_string()]);
-    }
-
-    #[tokio::test]
-    async fn reseat_worktree_repoints_no_collision_row_without_rename() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        let wt_doc = worktree_root.join("docs/x.md");
-        let main_doc = main_root.join("docs/x.md");
-        let id_m = crate::librarian::ids::artifact_id_from_abs(&main_doc);
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let wt_row = TestArtifactRowBuilder::new("wt-row")
-            .with_abs_path(wt_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &wt_row).unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let out = run_fix(&ctx, "reseat_worktree", None, None, true, None)
-            .await
-            .unwrap();
-        assert_eq!(out["fix"], "reseat_worktree");
-        assert_eq!(out["mode"], "applied");
-        assert_eq!(out["reseated"].as_array().unwrap().len(), 1);
-        assert!(out["collisions"].as_array().unwrap().is_empty());
-        assert_eq!(out["reseated"][0]["old_id"], "wt-row");
-        assert_eq!(out["reseated"][0]["new_id"], id_m);
-
-        // The row is durably re-seeded at id_m (== hash(main_path)) rather than
-        // merely re-pointed under the stale worktree-derived id: no filesystem
-        // rename (the merged file already lives there; only the catalog
-        // moved), but the catalog id DOES change so identity
-        // (id == hash(abs_path)) holds and the worktree-id row is gone.
-        let expected_main = crate::util::fs::RepoPath::from_path(&main_doc).to_string();
-        let cat = ctx.catalog.lock();
-        let abs_path: String = cat
-            .conn
-            .query_row(
-                "SELECT abs_path FROM artifact WHERE id = ?1",
-                params![id_m],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(abs_path, expected_main);
-        assert!(artifact::get(&cat, "wt-row").unwrap().is_none());
-    }
-    /// `confirm=false` previews and writes nothing; `confirm=true` on the SAME fixture
-    /// writes. Closes
-    /// `docs/issues/archive/2026-09-10-reseat-worktree-applies-immediately-and-drops-confirm.md`
-    /// (`IC-15`): before the fix this function took no `confirm` parameter at all, so
-    /// every no-collision row the scope admitted was re-keyed on the call that reported
-    /// it and there was no second call to authorise.
-    ///
-    /// **Both halves are in one test on purpose, and it is not for brevity.** A test
-    /// asserting only that the dry run left the catalog alone is MONOTONE under "the
-    /// repair is broken and never writes anything" — it passes just as well against a
-    /// `reseat_worktree` gutted to a no-op, which is the mutation most likely to be
-    /// introduced by someone tidying this branch. Driving the apply afterwards, from the
-    /// same seeded state, is what makes the first half discriminating: the only
-    /// difference between the two calls is `confirm`, so the two outcomes cannot both be
-    /// produced by a function that ignores it — in either direction. The pre-fix code
-    /// fails the first half; a no-op fails the second.
-    #[tokio::test]
-    async fn reseat_worktree_dry_runs_unless_confirm_is_true() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        let wt_doc = worktree_root.join("docs/x.md");
-        let main_doc = main_root.join("docs/x.md");
-        let id_m = crate::librarian::ids::artifact_id_from_abs(&main_doc);
-        let expected_wt = crate::util::fs::RepoPath::from_path(&wt_doc).to_string();
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let wt_row = TestArtifactRowBuilder::new("wt-row")
-            .with_abs_path(wt_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &wt_row).unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        // --- confirm omitted (false): report, write nothing ---
-        let preview = run_fix(&ctx, "reseat_worktree", None, None, false, None)
-            .await
-            .unwrap();
-        assert_eq!(preview["mode"], "dry_run");
-        assert!(
-            preview["reseated"].as_array().unwrap().is_empty(),
-            "a dry run reseats nothing, and `reseated` must read as zero rather than \
-             be absent — a caller keying on it gets null from a missing key: {preview}"
-        );
-        assert_eq!(
-            preview["would_reseat"].as_array().unwrap().len(),
-            1,
-            "the candidate is REPORTED, not silently withheld: {preview}"
-        );
-        assert_eq!(preview["would_reseat"][0]["old_id"], "wt-row");
-        assert_eq!(
-            preview["would_reseat"][0]["new_id"], id_m,
-            "the preview names the id the apply will mint, so the two can be compared"
-        );
-        assert!(
-            preview["hint"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("confirm=true"),
-            "the dry run names the call that applies it: {preview}"
-        );
-
-        // The catalog is untouched: the worktree row is still there, at the worktree
-        // path, and the main-path id has not been minted. Asserted against the DB
-        // rather than against the response, because the response is the thing under
-        // test and cannot be its own witness.
-        {
-            let cat = ctx.catalog.lock();
-            let abs_path: String = cat
-                .conn
-                .query_row(
-                    "SELECT abs_path FROM artifact WHERE id = ?1",
-                    params!["wt-row"],
-                    |r| r.get(0),
-                )
-                .expect("the dry run must leave the worktree row in place");
-            assert_eq!(abs_path, expected_wt);
-            assert!(
-                artifact::get(&cat, &id_m).unwrap().is_none(),
-                "the dry run must not mint the main-path row"
-            );
-        }
-
-        // --- confirm=true on the same state: apply ---
-        let applied = run_fix(&ctx, "reseat_worktree", None, None, true, None)
-            .await
-            .unwrap();
-        assert_eq!(applied["mode"], "applied");
-        assert_eq!(
-            applied["reseated"].as_array().unwrap().len(),
-            1,
-            "the same candidate the preview named is now applied: {applied}"
-        );
-        assert!(
-            applied["would_reseat"].as_array().unwrap().is_empty(),
-            "on an apply, `would_reseat` reads as zero rather than being absent"
-        );
-        assert_eq!(applied["reseated"][0]["new_id"], id_m);
-
-        let cat = ctx.catalog.lock();
-        assert!(
-            artifact::get(&cat, "wt-row").unwrap().is_none(),
-            "the worktree-keyed row is grafted away by the apply"
-        );
-        let abs_path: String = cat
-            .conn
-            .query_row(
-                "SELECT abs_path FROM artifact WHERE id = ?1",
-                params![id_m],
-                |r| r.get(0),
-            )
-            .expect("the apply mints the main-path row");
-        assert_eq!(
-            abs_path,
-            crate::util::fs::RepoPath::from_path(&main_doc).to_string()
-        );
-    }
-
-    #[tokio::test]
-    async fn reseat_worktree_leaves_collisions_untouched() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        let wt_doc = worktree_root.join("docs/x.md");
-        let main_doc = main_root.join("docs/x.md");
-        let main_id = crate::librarian::ids::artifact_id_from_abs(&main_doc);
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let wt_row = TestArtifactRowBuilder::new("wt-row")
-            .with_abs_path(wt_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &wt_row).unwrap();
-        let main_row = TestArtifactRowBuilder::new(&main_id)
-            .with_abs_path(main_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &main_row).unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        // `confirm=true`, and it is load-bearing rather than incidental. Both
-        // assertions below are ABSENCE assertions (`reseated` empty, abs_path
-        // unmoved) and are therefore monotone under "nothing is ever reseated" — so
-        // on a dry run they would both hold while testing nothing about collision
-        // handling. The claim is *collisions are skipped by a run that reseats*, which
-        // requires a run that reseats.
-        let out = run_fix(&ctx, "reseat_worktree", None, None, true, None)
-            .await
-            .unwrap();
-        assert_eq!(out["mode"], "applied");
-        assert!(out["reseated"].as_array().unwrap().is_empty());
-        assert_eq!(out["collisions"].as_array().unwrap().len(), 1);
-
-        // Collision rows are reported, never mutated: the worktree row's
-        // abs_path must still point at the worktree, not the main path.
-        let expected_wt = crate::util::fs::RepoPath::from_path(&wt_doc).to_string();
-        let cat = ctx.catalog.lock();
-        let abs_path: String = cat
-            .conn
-            .query_row(
-                "SELECT abs_path FROM artifact WHERE id = ?1",
-                params!["wt-row"],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(abs_path, expected_wt);
-    }
-
-    /// The durability proof: a `no_collision` reseat must survive the NEXT
-    /// main-repo reindex without losing history. Seeds a worktree-scoped row
-    /// WITH an augmentation (`entry_collection` + params) and an event, runs
-    /// `reseat_worktree`, then simulates the next reindex's `artifact::upsert`
-    /// at the main path — before this fix, that upsert's abs_path-collision
-    /// pre-clean (`DELETE FROM artifact WHERE abs_path=? AND id != ?`) would
-    /// fire against the stale worktree-derived id and cascade-drop the
-    /// augmentation; this test would have failed on `main` prior to the fix.
-    #[tokio::test]
-    async fn reseat_worktree_durably_reseeds_and_survives_reindex() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        let wt_doc = worktree_root.join("docs/x.md");
-        let main_doc = main_root.join("docs/x.md");
-        let id_m = crate::librarian::ids::artifact_id_from_abs(&main_doc);
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let wt_row = TestArtifactRowBuilder::new("wt-row")
-            .with_abs_path(wt_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &wt_row).unwrap();
-        augmentation::upsert(&cat, &aug_row("wt-row", "items", &["a", "b"])).unwrap();
-        events::insert(
-            &cat,
-            &TestEventRowBuilder::new("wt-row", "note")
-                .with_id("ev-1")
-                .build(),
-        )
-        .unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let out = run_fix(&ctx, "reseat_worktree", None, None, true, None)
-            .await
-            .unwrap();
-        assert_eq!(out["mode"], "applied");
-        assert_eq!(out["reseated"].as_array().unwrap().len(), 1);
-        assert!(out["collisions"].as_array().unwrap().is_empty());
-        assert_eq!(out["reseated"][0]["old_id"], "wt-row");
-        assert_eq!(out["reseated"][0]["new_id"], id_m);
-        assert_eq!(
-            out["reseated"][0]["new_path"],
-            crate::util::fs::RepoPath::from_path(&main_doc).to_string()
-        );
-
-        {
-            let cat = ctx.catalog.lock();
-
-            // Catalog identity restored: a row lives at id_m, the stale
-            // worktree-id row is gone.
-            assert!(artifact::get(&cat, &id_m).unwrap().is_some());
-            assert!(artifact::get(&cat, "wt-row").unwrap().is_none());
-
-            // The augmentation (git-invisible append_entry history) migrated.
-            let aug = augmentation::get(&cat, &id_m).unwrap().unwrap();
-            let params: serde_json::Value = serde_json::from_str(&aug.params).unwrap();
-            let ids: Vec<&str> = params["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| e["id"].as_str().unwrap())
-                .collect();
-            assert_eq!(ids, vec!["a", "b"]);
-
-            // The event followed too.
-            let ev_artifact_id: String = cat
-                .conn
-                .query_row(
-                    "SELECT artifact_id FROM events WHERE id = ?1",
-                    params!["ev-1"],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(ev_artifact_id, id_m);
-        }
-
-        // Simulate the NEXT main-repo reindex walk: a fresh ArtifactRow at the
-        // same id a real walk would compute (hash(main_path)) upserts onto the
-        // row this fix just reseeded.
-        {
-            let cat = ctx.catalog.lock();
-            let reindexed_row = TestArtifactRowBuilder::new(&id_m)
-                .with_abs_path(main_doc.clone())
-                .with_kind("tracker")
-                .build();
-            art_upsert(&cat, &reindexed_row).unwrap();
-
-            // The durability guarantee: the augmentation is STILL there. Before
-            // the fix, id_m would have still been id_w at this point, so the
-            // upsert's abs_path pre-clean would have deleted the row (and its
-            // cascaded augmentation) out from under this reindex.
-            let aug = augmentation::get(&cat, &id_m).unwrap().unwrap();
-            let params: serde_json::Value = serde_json::from_str(&aug.params).unwrap();
-            assert_eq!(
-                params["items"].as_array().unwrap().len(),
-                2,
-                "augmentation survives the next reindex"
-            );
-        }
-    }
-
-    /// A project-scoped `fix=reseat_worktree` must never touch a worktree-scoped row
-    /// outside its scope -- the repair half of Task 6's guarantee (the report half is
-    /// `worktree_scoped_row_now_scopes_with_every_other_check` above). Two independent
-    /// `make_worktree_fixture()` calls stand in for two unrelated repos sharing one
-    /// catalog: one worktree row nests under the scoped-in project's own main root, the
-    /// other under a wholly foreign repo. Reached through `call()`, not `run_fix`
-    /// directly, so the test also exercises R1's JSON-`scope` -> `DoctorScope`
-    /// threading, not just `reseat_worktree`'s own logic.
-    #[tokio::test]
-    async fn reseat_worktree_never_reseats_a_row_outside_its_scope() {
-        let (_tmp_a, main_root_a, worktree_root_a) = make_worktree_fixture();
-        let (_tmp_b, _main_root_b, worktree_root_b) = make_worktree_fixture();
-
-        let cat = Catalog::open_in_memory().unwrap();
-
-        // In scope: nested under `main_root_a`, the project this run is rooted at.
-        let in_scope_doc = worktree_root_a.join("docs/in.md");
-        let in_scope_row = TestArtifactRowBuilder::new("wt-in-scope")
-            .with_abs_path(in_scope_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &in_scope_row).unwrap();
-
-        // Foreign: a completely unrelated repo's worktree, from a second, independent
-        // fixture -- must survive the repair untouched.
-        let foreign_doc = worktree_root_b.join("docs/out.md");
-        let foreign_row = TestArtifactRowBuilder::new("wt-foreign")
-            .with_abs_path(foreign_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &foreign_row).unwrap();
-
-        let ctx = ctx_rooted_at(cat, &main_root_a);
-        let out = call(
-            &ctx,
-            json!({ "fix": "reseat_worktree", "confirm": true, "scope": "project" }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(out["fix"], "reseat_worktree");
-        let reseated = out["reseated"].as_array().unwrap();
-        assert_eq!(
-            reseated.len(),
-            1,
-            "only the in-scope row may be reseated: {out:#?}"
-        );
-        assert_eq!(reseated[0]["old_id"], "wt-in-scope");
-        assert!(out["collisions"].as_array().unwrap().is_empty());
-
-        // The foreign row must survive under its ORIGINAL id -- neither reseated nor
-        // grafted away -- because it never entered this run's scope.
-        {
-            let cat = ctx.catalog.lock();
-            assert!(
-                artifact::get(&cat, "wt-foreign").unwrap().is_some(),
-                "a project-scoped repair must not touch a row outside its scope"
-            );
-        }
-
-        // The repair names the scope it covered, mirroring the report path's own
-        // `"scope"` block (R3) -- so a caller can tell a narrow reseat from a wide one
-        // without re-deriving it from the request.
-        assert_eq!(
-            out["scope"]["applied"], "project",
-            "the repair must name the scope it covered: {out:#?}"
-        );
-        assert_eq!(out["scope_fallback"], false);
-        let scoped_out = out["scoped_out"].as_object().expect(
-            "the foreign row must be announced as excluded, not silently dropped: {out:#?}",
-        );
-        let scoped_out_total: u64 = scoped_out.values().map(|n| n.as_u64().unwrap()).sum();
-        assert_eq!(
-            scoped_out_total, 1,
-            "exactly the foreign row must be tallied as scoped out: {out:#?}"
-        );
-    }
-    /// 2026-09-09 whole-branch review round 2, C1 (Critical): `Check::WorktreeScopedRow`
-    /// used to sit on `admits_relevance_exemption`'s allow-list, and `admit` is the
-    /// SAME gate `scan_worktree_scoped` uses for both the read-only report and
-    /// `fix=reseat_worktree` (Task 6) — so a foreign worktree row that a local
-    /// artifact cites, sitting under a declared umbrella member, was exempted from
-    /// scope and therefore REACHABLE by `reseat_worktree`'s `confirm=true` path: a
-    /// `graft::graft_rows` delete+reseed MUTATION in a repo this call never named.
-    /// Reproduced pre-fix with default scope and no `confirm` gate on `run_fix` at
-    /// all (a separate, pre-existing bug tracked independently — not this test's
-    /// concern). The ruling this test pins: relevance may SURFACE a finding in the
-    /// read-only report; it must never AUTHORIZE a write. Unlike the sibling test
-    /// above (an uncited, non-umbrella foreign row, refused for the ordinary
-    /// out-of-scope reason), this fixture deliberately satisfies BOTH halves of the
-    /// relevance exemption's predicate — cited from here, AND an umbrella member —
-    /// so the only thing keeping the row out is `WorktreeScopedRow`'s removal from
-    /// the allow-list specifically. Confirmed by mutation: re-adding
-    /// `Check::WorktreeScopedRow` to `admits_relevance_exemption`'s `matches!` arms
-    /// reds this test (the row gets reseated); reverting `admit`'s `known_elsewhere_
-    /// row_is_relevant` call back to the pre-C2 bare `cited_from_here.contains(id)`
-    /// does NOT red it, because C1 is a distinct hole from C2 — closing C2 alone
-    /// does not stop a check that should never receive the exemption at all.
-    #[tokio::test]
-    async fn reseat_worktree_does_not_reseat_a_cited_foreign_worktree_row() {
-        let active = std::env::temp_dir().join("cs-c1-active");
-        let (_tmp_b, main_root_b, worktree_root_b) = make_worktree_fixture();
-
-        let cat = Catalog::open_in_memory().unwrap();
-
-        // A local (in-scope) artifact that actively cites the foreign worktree row
-        // below -- the "cited from here" half of the relevance exemption.
-        let citer_row = TestArtifactRowBuilder::new("citer")
-            .with_abs_path(active.join("docs/citer.md"))
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &citer_row).unwrap();
-
-        // Foreign worktree-scoped row, nested under `main_root_b` -- which is
-        // declared an umbrella member below, satisfying the "umbrella member" half.
-        let foreign_doc = worktree_root_b.join("docs/out.md");
-        let foreign_row = TestArtifactRowBuilder::new("wt-foreign-cited")
-            .with_abs_path(foreign_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &foreign_row).unwrap();
-
-        crate::librarian::catalog::links::insert(
-            &cat,
-            &crate::librarian::catalog::links::LinkRow {
-                src_id: "citer".to_string(),
-                dst_id: "wt-foreign-cited".to_string(),
-                rel: crate::librarian::tools::link_scan::diff::CITES_REL.to_string(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-
-        let cp = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
-            abs_path: active.clone(),
-            git_root: active.clone(),
-            main_root: None,
-            umbrella: Some("test-umbrella".to_string()),
-        });
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_current_project(cp)
-            .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-                name: "test-umbrella".to_string(),
-                members: vec![main_root_b.clone()],
-            }])
-            .build();
-
-        let out = call(
-            &ctx,
-            json!({ "fix": "reseat_worktree", "confirm": true, "scope": "project" }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(out["fix"], "reseat_worktree");
-        assert!(
-            out["reseated"].as_array().unwrap().is_empty(),
-            "a cited, umbrella-member foreign worktree row must NOT be reseated — \
-                 relevance surfaces a finding, it does not authorize a mutation: {out:#?}"
-        );
-        assert!(out["collisions"].as_array().unwrap().is_empty());
-
-        {
-            let cat = ctx.catalog.lock();
-            assert!(
-                artifact::get(&cat, "wt-foreign-cited").unwrap().is_some(),
-                "the foreign row must survive under its original id, untouched"
-            );
-        }
-
-        let scoped_out = out["scoped_out"].as_object().expect(
-            "the cited foreign row must still be announced as excluded, not silently \
-                 dropped, now that it no longer receives the relevance exemption: {out:#?}",
-        );
-        let scoped_out_total: u64 = scoped_out.values().map(|n| n.as_u64().unwrap()).sum();
-        assert_eq!(
-            scoped_out_total, 1,
-            "exactly the cited foreign row must be tallied as scoped out: {out:#?}"
-        );
-    }
-
-    /// A worktree-scoped row covered by an ACTIVE `worktree_registration` is
-    /// pending merge, not a legacy orphan — `scan_worktree_scoped` must flag
-    /// it as `registered` (with a hint pointing at `merge_worktree`), and
-    /// `reseat_worktree` must SKIP it rather than reseating it: reseating
-    /// would sever the row from the registration's overlay bookkeeping that
-    /// `merge_worktree` depends on.
-    #[tokio::test]
-    async fn worktree_scoped_row_marks_registered_rows_pending_merge() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        let wt_doc = worktree_root.join("docs/x.md");
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let wt_row = TestArtifactRowBuilder::new("wt-row")
-            .with_abs_path(wt_doc.clone())
-            .with_kind("tracker")
-            .build();
-        art_upsert(&cat, &wt_row).unwrap();
-
-        let worktree_root_str = crate::util::fs::RepoPath::from_path(&worktree_root).to_string();
-        let main_root_str = crate::util::fs::RepoPath::from_path(&main_root).to_string();
-        reg::upsert_active(&cat, &worktree_root_str, &main_root_str, None, 1000).unwrap();
-
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let violations = scan_worktree_scoped(&mut ds, &cat.conn).unwrap();
-        assert_eq!(violations.len(), 1);
-        let detail: serde_json::Value = serde_json::from_str(&violations[0].detail).unwrap();
-        assert_eq!(
-            detail["registered"], true,
-            "an ACTIVE registration covers this worktree root"
-        );
-        assert!(
-            detail["hint"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("merge_worktree"),
-            "registered rows point at merge_worktree, not reseat: {detail}"
-        );
-
-        let ctx = TestToolContextBuilder::new(cat).build();
-        // `confirm=true` for the same reason as the collision test: "a registered row
-        // must not be reseated" is monotone under a dry run, which reseats nothing at
-        // all, so a preview would satisfy it without exercising the `registered` skip.
-        let out = run_fix(&ctx, "reseat_worktree", None, None, true, None)
-            .await
-            .unwrap();
-        assert_eq!(out["mode"], "applied");
-        assert!(
-            out["reseated"].as_array().unwrap().is_empty(),
-            "a registered row must not be reseated — it belongs to merge_worktree: {out}"
-        );
-        assert_eq!(
-            out["skipped"].as_array().unwrap().len(),
-            1,
-            "the registered row is reported as skipped: {out}"
-        );
-    }
-
-    /// Ruling 17 for the row-grain checks — now uniform. `worktree_scoped_row` used to
-    /// be the one deliberate exception here (Task 6 closed it): it looked exactly like
-    /// the four other row-grain checks below — row-grain, foreign-rooted in this
-    /// fixture — but its repair, `fix=reseat_worktree`, took no root and reseated
-    /// every unregistered worktree-scoped row in the catalog regardless of what the
-    /// report showed, so scoping only the report would have understated what
-    /// `confirm=true` was about to do. Task 6 scopes the repair first — see
-    /// `reseat_worktree_never_reseats_a_row_outside_its_scope` for that half — through
-    /// the same `scan_worktree_scoped` `admit()` gate both the report path and
-    /// `reseat_worktree` now share, so the two cannot disagree by construction. This
-    /// test asserts the resulting SYMMETRY (`worktree_scoped_row` scopes exactly like
-    /// `frontmatter_id_mismatch`) in place of the asymmetry it used to pin.
+    /// Ruling 17 for the row-grain checks: a finding on a row outside the active project is
+    /// scoped OUT of the report and the drop is announced. `frontmatter_id_mismatch` stands for
+    /// the row-grain checks: its sibling-root row is dropped, the in-project one kept, and both
+    /// the row-grain and the outside-roots tallies name the sibling root.
     ///
     /// Regression for
     /// docs/issues/archive/2026-08-27-doctor-still-reports-52pct-foreign-rows-via-six-other-checks.md.
     #[tokio::test]
-    async fn worktree_scoped_row_now_scopes_with_every_other_check() {
-        let (_wt_tmp, _main_root, worktree_root) = make_worktree_fixture();
+    async fn frontmatter_id_mismatch_scopes_out_a_sibling_projects_row() {
         let tmp = tempfile::tempdir().unwrap();
         let active_root = tmp.path().join("active-project");
         let sibling_root = tmp.path().join("sibling-project");
@@ -20570,14 +19232,7 @@ mod tests {
             &sibling_root.join("docs/out.md"),
             stale,
         );
-        // Outside the active project, and now scoped out like every other row-grain
-        // check (Task 6) — this is the line that used to survive unscoped.
-        seed_ledger(
-            &cat,
-            "wt-row",
-            &worktree_root.join("docs/w.md"),
-            "# plain\n",
-        );
+        // Outside the active project, so scoped out.
 
         let ctx = ctx_rooted_at(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
@@ -20599,12 +19254,11 @@ mod tests {
             kept[0]
         );
 
-        // Both `frontmatter_id_mismatch`'s scoped-out sibling-root row AND
-        // `worktree_scoped_row`'s scoped-out worktree row land in
-        // `row_checks_scoped_by_project` now — the two checks are symmetric.
+        // `frontmatter_id_mismatch`'s scoped-out sibling-root row lands in
+        // `row_checks_scoped_by_project`.
         // `abs_path_outside_managed_roots` is a DIFFERENT check that also fires for
-        // both the sibling row and the worktree row (neither is inside `active_root`'s
-        // managed roots), but `DoctorScope::admit`'s refusal for that check folds into
+        // the sibling row (it is not inside `active_root`'s managed roots), but
+        // `DoctorScope::admit`'s refusal for that check folds into
         // `outside_roots_by_project` instead — asserted separately below.
         let scoped = &out["catalog_health"]["row_checks_scoped_by_project"];
         let scoped_obj = scoped
@@ -20620,29 +19274,16 @@ mod tests {
             "sibling-project contributes only frontmatter_id_mismatch here — \
      abs_path_outside_managed_roots now lands in outside_roots_by_project: {scoped:#?}"
         );
-        let worktree_count: u64 = scoped_obj
-            .iter()
-            .filter(|(k, _)| k.contains(".worktrees"))
-            .map(|(_, v)| v.as_u64().unwrap())
-            .sum();
-        assert_eq!(
-            worktree_count, 1,
-            "the worktree row's worktree_scoped_row finding is now scoped out too — the \
-     asymmetry this test used to pin is closed: {scoped:#?}"
-        );
         let total: u64 = scoped_obj.values().map(|n| n.as_u64().unwrap()).sum();
         assert_eq!(
-            total, 2,
-            "sibling-project's frontmatter_id_mismatch AND the worktree row's \
-     worktree_scoped_row are the only row-grain drops left in this map now: {scoped:#?}"
+            total, 1,
+            "sibling-project's frontmatter_id_mismatch is the only row-grain drop in this map: {scoped:#?}"
         );
 
-        // `abs_path_outside_managed_roots`'s own scope-refused rows: both the sibling
-        // row and the worktree row are outside `active_root`'s managed roots (this ctx
-        // has no `main_root` linking either to it), and neither is `known_elsewhere` —
-        // so both fold into `outside_roots_by_project`, one per root, per-member rather
-        // than only their sum. Unaffected by Task 6 — a different check, scoping
-        // independently before and after.
+        // `abs_path_outside_managed_roots`'s own scope-refused row: the sibling
+        // row is outside `active_root`'s managed roots (this ctx has no `main_root`
+        // linking it to it), and not `known_elsewhere` — so it folds into
+        // `outside_roots_by_project`.
         let outside = out["catalog_health"]["outside_roots_by_project"]
             .as_object()
             .expect("the drop must be announced, not silent");
@@ -20655,25 +19296,6 @@ mod tests {
             outside_sibling, 1,
             "sibling-project's row is outside managed roots too — a second, independent \
      check dropping the same row: {outside:#?}"
-        );
-        let outside_worktree: u64 = outside
-            .iter()
-            .filter(|(k, _)| k.contains(".worktrees"))
-            .map(|(_, v)| v.as_u64().unwrap())
-            .sum();
-        assert_eq!(
-            outside_worktree, 1,
-            "the worktree row is outside the active project's managed roots for \
-     abs_path_outside_managed_roots purposes too — a second, independent check \
-     dropping the same row: {outside:#?}"
-        );
-
-        assert_eq!(
-            out["summary"]["by_check"]["worktree_scoped_row"],
-            json!(0),
-            "worktree_scoped_row now scopes like every other row-grain check: the \
-     worktree row is outside active_root's scope, so it is scoped OUT of this \
-     report — and, symmetrically, out of what fix=reseat_worktree would reseat: {out:#?}"
         );
     }
 
@@ -20735,8 +19357,7 @@ mod tests {
     /// this machine it fires 3 times, **2 of them foreign**
     /// (`work/mirela/backend-kotlin`, `work/stefanini/southpole`). The repair-path read
     /// that instruction demands: no `fix=` mode consumes this scan, so narrowing its
-    /// report narrows nothing else — unlike `worktree_scoped_row`, whose
-    /// `fix=reseat_worktree` takes no root.
+    /// report narrows nothing else.
     #[tokio::test]
     async fn params_behind_body_is_scoped_like_every_other_row_check() {
         let tmp = tempfile::tempdir().unwrap();
@@ -20816,53 +19437,6 @@ mod tests {
         );
     }
 
-    /// `prune_missing` must refuse a dead root that an ACTIVE registration
-    /// still covers — the worktree was `git worktree remove`d before its
-    /// shadow rows were merged, and pruning would delete the catalog's only
-    /// remaining record of that unmerged history.
-    #[test]
-    fn prune_missing_refuses_root_with_active_registration() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let dead_root = std::env::temp_dir().join("codescout-nonexistent-registered-root-9c2e7b1a");
-        assert!(!dead_root.exists(), "test fixture path must not exist");
-        let dead_root_str = dead_root.to_str().expect("temp path is valid UTF-8");
-        let normalized = crate::util::fs::RepoPath::from_path(&dead_root).to_string();
-        reg::upsert_active(&cat, &normalized, &normalized, None, 1000).unwrap();
-
-        let err =
-            validate_prune_request("prune_missing", Some(dead_root_str), &cat.conn).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("merge_worktree"),
-            "hint names merge_worktree: {msg}"
-        );
-        assert!(msg.contains("abandon"), "hint names abandon=true: {msg}");
-    }
-
-    fn aug_row(
-        artifact_id: &str,
-        entry_collection: &str,
-        ids: &[&str],
-    ) -> crate::librarian::catalog::augmentation::AugmentationRow {
-        let items: Vec<serde_json::Value> =
-            ids.iter().map(|i| serde_json::json!({ "id": i })).collect();
-        crate::librarian::catalog::augmentation::AugmentationRow {
-            artifact_id: artifact_id.to_string(),
-            prompt: "test prompt".to_string(),
-            params: serde_json::json!({ entry_collection: items }).to_string(),
-            last_refreshed_at: None,
-            refresh_count: 0,
-            created_at: "2026-01-01T00:00:00.000Z".to_string(),
-            updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-            render_template: None,
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: Some(entry_collection.to_string()),
-            refreshed_at_commit: None,
-        }
-    }
-
     // ---- declared_root_missing ----------------------------------------------------
 
     fn write_workspace_toml(root: &std::path::Path, body: &str) {
@@ -20896,65 +19470,6 @@ mod tests {
             .filter(|v| v["check"] == check)
             .collect()
     }
-    /// Registers `worktree_root` as `status` under `main_root` in `ctx`'s own catalog.
-    fn register_worktree(ctx: &ToolContext, worktree_root: &str, main_root: &str, status: &str) {
-        let cat = ctx.catalog.lock();
-        worktree::upsert_active(&cat, worktree_root, main_root, None, 1).unwrap();
-        if status != "active" {
-            worktree::set_status(&cat, worktree_root, status, 2).unwrap();
-        }
-    }
-
-    /// Only an ACTIVE registration of THIS project whose root is gone from disk fires.
-    ///
-    /// Three controls: a live root (a check that fires on every active row fails it), a
-    /// `merged` registration with a gone root (a check that ignores `status` fails it), and an
-    /// active one under another project's main checkout (a check that ignores scope fails it).
-    /// Driven through `call`, the real entry, so the wiring is under test too
-    /// (bug `bad49b228663df9a`: 13 shadow rows outlived their removed worktrees).
-    #[tokio::test]
-    async fn only_an_active_registration_with_a_gone_root_of_this_project_fires() {
-        let (_tmp, root) = repo_with_registered_worktree();
-        let rp = |p: std::path::PathBuf| crate::util::fs::RepoPath::from_path(&p).into_string();
-        let main = rp(root.clone());
-        let live = rp(root.join(".worktrees/registered"));
-        let gone = rp(root.join(".worktrees/gone"));
-        let gone_merged = rp(root.join(".worktrees/gone-merged"));
-        let gone_foreign = "/nonexistent-other-project/.worktrees/gone";
-
-        let ctx = declared_ctx(root.clone(), root.clone());
-        register_worktree(&ctx, &live, &main, "active");
-        register_worktree(&ctx, &gone, &main, "active");
-        register_worktree(&ctx, &gone_merged, &main, "merged");
-        register_worktree(&ctx, gone_foreign, "/nonexistent-other-project", "active");
-
-        let out = call(&ctx, json!({})).await.unwrap();
-        let fired = violations_named(&out, "active_worktree_registration_root_missing");
-        assert_eq!(
-            fired.len(),
-            1,
-            "exactly the one gone active root fires: {fired:#?}"
-        );
-        assert_eq!(fired[0]["path"].as_str().unwrap(), gone);
-        let detail = fired[0]["detail"].as_str().unwrap();
-        assert!(detail.starts_with("informational:"), "{detail}");
-        assert!(
-            detail.contains("merge_worktree") && detail.contains("abandon=true"),
-            "the row names both remedies: {detail}"
-        );
-        assert!(
-            detail.contains("merging again skips it again")
-                && detail.contains("restoring the branch at its tip helps only")
-                && detail.contains("held only in params"),
-            "the row says a merge skips a params-from-markdown renumber again, says when \
-             restoring the branch helps, and what abandon drops: {detail}"
-        );
-        assert_eq!(
-            out["summary"]["by_check"]["active_worktree_registration_root_missing"], 1,
-            "{out}"
-        );
-    }
-
     /// Two declarations that resolve and one that does not.
     ///
     /// The two good entries are not decoration: a check that fired on every declaration
