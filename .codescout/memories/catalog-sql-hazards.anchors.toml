@@ -34,10 +34,6 @@ path = "src/librarian/catalog/worktree.rs"
 hash = "e43ce8270c30af676b838cbb6987981687822a97fb3e3e938fe9b548c6d82a87"
 
 [[anchors]]
-path = "src/librarian/tools/merge_worktree.rs"
-hash = "09dec4321cfdc1b6e7301ab4475cf24bbe8c36742b18a04e9007318b7f847db6"
-
-[[anchors]]
 path = "src/librarian/tools/worktree.rs"
 hash = "9f9b191f8c807fb45e76d72d888d020b917442db2253a5b0783485799d777db3"
 

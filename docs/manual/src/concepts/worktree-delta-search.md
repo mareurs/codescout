@@ -144,8 +144,6 @@ list every result carries.
 
 - [Git Worktrees](worktrees.md) — the write guard and `workspace(action:
   activate)` dance this feature builds on
-- [Worktree Overlay](worktree-overlay.md) — the analogous mechanism for the
-  artifact catalog
 - [Semantic Search](semantic-search.md) — chunking, embedding, and scoring
   fundamentals
 - [Semantic Search Tools](../tools/semantic-search.md) — full tool reference

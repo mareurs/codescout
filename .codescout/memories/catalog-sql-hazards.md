@@ -46,11 +46,9 @@ point fixes: `4b922ac4` (worktree `covering()`), and the Stage-2 `resolve_cite_r
 motivated the extraction.
 
 **SQL side — FIXED, no longer a second unguarded implementation.** Where the *haystack*
-column is escaped rather than the needle (`src/librarian/catalog/worktree.rs`
-`covering_conn` escapes a per-row **column**, which `escape_like_pattern` can't reach since
-it only escapes a Rust-held value), the same law used to be expressed as a nested
-triple-`REPLACE` inlined verbatim at four sites — `src/librarian/tools/merge_worktree.rs`
-(×2), `src/librarian/catalog/worktree.rs`, `src/librarian/tools/worktree.rs` — held together
+column is escaped rather than the needle (a per-row **column**, which `escape_like_pattern`
+can't reach since it only escapes a Rust-held value), the same law used to be expressed as a
+nested triple-`REPLACE` inlined verbatim at four sites of the worktree overlay code, held together
 only by "mirrors" comments and unreachable by the Rust-idiom gate (SQL string literals don't
 match what it greps for). **Extracted as `descendant_path_like(root_expr)`**
 (`src/librarian/util.rs`, beside `escape_like_pattern`) — closed as SD-2 in
@@ -64,9 +62,9 @@ pre-extraction SQL byte-for-byte so the refactor is provably behaviour-preservin
 Nested-`REPLACE` occurrences in `src` went 5 → 1 (the helper itself; the test that pins its
 SQL spells it a second time). Full record: `structural-debt-refactor.md` SD-2 and SD-5.
 
-**Current call sites of `descendant_path_like` are TWO**, not four: `catalog/worktree.rs`
-(`covering_conn`) and `tools/worktree.rs` (`shadow_main_pairs`). The "is this row at or under
-this root" queries in `tools/merge_worktree.rs` (`call`), `tools/doctor.rs` (`prune_dead_root`, `count_dead_root`), `catalog/artifact.rs`
+**The one production call site of `descendant_path_like`** is `tools/worktree.rs`
+(`shadow_main_pairs`, operand `"?2"`). The "is this row at or under
+this root" queries in `tools/doctor.rs` (`prune_dead_root`, `count_dead_root`), `catalog/artifact.rs`
 (`delete_orphan_repos`), `catalog/augmentation.rs` (`list_stale`), `catalog/cite_text.rs`
 (`rows_under`) and `indexer.rs` (`index_repo_sync`, `backfill_chunk_vectors_with`) no longer use `LIKE` at all: they use
 `crate::librarian::util::path_at_or_under_sql(col, root_param, prefix_param)` — byte-exact

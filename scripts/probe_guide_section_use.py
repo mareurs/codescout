@@ -433,9 +433,6 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
             (None, ['"action": "graph"']),
             (None, ['"action": "link"']),
         ],
-        "Worktree overlay": [
-            ("librarian", ['"merge_worktree"']),
-        ],
         "Archiving / Moving Trackers": [
             (None, ['"action": "move"']),
             (None, ['"action": "delete"']),

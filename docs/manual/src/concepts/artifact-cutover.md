@@ -740,10 +740,8 @@ checkout holds the checkout write lock, `.codescout/checkout.lock`, for the whol
 
 Typed events, links, `params` and citations keep old-catalog rows, made on demand;
 `append_entry` allocates its id from the file. A write of an event, a link or a citation in a
-linked worktree forks the main checkout's row of each document it names that has one (a
-citation names its ledger), and makes a row at the worktree path for one that has none.
-`merge_worktree` folds a fork's events, links and observations onto the main row, then deletes
-the fork: the `entry_cite` rows of a citation are deleted with it and are not folded. A
+linked worktree makes a plain row at the worktree path for each document it names that has none
+(a citation names its ledger), and changes no row of the main checkout. A
 worktree refuses `params` (any action), `commit_refresh` and an entry-prefix claim; in the main
 checkout `update` applies them only to an existing row.
 

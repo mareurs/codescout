@@ -28,7 +28,6 @@ contents. The headline additions:
 
 | Feature | Manual page |
 |---|---|
-| Worktree overlay for the artifact catalog | [Worktree Overlay](../concepts/worktree-overlay.md) |
 | Catalog GC, `rehome`, `prune_missing` (schema v10) | [Catalog GC & Repair](../concepts/catalog-gc.md) |
 | `append_entry` + `entry_cite` (schema v9) | [Entry Citations](../concepts/entry-citations.md) |
 | `librarian(action="link_scan")` | [link_scan](../concepts/link-scan.md) |

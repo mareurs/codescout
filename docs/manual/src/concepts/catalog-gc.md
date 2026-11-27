@@ -55,7 +55,7 @@ throw away history that has a valid new home.
 
 ## Repair modes
 
-All three are dry-run by default and require `confirm=true` to write.
+Both are dry-run by default and require `confirm=true` to write.
 
 ```text
 librarian(action="doctor", fix="prune_missing", root="/abs/dead/root", confirm=true)
@@ -76,14 +76,6 @@ cascade-deleted. This is why it exists as its own mode instead of
 prune-then-reindex: a prune drops the children, and reindex cannot invent them
 back.
 
-```text
-librarian(action="doctor", fix="reseat_worktree", confirm=true)
-```
-
-Re-points worktree-scoped rows at their main-checkout paths. Legacy — see
-[Worktree Overlay](worktree-overlay.md) for when this applies and when
-`merge_worktree` is the right call instead.
-
 ## Where this lives
 
 `src/librarian/catalog/gc.rs` (the `catalog_meta` accessors and grace/cutoff
@@ -92,5 +84,4 @@ and fixes.
 
 ## Related
 
-- [Worktree Overlay](worktree-overlay.md)
 - [Librarian](librarian-embedded.md)

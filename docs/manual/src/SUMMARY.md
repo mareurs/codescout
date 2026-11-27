@@ -58,7 +58,6 @@
   - [tracker_design](concepts/tracker-design.md)
   - [workspace_state_at](concepts/workspace-state-at.md)
   - [Augmentation: Templates & Schemas](concepts/augmentation-render-template.md)
-  - [Worktree Overlay](concepts/worktree-overlay.md)
   - [Catalog GC & Repair](concepts/catalog-gc.md)
   - [Entry Citations](concepts/entry-citations.md)
   - [Artifact Cutover](concepts/artifact-cutover.md)

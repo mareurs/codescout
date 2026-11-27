@@ -61,7 +61,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
                        append_entry.rs, update_entry.rs, augment.rs, event_create.rs,
                        refresh.rs, refresh_stale.rs,
                        gather.rs, reindex.rs, context.rs, doctor.rs, link_scan/,
-                       audit_doc_refs/, legibility_scan/, merge_worktree.rs,
+                       audit_doc_refs/, legibility_scan/,
                        tracker_design.rs, state_at.rs, workspace_state_at.rs, timeline.rs,
                        schema_validate.rs, constitution_check.rs, goal_aggregation.rs,
                        worktree.rs, scope.rs, render.rs, temp_write_guard.rs,
