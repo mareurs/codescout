@@ -32,6 +32,7 @@ use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
 use crate::librarian::lifecycle::naming::slug;
+use crate::librarian::lifecycle::schema::KeyStyle;
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
@@ -571,9 +572,17 @@ async fn file_split(
         ));
     };
     let index_wanted = normalise(entry.title);
-    if let Some(held) = live.iter().find(|e| {
-        normalise(&e.title) == index_wanted || slug(&e.title).as_ref() == Some(&index_slug)
-    }) {
+    // The key a child or the index would get today, and the key a live entry holds: the stem of its file.
+    let today = chrono::Utc::now().date_naive();
+    let would_be = |slug: &str| match bx.key_style {
+        KeyStyle::Dated => format!("{}-{slug}", today.format("%Y-%m-%d")),
+        KeyStyle::Name => slug.to_string(),
+    };
+    let holds_key =
+        |e: &Entry, key: &str| Path::new(&e.path).file_stem().and_then(|s| s.to_str()) == Some(key);
+    // `file_entry_in` has refused a live entry with the same normalised title already.
+    let index_key = would_be(&index_slug);
+    if let Some(held) = live.iter().find(|e| holds_key(e, &index_key)) {
         return Err(refuse(
             format!(
                 "the index entry `{}` would have the title or key of the live entry `{}`",
@@ -614,10 +623,7 @@ async fn file_split(
             .map(|(_, _, t)| t.as_str())
             .or_else(|| {
                 live.iter()
-                    .find(|e| {
-                        normalise(&e.title) == wanted
-                            || slug(&e.title).as_deref() == Some(&child_slug)
-                    })
+                    .find(|e| normalise(&e.title) == wanted || holds_key(e, &would_be(&child_slug)))
                     .map(|e| e.title.as_str())
             });
         if let Some(holder) = holder {
@@ -749,6 +755,8 @@ struct BoxInfo {
     shared_anchor_kinds: Vec<String>,
     /// The most bytes an entry body may hold: `entry_cap` of the readme, `None` when it sets none.
     entry_cap: Option<u32>,
+    /// How the keys of the box's entries are made: `<YYYY-MM-DD>-<slug>` or `<slug>`.
+    key_style: KeyStyle,
     /// The line that tells a writer what the readme limits ([`CollectionSchema::write_contract`]).
     contract: Option<String>,
     fields: Vec<String>,
@@ -911,6 +919,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         anchored_kinds: schema.anchored().into_iter().map(String::from).collect(),
         shared_anchor_kinds: schema.shared_anchor_kinds.clone(),
         entry_cap: schema.entry_cap,
+        key_style: schema.key_style,
         contract: schema.write_contract(),
         fields: schema.fields.keys().cloned().collect(),
         statuses,
@@ -1580,6 +1589,7 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
         anchored_kinds: Vec::new(),
         shared_anchor_kinds: Vec::new(),
         entry_cap: None,
+        key_style: KeyStyle::Dated,
         contract: None,
         fields: Vec::new(),
         statuses: BTreeMap::new(),
@@ -2597,8 +2607,81 @@ mod tests {
         for child in answer["children"].as_array().unwrap() {
             let file = read(child["path"].as_str().unwrap());
             let body = file.splitn(3, "---\n").nth(2).unwrap();
-            assert!(body.trim().len() <= 200, "{} B in {file}", body.len());
+            // The text of a section fills `200 - 34` bytes and the line is 20 B more, after the
+            // newline that opens the body: the child is exactly at the cap.
+            assert_eq!(
+                body.strip_prefix('\n').unwrap().len(),
+                200,
+                "{} B in {file}",
+                body.len()
+            );
         }
+    }
+
+    /// Moves the entry `answer` names to an earlier day (`2020-01-01-<slug>.md`), as an entry filed
+    /// long ago would be.
+    fn backdated(answer: &Value) {
+        let root = FIXTURE_ROOT.with(|r| r.borrow().clone());
+        let from = root.join(path_of(answer));
+        let name = from.file_name().unwrap().to_string_lossy().into_owned();
+        let to = from.with_file_name(format!("2020-01-01-{}", &name[11..]));
+        std::fs::rename(&from, &to).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_split_section_with_the_slug_of_a_live_entry_of_an_earlier_day_is_filed() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        backdated(&add(&fx, "notes", "A-B notes", "already here\n").await);
+        let body = sections_over_the_cap(&["A B notes", "Other part"]);
+
+        let answer = add(&fx, "notes", "Big", &body).await;
+
+        assert_eq!(answer["children"].as_array().unwrap().len(), 2, "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_split_index_with_the_slug_of_a_live_entry_of_an_earlier_day_is_filed() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        backdated(&add(&fx, "notes", "A-B notes", "already here\n").await);
+        let body = sections_over_the_cap(&["First part", "Second part"]);
+
+        let answer = add(&fx, "notes", "A B notes", &body).await;
+
+        assert_eq!(answer["children"].as_array().unwrap().len(), 2, "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_a_section_with_the_slug_of_a_live_entry_of_today_and_names_it() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        // Two live entries that differ only in slug: the one `A B notes` is refused for is the second.
+        add(&fx, "notes", "Unrelated", "already here\n").await;
+        add(&fx, "notes", "A-B notes", "already here\n").await;
+        let body = sections_over_the_cap(&["A B notes", "Other part"]);
+
+        let why = a_split_refusal(&fx, "Big", &body).await;
+
+        assert!(why.contains("`A-B notes`"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_a_section_whose_title_a_live_entry_has_apart_from_punctuation() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        // `A.B notes` has the key `...-a-b-notes`, `AB notes` the key `...-ab-notes`: only the
+        // normalised titles are equal.
+        add(&fx, "notes", "A.B notes", "already here\n").await;
+        let body = sections_over_the_cap(&["AB notes", "Other part"]);
+
+        let why = a_split_refusal(&fx, "Big", &body).await;
+
+        assert!(why.contains("`A.B notes`"), "{why}");
     }
 
     #[tokio::test]
