@@ -4,7 +4,7 @@ status: accepted
 title: 'Contention between sessions is cut at the artifact: one file per record, an owner on each shared resource, leased build trees'
 anchors:
 - src/librarian/lifecycle/naming.rs#entry_stem sha256:453bb7481777986b4e8ff54cc57ecc3e0efe7fc8ca2ea19cbf57e826f9154b03
-- src/agent/write_guard.rs#acquire sha256:52e93c7ca23d4f7e30920879ac044094302489b93eb4c5f6ddf883310fa648b4
+- src/agent/write_guard.rs#acquire sha256:9d86f46351225385356c0dd559c445bab3a4dc01d9cf5082ed5138bccaad2d0d
 - scripts/with-slot.sh sha256:cd01cab3acc08671258ab37bc32208d7881ec825aaa102bcba3ecfab83625f73
 - tests/issue_clusters.rs#LEDGER_DIR sha256:40d03c3ee3b8fa294887f77e10dabc7dafcf63cc8ca374bd7d59fb92231f42e2
 confidence: medium
@@ -12,8 +12,9 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 source: migrated from docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-27
 ---
 
 **Decision:** Contention between the sessions of one checkout is cut at the artifact, not at the checkout: a record that every work stream writes lives in a file of its own, not on a shared line and not under an id taken from a shared counter; a resource that stays shared carries an owner record written inside its own lock; and `target/` is a pool of build trees leased to one command at a time, not a tree per session.
@@ -41,3 +42,7 @@ status_since: 2026-11-23
 - One file per entry: `src/librarian/lifecycle/naming.rs:101-111` (`entry_stem`): a dated box key is `<YYYY-MM-DD>-<slug>` of the title, so a new entry takes no number from a shared file.
 - Owner records: `src/agent/write_guard.rs:229-308` (`acquire`) writes the holder record after the flock is taken (`:301`), and `WriteGuard::drop` (`:33-47`) clears it (`:44`) before the unlock (`:45`); a refusal reads "write lock held by <holder>" with the time held (`:280-288`). The record is the sidecar `.codescout/write.lock.holder` (`holder_record_path`, `:202-204`), not the lock file, because a Windows lock is mandatory. `scripts/post-index-change-stage-log.sh` records which session staged each blob in the shared index.
 - Leased build trees: `scripts/slot-pool.sh:5-11`: a run takes the lowest-numbered free slot and holds a `flock` on it until it exits, so a tree is reused by the next run "rather than kept per session" (keying on the session id had left 323G in 17 trees on 2026-09-24); `slot_evict_foreign_members` (`:588`) clears another checkout's workspace units when the lessee changes. `scripts/with-slot.sh:119-121` leases a slot for one command.
+
+## Reaffirmed
+
+2026-11-27: Checked src/agent/write_guard.rs at the bytes on 2026-11-28. The owner-record rule holds: write_holder_record runs after the flock is taken, WriteGuard::drop clears the record before the unlock, the refusal reads "write lock held by <holder>" with the time held, and the record is the sidecar .codescout/write.lock.holder. acquire is now a wrapper around acquire_named(LockFile::Write, ...), so the Evidence line numbers are older than the code. A second lock, checkout.lock with checkout.lock.holder (E6b-R22, f555b6422), follows the same pattern. The decision is unchanged.
