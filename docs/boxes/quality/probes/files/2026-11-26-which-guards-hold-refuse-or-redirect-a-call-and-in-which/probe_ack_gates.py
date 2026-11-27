@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Count every guard that holds, refuses or redirects a call, and how the agent gets past it.
 
-    python3 scripts/probe_ack_gates.py [--db PATH ... | --all] [--since YYYY-MM-DD]
+    codescout py <this file> [--db PATH ... | --all] [--since YYYY-MM-DD]
                                        [--show GATE] [--json] [--self-test]
 
 One registry (`GATES`) says what each guard is: its CLASS, how a recorded row is recognised, and
