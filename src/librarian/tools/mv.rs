@@ -378,7 +378,8 @@ fn destination_occupied(new_rel_path: &str) -> anyhow::Error {
 /// refuses a checkout that has not opted in, before any change). `id` is the document's key (bare or
 /// `[[repo/key]]`), resolved over the checkout's derived index; the file is `<git root>/<rel_path>` of
 /// the session's own checkout, and a linked-worktree session moves its worktree's file. No old-catalog
-/// row is read or made, the file's bytes are not changed, and the answer names no 16-hex id.
+/// row is read or made, no byte of the file changes except its own `[[old-key:...]]` citations, and
+/// the answer names no 16-hex id.
 ///
 /// Every refusal comes before the rename: a destination that is spelled outside the repository, or
 /// reaches outside it through a link, or exists; a source in a directory that is a link out of the

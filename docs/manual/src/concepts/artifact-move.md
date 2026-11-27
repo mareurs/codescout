@@ -1,6 +1,6 @@
 # `doc(action="move")` — Rename a Document
 
-Renames a document's file and rewrites the `[[old-key]]` citations of the other documents. It is a file operation: it reads and writes no catalog row, it changes no byte of the moved file, and its answer names no 16-hex id.
+Renames a document's file and rewrites the `[[old-key]]` citations of the other documents and of the moved file itself. It is a file operation: it reads and writes no catalog row, it changes no byte of the moved file except its own `[[old-key:...]]` citations, and its answer names no 16-hex id.
 
 ## Usage
 
@@ -44,7 +44,7 @@ The checkout must have opted in to the derived index (`doc` writes are refused o
 
 1. Resolves the document over the derived index and refuses a call that cannot move it, before any change: a destination that is spelled outside the repository, passes through a link out of it, or exists; a source below a link directory that leaves the repository; a file that cannot be read as text; a `fixed` or `mitigated` bug moved under `archive/` without its fix anchor; a destination that is one of codescout's protected config files.
 2. Creates any missing parent directories, then renames the file without replacing: a file that appears at the destination after the check is refused, with the file still at the source.
-3. When the move changes the key, rewrites the `[[old-key]]` and `[[old-key:TOKEN]]` citations of the other markdown documents of the checkout (`key_citations_rewritten`; a file the write door refuses is listed in `key_citations_failed`, and a rewrite that would be ambiguous is withheld with its reason in `key_rewrite_skipped`).
+3. When the move changes the key, rewrites the `[[old-key]]` and `[[old-key:TOKEN]]` citations of the markdown documents of the checkout, the moved file included (`key_citations_rewritten`; a file the write door refuses is listed in `key_citations_failed`, and a rewrite that would be ambiguous is withheld with its reason in `key_rewrite_skipped`).
 4. Lists the files that mention the old path (`inbound_path_citations`): they are re-pointed by hand, in the same commit.
 
 Git sees a rename plus the edited citers: stage both halves of the move and every file in `stage_also` together (`stage_hint`).

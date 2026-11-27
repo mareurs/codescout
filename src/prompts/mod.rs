@@ -4252,6 +4252,27 @@ mod redesign_invariants {
                 );
             }
         }
+        // A move is refused where the checkout has not opted in, and rewrites the moved file's own
+        // `[[old-key:...]]` citations.
+        let runtime = crate::prompts::topic_body("librarian-runtime").expect("guide registered");
+        assert!(
+            !runtime.contains("`move` asks no"),
+            "librarian-runtime says a move asks no opt-in; the checkout must have opted in"
+        );
+        let writers = runtime
+            .split("## Writes round-trip")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("the runtime guide keeps its writes section");
+        assert!(
+            writers.contains("`move`"),
+            "the writers that need an opted-in checkout include `move`: {writers}"
+        );
+        let librarian = crate::prompts::topic_body("librarian").expect("guide registered");
+        assert!(
+            librarian.contains("changes no byte of it except its own `[[old-key:...]]`"),
+            "the librarian guide says a move changes no byte of the file, which is false when the key changes"
+        );
     }
 
     /// No guide may deny the augmentation sidecar. Scanning every registered guide

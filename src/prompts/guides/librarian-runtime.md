@@ -31,14 +31,13 @@ from the catalog and says so. `status` shows derived progress as rows with
 ## Writes round-trip
 
 `doc(create)` and `doc(update)` write the file first, then re-index; `reindex` rebuilds the
-catalog from disk, never the reverse. `create`, `update`, `delete`, `append_entry`,
-`event_create`, `link` and `rekey_prefix` edit files in the session's own checkout (box writes there too, and a
+catalog from disk, never the reverse. `create`, `update`, `move`, `delete`,
+`append_entry`, `event_create`, `link` and `rekey_prefix` edit files in the session's own checkout (box writes there too, and a
 batched box records in that worktree's own state folder). `augment` stores in the main
 checkout's row, and a linked worktree refuses it. On a checkout that has not committed the
 opt-in line each of these writes, `augment` included, is refused with the line to commit:
 get_guide("librarian") § *Opted-in checkout*. `event_create`, `link` and an `append_entry`
-with `cites` keep old rows, made on demand. `move` asks no
-opt-in. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
+with `cites` keep old rows, made on demand. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 
 ## Augmentation runtime details

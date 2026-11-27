@@ -1,7 +1,7 @@
 //! `doc(move)` as a file operation behind the write guard (E7c-2, R2, R4, R5, R6): on an opted-in
 //! checkout the call resolves the document over the derived index, renames its file, and rewrites
-//! the `[[old-key]]` citations of the other documents. No old-catalog row is read or made, the
-//! file's bytes are the same, and the answer names no 16-hex id.
+//! the `[[old-key]]` citations of the other documents and of the moved file. No old-catalog row is
+//! read or made, no other byte of the file changes, and the answer names no 16-hex id.
 
 use std::path::Path;
 use std::sync::Arc;
