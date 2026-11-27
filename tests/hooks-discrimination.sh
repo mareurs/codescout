@@ -1350,6 +1350,27 @@ add_as "$A" f.txt
 eq "19: a path quoted in another file's edit text is not a write to it" "$(owner_of f.txt)" "$A"
 rm -rf "$T" "$DB"
 
+# 19b. a bulk add reads the call log ONCE, not once per named path. Each lookup ran a query over the
+# last 50000 rows, so 100 named paths took 24 s on a real log (a migration names 1226). A `sqlite3`
+# shim counts the calls: the column check and the one batch query, and two more for the one path a
+# peer wrote (`write_in_head` and `write_absent_from_index` each read the write's text): four, not
+# 62 as one query per path ran.
+# mutation: `foreign_writer` queries per path again (30 paths then run 30 or more queries), or the
+# batch drops the `want` join (the writer's row is not found).
+new_repo; mkdb "$DB"
+for _i in $(seq 1 30); do echo "$_i" > "bulk$_i.txt"; done
+wrote "$DB" "$B" edit_file '{"action":"edit","path":"bulk7.txt"}'
+_shim="$(mktemp -d)"
+_real_sqlite="$(command -v sqlite3)"
+printf '#!/usr/bin/env bash\necho x >> "%s/calls"\nexec "%s" "$@"\n' "$_shim" "$_real_sqlite" > "$_shim/sqlite3"
+chmod +x "$_shim/sqlite3"
+PATH="$_shim:$PATH" add_as "$A" $(for _i in $(seq 1 30); do printf 'bulk%s.txt ' "$_i"; done)
+_calls="$(wc -l < "$_shim/calls" 2>/dev/null || echo 0)"
+[ "$_calls" -le 4 ] && ok "19b: 30 named paths read the call log in at most 4 sqlite3 runs" || no "19b: 30 named paths read the call log in at most 4 sqlite3 runs" "ran sqlite3 $_calls times"
+eq "19b: the writer's row of one path of the batch is still found" "$(owner_of bulk7.txt)" "$B"
+eq "19b: a path of the batch nobody else wrote is still the stager's" "$(owner_of bulk8.txt)" "$A"
+rm -rf "$T" "$DB" "$_shim"
+
 # 20. one malformed row must not blind the lookup to the valid ones: SQLite raises on the first
 # malformed JSON it evaluates, which would fail the whole query and silently fall back to the
 # legacy claim for every path. The malformed row is NEWER than the valid one on purpose: rows are

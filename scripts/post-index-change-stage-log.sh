@@ -568,46 +568,14 @@ main_checkout_root() {
 # spelling differs from its plain one. The answer is a refinement of `named`, so every
 # failure to refine returns exactly what the hook did before (cases 11 and 18).
 foreign_writer() {
-    local rel="$1" db root abs id sql out sid epoch ct sids s parts
-    root="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
-    db="${CODESCOUT_USAGE_DB:-$(main_checkout_root "$root")/.codescout/usage.db}"
-    abs="$root/$rel"
-    id="$(printf '%s' "$abs" | sha256sum | cut -c1-16)"
-    # A top-level key of the call's JSON, read AS JSON, not a substring of its text: an edit whose
-    # body merely quotes `"path":"docs/x.md"` (a bug file about this very lookup does) is not a
-    # write to docs/x.md. The CASE guards json_valid because SQLite raises on the first malformed
-    # row it evaluates, which would fail the query for every row.
-    jx() { printf "CASE WHEN json_valid(input_json) THEN json_extract(input_json, '\$.%s') END" "$1"; }
-    local q_rel="${rel//\'/\'\'}" q_abs="${abs//\'/\'\'}" q_root="${root//\'/\'\'}"
-    # A RELATIVE path names a file in the tree the call RAN IN, so it is a write to this checkout's
-    # path only when that tree is this checkout. `project_root` records it, already resolved through
-    # the call's own `workspace` pin. EQUALITY, not a prefix: a worktree can sit under this checkout's
-    # own directory. An absolute path and a doc id name this checkout whatever tree the call ran in,
-    # and a row with no recorded tree is read as this checkout, as every row was before the column.
-    # A table WITHOUT the column (a database no codescout has opened since it was added) gets no
-    # predicate at all: a SQL error prints nothing, which reads as "nobody else wrote it", so naming a
-    # missing column would switch the whole lookup off.
-    local here="1"
-    [ "$(sqlite3 -readonly -cmd '.timeout 200' "$db" "SELECT count(*) FROM pragma_table_info('tool_calls') WHERE name = 'project_root';" 2>/dev/null)" = "1" ] &&
-        here="(project_root IS NULL OR project_root = '' OR project_root = '$q_root')"
-    sql="SELECT cc_session_id || '|' || CAST(strftime('%s', called_at) AS INTEGER) || '|' || id FROM tool_calls
-         WHERE id > (SELECT max(id) - 50000 FROM tool_calls)
-           AND outcome = 'success'
-           AND called_at >= datetime('now', '-3 days')
-           AND cc_session_id IS NOT NULL AND cc_session_id != ''
-           AND ((tool_name IN ('edit_file','edit_code','create_file')
-                 AND ($(jx path) = '$q_abs' OR ($(jx path) = '$q_rel' AND $here)))
-             OR (tool_name IN ('doc','call:doc') AND $(jx id) = '$id'
-                 AND $(jx action) IN ('update','append_entry','update_entry','move','delete'))
-             OR ($(jx action) = 'create' AND $(jx rel_path) = '$q_rel' AND $here)
-             OR ($(jx new_rel_path) = '$q_rel' AND $here))
-         ORDER BY id DESC;"
-    # No `[ -r db ]`, `command -v sqlite3`, `timeout` or `|| return` guards, on purpose: each
-    # was removed in turn and the suite stayed green, because a missing database, a missing
-    # binary and a locked file all end the same way -- sqlite3 prints nothing -- and the loop
-    # below then has no row to read. `.timeout 200` is tuning, not a guard: it lets a writer's
-    # commit in progress finish instead of refusing at once, and no case can tell the two apart.
-    out="$(sqlite3 -readonly -cmd '.timeout 200' "$db" "$sql" 2>/dev/null)"
+    local rel="$1" db root out sid epoch ct sids s parts
+    root="$_FW_ROOT"
+    [ -n "$root" ] || return 0
+    db="$_FW_DB"
+    # The rows of the call log that wrote this path, read once for the whole run by `fw_prefetch`
+    # (the lookup used to run one query over the log per named path: a bulk add of 100 paths took
+    # 24 s on a 800 MB log).
+    out="${_FW_OUT[$rel]-}"
     [ -n "$out" ] || return 0
     # When each session last COMMITTED this path, from the Session-Id trailer. A write is live
     # until its own writer commits after it, and no one else's commit clears it: a commit takes
@@ -671,6 +639,107 @@ foreign_writer() {
         other="$sid"
     done <<< "$out"
     printf '%s' "$other"
+}
+
+# Read the call log ONCE for every staged path this run names, and keep the rows of each path in
+# `_FW_OUT[<path>]`, one `sid|epoch|id` per line, newest first: the rows `foreign_writer` reads. The
+# lookup ran one query over the last 50000 rows per named path (json_extract on every row), so a
+# bulk add took 24 s for 100 paths on an 800 MB log (migrate names 1226). The query keeps the
+# expressions it had: a `want` table holds the paths, a `calls` table holds each row's fields read
+# once, and the join applies the four branches of the old WHERE clause to both.
+#
+# Run from the main shell (not from the `$( )` that calls `foreign_writer`), so the answer is kept
+# for the next path. A run that names nothing reads nothing.
+_FW_ROOT=""
+_FW_DB=""
+_FW_READY=""
+declare -A _FW_OUT=()
+fw_prefetch() {
+    local b p root db q_root n=0 abs id values="" here_c="1" pr="NULL" sql out sid epoch rowid
+    local -a paths=() abss=() ids=()
+    _FW_READY=1
+    root="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
+    [ -n "$root" ] || return 0
+    db="${CODESCOUT_USAGE_DB:-$(main_checkout_root "$root")/.codescout/usage.db}"
+    _FW_ROOT="$root"
+    _FW_DB="$db"
+    while IFS=$'\t' read -r b p; do
+        [ -n "$p" ] || continue
+        names_path "$p" || continue
+        paths+=("$p")
+        abss+=("$root/$p")
+    done < <(git diff --cached --raw --no-renames 2>/dev/null |
+        awk -F'\t' '{ split($1, a, " "); print a[4] "\t" $2 }')
+    [ "${#paths[@]}" -gt 0 ] || return 0
+    # The doc id of a path: the first 16 hex digits of the SHA-256 of its absolute path. One
+    # process for all of them; one `sha256sum` per path if that fails.
+    mapfile -t ids < <(printf '%s\0' "${abss[@]}" | python3 -c '
+import hashlib, sys
+for p in sys.stdin.buffer.read().split(b"\0")[:-1]:
+    print(hashlib.sha256(p).hexdigest()[:16])' 2>/dev/null)
+    if [ "${#ids[@]}" -ne "${#paths[@]}" ]; then
+        ids=()
+        for abs in "${abss[@]}"; do
+            ids+=("$(printf '%s' "$abs" | sha256sum | cut -c1-16)")
+        done
+    fi
+    # A top-level key of the call's JSON, read AS JSON, not a substring of its text: an edit whose
+    # body merely quotes `"path":"docs/x.md"` (a bug file about this very lookup does) is not a
+    # write to docs/x.md. The CASE guards json_valid because SQLite raises on the first malformed
+    # row it evaluates, which would fail the query for every row.
+    jx() { printf "CASE WHEN json_valid(input_json) THEN json_extract(input_json, '\$.%s') END" "$1"; }
+    q_root="${root//\'/\'\'}"
+    # A RELATIVE path names a file in the tree the call RAN IN, so it is a write to this checkout's
+    # path only when that tree is this checkout. `project_root` records it, already resolved through
+    # the call's own `workspace` pin. EQUALITY, not a prefix: a worktree can sit under this checkout's
+    # own directory. An absolute path and a doc id name this checkout whatever tree the call ran in,
+    # and a row with no recorded tree is read as this checkout, as every row was before the column.
+    # A table WITHOUT the column (a database no codescout has opened since it was added) gets no
+    # predicate at all: a SQL error prints nothing, which reads as "nobody else wrote it", so naming a
+    # missing column would switch the whole lookup off.
+    if [ "$(sqlite3 -readonly -cmd '.timeout 200' "$db" "SELECT count(*) FROM pragma_table_info('tool_calls') WHERE name = 'project_root';" 2>/dev/null)" = "1" ]; then
+        pr="project_root"
+        here_c="(c.proot IS NULL OR c.proot = '' OR c.proot = '$q_root')"
+    fi
+    for n in "${!paths[@]}"; do
+        values+="($n,'${paths[$n]//\'/\'\'}','${abss[$n]//\'/\'\'}','${ids[$n]}'),"
+    done
+    sql="CREATE TEMP TABLE want(n INTEGER, rel TEXT, abs TEXT, id TEXT);
+         INSERT INTO want VALUES ${values%,};
+         CREATE TEMP TABLE calls AS
+           SELECT id AS rowid_, cc_session_id AS sid,
+                  CAST(strftime('%s', called_at) AS INTEGER) AS epoch, tool_name AS tool,
+                  $(jx path) AS p, $(jx id) AS jid, $(jx action) AS act,
+                  $(jx rel_path) AS rp, $(jx new_rel_path) AS nrp, $pr AS proot
+           FROM tool_calls
+           WHERE id > (SELECT max(id) - 50000 FROM tool_calls)
+             AND outcome = 'success'
+             AND called_at >= datetime('now', '-3 days')
+             AND cc_session_id IS NOT NULL AND cc_session_id != '';
+         SELECT DISTINCT w.n, c.sid || '|' || c.epoch || '|' || c.rowid_, c.rowid_
+         FROM want w JOIN calls c ON
+              ((c.tool IN ('edit_file','edit_code','create_file')
+                AND (c.p = w.abs OR (c.p = w.rel AND $here_c)))
+            OR (c.tool IN ('doc','call:doc') AND c.jid = w.id
+                AND c.act IN ('update','append_entry','update_entry','move','delete'))
+            OR (c.act = 'create' AND c.rp = w.rel AND $here_c)
+            OR (c.nrp = w.rel AND $here_c))
+         ORDER BY c.rowid_ DESC;"
+    # No `[ -r db ]`, `command -v sqlite3`, `timeout` or `|| return` guards, on purpose: each
+    # was removed in turn and the suite stayed green, because a missing database, a missing
+    # binary and a locked file all end the same way -- sqlite3 prints nothing -- and the loop
+    # below then has no row to read. `.timeout 200` is tuning, not a guard: it lets a writer's
+    # commit in progress finish instead of refusing at once, and no case can tell the two apart.
+    # The statement goes in on stdin: a bulk add's `want` rows pass the 128 KB limit of one argument.
+    # `-bail` ends the run at the first error: on a database another process holds locked, each
+    # later statement would wait out its own `.timeout` and the add would stall for four of them.
+    out="$(sqlite3 -readonly -bail -cmd '.timeout 200' "$db" <<< "$sql" 2>/dev/null)"
+    [ -n "$out" ] || return 0
+    while IFS='|' read -r n sid epoch rowid _; do
+        [ -n "$sid" ] || continue
+        _FW_OUT[${paths[$n]}]+="$sid|$epoch|$rowid"$'\n'
+    done <<< "$out"
+    return 0
 }
 
 _so_verb=""
@@ -767,6 +836,7 @@ while IFS=$'\t' read -r blob path; do
         # Naming a path is the stager's act, but whose CONTENT it is can be answered from the
         # write record. `named-foreign` carries the OTHER writer as owner, so the guard's
         # existing machinery (refuse, name them, say whether they are live) applies unchanged.
+        [ -n "$_FW_READY" ] || fw_prefetch
         peer="$(foreign_writer "$path")"
         if [ -n "$peer" ]; then
             owner="$peer"
