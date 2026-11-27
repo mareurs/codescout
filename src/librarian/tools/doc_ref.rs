@@ -2426,8 +2426,9 @@ mod tests {
     /// checkout (the file is absent, committed and deleted from the working tree, or git-ignored)
     /// no other checkout holds it: the step is to name a document by its key. Under the main
     /// checkout of a worktree session (a file only main has) the main checkout may hold it, so the
-    /// text also says to call it there.
-    /// Mutation: swap the two constants at the `in_main` branch of `read_by_hex`.
+    /// text also says to call it there. A row of main for a file main does not have (a stale row)
+    /// has no such remedy, and gets the text of this checkout's own paths.
+    /// Mutation: swap the two constants at the `main_has_the_file` branch of `read_by_hex`.
     #[test]
     fn a_hex_id_of_a_path_the_index_holds_nothing_for_is_told_what_is_true_for_its_root() {
         let refused_with = |id: &str, instead: &str| {

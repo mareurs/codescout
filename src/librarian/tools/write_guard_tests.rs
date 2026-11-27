@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::testfixture::{derived_ctx, plain};
+use super::testfixture::{catalog_snapshot, derived_ctx, plain};
 use super::{
     derived_checkout, derived_checkout_for_write, LibrarianRecoverableError,
     TestToolContextBuilder, ToolContext,
@@ -165,7 +165,8 @@ fn guarded_write_actions() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
-/// `update_entry` answers every call with the params refusal, before any opt-in question.
+/// `update_entry` answers every call with the params refusal, before any opt-in question; that is
+/// pinned by `update_entry_is_refused_and_writes_nothing` (`params_refusal_tests.rs`), not here.
 const ALWAYS_REFUSED: [&str; 1] = ["update_entry"];
 
 /// The write actions of `doc`, by the predicate the cross-process write guard uses
@@ -220,7 +221,8 @@ fn the_write_actions_of_doc_are_guarded_or_always_refused() {
 
 /// On a checkout that has not opted in, and on one git ignores the index of only through
 /// `.git/info/exclude`, every guarded write action of `doc` answers `has not opted in` through the
-/// dispatcher, and changes nothing. Mutation: take the guard out of one writer.
+/// dispatcher, and changes nothing: not the documents, not the catalog, not `.codescout/`.
+/// Mutation: take the guard out of one writer.
 #[tokio::test]
 async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not_opted_in() {
     use crate::librarian::tools::Tool;
@@ -240,6 +242,8 @@ async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not
             "{leg}: precondition: the checkout has not opted in"
         );
         let before = std::fs::read(root.join("docs/plan.md")).unwrap();
+        let catalog_before = catalog_snapshot(&ctx, root);
+        let state_before = files_under(&root.join(".codescout"));
         for (action, mut args) in guarded_write_actions() {
             args["action"] = serde_json::json!(action);
             let err = super::artifact::Artifact
@@ -261,7 +265,39 @@ async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not
             !root.join("docs/new.md").exists(),
             "{leg}: nothing was created"
         );
+        assert_eq!(
+            catalog_snapshot(&ctx, root),
+            catalog_before,
+            "{leg}: the catalog"
+        );
+        assert_eq!(
+            files_under(&root.join(".codescout")),
+            state_before,
+            "{leg}: `.codescout/`"
+        );
     }
+}
+
+/// Every file below `dir` with its bytes, in path order (empty when `dir` does not exist).
+fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                out.push((path, bytes));
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// An argument refusal that holds for any checkout is the answer of a call on a checkout that has not
