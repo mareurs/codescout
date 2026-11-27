@@ -7,7 +7,7 @@ hash = "580156d6e5fd836bc495a9b01d60ee51ad02381cbe28bd298650d520f9ebfed3"
 
 [[anchors]]
 path = "docs/PROGRESSIVE_DISCOVERABILITY.md"
-hash = "4a32fa7e1461ced82d13055a49065fc39976bdc39645e1f35fa2bd5cd9a3daa3"
+hash = "b5e00409704bc290e866dd99bbca5932d6af9d7efbd7c8a6e518ed45249ec5d0"
 
 [[anchors]]
 path = "src/tools/mod.rs"
@@ -15,11 +15,11 @@ hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
+hash = "48ffbd886b99adcaeb71856f38e2bf90db3d0e9be5f3ec63fa524f2a6481955c"
 
 [[anchors]]
 path = "src/tools/output_buffer.rs"
-hash = "435ec063faaf8130f12f63057bcc6a70617b60b104a27a8ba70bc6c5a8a1bf0e"
+hash = "bb8c391f337921d866f2bd81b5543d1fed925e7964ceed4568038f9eaddbed47"
 
 [[anchors]]
 path = "src/lsp/ops.rs"
@@ -35,7 +35,7 @@ hash = "77c08247459711ffd211916a4db6af5e6ffd365333df5d52d8474bf905df2aa4"
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
+hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
 
 [[anchors]]
 path = "src/memory/classify.rs"
@@ -51,12 +51,12 @@ hash = "88ec0120ab09eb33be3a87174b0c488df1cee007462e51d6678cf611717d41c5"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "28ad072a38c27df2fccf136dadbc7bd5015ccfb9141e3483ce97b4c22e5d1b17"
+hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
 
 [[anchors]]
 path = "src/memory/anchors.rs"
-hash = "6a1c0eb7859505b84df49c599d4baa4cbbba70aea01658fc4dc19631bce52768"
+hash = "1682b3c1289dec7d13d660885b1f83b8a13029a83adc1dd7345c5039ec48954d"
 
 [[anchors]]
 path = "src/prompts/README.md"
-hash = "759d9753fd0130fd6a1e4fde255791851f6ad28f44015a87085c544df8b9f463"
+hash = "695c20e7038f309bbced1b50fc35a99ef7c6fc75e5e55f64aa81b9b609c8589d"

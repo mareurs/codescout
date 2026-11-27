@@ -10,7 +10,7 @@
 | `Genre` | Enum of book categories (Fiction, NonFiction, Science, History, Biography) with a humanizing `label()` method |
 | `SearchResult` | Discriminated union / sealed class / enum with `Found`, `NotFound`, `Error` variants |
 | `CatalogStats` | Value object returned by `Catalog.stats()` — totalItems + name (Python has no `CatalogStats`: it is the nested `Catalog.Stats`) |
-| `AudioBook` | Appears in Python fixture only — extends Book + Playable mixin; the only concrete `Searchable` in that fixture |
+| `AudioBook` | Appears in Python fixture only — extends Book + Playable mixin; the only class there that defines `search_text()` besides the `Searchable` ABC, and it does not inherit `Searchable` (`Catalog` takes it by shape) |
 
 ## codescout specific
 
@@ -18,7 +18,7 @@
 |---|---|
 | `RecoverableError` | `isError: false` MCP error for expected input failures — sibling tool calls survive |
 | `OutputGuard` | Enforces progressive disclosure: Exploring mode (compact, capped at 200) / Focused mode (full, paginated) |
-| `ToolContext` | Per-call context carrying Agent, the LSP provider (`Arc<dyn LspProvider>`: `LspManager` in production, a mock in tests), output buffer, progress reporter, MCP peer, guide ledger, and the per-request `workspace_override` pin |
+| `ToolContext` | Per-call context carrying Agent, the LSP provider (`Arc<dyn LspProvider>`: `LspManager` in production, a mock in tests), output buffer, progress reporter, MCP peer, section read-coverage tracker, guide ledger, and the per-request `workspace_override` pin |
 | `Agent` / `ActiveProject` | Project state holder (config, memory, write locking); tools call `with_project(|p| ...)` |
 | `call_content()` | MCP entry point for tools — handles buffer routing; `call()` is the inner logic |
 | `server_instructions` | MCP session-start injected prompt surface (built in `CodeScoutServer::from_parts_with_env` for each new server and rebuilt by `refresh_instructions` after project activation; no stored copy to version). A mid-conversation `/mcp` reconnect does NOT refresh it in the same conversation — the host composes `instructions` once (`src/prompts/README.md` § Versioning) |
@@ -40,5 +40,5 @@
 |---|---|
 | `EditCase` | One eval scenario: input JSON for `edit_code` + expected disk invariants + compiler expectation |
 | `ContentInvariant` | Assertion that a file Contains or NotContains a needle string after the edit |
-| `CompilerExpected` | `Builds` (fixture compiles after edit) or `Breaks` (intentional compile failure) |
+| `CompilerExpected` | `Builds` (fixture compiles after edit), `Breaks` (intentional compile failure) or `DontCare` |
 | `Verdict` | Eval outcome — **seven** variants (`tests/e2e/eval_common/verdict.rs:2`): `Correct`, `Partial`, `CleanError`, `SilentWrong`, `Corrupt`, `Hung`, `Panic`. The three middle ones are the discriminating cases: `CleanError` is a refusal that reported itself, `SilentWrong` is the dangerous one, `Corrupt` is a damaged file. Verified 2026-08-31 |
