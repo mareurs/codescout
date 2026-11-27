@@ -602,6 +602,21 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
     ),
     (
         "librarian",
+        "(librarian.merge_worktree)",
+        "`librarian.merge_worktree` is not an action: a call gets the unknown-action \
+         refusal, which lists the real actions, so no section serves it. The shape stays \
+         in the census because it is recorded usage.",
+    ),
+    (
+        "librarian",
+        "Opted-in checkout",
+        "Orientation prose on the opted-in checkout that no single call shape owns: it \
+         spans `update`, `delete`, `augment`, `append_entry` and box writes from a linked \
+         worktree. `librarian-runtime` points to it by name, and `get_guide` returns it \
+         on request.",
+    ),
+    (
+        "librarian",
         "Runtime tips",
         "Pure cross-reference: a two-line pointer to the separate pull-only \
          `librarian-runtime` topic, not guidance a caller acts on for any one call \

@@ -1753,6 +1753,7 @@ pub(crate) fn body_keeps_snapshot(
     claimed.intersection(in_body).count() * 2 > claimed.len()
 }
 
+#[cfg(test)]
 pub(crate) fn next_index(existing_ids: &[String], id_prefix: &str) -> u64 {
     let re = regex::Regex::new(&format!(r"^{}-(\d+)$", regex::escape(id_prefix))).unwrap();
     existing_ids

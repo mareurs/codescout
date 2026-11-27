@@ -1,186 +1,23 @@
-//! Fork-on-first-write for the worktree overlay. See
-//! docs/superpowers/specs/2026-07-17-worktree-overlay-design.md §3.
-//!
-//! Wired into every mutating artifact handler (append_entry/update/
-//! event_create/augment/link/delete/mv/create) — see the
-//! `resolve_write_target`/`ensure_registration` call sites in
-//! `librarian::tools::*`.
+//! The read side of the old-catalog worktree overlay: which shadow rows a worktree holds
+//! (`shadow_main_pairs`), which main rows they replace (`shadowed_main_ids`) and which registered
+//! worktree roots a session must not see (`overlay_exclusions`, `is_under_any`). The rows and
+//! registrations it reads are already in the catalog; nothing here writes them.
 
 use anyhow::Result;
-#[cfg(test)]
-use serde_json::json;
 
-#[cfg(test)]
-use super::ToolContext;
-#[cfg(test)]
-use crate::librarian::catalog::{artifact, augmentation, events, links};
 use crate::librarian::catalog::{worktree as reg, Catalog};
 use crate::librarian::current_project::CurrentProject;
-#[cfg(test)]
-use crate::librarian::ids;
 use crate::util::fs::RepoPath;
 
-pub(crate) const FORK_EVENT_KIND: &str = "worktree_fork";
 pub(crate) const LINEAGE_REL: &str = "worktree_of";
 
 fn under(path: &str, root: &str) -> bool {
     path == root || path.starts_with(&format!("{root}/"))
 }
-/// True iff `row_abs_path` belongs to the MAIN checkout as seen from session `cp`:
-/// the session is a worktree (`main_root.is_some()`), and the path is under
-/// `main_root` but NOT under the worktree's own root. False for non-worktree
-/// sessions, worktree-born rows (under the worktree root), and foreign-repo rows.
-#[cfg(test)]
-pub(crate) fn is_main_checkout_artifact(
-    cp: &CurrentProject,
-    row_abs_path: &std::path::Path,
-) -> bool {
-    let Some(main_root) = cp.main_root.as_ref() else {
-        return false;
-    };
-    let main_s = RepoPath::from(main_root.as_path()).into_string();
-    let wt_s = RepoPath::from(cp.git_root.as_path()).into_string();
-    let row = RepoPath::from(row_abs_path).into_string();
-    under(&row, &main_s) && !under(&row, &wt_s)
-}
-
-/// Best-effort branch name: worktree `.git` file → gitdir → `<gitdir>/HEAD`
-/// → `ref: refs/heads/<branch>`. Filesystem-only, like current_project.rs.
-#[cfg(test)]
-fn read_branch(worktree_root: &std::path::Path) -> Option<String> {
-    let gitfile = crate::util::fs::read_git_pointer(&worktree_root.join(".git"))?;
-    let gitdir = gitfile.strip_prefix("gitdir:")?.trim();
-    let head = crate::util::fs::read_git_pointer(&std::path::Path::new(gitdir).join("HEAD"))?;
-    head.trim()
-        .strip_prefix("ref: refs/heads/")
-        .map(String::from)
-}
-
-/// Upsert the durable registration for a worktree session. No-op otherwise.
-#[cfg(test)]
-pub(crate) fn ensure_registration(cat: &Catalog, cp: &CurrentProject) -> Result<()> {
-    let Some(main_root) = cp.main_root.as_ref() else {
-        return Ok(());
-    };
-    reg::upsert_active(
-        cat,
-        &RepoPath::from(cp.git_root.as_path()).into_string(),
-        &RepoPath::from(main_root.as_path()).into_string(),
-        read_branch(&cp.git_root).as_deref(),
-        chrono::Utc::now().timestamp_millis(),
-    )
-}
-
-/// Where the overlay fork of a main-checkout artifact lives: its id and path under the
-/// worktree root, which [`resolve_write_target`] computes when it forks.
-#[cfg(test)]
-pub(crate) fn shadow_coordinates(
-    cp: &CurrentProject,
-    main_root: &std::path::Path,
-    row: &artifact::ArtifactRow,
-) -> (String, String) {
-    let main_s = RepoPath::from(main_root).into_string();
-    let wt_s = RepoPath::from(cp.git_root.as_path()).into_string();
-    let row_path = RepoPath::from(row.abs_path.as_path()).into_string();
-    let rel = row_path
-        .strip_prefix(&format!("{main_s}/"))
-        .unwrap_or(&row_path);
-    let shadow_path = format!("{wt_s}/{rel}");
-    let shadow_id = ids::artifact_id_from_abs(std::path::Path::new(&shadow_path));
-    (shadow_id, shadow_path)
-}
-
-/// The overlay write gate. A mutating action targeting a MAIN-root artifact
-/// from a worktree session forks it: shadow row at the worktree path (seeded
-/// from the main row), `worktree_fork` event carrying the base snapshot,
-/// `worktree_of` lineage link, durable registration. Returns the id the write
-/// must proceed against. Everything else passes through unchanged.
-///
-/// NOTE (F-2, session log): the shadow's params are a base COPY + the
-/// worktree's delta. merge_worktree extracts the delta against the fork
-/// event's base — never bare-graft a seeded shadow.
-#[cfg(test)]
-pub(crate) fn resolve_write_target(
-    cat: &mut Catalog,
-    ctx: &ToolContext,
-    id: &str,
-) -> Result<String> {
-    let Some(cp) = ctx.current_project.as_deref() else {
-        return Ok(id.to_string());
-    };
-    let Some(main_root) = cp.main_root.as_ref() else {
-        return Ok(id.to_string());
-    };
-    let Some(row) = artifact::get(cat, id)? else {
-        return Ok(id.to_string()); // unknown id: let the caller produce its own error
-    };
-    if !is_main_checkout_artifact(cp, &row.abs_path) {
-        return Ok(id.to_string()); // already shadow, or foreign repo — no isolation (spec non-goal)
-    }
-
-    let (shadow_id, shadow_path) = shadow_coordinates(cp, main_root.as_path(), &row);
-    if artifact::get(cat, &shadow_id)?.is_some() {
-        return Ok(shadow_id); // already forked
-    }
-
-    let now = chrono::Utc::now().timestamp_millis();
-    let base_aug = augmentation::get(cat, id)?;
-    let tx = cat.conn.unchecked_transaction()?;
-    ensure_registration(cat, cp)?;
-    // Seed the shadow from the main row. The FILE at the shadow path is git's
-    // checkout copy — identical at fork — so file_mtime/file_sha256 carry over.
-    let shadow_row = artifact::ArtifactRow {
-        id: shadow_id.clone(),
-        abs_path: std::path::PathBuf::from(&shadow_path),
-        created_at: now,
-        updated_at: now,
-        ..row.clone()
-    };
-    artifact::upsert(cat, &shadow_row)?;
-    if let Some(aug) = &base_aug {
-        let mut shadow_aug = aug.clone();
-        shadow_aug.artifact_id = shadow_id.clone();
-        augmentation::upsert(cat, &shadow_aug)?;
-    }
-    events::insert(
-        cat,
-        &events::EventRow {
-            id: ulid::Ulid::new().to_string(),
-            artifact_id: shadow_id.clone(),
-            kind: FORK_EVENT_KIND.into(),
-            payload: json!({
-                "main_id": id,
-                "branch": read_branch(&cp.git_root),
-                "base_params": base_aug.as_ref()
-                    .and_then(|a| serde_json::from_str::<serde_json::Value>(&a.params).ok()),
-                "base_frontmatter": {
-                    "status": row.status, "title": row.title, "tags": row.tags,
-                    "topic": row.topic, "time_scope": row.time_scope, "owners": row.owners,
-                },
-            })
-            .to_string(),
-            anchor_commit: None,
-            head_commit: None,
-            author: Some("worktree-overlay".into()),
-            created_at: now,
-        },
-    )?;
-    links::insert(
-        cat,
-        &links::LinkRow {
-            src_id: shadow_id.clone(),
-            dst_id: id.to_string(),
-            rel: LINEAGE_REL.into(),
-            created_at: now,
-        },
-    )?;
-    tx.commit()?;
-    Ok(shadow_id)
-}
 
 /// Every (main_id, shadow_id) lineage pair whose SHADOW lives under
-/// `worktree_root`. The LIKE pattern is wildcard-escaped (mirrors
-/// `catalog::worktree::covering`), so a root containing `%`/`_` never
+/// `worktree_root`. The LIKE pattern is wildcard-escaped (via
+/// `descendant_path_like`), so a root containing `%`/`_` never
 /// false-matches a sibling (e.g. `.worktrees/fix_1` vs `.worktrees/fixe1`).
 /// Shared by `find`'s overlay dedup and `get`'s `overlay_hint` so this
 /// escaping lives in exactly one place.
@@ -262,15 +99,16 @@ pub(crate) fn shadowed_main_ids(
 pub(crate) mod test_support {
     use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
     use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-    use crate::librarian::catalog::Catalog;
+    use crate::librarian::catalog::{links, worktree as reg, Catalog};
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::ids;
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
+    use crate::util::fs::RepoPath;
     use std::sync::Arc;
 
     /// A `ToolContext` whose `current_project` simulates a linked-worktree
     /// session (`git_root` under `/repo/.worktrees/feat`, `main_root` =
-    /// `/repo`). Shared by later worktree-overlay task tests.
+    /// `/repo`). Shared by the read-side overlay tests.
     pub(crate) fn wt_ctx(cat: Catalog) -> ToolContext {
         TestToolContextBuilder::new(cat)
             .with_current_project(Arc::new(CurrentProject {
@@ -283,8 +121,8 @@ pub(crate) mod test_support {
     }
 
     /// Seeds a main-root tracker artifact (with augmentation params) at
-    /// `/repo/docs/trackers/t.md` and returns its id. Shared by later
-    /// worktree-overlay task tests.
+    /// `/repo/docs/trackers/t.md` and returns its id. Shared by the read-side
+    /// overlay tests.
     pub(crate) fn seed_main_tracker(cat: &Catalog) -> String {
         let id = ids::artifact_id_from_abs(std::path::Path::new("/repo/docs/trackers/t.md"));
         artifact::upsert(
@@ -316,169 +154,112 @@ pub(crate) mod test_support {
         .unwrap();
         id
     }
+
+    /// Seeds the overlay state a read-side test needs for the main row `main_id`, as the session
+    /// `ctx` (a linked worktree) sees it, and returns the shadow's id: the shadow row at the same
+    /// relative path under the worktree root (copied from the main row, `created_at` and
+    /// `updated_at` now), a copy of the main row's augmentation, the `worktree_of` link from the
+    /// shadow to the main row, and the worktree's `active` registration.
+    ///
+    /// Left out: the `worktree_fork` event and the branch name. No read-side query looks at
+    /// either. Idempotent: a second call returns the same id and inserts nothing.
+    pub(crate) fn seed_shadow(cat: &Catalog, ctx: &ToolContext, main_id: &str) -> String {
+        let cp = ctx
+            .current_project
+            .as_deref()
+            .expect("seed_shadow needs a worktree session");
+        let main_root = cp
+            .main_root
+            .as_ref()
+            .expect("seed_shadow needs a linked-worktree session");
+        let row = artifact::get(cat, main_id)
+            .unwrap()
+            .expect("seed_shadow: the main row must exist");
+        let main_s = RepoPath::from(main_root.as_path()).into_string();
+        let wt_s = RepoPath::from(cp.git_root.as_path()).into_string();
+        let row_path = RepoPath::from(row.abs_path.as_path()).into_string();
+        let rel = row_path
+            .strip_prefix(&format!("{main_s}/"))
+            .unwrap_or(&row_path);
+        let shadow_path = format!("{wt_s}/{rel}");
+        let shadow_id = ids::artifact_id_from_abs(std::path::Path::new(&shadow_path));
+        if artifact::get(cat, &shadow_id).unwrap().is_some() {
+            return shadow_id;
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        reg::upsert_active(cat, &wt_s, &main_s, None, now).unwrap();
+        artifact::upsert(
+            cat,
+            &artifact::ArtifactRow {
+                id: shadow_id.clone(),
+                abs_path: std::path::PathBuf::from(&shadow_path),
+                created_at: now,
+                updated_at: now,
+                ..row
+            },
+        )
+        .unwrap();
+        if let Some(mut aug) = augmentation::get(cat, main_id).unwrap() {
+            aug.artifact_id = shadow_id.clone();
+            augmentation::upsert(cat, &aug).unwrap();
+        }
+        links::insert(
+            cat,
+            &links::LinkRow {
+                src_id: shadow_id.clone(),
+                dst_id: main_id.to_string(),
+                rel: super::LINEAGE_REL.into(),
+                created_at: now,
+            },
+        )
+        .unwrap();
+        shadow_id
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{seed_main_tracker, wt_ctx};
+    use super::test_support::{seed_main_tracker, seed_shadow, wt_ctx};
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
-    use crate::librarian::tools::TestToolContextBuilder;
-    use std::sync::Arc;
+    use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+    use crate::librarian::catalog::links;
 
+    /// What `seed_shadow` writes is exactly what the read side reads: the pair, the exclusion of
+    /// every OTHER registered worktree, and the shadowed main id of the session's own worktree.
     #[test]
-    fn fork_creates_shadow_with_lineage_registration_and_base() {
+    fn a_seeded_shadow_is_what_the_read_side_reads() {
         let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let main_id = {
+        let (main_id, shadow_id) = {
             let cat = ctx.catalog.lock();
-            seed_main_tracker(&cat)
+            let main_id = seed_main_tracker(&cat);
+            let shadow_id = seed_shadow(&cat, &ctx, &main_id);
+            assert_eq!(seed_shadow(&cat, &ctx, &main_id), shadow_id, "idempotent");
+            (main_id, shadow_id)
         };
-        let shadow_id = {
-            let mut cat = ctx.catalog.lock();
-            resolve_write_target(&mut cat, &ctx, &main_id).unwrap()
-        };
-        assert_ne!(shadow_id, main_id);
         let cat = ctx.catalog.lock();
         let shadow = artifact::get(&cat, &shadow_id).unwrap().unwrap();
         assert_eq!(
             shadow.abs_path.to_string_lossy(),
             "/repo/.worktrees/feat/docs/trackers/t.md"
         );
-        // params seeded from base
-        let aug = augmentation::get(&cat, &shadow_id).unwrap().unwrap();
-        assert!(aug.params.contains(r#""F-1""#));
-        // lineage link
-        let out = links::outgoing(&cat, &shadow_id).unwrap();
-        assert!(out
-            .iter()
-            .any(|l| l.rel == "worktree_of" && l.dst_id == main_id));
-        // fork event with base snapshot
-        let ev = events::latest_for_artifact(&cat, &shadow_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(ev.kind, "worktree_fork");
-        assert!(ev.payload.contains(r#""main_id""#));
-        // base_params VALUE must be the full base snapshot — not a hash, not a
-        // subset, not an empty object. Task 8's merge extracts the worktree
-        // delta by diffing against this exact value, so a mutation that
-        // shrinks/replaces it must fail here.
-        let payload: serde_json::Value = serde_json::from_str(&ev.payload).unwrap();
-        let base = &payload["base_params"];
-        assert_eq!(base["items"][0]["id"], "F-1");
-        assert_eq!(base["note"], "base");
-        // durable registration
-        assert!(
-            reg::get(&cat, "/repo/.worktrees/feat")
-                .unwrap()
-                .unwrap()
-                .status
-                == "active"
+        assert_eq!(
+            shadow_main_pairs(&cat, "/repo/.worktrees/feat").unwrap(),
+            vec![(main_id.clone(), shadow_id)]
         );
-    }
-
-    #[test]
-    fn fork_is_idempotent() {
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let main_id = {
-            let cat = ctx.catalog.lock();
-            seed_main_tracker(&cat)
-        };
-        let a = {
-            let mut c = ctx.catalog.lock();
-            resolve_write_target(&mut c, &ctx, &main_id).unwrap()
-        };
-        let b = {
-            let mut c = ctx.catalog.lock();
-            resolve_write_target(&mut c, &ctx, &main_id).unwrap()
-        };
-        assert_eq!(a, b);
-        let cat = ctx.catalog.lock();
-        // exactly one fork event
-        let n: i64 = cat
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM events WHERE artifact_id=?1 AND kind='worktree_fork'",
-                [&a],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(n, 1);
-    }
-
-    #[test]
-    fn passthrough_for_non_worktree_session_and_foreign_targets() {
-        // Non-worktree session: id unchanged.
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_current_project(Arc::new(CurrentProject {
-                abs_path: "/repo".into(),
-                git_root: "/repo".into(),
-                main_root: None,
-                umbrella: None,
-            }))
-            .build();
-        let main_id = {
-            let cat = ctx.catalog.lock();
-            seed_main_tracker(&cat)
-        };
-        let got = {
-            let mut c = ctx.catalog.lock();
-            resolve_write_target(&mut c, &ctx, &main_id).unwrap()
-        };
-        assert_eq!(got, main_id);
-
-        // Worktree session, target OUTSIDE main_root (umbrella peer): unchanged.
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let peer_id = {
-            let cat = ctx.catalog.lock();
-            let id =
-                crate::librarian::ids::artifact_id_from_abs(std::path::Path::new("/other/doc.md"));
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(&id)
-                    .with_abs_path("/other/doc.md")
-                    .build(),
-            )
-            .unwrap();
-            id
-        };
-        let got = {
-            let mut c = ctx.catalog.lock();
-            resolve_write_target(&mut c, &ctx, &peer_id).unwrap()
-        };
-        assert_eq!(got, peer_id);
-    }
-
-    #[test]
-    fn worktree_born_target_passes_through() {
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let id = {
-            let cat = ctx.catalog.lock();
-            let id = crate::librarian::ids::artifact_id_from_abs(std::path::Path::new(
-                "/repo/.worktrees/feat/docs/new.md",
-            ));
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(&id)
-                    .with_abs_path("/repo/.worktrees/feat/docs/new.md")
-                    .build(),
-            )
-            .unwrap();
-            id
-        };
-        let got = {
-            let mut cat = ctx.catalog.lock();
-            resolve_write_target(&mut cat, &ctx, &id).unwrap()
-        };
-        assert_eq!(got, id);
-        // pure passthrough: no fork, no new shadow row, no lineage link
-        let cat = ctx.catalog.lock();
-        let count: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count, 1);
-        assert!(events::latest_for_artifact(&cat, &id).unwrap().is_none());
-        assert!(links::outgoing(&cat, &id).unwrap().is_empty());
+        let cp = ctx.current_project.as_deref();
+        assert_eq!(
+            shadowed_main_ids(&cat, cp).unwrap(),
+            std::collections::HashSet::from([main_id])
+        );
+        assert!(
+            overlay_exclusions(&cat, cp).unwrap().is_empty(),
+            "the session's own worktree is never excluded"
+        );
+        assert_eq!(
+            overlay_exclusions(&cat, None).unwrap(),
+            vec!["/repo/.worktrees/feat".to_string()],
+            "a main-checkout session excludes the registered worktree"
+        );
     }
 
     #[test]
@@ -555,165 +336,5 @@ mod tests {
             vec![(main_id, shadow_id)],
             "must not false-match the fixe1 sibling via unescaped `_` wildcard"
         );
-    }
-
-    /// A graft re-keys an artifact (`id = sha256(abs_path)`) and moves the
-    /// history onto the new id (`merge_worktree` and `doctor`'s `reseat_worktree`
-    /// do it through `graft_rows`). The overlay pairs shadow to main through a
-    /// `worktree_of` link, so the question this answers is whether that lineage
-    /// survives the main twin being re-keyed mid-session.
-    ///
-    /// It does, because `graft::repoint_history` re-points `artifact_link` on
-    /// BOTH endpoints (`src_id` and `dst_id`) — the shadow keeps pointing at the
-    /// main row under its new id, and `merge_worktree` still finds the pair.
-    /// docs/issues/archive/2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events.md
-    #[test]
-    fn shadow_main_pairs_follows_a_main_twin_re_keyed_by_a_move() {
-        let mut cat = Catalog::open_in_memory().unwrap();
-
-        let main_id = crate::librarian::ids::artifact_id_from_abs(std::path::Path::new(
-            "/repo/docs/trackers/t.md",
-        ));
-        artifact::upsert(
-            &cat,
-            &TestArtifactRowBuilder::new(&main_id)
-                .with_abs_path("/repo/docs/trackers/t.md")
-                .build(),
-        )
-        .unwrap();
-
-        let shadow_id = crate::librarian::ids::artifact_id_from_abs(std::path::Path::new(
-            "/repo/.worktrees/feat/docs/trackers/t.md",
-        ));
-        artifact::upsert(
-            &cat,
-            &TestArtifactRowBuilder::new(&shadow_id)
-                .with_abs_path("/repo/.worktrees/feat/docs/trackers/t.md")
-                .build(),
-        )
-        .unwrap();
-
-        links::insert(
-            &cat,
-            &links::LinkRow {
-                src_id: shadow_id.clone(),
-                dst_id: main_id.clone(),
-                rel: LINEAGE_REL.into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-
-        assert_eq!(
-            shadow_main_pairs(&cat, "/repo/.worktrees/feat").unwrap(),
-            vec![(main_id.clone(), shadow_id.clone())],
-            "baseline: the pair resolves before the move"
-        );
-
-        // Archive the MAIN twin by a graft of its row (`graft_rows`, which `merge_worktree` and
-        // `doctor`'s `reseat_worktree` call): seed a row at the path-derived id, then graft the old
-        // row's history onto it.
-        let archived_id = crate::librarian::ids::artifact_id_from_abs(std::path::Path::new(
-            "/repo/docs/trackers/archive/t.md",
-        ));
-        artifact::upsert(
-            &cat,
-            &TestArtifactRowBuilder::new(&archived_id)
-                .with_abs_path("/repo/docs/trackers/archive/t.md")
-                .build(),
-        )
-        .unwrap();
-        crate::librarian::catalog::graft::graft_rows(&mut cat, &main_id, &archived_id).unwrap();
-
-        assert_eq!(
-            shadow_main_pairs(&cat, "/repo/.worktrees/feat").unwrap(),
-            vec![(archived_id, shadow_id)],
-            "the lineage edge must follow the main twin's new id, or merge_worktree \
-             silently stops seeing the shadow it is supposed to fold"
-        );
-    }
-}
-/// `read_branch` follows the worktree's `.git` file (no type check) to the `HEAD` it names; both
-/// can be a FIFO, or a link to one.
-/// docs/issues/2026-10-20-reads-of-repository-files-that-remain-unbounded-after-the-config-loader-fix.md
-#[cfg(test)]
-#[cfg(unix)]
-mod read_branch_bounded_tests {
-    use super::*;
-    use crate::util::fs::special_file_fixtures::{make_fifo, within_deadline};
-
-    /// `<tmp>/wt/.git` -> `gitdir: <tmp>/admin`; returns (tmp, wt, admin).
-    fn worktree() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-        let tmp = tempfile::tempdir().unwrap();
-        let wt = tmp.path().join("wt");
-        let admin = tmp.path().join("admin");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::create_dir_all(&admin).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
-        (tmp, wt, admin)
-    }
-
-    #[test]
-    fn a_fifo_dot_git_or_a_link_to_one_is_no_branch_and_never_a_hang() {
-        for linked in [false, true] {
-            let tmp = tempfile::tempdir().unwrap();
-            let wt = tmp.path().join("wt");
-            std::fs::create_dir_all(&wt).unwrap();
-            if linked {
-                let fifo = tmp.path().join("elsewhere-pipe");
-                make_fifo(&fifo);
-                std::os::unix::fs::symlink(&fifo, wt.join(".git")).unwrap();
-            } else {
-                make_fifo(&wt.join(".git"));
-            }
-            let got = within_deadline("read_branch, .git a FIFO", move || {
-                let _keep = tmp;
-                read_branch(&wt)
-            });
-            assert_eq!(got, None, "linked={linked}");
-        }
-    }
-
-    #[test]
-    fn a_fifo_head_or_a_link_to_one_is_no_branch_and_never_a_hang() {
-        for linked in [false, true] {
-            let (tmp, wt, admin) = worktree();
-            if linked {
-                let fifo = tmp.path().join("elsewhere-pipe");
-                make_fifo(&fifo);
-                std::os::unix::fs::symlink(&fifo, admin.join("HEAD")).unwrap();
-            } else {
-                make_fifo(&admin.join("HEAD"));
-            }
-            let got = within_deadline("read_branch, HEAD a FIFO", move || {
-                let _keep = tmp;
-                read_branch(&wt)
-            });
-            assert_eq!(got, None, "linked={linked}");
-        }
-    }
-
-    /// Control: a regular pointer and `HEAD` name the branch; a detached `HEAD`, a missing
-    /// `HEAD` and an oversized `HEAD` give none. (The oversized one starts with a valid
-    /// `ref:` line and is then extended sparse, so only the length check refuses it.)
-    #[test]
-    fn a_regular_head_names_the_branch_and_an_oversized_one_does_not() {
-        let (_tmp, wt, admin) = worktree();
-        std::fs::write(admin.join("HEAD"), "ref: refs/heads/feat/x\n").unwrap();
-        assert_eq!(read_branch(&wt).as_deref(), Some("feat/x"));
-
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(admin.join("HEAD"))
-            .unwrap();
-        file.set_len(crate::util::fs::MAX_GIT_POINTER_BYTES + 1)
-            .unwrap();
-        drop(file);
-        assert_eq!(read_branch(&wt), None, "oversized HEAD");
-
-        std::fs::write(admin.join("HEAD"), "0123456789abcdef\n").unwrap();
-        assert_eq!(read_branch(&wt), None, "detached");
-        std::fs::remove_file(admin.join("HEAD")).unwrap();
-        assert_eq!(read_branch(&wt), None, "missing");
     }
 }

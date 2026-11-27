@@ -17,6 +17,7 @@ pub(crate) mod event_text;
 pub mod events;
 pub mod find;
 pub mod gc;
+#[cfg(test)]
 pub mod graft;
 pub(crate) mod link_text;
 pub mod links;

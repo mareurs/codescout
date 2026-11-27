@@ -409,7 +409,7 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
                 input.get("export").and_then(Value::as_bool) == Some(true)
                     || input.get("confirm").and_then(Value::as_bool) == Some(true)
             }
-            // reindex, merge_worktree, and anything added later.
+            // reindex, and anything added later.
             _ => true,
         },
         // Every librarian tool is wrapped by the blanket map over
@@ -508,9 +508,6 @@ impl crate::tools::Tool for LibrarianAdapter {
     ///   `doc` `update` is behind the >50% body-shrink guard until `force: true`: held
     ///   only WHEN forced. (A held call needs a declared section; `rekey_prefix`
     ///   has none today, so the gate runs it: it never holds without text to show.)
-    /// - `librarian` `merge_worktree` folds a worktree's shadow rows onto main
-    ///   (or, with `abandon`, deletes them) and is a dry run only when `dry_run`
-    ///   is explicitly true.
     ///
     /// Not widened to dry-run-by-default calls: an unforced `delete`/
     /// `rekey_prefix`, an unconfirmed `librarian` `fix`. Holding those would buy a
@@ -520,14 +517,11 @@ impl crate::tools::Tool for LibrarianAdapter {
         let forced = input.get("force").and_then(Value::as_bool) == Some(true);
         match (self.inner.name(), action) {
             ("doc", Some("move")) => true,
-            // Decided on the EFFECT, as `merge_worktree`/`dry_run` below: these are
+            // Decided on the EFFECT: these are
             // dry runs (or, for `update`, behind the body-shrink guard) until
             // `force: true`, and a forced one applies. An unforced call is harmless
             // on a first call and is not held.
             ("doc", Some("delete" | "rekey_prefix" | "update")) => forced,
-            ("librarian", Some("merge_worktree")) => {
-                input.get("dry_run").and_then(Value::as_bool) != Some(true)
-            }
             _ => false,
         }
     }
@@ -1405,7 +1399,6 @@ mod tests {
             ),
             ("reindex", true, "writes the catalog"),
             ("link_scan", false, "read-default, opts in via write=true"),
-            ("merge_worktree", true, "moves rows between artifacts"),
         ] {
             assert_eq!(
                 adapter.is_write(&json!({ "action": action })),
@@ -1518,7 +1511,7 @@ mod tests {
         }
 
         // Each advertised action, called bare, with the answer it had before the fix.
-        let table: [(&str, bool); 11] = [
+        let table: [(&str, bool); 10] = [
             ("context", false),
             ("reindex", true),
             ("status", false),
@@ -1528,7 +1521,6 @@ mod tests {
             ("legibility_scan", true),
             ("link_scan", false),
             ("doctor", false),
-            ("merge_worktree", true),
             ("audit_log", false),
         ];
         let schema = crate::librarian::tools::librarian::Librarian.input_schema();
@@ -1551,9 +1543,9 @@ mod tests {
     }
 
     /// The pre-call gate's coverage, decided on the EFFECT of the call. The
-    /// discriminators are the rows that must hold: a dry-run `merge_worktree` and every
-    /// UNFORCED dry-run-by-default `doc` action are NOT held (a stall with no
-    /// protection), while `move`, a real `merge_worktree` and a FORCED
+    /// discriminators are the rows that must hold: every
+    /// UNFORCED dry-run-by-default `doc` action is NOT held (a stall with no
+    /// protection), while `move` and a FORCED
     /// delete/rekey_prefix/update are. A gate rewritten to return `true` for all
     /// of `doc` passes the second set and fails the first.
     #[test]
@@ -1610,13 +1602,6 @@ mod tests {
                 "doc(action={action:?}, force=false) is a dry run or guarded"
             );
         }
-        assert!(lib.is_destructive(&json!({ "action": "merge_worktree", "root": "/w" })));
-        assert!(
-            !lib.is_destructive(
-                &json!({ "action": "merge_worktree", "root": "/w", "dry_run": true })
-            ),
-            "a dry run is harmless on a first call"
-        );
         assert!(
             !lib.is_destructive(&json!({ "action": "doctor" })),
             "an unrelated librarian action is never held"

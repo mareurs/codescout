@@ -43,7 +43,6 @@ impl Tool for Librarian {
          link_scan: citation report (dangling, ambiguous, cross-repo; legacy forms on a \
          derived-index checkout); write=true syncs rel=\"cites\" edges, refused there. \
          doctor: catalog health report, read-only; `fix` repairs. \
-         merge_worktree: fold a worktree's rows onto main (root=<worktree>; dry_run, abandon). \
          audit_log: the catalog audit trail, newest first; prune_before_ms + confirm prunes."
     }
     fn description_cap(&self) -> usize {
@@ -57,7 +56,7 @@ impl Tool for Librarian {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["context", "reindex", "status", "tracker_design", "workspace_state_at", "audit_doc_refs", "legibility_scan", "link_scan", "doctor", "merge_worktree", "audit_log"],
+                    "enum": ["context", "reindex", "status", "tracker_design", "workspace_state_at", "audit_doc_refs", "legibility_scan", "link_scan", "doctor", "audit_log"],
                     "description": "Operation to perform"
                 },
                 "topic": { "type": "string", "description": "context: subject for semantic/LIKE search across titles and topics" },
@@ -108,11 +107,9 @@ impl Tool for Librarian {
                 "findings_offset": { "type": "integer", "description": "link_scan: skip N findings per array (default 0); page with findings_limit until counts.truncated is false." },
                 "findings_limit": { "type": "integer", "description": "link_scan: findings per array (default 50)." },
                 "fix": { "type": "string", "enum": ["prune_missing", "rehome", "repair_frontmatter_id", "mint_slugs", "export_augmentations"], "description": "doctor: repair; omit for a read-only scan. Every fix writes, is scoped to root= or the active project, and is a dry run until confirm=true. prune_missing: drop rows under a dead root. rehome: old_root -> new_root, ids kept. repair_frontmatter_id: set each mismatched file's `id:` to its catalog id (a file with no id is left alone). mint_slugs: fill missing slugs. export_augmentations: write each augmentation's shape (not its params) to a committed sidecar and stamp `expects_augmentation:`." },
-                "root": { "type": "string", "description": "doctor/merge_worktree: with fix=prune_missing, the dead repo root (refused if it exists); omit it to list every dead root, and confirm=true prunes them all. fix=rehome takes old_root. merge_worktree: the registered worktree root." },
+                "root": { "type": "string", "description": "doctor: with fix=prune_missing, the dead repo root (refused if it exists); omit it to list every dead root, and confirm=true prunes them all. fix=rehome takes old_root." },
                 "old_root": { "type": "string", "description": "doctor: with fix=rehome, the repo's previous absolute path (must not exist on disk)." },
                 "new_root": { "type": "string", "description": "doctor: fix=rehome, absolute path the repo now lives at." },
-                "dry_run": { "type": "boolean", "description": "merge_worktree: compute and return the full merge report without writing anything." },
-                "abandon": { "type": "boolean", "description": "merge_worktree: delete all of the worktree's shadow rows and mark its registration abandoned, instead of merging." },
                 "tbl": { "type": "string", "description": "audit_log: filter to one audited table name (e.g. 'artifact', 'commits')." },
                 "row_id": { "type": "string", "description": "audit_log: filter to one row's flattened key (e.g. an artifact id)." },
                 "actor": { "type": "string", "description": "audit_log: filter to one actor string ('codescout:<session-id>', 'codescout:anonymous', or 'unknown' for an unidentified foreign writer)." },
@@ -160,7 +157,6 @@ impl Tool for Librarian {
             "legibility_scan" => super::legibility_scan::call(ctx, args).await,
             "link_scan" => super::link_scan::call(ctx, args).await,
             "doctor" => super::doctor::call(ctx, args).await,
-            "merge_worktree" => super::merge_worktree::call(ctx, args).await,
             "audit_log" => super::audit_log::call(ctx, args).await,
             other => Err(super::unknown_action_error(other, callable_actions())),
         }?;
@@ -299,20 +295,14 @@ mod tests {
     /// Minimum type-valid args per action, shared by both probe directions.
     fn required(action: &str) -> serde_json::Map<String, Value> {
         let mut m = serde_json::Map::new();
-        match action {
-            // Exactly one of commit|timestamp is required; a well-formed hash that
-            // resolves to nothing keeps the failure AFTER deserialisation, where the
-            // probe can see it.
-            "workspace_state_at" => {
-                m.insert(
-                    "commit".into(),
-                    json!("0000000000000000000000000000000000000000"),
-                );
-            }
-            "merge_worktree" => {
-                m.insert("root".into(), json!("/nonexistent/worktree-probe"));
-            }
-            _ => {}
+        // Exactly one of commit|timestamp is required for `workspace_state_at`; a well-formed
+        // hash that resolves to nothing keeps the failure AFTER deserialisation, where the
+        // probe can see it.
+        if action == "workspace_state_at" {
+            m.insert(
+                "commit".into(),
+                json!("0000000000000000000000000000000000000000"),
+            );
         }
         m
     }
@@ -329,6 +319,29 @@ mod tests {
             Value::Array(a) => a.iter_mut().for_each(drop_host),
             _ => {}
         }
+    }
+
+    /// `merge_worktree` is not an action: the refusal names it and lists the real actions.
+    #[tokio::test]
+    async fn merge_worktree_is_an_unknown_action() {
+        let err = Librarian
+            .call(
+                &mk_ctx(),
+                serde_json::json!({"action": "merge_worktree", "root": "/w"}),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
+        let text = format!("{err:#}");
+        assert!(text.contains("unknown action 'merge_worktree'"), "{text}");
+        for real in ["context", "doctor", "audit_log"] {
+            assert!(text.contains(real), "must list `{real}`: {text}");
+        }
+        assert!(!is_unknown_action("doctor"));
+        assert!(
+            is_unknown_action("merge_worktree"),
+            "the schema must not advertise merge_worktree"
+        );
     }
 
     #[tokio::test]
@@ -348,7 +361,7 @@ mod tests {
     fn an_unknown_action_is_told_apart_from_every_advertised_one_and_both_answers_list_them() {
         let advertised = crate::librarian::tools::schema_actions(&Librarian.input_schema());
         assert!(
-            advertised.len() >= 11,
+            advertised.len() >= 10,
             "anti-vacuity floor: got {advertised:?}"
         );
         for action in &advertised {
@@ -412,7 +425,6 @@ mod tests {
                 "legibility_scan",
                 "link_scan",
                 "doctor",
-                "merge_worktree",
             ],
             accepts_any_json: &[],
             required,
@@ -422,15 +434,15 @@ mod tests {
             "librarian",
             &Librarian.input_schema(),
             &spec,
-            // Floor is **action/key pairs**, not keys, and measured not chosen: 39 pairs, read
-            // 2026-10-10 from the sweep's own coverage line (with the floor raised past it the
-            // assertion reports `covered 39`). Was 30 before five prose-labelled keys were
+            // Floor is **action/key pairs**, not keys, and measured not chosen: 36 pairs, read
+            // 2026-11-27 from the sweep's own coverage line (with the floor raised past it the
+            // assertion reports `covered 36`). Was 39 before `merge_worktree` left the schema; 30 before five prose-labelled keys were
             // re-labelled (`write`, `root`, `old_root`, `new_root`, `confirm`) and `limit` was
             // labelled for all four actions that read it; 28 on 2026-09-09, and 15 before
             // that, a figure derived when `sweep` probed only a shared key's first action — see
             // `crate::tools::param_probe::assert_all_honored` for why the margin between
             // floor and count is the number of labels that can go missing in silence.
-            39,
+            36,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-10: EIGHT keys are not probed,
             // all labelled `audit_log:` while `audit_log` is NOT in `spec.actions`, on purpose.
             // This generic sweep decides "honored" by whether a call's outcome changes when the
@@ -655,9 +667,9 @@ mod tests {
             "these actions read a key their description does not name, so the key is wrongly \
              reported as ignored — add the action to the key's label: {read:?}"
         );
-        // Floor measured, not chosen: 259 action/key pairs, read 2026-10-30 from this sweep's
+        // Floor measured, not chosen: 215 action/key pairs, read 2026-11-27 from this sweep's
         // own count. A key that loses its label drops out of the sweep and the count with it.
-        assert!(checked >= 259, "the sweep covered only {checked} pairs");
+        assert!(checked >= 215, "the sweep covered only {checked} pairs");
     }
 
     /// `tracker_design`'s response tells the caller, twice (`archetype_detail`

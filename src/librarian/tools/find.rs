@@ -2593,8 +2593,8 @@ mod tests {
             seed_main_tracker(&c)
         };
         let shadow_id = {
-            let mut c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::resolve_write_target(&mut c, &ctx, &main_id).unwrap()
+            let c = ctx.catalog.lock();
+            crate::librarian::tools::worktree::test_support::seed_shadow(&c, &ctx, &main_id)
         };
         let out = call(&ctx, serde_json::json!({"scope": "repo"}))
             .await
@@ -2643,11 +2643,10 @@ mod tests {
         use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
         let mut ctx = wt_ctx(Catalog::open_in_memory().unwrap());
         let (main_id, shadow_id) = {
-            let mut c = ctx.catalog.lock();
+            let c = ctx.catalog.lock();
             let main_id = seed_main_tracker(&c);
             let shadow_id =
-                crate::librarian::tools::worktree::resolve_write_target(&mut c, &ctx, &main_id)
-                    .unwrap();
+                crate::librarian::tools::worktree::test_support::seed_shadow(&c, &ctx, &main_id);
             // Both sit on the auth axis, so a query for auth ranks both.
             seed_vec(&c, &main_id, 0);
             seed_vec(&c, &shadow_id, 0);
@@ -2711,8 +2710,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_paging_is_exact_when_main_twins_sort_before_the_real_rows() {
         use crate::librarian::ids::artifact_id_from_abs;
-        use crate::librarian::tools::worktree::resolve_write_target;
-        use crate::librarian::tools::worktree::test_support::wt_ctx;
+        use crate::librarian::tools::worktree::test_support::{seed_shadow, wt_ctx};
 
         let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
         let seed = |cat: &Catalog, path: String, updated_at: i64| -> String {
@@ -2729,7 +2727,7 @@ mod tests {
         };
         let mut expected: std::collections::BTreeSet<String> = Default::default();
         {
-            let mut c = ctx.catalog.lock();
+            let c = ctx.catalog.lock();
             // Four main twins, newer than anything else, then forked into shadows (updated_at =
             // now, which sorts after the twins and before the real rows).
             for n in 0..4 {
@@ -2738,7 +2736,7 @@ mod tests {
                     format!("/repo/docs/trackers/t{n}.md"),
                     4_000_000_000_000 + n,
                 );
-                expected.insert(resolve_write_target(&mut c, &ctx, &twin).unwrap());
+                expected.insert(seed_shadow(&c, &ctx, &twin));
             }
             for n in 0..8 {
                 expected.insert(seed(&c, format!("/repo/docs/other/r{n}.md"), 1_000_000 + n));
@@ -2794,12 +2792,11 @@ mod tests {
     #[tokio::test]
     async fn worktree_hints_do_not_count_the_main_twin_a_shadow_replaces() {
         use crate::librarian::ids::artifact_id_from_abs;
-        use crate::librarian::tools::worktree::resolve_write_target;
-        use crate::librarian::tools::worktree::test_support::wt_ctx;
+        use crate::librarian::tools::worktree::test_support::{seed_shadow, wt_ctx};
 
         let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
         {
-            let mut c = ctx.catalog.lock();
+            let c = ctx.catalog.lock();
             let path = "/repo/docs/trackers/t0.md";
             let twin = artifact_id_from_abs(std::path::Path::new(path));
             artifact::upsert(
@@ -2810,7 +2807,7 @@ mod tests {
                     .build(),
             )
             .unwrap();
-            resolve_write_target(&mut c, &ctx, &twin).unwrap();
+            seed_shadow(&c, &ctx, &twin);
         }
 
         let out = call(&ctx, json!({"scope": "project"})).await.unwrap();
@@ -2831,8 +2828,7 @@ mod tests {
     #[tokio::test]
     async fn a_worktree_find_keeps_the_callers_filter_beside_the_twin_exclusion() {
         use crate::librarian::ids::artifact_id_from_abs;
-        use crate::librarian::tools::worktree::resolve_write_target;
-        use crate::librarian::tools::worktree::test_support::wt_ctx;
+        use crate::librarian::tools::worktree::test_support::{seed_shadow, wt_ctx};
 
         let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
         let seed = |cat: &Catalog, path: &str, kind: &str| -> String {
@@ -2849,9 +2845,9 @@ mod tests {
             id
         };
         let plan = {
-            let mut c = ctx.catalog.lock();
+            let c = ctx.catalog.lock();
             let twin = seed(&c, "/repo/docs/trackers/t0.md", "spec");
-            resolve_write_target(&mut c, &ctx, &twin).unwrap();
+            seed_shadow(&c, &ctx, &twin);
             seed(&c, "/repo/docs/other/s.md", "spec");
             seed(&c, "/repo/docs/other/p.md", "plan")
         };

@@ -160,7 +160,6 @@ A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitigno
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker; run it before a doc-heavy merge. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index into the `legibility-backlog` tracker, closing the refactored ones. |
 | `doctor` | Read-only checks: catalog drift, statement validity, bug records, augmentation drift and, on a derived-index checkout, keys. `fix=` repairs. |
-| `merge_worktree` | Folds a worktree session's shadow rows onto main. See § Worktree overlay below. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
 
 ### doctor repairs — what each `fix=` mode does
@@ -233,33 +232,7 @@ ledger is written. Both ends resolve over the checkout's own derived index, as a
 
 ---
 
-## Worktree overlay
-<!-- serves: librarian.merge_worktree -->
-
-A session in a linked git worktree reads the main checkout's catalog through an overlay:
-
-- **Reads** see main's artifacts live. Where the worktree holds a shadow of the same
-  document, `find` and `get` return the shadow, marked `"overlay": true`.
-- **Fork on first write.** The first `event_create` or `link` that names a document the main
-  checkout holds a row for copies that row to a shadow row at the worktree
-  path, with its fork-time base; later writes land on the shadow. A document the main checkout
-  holds no row for gets a row at the worktree path, with no fork. `augment` from a worktree
-  is refused: act from the main checkout. `move` renames the file of the worktree's own
-  checkout. `append_entry` allocates the id
-  from the worktree's own file of the ledger and forks nothing, unless the call has `cites`:
-  that forks the main checkout's row of the ledger for its `entry_cite` rows.
-- **Merge** with `librarian(action="merge_worktree", root=<worktree>, dry_run=true)`, then
-  without `dry_run`: each shadow's delta against its base is folded onto its main twin,
-  worktree-born rows are reseated and the registration closes. `abandon=true` drops the
-  shadows instead: an entry held only in params is lost, one in the markdown stays in its file.
-- **A renumber conflict** on an id the worktree's source defines by heading is skipped, and
-  the registration stays active; the conflict's `source` says which source decided. When the
-  worktree's file or branch tip defines the id, `abandon` is the only exit. When main's file
-  stood in because the worktree's could not be read, make it readable (or restore the branch
-  at its tip) and merge again.
-
-### Opted-in checkout
-<!-- serves: librarian.merge_worktree -->
+## Opted-in checkout
 
 A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitignore`. There
 `update` and `delete` resolve `id` as a key over the derived index and edit the file in the
@@ -274,10 +247,8 @@ are refused, with the line to commit;
 so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
 holds, which is named by its key or its path instead. A `create` writes the session's own
 checkout. A worktree write of an event, a link or a citation (an `append_entry` with `cites`)
-forks the main checkout's row of each document it names that has one, makes a row at the
-worktree path for one that has none, and `merge_worktree` folds a fork's events, links and
-observations onto the main row, then deletes the fork and its `entry_cite` rows, which are not
-folded. A worktree refuses `commit_refresh` and an entry-prefix claim, and in the main checkout
+lands on a plain row at the worktree path, and nothing else is written. A worktree refuses
+`commit_refresh` and an entry-prefix claim, and in the main checkout
 `update` applies them only to an existing row. Once every checkout of its umbrellas has opted
 in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document
 whose file is gone drops its row at that path, and is refused when there is no row there.

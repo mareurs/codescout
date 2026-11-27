@@ -2617,8 +2617,8 @@ mod tests {
             seed_main_tracker(&c)
         };
         let shadow_id = {
-            let mut c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::resolve_write_target(&mut c, &ctx, &main_id).unwrap()
+            let c = ctx.catalog.lock();
+            crate::librarian::tools::worktree::test_support::seed_shadow(&c, &ctx, &main_id)
         };
         let out = call(&ctx, json!({"id": main_id})).await.unwrap();
         assert_eq!(out["overlay_hint"]["shadow_id"], shadow_id);

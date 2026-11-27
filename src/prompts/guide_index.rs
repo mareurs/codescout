@@ -1353,8 +1353,8 @@ Body Mu.
             .collect();
         let (checked, dangling) = check_bare_citations(&corpus);
         assert!(
-            checked >= 2,
-            "the bare-citation scan checked {checked}, below the 2 citations the guides hold \
+            checked >= 1,
+            "the bare-citation scan checked {checked}, below the 1 citation the guides hold \
              (librarian). The scanner lost a form, or citations were removed on purpose: lower \
              this floor only for the second reason."
         );

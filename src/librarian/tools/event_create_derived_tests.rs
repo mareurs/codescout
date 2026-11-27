@@ -773,12 +773,12 @@ async fn event_create_on_a_box_entry_writes_an_event_section() {
     );
 }
 
-/// I-2 under I-1 (a): a note in a worktree on a document the main checkout has a row with two
-/// events for goes on a plain row at the worktree path. The history the old catalog's `state_at`
-/// replays is read under the id each session's readers key the document by (`old_id_for`): the
-/// worktree's row holds the note alone; the main checkout's keeps its two events.
+/// I-2 under I-1 (a): a note written in a worktree on a document the main checkout has a row
+/// for, with two events, goes on a plain row at the worktree path. `state_at` replays the history
+/// under the id that each session's readers key the document by (`old_id_for`): the worktree's
+/// row holds the note alone; the main checkout's row keeps its two events.
 #[tokio::test]
-async fn state_at_in_a_worktree_after_a_typed_write_reads_the_shadow_row() {
+async fn state_at_in_a_worktree_after_a_typed_write_reads_the_worktree_row() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
     let main_id = id_at(&main, PLAN);
     let main_row = artifact::TestArtifactRowBuilder::new(&main_id)

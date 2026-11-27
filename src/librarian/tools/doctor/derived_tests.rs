@@ -166,7 +166,7 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
             "unterminated_fence",
             "validity_unparseable",
         ],
-        "the old path's by_check key set is the declared checks of E4d's base commit"
+        "the old path's by_check key set is the declared checks"
     );
     assert_eq!(
         serde_json::to_string(&report["violations"]).unwrap(),

@@ -137,8 +137,8 @@ fn unknown_action_error(action: &str) -> anyhow::Error {
 /// `doc`'s root object is lenient about undeclared keys on purpose: the dispatcher hands one
 /// argument blob to every action, so the root type cannot be `deny_unknown_fields` (see
 /// `every_schema_object_promising_to_refuse_unknown_keys_actually_refuses`). Most dropped keys
-/// are harmless. This one is not: `dry_run` is a real parameter of
-/// `librarian(action="merge_worktree")`, a caller who knows it has every reason to send it, and
+/// are harmless. This one is not: a caller used to previews elsewhere has every
+/// reason to send `dry_run`, and
 /// on `doc(action="update")` it was ignored and the write happened. Same shape as `grep`'s
 /// `refuse_native_keys_that_change_the_result`: refuse the one named key whose silent drop makes
 /// the caller believe something that is false.
@@ -750,7 +750,7 @@ pub(crate) mod tests {
         )
     }
 
-    /// `dry_run` is a parameter of `librarian(merge_worktree)`, not of `doc`. `doc` dropped it, so
+    /// `dry_run` is not a parameter of `doc`. `doc` dropped it, so
     /// `doc(action="update", dry_run=true, ...)` wrote the file while the caller believed it was
     /// previewing. The refusal must come before the write: the file stays byte-identical, and a
     /// test that only checked the response would pass on the old behaviour. Bug

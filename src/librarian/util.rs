@@ -487,7 +487,7 @@ pub(crate) fn escape_like_pattern(s: &str) -> String {
 /// This is the SQL-side twin of [`escape_like_pattern`], and exists for the
 /// case that one cannot serve: when the value carrying the wildcards is a
 /// per-row **column** rather than a value already held in Rust
-/// (`catalog::worktree::covering_conn` escapes `worktree_root`), the escaping
+/// (a registration's `worktree_root`), the escaping
 /// has to happen inside the query. Bound-parameter callers use it too, so the
 /// predicate has exactly one spelling in the tree.
 ///
@@ -725,8 +725,8 @@ mod tests {
     /// and exists because that one cannot see this form: it greps for a Rust
     /// `.replace` call signature, while this idiom is SQL text. One law with
     /// two spellings needs two gates, or the unguarded spelling is the one that
-    /// drifts. Before this gate the SQL form sat verbatim at four sites
-    /// (`merge_worktree.rs` twice, `catalog/worktree.rs`, `tools/worktree.rs`)
+    /// drifts. The SQL form once sat verbatim at several sites
+    /// (`catalog/worktree.rs`, `tools/worktree.rs`)
     /// held together only by comments saying "mirrors" — a co-change contract
     /// enforced by prose, which is strictly worse than compiler-visible
     /// duplication because it proves someone knew and supplies no mechanism.
@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn descendant_path_like_interpolates_the_operand_it_is_given() {
         // The operand is SQL text — a placeholder at three call sites, a bare
-        // COLUMN NAME at catalog::worktree::covering_conn. That second case is
+        // COLUMN NAME when a per-row column carries the wildcards. That second case is
         // the whole reason this helper exists alongside escape_like_pattern.
         assert!(descendant_path_like("?2").contains("REPLACE(?2,"));
         assert!(descendant_path_like("worktree_root").contains("REPLACE(worktree_root,"));

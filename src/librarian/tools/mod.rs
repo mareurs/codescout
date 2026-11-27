@@ -1041,7 +1041,6 @@ pub mod librarian;
 
 // Not a registered `Tool` — an internal write-gate helper (overlay
 // fork-on-first-write) consumed by mutating tool call sites.
-pub mod merge_worktree;
 pub(crate) mod worktree;
 
 // Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
@@ -1330,10 +1329,6 @@ mod required_param_routing_tests {
             ("update", update::call(&c, json!({})).await.unwrap_err()),
             ("move", mv::call(&c, json!({})).await.unwrap_err()),
             ("delete", delete::call(&c, json!({})).await.unwrap_err()),
-            (
-                "merge_worktree",
-                merge_worktree::call(&c, json!({})).await.unwrap_err(),
-            ),
             ("state_at", state_at::call(&c, json!({})).await.unwrap_err()),
         ];
 
@@ -1364,8 +1359,8 @@ mod required_param_routing_tests {
             // The table's first column is the MODULE name, which is the action name for the
             // sites below but not for all of the older ones (`refresh` is `gather`). For these,
             // a tool prefix alone is satisfied by ANY action's text, so require THEIR OWN.
-            // `merge_worktree` is a `librarian` action, the rest are `doc` actions.
-            if ["update", "move", "delete", "merge_worktree", "state_at"].contains(&name) {
+            // These are `doc` actions.
+            if ["update", "move", "delete", "state_at"].contains(&name) {
                 assert!(
                     msg.contains(&format!("(action=\"{name}\")")),
                     "{name}: the refusal must name THIS action; got: {msg}"
@@ -1471,14 +1466,8 @@ mod required_param_routing_tests {
                 "update",
                 update::call(&c, json!({"id": 5})).await.unwrap_err(),
             ),
-            (
-                "merge_worktree",
-                merge_worktree::call(&c, json!({"root": 5}))
-                    .await
-                    .unwrap_err(),
-            ),
         ];
-        assert_eq!(cases.len(), 13, "anti-vacuity: every row was built");
+        assert_eq!(cases.len(), 12, "anti-vacuity: every row was built");
 
         for (action, e) in cases {
             let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {

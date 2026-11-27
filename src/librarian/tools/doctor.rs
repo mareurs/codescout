@@ -19127,6 +19127,8 @@ mod tests {
     }
 
     #[tokio::test]
+    // Runs on the old path on purpose: a derived run omits the row-upkeep keys, so the absence
+    // asserts below would be vacuous there.
     async fn doctor_reports_no_overlay_check() {
         let cat = Catalog::open_in_memory().unwrap();
         let ctx = ctx_rooted_at(cat, std::path::Path::new("/tmp/whatever"));
@@ -19226,13 +19228,13 @@ mod tests {
             &active_root.join("docs/in.md"),
             stale,
         );
+        // Outside the active project, so scoped out.
         seed_ledger(
             &cat,
             "cccccccccccccccc",
             &sibling_root.join("docs/out.md"),
             stale,
         );
-        // Outside the active project, so scoped out.
 
         let ctx = ctx_rooted_at(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
