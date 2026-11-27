@@ -8,7 +8,7 @@ entry holds the full narrative; this file carries only the rule.
   first: grep `server::tests` for the tool name (per-tool description cap: 300 chars,
   1800 for `doc` and `librarian`, pinned by `every_tool_description_is_under_its_cap`)
   and grep the surface's tests for hardcoded counts (`len() == N`) — convert
-  those to derive from the canonical const while there. (R-28 + R-37)
+  those to derive from the canonical const while there. (R-28 + R-37; the 1800 cap is `description_cap` in `src/librarian/tools/artifact.rs` and `librarian.rs`, the default 300 is in `src/tools/core/types.rs`)
 
 - Never conclude a codescout tool dropped an input, returned nothing, or
   ignored a flag from its **summary** — read the `@ref` buffer. Every buffered
@@ -25,7 +25,7 @@ entry holds the full narrative; this file carries only the rule.
   not exist under cmd.exe, so it short-circuited and never exercised the kill
   path — hiding a total absence of Windows process-tree kill), and a 134-test
   suite that structurally could not reach `inject_tee`'s path validator.
-  (cited source: claude-plugins `windows-shell-env-session-log.md` W-2. That file was not found under the claude-plugins or codescout docs on 2026-10-20, so these three instances are unverified)
+  (R-N source file not found, so these three instances are unverified; the rule stands on its own.)
 
 - A red gate is not a finding until HEAD has been measured: `git stash`, re-run,
   compare. Attribute by measurement, never by reading the diff and reasoning
@@ -34,32 +34,28 @@ entry holds the full narrative; this file carries only the rule.
   following statement is `cfg(unix)`) and refuted a plausible self-blame for
   three EDR-quarantined test binaries. Corollary for flaky-vs-real: re-run the
   single test in isolation — deterministic 5/5 failure is real, passes-alone /
-  fails-under-load is a timing flake. (cited source: the same log, W-3, with the same caveat)
+  fails-under-load is a timing flake. (Source log not found; the incidents are unverified.)
 
 - Shell-pipeline scouts must read exit status AND bytes, not output emptiness.
   A non-zero exit with non-empty output is common (jq with several inputs,
   compilers with `-k`) and defeats `${x:-default}` guards — the `_merge_cache`
   function in claude-plugins (`buddy/scripts/statusline-composed.sh`) is cited as
   having consumed a partial-success jq document and silently swapped the session
-  JSON for a cache file. (cited source: claude-plugins reconnaissance-patterns
-  R-4. That R-4 is the positive-control entry and does not record this incident,
-  so the incident is unverified as of 2026-10-20)
+  JSON for a cache file. (The incident is unverified: R-4 is the positive-control entry and does not record it.)
 
-- **A companion-plugin fix is inert until the version bumps.** All three
+- **A companion-plugin fix is inert until the version bumps.** All five
   profiles install codescout-companion from a *version-keyed cache*
   (`~/<profile>/plugins/cache/sdd-misc-plugins/codescout-companion/<version>/`),
   so editing `claude-plugins/codescout-companion/` changes nothing any running
   session reads. Verify at the bytes, not at the merge: `grep <the retired
-  string> ~/{.claude,.claude-sdd,.claude-kat}/plugins/cache/.../hooks/<hook>.mjs`
-  — three hits means three stale copies. Closing a companion bug therefore needs
-  `plugin.json` bumped + reinstall in all three profiles, and until then
+  string> ~/{.claude,.claude-sdd,.claude-kat,.claude-stef,.claude-albert}/plugins/cache/.../hooks/<hook>.mjs`
+  — five hits means five stale copies. Closing a companion bug therefore needs
+  `plugin.json` bumped + reinstall in all five profiles, and until then
   "merged" and "in effect" are different claims. Measured twice on 2026-08-14:
   the retired "do NOT run index in worktrees" claim still present in all three
   caches after the fix merged to `main`, and the IL3 quoted-pipe false positive
   still firing from the hook while the rebuilt server correctly allowed the same
-  command — that disagreement is the tell. (bug-fix work stream. The version-keyed
-  cache layout was confirmed on 2026-10-20. The quoted "#1 cause" wording was not
-  found in the version-bump-checklist tracker, so treat it as unverified)
+  command — that disagreement is the tell. (Cache layout re-confirmed 2026-11-27.)
 
 - **Before attaching a conclusion to a measurement, state in one sentence what
   that measurement cannot see.** A real probe answering exactly what it was
