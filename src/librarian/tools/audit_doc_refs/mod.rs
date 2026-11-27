@@ -871,7 +871,10 @@ async fn call_with_index_cap(
             response["exit_code"] = json!(0);
             response["baseline_written"] = json!({ "path": rel, "findings": at.len() });
         } else {
-            let text = std::fs::read_to_string(&path).map_err(|e| {
+            let text = door.text(&path).map_err(|e| {
+                if e.is_refusal() {
+                    return e.into_anyhow();
+                }
                 LibrarianRecoverableError::with_hint(
                     format!("audit_doc_refs: cannot read the baseline `{rel}`: {e}"),
                     "create it with --baseline <file> --write-baseline",
