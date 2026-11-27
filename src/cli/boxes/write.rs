@@ -5273,6 +5273,42 @@ mod tests {
         assert!(files_of_box_k(&r).iter().any(|n| n.ends_with("pick-a.md")));
     }
 
+    // mutation: run the commit step of `commit: new-entries` before the anchors are written, so the
+    // commit holds the entry without its `anchors` block.
+    #[tokio::test]
+    async fn add_with_an_anchor_under_commit_new_entries_commits_the_file_with_its_anchor() {
+        let r = decision_box();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n",
+        );
+        committed(&r);
+        let door = RehashingDoor {
+            inner: FakeDoor::new(&r),
+        };
+
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title", "Pick a", "--kind", "decision", "--text", "body", "-", "--anchor",
+                "src/a.rs",
+            ],
+            "We pick a.\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let files = git(r.path(), &["show", "--name-only", "--format=", "HEAD"]);
+        assert!(files.ends_with("pick-a.md"), "{files} {notes}");
+        let committed_text = git(r.path(), &["show", &format!("HEAD:{files}")]);
+        assert!(
+            committed_text.contains("\"src/a.rs sha256:"),
+            "the committed file holds the anchor: {committed_text}"
+        );
+        assert_eq!(git(r.path(), &["status", "--porcelain", "--", &files]), "");
+    }
+
     #[tokio::test]
     async fn add_with_an_anchor_a_live_entry_holds_is_refused_naming_it_and_files_nothing() {
         let r = decision_box();
@@ -5814,7 +5850,8 @@ mod tests {
         );
         assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
 
-        // An entry that does not exist, and an archived one, are refused before any write.
+        // An entry that does not exist is refused before any write (an archived one:
+        // `reaffirm_of_an_archived_decision_is_refused_and_names_supersede`).
         let out = reaffirm_with(&door, "k", "zzz-nothing", &[], None, false).await;
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
@@ -6566,7 +6603,19 @@ mod tests {
         }
 
         async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
-            let path = self.inner.file_of(id).expect("an entry file");
+            // `add` names its new entry by the id of the create answer, which this fake does not
+            // index: then the file is the one entry of the box `k`.
+            let path = self.inner.file_of(id).unwrap_or_else(|| {
+                let dir = self.inner.root().join("docs/boxes/k/k");
+                let entries: Vec<PathBuf> = std::fs::read_dir(dir)
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| !p.ends_with("readme.md"))
+                    .collect();
+                assert_eq!(entries.len(), 1, "one entry file: {entries:?}");
+                entries[0].clone()
+            });
             let text = std::fs::read_to_string(&path).unwrap();
             let (head, body) = FakeDoor::split(&text);
             let mut lines: Vec<String> = head
