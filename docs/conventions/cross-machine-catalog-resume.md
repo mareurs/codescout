@@ -171,22 +171,7 @@ how stale it was.
 
 *2026-08-28: 437 commits behind, 116 files missing, 23 orphans.*
 
-### 5. Rebuild the link graph
-
-```
-librarian(action="link_scan")              # report only
-librarian(action="link_scan", write=true)  # apply
-librarian(action="link_scan")              # MUST now show edges_missing[0]
-```
-
-**The third call is not optional.** `link_scan` is idempotent, so a second scan
-reaching a fixpoint (`edges_missing[0]`, `edges_stale[0]`) is what proves the write
-landed. A scan that still finds work means it did not.
-
-*2026-08-28: 697 of 1117 edges missing → 697 added, 9 pruned, 1540 entry edges
-written, fixpoint confirmed.*
-
-### 6. Scan for what is left
+### 5. Scan for what is left
 
 ```
 librarian(action="doctor")
@@ -208,7 +193,7 @@ opposite responses, and the report does not separate them for you:
 category 3 and correctly ignorable. But a row whose path is **inside this project** means an
 artifact moved on the other host and your catalog never re-keyed — category 1, your work,
 and repaired by `reindex`. Read the paths, not just the count: project-internal paths render
-*relative*, foreign repos stay absolute (§ *Traps*, third trap), so the leading `/` is the
+*relative*, foreign repos stay absolute (§ *Traps*, second trap), so the leading `/` is the
 discriminator. Measured 2026-08-31: this page's own "most `missing_file`" line is why a
 session skipped the field entirely and found the stale rows only via `link_scan`'s
 `unreadable` — the guidance was right about the majority and wrong about the case the
@@ -221,213 +206,22 @@ destructive and the resume is not the moment to decide.
 *2026-08-28: 125 violations — 22 machine-local, 65 content debt, ~23 other repos.
 Only the 22 were in scope.*
 
-### 7. Restore augmentations — tiered, not uniform
-
-**Since `f565504a`, most of this step is automatic — check that first.** Augmentation
-shape now travels in git: an artifact can declare
-`expects_augmentation: docs/augmentations/<flattened-path>.yaml`, and step 2's `reindex`
-re-attaches any declared sidecar whose row is absent, reporting the count as
-`augmentations_restored`. It never overwrites a live row, so re-running it is safe.
-
-So run step 2, read `augmentations_restored`, and then run `doctor`. What remains under
-`augmentation_declared_but_absent` is the genuinely manual set: artifacts declaring
-`expects_augmentation: true` with **no sidecar**, whose shape was never exported and
-therefore survives only in some other machine's catalog. Everything below this line is
-about that set.
-
-If you are on a machine that still HOLDS augmentations, the useful move is the opposite
-one — export them so nobody has to do this again:
-`librarian(action="doctor", fix="export_augmentations", root=…, confirm=true)`, then
-commit `docs/augmentations/` and the stamped frontmatter together. It can only export
-rows that catalog has.
-
-The original problem, for the set that is still manual: **augmentation was the one
-artifact state with no on-disk form.** `expects_augmentation: true` records *that* one
-should exist; nothing recorded *what it was*. Note the boolean form is not deprecated —
-it still correctly means "declared, shape not recorded" — so a `true` here is a request
-for an export, not a defect.
-
-Precedent: `docs/issues/archive/2026-07-02-tool-usage-patterns-augmentation-lost.md`
-restored this same class by reconstructing from body prose, and states plainly that
-the restore is per-machine and must be re-run elsewhere.
-
-#### First: measure the cost — do not restore what nothing queries
-
-**Run the documented queries. Restore only the trackers where one fails.** An
-augmentation whose absence breaks nothing is not a repair to make; filling it is
-authoring.
-
-Measured 2026-08-28 across 18 unaugmented trackers: **4** had a documented
-`entry_filter` query that fails today. The other 14 had none — no observable cost,
-and restoring them would have meant inventing 14 standing instructions to clear a
-check.
-
-**Proxies lie here; run the query.** Two greps were tried first, and both
-misranked the list:
-
-| method | verdict on `codescout-usage-frictions` | why it was wrong |
-|---|---|---|
-| line-scoped grep (id and `entry_filter` on one line) | **0** | multi-line prescriptions split the two across lines |
-| file-scoped (file mentions id *and* contains `entry_filter`) | **5** | its `entry_filter` mentions document a bug against a **different** tracker's id |
-| **running the query** | **no failing query → leave it** | the only method that separates "queries this" from "mentions both" |
-
-Extract the real queries, then execute each:
-
-```
-grep -n 'entry_filter' <tracker path>              # self-documented
-grep -rn '<artifact-id>' docs/ --include='*.md'    # then READ the hits
-doc(action="get", id="<id>", entry_filter=<the documented filter>)
-```
-
-A failing one returns, verbatim:
-
-```
-entry_filter set but this artifact is not augmented — declare entry_collection
-on its augmentation, or retrofit it
-```
-
-That error **is** the measurement. No error — or no documented query to run —
-means leave it, and say so in your report, so the next session does not re-derive
-the same conclusion.
-
-**Leaving it is the honest default for a second reason:** `expects_augmentation`
-firing in `doctor` is a precise signal that something is missing. Filling every
-slot with reconstruction converts that signal into a false all-clear.
-
-#### Then: mine the archive for quoted live calls
-
-**Do this before deriving anything from body prose.** Bug files quote the original
-calls verbatim — argument names, collection names, response echoes — so the archive
-is the repo's *de facto* augmentation-shape store. It was never designed as one,
-which is exactly why nobody thinks to look:
-
-```
-grep -rn '<artifact-id>' docs/issues/archive/ docs/superpowers/ docs/trackers/ --include='*.md'
-```
-
-then read every quoted `doc(action="augment")` / `append_entry` / `entry_filter` call, or a
-response echo like `changed_fields: [...]`. A quoted call is a record of the shape, not a call to
-repeat: a params write is refused.
-
-**A field name recovered from a quoted call beats one derived from body prose.**
-Measured 2026-08-28 restoring `open-issue-work-queue` (its records are in the box
-`open-issue-work-queue`), where it changed the result twice:
-
-- The collection is **`tasks`** — pinned by a quoted call in
-  `docs/issues/archive/2026-08-16-update-entry-drops-entry-silently-when-fields-is-also-present.md:41`.
-  A body-prose derivation would have invented a different, plausible, wrong name.
-- The original rows carried a **sixth field, `next`**, recoverable only from a
-  `changed_fields: ["status","bug","next"]` echo in
-  `docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md:209-210`.
-  Nothing in the body mentions it.
-
-**When a field is recoverable but its values are not, say so** in the augmentation
-`prompt`. Do not fabricate values to fill a column. `next`'s values are gone
-permanently; the body itself says they
-"live only in the catalog, which is machine-local and git-ignored."
-
-#### Then: check your transcription
-
-Re-render the reconstructed rows and diff them against the body's own table. This is
-what makes *recovered* a claim rather than a hope — and it is not hypothetical:
-BL-44 was specifically about params rows whose content had drifted from their body
-counterparts. The 2026-08-28 `open-issue-work-queue` restore diffed 44 rows against
-the snapshot table at lines 45-88 and got **0 mismatches**.
-
-Watch for decoy tables: that same file has `| BL-` rows at six other line ranges,
-all inside `## History` sections. Diff against the *live* snapshot, not the first
-table that matches.
-
-**Restore the prompt only.** Codescout does not write augmentation params, so no tracker is
-restored to full params: `params`, `params_path` and `entry_collection` are refused, and a tracker's
-records live in a box (`codescout box <key> add`; the `migrating-trackers` skill moves an old ledger
-into one). `render_template` projects params into `librarian(action="context")` only and writes
-nothing to disk, and a table row defines no citable token (`get_guide("librarian")` § *Repeating
-rows live in a box*). Restore, per tracker:
-
-- **A tracker written by a codescout action carries its augmentation in the binary** via
-  `include_str!`, so its prompt and template are in the repo and recoverable byte-for-byte.
-  `legibility-backlog` is the known case: `src/librarian/tools/legibility_scan/render_prompt.md`
-  and `render_template.j2`. Attach the prompt and template exactly (`doc(action="augment",
-  id=…, augment={prompt, render_template})`). The owning action (`legibility_scan`) writes its
-  backlog as params and is refused, so it cannot repopulate it. **Verify byte-identity rather than
-  asserting it**: read both source files and the stored augmentation out of `catalog.db` and
-  compare.
-- **Every other tracker: `prompt` only.** Restores the `[LIVE]` standing-instruction block in
-  `librarian(action="context")` and clears the doctor check.
-
-`merge=false` replaces the five shape fields (`prompt`, `params_schema`, `render_template`,
-`append_mode`, `history_cap`) and keeps the row's params and `entry_collection`: pass every shape
-field you want in the *same* call, since an omitted one silently resets.
-
-**Say so in your report when a prompt is newly authored rather than
-recovered.** It is reconstruction from the body, not restoration of the original,
-and the distinction is not visible in the result.
-
-
-#### And know that recovery may be PARTIAL — say how partial
-
-Not every ledger comes back whole. `provenance-subsystem` recovered **30 of 68**
-rows on 2026-08-28: 26 from defining headings, 4 more anchored only as a table's
-first cell, and **38 permanently lost** because nothing on disk records them.
-
-Two things make that an acceptable outcome rather than a silent one:
-
-- **Enumerate the losses by id.** The restore listed all 38 (PV-1, PV-3, PV-6,
-  PV-10, PV-12..PV-24, …) in the augmentation `prompt`, with an instruction not to
-  fabricate them from the prose that cites them. Several ARE cited from the body's
-  own state block, so a reader will meet references resolving to no row — better
-  that they meet a documented gap than an invented answer.
-- **Commit messages are a fourth provenance source.** The original count came from
-  `f5f602e6` ("doctor now honestly reports 42 of 68") and `a20b492c` ("64 of 68
-  PV-N") — nowhere else on disk states it. Add `git log -S '<artifact-id>' --all`
-  and a read of the touching commits' *messages* to the archive sweep.
-
-**A partial restore can CREATE a violation that no restore would not.** The first
-pass here wrote 26 rows and tripped `doctor`'s `params_behind_body` — a defect the
-restore itself introduced, because the body defines entries the params then lacked.
-Adding the 4 table-anchored rows cleared it. So: **re-run `doctor` after attaching,
-and treat a new violation naming your artifact as yours to fix**, not as
-pre-existing.
-
-The end state here is `entry_without_definition: 1` against the artifact (4 of 30
-entries have no heading). That one is *faithful* — those citations were already
-dangling, and adding the rows merely let `doctor` attribute them. The ledger ran at
-42-of-68 undefined by design. Fixing it is a body edit, which a restore does not do.
-
-**Preserve a value that violates the tracker's own vocabulary; do not remap it.**
-PV-29's status is `killed`, which is absent from that tracker's documented
-`settled | open | blocked | descoped | carried`. It was kept verbatim and admitted
-to the `params_schema` enum, flagged in the prompt. Remapping it to the nearest
-legal value would have made the data agree with the doc by falsifying the data.
 ## Verify the resume
 
 Do not trust the steps; check the outcomes.
 
 ```
 index(action="verify")                 # git_sync.status, memories.missing_count → 0
-librarian(action="link_scan")          # edges_missing[0], edges_stale[0]
-librarian(action="doctor")             # augmentation_declared_but_absent → 0
 codescout box <key> find "<words>"          # an entry of a migrated ledger answers
 ```
 
 The last one is the real test: it is the call CLAUDE.md documents for browsing
-entries, and it is the one that fails first when augmentation is missing.
+entries.
 
 ## Traps measured on the 2026-08-28 pass
 
-All three produced **plausible output**, which is what makes them dangerous — none
+Both produced **plausible output**, which is what makes them dangerous — none
 raised an error.
-
-**Escaped pipes silently shift every field in a parsed table row.** Reconstructing
-params from a body table by splitting on `|` breaks on any cell containing `\|`
-inside prose: the row yields 11–12 cells instead of 9, and every field right of the
-escape lands one column over. On the hamsa log this would have put a `confidence`
-value into `outcome` — a wrong row that looks entirely well-formed.
-
-Split on `(?<!\\)\|` and unescape, and **assert the cell count per row**. The
-assertion is the part that matters: it is what turns a silent mis-parse into a
-loud one, and it is what caught this. Three of 34 rows carried the escape.
 
 **Counting bare `---` to find duplicate frontmatter reports ~22× too many.**
 Session logs use `---` as an entry separator: same string, different position. A
@@ -475,5 +269,4 @@ and the **catalog**. Both bit during the 2026-08-28 pass.
 - `get_guide("tracker-conventions")` — what a box is, the citation grammar, the two entry lines (`**Valid:**`, `**Rests on:**`)
 - `get_guide("librarian")` — augmentation lifecycle, `merge` semantics
 - `docs/conventions/retrofitting-trackers-for-filtering.md` — making entries filterable (a box)
-- `docs/issues/archive/2026-07-02-tool-usage-patterns-augmentation-lost.md` — the precedent restore
 - `docs/trackers/archive/bug-ledger-resume-2026-08-28-2026-10-30.md` — the handoff this process was derived from
