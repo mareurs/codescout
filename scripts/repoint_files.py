@@ -3,7 +3,7 @@
 
     python3 scripts/repoint_files.py moves.json [--root DIR] [--exclude GLOB]... [--apply]
 
-The sibling of the box verb `.codescout/box/scripts/repoint.py`. The verb repoints the documents of
+The sibling of the box verb `docs/boxes/scripts/repoint.py`. The verb repoints the documents of
 the catalog through the write door and cannot touch anything else; this script repoints every
 other tracked text file: source comments, tests, scripts, memories and their anchors files. It
 shares the verb's rules (`build` and `patterns`), so both rewrite in one pass, whole names only:

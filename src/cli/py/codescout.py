@@ -28,8 +28,9 @@ A verb of a box files and changes entries with the core's own writes, for the bo
     codescout.box.close(key, "done", "why")
 
 Each returns the key of the entry; a refusal raises `CodescoutError` with the reason.
-`codescout.box.key()` is the address `<box>/<collection>` the verb runs under, and `box()` and
-`collection()` are its two parts: a verb files into `key()`, never into a name written in its code.
+`codescout.box.key()` is the address the verb runs under, `<box>/<collection>` (a box verb: `<box>`), and `box()` and
+`collection()` are its two parts (`collection()` is `None` for a box verb, which names its target with
+`add(collection=...)`): a verb files into `key()`, never into a name written in its code.
 
 A verb may not import `subprocess`, so `git` answers come from here, read-only:
 
@@ -603,7 +604,7 @@ class _Box:
     """
 
     def key(self):
-        """The address of the collection, `<box>/<collection>`, such as `quality/bugs`."""
+        """The address the verb runs under: `<box>/<collection>` (such as `quality/bugs`), or `<box>` for a box verb."""
         return _environment("CODESCOUT_BOX_KEY")
 
     def box(self):

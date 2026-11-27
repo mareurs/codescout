@@ -985,7 +985,7 @@ def test_a_note_without_a_line_break_is_ended_with_one(module, in_box, capsys):
 
 # --- codescout.git: read-only git answers for a box verb -------------------------------------
 #
-# A verb under `.codescout/box/scripts/` may not import `subprocess`
+# A verb under `docs/boxes/**/scripts/` may not import `subprocess`
 # (`test_box_verbs_write_only_through_the_door.py`), so the patch-id of a fix comes from here.
 # These tests run the real `git` in a repository of `tmp_path`: the oracle for a patch-id is git's
 # own `git show <sha> | git patch-id --stable`, never a value the module computed.
