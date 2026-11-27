@@ -886,8 +886,7 @@ async fn call_with_index_cap(
         return Err(LibrarianRecoverableError::with_hint(
             "audit_doc_refs: --write-baseline needs --baseline <file>".to_string(),
             "pass the file to write with --baseline",
-        )
-        .into());
+        ));
     }
     // Only on a failure: the answer of a run whose write landed keeps its old shape.
     if let Some(reason) = tracker_error {
@@ -1561,11 +1560,13 @@ fn findings_at_threshold<'a>(findings: &'a [Finding], fail_on: &str) -> Vec<&'a 
     let none = Baseline::default();
     findings
         .iter()
-        .filter(|f| match (counting_severity(f, &none), fail_on) {
-            (Some(Severity::High), "high" | "med" | "low" | "any") => true,
-            (Some(Severity::Med), "med" | "low" | "any") => true,
-            (Some(_), "low" | "any") => true,
-            _ => false,
+        .filter(|f| {
+            matches!(
+                (counting_severity(f, &none), fail_on),
+                (Some(Severity::High), "high" | "med" | "low" | "any")
+                    | (Some(Severity::Med), "med" | "low" | "any")
+                    | (Some(_), "low" | "any")
+            )
         })
         .collect()
 }
@@ -2066,7 +2067,7 @@ mod tests {
         let baseline = Baseline::parse(&Baseline::render(&[&known]));
 
         assert_eq!(
-            exit_code_for(&[known.clone()], "high", &baseline).unwrap(),
+            exit_code_for(std::slice::from_ref(&known), "high", &baseline).unwrap(),
             0
         );
         assert_eq!(
