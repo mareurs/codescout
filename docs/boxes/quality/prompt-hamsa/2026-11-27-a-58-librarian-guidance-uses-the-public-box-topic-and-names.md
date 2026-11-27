@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: held
 title: 'A-58: librarian guidance uses the public box topic and names the augmentation sidecar'
+closed: 2026-11-27
 created: 2026-11-27
 entry_kind: audit
 log:
 - '2026-11-27 open created codescout:anonymous'
+- '2026-11-27 open -> held codescout:anonymous'
 status_since: 2026-11-27
 ---
 
@@ -28,3 +30,7 @@ status_since: 2026-11-27
 **Eval status:** Drafted. Deterministic MCP response and CLI regression checks. Agent compliance is unobserved.
 
 **Confidence:** High for the response contract.
+
+## Closed
+
+The base run failed both MCP delivery checks. The preamble sent callers to tracker-conventions and the augment section sent callers to librarian-runtime instead of naming the sidecar. On 981898da3 the same probes passed. The complete targeted run passed 168 Rust tests, including the CLI guide route and emission ceilings, and 35 Python probe tests. The only exact get_guide call in librarian.md names box. This result measures the delivered text. Agent compliance is unobserved.
