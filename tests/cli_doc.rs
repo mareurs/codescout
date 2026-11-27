@@ -1450,6 +1450,13 @@ fn cli_create_and_read_in_a_repository_that_is_not_opted_in_are_refused_and_make
             said.contains("has not opted in") && said.contains("/.codescout/derived.db*"),
             "{said}"
         );
+        // A directory with no repository is told to `git init` first; a repository is not.
+        assert_eq!(said.contains("git init"), work == &no_git, "{said}");
+        assert_eq!(
+            said.contains("this directory is not a git repository"),
+            work == &no_git,
+            "{said}"
+        );
         assert!(
             !derived_db(work).exists(),
             "{} is not opted in: no derived.db",

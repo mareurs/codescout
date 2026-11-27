@@ -688,7 +688,10 @@ pub(crate) fn derived_checkout_for_write(
          (activate one, or pass `workspace=<repository>`), then repeat the call"
             .to_string()
         } else {
-            not_opted_in_refusal("writes go to its files and its derived index")
+            not_opted_in_refusal(
+                project_has_no_repository(ctx),
+                "writes go to its files and its derived index",
+            )
         },
     ))
 }
@@ -714,6 +717,7 @@ pub(crate) fn derived_checkout_for_read(
     }
     if ctx.derived == DerivedSource::Checkout && ctx.current_project.is_some() {
         return Err(LibrarianRecoverableError::new(not_opted_in_refusal(
+            project_has_no_repository(ctx),
             "reads come from its derived index",
         )));
     }
@@ -721,13 +725,34 @@ pub(crate) fn derived_checkout_for_read(
 }
 
 /// What, why and where instead of a checkout that has not opted in: `goes` says why the verb needs
-/// the derived index (the write twin's and the read twin's text differ only here).
-fn not_opted_in_refusal(goes: &str) -> String {
-    format!(
-        "this checkout has not opted in to the derived index, and `doc` {goes}; commit the line \
-         `{}` in `.gitignore`, then repeat the call",
-        crate::librarian::derived::guard::IGNORE_LINE
-    )
+/// the derived index (the write twin's and the read twin's text differ only here). A project with
+/// no git repository at its git root (`no_repository`) is told to `git init` first: there is no
+/// `.gitignore` to commit to until it is one.
+fn not_opted_in_refusal(no_repository: bool, goes: &str) -> String {
+    let line = crate::librarian::derived::guard::IGNORE_LINE;
+    if no_repository {
+        format!(
+            "this directory is not a git repository, so it has not opted in to the derived index, \
+             and `doc` {goes}; run `git init`, commit the line `{line}` in `.gitignore`, then \
+             repeat the call"
+        )
+    } else {
+        format!(
+            "this checkout has not opted in to the derived index, and `doc` {goes}; commit the line \
+             `{line}` in `.gitignore`, then repeat the call"
+        )
+    }
+}
+
+/// Whether the current project's git root holds no git repository (git2's `NotFound`, the same
+/// reading `opted_in` makes). False with no project or for any other git outcome.
+fn project_has_no_repository(ctx: &ToolContext) -> bool {
+    ctx.current_project.as_deref().is_some_and(|project| {
+        matches!(
+            git2::Repository::open(&project.git_root),
+            Err(e) if e.code() == git2::ErrorCode::NotFound
+        )
+    })
 }
 
 /// The names a write result shows on the derived path of `project` for the document it wrote at

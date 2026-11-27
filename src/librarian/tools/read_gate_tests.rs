@@ -69,12 +69,22 @@ fn gated_reads(id: &str) -> Vec<(&'static str, Value)> {
     vec![
         ("doc.find", json!({"action": "find"})),
         ("doc.get", json!({"action": "get", "id": id})),
-        ("doc.state_at", json!({"action": "state_at", "id": id})),
-        ("doc.graph", json!({"action": "graph", "id": id})),
+        (
+            "doc.state_at",
+            json!({"action": "state_at", "id": id, "timestamp": 9_999_999_999_999i64}),
+        ),
+        (
+            "doc.graph",
+            json!({"action": "graph", "id": id, "depth": 1}),
+        ),
         ("doc.event_list", json!({"action": "event_list", "id": id})),
         ("doc.gather", json!({"action": "gather", "id": id})),
         ("doc.list_stale", json!({"action": "list_stale"})),
         ("librarian.context", json!({"action": "context"})),
+        (
+            "librarian.tracker_design",
+            json!({"action": "tracker_design"}),
+        ),
         ("librarian.link_scan", json!({"action": "link_scan"})),
         (
             "librarian.workspace_state_at",
@@ -92,7 +102,7 @@ fn gated_reads(id: &str) -> Vec<(&'static str, Value)> {
 }
 
 /// The read verbs this gate leaves out, each with why.
-const EXCLUDED: [(&str, &str); 5] = [
+const EXCLUDED: [(&str, &str); 4] = [
     (
         "librarian.doctor",
         "reports the state instead of refusing (E7e-1 Task 3)",
@@ -108,10 +118,6 @@ const EXCLUDED: [(&str, &str); 5] = [
     (
         "librarian.audit_log",
         "reads the machine catalog's audit trail, not a document of a checkout",
-    ),
-    (
-        "librarian.tracker_design",
-        "teaches the tracker design; its examples are not a read of a checkout's documents",
     ),
 ];
 
@@ -144,7 +150,10 @@ async fn refusals(ctx: &ToolContext, id: &str) -> Vec<(&'static str, String)> {
 /// A read on a checkout that has not opted in refuses for every read verb, with the line to commit,
 /// and reads nothing of the old catalog: the old row (a title no file holds) is in no answer, and
 /// the catalog and the documents are as they were.
-/// Mutation: take the gate out of one verb's entry.
+/// Mutation: take the gate out of `find`, `context`, `link_scan`, `workspace_state_at`,
+/// `list_stale` or `tracker_design` (the verbs that own their gate); the `id` reads are refused by
+/// the door first, and their own gates are pinned by
+/// `the_id_reads_refuse_without_the_door_in_front_of_them`.
 #[tokio::test]
 async fn a_read_on_a_checkout_that_has_not_opted_in_refuses_for_every_read_verb() {
     let (_tmp, root, ctx, id) = not_opted_in();
@@ -414,5 +423,105 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
     );
     for (key, why) in EXCLUDED {
         assert!(why.len() > 20, "{key}: an exclusion states why");
+    }
+}
+
+/// The verbs that take an `id` refuse a checkout that has not opted in by their own gate, with no
+/// `Artifact` door in front of them (`legibility_scan` and `audit_doc_refs` call them so): each is
+/// called directly with well-formed arguments.
+/// Mutation: revert `get_derived::subject`, `derived_read::with_subject` or `refresh::call` to
+/// `derived_checkout` (or drop its gate); the call then reads the old catalog and this goes red.
+#[tokio::test]
+async fn the_id_reads_refuse_without_the_door_in_front_of_them() {
+    let (_tmp, root, ctx, id) = not_opted_in();
+    let snapshot = catalog_snapshot(&ctx, &root);
+    let calls: Vec<(&str, anyhow::Result<Value>)> = vec![
+        (
+            "get",
+            super::get::call(&ctx, json!({"action": "get", "id": id})).await,
+        ),
+        (
+            "graph",
+            super::graph::call(&ctx, json!({"action": "graph", "id": id, "depth": 1})).await,
+        ),
+        (
+            "state_at",
+            super::state_at::call(
+                &ctx,
+                json!({"action": "state_at", "id": id, "timestamp": 9_999_999_999_999i64}),
+            )
+            .await,
+        ),
+        (
+            "timeline",
+            super::timeline::call(&ctx, json!({"action": "event_list", "artifact_id": id})).await,
+        ),
+        (
+            "refresh",
+            super::refresh::call(&ctx, json!({"action": "gather", "id": id})).await,
+        ),
+    ];
+    assert_eq!(calls.len(), 5);
+    for (verb, result) in calls {
+        let err = result.expect_err(&format!("{verb}: refused"));
+        let msg = message(err, verb);
+        assert!(
+            msg.contains("reads come from its derived index"),
+            "{verb}: {msg}"
+        );
+        assert!(msg.contains(IGNORE_LINE), "{verb}: {msg}");
+    }
+    assert_eq!(catalog_snapshot(&ctx, &root), snapshot, "the catalog");
+}
+
+/// `find` refuses before it reads the old catalog or embeds the query: with the catalog's tables
+/// gone, every project-scope `find` still answers with the refusal, not a catalog error.
+/// Mutation: move the gate in `find::call` below the `visibility_cutoff_ms` read.
+#[tokio::test]
+async fn find_refuses_before_it_touches_the_old_catalog() {
+    let (_tmp, _root, ctx, _id) = not_opted_in();
+    ctx.catalog
+        .lock()
+        .conn
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF; DROP TABLE catalog_meta; DROP TABLE artifact_augmentation;",
+        )
+        .unwrap();
+
+    for args in [
+        json!({"action": "find"}),
+        json!({"action": "find", "augmented": true}),
+        json!({"action": "find", "kind": "spec", "scope": "repo"}),
+        json!({"action": "find", "semantic": "plan"}),
+    ] {
+        let err = super::artifact::Artifact
+            .call(&ctx, args.clone())
+            .await
+            .expect_err("refused");
+        let msg = message(err, &args.to_string());
+        assert!(msg.contains(IGNORE_LINE), "{args}: {msg}");
+    }
+}
+
+/// A project with no git repository is told to `git init` first, and a git checkout is not; the
+/// read and the write refusal share that branch and name no absolute path.
+#[test]
+fn a_project_with_no_repository_is_told_to_git_init_and_a_checkout_is_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bare = std::fs::canonicalize(tmp.path()).unwrap().join("no-git");
+    std::fs::create_dir_all(&bare).unwrap();
+    let no_repo = ctx_over(&bare);
+    let (_t, root, repo, _id) = not_opted_in();
+
+    for (ctx, dir, init) in [(&no_repo, &bare, true), (&repo, &root, false)] {
+        let read = message(derived_checkout_for_read(ctx).unwrap_err(), "read");
+        let write = message(derived_checkout_for_write(ctx).unwrap_err(), "write");
+        for msg in [&read, &write] {
+            assert_eq!(msg.contains("git init"), init, "{msg}");
+            assert!(msg.contains("has not opted in"), "{msg}");
+            assert!(msg.contains(IGNORE_LINE), "{msg}");
+            assert!(!msg.contains(&dir.display().to_string()), "{msg}");
+            assert!(!msg.contains('\n'), "{msg}");
+        }
     }
 }

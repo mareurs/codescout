@@ -827,6 +827,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let limit = a.limit.min(MAX_LIMIT);
     let offset = a.offset.min(MAX_OFFSET);
 
+    // The scope, and with it the refusal of a checkout that has not opted in
+    // (`derived_checkout_for_read`), come before anything reads the old catalog or embeds a query:
+    // a structured and a semantic `find` at scope `project` or `repo` read this checkout's derived
+    // index and its vector store.
+    let (effective_scope, scope_fallback) = resolve_scope(
+        a.scope,
+        ctx.current_project.as_deref(),
+        UmbrellaPolicy::Require,
+        Scope::Project,
+    )?;
+    let read_checkout = if matches!(effective_scope, Scope::Project | Scope::Repo) {
+        super::derived_checkout_for_read(ctx)?
+    } else {
+        None
+    };
+
     // Grace-period visibility cutoff: rows missing (deleted/moved off-disk) at or
     // before this cutoff are hidden from listing/search (but not from `get`/`doctor`).
     // Computed once so every count/find/summary in this call agrees on one cutoff.
@@ -935,22 +951,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `Scope::Project` is `find`'s documented default: a search surface answers
     // about the project you are in, and widening is a `scope` param away — the
     // response's `more_in_repo` / `more_in_umbrella` hints name the next rung.
-    let (effective_scope, scope_fallback) = resolve_scope(
-        a.scope,
-        ctx.current_project.as_deref(),
-        UmbrellaPolicy::Require,
-        Scope::Project,
-    )?;
-
     let current = ctx.current_project.as_deref();
-    // A checkout that has not opted in is refused here, before the old catalog is read for the
-    // worktree overlay or the page (`derived_checkout_for_read`): a structured and a semantic
-    // `find` at scope `project` or `repo` read this checkout's derived index and its vector store.
-    let read_checkout = if matches!(effective_scope, Scope::Project | Scope::Repo) {
-        super::derived_checkout_for_read(ctx)?
-    } else {
-        None
-    };
     let exclude_worktrees: Vec<String> = {
         let cat = ctx.catalog.lock();
         crate::librarian::tools::worktree::overlay_exclusions(&cat, current)?

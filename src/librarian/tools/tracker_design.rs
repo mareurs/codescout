@@ -614,6 +614,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }));
     }
 
+    // The walk below lists the old catalog's trackers: a checkout that has not opted in is refused
+    // before it (`derived_checkout_for_read`). The named fetch above reads no catalog.
+    super::derived_checkout_for_read(ctx)?;
     let cat = ctx.catalog.lock();
 
     let tracker_ids = augmentation::list_all_ids(&cat)?;

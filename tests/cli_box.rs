@@ -6829,8 +6829,8 @@ fn hand_written_entry(fx: &Fixture) -> String {
 // so `now`, `edit` and `close` on it are refused with the line to commit and write nothing. (The
 // `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs` answers a context
 // that does not read derived, which no production context is.)
-// mutation: drop the `derived_checkout_for_read` call of `get_derived::subject`; the entry is then
-// read from the old catalog.
+// mutation: drop the `derived_checkout_for_read` call of `doc_ref::resolve_doc_refs` and of
+// `get_derived::subject`: the door refuses first, so only both together bring the old read back.
 #[test]
 fn core_now_edit_and_close_on_an_entry_file_of_a_checkout_that_has_not_opted_in_are_refused() {
     let fx = fixture();
