@@ -616,10 +616,18 @@ fn with_core(out: Outcome, answer: Answer, card: bool, json: bool) -> Outcome {
         }
     } else if answer == Answer::Check || out.stdout.starts_with(core::CARD) {
         out.stdout
+    } else if is_refusal_text(out.code, &out.stdout) {
+        // The reason leads: the card is 20 lines, and the top of the answer is what gets read.
+        format!("{}{card_text}", out.stdout)
     } else {
         format!("{card_text}{}", out.stdout)
     };
     Outcome { stdout, ..out }
+}
+
+/// Whether `stdout` is a text refusal: exit code 2, and the line `NOT DONE` or `NOT SHOWN` first.
+fn is_refusal_text(code: i32, stdout: &str) -> bool {
+    code == 2 && (stdout.starts_with("NOT DONE") || stdout.starts_with("NOT SHOWN"))
 }
 
 /// `stdout`, one JSON object and a newline, with `keys` added. Any other text stays as it is.
@@ -1481,6 +1489,39 @@ mod tests {
         assert_eq!(refusal_reason(""), "");
     }
 
+    // A refusal on the first call of a session leads: the card is 20 lines, and an agent that reads
+    // the top of the answer must meet the reason first. The card follows, so the call still teaches.
+    // mutation: `with_core` puts the card in front of a refusal again.
+    #[test]
+    fn a_refusal_on_the_first_call_comes_before_the_card() {
+        for line in ["NOT DONE — no entry\n", "NOT SHOWN — no box\n"] {
+            let out = Outcome {
+                stdout: line.to_string(),
+                code: 2,
+            };
+            let done = with_core(out, Answer::Whole, true, false);
+            assert!(done.stdout.starts_with(line), "{:?}", done.stdout);
+            assert!(
+                done.stdout.ends_with(&format!("{}\n", core::CARD)),
+                "{:?}",
+                done.stdout
+            );
+        }
+        // An answer that is no refusal keeps the card first, and so does a later call (no card).
+        let ok = Outcome {
+            stdout: "done\n".to_string(),
+            code: 0,
+        };
+        let done = with_core(ok, Answer::Whole, true, false);
+        assert!(done.stdout.starts_with(core::CARD), "{:?}", done.stdout);
+        let refused = Outcome {
+            stdout: "NOT DONE — no entry\n".to_string(),
+            code: 2,
+        };
+        let done = with_core(refused, Answer::Whole, false, false);
+        assert_eq!(done.stdout, "NOT DONE — no entry\n");
+    }
+
     #[test]
     fn the_evaluation_hands_back_the_root_and_the_reason_without_the_card() {
         let r = Repo::new();
@@ -1491,8 +1532,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let session = Session::new(Some("s-eval".into()), Some(dir.path().to_path_buf()));
         let done = evaluate_run(&args, r.path(), today(), Err("none"), &session);
+        // The refusal leads and the card follows it.
         assert!(
-            done.outcome.stdout.starts_with(core::CARD),
+            done.outcome.stdout.starts_with("NOT DONE"),
+            "{:?}",
+            done.outcome
+        );
+        assert!(
+            done.outcome.stdout.ends_with(&format!("{}\n", core::CARD)),
             "{:?}",
             done.outcome
         );

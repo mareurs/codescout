@@ -1416,14 +1416,18 @@ fn a_refused_core_verb_leaves_a_row_with_the_reason() {
     let fx = fixture();
     box_with_verb(&fx, "note", "print('RAN note')\n");
     with_usage_db(&fx);
-    // The first call of a session prints the card before the refusal: the row keeps the reason
-    // alone.
+    // The first call of a session prints the refusal first and the card after it: the row keeps the
+    // reason alone.
     let out = boxed_in(&fx, Some("sess-ref"), &["l", "show"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{stdout}");
     assert!(
-        stdout.starts_with(CARD_START),
-        "the card came first: {stdout}"
+        stdout.starts_with("NOT DONE — "),
+        "the refusal came first: {stdout}"
+    );
+    assert!(
+        stdout.contains(CARD_START),
+        "the card follows the refusal: {stdout}"
     );
     let reason = stdout
         .lines()
