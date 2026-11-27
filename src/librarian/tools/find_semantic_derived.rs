@@ -1535,9 +1535,15 @@ mod tests {
         assert_eq!(v["hints"]["not_opted_in"], json!(["beta"]), "{v}");
         assert!(v["hints"].get("scope_store").is_none(), "{v}");
         assert!(v.get("partial").is_none(), "{v}");
+        let hint = v["hints"]["not_opted_in_hint"].as_str().unwrap_or_else(|| {
+            panic!("a git member that has not opted in carries the remedy: {v}")
+        });
         assert!(
-            v["hints"].get("not_opted_in_hint").is_none(),
-            "a git repository without the ignore line gets no `git init` text: {v}"
+            hint.contains("`beta`")
+                && hint.contains(crate::librarian::derived::guard::IGNORE_LINE)
+                && !hint.contains("git init")
+                && !hint.contains('\n'),
+            "one line naming the member and the line to commit: {hint}"
         );
         assert!(!sa.inner.knn_ks().is_empty(), "the opted-in store is asked");
         assert!(

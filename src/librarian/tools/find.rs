@@ -1008,9 +1008,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // E5a-R6: a semantic `find` at scope `project` or `repo` reads the checkout's vector store beside
     // its derived index when the call reads that index and has a derived vector store and an
     // embedder. A semantic call at scope `umbrella` or `all` reads the members' stores
-    // (`semantic_members`, below), and every other one (a context without all three) stays on the
-    // old catalog, unchanged. A checkout whose store lacks vectors answers from what it has, with
-    // its coverage: never from the old catalog. A checkout that has not opted in, or whose opt-in
+    // (`semantic_members`, below), and every other one (a context without all three) takes the old
+    // arm. A checkout whose store lacks vectors answers from
+    // what it has, with its coverage. A checkout that has not opted in, or whose opt-in
     // git cannot read, was refused above. Decided before any catalog lock is taken.
     let derived_semantic = if semantic_vec.is_some()
         && matches!(effective_scope, Scope::Project | Scope::Repo)
@@ -1677,8 +1677,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     }
     // E7e-1 R5: an umbrella answered without the members that have not opted in names them, by
-    // repo name (a member with no git by its directory name). A member with no git repository at
-    // all is told to run `git init`.
+    // repo name (a member with no git by its directory name), with one remedy line.
     if let Some((names, no_git)) = skipped_members {
         super::find_derived::mark_skipped_members(&mut response, &names, &no_git);
     }

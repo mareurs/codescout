@@ -150,8 +150,8 @@ the schema lists; an unknown key is refused with the valid ones.
 A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitignore`.
 On a checkout that has not, `find`, `get`, `state_at`, `graph`, `event_list`, `gather`,
 `list_stale`, `context`, `link_scan`, `workspace_state_at`, `legibility_scan` and `audit_doc_refs`
-at `project` scope are refused with that line to commit (`git init` first without a
-repository); `tracker_design` is refused when it lists. `doctor` and `status` report the state, and
+at `project` scope are refused with that line to commit (a non-git directory is named, no remedy);
+`tracker_design` is refused when it lists. `doctor` and `status` report the state, and
 `reindex` refuses when no target has opted in. `context` and `list_stale` at `all` scope are not.
 At `umbrella` and `all` scope `find` and `workspace_state_at` read the opted-in members, name
 the others in `hints.not_opted_in`, and refuse when none has opted in.

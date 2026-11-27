@@ -332,7 +332,7 @@ fn reindex_refusal(
     if let ([(_, no_git)], Scope::Project | Scope::Repo) = (named.as_slice(), scope) {
         return super::LibrarianRecoverableError::new(super::not_opted_in_refusal(
             *no_git,
-            "reindex fills its derived index",
+            "`reindex` fills its derived index",
         ));
     }
     let names: Vec<String> = named.iter().map(|(name, _)| name.clone()).collect();
@@ -349,7 +349,7 @@ fn reindex_refusal(
     };
     super::LibrarianRecoverableError::new(super::members_refusal(
         scope,
-        "reindex fills it",
+        "`reindex` fills it",
         &names,
         &no_git,
     ))
@@ -573,10 +573,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             (Some((name, no_git)), _) => {
                 old_phase_skipped.push(json!({
                     "checkout": name,
-                    "reason": format!(
-                        "has not opted in to the derived index; {}",
-                        super::opt_in_remedy(*no_git)
-                    ),
+                    "reason": super::unopted_reason(*no_git),
                 }));
                 false
             }

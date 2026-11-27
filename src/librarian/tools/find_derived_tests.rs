@@ -2018,9 +2018,15 @@ async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
             "{scope}: the page is the derived store's: {v}"
         );
         assert!(v.get("partial").is_none(), "{scope}: {v}");
+        let hint = v["hints"]["not_opted_in_hint"].as_str().unwrap_or_else(|| {
+            panic!("{scope}: a git member that has not opted in carries the remedy: {v}")
+        });
         assert!(
-            v["hints"].get("not_opted_in_hint").is_none(),
-            "{scope}: a git repository without the ignore line gets no `git init` text: {v}"
+            hint.contains("`gamma`")
+                && hint.contains(crate::librarian::derived::guard::IGNORE_LINE)
+                && !hint.contains("git init")
+                && !hint.contains('\n'),
+            "{scope}: one line naming the member and the line to commit: {hint}"
         );
         assert!(
             !v["hints"].to_string().contains(&*base.to_string_lossy()),
@@ -2073,9 +2079,9 @@ async fn an_umbrella_of_unopted_members_refuses() {
             .message;
         assert!(
             message.contains(&format!("`{scope}` scope"))
-                && message.contains("`beta`, `gamma`, `notes` (no git repository)")
+                && message.contains("`beta`, `gamma`, `notes` (not a git repository)")
                 && message.contains("derived index")
-                && message.contains("git init")
+                && !message.contains("git init")
                 && message.contains("repeat the call")
                 && message.contains(crate::librarian::derived::guard::IGNORE_LINE)
                 && !message.contains("this checkout")
@@ -2091,7 +2097,7 @@ async fn an_umbrella_of_unopted_members_refuses() {
 
 /// E7e-1 I2: a member that is a non-git parent directory of the session's own opted-in checkout
 /// leaves no member opted in. The refusal does not say the session's checkout has not opted in
-/// (it has); it names the member and tells it to `git init`.
+/// (it has); it names the member as not a git repository and gives no remedy for it.
 // mutation: refuse with the single-checkout text ("this checkout has not opted in").
 #[tokio::test]
 async fn an_umbrella_whose_only_member_is_a_non_git_parent_of_the_opted_in_checkout_names_the_parent(
@@ -2114,21 +2120,22 @@ async fn an_umbrella_whose_only_member_is_a_non_git_parent_of_the_opted_in_check
         .unwrap()
         .message;
     assert!(
-        message.contains(&format!("`{parent_name}` (no git repository)"))
-            && message.contains("git init")
+        message.contains(&format!("`{parent_name}` (not a git repository)"))
+            && !message.contains("git init")
+            && !message.contains(crate::librarian::derived::guard::IGNORE_LINE)
             && !message.contains("this checkout"),
         "{message}"
     );
     assert!(!message.contains(&*base.to_string_lossy()), "{message}");
 }
 
-/// E7e-1 R5: a member with no git repository is skipped and named by its directory name, and
-/// `not_opted_in_hint` tells that member to `git init`; a member that has git but has not opted
-/// in is named in `not_opted_in` and is not told to.
+/// E7e-1 R5: a member with no git repository is skipped and named by its directory name as not a
+/// git repository; `not_opted_in_hint` is one line with the line to commit for the git member and
+/// never advises `git init`.
 // mutation: drop a no-git member from `not_opted_in`; name it by a path; never emit the hint;
-// emit the hint for every member that has not opted in.
+// advise `git init`.
 #[tokio::test]
-async fn a_member_with_no_git_is_named_with_the_git_init_hint() {
+async fn a_member_with_no_git_is_named_as_not_a_git_repository() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
@@ -2155,12 +2162,12 @@ async fn a_member_with_no_git_is_named_with_the_git_init_hint() {
         .as_str()
         .unwrap_or_else(|| panic!("no `not_opted_in_hint`: {v}"));
     assert!(
-        hint.contains("`notes`") && hint.contains("git init") && !hint.contains('\n'),
-        "names the no-git member and suggests `git init`, on one line: {hint}"
-    );
-    assert!(
-        !hint.contains("beta"),
-        "a member that has git is not told to run `git init`: {hint}"
+        hint.contains("`notes` (not a git repository)")
+            && hint.contains("`beta`")
+            && hint.contains(crate::librarian::derived::guard::IGNORE_LINE)
+            && !hint.contains("git init")
+            && !hint.contains('\n'),
+        "names both members, the line to commit, no `git init`, on one line: {hint}"
     );
     assert!(
         !v["hints"].to_string().contains(&*base.to_string_lossy()),

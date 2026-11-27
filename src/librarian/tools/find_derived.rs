@@ -10,9 +10,10 @@
 //! the fan-out deadline (E4b2-R10). A `semantic` call at `project` or `repo` reads the checkout's
 //! vector store beside this index ([`super::find_semantic_derived`], E5a-R6), filtered by the same
 //! [`match_checkout`]. Everything else of `find` stays on the old catalog: `semantic` at the wider
-//! scopes, an umbrella with a member that has not opted in, the other widening hints, the
-//! `augmented` id list (E4a-R8), and the claim hint. The page's ids are the old ids (E4a-R8), so
-//! those facts are read by them.
+//! scopes of a context without a derived store and embedder, the other widening hints, the
+//! `augmented` id list (E4a-R8), and the claim hint. An umbrella with a member that has not opted
+//! in answers from the other members and names it (`mark_skipped_members`). The page's ids are the
+//! old ids (E4a-R8), so those facts are read by them.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -273,24 +274,13 @@ impl FanoutNotes {
 
 /// Name in `response` the members of an umbrella scope that were left out of the page because they
 /// have not opted in to the derived read (E7e-1 R5): `hints.not_opted_in` names them (`names`, by
-/// repo name; a member with no git by its directory name) and, when some of them have no git
-/// repository at all (`no_git`), `hints.not_opted_in_hint` is one line naming those and telling
-/// them to run `git init`. Sets no `scope_store` and no `partial`: the page is the derived
-/// store's. `find` and `workspace_state_at` say it alike.
+/// repo name; a member with no git by its directory name) and `hints.not_opted_in_hint` is one line
+/// with the remedy ([`super::not_opted_in_line`]). Sets no `scope_store` and no `partial`: the page
+/// is the derived store's. `find` and `workspace_state_at` say it alike.
 pub(super) fn mark_skipped_members(response: &mut Value, names: &[String], no_git: &[String]) {
     response["hints"]["not_opted_in"] = json!(names);
-    if !no_git.is_empty() {
-        let listed = no_git
-            .iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let line = crate::librarian::derived::guard::IGNORE_LINE;
-        response["hints"]["not_opted_in_hint"] = json!(format!(
-            "these umbrella members have no git repository, so they have not opted in to the \
-             derived read and this answer leaves them out: {listed}. Run `git init` in each, then \
-             commit the line `{line}` in its `.gitignore`."
-        ));
+    if let Some(line) = super::not_opted_in_line(names, no_git) {
+        response["hints"]["not_opted_in_hint"] = json!(line);
     }
 }
 
@@ -307,8 +297,8 @@ pub(super) fn mark_partial(response: &mut Value, partial: Map<String, Value>) {
 /// `filter` matches, merged into one order, the page `offset..offset + limit` of them, their counts,
 /// and what the fan-out left out (E4b2-R9 to R11).
 ///
-/// Every checkout of `members` has opted in (the caller sends a scope with a member that has not
-/// to the old catalog whole: pages never mix stores). Their indexes are opened concurrently against
+/// Every checkout of `members` has opted in (the caller passes the opted-in members only and
+/// names the others, `mark_skipped_members`). Their indexes are opened concurrently against
 /// one deadline, half of the project's `tool_timeout_secs` ([`fanout_budget`], [`read_members`]); a
 /// member not finished by then is named in [`FanoutNotes::pending`], one whose open fails in
 /// [`FanoutNotes::failed`], and neither has a document on the page or in a count: `total`,

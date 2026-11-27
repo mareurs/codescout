@@ -246,9 +246,10 @@ async fn a_fully_opted_in_umbrella_skips_every_member() {
 
 /// A target with no git repository has no checkout to ask about: a context that does not read
 /// derived (`DerivedSource::Absent`, the old arm) indexes it as before. A context that reads
-/// derived (E7e-1) refuses it with the `git init` form, and writes no row.
+/// derived (E7e-1) refuses it as not a git repository, with no remedy, and writes no row.
 #[tokio::test]
-async fn a_target_with_no_git_repository_is_indexed_as_before() {
+async fn a_target_with_no_git_repository_is_indexed_by_the_old_arm_and_refused_when_derived_reads_are_on(
+) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
@@ -281,7 +282,9 @@ async fn a_target_with_no_git_repository_is_indexed_as_before() {
         .expect_err("a target with no repository has not opted in");
     let msg = format!("{err:#}");
     assert!(
-        msg.contains("git init") && msg.contains(IGNORE_LINE),
+        msg.contains("(not a git repository)")
+            && !msg.contains("git init")
+            && !msg.contains(IGNORE_LINE),
         "{msg}"
     );
     assert!(!has_row(&ctx, &dir, ALPHA));

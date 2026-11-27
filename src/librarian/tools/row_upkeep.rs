@@ -1,9 +1,8 @@
 //! The row-upkeep rule (E6b-R18): whether the old catalog's rows of a checkout are still kept.
 //!
-//! A mixed umbrella's semantic and structured calls answer from the old catalog (E4b2-R9), so an
-//! opted-in checkout's rows stay maintained until every member of every umbrella that contains it
-//! has opted in too. [`old_rows_maintained`] makes that a function; it never refuses: an opt-in
-//! that cannot be read, of the checkout or of a member, reads as "maintained".
+//! An opted-in checkout's old-catalog rows stay maintained until every member of every umbrella
+//! that contains it has opted in too. [`old_rows_maintained`] makes that a function; it never
+//! refuses: an opt-in that cannot be read, of the checkout or of a member, reads as "maintained".
 
 use std::path::Path;
 

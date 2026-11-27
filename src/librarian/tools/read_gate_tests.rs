@@ -503,23 +503,68 @@ async fn find_refuses_before_it_touches_the_old_catalog() {
     }
 }
 
-/// A project with no git repository is told to `git init` first, and a git checkout is not; the
-/// read and the write refusal share that branch and name no absolute path.
+/// Every gated read verb refuses before it reads the old catalog (Review Focus 1): with every
+/// table of the catalog dropped, each verb of the table still answers with the refusal, never a
+/// catalog error. A gate placed after a catalog read in any verb goes red here.
+/// Mutation: move the gate of one verb (for example `context`) below its first catalog read.
+#[tokio::test]
+async fn every_gated_read_refuses_before_it_touches_the_old_catalog() {
+    let (_tmp, _root, ctx, id) = not_opted_in();
+    {
+        let cat = ctx.catalog.lock();
+        let tables: Vec<String> = cat
+            .conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            tables.len() > 5,
+            "the catalog has tables to drop: {tables:?}"
+        );
+        cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        for table in &tables {
+            // A virtual table's shadow tables go with it; a failed drop of one of those is fine.
+            let _ = cat
+                .conn
+                .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
+        }
+    }
+
+    let refused = refusals(&ctx, &id).await;
+
+    assert!(refused.len() >= 12, "{refused:?}");
+    for (key, msg) in &refused {
+        assert!(
+            msg.contains(IGNORE_LINE),
+            "{key} read the catalog first: {msg}"
+        );
+        assert!(!msg.contains("no such table"), "{key}: {msg}");
+    }
+}
+
+/// A project that is not a git repository is named so and gets no remedy; a git checkout gets the
+/// line to commit. The read and the write refusal share that branch and name no absolute path.
 #[test]
-fn a_project_with_no_repository_is_told_to_git_init_and_a_checkout_is_not() {
+fn a_project_with_no_repository_is_named_so_without_a_remedy_and_a_checkout_gets_the_line() {
     let tmp = tempfile::tempdir().unwrap();
     let bare = std::fs::canonicalize(tmp.path()).unwrap().join("no-git");
     std::fs::create_dir_all(&bare).unwrap();
     let no_repo = ctx_over(&bare);
     let (_t, root, repo, _id) = not_opted_in();
 
-    for (ctx, dir, init) in [(&no_repo, &bare, true), (&repo, &root, false)] {
+    for (ctx, dir, git) in [(&no_repo, &bare, false), (&repo, &root, true)] {
         let read = message(derived_checkout_for_read(ctx).unwrap_err(), "read");
         let write = message(derived_checkout_for_write(ctx).unwrap_err(), "write");
         for msg in [&read, &write] {
-            assert_eq!(msg.contains("git init"), init, "{msg}");
+            assert!(!msg.contains("git init"), "{msg}");
+            assert_eq!(msg.contains(IGNORE_LINE), git, "{msg}");
+            assert_eq!(msg.contains("is not a git repository"), !git, "{msg}");
             assert!(msg.contains("has not opted in"), "{msg}");
-            assert!(msg.contains(IGNORE_LINE), "{msg}");
             assert!(!msg.contains(&dir.display().to_string()), "{msg}");
             assert!(!msg.contains('\n'), "{msg}");
         }

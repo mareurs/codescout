@@ -2124,7 +2124,7 @@ mod tests {
     }
 
     // mutation: send the whole call to the old catalog when a member has not opted in; read the
-    // skipped member; drop `not_opted_in` or the `git init` hint; mark the answer `partial`.
+    // skipped member; drop `not_opted_in` or the hint; mark the answer `partial`.
     #[tokio::test]
     async fn a_scope_umbrella_state_skips_a_member_that_has_not_opted_in_and_names_it() {
         let tmp = TempDir::new().unwrap();
@@ -2164,8 +2164,11 @@ mod tests {
             .as_str()
             .unwrap_or_else(|| panic!("no `not_opted_in_hint`: {v}"));
         assert!(
-            hint.contains("`notes`") && hint.contains("git init") && !hint.contains("gamma"),
-            "only the member with no git is told to `git init`: {hint}"
+            hint.contains("`notes` (not a git repository)")
+                && hint.contains("`gamma`")
+                && hint.contains(crate::librarian::derived::guard::IGNORE_LINE)
+                && !hint.contains("git init"),
+            "both members named, the line to commit, no `git init`: {hint}"
         );
         assert!(v.get("partial").is_none(), "{v}");
         assert!(
