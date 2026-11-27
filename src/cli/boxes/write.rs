@@ -502,7 +502,7 @@ fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>
 }
 
 /// The keys an entry object of `add` may hold.
-const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields, distinct_from";
+const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields, tags, distinct_from";
 
 /// The entry `add` files, as its input gave it.
 #[derive(Debug, Clone, PartialEq)]
@@ -512,6 +512,7 @@ struct AddEntry {
     body: String,
     status: Option<String>,
     fields: Option<Value>,
+    tags: Vec<String>,
     /// The `--anchor` targets; only an entry of a kind the box anchors takes them.
     anchors: Vec<String>,
     /// The keys of live entries this one is declared different from (`distinct_from` of the JSON).
@@ -528,7 +529,14 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
     if let Some(other) = obj.keys().find(|k| {
         !matches!(
             k.as_str(),
-            "entry_kind" | "kind" | "title" | "body" | "status" | "fields" | "distinct_from"
+            "entry_kind"
+                | "kind"
+                | "title"
+                | "body"
+                | "status"
+                | "fields"
+                | "tags"
+                | "distinct_from"
         )
     }) {
         return Err(Refusal::new(format!(
@@ -571,6 +579,12 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
             ))
         }
     };
+    let tags = match obj.get("tags") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| {
+            Refusal::new("`tags` must be an array of strings, such as [\"system\"]")
+        })?,
+    };
     let distinct_from = match obj.get("distinct_from") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(items)) => items
@@ -588,6 +602,7 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
         body,
         status,
         fields,
+        tags,
         anchors: Vec::new(),
         distinct_from,
         attach: Vec::new(),
@@ -1065,6 +1080,7 @@ async fn file(
         body: &entry.body,
         status: entry.status.as_deref(),
         fields: entry.fields.as_ref(),
+        tags: &entry.tags,
     };
     let filed = if entry.anchors.is_empty() {
         let ctx = AddContext {
@@ -1863,6 +1879,7 @@ async fn supersede_through(
         body: &successor.body,
         status: None,
         fields: successor.fields.as_ref(),
+        tags: &[],
     };
     let olds: Vec<&str> = olds.iter().map(String::as_str).collect();
     let root = door.root();
@@ -3199,7 +3216,7 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, distinct_from\n"
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, tags, distinct_from\n"
         );
         assert!(door.calls().is_empty(), "nothing is filed");
     }
