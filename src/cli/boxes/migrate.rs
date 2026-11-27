@@ -1105,8 +1105,9 @@ fn outermost(paths: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
-/// The line that commits what the runs recorded in `touched` wrote and moved: `git add -A` of each
-/// path that exists now, and a commit of those and of each gone path that `HEAD` holds (a pathspec
+/// The line that commits what the runs recorded in `touched` wrote and moved: an add of each path
+/// that exists now, listed by `git ls-files` so that every path is named on the command line of
+/// `git add`, and a commit of those and of each gone path that `HEAD` holds (a pathspec
 /// git knows neither in the index nor in `HEAD` would fail the commit). The kept mapping goes in
 /// when it is new or changed, whichever run wrote it.
 fn commit_line(root: &Path, touched: &Touched) -> Result<String, String> {
@@ -1150,8 +1151,13 @@ fn commit_line(root: &Path, touched: &Touched) -> Result<String, String> {
     };
     let added = quote(outermost(&add))?;
     let committed = quote(outermost(&commit))?;
+    // The add names every path on its own command line: the recorder of ownership knows a path
+    // only when `git add` is given it, and a folder (`git add -A -- <folder>`) names none, so the
+    // foreign-index guard then refuses the commit as content of another session. `ls-files` lists
+    // what `-A` would stage in those folders (changed, deleted and new files), and `xargs` passes
+    // each path to `git add`.
     Ok(format!(
-        "git add -A -- {added} && git commit -m 'docs(boxes): move the trackers to docs/boxes' -- {committed}"
+        "git ls-files -z -dmo --exclude-standard -- {added} | xargs -0 git add -- && git commit -m 'docs(boxes): move the trackers to docs/boxes' -- {committed}"
     ))
 }
 
@@ -1644,6 +1650,86 @@ mod tests {
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 11, 25).unwrap()
+    }
+
+    // The printed line commits through the repository's own guards, as typed. The recorder of
+    // `git add` knows a path only when the command line names it, and the foreign-index guard
+    // refuses a pathspec commit that captures a path with no owner. A peer's staged file is in the
+    // index when the line runs, and must stay there. The staged renames of the moves are reset
+    // first: this test runs the line, not the moves, as one session.
+    // mutation: the line stages a folder (`git add -A -- <folder>`), which names no path.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_printed_line_commits_through_the_repos_commit_guard() {
+        let repo = old_repo();
+        let root = repo.path();
+        let work = prepare(root, &mapping(), today()).unwrap();
+        apply(root, &work, None, Stage::Folders).unwrap();
+        let line = commit_line(root, &work.touched(false)).unwrap();
+        g(root, &["reset", "-q"]);
+        for dir in ["scripts", "bundled"] {
+            let copy = Command::new("cp")
+                .arg("-r")
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
+                .arg(root.join(dir))
+                .status()
+                .unwrap();
+            assert!(copy.success(), "cp -r {dir}");
+        }
+        for (hook, script) in [
+            ("post-index-change", "post-index-change-stage-log.sh"),
+            ("pre-commit", "pre-commit-foreign-index.sh"),
+        ] {
+            let path = root.join(".git/hooks").join(hook);
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let as_session = |sid: &str, line: &str| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", line])
+                .current_dir(root)
+                .env("CLAUDE_CODE_SESSION_ID", sid);
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(var);
+            }
+            for var in [
+                "CODEX_SESSION_ID",
+                "CODESCOUT_CONTEXT_FILE",
+                "CODESCOUT_USAGE_DB",
+            ] {
+                cmd.env_remove(var);
+            }
+            cmd.output().unwrap()
+        };
+        std::fs::write(root.join("peer.txt"), "a peer's file\n").unwrap();
+        assert!(as_session("sid-peer", "git add -- peer.txt")
+            .status
+            .success());
+
+        let out = as_session("sid-a", &line);
+
+        assert!(
+            out.status.success(),
+            "{line}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let committed = g(root, &["show", "--name-only", "--format=", "HEAD"]);
+        assert!(
+            committed.contains("docs/boxes/runtime/residuals/2026-old.md"),
+            "{committed}"
+        );
+        assert!(!committed.contains("peer.txt"), "{committed}");
+        assert_eq!(
+            g(root, &["diff", "--cached", "--name-only"]).trim(),
+            "peer.txt"
+        );
     }
 
     // A run that stops after any stage is finished by a rerun, and the end is the end of one whole
