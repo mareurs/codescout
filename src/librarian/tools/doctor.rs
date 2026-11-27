@@ -1029,6 +1029,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             docs,
             served,
             stopped,
+            unserved,
             remedy,
         } => {
             // Scans 25-44 read each member checkout from its own store (E4d-R16): its derived
@@ -1037,6 +1038,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             // The row scans below skip the rows of a checkout whose rows are no longer kept, for
             // the row-upkeep checks only (E6b-R20).
             doctor_scope.skip_row_upkeep_under(stopped);
+            // A checkout that has not opted in contributes no old-catalog row to any check.
+            doctor_scope.serve_nothing_under(unserved);
             (rows, ran, Some(not_run), Some(served), remedy)
         }
     };
@@ -4056,14 +4059,20 @@ struct CorpusTokens {
 fn corpus_cited_tokens(
     door: &crate::librarian::read_door::ReadDoor,
     conn: &rusqlite::Connection,
+    unserved: &[std::path::PathBuf],
 ) -> Result<CorpusTokens> {
     use crate::librarian::tools::link_scan::extract::{extract_memoized as extract, CitationKind};
 
     let mut stmt = conn.prepare("SELECT abs_path FROM artifact ORDER BY abs_path")?;
     let paths: Vec<String> = stmt
         .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-
+        .collect::<rusqlite::Result<Vec<String>>>()?
+        .into_iter()
+        .filter(|p| {
+            unserved.is_empty()
+                || super::containing_root(unserved, std::path::Path::new(p)).is_none()
+        })
+        .collect();
     let mut out = CorpusTokens::default();
     for path in paths {
         let Ok(text) = door.text(std::path::Path::new(&path)) else {
@@ -4250,14 +4259,30 @@ fn retired_where_it_lies(abs_path: &str, text: &str) -> bool {
 /// NOT read here even though it now holds the same resolutions: a check that reads a
 /// materialized table reports on whatever the last scan left behind. `entry_cite` is the
 /// right source for a *query*; it is the wrong source for a *gate*.
+#[cfg_attr(not(test), allow(dead_code))]
 fn entry_indegree(
     door: &crate::librarian::read_door::ReadDoor,
     conn: &rusqlite::Connection,
 ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
+    entry_indegree_except(door, conn, &[])
+}
+
+/// [`entry_indegree`] without the rows under `unserved`, the checkouts that have not opted in.
+fn entry_indegree_except(
+    door: &crate::librarian::read_door::ReadDoor,
+    conn: &rusqlite::Connection,
+    unserved: &[std::path::PathBuf],
+) -> Result<std::collections::BTreeMap<(String, String), usize>> {
     let mut stmt = conn.prepare("SELECT abs_path, status FROM artifact ORDER BY abs_path")?;
     let rows: Vec<(String, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<Vec<(String, String)>>>()?
+        .into_iter()
+        .filter(|(p, _)| {
+            unserved.is_empty()
+                || super::containing_root(unserved, std::path::Path::new(p)).is_none()
+        })
+        .collect();
     entry_indegree_over(
         door,
         rows.into_iter()
@@ -4280,7 +4305,7 @@ fn entry_indegree_of(
     conn: &rusqlite::Connection,
 ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
     match scope.doc_source() {
-        DocSource::Old => entry_indegree(scope.door(), conn),
+        DocSource::Old => entry_indegree_except(scope.door(), conn, scope.unserved()),
         DocSource::Derived { .. } => {
             let corpus = scope.documents(
                 conn,
@@ -5528,7 +5553,7 @@ fn scan_undefined_entries(
         l.claimed.iter().any(|n| !defined.contains(n))
     });
     let corpus = if any_undefined {
-        corpus_cited_tokens(scope.door(), conn)?
+        corpus_cited_tokens(scope.door(), conn, scope.unserved())?
     } else {
         CorpusTokens::default()
     };

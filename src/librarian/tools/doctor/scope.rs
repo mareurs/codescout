@@ -176,6 +176,11 @@ pub(super) struct DoctorScope {
     /// set by [`Self::skip_row_upkeep_under`]): a row of a [`super::Check::is_row_upkeep`] check
     /// under one is skipped, never admitted and never tallied. Empty on the old path.
     stopped: Vec<PathBuf>,
+    /// The roots of the checkouts that have not opted in (E7e-1, set by
+    /// [`Self::serve_nothing_under`]): nothing serves them, so no row of the old catalog under one
+    /// reaches any check: not a population ([`Self::documents`]), not a finding ([`Self::admit`]),
+    /// never tallied. Empty on the old path and for checkouts that opted in.
+    unserved: Vec<PathBuf>,
 }
 
 impl DoctorScope {
@@ -270,6 +275,7 @@ impl DoctorScope {
             ),
             docs: super::DocSource::Old,
             stopped: Vec::new(),
+            unserved: Vec::new(),
         })
     }
 
@@ -306,6 +312,21 @@ impl DoctorScope {
         self.stopped = roots;
     }
 
+    /// Read no old-catalog row under `roots` from here on (the checkouts that have not opted in).
+    pub(super) fn serve_nothing_under(&mut self, roots: Vec<PathBuf>) {
+        self.unserved = roots;
+    }
+
+    /// Whether `abs_path` lies under a checkout that nothing serves ([`Self::serve_nothing_under`]).
+    pub(super) fn serves_nothing(&self, abs_path: &str) -> bool {
+        !self.unserved.is_empty() && containing_root(&self.unserved, Path::new(abs_path)).is_some()
+    }
+
+    /// The roots of [`Self::serve_nothing_under`].
+    pub(super) fn unserved(&self) -> &[PathBuf] {
+        &self.unserved
+    }
+
     /// Whether a row of `check` at `abs_path` is skipped: `check` is a row-upkeep check and the
     /// row lies under a root of [`Self::skip_row_upkeep_under`].
     pub(super) fn skips_row_upkeep(&self, check: &str, abs_path: &str) -> bool {
@@ -326,7 +347,10 @@ impl DoctorScope {
         sql: &str,
         keep: impl Fn(&super::DerivedDoc) -> bool,
     ) -> Result<Vec<super::ScanDoc>> {
-        self.docs.documents(conn, sql, keep)
+        self.docs.documents(conn, sql, keep).map(|mut docs| {
+            docs.retain(|d| !self.serves_nothing(&d.abs_path));
+            docs
+        })
     }
 
     /// Whether `doc` belongs to a member checkout the report takes whole (a checkout of the
@@ -447,7 +471,7 @@ impl DoctorScope {
         );
         // E6b-R20: a row-upkeep check's row under a checkout whose rows are no longer kept is
         // skipped before any tally, so it reaches no `scoped_out` map.
-        if self.skips_row_upkeep(check, abs_path) {
+        if self.skips_row_upkeep(check, abs_path) || self.serves_nothing(abs_path) {
             return false;
         }
         if self.would_admit(check, id, abs_path, derived) {

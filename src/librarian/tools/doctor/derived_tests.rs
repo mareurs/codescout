@@ -178,6 +178,10 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
         "the old path's serialized rows are byte-identical (no `key` field)"
     );
 }
+/// A document with frontmatter and a fence that is never closed.
+const UNCLOSED_FENCE_DOC: &str =
+    "---\nkind: spec\nstatus: active\ntitle: T\n---\n# T\n\n```rust\nnever closed\n";
+
 /// A document with the frontmatter the derived index reads, for the key-check fixtures.
 const KEY_DOC: &str = "---\nkind: spec\nstatus: active\ntitle: T\n---\n# T\n";
 
@@ -318,9 +322,20 @@ async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_the_old_path() {
             ("docs/a/dup.md", KEY_DOC),
             ("docs/b/dup.md", KEY_DOC),
             ("docs/0123456789abcdef.md", KEY_DOC),
+            ("docs/fence.md", UNCLOSED_FENCE_DOC),
         ],
     );
     let ctx = project_ctx(&root);
+    // The old catalog holds the row of the file with the unterminated fence.
+    art_upsert(
+        &ctx.catalog.lock(),
+        &crate::librarian::tools::find_derived::find_derived_tests::old_row(
+            &root,
+            "docs/fence.md",
+            "OLD",
+        ),
+    )
+    .unwrap();
     assert!(
         crate::librarian::tools::derived_checkout(&ctx)
             .unwrap()
@@ -343,6 +358,9 @@ async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_the_old_path() {
         "Check::ALL without the two derived-path checks and without the row-upkeep checks, which do \
          not run on a checkout that has not opted in (E7e-1)"
     );
+    // E7e-1: the old row of `docs/fence.md` is read by no check, so no finding comes from it.
+    assert_eq!(report["summary"]["total"], 0, "{}", report["violations"]);
+    assert!(rows_of(&report, "unterminated_fence").is_empty());
 }
 
 /// E4d Task 2, R10: on an opted-in run the key checks are `by_check` keys, `0` meaning they
@@ -2112,7 +2130,18 @@ async fn a_bug_record_outside_the_catalog_is_still_checked_on_the_derived_path()
     }
 
     let (_tmp_old, old_root, old_rows) = file_grain_fixture_with(false, &[(REL, &bug)], &[]);
-    let old = call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+    // E7e-1: a checkout that has not opted in contributes no old-catalog row to any check, so
+    // not even the catalogued record is reported.
+    let unopted = call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+        .await
+        .unwrap();
+    for check in checks {
+        let rows = report_rows(&unopted, check);
+        assert!(rows.is_empty(), "{check}: {rows:?}");
+    }
+    // The old arm (`Absent`, which E7e-5 deletes) still reads the catalog: only the catalogued
+    // record, never the one outside it.
+    let old = call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
         .await
         .unwrap();
     for check in checks {
@@ -2266,7 +2295,7 @@ async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_ke
     let (_tmp_old, old_root, old_rows) = file_grain_fixture_at(false, bugs, &bug_rows);
     let old_rows = with_catalog_home(&old_root, old_rows);
     let old = reported(
-        &call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+        &call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
             .await
             .unwrap(),
     );
@@ -2311,7 +2340,7 @@ async fn entry_prefix_declared_twice_names_its_rival_by_rel_path_on_the_derived_
 
     let (_tmp_old, old_root, old_rows) = file_grain_fixture(false);
     let old = rival_of(
-        &call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+        &call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
             .await
             .unwrap(),
     );
@@ -2420,7 +2449,7 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
         "the guide says which store serves a pending or failed checkout:\n{guide}"
     );
     assert!(
-        flat.contains("A `not_opted_in` checkout runs no catalog-row check"),
+        flat.contains("A `not_opted_in` checkout contributes no old-catalog row to any check"),
         "the guide says what a checkout that has not opted in gets:\n{guide}"
     );
     assert!(
@@ -2443,8 +2472,23 @@ async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_a
 
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
-    committed_checkout(&root, &[("docs/a.md", KEY_DOC)]);
+    committed_checkout(
+        &root,
+        &[
+            ("docs/a.md", KEY_DOC),
+            ("docs/fence.md", UNCLOSED_FENCE_DOC),
+        ],
+    );
     let ctx = project_ctx(&root);
+    art_upsert(
+        &ctx.catalog.lock(),
+        &crate::librarian::tools::find_derived::find_derived_tests::old_row(
+            &root,
+            "docs/fence.md",
+            "OLD-FENCE",
+        ),
+    )
+    .unwrap();
     art_upsert(
         &ctx.catalog.lock(),
         &crate::librarian::tools::find_derived::find_derived_tests::old_row(
@@ -2486,6 +2530,12 @@ async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_a
         .map(|c| c.as_str())
         .collect();
     assert_eq!(row_upkeep.len(), ROW_UPKEEP_CHECKS.len());
+    assert!(
+        rows_of(&report, "unterminated_fence").is_empty(),
+        "no finding is read from an old row of a checkout that has not opted in: {}",
+        report["violations"]
+    );
+    assert_eq!(report["summary"]["total"], 0, "{}", report["violations"]);
     for check in &row_upkeep {
         assert!(
             report["summary"]["by_check"].get(*check).is_none(),

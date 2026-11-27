@@ -179,8 +179,8 @@ cites it. On a derived-index checkout, file checks read each scope checkout (`pr
 worktree's main checkout, `repo` every checkout, `umbrella` every member) from its own store;
 catalog-row checks read old rows. `summary.served` names each checkout's source (`derived`,
 `not_opted_in`, `pending`, `failed`); `pending` and `failed` are checked on the old catalog. A
-`not_opted_in` checkout runs no catalog-row check, and `summary.not_opted_in_remedy` names the
-line to commit. Rows
+`not_opted_in` checkout contributes no old-catalog row to any check, and
+`summary.not_opted_in_remedy` names the line to commit. Rows
 name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per holder:
 `by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check` keys
 once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`

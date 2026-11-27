@@ -347,22 +347,26 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
         ])
     );
     let o_fence = osib.join("docs/notes/o-fence.md").display().to_string();
+    // E7e-1: the old row of `osib` (an unterminated fence on disk) is read by no check.
     assert_eq!(
         located(&report, "unterminated_fence"),
         pairs(&[
-            ("-", o_fence.as_str()),
             ("-", "docs/notes/fence.md"),
             ("dsib", "docs/notes/d-fence.md"),
         ]),
         "{report:#}"
     );
     let fences = rows(&report, "unterminated_fence");
-    let old = fences
-        .iter()
-        .find(|v| v["path"] == o_fence.as_str())
-        .unwrap();
-    assert_eq!(old["artifact_id"], "00000000000000c1", "{old}");
-    assert!(old.get("key").is_none(), "{old}");
+    assert!(
+        fences
+            .iter()
+            .all(|v| v["path"] != o_fence.as_str() && v["artifact_id"] != "00000000000000c1"),
+        "no finding is read from the old row of a member that has not opted in: {fences:?}"
+    );
+    assert!(
+        !report.to_string().contains("00000000000000c1"),
+        "{report:#}"
+    );
     assert!(
         fences
             .iter()
@@ -1129,13 +1133,12 @@ async fn a_cited_document_of_a_derived_sibling_is_admitted_at_scope_project() {
     );
 }
 
-/// Review I1 (fix round 1): the same for a sibling that has not opted in. Its documents come
-/// from the old catalog (R16), and the cite resolves into that member through its catalog rows
-/// (the key of each row's path below the member's root), so its cited row is admitted with its
-/// catalog id and the uncited one is not.
-// mutation: skip a cite whose target member is not served from its derived index.
+/// Review I1 (fix round 1), re-pinned by E7e-1: a sibling that has not opted in contributes no
+/// old-catalog row to any check, so even a document the session cites reports no finding: its
+/// catalog rows (an unterminated fence on disk) are read by nothing.
+// mutation: let `admit` and `documents` read the rows under a member that has not opted in.
 #[tokio::test]
-async fn a_cited_document_of_a_sibling_that_has_not_opted_in_is_admitted_at_scope_project() {
+async fn a_sibling_that_has_not_opted_in_reports_no_finding_even_when_cited() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let cites = doc("spec", "active", "A", "", "See [[osib/target]].\n");
@@ -1162,15 +1165,14 @@ async fn a_cited_document_of_a_sibling_that_has_not_opted_in_is_admitted_at_scop
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
-    let target = osib.join("docs/notes/target.md").display().to_string();
     assert_eq!(
         located(&report, "unterminated_fence"),
-        pairs(&[("-", target.as_str())]),
+        pairs(&[]),
         "{report:#}"
     );
     assert_eq!(
-        rows(&report, "unterminated_fence")[0]["artifact_id"],
-        "00000000000000c1"
+        served_of(&report),
+        pairs(&[("alpha", "derived"), ("osib", "not_opted_in")])
     );
 }
 

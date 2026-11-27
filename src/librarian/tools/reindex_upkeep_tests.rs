@@ -379,6 +379,24 @@ async fn an_umbrella_reindex_skips_the_members_that_have_not_opted_in_and_refuse
         "{reason}"
     );
     assert!(!skipped[0].to_string().contains(root.to_str().unwrap()));
+    // The commit backfill is skipped for it too: nothing is written to the old catalog.
+    let commits_of = |dir: &Path| -> i64 {
+        ctx.catalog
+            .lock()
+            .conn
+            .query_row(
+                "SELECT count(*) FROM commits WHERE git_root LIKE ?1",
+                [format!("{}%", dir.display())],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        commits_of(&sibling),
+        0,
+        "no commit backfill for the sibling"
+    );
+    assert!(commits_of(&root) > 0, "the opted-in member is backfilled");
 
     let tmp = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(tmp.path()).unwrap();

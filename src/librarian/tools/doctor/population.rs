@@ -98,10 +98,11 @@ pub(super) fn holds(root: &Path, path: &Path) -> bool {
     path == root || (path.starts_with(&root) && path.get(root.len()) == Some(&b'/'))
 }
 
-/// How doctor served one member checkout (E4d-R16): from its derived index, not at all because it
-/// has not opted in or has no git repository (`not_opted_in`, E7e-1: `summary.not_opted_in_remedy`
-/// says what to commit), or from the old catalog because its derived index was still opening at
-/// the fan-out deadline (`pending`) or could not be read (`failed`).
+/// How doctor served one member checkout (E4d-R16): from its derived index (`derived`); by nothing
+/// (`not_opted_in`: it has not opted in or has no git repository, no old-catalog row of it reaches
+/// any check, and `summary.not_opted_in_remedy` says what to commit); or from the old catalog
+/// because its derived index was still opening at the fan-out deadline (`pending`) or could not be
+/// read (`failed`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Source {
@@ -506,6 +507,9 @@ pub(super) enum DerivedChecks {
         docs: Box<DocSource>,
         served: Vec<Served>,
         stopped: Vec<PathBuf>,
+        /// The roots of the members that have not opted in: nothing serves them, so no old-catalog
+        /// row under one reaches any check.
+        unserved: Vec<PathBuf>,
         /// The one line naming the checkouts of the report that have not opted in and what to
         /// commit; `None` when none.
         remedy: Option<String>,
@@ -786,6 +790,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
     let mut not_run = Vec::new();
     let mut ran = false;
     let mut stopped = Vec::new();
+    let mut unserved = Vec::new();
     let mut unopted = Vec::new();
     let mut unopted_no_git = Vec::new();
     let mut rows_ran = false;
@@ -807,6 +812,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
             stopped.push(p.root.clone());
         }
         if let OptIn::NotOptedIn { no_git } = p.state {
+            unserved.push(p.root.clone());
             if p.report {
                 unopted.push(p.name.clone());
                 if no_git {
@@ -902,6 +908,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
         docs: Box::new(DocSource::of_members(members)),
         served,
         stopped,
+        unserved,
         remedy: crate::librarian::tools::not_opted_in_line(&unopted, &unopted_no_git),
     }
 }
