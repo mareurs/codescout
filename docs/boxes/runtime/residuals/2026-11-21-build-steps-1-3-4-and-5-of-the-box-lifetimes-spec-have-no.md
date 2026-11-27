@@ -19,4 +19,6 @@ status_since: 2026-11-21
 4. **Migration of the 17 live work logs** with `codescout trackers apply`. This is operational, not code: 17 of the 82 flat trackers measured on 2026-11-21 are live work logs, 11 of them quiet for 28 days or more.
 5. **Second-wave templates** (`issues`, `research`, `lessons`). The rule of the plan stands: a template enters the binary only with two or more existing instances and the measurement that counted them.
 
+**Checked 2026-11-27 (step 4 does not hold as written).** 14 flat `*-session-log.md` trackers remain in docs/trackers. Only 1 is quiet for 28 days or more (local-onnx-embedding-session-log, status done, last commit 2026-09-14); 13 have a commit on 2026-11-21 or later, 2 of them on 2026-11-26 and 2026-11-27 (architecture-boundary, context-injection). `codescout trackers apply` deletes the sources, so a migration now would collide with the sessions that still append to them. Migrate the quiet ones first, and each live one at the end of its own work. Step 1 (`promote`, `end`) is built: both verbs are in the core verb list. Steps 3 and 5 still have no plan.
+
 **What would close it.** A plan for each step, in the order 1, 3, 4, 5. Step 1 first, because the other steps use the terminal statuses and `promote`.
