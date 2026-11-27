@@ -7,15 +7,15 @@ hash = "00c7e6c6cc45e4a4a8a7e9112ce22f22a3a59fb639e9da5310ceac3363d2b029"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "cce80cadc38211a6736729eb6d9d488364ec27e382fda4b726f65ee25068007a"
+hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
 
 [[anchors]]
 path = "src/usage/mod.rs"
-hash = "9c5dfad7f5f337feef98c2613211f44de0df3feadff5d80935aeb7cbca189956"
+hash = "e30560d07ec6eeaaf827e9d93f74736e213f543e4fc3782de797d15fbc9958ea"
 
 [[anchors]]
 path = "src/usage/db.rs"
-hash = "6927b0e3591f9a82b69a1b4587d2242a295f8d77c314f85cf357e2e2a7c9f890"
+hash = "f19707f05db1fd9fc67847b757d8e72b5eec4551ac80be56ea17b41353a7d4f5"
 
 [[anchors]]
 path = "docs/PROBES.md"
