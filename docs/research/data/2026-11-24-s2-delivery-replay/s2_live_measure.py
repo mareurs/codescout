@@ -26,6 +26,8 @@ hold one `anchored:<box>/<collection>/<key>` per entry shown, and its `blocks` h
 block it appended (`{"sha256": ..., "bytes": N}`). The bytes come from that field; no line
 length is guessed. A pair is one (cc_session_id, agent_id); a row without a cc_session_id is not
 counted.
+Without a stamped principal (a harness other than Claude Code) a parent and its subagents share one
+ledger, so a subagent's missing delivery counts as a miss.
 
 Prints:
   (a) of the (pair, entry) combinations at an edit (edit_code, edit_file, create_file on a path

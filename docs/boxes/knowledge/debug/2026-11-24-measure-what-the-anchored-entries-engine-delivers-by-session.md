@@ -2,7 +2,7 @@
 kind: entry
 status: current
 title: Measure what the anchored-entries engine delivers, by (session, agent) pair, from usage.db
-blind_spot: 'The replay sees codescout calls only: an edit or a read by a native tool is not a row, and a native read of an entry file is not a use, so (d) is a floor. The window must hold at least 7 days, or the script says no ruling. The anchors of an entry are those of its file today, so an entry that was edited or closed during the window shifts (a). A pair that began before day 0 is counted from its first call in the window. The number says an entry was shown before the edit, not that it changed the edit.'
+blind_spot: 'The replay sees codescout calls only: an edit or a read by a native tool is not a row, and a native read of an entry file is not a use, so (d) is a floor. The window must hold at least 7 days, or the script says no ruling. The anchors of an entry are those of its file today, so an entry that was edited or closed during the window shifts (a). A pair that began before day 0 is counted from its first call in the window. The number says an entry was shown before the edit, not that it changed the edit. Without a stamped principal (a harness other than Claude Code) a parent and its subagents share one ledger, so a subagent''s missing delivery counts as a miss.'
 created: 2026-11-24
 entry_kind: recipe
 log:
