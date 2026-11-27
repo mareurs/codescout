@@ -137,7 +137,7 @@ pub fn never_runs_a_script(name: &str) -> bool {
 /// The card that teaches the core. At most 1150 bytes (a test holds the number), and the text is
 /// within a few bytes of it: a line added needs another line shortened.
 pub const CARD: &str = concat!(
-    "box core:\n",
+    "box core: the verbs every box has\n",
     "codescout box <key> <verb>:\n",
     "  (no verb)     open: verbs, hot view, memories, rules\n",
     "  list          live entries [--status S] [--all]\n",
@@ -153,7 +153,7 @@ pub const CARD: &str = concat!(
     "  help [verb]   this card or a verb\n",
     "  decisions timeline supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
-    "Box entries carry tags: `list`/`find` take `--tag T`; a tag is created by using it.\n",
+    "Tags: `list`/`find` take `--tag T`; using one creates it.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes its own files.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing. --json: one object.\n",
@@ -401,9 +401,7 @@ mod tests {
     #[test]
     fn the_card_advertises_entry_tags_without_naming_a_box() {
         assert!(
-            CARD.contains(
-                "Box entries carry tags: `list`/`find` take `--tag T`; a tag is created by using it."
-            ),
+            CARD.contains("Tags: `list`/`find` take `--tag T`; using one creates it."),
             "{CARD}"
         );
         assert!(!CARD.contains("frictions"), "{CARD}");
