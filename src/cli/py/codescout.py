@@ -674,14 +674,29 @@ class _Box:
             fields["text"] = text
         return self._write("close", entry, fields, collection)
 
+    def _collections(self):
+        """The collections of this box, `<box>/<collection>`, sorted: the subfolders of the box folder
+        that hold a `readme.md`. Empty when the folder cannot be read."""
+        try:
+            box_dir = os.path.join(_environment("CODESCOUT_PROJECT"), _environment("CODESCOUT_BOX_DIR"))
+            names = sorted(
+                name for name in os.listdir(box_dir)
+                if os.path.isfile(os.path.join(box_dir, name, "readme.md"))
+            )
+        except (OSError, CodescoutError):
+            return []
+        return [f"{self.key()}/{name}" for name in names]
+
     def _target(self, collection, verb_name):
         """The address a write goes to: `<box>/<collection>`, or the key of the running verb."""
         key = self.key()
         if collection is None:
             if "/" not in key:
-                raise ValueError(
-                    f"a box verb names its collection: codescout.box.{verb_name}(collection=...)"
-                )
+                message = f"a box verb names its collection: codescout.box.{verb_name}(collection=...)"
+                listed = self._collections()
+                if listed:
+                    message += f"; collections of {key}: {', '.join(listed)}"
+                raise ValueError(message)
             return key
         if not isinstance(collection, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", collection) or ".." in collection:
             raise ValueError(

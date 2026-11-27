@@ -357,7 +357,7 @@ def test_every_doc_method_is_named_after_its_action(module, stub):
 
 BOX_VARIABLES = {
     "CODESCOUT_BOX_KEY": "quality/frictions",
-    "CODESCOUT_BOX_DIR": "/repo/docs/boxes/quality/frictions",
+    "CODESCOUT_BOX_DIR": "docs/boxes/quality/frictions",
     "CODESCOUT_BOX_STATE": "/repo/.codescout/box/state/quality/frictions",
 }
 
@@ -366,7 +366,7 @@ def test_box_reads_its_three_variables(module, monkeypatch):
     for name, value in BOX_VARIABLES.items():
         monkeypatch.setenv(name, value)
     assert module.box.key() == "quality/frictions"
-    assert module.box.dir() == "/repo/docs/boxes/quality/frictions"
+    assert module.box.dir() == "docs/boxes/quality/frictions"
     assert module.box.state_dir() == "/repo/.codescout/box/state/quality/frictions"
     assert "box" in module.__all__
 
@@ -393,6 +393,31 @@ def test_a_box_verb_writes_to_the_collection_it_names(module, stub, monkeypatch)
     (made,) = stub.calls()
     assert made["argv"][4:6] == ["eval/stats", "add"]
     assert json.loads(made["stdin"]) == {"title": "t"}
+
+
+def test_the_refusal_lists_the_collections_of_the_box(module, stub, monkeypatch, tmp_path):
+    """`CODESCOUT_BOX_DIR` is repo-relative (`docs/boxes/<box>`); the helper joins it with the project."""
+    project = tmp_path / "project"
+    for name in ("stats", "cases"):
+        (project / "docs/boxes/eval" / name).mkdir(parents=True)
+        (project / "docs/boxes/eval" / name / "readme.md").write_text("x")
+    (project / "docs/boxes/eval/scripts").mkdir()
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval")
+    monkeypatch.setenv("CODESCOUT_BOX_DIR", "docs/boxes/eval")
+    with pytest.raises(ValueError) as caught:
+        module.box.add(title="t")
+    assert str(caught.value) == (
+        "a box verb names its collection: codescout.box.add(collection=...); "
+        "collections of eval: eval/cases, eval/stats"
+    )
+
+
+def test_the_refusal_falls_back_when_the_box_folder_cannot_be_read(module, stub, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval")
+    monkeypatch.setenv("CODESCOUT_BOX_DIR", "docs/boxes/eval")
+    with pytest.raises(ValueError) as caught:
+        module.box.now("e-1", "t")
+    assert str(caught.value) == "a box verb names its collection: codescout.box.now(collection=...)"
 
 
 def test_a_collection_verb_may_name_a_sibling_collection(module, stub, monkeypatch):

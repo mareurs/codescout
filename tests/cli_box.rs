@@ -644,8 +644,8 @@ fn a_box_verb_commits_each_entry_by_the_mode_of_its_collection_and_refuses_a_pat
         "eval",
         "score",
         "import codescout\n\
-         codescout.box.add(collection='cases', entry_kind='case', title='Alpha', body='a')\n\
-         codescout.box.add(collection='stats', entry_kind='stat', title='Beta', body='b')\n",
+         codescout.doc.create(collection='eval/cases', kind='case', title='Alpha')\n\
+         codescout.doc.create(collection='eval/stats', kind='stat', title='Beta')\n",
     );
     box_verb_at(
         &fx,
@@ -655,6 +655,76 @@ fn a_box_verb_commits_each_entry_by_the_mode_of_its_collection_and_refuses_a_pat
          os.makedirs('docs/other', exist_ok=True)\n\
          open('docs/other/x.md', 'w').write('x')\n\
          open(os.environ['CODESCOUT_BOX_CREATED'], 'a').write('docs/other/x.md\\n')\n",
+    );
+    commit_all(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_in(&fx, Some("s-eval"), &["eval", "score"]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}{}", text(&out.stdout));
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD~1"]),
+        head,
+        "one commit: {stderr}"
+    );
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        files.lines().count() == 1
+            && files.starts_with("docs/boxes/eval/cases/")
+            && files.ends_with("-alpha.md"),
+        "{files}"
+    );
+    assert!(
+        git(&fx.root, &["log", "-1", "--format=%s"]).contains("eval/cases: score filed 1 entry"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("pending: committed at the end of the turn (codescout box flush)"),
+        "{stderr}"
+    );
+    let record = std::fs::read_to_string(fx.root.join(".codescout/box/state/batched/s-eval.jsonl"))
+        .expect("a record file for the session");
+    assert_eq!(record.lines().count(), 1, "{record}");
+    assert!(
+        record.contains("\"box\":\"eval/stats\"") && record.contains("-beta.md"),
+        "{record}"
+    );
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(
+        root.lines()
+            .any(|l| l == "pending: 1 records of session s-eval"),
+        "{root}"
+    );
+
+    let out = boxed(&fx, &["eval", "stray"]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("not committed: docs/other/x.md is outside the box folder docs/boxes/eval"),
+        "{stderr}"
+    );
+}
+
+// mutation: file every `box.add` entry by the mode of the first collection (commit both, or record
+// both). The verb-end commit step is covered by the raw `doc.create` test above, not here.
+#[test]
+fn a_box_verb_that_files_with_box_add_lands_each_entry_by_its_collection_mode() {
+    let fx = fixture();
+    opt_in(&fx);
+    identity_repo(&fx);
+    collection_at(
+        &fx,
+        "eval/cases",
+        &ledger_of("case", "commit: new-entries\n"),
+    );
+    collection_at(&fx, "eval/stats", &ledger_of("stat", "commit: batched\n"));
+    box_verb_at(
+        &fx,
+        "eval",
+        "score",
+        "import codescout\n\
+         codescout.box.add(collection='cases', entry_kind='case', title='Alpha', body='a')\n\
+         codescout.box.add(collection='stats', entry_kind='stat', title='Beta', body='b')\n",
     );
     commit_all(&fx);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
@@ -690,14 +760,6 @@ fn a_box_verb_commits_each_entry_by_the_mode_of_its_collection_and_refuses_a_pat
         root.lines()
             .any(|l| l == "pending: 1 records of session s-eval"),
         "{root}"
-    );
-
-    let out = boxed(&fx, &["eval", "stray"]);
-    let stderr = text(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.contains("not committed: docs/other/x.md is outside the box folder docs/boxes/eval"),
-        "{stderr}"
     );
 }
 
