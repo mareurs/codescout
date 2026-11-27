@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use super::derived_read::DocNames;
 use super::doc_ref::{old_ids, OldIds};
 use super::find_derived::{
-    mark_old_catalog, mark_partial, member_opener, subdirectory_prefix, FanoutNotes,
+    mark_partial, mark_skipped_members, member_opener, subdirectory_prefix, FanoutNotes,
 };
 use super::get_derived::{read_fresh, refuse_unless_recoverable};
 use super::scope::{apply_scope, derived_members, resolve_scope, Members, Scope, UmbrellaPolicy};
@@ -116,9 +116,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
 
     // E4b2-R3: a context that reads derived answers from the tree at the cutoff commit of each
-    // checkout of the scope (E4b2-R6 to R10, R13) when every one of them has opted in, as `find`
-    // decides it. A scope with a member that has not sends the whole call to the old catalog,
-    // which says so; any other call replays the old catalog's events, as before.
+    // checkout of the scope (E4b2-R6 to R10, R13) that has opted in, as `find` decides it. A
+    // member of an umbrella scope that has not is left out and named (E7e-1 R5); with none opted
+    // in the call is refused. A context that does not read derived replays the old catalog's
+    // events.
     if ctx.derived == DerivedSource::Checkout {
         let (scope, scope_fallback) = resolve_scope(
             a.scope,
@@ -133,12 +134,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 }
             }
             Scope::Umbrella | Scope::All => match derived_members(ctx, scope)? {
-                Some(members) if members.not_opted_in.is_empty() => {
-                    return derived_members_state(ctx, &a, &members, scope, scope_fallback).await;
+                Some(members) if members.checkouts.is_empty() => {
+                    return Err(super::read_refusal(ctx));
                 }
                 Some(members) => {
-                    let mut response = old_state_at(ctx, &a)?;
-                    mark_old_catalog(&mut response, &members.not_opted_in, &members.no_git);
+                    let mut response =
+                        derived_members_state(ctx, &a, &members, scope, scope_fallback).await?;
+                    if !members.not_opted_in.is_empty() {
+                        mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
+                    }
                     return Ok(response);
                 }
                 None => {}
@@ -2114,42 +2118,86 @@ mod tests {
         assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
     }
 
-    // mutation: read the opted-in members derived and skip the other; drop `scope_store` or
-    // `not_opted_in`; resolve the cutoff in git on the old path.
+    // mutation: send the whole call to the old catalog when a member has not opted in; read the
+    // skipped member; drop `not_opted_in` or the `git init` hint; mark the answer `partial`.
     #[tokio::test]
-    async fn scope_umbrella_with_a_member_not_opted_in_reads_the_old_catalog() {
+    async fn a_scope_umbrella_state_skips_a_member_that_has_not_opted_in_and_names_it() {
         let tmp = TempDir::new().unwrap();
         let base = fdt::base_of(&tmp);
-        let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/plan.md", fdt::PLAN)]);
-        let beta = fdt::member_not_opted_in(&base, "beta-dir", "beta");
+        let text = doc("spec", "active");
+        let alpha = fdt::member(&base, "alpha", "alpha", &[]);
+        let beta = fdt::member(&base, "beta-dir", "beta", &[]);
+        let gamma = fdt::member_not_opted_in(&base, "gamma-dir", "gamma");
+        fdt::commit_at(&alpha, &[("docs/b.md", &text)], T1);
+        fdt::commit_at(&beta, &[("docs/a.md", &text)], T1);
+        let notes = base.join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        // The old catalog holds a row of the skipped member: it must not be replayed.
         let ctx = fdt::umbrella_ctx(
             fdt::in_umbrella(&alpha),
-            &[&alpha, &beta],
-            &[fdt::old_row(&alpha, "docs/old-only.md", "Old only")],
+            &[&alpha, &beta, &gamma, &notes],
+            &[fdt::old_row(&gamma, "docs/old-only.md", "Old only")],
             true,
         );
 
-        let v = state(&ctx, json!({"scope": "umbrella", "timestamp": 12345})).await;
-        let ids: Vec<&Value> = v["artifacts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| &a["id"])
-            .collect();
+        let v = state(
+            &ctx,
+            json!({"scope": "umbrella", "timestamp": (T1 + 50) * 1000}),
+        )
+        .await;
         assert_eq!(
-            ids,
-            [&json!(id_at(&alpha, "docs/old-only.md"))],
-            "the old catalog's rows, no document of the derived indexes: {v}"
+            repo_paths(&v),
+            [at("alpha", "docs/b.md"), at("beta", "docs/a.md")],
+            "the opted-in members' trees, no row of the old catalog: {v}"
         );
-        assert_eq!(
-            v["as_of"], 12345,
-            "the old path echoes the caller's cutoff: {v}"
+        assert_eq!(v["hints"]["not_opted_in"], json!(["gamma", "notes"]), "{v}");
+        assert!(
+            v["hints"].get("scope_store").is_none(),
+            "the answer is the derived store's: {v}"
         );
-        assert!(v.get("as_of_commit").is_none(), "{v}");
-        assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
-        assert_eq!(v["hints"]["not_opted_in"], json!(["beta"]), "{v}");
-        assert!(v["hints"].get("not_opted_in_hint").is_none(), "{v}");
+        let hint = v["hints"]["not_opted_in_hint"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no `not_opted_in_hint`: {v}"));
+        assert!(
+            hint.contains("`notes`") && hint.contains("git init") && !hint.contains("gamma"),
+            "only the member with no git is told to `git init`: {hint}"
+        );
         assert!(v.get("partial").is_none(), "{v}");
+        assert!(
+            !v["hints"].to_string().contains(&*base.to_string_lossy()),
+            "no hint names an absolute path: {v}"
+        );
+    }
+
+    // mutation: answer from the old catalog when no member has opted in; refuse with another text.
+    #[tokio::test]
+    async fn an_umbrella_state_of_unopted_members_refuses() {
+        let tmp = TempDir::new().unwrap();
+        let base = fdt::base_of(&tmp);
+        let beta = fdt::member_not_opted_in(&base, "beta-dir", "beta");
+        let gamma = fdt::member_not_opted_in(&base, "gamma-dir", "gamma");
+        let ctx = fdt::umbrella_ctx(
+            fdt::in_umbrella(&beta),
+            &[&beta, &gamma],
+            &[fdt::old_row(&gamma, "docs/old-only.md", "Old only")],
+            true,
+        );
+
+        let e = call(&ctx, json!({"scope": "umbrella", "timestamp": 12345}))
+            .await
+            .unwrap_err();
+        let msg = e
+            .downcast::<LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
+            .message;
+        assert!(
+            msg.contains("has not opted in")
+                && msg.contains("derived index")
+                && msg.contains(crate::librarian::derived::guard::IGNORE_LINE)
+                && !msg.contains('\n'),
+            "{msg}"
+        );
+        assert!(!msg.contains(&*base.to_string_lossy()), "{msg}");
     }
 
     // mutation: say "this checkout" for a member; name it by its path.

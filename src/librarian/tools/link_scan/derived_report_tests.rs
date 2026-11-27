@@ -89,8 +89,9 @@ fn refusal(err: anyhow::Error) -> String {
 }
 
 /// E4d-R5: on an opted-in repository `write=true` is refused with the remedy, and the old catalog
-/// gains no scanner row. The control is the same two files in a repository that has not opted
-/// in, where the same call writes the edge, so the absence of rows is the refusal's doing.
+/// gains no scanner row. The control is the same two files under a context that does not read the
+/// derived index (the old scanner), where the same call writes the edge, so the absence of rows
+/// is the refusal's doing.
 // mutation (required): skip the refusal; the call answers and this test reds.
 #[tokio::test]
 async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy_and_writes_no_row() {

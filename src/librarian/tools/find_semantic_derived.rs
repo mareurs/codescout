@@ -1511,11 +1511,13 @@ mod tests {
         }
     }
 
-    /// E4b2-R9: one member that has not opted in sends the whole umbrella call to the old catalog,
-    /// marked as the structured page is marked, and no member's store is asked.
-    // mutation: read the opted-in members and skip the other; drop the old-catalog mark.
+    /// E7e-1 R5: a member that has not opted in is skipped by a semantic umbrella call, named in
+    /// `hints.not_opted_in`; the opted-in members' stores answer, the skipped member's is not asked,
+    /// the old catalog is not read, and the page is not `partial`.
+    // mutation: send the whole call to the old catalog when a member has not opted in; ask the
+    // skipped member's store; drop `not_opted_in`; mark the page `partial`.
     #[tokio::test]
-    async fn a_member_that_has_not_opted_in_sends_the_umbrella_to_the_old_path() {
+    async fn an_umbrella_semantic_find_skips_a_member_that_has_not_opted_in_and_names_it() {
         use crate::librarian::tools::find_derived::find_derived_tests::member_not_opted_in;
         let tmp = tempfile::tempdir().unwrap();
         let base = base_of(&tmp);
@@ -1526,15 +1528,52 @@ mod tests {
         let (sa, sb) = (Double::l2(), Double::l2());
         stage_at(&sa, &alpha, "docs/a.md", 0.1).await;
 
-        let wired = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, true, None);
-        let base_ctx = umbrella_ctx_over(&roots, None, false, true, None);
-        let got = semantic(&wired, json!({"scope": "umbrella"})).await;
-        let mut expected = semantic(&base_ctx, json!({"scope": "umbrella"})).await;
-        expected["hints"]["scope_store"] = json!("old_catalog");
-        expected["hints"]["not_opted_in"] = json!(["beta"]);
-        assert_eq!(got, expected);
-        assert!(got.get("semantic_coverage").is_none(), "{got}");
-        assert!(sa.inner.knn_ks().is_empty(), "no member store is asked");
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, true, None);
+        let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+        assert_eq!(rel_paths(&v), ["docs/a.md"], "{v}");
+        assert_eq!(repos(&v), ["alpha"], "{v}");
+        assert_eq!(v["hints"]["not_opted_in"], json!(["beta"]), "{v}");
+        assert!(v["hints"].get("scope_store").is_none(), "{v}");
+        assert!(v.get("partial").is_none(), "{v}");
+        assert!(
+            v["hints"].get("not_opted_in_hint").is_none(),
+            "a git repository without the ignore line gets no `git init` text: {v}"
+        );
+        assert!(!sa.inner.knn_ks().is_empty(), "the opted-in store is asked");
+        assert!(
+            sb.inner.knn_ks().is_empty(),
+            "the skipped store is not asked"
+        );
+    }
+
+    /// E7e-1 R5: a semantic umbrella call of members none of which has opted in is refused, and no
+    /// store is asked.
+    // mutation: answer from the old catalog when no member has opted in.
+    #[tokio::test]
+    async fn an_umbrella_semantic_find_of_unopted_members_refuses() {
+        use crate::librarian::tools::find_derived::find_derived_tests::member_not_opted_in;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = base_of(&tmp);
+        let roots = vec![
+            member_not_opted_in(&base, "alpha", "alpha"),
+            member_not_opted_in(&base, "beta", "beta"),
+        ];
+        let (sa, sb) = (Double::l2(), Double::l2());
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, true, None);
+
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "umbrella"}))
+            .await
+            .expect_err("an umbrella of members that have not opted in is refused");
+        let msg = err
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("recoverable")
+            .message;
+        assert!(
+            msg.contains("has not opted in")
+                && msg.contains(crate::librarian::derived::guard::IGNORE_LINE),
+            "{msg}"
+        );
+        assert!(sa.inner.knn_ks().is_empty() && sb.inner.knn_ks().is_empty());
     }
 
     /// Review Focus 1: a member whose store holds another model's dimension is named in the

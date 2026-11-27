@@ -1981,108 +1981,133 @@ async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_ea
     }
 }
 
-/// E4b2-R9: one member that has not opted in sends the WHOLE call to the old catalog, which says
-/// so (`scope_store`) and names the member by its repo name: pages never mix stores.
-// mutation: let the not-opted-in member through to the derived path (skip it, or read the others
-// derived); drop either hint.
+/// E7e-1 R1, R5: a member that has not opted in is skipped, not read from the old catalog: the page
+/// holds the documents of the opted-in members only, `hints.not_opted_in` names the member, the
+/// response is not `partial`, and the old catalog's row of the skipped member is not listed.
+// mutation: send the whole call to the old catalog when a member has not opted in; list the
+// member's documents; drop `not_opted_in`; mark the page `partial`.
 #[tokio::test]
-async fn find_scope_umbrella_with_one_repo_not_opted_in_reads_the_old_catalog_and_says_so() {
+async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let beta = member(&base, "beta-dir", "beta", &[("docs/b.md", PLAN)]);
+    let gamma = member_not_opted_in(&base, "gamma-dir", "gamma");
+    let ctx = umbrella_ctx(
+        in_umbrella(&alpha),
+        &[&alpha, &beta, &gamma],
+        &[old_row(&gamma, "docs/old-only.md", "Old only")],
+        true,
+    );
+
+    for scope in ["umbrella", "all"] {
+        let v = found(&ctx, json!({"scope": scope})).await;
+        assert_eq!(
+            repo_paths(&v).into_iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from([at("alpha", "docs/plan.md"), at("beta", "docs/b.md")]),
+            "{scope}: the documents of the two opted-in members, from their derived indexes: {v}"
+        );
+        assert_eq!(v["count"], 2, "{scope}: {v}");
+        assert_eq!(
+            v["hints"]["not_opted_in"],
+            json!(["gamma"]),
+            "{scope}: named by its committed repo name: {v}"
+        );
+        assert!(
+            v["hints"].get("scope_store").is_none(),
+            "{scope}: the page is the derived store's: {v}"
+        );
+        assert!(v.get("partial").is_none(), "{scope}: {v}");
+        assert!(
+            v["hints"].get("not_opted_in_hint").is_none(),
+            "{scope}: a git repository without the ignore line gets no `git init` text: {v}"
+        );
+        assert!(
+            !v["hints"].to_string().contains(&*base.to_string_lossy()),
+            "{scope}: no hint names an absolute path: {v}"
+        );
+    }
+}
+
+/// E7e-1 R5: when no member of the scope has opted in, the call is refused with the read refusal
+/// (what, why, where instead), before the old catalog is read.
+// mutation: answer from the old catalog when `checkouts` is empty; refuse with another text.
+#[tokio::test]
+async fn an_umbrella_of_unopted_members_refuses() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let beta = member_not_opted_in(&base, "beta-dir", "beta");
+    let gamma = member_not_opted_in(&base, "gamma-dir", "gamma");
+    let ctx = umbrella_ctx(
+        in_umbrella(&beta),
+        &[&beta, &gamma],
+        &[old_row(&gamma, "docs/old-only.md", "Old only")],
+        true,
+    );
+
+    let err = find(&ctx, json!({"scope": "umbrella"}))
+        .await
+        .expect_err("an umbrella of members that have not opted in is refused");
+    let message = err
+        .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+        .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
+        .message;
+    assert!(
+        message.contains("has not opted in")
+            && message.contains("derived index")
+            && message.contains(crate::librarian::derived::guard::IGNORE_LINE)
+            && !message.contains('\n'),
+        "what, why and where instead, on one line: {message}"
+    );
+    assert!(
+        !message.contains(&*base.to_string_lossy()),
+        "no absolute path: {message}"
+    );
+}
+
+/// E7e-1 R5: a member with no git repository is skipped and named by its directory name, and
+/// `not_opted_in_hint` tells that member to `git init`; a member that has git but has not opted
+/// in is named in `not_opted_in` and is not told to.
+// mutation: drop a no-git member from `not_opted_in`; name it by a path; never emit the hint;
+// emit the hint for every member that has not opted in.
+#[tokio::test]
+async fn a_member_with_no_git_is_named_with_the_git_init_hint() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let beta = member_not_opted_in(&base, "beta-dir", "beta");
-    let ctx = umbrella_ctx(
-        in_umbrella(&alpha),
-        &[&alpha, &beta],
-        &[old_row(&alpha, "docs/old-only.md", "Old only")],
-        true,
-    );
-
-    let v = found(&ctx, json!({"scope": "umbrella"})).await;
-    assert_eq!(
-        old_repo_paths(&v),
-        [old_at("-", &alpha, "docs/old-only.md")],
-        "the old catalog's rows, no derived document, no `repo`: {v}"
-    );
-    assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
-    assert_eq!(
-        v["hints"]["not_opted_in"],
-        json!(["beta"]),
-        "named by its committed repo name: {v}"
-    );
-    assert!(
-        v["hints"].get("not_opted_in_hint").is_none(),
-        "a git repository without the ignore line gets no `git init` text: {v}"
-    );
-    assert!(v.get("partial").is_none(), "{v}");
-}
-
-/// E4b2-R9: a member with no git repository is not opted in either: the call reads the old
-/// catalog, names the member by its directory name, and `not_opted_in_hint` suggests `git init`
-/// there.
-// mutation: drop a no-git member from `not_opted_in`; name it by a path; never emit the hint.
-#[tokio::test]
-async fn find_scope_umbrella_with_a_no_git_member_names_it_and_suggests_git_init() {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = base_of(&tmp);
-    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let notes = base.join("notes");
     std::fs::create_dir_all(notes.join("docs")).unwrap();
     std::fs::write(notes.join("docs/n.md"), PLAN).unwrap();
     let ctx = umbrella_ctx(
         in_umbrella(&alpha),
-        &[&alpha, &notes],
+        &[&alpha, &beta, &notes],
         &[old_row(&notes, "docs/n.md", "Notes")],
         true,
     );
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(
-        old_repo_paths(&v),
-        [old_at("-", &notes, "docs/n.md")],
-        "{v}"
+        repo_paths(&v),
+        [at("alpha", "docs/plan.md")],
+        "the opted-in member only: {v}"
     );
-    assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
-    assert_eq!(v["hints"]["not_opted_in"], json!(["notes"]), "{v}");
-    let hint = v["hints"]["not_opted_in_hint"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no `not_opted_in_hint`: {v}"));
-    assert!(
-        hint.contains("`notes`") && hint.contains("git init"),
-        "names the no-git member and suggests `git init`: {hint}"
-    );
-    assert!(
-        !v["hints"].to_string().contains(&*base.to_string_lossy()),
-        "no hint names an absolute path: {v}"
-    );
-}
-/// E4b2-R9: with a no-git member and a git member that has not opted in, `not_opted_in` names
-/// both, and the `git init` hint names only the one with no git.
-// mutation: emit the hint for every not-opted-in member; list only the no-git names in
-// `not_opted_in`.
-#[tokio::test]
-async fn find_scope_umbrella_suggests_git_init_only_for_the_members_with_no_git() {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = base_of(&tmp);
-    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
-    let beta = member_not_opted_in(&base, "beta-dir", "beta");
-    let notes = base.join("notes");
-    std::fs::create_dir_all(&notes).unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &notes], &[], true);
-
-    let v = found(&ctx, json!({"scope": "umbrella"})).await;
-    assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
+    assert!(v["hints"].get("scope_store").is_none(), "{v}");
     assert_eq!(v["hints"]["not_opted_in"], json!(["beta", "notes"]), "{v}");
     let hint = v["hints"]["not_opted_in_hint"]
         .as_str()
         .unwrap_or_else(|| panic!("no `not_opted_in_hint`: {v}"));
     assert!(
-        hint.contains("`notes`") && hint.contains("git init"),
-        "{hint}"
+        hint.contains("`notes`") && hint.contains("git init") && !hint.contains('\n'),
+        "names the no-git member and suggests `git init`, on one line: {hint}"
     );
     assert!(
         !hint.contains("beta"),
         "a member that has git is not told to run `git init`: {hint}"
+    );
+    assert!(
+        !v["hints"].to_string().contains(&*base.to_string_lossy()),
+        "no hint names an absolute path: {v}"
     );
 }
 

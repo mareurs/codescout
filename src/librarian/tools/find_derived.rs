@@ -271,13 +271,13 @@ impl FanoutNotes {
     }
 }
 
-/// Mark `response` as answered by the old catalog because members of its scope have not opted in
-/// to the derived read (E4b2-R9): `hints.scope_store = "old_catalog"`, `hints.not_opted_in` naming
-/// those members (`names`, by repo name; a member with no git by its directory name), and, when
-/// some of them have no git repository at all (`no_git`), `hints.not_opted_in_hint` telling them
-/// to run `git init`. `find` and `workspace_state_at` say it alike.
-pub(super) fn mark_old_catalog(response: &mut Value, names: &[String], no_git: &[String]) {
-    response["hints"]["scope_store"] = json!("old_catalog");
+/// Name in `response` the members of an umbrella scope that were left out of the page because they
+/// have not opted in to the derived read (E7e-1 R5): `hints.not_opted_in` names them (`names`, by
+/// repo name; a member with no git by its directory name) and, when some of them have no git
+/// repository at all (`no_git`), `hints.not_opted_in_hint` is one line naming those and telling
+/// them to run `git init`. Sets no `scope_store` and no `partial`: the page is the derived
+/// store's. `find` and `workspace_state_at` say it alike.
+pub(super) fn mark_skipped_members(response: &mut Value, names: &[String], no_git: &[String]) {
     response["hints"]["not_opted_in"] = json!(names);
     if !no_git.is_empty() {
         let listed = no_git
@@ -285,10 +285,11 @@ pub(super) fn mark_old_catalog(response: &mut Value, names: &[String], no_git: &
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
+        let line = crate::librarian::derived::guard::IGNORE_LINE;
         response["hints"]["not_opted_in_hint"] = json!(format!(
-            "these umbrella members have no git repository, so they cannot opt in to the \
-             derived read and this umbrella is answered from the old catalog: {listed}. Run \
-             `git init` in each and commit its files to make it a git checkout."
+            "these umbrella members have no git repository, so they have not opted in to the \
+             derived read and this answer leaves them out: {listed}. Run `git init` in each, then \
+             commit the line `{line}` in its `.gitignore`."
         ));
     }
 }

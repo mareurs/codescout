@@ -989,22 +989,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         None
     };
     // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call of
-    // a context that reads derived reads the indexes of the umbrella's member checkouts, when every
-    // one of them has opted in. One that has not (no git, an unborn `HEAD`, no committed ignore
-    // line) sends the whole call to the old catalog, which the response says, naming those
-    // members: pages never mix stores.
+    // a context that reads derived reads the indexes of the umbrella's member checkouts that have
+    // opted in. A member that has not (no git, an unborn `HEAD`, no committed ignore line) is
+    // skipped and named in the response (E7e-1 R5); with no member opted in the call is refused.
     // E5c-R1: a semantic call reads them too, through the members' vector stores, when the context
-    // has a derived vector store and an embedder; the same rule sends it to the old catalog when a
-    // member has not opted in.
+    // has a derived vector store and an embedder; the same rule applies.
     let umbrella_semantic =
         semantic_vec.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some();
-    let (opted_in_members, not_opted_in) =
+    let (opted_in_members, skipped_members) =
         if matches!(effective_scope, Scope::Umbrella | Scope::All)
             && (a.semantic.is_none() || umbrella_semantic)
         {
             match super::scope::derived_members(ctx, effective_scope)? {
-                Some(members) if members.not_opted_in.is_empty() => (Some(members), None),
-                Some(members) => (None, Some((members.not_opted_in, members.no_git))),
+                Some(members) if members.checkouts.is_empty() => {
+                    return Err(super::read_refusal(ctx));
+                }
+                Some(members) => {
+                    let skipped = (!members.not_opted_in.is_empty())
+                        .then(|| (members.not_opted_in.clone(), members.no_git.clone()));
+                    (Some(members), skipped)
+                }
                 None => (None, None),
             }
         } else {
@@ -1665,11 +1669,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             );
         }
     }
-    // E4b2-R9: an umbrella answered by the old catalog because a member has not opted in says
-    // so, and names those members by repo name (a member with no git by its directory name). A
-    // member with no git repository at all is told to run `git init`.
-    if let Some((names, no_git)) = not_opted_in {
-        super::find_derived::mark_old_catalog(&mut response, &names, &no_git);
+    // E7e-1 R5: an umbrella answered without the members that have not opted in names them, by
+    // repo name (a member with no git by its directory name). A member with no git repository at
+    // all is told to run `git init`.
+    if let Some((names, no_git)) = skipped_members {
+        super::find_derived::mark_skipped_members(&mut response, &names, &no_git);
     }
     // E4b2-R10: a member left out of the page by the deadline or a failure makes the answer
     // partial, and the hints name those members and the scope the counts cover (negative results

@@ -164,11 +164,13 @@ pub enum DerivedSource {
 /// The current project, when a read of `ctx` comes from its checkout's derived index: `ctx` was
 /// built with [`DerivedSource::Checkout`], there is a current project, its `git_root` opens as a
 /// git repository, and the root `.gitignore` committed at `HEAD` has a line equal to
-/// [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4, E4a-R17). Otherwise `None`,
-/// and the call reads the old catalog: a repository that has not committed the line (no cutover
-/// has run there) has not opted in, and neither has one with an unborn `HEAD`, no `.gitignore` at
-/// `HEAD`, or one that is not UTF-8. A `git_root` with no repository at it (git2's `NotFound`;
-/// the repository is not searched for upward) is no checkout.
+/// [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4, E4a-R17). Otherwise `None`
+/// (a context that does not read derived, no project, or a checkout that has not opted in): a
+/// repository that has not committed the line (no cutover has run there) has not opted in, and
+/// neither has one with an unborn `HEAD`, no `.gitignore` at `HEAD`, or one that is not UTF-8. A
+/// `git_root` with no repository at it (git2's `NotFound`; the repository is not searched for
+/// upward) is no checkout. A read tells a checkout that has not opted in from the other two
+/// through [`derived_checkout_for_read`], which refuses it.
 ///
 /// The opt-in is the committed line, not what git ignores: libgit2's ignore rules also read the
 /// repository's `info/exclude` and the machine's global excludes, so two clones at one commit
@@ -716,12 +718,19 @@ pub(crate) fn derived_checkout_for_read(
         return Ok(Some(project));
     }
     if ctx.derived == DerivedSource::Checkout && ctx.current_project.is_some() {
-        return Err(LibrarianRecoverableError::new(not_opted_in_refusal(
-            project_has_no_repository(ctx),
-            "reads come from its derived index",
-        )));
+        return Err(read_refusal(ctx));
     }
     Ok(None)
+}
+
+/// The refusal of a read that has no checkout to read: the one text of a read of a checkout that
+/// has not opted in ([`derived_checkout_for_read`]), and of an umbrella read none of whose members
+/// has opted in. A project with no git repository gets the `git init` form.
+pub(crate) fn read_refusal(ctx: &ToolContext) -> anyhow::Error {
+    LibrarianRecoverableError::new(not_opted_in_refusal(
+        project_has_no_repository(ctx),
+        "reads come from its derived index",
+    ))
 }
 
 /// What, why and where instead of a checkout that has not opted in: `goes` says why the verb needs
