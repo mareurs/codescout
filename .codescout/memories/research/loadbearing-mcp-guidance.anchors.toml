@@ -7,8 +7,8 @@ hash = "8ba97c10171fae3ee7657cb9f025e68edc214025e6327a0558ef8f6440090e07"
 
 [[anchors]]
 path = "src/librarian/tools/get.rs"
-hash = "c159f4d8187f83a8e588d3d3a7623899cf0e71825fed32af0060d72a2cdc572e"
+hash = "4ecf5c3d2dffde0d938d9a173623798dfdd320b6428c47968531aafd1004c608"
 
 [[anchors]]
-path = "src/tools/core/types.rs"
-hash = "90807ab791918d74c86b922098be8c1fc796537435d79868abca030d56d88eef"
+path = "src/tools/guide.rs"
+hash = "b4115e2e43fcb6a952ef0630c3aac86cc14f453ba1b59285a0e0bf5970f03dc6"
