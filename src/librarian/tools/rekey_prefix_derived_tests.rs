@@ -269,7 +269,10 @@ async fn a_citer_of_the_old_prefix_in_another_document_is_refused_and_named() {
 
     for force in [false, true] {
         let text = refusal(rekey(&ctx, "T", "SRI", force).await);
-        assert!(text.contains("`[[other]]`"), "names the citer: {text}");
+        assert!(
+            text.contains("`docs/trackers/other.md`"),
+            "names the citer by its path: {text}"
+        );
         assert!(text.contains("`T`"), "names the prefix: {text}");
         assert_names_no_path(&[text], &[root.as_path()]);
     }
@@ -277,6 +280,139 @@ async fn a_citer_of_the_old_prefix_in_another_document_is_refused_and_named() {
     assert_eq!(read(&root, LEDGER), ledger);
     assert_eq!(read(&root, OTHER), other);
     assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
+}
+
+/// A citer whose file name is no key is named by its path below the git root, directory included,
+/// not by a bare file name that other directories may share.
+///
+/// Oracle: the refusal text. Mutation: label the citer by `document_label` and the text holds
+/// `Bad_Name.md` without `docs/trackers/`.
+#[tokio::test]
+async fn a_citer_whose_name_is_no_key_is_named_by_its_path() {
+    let ledger = ledger_text(false);
+    let citer = other_text("**Cites:** [[ledger:T-14]]");
+    let (_tmp, root) = opted_in(&[
+        (LEDGER, ledger.as_str()),
+        ("docs/trackers/Bad_Name.md", citer.as_str()),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let text = refusal(rekey(&ctx, "T", "SRI", false).await);
+
+    assert!(text.contains("`docs/trackers/Bad_Name.md`"), "{text}");
+}
+
+/// The citer scan fails closed: a candidate that is on disk but whose text cannot be read (here
+/// not UTF-8) may hold a citation, so the documents that cite the ledger are unknown and the call
+/// refuses, in a preview as in an apply. The refusal names the file by its path below the git root,
+/// no absolute path, and nothing is written.
+///
+/// Oracle: the refusal text and the bytes of the ledger and the sidecar. Mutation: skip a candidate
+/// whose read fails (`let Ok(text) = door.text(..) else { continue }`) and the call returns Ok.
+#[tokio::test]
+async fn a_candidate_that_is_not_utf8_refuses_the_rekey_and_names_it() {
+    let sidecar = sidecar_text("^T-\\d+$");
+    let ledger = ledger_text(true);
+    let (_tmp, root) = opted_in(&[(LEDGER, ledger.as_str()), (SIDECAR, sidecar.as_str())]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let rel = "docs/trackers/binary.md";
+    std::fs::write(root.join(rel), [0xff_u8, 0xfe, b'[', b'[', b'l']).unwrap();
+    let (ledger_before, sidecar_before) = (read(&root, LEDGER), read(&root, SIDECAR));
+    let snapshot = catalog_snapshot(&ctx, &root);
+
+    for force in [false, true] {
+        let text = refusal(rekey(&ctx, "T", "SRI", force).await);
+        assert!(text.contains(&format!("`{rel}`")), "force={force}: {text}");
+        assert!(text.contains("Nothing has been written"), "{text}");
+        assert_names_no_path(&[text], &[root.as_path()]);
+    }
+
+    assert_eq!(read(&root, LEDGER), ledger_before);
+    assert_eq!(read(&root, SIDECAR), sidecar_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
+}
+
+/// The scan itself: a candidate whose mode denies the read is named too, and a long list is cut
+/// after five names and a count. (Through the tool, a file the process cannot open is refused
+/// earlier, when the derived index reads the checkout; the scan is the second line.)
+///
+/// Oracle: the returned refusal. Mutation: skip a candidate whose read fails and this returns Ok.
+#[cfg(unix)]
+#[test]
+fn the_scan_names_a_candidate_whose_mode_denies_the_read_and_caps_the_list() {
+    use std::os::unix::fs::PermissionsExt;
+    let ledger = ledger_text(false);
+    let (_tmp, root) = opted_in(&[(LEDGER, ledger.as_str())]);
+    let project = plain(&root);
+    let mut locked = Vec::new();
+    for n in 0..7 {
+        let rel = format!("docs/trackers/locked{n}.md");
+        let file = root.join(&rel);
+        std::fs::write(&file, other_text("No citations here.")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        locked.push(file);
+    }
+    struct Restore(Vec<std::path::PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for f in &self.0 {
+                let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644));
+            }
+        }
+    }
+    let _restore = Restore(locked.clone());
+    // A process that may read anyway (root) cannot make a file unreadable by its mode.
+    if std::fs::read(&locked[0]).is_ok() {
+        return;
+    }
+
+    let err = super::rekey_prefix::citers_of(
+        std::slice::from_ref(&root),
+        &project,
+        LEDGER,
+        "ledger",
+        "T",
+    )
+    .expect_err("the scan must refuse");
+
+    assert!(
+        err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+        "a refusal is recoverable: {err:#}"
+    );
+    let text = format!("{err:#}");
+    assert!(text.contains("`docs/trackers/locked0.md`"), "{text}");
+    assert!(text.contains("`docs/trackers/locked4.md`"), "{text}");
+    assert!(!text.contains("locked5"), "the list is cut: {text}");
+    assert!(text.contains("and 2 more"), "{text}");
+    assert!(text.contains("Nothing has been written"), "{text}");
+    assert_names_no_path(&[text], &[root.as_path()]);
+}
+
+/// A candidate the read door refuses (a link out of the repository) is no document of the index,
+/// and a listed file that is gone from disk holds nothing: neither blocks the call.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_or_a_deleted_candidate_does_not_block_the_rekey() {
+    let ledger = ledger_text(false);
+    let other = other_text("No citations here.");
+    let (_tmp, root) = opted_in(&[
+        (LEDGER, ledger.as_str()),
+        (OTHER, other.as_str()),
+        ("docs/trackers/gone.md", other.as_str()),
+    ]);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("target.md"), "[[ledger:T-14]]\n").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("target.md"),
+        root.join("docs/trackers/escape.md"),
+    )
+    .unwrap();
+    std::fs::remove_file(root.join("docs/trackers/gone.md")).unwrap();
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    rekey(&ctx, "T", "SRI", true).await.unwrap();
+
+    assert!(read(&root, LEDGER).contains("## SRI-14 — later"));
 }
 
 #[tokio::test]
@@ -395,6 +531,71 @@ async fn a_schema_that_still_holds_the_old_prefix_is_refused() {
         "^TX-\\d+$",
         "the pattern of another namespace is left as written"
     );
+}
+
+/// R7, the pattern the regex engine cannot compile: ECMA-only syntax (a lookahead) pins `T-` all the
+/// same, so the call refuses it with the hand-fix hint instead of leaving it on the old prefix.
+///
+/// Oracle: the refusal text. Mutation: return false when the pattern does not compile and the
+/// call is Ok.
+#[tokio::test]
+async fn a_schema_pattern_the_engine_cannot_compile_that_pins_the_old_prefix_is_refused() {
+    let pattern = "^(?!X)T-\\d+$";
+    let sidecar = sidecar_text(pattern);
+    let (_tmp, root, ctx) = checkout(true, Some(&sidecar), "No citations here.");
+    let (ledger, sidecar_before) = (read(&root, LEDGER), read(&root, SIDECAR));
+
+    for force in [false, true] {
+        let text = refusal(rekey(&ctx, "T", "SRI", force).await);
+        assert!(text.contains(pattern), "names the pattern: {text}");
+        assert!(text.contains("by hand"), "the hand-fix hint: {text}");
+        assert_names_no_path(&[text], &[root.as_path()]);
+    }
+
+    assert_eq!(read(&root, LEDGER), ledger);
+    assert_eq!(read(&root, SIDECAR), sidecar_before);
+}
+
+/// An Ok preview promises the apply, and the write replaces the file atomically, which needs write
+/// permission on the file's directory: a writable ledger in a read-only directory is refused in the
+/// preview as in the apply, naming the directory below the git root, and nothing is written.
+///
+/// Oracle: the refusal text and the bytes of the ledger and the sidecar. Mutation: drop the
+/// directory check from `refuse_unwritable` and the preview is Ok while the apply fails.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_read_only_directory_is_refused_in_the_preview_as_in_the_apply() {
+    use std::os::unix::fs::PermissionsExt;
+    let sidecar = sidecar_text("^T-\\d+$");
+    let (_tmp, root, ctx) = checkout(true, Some(&sidecar), "No citations here.");
+    let dir = root.join("docs/trackers");
+    let (ledger, sidecar_before) = (read(&root, LEDGER), read(&root, SIDECAR));
+    struct Restore(std::path::PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let _restore = Restore(dir.clone());
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // A process that may create a file there anyway (root) cannot show the refusal.
+    if std::fs::write(dir.join(".probe"), "x").is_ok() {
+        let _ = std::fs::remove_file(dir.join(".probe"));
+        return;
+    }
+
+    for force in [false, true] {
+        let text = refusal(rekey(&ctx, "T", "SRI", force).await);
+        assert!(
+            text.contains("`docs/trackers`"),
+            "names the directory: {text}"
+        );
+        assert!(text.contains("Nothing has been written"), "{text}");
+        assert_names_no_path(&[text], &[root.as_path()]);
+    }
+
+    assert_eq!(read(&root, LEDGER), ledger);
+    assert_eq!(read(&root, SIDECAR), sidecar_before);
 }
 
 /// A declared sidecar that is a symbolic link, or whose declared path leaves the repository, is

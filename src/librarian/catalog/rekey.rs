@@ -360,8 +360,8 @@ pub(crate) fn rekey_sidecar(
 /// Collect the `pattern` strings of `v`, recursively, that accept an entry id of `from_prefix` and
 /// reject the same id of `to_prefix`: the old namespace still pinned after a rewrite. Judged by
 /// asking the pattern, so a spelling no textual rule anticipates is caught, and a pattern of
-/// another namespace (`^TX-\d+$`) or one that accepts both is not. A pattern that is no regular
-/// expression is not an id pattern.
+/// another namespace (`^TX-\d+$`) or one that accepts both is not. A pattern the regex engine
+/// cannot compile is judged by its text (see [`pins_the_old_prefix`]).
 fn patterns_on_the_old_prefix(
     v: &Value,
     from_prefix: &str,
@@ -391,10 +391,12 @@ fn patterns_on_the_old_prefix(
 }
 
 /// Whether `pattern` accepts `<from>-<n>` and rejects `<to>-<n>` for one of three tails: bare,
-/// two-digit and zero-padded.
+/// two-digit and zero-padded. A pattern the `regex` crate cannot compile (ECMA-only syntax, such
+/// as a lookahead or a backreference) cannot be asked, so it is judged by its text: it pins the
+/// old prefix when it holds `<from>-`.
 fn pins_the_old_prefix(pattern: &str, from_prefix: &str, to_prefix: &str) -> bool {
     let Ok(re) = Regex::new(pattern) else {
-        return false;
+        return pattern.contains(&format!("{from_prefix}-"));
     };
     ["1", "12", "001"].iter().any(|n| {
         re.is_match(&format!("{from_prefix}-{n}")) && !re.is_match(&format!("{to_prefix}-{n}"))

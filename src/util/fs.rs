@@ -860,6 +860,43 @@ pub(crate) fn refuse_unwritable_existing(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Ask whether the directory that holds `path` admits a replace of `path`, without writing
+/// anything: [`atomic_write`] stages a file beside the target and renames it over, which needs write
+/// and search permission on that directory, whatever the target's own mode. The pair of
+/// [`refuse_unwritable_existing`], which asks the file. Returns the OS error of the refusal
+/// (`EACCES`, `EROFS`).
+///
+/// **Limits.** The answer is the kernel's for this process's effective user, so root is admitted
+/// except on a read-only mount. The check and the replace are two steps. A path with no parent
+/// component, and a non-Unix target, are admitted.
+pub(crate) fn refuse_unwritable_parent(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) else {
+            return Ok(());
+        };
+        let dir = std::ffi::CString::new(dir.as_os_str().as_bytes())
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        // SAFETY: `dir` is a NUL-terminated string that outlives the call; `faccessat` reads it and
+        // writes nothing.
+        let rc = unsafe {
+            libc::faccessat(
+                libc::AT_FDCWD,
+                dir.as_ptr(),
+                libc::W_OK | libc::X_OK,
+                libc::AT_EACCESS,
+            )
+        };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// Write UTF-8 content to a file, creating parent directories as needed.
 /// Uses atomic write-then-rename to prevent corruption on crash.
 pub fn write_utf8(path: &Path, content: &str) -> Result<()> {

@@ -4244,6 +4244,8 @@ mod redesign_invariants {
                 "history_grafted",
                 "vectors_refiled",
                 "inbound_id_citations",
+                "action=\"graft\"",
+                "\"action\": \"graft\"",
             ] {
                 assert!(
                     !body.contains(phrase),

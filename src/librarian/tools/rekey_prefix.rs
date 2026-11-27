@@ -50,7 +50,9 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// The refusals: the same prefix, a target another ledger owns or the token grammar cannot cite, a
 /// target the ledger already declares, an unclosed code fence, a declared sidecar that cannot be
 /// read or whose schema still pins the old prefix after the rewrite, a ledger or sidecar the write
-/// door would refuse, and another document that cites an entry of the old prefix.
+/// door would refuse (including one whose directory cannot be written, which the replace needs),
+/// a document of the key space that cannot be read (it may hold a citation), and another document
+/// that cites an entry of the old prefix.
 ///
 /// The sidecar is written first and the ledger second, so a failure between the two leaves a state
 /// the same call repeats from: the sidecar already moved, the ledger still holding the old prefix.
@@ -187,7 +189,11 @@ async fn plan(
                 format!(
                     "rekey_prefix: grammar citations of this ledger's `{}` entries remain in {}",
                     a.from,
-                    citers.join(", ")
+                    citers
+                        .iter()
+                        .map(|p| format!("`{p}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
                 format!(
                     "Each of those documents holds a `[[{key}:{}-N]]` citation of an entry that \
@@ -289,8 +295,10 @@ fn plan_sidecar(
 }
 
 /// The write door's refusals for `path`, raised before the first write so a preview promises them:
-/// a link, a path that leaves the repository, and a file the process cannot write. A path that does
-/// not exist yet is not refused here (a rekey writes none that is absent). `shown` names the file.
+/// a link, a path that leaves the repository, a file the process cannot write, and a directory in
+/// which it cannot replace the file (the write stages a file beside the target and renames it over,
+/// which needs write permission on the directory). A path that does not exist yet is not refused
+/// here (a rekey writes none that is absent). `shown` names the file.
 fn refuse_unwritable(
     roots: &[std::path::PathBuf],
     path: &std::path::Path,
@@ -305,22 +313,40 @@ fn refuse_unwritable(
                 "Nothing has been written. Make the file writable, then repeat the call.",
             )
         })?;
+        crate::util::fs::refuse_unwritable_parent(path).map_err(|e| {
+            let dir = match std::path::Path::new(shown).parent() {
+                Some(dir) if !dir.as_os_str().is_empty() => {
+                    format!("its directory `{}`", dir.display())
+                }
+                _ => "the repository root".to_owned(),
+            };
+            LibrarianRecoverableError::with_hint(
+                format!(
+                    "rekey_prefix: `{shown}` cannot be replaced, because {dir} cannot be \
+                     written ({:?})",
+                    e.kind()
+                ),
+                "Nothing has been written. Make that directory writable, then repeat the call.",
+            )
+        })?;
     }
     Ok(())
 }
 
 /// The documents, other than the ledger `ledger_shown` keyed `ledger_key`, that cite one of its
 /// `<from>-N` entries in the citation grammar (`[[key:T-3]]`, qualified by a repository or not),
-/// each named by [`document_label`](crate::librarian::catalog::dual_write::document_label), in
-/// name order.
+/// each named by its path below the git root, in name order.
 ///
 /// The candidates are every markdown file of the checkout that lies in the key space, whatever its
 /// name (a file whose name is no valid key holds no key but can still cite one), and the committed
-/// entry files of a box: the listing `doc(move)` rewrites key citations over. A file that cannot be
-/// read as text cannot hold a citation the grammar parses, and is not a citer. A rekey moves this
-/// ledger's ids and its own text, never another document's, so a grammar citation in a citer would
-/// keep naming an entry the ledger no longer defines.
-fn citers_of(
+/// entry files of a box: the listing `doc(move)` rewrites key citations over. The scan fails
+/// closed: a candidate that is on disk but whose text cannot be read (a mode that denies it, text
+/// that is not UTF-8, a read error) may hold a citation, so the call refuses and names those files.
+/// A listed file that is gone from disk, and a candidate the read door refuses (a link out of its
+/// repository, a path on the deny-list), are not documents of the index and are skipped. A rekey
+/// moves this ledger's ids and its own text, never another document's, so a grammar citation in a
+/// citer would keep naming an entry the ledger no longer defines.
+pub(super) fn citers_of(
     roots: &[std::path::PathBuf],
     project: &crate::librarian::current_project::CurrentProject,
     ledger_shown: &str,
@@ -329,6 +355,9 @@ fn citers_of(
 ) -> Result<Vec<String>> {
     use crate::librarian::identity::grammar::{extract, Reference};
     use crate::librarian::identity::key_space;
+    use crate::librarian::read_door::ReadError;
+    /// The unreadable files a refusal names; the rest are counted.
+    const NAMED: usize = 5;
     let unknown = |what: &str| {
         LibrarianRecoverableError::with_hint(
             format!(
@@ -344,11 +373,17 @@ fn citers_of(
         .map_err(|_| unknown("the files of the checkout cannot be listed"))?;
 
     let door = crate::librarian::read_door::ReadDoor::new(roots.to_vec());
-    let mut labels = std::collections::BTreeSet::new();
+    let mut citers = std::collections::BTreeSet::new();
+    let mut unreadable: Vec<&str> = Vec::new();
     for path in listed.iter().filter(|p| p.as_str() != ledger_shown) {
-        let full = root.join(path);
-        let Ok(text) = door.text(&full) else {
-            continue;
+        let text = match door.text(&root.join(path)) {
+            Ok(text) => text,
+            Err(ReadError::Refused(_)) => continue,
+            Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(ReadError::Io(_)) => {
+                unreadable.push(path);
+                continue;
+            }
         };
         if !text.contains(ledger_key) {
             continue;
@@ -362,8 +397,30 @@ fn citers_of(
             )
         });
         if cites_the_ledger {
-            labels.insert(crate::librarian::catalog::dual_write::document_label(&full));
+            citers.insert(path.clone());
         }
     }
-    Ok(labels.into_iter().collect())
+    if !unreadable.is_empty() {
+        let mut named: Vec<String> = unreadable
+            .iter()
+            .take(NAMED)
+            .map(|p| format!("`{p}`"))
+            .collect();
+        if unreadable.len() > NAMED {
+            named.push(format!("and {} more", unreadable.len() - NAMED));
+        }
+        return Err(LibrarianRecoverableError::with_hint(
+            format!(
+                "rekey_prefix: {} cannot be read, so the documents that cite `{ledger_shown}` \
+                 are unknown",
+                named.join(", ")
+            ),
+            format!(
+                "Nothing has been written. Make them readable or list them under `exclude` in \
+                 {}, then repeat the call.",
+                key_space::KEY_SPACE_FILE_REL
+            ),
+        ));
+    }
+    Ok(citers.into_iter().collect())
 }
