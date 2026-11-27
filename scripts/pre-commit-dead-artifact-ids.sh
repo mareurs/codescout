@@ -50,6 +50,13 @@ cd "$root" || exit 0
 # capped to `med` by `scan_code_comments` and would never reach the band this refuses —
 # including them would cost time to find nothing.
 staged="$(git diff --cached --name-only --diff-filter=ACMR -- '*.md' 2>/dev/null)"
+# Mid-merge, the staged diff against HEAD also carries every file the other parent
+# changed, which is already history there. Audit only the files that differ from
+# MERGE_HEAD too: the committer's own resolutions.
+if [ -n "$staged" ] && git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+    theirs="$(git diff --cached --name-only --diff-filter=ACMR MERGE_HEAD -- '*.md' 2>/dev/null)"
+    staged="$(comm -12 <(printf '%s\n' "$staged" | sort) <(printf '%s\n' "$theirs" | sort))"
+fi
 [ -n "$staged" ] || exit 0
 
 # DEGRADE OPEN AND LOUDLY, the rule the rest of this hook applies: a guard whose absence
