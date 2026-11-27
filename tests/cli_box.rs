@@ -11498,8 +11498,14 @@ fn migrate_dry_run_writes_nothing_and_lists_every_move() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
+    // Two collections and no mapping: the line says that `--mapping` groups them, and how.
+    assert!(
+        lines.first().is_some_and(|l| l.starts_with(
+            "mapping: none (every collection becomes a box of one); --mapping <file> groups them: "
+        )),
+        "{stdout}"
+    );
     for want in [
-        "mapping: none (every collection becomes a box of one)",
         "move docs/trackers/ledgers/bugs -> docs/boxes/bugs/bugs (4 file(s))",
         "move docs/trackers/streams/recon -> docs/boxes/recon/recon (2 file(s))",
         "readme docs/boxes/bugs/bugs/readme.md: lifetime ledger",
