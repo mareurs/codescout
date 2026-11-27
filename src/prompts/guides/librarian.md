@@ -147,7 +147,11 @@ the schema lists; an unknown key is refused with the valid ones.
 ## librarian(action=...) — Reference
 <!-- serves: librarian.reindex, librarian.link_scan, librarian.doctor, librarian.audit_doc_refs, librarian.context, librarian.tracker_design, librarian.legibility_scan, librarian.audit_log -->
 
-A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitignore`.
+A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitignore`. A read of a
+checkout that has not, by a `doc` read or a `librarian` action other than `doctor`, `status`,
+`reindex` and `audit_log`, is refused with that line to commit (`git init` first when there is no
+repository). At `umbrella` and `all` scope `find` and `workspace_state_at` read the members that
+have opted in, name the others in `hints.not_opted_in`, and refuse when none has.
 
 | Action | What it does |
 |--------|-------------|

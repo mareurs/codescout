@@ -1061,10 +1061,10 @@ fn not_run_summary(result: &Value) -> Option<String> {
     ))
 }
 
-/// The member checkouts a `doctor` report served from somewhere other than their derived index
-/// (`summary.served`, E4d-R16): each by name and source (`old_catalog`, `pending`, `failed`), so
-/// a buffered report still says which counts read the old catalog. Silent when `served` is
-/// absent (the old path) or every member was served from its index.
+/// The member checkouts a `doctor` report did not serve from their derived index
+/// (`summary.served`, E4d-R16): each by name and source (`not_opted_in`, `pending`, `failed`), so
+/// a buffered report still says which counts lack it. Silent when `served` is absent (the old
+/// path) or every member was served from its index.
 fn served_summary(result: &Value) -> Option<String> {
     let entries = result.get("summary")?.get("served")?.as_array()?;
     let source = |e: &Value| {
@@ -1085,7 +1085,7 @@ fn served_summary(result: &Value) -> Option<String> {
         return None;
     }
     Some(format!(
-        "SERVED: {} of {} checkouts from their derived index; {} from the old catalog — see \
+        "SERVED: {} of {} checkouts from their derived index; not from it: {} — see \
          $.summary.served.",
         entries.len() - others.len(),
         entries.len(),
@@ -2534,8 +2534,8 @@ mod tests {
         }
     }
 
-    /// E4d-R16 in the buffered envelope: a doctor report that served a member checkout from the
-    /// old catalog (not opted in, pending or failed) names each such member and its source, and
+    /// E4d-R16 in the buffered envelope: a doctor report that did not serve a member checkout
+    /// from its index (not opted in, pending or failed) names each such member and its source, and
     /// counts the members served from their index; a report whose every member was served from
     /// its index, and the old path (no `served`), add nothing. A check two members did not run is
     /// named once in the `NOT RUN` line.
@@ -2555,7 +2555,7 @@ mod tests {
                 ],
                 "served": [
                     { "member": "alpha", "source": "derived" },
-                    { "member": "plugins", "source": "old_catalog" },
+                    { "member": "plugins", "source": "not_opted_in" },
                     { "member": "broken", "source": "failed" },
                     { "member": "slow", "source": "pending" },
                 ],
@@ -2569,8 +2569,8 @@ mod tests {
             .unwrap_or_else(|| panic!("no SERVED line: {summary}"));
         assert_eq!(
             served,
-            "SERVED: 1 of 4 checkouts from their derived index; plugins (old_catalog), broken \
-             (failed), slow (pending) from the old catalog — see $.summary.served."
+            "SERVED: 1 of 4 checkouts from their derived index; not from it: plugins (not_opted_in), \
+             broken (failed), slow (pending) — see $.summary.served."
         );
         let not_run = summary
             .lines()

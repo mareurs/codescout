@@ -4243,6 +4243,44 @@ mod redesign_invariants {
         }
     }
 
+    /// A read comes from the derived index, or is refused (E7e-1): no guide, tool description or
+    /// input schema names the old catalog as a source a call reports (`old_catalog`), says a
+    /// derived read keeps old rows (`rows kept`), names a `mixed umbrella`, or says a call answers
+    /// from the catalog when a member has not opted in. Whitespace is collapsed, so a line break
+    /// does not hide a phrase.
+    // mutation: put `answers from the catalog` or `old_catalog` back into librarian-runtime.md.
+    #[test]
+    fn no_guide_says_a_read_falls_back_to_the_old_catalog() {
+        let phrases = [
+            "old_catalog",
+            "rows kept",
+            "mixed umbrella",
+            "answers from the catalog",
+            "from the old catalog",
+        ];
+        let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        for &topic in crate::prompts::GUIDE_TOPICS {
+            let body = squash(crate::prompts::topic_body(topic).expect("guide registered"));
+            for phrase in phrases {
+                assert!(
+                    !body.contains(phrase),
+                    "guide '{topic}' says `{phrase}`: a read comes from the derived index or is \
+                     refused; it never falls back to the old catalog"
+                );
+            }
+        }
+        for tool in crate::librarian::tools::all_tools() {
+            let text = squash(&format!("{}\n{}", tool.description(), tool.input_schema()));
+            for phrase in phrases {
+                assert!(
+                    !text.contains(phrase),
+                    "the help of `{}` says `{phrase}`: a read never falls back to the old catalog",
+                    tool.name()
+                );
+            }
+        }
+    }
+
     /// `doc(action="move")` is a rename plus the citation rewrite: it mints no id, grafts no
     /// history, refiles no vectors, and its answer carries none of the fields of those steps. No
     /// guide may say otherwise, or name a field the answer does not have.

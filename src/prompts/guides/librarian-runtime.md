@@ -23,9 +23,8 @@ A call that reads a checkout's derived index reports neither `more_in_umbrella` 
 On a derived-index checkout, `doc(action="find", semantic=…)` at `project` or `repo` scope
 reads the checkout's own vectors, and the page carries `semantic_coverage: {embedded,
 chunks}`: while `embedded < chunks`, run `librarian(action="reindex")`. At `umbrella` and
-`all` it reads every member's store when every member has opted in
-(`semantic_coverage_members` names each one's coverage); otherwise the whole call answers
-from the catalog and says so. `status` shows derived progress as rows with
+`all` it reads the store of each member that has opted in (`semantic_coverage_members` names
+each one's coverage). `status` shows derived progress as rows with
 `"store": "derived"`.
 
 ## Writes round-trip
