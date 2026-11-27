@@ -1560,6 +1560,11 @@ mod tests {
         ];
         let (sa, sb) = (Double::l2(), Double::l2());
         let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, true, None);
+        ctx.catalog
+            .lock()
+            .conn
+            .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE catalog_meta;")
+            .unwrap();
 
         let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "umbrella"}))
             .await
@@ -1569,7 +1574,8 @@ mod tests {
             .expect("recoverable")
             .message;
         assert!(
-            msg.contains("has not opted in")
+            msg.contains("`umbrella` scope")
+                && msg.contains("`alpha`, `beta`")
                 && msg.contains(crate::librarian::derived::guard::IGNORE_LINE),
             "{msg}"
         );

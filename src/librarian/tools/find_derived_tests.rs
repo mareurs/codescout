@@ -2029,40 +2029,97 @@ async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
     }
 }
 
-/// E7e-1 R5: when no member of the scope has opted in, the call is refused with the read refusal
-/// (what, why, where instead), before the old catalog is read.
-// mutation: answer from the old catalog when `checkouts` is empty; refuse with another text.
+/// E7e-1 R5: when no member of the scope has opted in, the call is refused with the umbrella
+/// refusal: it names the scope, each member by name (a member with no git by its directory name,
+/// marked), the line to commit, and says to repeat the call. It comes before the old catalog is
+/// read: the catalog's tables are gone and the call still refuses, plain, `augmented` and at both
+/// scopes.
+// mutation: answer from the old catalog when `checkouts` is empty; refuse with the single-checkout
+// text; move the refusal below the catalog reads of `find::call`.
 #[tokio::test]
 async fn an_umbrella_of_unopted_members_refuses() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let beta = member_not_opted_in(&base, "beta-dir", "beta");
     let gamma = member_not_opted_in(&base, "gamma-dir", "gamma");
+    let notes = base.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
     let ctx = umbrella_ctx(
         in_umbrella(&beta),
-        &[&beta, &gamma],
+        &[&beta, &gamma, &notes],
         &[old_row(&gamma, "docs/old-only.md", "Old only")],
         true,
+    );
+    ctx.catalog
+        .lock()
+        .conn
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF; DROP TABLE catalog_meta; DROP TABLE artifact_augmentation;",
+        )
+        .unwrap();
+
+    for (scope, args) in [
+        ("umbrella", json!({"scope": "umbrella"})),
+        // `all` is aliased to the umbrella (`resolve_scope`), and the refusal says the scope it read.
+        ("umbrella", json!({"scope": "all"})),
+        ("umbrella", json!({"scope": "umbrella", "augmented": true})),
+    ] {
+        let err = find(&ctx, args.clone())
+            .await
+            .expect_err("an umbrella of members that have not opted in is refused");
+        let message = err
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
+            .message;
+        assert!(
+            message.contains(&format!("`{scope}` scope"))
+                && message.contains("`beta`, `gamma`, `notes` (no git repository)")
+                && message.contains("derived index")
+                && message.contains("git init")
+                && message.contains("repeat the call")
+                && message.contains(crate::librarian::derived::guard::IGNORE_LINE)
+                && !message.contains("this checkout")
+                && !message.contains('\n'),
+            "{args}: scope, members, remedy, on one line: {message}"
+        );
+        assert!(
+            !message.contains(&*base.to_string_lossy()),
+            "no absolute path: {message}"
+        );
+    }
+}
+
+/// E7e-1 I2: a member that is a non-git parent directory of the session's own opted-in checkout
+/// leaves no member opted in. The refusal does not say the session's checkout has not opted in
+/// (it has); it names the member and tells it to `git init`.
+// mutation: refuse with the single-checkout text ("this checkout has not opted in").
+#[tokio::test]
+async fn an_umbrella_whose_only_member_is_a_non_git_parent_of_the_opted_in_checkout_names_the_parent(
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let parent_name = base.file_name().unwrap().to_string_lossy().into_owned();
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&base], &[], true);
+    assert!(
+        derived_checkout(&ctx).unwrap().is_some(),
+        "precondition: the session's own checkout has opted in"
     );
 
     let err = find(&ctx, json!({"scope": "umbrella"}))
         .await
-        .expect_err("an umbrella of members that have not opted in is refused");
+        .expect_err("no member of the umbrella has opted in");
     let message = err
         .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
-        .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
+        .unwrap()
         .message;
     assert!(
-        message.contains("has not opted in")
-            && message.contains("derived index")
-            && message.contains(crate::librarian::derived::guard::IGNORE_LINE)
-            && !message.contains('\n'),
-        "what, why and where instead, on one line: {message}"
+        message.contains(&format!("`{parent_name}` (no git repository)"))
+            && message.contains("git init")
+            && !message.contains("this checkout"),
+        "{message}"
     );
-    assert!(
-        !message.contains(&*base.to_string_lossy()),
-        "no absolute path: {message}"
-    );
+    assert!(!message.contains(&*base.to_string_lossy()), "{message}");
 }
 
 /// E7e-1 R5: a member with no git repository is skipped and named by its directory name, and

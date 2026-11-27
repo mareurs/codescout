@@ -135,7 +135,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             }
             Scope::Umbrella | Scope::All => match derived_members(ctx, scope)? {
                 Some(members) if members.checkouts.is_empty() => {
-                    return Err(super::read_refusal(ctx));
+                    let name = if scope == Scope::All {
+                        "all"
+                    } else {
+                        "umbrella"
+                    };
+                    return Err(super::umbrella_refusal(name, &members));
                 }
                 Some(members) => {
                     let mut response =
@@ -2191,9 +2196,12 @@ mod tests {
             .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
             .message;
         assert!(
-            msg.contains("has not opted in")
+            msg.contains("`umbrella` scope")
+                && msg.contains("`beta`, `gamma`")
                 && msg.contains("derived index")
+                && msg.contains("repeat the call")
                 && msg.contains(crate::librarian::derived::guard::IGNORE_LINE)
+                && !msg.contains("this checkout")
                 && !msg.contains('\n'),
             "{msg}"
         );

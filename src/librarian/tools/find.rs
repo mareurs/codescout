@@ -843,6 +843,39 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         None
     };
 
+    // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call of
+    // a context that reads derived reads the indexes of the umbrella's member checkouts that have
+    // opted in. A member that has not (no git, an unborn `HEAD`, no committed ignore line) is
+    // skipped and named in the response (E7e-1 R5); with no member opted in the call is refused.
+    // E5c-R1: a semantic call reads them too, through the members' vector stores, when the context
+    // has a derived vector store and an embedder; the same rule applies. Decided here, before
+    // the old catalog is read and the query embedded: it reads `workspace.toml` and git only.
+    let umbrella_semantic =
+        a.semantic.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some();
+    let (opted_in_members, skipped_members) =
+        if matches!(effective_scope, Scope::Umbrella | Scope::All)
+            && (a.semantic.is_none() || umbrella_semantic)
+        {
+            match super::scope::derived_members(ctx, effective_scope)? {
+                Some(members) if members.checkouts.is_empty() => {
+                    let name = if effective_scope == Scope::All {
+                        "all"
+                    } else {
+                        "umbrella"
+                    };
+                    return Err(super::umbrella_refusal(name, &members));
+                }
+                Some(members) => {
+                    let skipped = (!members.not_opted_in.is_empty())
+                        .then(|| (members.not_opted_in.clone(), members.no_git.clone()));
+                    (Some(members), skipped)
+                }
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+
     // Grace-period visibility cutoff: rows missing (deleted/moved off-disk) at or
     // before this cutoff are hidden from listing/search (but not from `get`/`doctor`).
     // Computed once so every count/find/summary in this call agrees on one cutoff.
@@ -988,32 +1021,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     } else {
         None
     };
-    // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call of
-    // a context that reads derived reads the indexes of the umbrella's member checkouts that have
-    // opted in. A member that has not (no git, an unborn `HEAD`, no committed ignore line) is
-    // skipped and named in the response (E7e-1 R5); with no member opted in the call is refused.
-    // E5c-R1: a semantic call reads them too, through the members' vector stores, when the context
-    // has a derived vector store and an embedder; the same rule applies.
-    let umbrella_semantic =
-        semantic_vec.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some();
-    let (opted_in_members, skipped_members) =
-        if matches!(effective_scope, Scope::Umbrella | Scope::All)
-            && (a.semantic.is_none() || umbrella_semantic)
-        {
-            match super::scope::derived_members(ctx, effective_scope)? {
-                Some(members) if members.checkouts.is_empty() => {
-                    return Err(super::read_refusal(ctx));
-                }
-                Some(members) => {
-                    let skipped = (!members.not_opted_in.is_empty())
-                        .then(|| (members.not_opted_in.clone(), members.no_git.clone()));
-                    (Some(members), skipped)
-                }
-                None => (None, None),
-            }
-        } else {
-            (None, None)
-        };
     let (derived_members, semantic_members) = if a.semantic.is_some() {
         (None, opted_in_members)
     } else {

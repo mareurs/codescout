@@ -733,6 +733,38 @@ pub(crate) fn read_refusal(ctx: &ToolContext) -> anyhow::Error {
     ))
 }
 
+/// The refusal of an umbrella read none of whose members has opted in (`members.checkouts` is
+/// empty): what (no member of the `scope` has opted in), why (reads come from the derived index),
+/// where instead (commit the line in each member's `.gitignore`, `git init` first for a member
+/// with no git repository at its path), and the members by [`scope::Members::not_opted_in`] name,
+/// never by path. The same members and names `mark_skipped_members` reports on a page.
+pub(crate) fn umbrella_refusal(scope: &str, members: &scope::Members) -> anyhow::Error {
+    if members.not_opted_in.is_empty() {
+        return LibrarianRecoverableError::new(format!(
+            "the `{scope}` scope has no member checkout, so `doc` reads have no derived index to \
+             come from"
+        ));
+    }
+    let line = crate::librarian::derived::guard::IGNORE_LINE;
+    let listed = members
+        .not_opted_in
+        .iter()
+        .map(|name| {
+            if members.no_git.contains(name) {
+                format!("`{name}` (no git repository)")
+            } else {
+                format!("`{name}`")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    LibrarianRecoverableError::new(format!(
+        "no member of the `{scope}` scope has opted in to the derived index, and `doc` reads come \
+         from it; commit the line `{line}` in the `.gitignore` of each member (run `git init` \
+         first where there is no git repository), then repeat the call: {listed}"
+    ))
+}
+
 /// What, why and where instead of a checkout that has not opted in: `goes` says why the verb needs
 /// the derived index (the write twin's and the read twin's text differ only here). A project with
 /// no git repository at its git root (`no_repository`) is told to `git init` first: there is no
