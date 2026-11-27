@@ -252,8 +252,14 @@ fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refu
         RewriteVerb::Close => (&["status", "text", "reason"], "status, text (or reason)"),
     };
     if let Some(other) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+        let hint = match verb {
+            RewriteVerb::Close => {
+                ". To supply a reason, use `--text reason -` and put the reason on stdin"
+            }
+            _ => "",
+        };
         return Err(Refusal::new(format!(
-            "`{other}` is not a key of `{}`; the keys are: {keys}",
+            "`{other}` is not a key of `{}`; the keys are: {keys}{hint}",
             verb.name()
         )));
     }
@@ -2102,6 +2108,11 @@ mod tests {
                 &["cache", "{\"status\": 3}"],
                 "",
                 "`status` must be a string",
+            ),
+            (
+                &["cache", "done", "--text", "probe finished", "-"],
+                "",
+                "use `--text reason -` and put the reason on stdin",
             ),
             // The status is given twice, and so is the reason.
             (
