@@ -28,7 +28,7 @@ DISPATCH_TOOLS = {"Agent", "Task"}
 SHELL_TOOLS = {"run_command", "Bash"}
 CONSEQ_CMD = r"\bgit\s+(commit|push|reset|rebase|checkout|stash|clean)\b|\brm\s+-|\bcargo\s+rb\b|\brb\.sh\b"
 CATALOG_TOOLS = {"doc", "memory"}
-CATALOG_WRITE_ACTIONS = {"create", "update", "move", "delete", "link", "append_entry", "update_entry",
+CATALOG_WRITE_ACTIONS = {"create", "update", "move", "delete", "graft", "link", "append_entry", "update_entry",
                          "rekey_prefix", "event_create", "augment", "write", "remember", "forget"}
 REASONS = ("claim_marker", "end_turn", "edit", "git_or_rm_or_release", "dispatch", "catalog_write", "handback")
 
