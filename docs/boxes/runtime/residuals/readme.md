@@ -37,7 +37,7 @@ statuses:
 
 # Residuals
 
-The working record of the ledger refactoring: what is open after each step, what we measured, what we found, the scripts that measured, and the calls made. It gives the evaluation of the whole refactoring its data, so no step ends with a list that lives only in a chat.
+The working record of the ledger refactoring: what is open after each step, what we measured, what we found, the scripts that measured, and the calls made. It is the data of the refactoring's evaluation: no step ends with a list that lives only in a chat.
 
 ## Directions
 
@@ -59,10 +59,10 @@ One entry per fact.
 
 ## Verbs
 
-- `measure-usage`: counts, in this checkout's `usage.db`, the `doc` actions called through MCP and the runs of `codescout py`, `codescout call doc` and `codescout box`, and files the result as a measurement. `--dry-run` prints it and files nothing.
+- `measure-usage`: files the `doc` and `codescout` call counts of `usage.db` as a measurement. `--dry-run` files nothing.
 
 ## Rules
 
-- Write in English. A bug in codescout also gets a file in `docs/issues/`; link it from the entry.
-- An entry is an interpretation, not a law. It records what someone saw at one time, and the tree may have moved since. Before you act on an entry, verify each of its claims at the bytes (the code, the tool output, the number). If a claim does not hold, say so in the entry and do not force the fix.
+- Write in English.
+- An entry is an interpretation, not a law: the tree may have moved since it was written. Before you act on an entry, verify each of its claims at the bytes (the code, the tool output, the number). If a claim does not hold, say so in the entry and do not force the fix.
 - This collection ends when its `exit_when` holds.
