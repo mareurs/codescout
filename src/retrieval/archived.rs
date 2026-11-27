@@ -4,6 +4,26 @@
 //! directory named `archive`. The rule reads the stored path only, so it always
 //! matches the file's current location. It needs no payload field and no reindex.
 
+/// Which archived paths may contribute to a search page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArchiveMode {
+    #[default]
+    Exclude,
+    Only,
+    Include,
+}
+
+impl ArchiveMode {
+    pub(super) fn allows(self, path: &str) -> bool {
+        match self {
+            Self::Exclude => !is_archived_path(path),
+            Self::Only => is_archived_path(path),
+            Self::Include => true,
+        }
+    }
+}
+
 /// True when `file_path` (forward-slashed, project-relative) is a markdown file
 /// with a directory segment equal to `archive`. Source files never count: a
 /// crate may hold a module named `archive`.

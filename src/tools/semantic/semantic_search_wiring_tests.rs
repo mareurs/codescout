@@ -168,6 +168,8 @@ enum Index {
     /// `FLOOD` archived chunks at the query vector and one live chunk away from it:
     /// every window of a `limit=1` query holds archived chunks only.
     Flood,
+    /// Higher-ranked live chunks before one archived match.
+    LiveBeforeArchive(usize),
 }
 
 /// Run the real tool body from `root` with main's chunks in the store.
@@ -185,6 +187,12 @@ async fn run(fx: &Fixture, root: &Path, extra: Value, index: Index) -> Value {
                 seed(&store, &format!("docs/archive/a{i}.md"), "markdown").await;
             }
             seed_with(&store, LIVE, "rust", vec![0.0, 1.0, 0.0]).await;
+        }
+        Index::LiveBeforeArchive(count) => {
+            for i in 0..count {
+                seed(&store, &format!("src/live{i}.rs"), "rust").await;
+            }
+            seed_with(&store, ARCHIVED, "markdown", vec![0.0, 1.0, 0.0]).await;
         }
     }
     let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
@@ -228,7 +236,7 @@ async fn worktree_without_a_delta_index_hides_archived_and_changed_chunks() {
     assert!(out["hidden_archived"].as_u64().unwrap() >= 1, "{out}");
     assert_eq!(
         out["include_archived_hint"],
-        "pass include_archived=true to include them"
+        "pass archived=\"include\" to include them"
     );
 }
 
@@ -242,6 +250,66 @@ async fn include_archived_true_reaches_the_search_through_the_tool() {
     assert!(got.contains(&ARCHIVED.to_string()), "{out}");
     assert!(!got.contains(&CHANGED.to_string()), "{out}");
     assert!(out.get("hidden_archived").is_none(), "{out}");
+    assert_eq!(out["archived"], "include", "{out}");
+}
+
+#[tokio::test]
+async fn archive_filter_selects_live_or_archived_documents() {
+    let fx = linked_worktree_with_main_index();
+    for (archived, mode, expected) in [
+        ("only", "code", vec![ARCHIVED]),
+        ("include", "full", vec![ARCHIVED, LIVE]),
+        ("exclude", "full", vec![LIVE]),
+    ] {
+        let out = search(
+            &fx,
+            json!({ "archived": archived, "mode": mode, "include_archived": true }),
+        )
+        .await;
+        let mut got = files(&out);
+        got.sort();
+        let mut expected = expected.into_iter().map(str::to_string).collect::<Vec<_>>();
+        expected.sort();
+        assert_eq!(got, expected, "{out}");
+        assert_eq!(out["archived"], archived, "{out}");
+    }
+}
+
+#[tokio::test]
+async fn archive_only_refetches_past_higher_ranked_live_hits() {
+    let fx = linked_worktree_with_main_index();
+    let out = run(
+        &fx,
+        &fx.main,
+        json!({ "archived": "only", "mode": "code", "limit": 2 }),
+        Index::LiveBeforeArchive(5),
+    )
+    .await;
+    assert_eq!(files(&out), vec![ARCHIVED.to_string()], "{out}");
+    assert_eq!(out["truncated"], false, "{out}");
+}
+
+#[tokio::test]
+async fn archive_only_reports_truncation_when_live_hits_fill_every_window() {
+    let fx = linked_worktree_with_main_index();
+    let out = run(
+        &fx,
+        &fx.main,
+        json!({ "archived": "only", "limit": 1 }),
+        Index::LiveBeforeArchive(FLOOD),
+    )
+    .await;
+    assert!(files(&out).is_empty(), "{out}");
+    assert_eq!(out["archived"], "only", "{out}");
+    assert_eq!(out["truncated"], true, "{out}");
+    assert!(out.get("hidden_archived").is_none(), "{out}");
+    assert!(
+        out["truncated_hint"]
+            .as_str()
+            .unwrap()
+            .contains("Live chunks filled"),
+        "{out}"
+    );
 }
 
 #[tokio::test]

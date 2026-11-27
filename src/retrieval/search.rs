@@ -1,5 +1,6 @@
 use anyhow::Result;
 
+use crate::retrieval::archived::ArchiveMode;
 use crate::retrieval::client::RetrievalClient;
 
 /// Should `search_in` run the cross-encoder rerank step?
@@ -49,10 +50,8 @@ pub struct SearchOpts {
     /// the lite store). Set by worktree search to paths the worktree changed;
     /// empty = no filter.
     pub exclude_paths: Vec<String>,
-    /// Keep chunks of archived documents (see [`crate::retrieval::archived`]).
-    /// Default `false`: `search_in` drops them and counts them in
-    /// [`SearchPage::hidden_archived`].
-    pub include_archived: bool,
+    /// Which archived paths may contribute to this page.
+    pub archived: ArchiveMode,
 }
 
 impl SearchOpts {
@@ -63,7 +62,7 @@ impl SearchOpts {
             rerank: true,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
-            include_archived: false,
+            archived: ArchiveMode::Exclude,
         }
     }
 }
@@ -76,7 +75,7 @@ impl Default for SearchOpts {
             rerank: true,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
-            include_archived: false,
+            archived: ArchiveMode::Exclude,
         }
     }
 }
@@ -85,12 +84,9 @@ impl Default for SearchOpts {
 #[derive(Debug, Clone)]
 pub struct SearchPage {
     pub hits: Vec<Hit>,
-    /// Archived hits dropped from the last fetch. Always 0 when
-    /// [`SearchOpts::include_archived`] is set.
+    /// Archived hits that would have affected the page in `Exclude` mode.
     pub hidden_archived: usize,
-    /// The page is short and the store may hold live results the refetch rounds did not
-    /// reach: archived chunks filled every window. Always false when
-    /// [`SearchOpts::include_archived`] is set.
+    /// The page is short and the bounded refetch did not reach all eligible hits.
     pub more_unseen: bool,
 }
 
@@ -195,10 +191,8 @@ impl RetrievalClient {
         let mut timer = crate::perf::PhaseTimer::start("semantic_search");
         let q = self.embedder.embed_one(query).await?;
         timer.lap("embed");
-        // Archived hits are dropped before the page is cut, so a page of archived
-        // documents cannot push live results out of it. When the drop leaves the
-        // page short and the store may hold more, fetch again with twice the
-        // candidates, at most `ARCHIVED_REFETCH_ROUNDS` times.
+        // Apply the path filter before paging. If filtering leaves a short page, widen
+        // the search window while the store may have more candidates.
         let mut fetch = opts.overfetch;
         let mut round = 0;
         let (candidates, hidden_archived, more_unseen) = loop {
@@ -235,36 +229,30 @@ impl RetrievalClient {
                         .await?
                 }
             };
-            if opts.include_archived {
+            if opts.archived == ArchiveMode::Include {
                 break (fetched, 0, false);
             }
-            // A store that returned fewer rows than asked holds nothing more.
             let exhausted = fetched.len() < fetch;
-            // `hidden` counts the archived hits that ranked above the last hit of the
-            // page: those displaced a live result. Archived hits below it would change
-            // nothing, so `include_archived=true` would not alter the page.
-            let mut kept: Vec<Hit> = Vec::new();
-            let (mut archived_total, mut hidden) = (0usize, 0usize);
-            for h in fetched {
-                if crate::retrieval::archived::is_archived_path(&h.file_path) {
-                    archived_total += 1;
-                    if kept.len() < opts.limit {
-                        hidden += 1;
-                    }
-                } else {
-                    kept.push(h);
+            let mut kept = Vec::new();
+            let mut hidden = 0;
+            for hit in fetched {
+                if opts.archived.allows(&hit.file_path) {
+                    kept.push(hit);
+                } else if kept.len() < opts.limit {
+                    // Only skipped hits ahead of the page cutoff could change this page.
+                    hidden += 1;
                 }
             }
-            // With nothing archived in the window, another fetch cannot change the page.
-            if kept.len() >= opts.limit
-                || exhausted
-                || archived_total == 0
-                || round >= ARCHIVED_REFETCH_ROUNDS
-            {
-                let more_unseen = kept.len() < opts.limit && !exhausted && archived_total > 0;
+            let more_unseen = kept.len() < opts.limit && !exhausted && hidden > 0;
+            if !more_unseen || round >= ARCHIVED_REFETCH_ROUNDS {
+                let hidden_archived = if opts.archived == ArchiveMode::Exclude {
+                    hidden
+                } else {
+                    0
+                };
                 break (
                     rerank_pool(kept, opts.overfetch, opts.limit),
-                    hidden,
+                    hidden_archived,
                     more_unseen,
                 );
             }
@@ -1045,7 +1033,7 @@ mod archived_filter_tests {
     async fn include_archived_keeps_every_hit() {
         let c = client(CannedStore::new(live_archive_live()));
         let opts = SearchOpts {
-            include_archived: true,
+            archived: ArchiveMode::Include,
             ..SearchOpts::new(3)
         };
         let page = c.search_code("p", "q", opts).await.unwrap();

@@ -39,7 +39,7 @@ asynchronous** — it returns immediately with `status: "started"`; poll
 
 ## `semantic_search`
 
-**Purpose:** Find code by natural language description or code snippet. Returns
+**Purpose:** Find code and documentation by natural language description or code snippet. Returns
 ranked chunks with file path and line range.
 
 **Parameters** — mirrors `SemanticSearch::input_schema` in
@@ -53,15 +53,17 @@ ranked chunks with file path and line range.
 | `offset` | integer | no | `0` | Skip this many results (for pagination) |
 | `scope` | string | no | `"project"` | `"project"`, `"libraries"` for all libraries, `"lib:<name>"` for one, `"all"` for everything |
 | `include_memories` | boolean | no | `false` | Also search semantic memories |
-| `include_archived` | boolean | no | `false` | Also return chunks of archived documents (markdown under an `archive/` directory). Hidden by default |
-| `mode` | string | no | `"code"` | `"code"` **excludes markdown chunks** — best for finding implementations. `"full"` includes all indexed content (code + docs). |
+| `archived` | string | no | `"exclude"` | Select `"exclude"`, `"only"`, or `"include"` for Markdown files under an `archive/` directory. |
+| `mode` | string | no | `"code"` | `"code"` searches source. `"full"` searches source and documentation. `archived="only"` searches Markdown in either mode. |
 | `project_id` | string | no | — | Filter to a workspace sub-project id. Result `file_path`s are relative to the root `read_file` resolves against, not the sub-project, so they feed `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...` from a sibling member, and member-relative when the call is pinned to the member (`workspace=<member root>`) or the session is focused on it. |
 
-Two parameter names are easy to get wrong:
+Use `archived="only"` to search just the archive. Use `archived="include"` with
+`mode="full"` to search live and archived documents together. Calls with
+`include_archived=true` select `include` when `archived` is omitted.
 
-- **`mode` defaults to `"code"`, which excludes docs.** If you search for a
-  concept that lives in markdown and get nothing, that is why — pass
-  `mode: "full"`.
+Two parameter details are easy to get wrong:
+
+- **`mode` defaults to `"code"`.** To search live Markdown, pass `mode="full"`.
 - **The project filter is `project_id`, not `project`.** There is no `project`
   parameter on this tool, and an unknown key is ignored rather than rejected, so
   passing `project` silently searches unfiltered. (`memory` *does* accept
@@ -90,6 +92,7 @@ Two parameter names are easy to get wrong:
     }
   ],
   "total": 1,
+  "archived": "exclude",
   "truncated": false
 }
 ```
@@ -115,10 +118,11 @@ hits from the retrieval stack. Memory hits carry their own source value when
 |---|---|---|
 | `results` | always | The ranked hits |
 | `total` | always | Number of results **in this page**, not the corpus match count |
-| `truncated` | always | `true` when the page filled `limit` |
-| `truncated_hint` | when `truncated` | Advice to raise `limit`, or the note that archived chunks filled the search window so live results may be missing |
-| `hidden_archived` | when above 0 | Number of chunks of archived documents the query left out |
-| `include_archived_hint` | when `hidden_archived` is set | Says to pass `include_archived=true` to include them |
+| `archived` | always | The archive filter applied to this query |
+| `truncated` | always | `true` when the page fills `limit` or eligible hits may lie past the bounded search window |
+| `truncated_hint` | when `truncated` | Advice to raise `limit` or narrow the query |
+| `hidden_archived` | when above 0 | Archived hits skipped ahead of the page cutoff in `exclude` mode |
+| `include_archived_hint` | when `hidden_archived` is set | Suggests `archived="include"` |
 
 `truncated` exists because KNN over a large index almost always has more relevant
 chunks behind a full page — without it, `total` reads as "this is everything."

@@ -3887,7 +3887,7 @@ mod tests {
             rerank: false,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
-            include_archived: false,
+            archived: Default::default(),
         };
         let found = client
             .search_code("lib:mylib", "lunar_flux", search.clone())

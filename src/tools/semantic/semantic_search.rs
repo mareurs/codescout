@@ -2,6 +2,7 @@
 
 use super::super::format::overflow_head;
 use super::super::{parse_bool_param, Tool, ToolContext};
+use crate::retrieval::archived::ArchiveMode;
 use serde_json::{json, Value};
 
 /// Map a `RetrievalClient::from_env` error into what `SemanticSearch::call`
@@ -421,21 +422,26 @@ pub(crate) fn apply_approximate_note(out: &mut Value, plan: &ApproximateMainPlan
     out["approximate_note"] = serde_json::json!(plan.note);
 }
 
-/// Tells the caller how many chunks of archived documents the query left out.
-/// Sets `hidden_archived` and `include_archived_hint` only when the count is above 0.
-/// `more_unseen` (the page is short because archived chunks filled every search window)
-/// marks the page `truncated`: a short page would otherwise read as the complete answer.
-pub(crate) fn apply_archived_note(out: &mut Value, hidden: usize, more_unseen: bool) {
-    if hidden == 0 {
-        return;
+/// Report the selected archive filter and any shortfall from the bounded search.
+pub(crate) fn apply_archived_note(
+    out: &mut Value,
+    archived: ArchiveMode,
+    hidden: usize,
+    more_unseen: bool,
+) {
+    out["archived"] = json!(archived);
+    if hidden > 0 {
+        out["hidden_archived"] = json!(hidden);
+        out["include_archived_hint"] = json!("pass archived=\"include\" to include them");
     }
-    out["hidden_archived"] = serde_json::json!(hidden);
-    out["include_archived_hint"] = serde_json::json!("pass include_archived=true to include them");
     if more_unseen {
-        out["truncated"] = serde_json::json!(true);
-        out["truncated_hint"] = serde_json::json!(
-            "archived chunks filled the search window, so live results may be missing; narrow the query or raise `limit`"
-        );
+        out["truncated"] = json!(true);
+        let hint = if archived == ArchiveMode::Only {
+            "Live chunks filled the search window. Narrow the query or raise `limit` to reach more archived results."
+        } else {
+            "archived chunks filled the search window, so live results may be missing. Narrow the query or raise `limit`."
+        };
+        out["truncated_hint"] = json!(hint);
     }
 }
 
@@ -677,9 +683,9 @@ impl Tool for SemanticSearch {
                  - `limit`: number of results (default 10). Raise to 20-30 for broad concepts.\n\
                  - `scope`: `\"project\"` (default), `\"libraries\"`, `\"all\"`, or `\"lib:<name>\"`.\n\
                  - `include_memories=true`: also search semantic memories.\n\
-                 - `include_archived=true`: also return chunks of archived documents (markdown under an\n\
-                   `archive/` directory). They are hidden by default; `hidden_archived` and\n\
-                   `include_archived_hint` in the response say when some were left out.\n\
+                 - `archived`: `exclude` (default), `only`, or `include` for Markdown under `archive/`.\n\
+                   `only` searches Markdown even in code mode. Use `mode=\"full\"` with `include` for live and archived documents.\n\
+                   `include_archived=true` is an alias for `include` when `archived` is omitted.\n\
                  - `project_id`: filter to a specific workspace sub-project. Result `file_path`s are\n\
                    relative to the root `read_file` resolves against, not the sub-project, so they feed\n\
                    `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...`\n\
@@ -742,7 +748,7 @@ impl Tool for SemanticSearch {
                     ]
                 },
                 "include_memories": { "type": "boolean", "default": false, "description": "Also search semantic memories." },
-                "include_archived": { "type": "boolean", "default": false, "description": "Also return chunks of archived documents (markdown under an `archive/` directory). Hidden by default." },
+                "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Filter Markdown under archive/. 'only' searches Markdown even in code mode. 'include' allows archives in full mode." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
                 "mode": { "type": "string", "enum": ["code", "full"], "default": "code", "description": "'code' (default) excludes markdown chunks — best for finding implementations. 'full' includes all indexed content (code + docs)." }
             }
@@ -771,10 +777,25 @@ pub(super) struct Prepared {
     limit: usize,
     limit_note: Option<String>,
     offset: usize,
+    archived: ArchiveMode,
     library_id: Option<String>,
     project_id: String,
     root: Option<std::path::PathBuf>,
     backend: crate::retrieval::code_store::VectorBackend,
+}
+
+fn resolve_archive_mode(input: &Value) -> anyhow::Result<ArchiveMode> {
+    match input.get("archived") {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| {
+            crate::tools::RecoverableError::with_hint(
+                "Invalid archived filter",
+                "Set archived to \"exclude\", \"only\", or \"include\".",
+            )
+            .into()
+        }),
+        None if parse_bool_param(&input["include_archived"]) => Ok(ArchiveMode::Include),
+        None => Ok(ArchiveMode::Exclude),
+    }
 }
 
 /// Parse and resolve the request. Reads no embedder or store, so a test can call it
@@ -791,6 +812,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
     super::detail_level::refuse_detail_level(input)?;
     let (limit, limit_note) = super::limit::resolve_limit(input)?;
     let offset = super::offset::resolve_offset(input, limit)?;
+    let archived = resolve_archive_mode(input)?;
 
     // Phase 7 (narrow): stack is the only retrieval backend for code search.
     // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
@@ -886,6 +908,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
         limit,
         limit_note,
         offset,
+        archived,
         library_id,
         project_id,
         root,
@@ -905,6 +928,7 @@ pub(super) async fn execute(
         limit,
         limit_note,
         offset,
+        archived,
         library_id,
         project_id,
         root,
@@ -915,12 +939,15 @@ pub(super) async fn execute(
         limit: limit + offset,
         overfetch: (limit + offset) * 2,
         rerank: true,
-        exclude_languages: match input.get("mode").and_then(|v| v.as_str()).unwrap_or("code") {
-            "full" => Vec::new(),
-            _ => vec!["markdown".to_string()],
+        exclude_languages: if archived == ArchiveMode::Only
+            || input["mode"].as_str() == Some("full")
+        {
+            Vec::new()
+        } else {
+            vec!["markdown".to_string()]
         },
         exclude_paths: Vec::new(),
-        include_archived: parse_bool_param(&input["include_archived"]),
+        archived,
     };
     if let Some(p) = ctx.progress.as_ref() {
         p.report_text("searching").await;
@@ -1046,7 +1073,7 @@ pub(super) async fn execute(
                         out["limit_note"] = serde_json::json!(note);
                     }
                     apply_approximate_note(&mut out, &plan);
-                    apply_archived_note(&mut out, hidden_archived, more_unseen);
+                    apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
                     if let Some(note) = index_skip_note(root.as_deref()) {
                         out["index_degraded_note"] = serde_json::json!(note);
                     }
@@ -1060,6 +1087,7 @@ pub(super) async fn execute(
                 no_index_cause,
             ) {
                 let mut out = search_response(&[], limit);
+                apply_archived_note(&mut out, archived, 0, false);
                 out["hint"] = serde_json::json!(hint);
                 if let Some(note) = &limit_note {
                     out["limit_note"] = serde_json::json!(note);
@@ -1146,7 +1174,7 @@ pub(super) async fn execute(
                 out["limit_note"] = serde_json::json!(note);
             }
             apply_worktree_plan_notes(&mut out, &plan);
-            apply_archived_note(&mut out, hidden_archived, more_unseen);
+            apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
             if let Some(note) = index_skip_note(root.as_deref()) {
                 out["index_degraded_note"] = serde_json::json!(note);
             }
@@ -1233,7 +1261,7 @@ pub(super) async fn execute(
     if let Some(note) = &limit_note {
         out["limit_note"] = serde_json::json!(note);
     }
-    apply_archived_note(&mut out, hidden_archived, more_unseen);
+    apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
     Ok(out)
 }
 
@@ -1500,6 +1528,9 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
     //    merely exceeds the hard cap silently drops every one of them along
     //    with the rows -- see `format_semantic_search_keeps_state_fields_above_the_truncation_cap`.
     let mut state_lines = String::new();
+    if let Some(mode) = val["archived"].as_str().filter(|mode| *mode != "exclude") {
+        state_lines.push_str(&format!("\n\n  Archive filter is `{mode}`."));
+    }
     for (field, label) in [
         ("hint", "Hint"),
         ("worktree_state_warning", "Warning"),
@@ -2366,7 +2397,7 @@ mod worktree_search_tests {
             rerank: false,
             exclude_languages: vec!["markdown".to_string()],
             exclude_paths: Vec::new(),
-            include_archived: false,
+            archived: ArchiveMode::Exclude,
         };
         let plan = ApproximateMainPlan {
             exclude: vec!["a.rs".into(), "dir/b.rs".into()],
@@ -2382,22 +2413,25 @@ mod worktree_search_tests {
     }
 
     #[test]
-    fn approximate_main_opts_keeps_include_archived() {
+    fn approximate_main_opts_keeps_the_archive_filter() {
         let base = crate::retrieval::search::SearchOpts {
-            include_archived: true,
+            archived: ArchiveMode::Only,
             ..crate::retrieval::search::SearchOpts::new(10)
         };
         let plan = ApproximateMainPlan {
             exclude: vec!["a.rs".into()],
             note: "N".into(),
         };
-        assert!(approximate_main_opts(&base, &plan).include_archived);
+        assert_eq!(
+            approximate_main_opts(&base, &plan).archived,
+            ArchiveMode::Only
+        );
     }
 
     #[test]
-    fn worktree_search_opts_keeps_include_archived_on_both_sources() {
+    fn worktree_search_opts_keeps_the_archive_filter_on_both_sources() {
         let base = crate::retrieval::search::SearchOpts {
-            include_archived: true,
+            archived: ArchiveMode::Only,
             ..crate::retrieval::search::SearchOpts::new(10)
         };
         let dir = tempfile::tempdir().unwrap();
@@ -2413,14 +2447,16 @@ mod worktree_search_tests {
             true,
         );
         let (main_opts, delta_opts) = worktree_search_opts(&base, &plan);
-        assert!(main_opts.include_archived && delta_opts.include_archived);
+        assert_eq!(main_opts.archived, ArchiveMode::Only);
+        assert_eq!(delta_opts.archived, ArchiveMode::Only);
     }
 
     #[test]
-    fn semantic_search_schema_lists_include_archived() {
+    fn semantic_search_schema_lists_the_archive_modes() {
         let schema = SemanticSearch.input_schema();
         assert_eq!(
-            schema["properties"]["include_archived"]["type"], "boolean",
+            schema["properties"]["archived"]["enum"],
+            json!(["exclude", "only", "include"]),
             "{schema}"
         );
     }
@@ -2428,15 +2464,15 @@ mod worktree_search_tests {
     #[test]
     fn archived_note_is_added_only_when_something_was_hidden() {
         let mut none = serde_json::json!({"results": []});
-        apply_archived_note(&mut none, 0, true);
+        apply_archived_note(&mut none, ArchiveMode::Exclude, 0, false);
         assert!(none.get("hidden_archived").is_none(), "{none}");
         assert!(none.get("include_archived_hint").is_none(), "{none}");
 
         let mut some = serde_json::json!({"results": []});
-        apply_archived_note(&mut some, 3, false);
+        apply_archived_note(&mut some, ArchiveMode::Exclude, 3, false);
         assert_eq!(some["hidden_archived"], 3, "{some}");
         let hint = some["include_archived_hint"].as_str().unwrap();
-        assert_eq!(hint, "pass include_archived=true to include them");
+        assert_eq!(hint, "pass archived=\"include\" to include them");
         assert!(
             some.get("truncated").is_none(),
             "a full window is not truncation: {some}"
@@ -2444,7 +2480,7 @@ mod worktree_search_tests {
 
         // A short page whose rounds ran out must not read as complete.
         let mut short = serde_json::json!({"results": [], "total": 0, "truncated": false});
-        apply_archived_note(&mut short, 3, true);
+        apply_archived_note(&mut short, ArchiveMode::Exclude, 3, true);
         assert_eq!(short["truncated"], true, "{short}");
         assert!(
             short["truncated_hint"]
@@ -2453,18 +2489,25 @@ mod worktree_search_tests {
                 .contains("archived"),
             "{short}"
         );
-        // Nothing hidden: the flag alone changes nothing.
-        let mut quiet = serde_json::json!({"results": [], "truncated": false});
-        apply_archived_note(&mut quiet, 0, true);
-        assert_eq!(quiet["truncated"], false, "{quiet}");
+        let mut only = serde_json::json!({"results": [], "truncated": false});
+        apply_archived_note(&mut only, ArchiveMode::Only, 0, true);
+        assert_eq!(only["archived"], "only", "{only}");
+        assert_eq!(only["truncated"], true, "{only}");
+        assert!(only.get("hidden_archived").is_none(), "{only}");
+        let formatted = format_semantic_search(&only);
+        assert!(
+            formatted.contains("Archive filter is `only`"),
+            "{formatted}"
+        );
+        assert!(formatted.contains("Live chunks filled"), "{formatted}");
     }
 
     #[test]
     fn format_semantic_search_surfaces_the_archived_hint() {
         let mut val = serde_json::json!({"results": [], "total": 0});
-        apply_archived_note(&mut val, 2, false);
+        apply_archived_note(&mut val, ArchiveMode::Exclude, 2, false);
         let out = format_semantic_search(&val);
-        assert!(out.contains("include_archived=true"), "{out}");
+        assert!(out.contains("archived=\"include\""), "{out}");
     }
 
     #[test]
