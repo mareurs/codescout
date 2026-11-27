@@ -9,14 +9,14 @@
 use super::LibrarianRecoverableError;
 
 /// The refusal for a params write on `doc`, the `id` the caller passed. One line: what (the
-/// document keeps its entries in augmentation params, which codescout does not write), why it
-/// matters (the ledger must move), and where instead (a box). It names no absolute path.
+/// codescout does not write augmentation params, for an existing document or a new one), why it
+/// matters (an existing ledger must move), and where instead (a box). It names no absolute path.
 pub(super) fn params_write_refusal(doc: &str) -> LibrarianRecoverableError {
     LibrarianRecoverableError {
         message: format!(
-            "{doc} keeps its entries in augmentation params, which codescout does not write; \
-             move the ledger into a box with codescout trackers (the migrating-trackers skill), \
-             and record new entries in a box (codescout box <key> add)"
+            "{doc}: codescout does not write augmentation params; \
+             move an existing ledger into a box with codescout trackers (the migrating-trackers \
+             skill), and record new entries in a box (codescout box <key> add)"
         ),
         hint: None,
     }

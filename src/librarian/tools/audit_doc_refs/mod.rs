@@ -2439,7 +2439,7 @@ mod tests {
             .expect("the refusal is the answer");
         assert!(
             error.contains(
-                "docs/trackers/doc-ref-audit.md keeps its entries in augmentation params"
+                "docs/trackers/doc-ref-audit.md: codescout does not write augmentation params"
             ),
             "{error}"
         );
