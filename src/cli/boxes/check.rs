@@ -27,7 +27,7 @@ use super::files::file_report;
 use super::judge::judge_box;
 use super::names::{script, shadowed, target_name};
 use super::new::RESERVED_KEYS;
-use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
+use super::read::{clipped, clipped_to, flattened, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
@@ -495,12 +495,13 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
     text
 }
 
-/// `<label> (<n>):` and one `- <item>` line each; nothing for an empty list.
+/// `<label> (<n>):` and one `- <item>` line each, the item on one line (a line break in a reason
+/// or a name would start a line of its own); nothing for an empty list.
 fn push_list(text: &mut String, label: &str, list: &[String]) {
     if !list.is_empty() {
         text.push_str(&format!("{label} ({}):\n", list.len()));
         for item in list {
-            text.push_str(&format!("- {item}\n"));
+            text.push_str(&format!("- {}\n", flattened(item)));
         }
     }
 }
@@ -1190,6 +1191,36 @@ mod tests {
             "{:?}",
             f.problems
         );
+    }
+
+    // mutation: print a finding as it is, so a line break in it starts a line of its own.
+    #[test]
+    fn a_finding_whose_text_holds_a_line_break_is_printed_on_one_line() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/b/b/readme.md",
+            "---\ntitle: B\nlifetime: ledger\nentry_kinds: [bug]\nanchored_kinds: [bug]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+        );
+        r.write(
+            "docs/boxes/b/b/2026-11-01-gone.md",
+            &format!(
+                "---\nentry_kind: bug\ntitle: t\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\nanchors:\n- \"docs/gone.md#A\\nB sha256:{}\"\n---\nBody.\n",
+                "a".repeat(64)
+            ),
+        );
+        let f = findings(r.0.path(), "b").unwrap();
+        assert!(
+            f.problems.iter().any(|p| p.contains("#A\nB is gone")),
+            "the finding keeps its text: {:?}",
+            f.problems
+        );
+        let text = render_text(&f, None);
+        assert!(
+            text.lines()
+                .any(|l| l.starts_with("- ") && l.contains("#A B is gone")),
+            "{text}"
+        );
+        assert!(!text.lines().any(|l| l.starts_with("B is gone")), "{text}");
     }
 
     /// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.

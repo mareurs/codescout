@@ -95,8 +95,19 @@ pub(crate) fn clipped(text: &str) -> String {
 
 /// `text` on one line, as [`clipped`], and cut to `max` characters with `…`.
 pub(crate) fn clipped_to(text: &str, max: usize) -> String {
-    let flat: String = text
-        .chars()
+    let flat = flattened(text);
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let mut cut: String = flat.chars().take(max - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// `text` with every control character (newline and tab included) and the Unicode line and
+/// paragraph separators U+2028 and U+2029, which line-based readers split on, turned into a space.
+pub(crate) fn flattened(text: &str) -> String {
+    text.chars()
         .map(|c| {
             if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
                 ' '
@@ -104,13 +115,7 @@ pub(crate) fn clipped_to(text: &str, max: usize) -> String {
                 c
             }
         })
-        .collect();
-    if flat.chars().count() <= max {
-        return flat;
-    }
-    let mut cut: String = flat.chars().take(max - 1).collect();
-    cut.push('…');
-    cut
+        .collect()
 }
 
 /// `<path>: <reason>` of an unread file, on one line.
