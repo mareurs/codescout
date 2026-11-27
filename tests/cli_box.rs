@@ -1224,6 +1224,41 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
     }
 }
 
+#[test]
+fn a_markdown_file_in_a_scripts_folder_is_no_document_and_takes_no_key() {
+    let fx = fixture();
+    box_with_verb(&fx, "real", "print(1)\n");
+    for rel in [
+        "docs/boxes/l/l/scripts/readme.md",
+        "docs/boxes/l/scripts/README.md",
+        "docs/boxes/scripts/notes.md",
+    ] {
+        let p = fx.root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "# not a document\n").unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "scripts"]);
+    let out = boxed(&fx, &["l/l", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("no findings"), "{stdout}");
+    assert!(!stdout.contains("scripts/"), "{stdout}");
+    assert!(!stdout.contains("README"), "{stdout}");
+}
+
+#[test]
+fn a_box_or_a_collection_named_scripts_is_refused() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    for key in ["scripts/x", "x/scripts"] {
+        let out = boxed(&fx, &["new", "worklog", key, "--title", "T"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
+        assert!(shown.contains("scripts"), "{key}: {shown}");
+    }
+}
+
 const CARD_START: &str = "box core: the verbs every box has";
 const CORE_LINE: &str =
     "core: add check close decisions edit end find help list now promote reaffirm show supersede timeline (codescout box help)\n";
@@ -2555,15 +2590,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)",
+            "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the box name \"help\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)",
+            "the box name \"help\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the box name \"scratch\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)",
+            "the box name \"scratch\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -4283,7 +4318,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline); give another name",
+        "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline); give another name",
         "{v}"
     );
 }
@@ -5504,7 +5539,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the box name \"{key}\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)"
+                "NOT DONE — the box name \"{key}\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)"
             )),
             "{shown}"
         );
@@ -8034,7 +8069,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the box name \"flush\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)"
+            "NOT DONE — the box name \"flush\" is reserved (batched, decisions, flush, help, migrate, new, scratch, scripts, tests, timeline)"
         ),
         "{shown}"
     );

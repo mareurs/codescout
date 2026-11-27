@@ -202,7 +202,7 @@ fn rewrite_key_citations(
 ) -> KeyRewrite {
     use crate::librarian::identity::key::key_of;
     use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
-    use crate::librarian::lifecycle::layout::entry_files_of;
+    use crate::librarian::lifecycle::layout::is_box_support_path;
 
     let flat = |e: &anyhow::Error| format!("{e:#}").replace("; ", ", ");
     let old_raw = key_of(old_rel).ok();
@@ -278,7 +278,7 @@ fn rewrite_key_citations(
         if path.as_str() == old_rel
             || path.as_str() == new_rel
             || (moved.is_some() && root.join(path.as_str()).canonicalize().ok() == moved)
-            || entry_files_of(path).is_some()
+            || is_box_support_path(path)
         {
             continue;
         }

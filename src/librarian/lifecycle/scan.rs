@@ -17,7 +17,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use super::checks::{check, CheckPolicy, Finding};
-use super::layout::{entry_files_of, BOXES_DIR};
+use super::layout::{entry_files_of, in_scripts_folder, is_box_support_path, BOXES_DIR};
 use super::tree::{DocInput, LifecycleTree};
 use crate::librarian::read_door::{self, ReadError};
 use crate::util::git_env::GIT_REDIRECTING_ENV;
@@ -162,7 +162,7 @@ fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String
     // Entry files of a collection (`files/`, `.hidden/`) are not documents.
     Ok(listed_paths(project_root, git_for)?
         .into_iter()
-        .filter(|path| entry_files_of(path).is_none())
+        .filter(|path| !is_box_support_path(path))
         .collect())
 }
 
@@ -202,7 +202,7 @@ pub(crate) fn key_space_markdown_candidates(
         .into_iter()
         .filter(|p| p.to_ascii_lowercase().ends_with(".md"))
         .filter(|p| !space.is_outside(p))
-        .filter(|p| entry_files_of(p).is_none_or(|f| !f.hidden))
+        .filter(|p| !in_scripts_folder(p) && entry_files_of(p).is_none_or(|f| !f.hidden))
         .collect())
 }
 

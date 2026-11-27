@@ -205,7 +205,7 @@ const NONCE_KEY: &str = "Codescout-Box-Run";
 fn message(key: &str, verb: &str, paths: &[String], nonce: &str) -> String {
     let (files, entries): (Vec<&String>, Vec<&String>) = paths
         .iter()
-        .partition(|p| crate::librarian::lifecycle::layout::entry_files_of(p).is_some());
+        .partition(|p| crate::librarian::lifecycle::layout::is_box_support_path(p));
     let n = entries.len();
     let noun = if n == 1 { "entry" } else { "entries" };
     let more = match files.len() {

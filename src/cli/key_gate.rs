@@ -27,7 +27,7 @@ use crate::librarian::identity::gate::{check_tree, GateProblem, GateReport};
 use crate::librarian::identity::key::markdown_stem;
 use crate::librarian::identity::key_space::{KeySpace, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName};
-use crate::librarian::lifecycle::layout::entry_files_of;
+use crate::librarian::lifecycle::layout::is_box_support_path;
 
 #[derive(Debug, Args)]
 pub struct KeyGateArgs {
@@ -103,7 +103,7 @@ fn parse_listing(raw: &[u8]) -> Listing {
         match std::str::from_utf8(chunk) {
             Ok(path) => {
                 let file_name = path.rsplit('/').next().unwrap_or(path);
-                if markdown_stem(file_name).is_some() && entry_files_of(path).is_none() {
+                if markdown_stem(file_name).is_some() && !is_box_support_path(path) {
                     out.md.push(path.to_string());
                 }
             }

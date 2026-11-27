@@ -9,7 +9,7 @@ use anyhow::Context;
 use sha2::{Digest, Sha256};
 
 use crate::librarian::identity::key_space::KeySpace;
-use crate::librarian::lifecycle::layout::entry_files_of;
+use crate::librarian::lifecycle::layout::is_box_support_path;
 
 /// Why a markdown blob has no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,7 +238,7 @@ fn scanned(
     // `.md` exactly when the name does.
     if entry.kind() != Some(git2::ObjectType::Blob)
         || !rel_path.ends_with(".md")
-        || entry_files_of(&rel_path).is_some()
+        || is_box_support_path(&rel_path)
     {
         return Ok(None);
     }

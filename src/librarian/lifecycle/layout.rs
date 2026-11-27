@@ -129,7 +129,7 @@ pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
     if below.len() == 2 && is_folder_index(rel_path) {
         return None;
     }
-    if entry_files_of(rel_path).is_some() {
+    if is_box_support_path(rel_path) {
         return None;
     }
     // A trailing separator names a directory, as in `is_folder_index`, never a box file.
@@ -158,6 +158,29 @@ pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
         address,
         role,
     }))
+}
+
+/// The reserved folder of the code of a box: `docs/boxes/scripts/`, `docs/boxes/<box>/scripts/`
+/// or `docs/boxes/<box>/<collection>/scripts/`. Nothing below it is a document.
+pub const SCRIPTS_FOLDER: &str = "scripts";
+
+/// Whether `rel_path` is a file below a `scripts/` folder of the box root, a box or a collection.
+/// The folder itself (no segment after `scripts`) is not.
+pub fn in_scripts_folder(rel_path: &str) -> bool {
+    let Some(below) = below_boxes(rel_path) else {
+        return false;
+    };
+    below
+        .iter()
+        .take(3)
+        .position(|s| s == SCRIPTS_FOLDER)
+        .is_some_and(|i| i + 1 < below.len())
+}
+
+/// Whether `rel_path` is a file that belongs to a box but is no document: an entry file (see
+/// [`entry_files_of`]) or a file below a `scripts/` folder (see [`in_scripts_folder`]).
+pub fn is_box_support_path(rel_path: &str) -> bool {
+    entry_files_of(rel_path).is_some() || in_scripts_folder(rel_path)
 }
 
 /// A file below a collection's `files/` or `.hidden/` folder.
@@ -378,6 +401,24 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn place_skips_the_scripts_folders_of_the_root_a_box_and_a_collection() {
+        for p in [
+            "docs/boxes/scripts/measure.py",
+            "docs/boxes/scripts/tests/test_measure.py",
+            "docs/boxes/eval/scripts/score.py",
+            "docs/boxes/eval/scripts/README.md",
+            "docs/boxes/eval/cases/scripts/check.py",
+            "docs/boxes/eval/cases/scripts/readme.md",
+            "docs/boxes/eval/cases/scripts/prompts/one.md",
+        ] {
+            assert!(in_scripts_folder(p), "{p}");
+            assert_eq!(place(p), None, "{p}");
+        }
+        assert!(!in_scripts_folder("docs/boxes/eval/cases/2026-11-27-a.md"));
+        assert!(!in_scripts_folder("docs/boxes/eval/scripts")); // the folder itself, no file
     }
 
     #[test]
