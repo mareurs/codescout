@@ -4,7 +4,7 @@
 
 - **Elicitation** (server→user structured prompt): supported since **v2.1.76**
   — confirmed by two independent sources; rmcp `elicitation` feature already
-  enabled in `Cargo.toml` (`:54` as of 2026-10-19 — the `:53` ref had drifted, and the `:50` ref before it). Tension with codescout's progressive-disclosure
+  enabled in `Cargo.toml` (`Cargo.toml` line 54, verified 2026-11-27). Tension with codescout's progressive-disclosure
   design; adopt only as a CC-gated layer over the existing compact disambiguation
   list, never the primary path.
 - **Progress notifications**: ~v2.1.172. **Resources + `list_changed`**,
@@ -38,11 +38,10 @@ not.
 **Claude Code already speaks MCP v2** — inferred from a bug fix that presupposes
 it: 2.1.233 "Fixed MCP v2 connections endlessly reopening the subscriptions/listen
 stream". codescout does not: `ServerCapabilities::builder().enable_tools()
-.enable_tool_list_changed().enable_resources()` (`get_info` in `src/server.rs`; its line number
-drifted four times, so find it by name) declares no `extensions` block. On unix it also adds one
+.enable_tool_list_changed().enable_resources()` (`get_info` in `src/server.rs`, found by name) declares no `extensions` block. On unix it also adds one
 `experimental` capability, `codescout/nativeExecutionFence` (version 2, protocol
-`coordinated-checkout-v1`), which is codescout's own and is not an MCP v2 extension (read
-2026-11-20). rmcp is declared `version = "1.3"`, which is a **caret**
+`coordinated-checkout-v1`), which is codescout's own and is not an MCP v2 extension (re-verified
+2026-11-27, with the test `native_provenance_fence_is_advertised_on_supported_hosts`). rmcp is declared `version = "1.3"`, which is a **caret**
 requirement (`>=1.3.0, <2.0.0`), **not a pin** — so "pinned at 1.3.0", as this entry used to
 read, is wrong in a way that matters: `cargo update` can move it with no file changing.
 **Open, and the gate on any adoption: whether the Rust SDK has shipped
@@ -73,8 +72,7 @@ todo tracking — they vanish on 2.1.233. Whether the background-task controls
 backgrounding message still names `TaskStop`. Do not assume either way.
 
 **Still unknown: does CC actually SEND `_meta.progressToken`?** codescout builds a
-`ProgressReporter` only when it receives one (`call_tool` in `src/server.rs`, found by name because
-its line number drifted; `req_ctx.meta.get_progress_token()` is the read) and logs
+`ProgressReporter` only when it receives one (`call_tool` in `src/server.rs`; `get_progress_token()` is the read) and logs
 nothing either way. The live `.codescout/diagnostic-*.log` files are tracing
 output, not raw JSON-RPC — their zero hits for `progressToken` are a property of
 the view, not evidence about the client (the only `_meta` matches there are
@@ -141,7 +139,7 @@ Fixed on `experiments` (server-side commits `5bdb7f45`..`feb845aa`; companion ho
   *before* Claude Code's `SessionStart` hook, so the server can't get the new id at startup
   — it publishes first, the hook writes second. At construction the server writes
   `$XDG_STATE_HOME/codescout/servers/<pid>.json` = `{pid, ppid, started_at, cwd, session, hook_at, hook_source}`
-  (`Entry` in `src/tools/rendezvous.rs`; `hook_at`/`hook_source` are written only by the hook);
+  (`Entry` in `src/tools/rendezvous.rs`; `hook_at`, `hook_source` and `hook_source_at` are written only by the hook, and `publish` carries them forward from a predecessor slot of the same conversation, so a `/mcp` reconnect keeps them);
   `session-start.mjs` fires on every `source` (including `"clear"`), finds the slot whose
   `ppid` is on its own process ancestry, and stamps the current session id into it. The
   server re-reads its own entry when the file's mtime changes. **Keyed by server pid**,

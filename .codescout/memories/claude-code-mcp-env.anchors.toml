@@ -3,7 +3,7 @@
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
+hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
 
 [[anchors]]
 path = "src/tools/progress.rs"
@@ -11,7 +11,19 @@ hash = "d8430752d7a990667cfef66e6008f67af497d91db88805026046650ad858379b"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "28ad072a38c27df2fccf136dadbc7bd5015ccfb9141e3483ce97b4c22e5d1b17"
+hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
+
+[[anchors]]
+path = "src/tools/rendezvous.rs"
+hash = "5efa2df8e05972a0ac780a953eea9a92a026903b096bc942d573527f8ca03166"
+
+[[anchors]]
+path = "src/tools/guide_rearm.rs"
+hash = "4f6a8049776f2bd3d8d8e3dc88c702c38859b41cc267cfbdc8e996855f627253"
+
+[[anchors]]
+path = "src/tools/session_key.rs"
+hash = "5dfbcff4790c61726d4b08d060454b25fb9364afef6c79fe9b1eae3b002de91a"
 
 [[anchors]]
 path = "docs/issues/archive/2026-06-14-progress-notifications-unsolicited-token.md"
@@ -24,11 +36,3 @@ hash = "dc41b02a635c708debf3ab307c5b8106c0a1b37c2b872ff196b9083acdcfcab2"
 [[anchors]]
 path = "docs/issues/archive/2026-08-18-clear-leaves-mcp-session-id-stale.md"
 hash = "cbb71a2be8fcad2663a742e66590c966a0b0031ea0ba747940845a92426ab536"
-
-[[anchors]]
-path = "docs/issues/archive/2026-06-14-get-guide-reinjects-on-mcp-restart.md"
-hash = "d54a729e4da84d441bbedb021acb1587e0c05a017910ea24c1d225d5a9a7a648"
-
-[[anchors]]
-path = "src/tools/onboarding.rs"
-hash = "71440a4ab35bd46ebe4f38d349ef066c8ab2d12267f6a2d5164b7db7e39ce6a1"
