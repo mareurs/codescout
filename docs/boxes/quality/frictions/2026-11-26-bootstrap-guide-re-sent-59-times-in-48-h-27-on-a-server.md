@@ -1,18 +1,20 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'Bootstrap guide re-sent 59 times in 48 h: 27 on a server restart and 14 on a return to the home root'
 tags:
 - guide-ledger
 - token-economy
+closed: 2026-11-27
 created: 2026-11-26
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-26 inbox created codescout:9e5f6732-9d0f-44f4-b520-802d438dc2c4'
+- '2026-11-27 inbox -> fixed-verified codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
 session: 9e5f6732-9d0f-44f4-b520-802d438dc2c4
 severity: med
-status_since: 2026-11-26
+status_since: 2026-11-27
 tool: workspace
 ---
 
@@ -29,3 +31,11 @@ Window check (usage.db started_at, UTC, no change to the re-arm code in git in t
 Also seen: a hook run by hand inside run_command with a fake session_id (a measurement script) re-keyed the live server's session (cc_session_id became "x") and re-armed every guide. Not a product bug, a trap: the hook publishes the rendezvous for its parent server.
 
 Not decided: whether to persist the last root in the ledger (the plan's Ruling 2 refused a third on-disk shape), or to skip the re-arm when the activated root is one the session already activated. Both texts delivered were byte-identical within a variant (2 sha256 variants, 56 and 47 deliveries).
+
+## Closed
+
+Fixed in commits on experiments, checked 2026-11-27 against the tree and this session's own context:
+- 16e55fb8f, 79e37d6ef, 37b2be5d4: a server restart ships a short reminder, not the whole bootstrap guide (the restart_reminder flag, never persisted, reset by clear). Seen live this session: "Session restarted. Load what this project knows..." after the restart.
+- 4fa2382ef: a switch to a foreign project ships the short reminder.
+- Test returning_to_the_home_root_does_not_resend_the_bootstrap_guide (src/tools/config/tests.rs) covers the 14 home-root returns; a foreign root still re-arms, asserted in the same test.
+Not re-measured in usage.db after the fix: the 59 and 27 figures are the old rates.
