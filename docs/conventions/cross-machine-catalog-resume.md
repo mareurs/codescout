@@ -14,7 +14,7 @@ tags:
 
 **Run this when you pull codescout onto a machine that has not been building it,
 or after any catalog loss.** It is a normal, expected process — not an incident.
-A clone is *supposed* to arrive with three layers missing; this page is how you
+A clone is *supposed* to arrive with layers missing; this page is how you
 put them back and how you tell the difference between "missing" and "broken".
 
 First measured end-to-end 2026-08-28, pulling 437 commits onto a laptop after a
@@ -28,8 +28,7 @@ codescout splits its state across two stores with **opposite** durability:
 |---|---|---|
 | Markdown bodies, frontmatter, `entry_prefix`, `entry_high_water_*` | the repo | **yes** |
 | Semantic index (code chunks + memory vectors) | Qdrant / local store | **no** |
-| `cites` edges (the link graph) | `catalog.db` | **no** |
-| Artifact **augmentations** — `prompt`, `params`, `params_schema`, `render_template`, `entry_collection` | `catalog.db` | **no** |
+| Artifact **augmentations** — `prompt`, `params_schema`, `render_template` | `catalog.db` | **no** |
 | Event log, observations | `catalog.db` | **no** |
 | Audit trail (`catalog_audit`) | `catalog.db` | **partial** — see below |
 
@@ -43,7 +42,6 @@ reason this page exists:
 - `reindex` **preserves** augmentation keyed by id rather than regenerating it — so
   it reports success and repairs nothing.
 - `doc(get)` returns `augmentation: null` with no comment.
-- A missing `cites` edge is indistinguishable from an artifact that cites nothing.
 - Memory points missing from the store make `recall` return *fewer* results, never
   an error.
 
@@ -66,7 +64,7 @@ And the reverse gap is silent in the usual way: a host that never calls
 host that made no catalog changes at all — freshness is bounded by each host's
 *last export*, not by its actual activity.
 
-**A fifth mode has the OPPOSITE shape, and it is not on the table above.** The four
+**A fourth mode has the OPPOSITE shape, and it is not on the table above.** The three
 above are state that fails to arrive. This one is state that arrives *without* its
 catalog counterpart: **an artifact moved on the other host.** Because
 `id = sha256(abs_path)`, `doc(action="move")` re-keys the row *there* and drops the
@@ -129,7 +127,7 @@ machine archived or renamed leaves this catalog holding a row keyed on the pre-m
 (`id = sha256(abs_path)`); the pull brings the rename, not the re-key. The `removed:` count
 (for a row that carries history, `vanished_kept_ids`) is where that shows up. Skip this step and `doctor`'s `missing_file` is what names it —
 re-read that field after every pull, because a reading taken *before* the pull says 0. See
-§ *Why a clone is never enough*, fifth mode.
+§ *Why a clone is never enough*, fourth mode.
 
 *2026-08-31: 4 added, 8 updated, **2 removed**, 12 embedded — the two removals were bug
 files the other host had fixed and archived the same day.*
