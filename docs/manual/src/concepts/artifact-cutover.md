@@ -738,12 +738,12 @@ events, links and vectors. Neither creates a row, and in a worktree neither touc
 checkout's row. A body write records no `field_patch` event. Every `doc` write on an opted-in
 checkout holds the checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
-Typed events, links, `params` and citations keep old-catalog rows, made on demand;
+Typed events, links and citations keep old-catalog rows, made on demand;
 `append_entry` allocates its id from the file. A write of an event, a link or a citation in a
 linked worktree makes a plain row at the worktree path for each document it names that has none
 (a citation names its ledger), and changes no row of the main checkout. A
-worktree refuses `params` (any action), `commit_refresh` and an entry-prefix claim; in the main
-checkout `update` applies them only to an existing row.
+worktree refuses `commit_refresh` and an entry-prefix claim; in the main checkout `update`
+applies them only to an existing row. A `params` write is refused in every checkout.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
 skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and

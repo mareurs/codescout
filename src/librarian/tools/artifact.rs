@@ -1084,8 +1084,9 @@ pub(crate) mod tests {
             "doc",
             &Artifact.input_schema(),
             &probe_spec(),
-            // Read 94 on 2026-11-27: `update_entry` takes no labelled key (it only refuses), and
-            // `graft`'s three (`from_id`, `into_id`, `force`) left with the action.
+            // Read 94 on 2026-11-27: `update_entry` keeps one labelled key, `id`, which its
+            // refusal names, and `graft`'s three (`from_id`, `into_id`, `force`) left with the
+            // action.
             94,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.

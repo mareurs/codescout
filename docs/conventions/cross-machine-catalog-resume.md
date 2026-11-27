@@ -305,25 +305,25 @@ which is exactly why nobody thinks to look:
 grep -rn '<artifact-id>' docs/issues/archive/ docs/superpowers/ docs/trackers/ --include='*.md'
 ```
 
-then read every hit showing a `doc(action="augment")` / `append_entry` / `update_entry` /
-`entry_filter` call, or a response echo like `changed_fields: [...]`.
+then read every quoted `doc(action="augment")` / `append_entry` / `entry_filter` call, or a
+response echo like `changed_fields: [...]`. A quoted call is a record of the shape, not a call to
+repeat: a params write is refused.
 
 **A field name recovered from a quoted call beats one derived from body prose.**
-Measured 2026-08-28 restoring `open-issue-work-queue`, where it changed the result twice:
+Measured 2026-08-28 restoring `open-issue-work-queue` (its records are in the box
+`open-issue-work-queue`), where it changed the result twice:
 
-- `entry_collection` is **`tasks`** — pinned by a quoted call in
+- The collection is **`tasks`** — pinned by a quoted call in
   `docs/issues/archive/2026-08-16-update-entry-drops-entry-silently-when-fields-is-also-present.md:41`.
-  A body-prose derivation would have invented a different, plausible, wrong name, and
-  every documented `update_entry` call against the tracker would have kept failing.
+  A body-prose derivation would have invented a different, plausible, wrong name.
 - The original rows carried a **sixth field, `next`**, recoverable only from a
   `changed_fields: ["status","bug","next"]` echo in
   `docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md:209-210`.
   Nothing in the body mentions it.
 
-**When a field is recoverable but its values are not, say so in three places** —
-declare it in `params_schema` so future appends carry it, leave every restored row
-without it, and record the loss in the augmentation `prompt`. Do not fabricate values
-to fill a column. `next`'s values are gone permanently; the body itself says they
+**When a field is recoverable but its values are not, say so** in the augmentation
+`prompt`. Do not fabricate values to fill a column. `next`'s values are gone
+permanently; the body itself says they
 "live only in the catalog, which is machine-local and git-ignored."
 
 #### Then: check your transcription

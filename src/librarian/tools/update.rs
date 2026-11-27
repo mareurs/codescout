@@ -618,9 +618,10 @@ fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
 ///   ([`old_row::refresh_old_row_if_present`](super::old_row::refresh_old_row_if_present)). No row is
 ///   inserted, forked or deleted; in a linked-worktree session nothing is forked (no shadow row,
 ///   `worktree_fork` event or `worktree_of` link), and a shadow row from before is refreshed.
-/// - `params`, `commit_refresh` and an entry-prefix claim have no home in the file: the main
-///   checkout applies them to the existing row and refuses when there is none, and a linked
-///   worktree refuses naming the main checkout, before anything is written (E6a-R13).
+/// - `commit_refresh` and an entry-prefix claim have no home in the file: the main checkout applies
+///   them to the existing row and refuses when there is none, and a linked worktree refuses naming
+///   the main checkout, before anything is written (E6a-R13). `patch.params` never reaches this
+///   arm: `call` refuses it first.
 /// - A body change writes no `field_patch` event: the file and git are the record, and the only
 ///   catalog write is the refresh of an existing row at the same path (E6a-R5).
 ///
