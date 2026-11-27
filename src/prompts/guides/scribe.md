@@ -16,7 +16,7 @@ Hand a large tracker job to a background fork when you are mid-task and work is 
 
 - Use the `codescout box` verbs. `codescout box` lists the boxes. `codescout box <key>` prints one box's rules.
 - A verb that prints a git line commits nothing: run that line.
-- Commit with explicit paths: `git add -- <path>`, then `git commit -m "<message>" -- <path>`. Never a bare `git add -A`; a printed `git add -A -- <paths>` names its paths and is safe to run.
+- Commit with explicit paths: `git add -- <path>`, then `git commit -m "<message>" -- <path>`. Never a bare `git add -A`. A printed git line names its paths: run it as printed.
 - A box whose readme says `commit: batched` prints `pending: committed at the end of the turn`: run `codescout box flush` before you reply.
 - Write in the current checkout. Only when the box refuses a linked worktree, put `--project <main>` right after `box`; `<main>` is the first line of `git worktree list`. Commit the paths with `git -C <main>`.
 - Touch no code. Touch no file the parent is editing. Do not continue the parent's task.

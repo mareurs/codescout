@@ -2190,8 +2190,7 @@ mod tests {
             "make the edit yourself at your next pause",
             "git add -- <path>",
             "Never a bare `git add -A`",
-            // The printed `git add -A -- <paths>` of `box end` names its paths, so it is safe.
-            "`git add -A -- <paths>` names its paths",
+            "A printed git line names its paths: run it as printed.",
             // A batched box commits at a flush, and a linked worktree needs `--project`.
             "run `codescout box flush` before you reply",
             // A linked worktree writes in place; only a refusal sends the write to main.
