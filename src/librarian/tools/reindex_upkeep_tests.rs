@@ -1,8 +1,9 @@
 //! `reindex` and the row-upkeep rule (E6b Task 12: R11, R18): a target whose checkout keeps no
 //! old-catalog rows (`row_upkeep::old_rows_maintained` is `false`) skips the old phase (the old
 //! indexer and `restore_declared_augmentations`), and the answer names it in `old_phase_skipped`;
-//! the derived phase still runs. A mixed umbrella, a member with no git repository, a checkout that
-//! has not opted in and a target with no git repository are indexed as before.
+//! the derived phase still runs. An opted-in member of a mixed umbrella, and a member with no git
+//! repository in an umbrella that keeps its rows, are indexed as before; a checkout or target that
+//! has not opted in is refused, or skipped and named when others have opted in (E7e-1).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -195,13 +196,17 @@ async fn a_mixed_umbrella_keeps_indexing_its_opted_in_member() {
     );
 
     let out = reindex(&ctx, "umbrella").await;
-    assert!(out.get("old_phase_skipped").is_none(), "{out}");
     assert!(has_row(&ctx, &root, ALPHA));
+    // E7e-1: the sibling has not opted in, so its old phase does not run; it is named, with what
+    // to commit, where it used to be indexed.
     let sibling = root.parent().unwrap().join("sibling");
     assert!(
-        has_row(&ctx, &sibling, "docs/sibling.md"),
-        "the sibling is indexed"
+        !has_row(&ctx, &sibling, "docs/sibling.md"),
+        "the sibling is not indexed"
     );
+    let skipped = out["old_phase_skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{out}");
+    assert_eq!(skipped[0]["checkout"], "sibling", "{out}");
 }
 
 /// R11, R18: in an umbrella whose every member has opted in, `reindex` at scope umbrella skips the
@@ -239,8 +244,9 @@ async fn a_fully_opted_in_umbrella_skips_every_member() {
     assert_eq!(count(&ctx, "artifact"), 0, "{out}");
 }
 
-/// A target with no git repository has no checkout to ask about: it is indexed as before, in a
-/// context that reads derived.
+/// A target with no git repository has no checkout to ask about: a context that does not read
+/// derived (`DerivedSource::Absent`, the old arm) indexes it as before. A context that reads
+/// derived (E7e-1) refuses it with the `git init` form, and writes no row.
 #[tokio::test]
 async fn a_target_with_no_git_repository_is_indexed_as_before() {
     let tmp = tempfile::tempdir().unwrap();
@@ -251,18 +257,34 @@ async fn a_target_with_no_git_repository_is_indexed_as_before() {
         // The temp directory lies inside a git repository: no target without one can be made.
         return;
     }
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: dir.clone(),
-        })
-        .with_derived_reads()
-        .build();
+    let build = |derived: bool| {
+        let builder =
+            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).with_root(Root {
+                name: "r".into(),
+                path: dir.clone(),
+            });
+        if derived {
+            builder.with_derived_reads().build()
+        } else {
+            builder.build()
+        }
+    };
 
+    let ctx = build(false);
     let out = reindex(&ctx, "all").await;
-
     assert!(out.get("old_phase_skipped").is_none(), "{out}");
     assert!(has_row(&ctx, &dir, ALPHA), "{out}");
+
+    let ctx = build(true);
+    let err = super::reindex::call(&ctx, json!({"scope": "all"}))
+        .await
+        .expect_err("a target with no repository has not opted in");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("git init") && msg.contains(IGNORE_LINE),
+        "{msg}"
+    );
+    assert!(!has_row(&ctx, &dir, ALPHA));
 }
 
 /// The twin of the skip on a checkout that keeps its rows (a member of its umbrella has no git
@@ -282,10 +304,14 @@ async fn a_checkout_that_keeps_its_rows_brings_the_old_phase_back() {
     assert_eq!(count(&ctx, "artifact_augmentation"), 1);
 }
 
-/// A checkout that has not opted in reindexes as before: the new file is rowed and the answer has
-/// no `old_phase_skipped`.
+/// E7e-1 Task 3 (R2): `reindex` of a checkout that has not opted in refuses, with a recoverable
+/// one-line refusal naming the line to commit and no path, and runs no old phase: the new file
+/// gets no row, the commit backfill writes no `commits` row, the old catalog is as it was, and no
+/// derived index is made.
+// mutation: drop the refusal (let the old phase run for a checkout that has not opted in); let
+// the backfill run for it.
 #[tokio::test]
-async fn a_checkout_that_has_not_opted_in_reindexes_exactly_as_before() {
+async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_runs_no_old_phase() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     committed_checkout(&root, &[(ALPHA, ALPHA_TEXT)]);
@@ -294,19 +320,88 @@ async fn a_checkout_that_has_not_opted_in_reindexes_exactly_as_before() {
         let cat = ctx.catalog.lock();
         artifact::insert_new(&cat, &indexed_row(&root, ALPHA)).unwrap();
     }
-    assert!(old_rows_maintained(&ctx, &root), "precondition");
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
     let before = catalog_snapshot(&ctx, &root);
+    let commits = count(&ctx, "commits");
 
-    let out = reindex(&ctx, "project").await;
+    for scope in ["project", "repo"] {
+        let err = super::reindex::call(&ctx, json!({"scope": scope}))
+            .await
+            .expect_err("a reindex of a checkout that has not opted in is refused");
+        let msg = err
+            .downcast::<super::LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("{scope}: a refusal must be recoverable: {e:#}"))
+            .message;
+        assert!(msg.contains("has not opted in"), "{scope}: {msg}");
+        assert!(msg.contains(IGNORE_LINE), "{scope}: {msg}");
+        assert!(msg.contains("repeat the call"), "{scope}: {msg}");
+        assert!(!msg.contains('\n'), "one line: {msg}");
+        assert!(
+            !msg.contains(tmp.path().to_str().unwrap()),
+            "no absolute path: {msg}"
+        );
+    }
 
-    assert!(out.get("old_phase_skipped").is_none(), "{out}");
-    assert_eq!(out["added"], json!(1), "{out}");
-    assert_eq!(out["removed"], json!(0), "{out}");
-    assert!(has_row(&ctx, &root, NEW), "the new file is rowed");
-    assert_ne!(
-        catalog_snapshot(&ctx, &root),
-        before,
-        "the catalog gained the row"
+    assert!(!has_row(&ctx, &root, NEW), "the new file gets no row");
+    assert_eq!(catalog_snapshot(&ctx, &root), before, "the old catalog");
+    assert_eq!(count(&ctx, "commits"), commits, "no commit backfill");
+    assert!(
+        !root.join(".codescout/derived.db").exists(),
+        "no derived index is made"
     );
+}
+
+/// In an umbrella, a member that has not opted in is left out of the old phase and named in
+/// `old_phase_skipped` with what to do; the opted-in member is indexed as before. An umbrella
+/// none of whose members has opted in is refused, naming them.
+// mutation: index the members that have not opted in; leave the all-unopted refusal out.
+#[tokio::test]
+async fn an_umbrella_reindex_skips_the_members_that_have_not_opted_in_and_refuses_when_none_has() {
+    let (_tmp, root, ctx) = mixed_umbrella(&[(ALPHA, ALPHA_TEXT)]);
+    let sibling = root.parent().unwrap().join("sibling");
+
+    let out = reindex(&ctx, "umbrella").await;
+
+    assert!(
+        has_row(&ctx, &root, ALPHA),
+        "the opted-in member is indexed"
+    );
+    assert!(
+        !has_row(&ctx, &sibling, "docs/sibling.md"),
+        "the member that has not opted in is not: {out}"
+    );
+    let skipped = out["old_phase_skipped"].as_array().expect("named");
+    assert_eq!(skipped.len(), 1, "{out}");
+    assert_eq!(skipped[0]["checkout"], "sibling", "{out}");
+    let reason = skipped[0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains(IGNORE_LINE) && !reason.contains('\n'),
+        "{reason}"
+    );
+    assert!(!skipped[0].to_string().contains(root.to_str().unwrap()));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let (a, b) = (base.join("a"), base.join("b"));
+    committed_checkout(&a, &[(ALPHA, ALPHA_TEXT)]);
+    committed_checkout(&b, &[("docs/b.md", "# B\n")]);
+    let project = CurrentProject {
+        umbrella: Some("u".into()),
+        ..plain(&a)
+    };
+    let umbrella = Umbrella {
+        name: "u".into(),
+        members: vec![a.clone(), b.clone()],
+    };
+    let ctx = session(project, vec![umbrella]);
+    let err = super::reindex::call(&ctx, json!({"scope": "umbrella"}))
+        .await
+        .expect_err("no member has opted in");
+    let msg = err
+        .downcast::<super::LibrarianRecoverableError>()
+        .unwrap()
+        .message;
+    assert!(msg.contains("`a`") && msg.contains("`b`"), "{msg}");
+    assert!(msg.contains(IGNORE_LINE) && !msg.contains('\n'), "{msg}");
+    assert_eq!(count(&ctx, "artifact"), 0);
 }

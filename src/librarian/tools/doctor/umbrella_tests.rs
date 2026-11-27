@@ -313,8 +313,8 @@ async fn a_tracked_home_named_by_hex_is_judged_in_the_citing_records_own_checkou
 
 /// E4d-R16: a member that has opted in is served from its index (an old-catalog row of it is
 /// replaced, and its index-only document is reported by key and checkout), and a member that has
-/// not is served from the old catalog (its row keeps the old naming); `served` says which. The
-/// call does not fall back whole, as `find` does.
+/// not is `not_opted_in` in `served` (E7e-1; its row keeps the old naming in the scans that still
+/// read the old catalog). The call does not fall back whole, as `find` does.
 // mutation: send the whole call to the old catalog when one member has not opted in; leave the
 // old-catalog member out of `served`; keep the opted-in member's catalog row beside its document.
 #[tokio::test]
@@ -343,7 +343,7 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
         pairs(&[
             ("alpha", "derived"),
             ("dsib", "derived"),
-            ("osib", "old_catalog")
+            ("osib", "not_opted_in")
         ])
     );
     let o_fence = osib.join("docs/notes/o-fence.md").display().to_string();
@@ -457,13 +457,14 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
 }
 
 /// E4d Task 5 fix 1 (I1, P25): a checkout of the scope that has not opted in is named by
-/// `summary.served` as `old_catalog` and is NOT in `summary.not_run`, though the key checks did not
-/// run on it; they ran on the derived member, so they are `by_check` keys. `not_run` lists only a
-/// `pending` or `failed` checkout (`doctor_umbrella_reports_a_pending_and_a_failed_member`). The
-/// guide a doctor call is delivered says exactly that.
-// mutation: list an `old_catalog` checkout of the scope in `not_run` too (population.rs).
+/// `summary.served` as `not_opted_in` (E7e-1) and is NOT in `summary.not_run`, though the key
+/// checks did not run on it; they ran on the derived member, so they are `by_check` keys. The one
+/// remedy line names it. `not_run` lists only a `pending` or `failed` checkout
+/// (`doctor_umbrella_reports_a_pending_and_a_failed_member`). The guide a doctor call is delivered
+/// says exactly that.
+// mutation: list a `not_opted_in` checkout of the scope in `not_run` too (population.rs).
 #[tokio::test]
-async fn an_old_catalog_checkout_of_the_scope_is_in_served_and_not_in_not_run() {
+async fn a_checkout_that_has_not_opted_in_is_in_served_and_not_in_not_run() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let alpha = member(
@@ -479,7 +480,12 @@ async fn an_old_catalog_checkout_of_the_scope_is_in_served_and_not_in_not_run() 
 
     assert_eq!(
         served_of(&report),
-        pairs(&[("alpha", "derived"), ("osib", "old_catalog")])
+        pairs(&[("alpha", "derived"), ("osib", "not_opted_in")])
+    );
+    let remedy = report["summary"]["not_opted_in_remedy"].as_str().unwrap();
+    assert!(
+        remedy.contains("`osib`") && !remedy.contains("`alpha`") && !remedy.contains('\n'),
+        "{remedy}"
     );
     assert!(not_run_of(&report).is_empty(), "{:#}", report["summary"]);
     assert_eq!(report["summary"]["by_check"]["duplicate_key"], 2);
@@ -493,7 +499,7 @@ async fn an_old_catalog_checkout_of_the_scope_is_in_served_and_not_in_not_run() 
     let flat = guide.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         flat.contains(
-            "`summary.not_run` lists the `pending` and `failed` checkouts, not `old_catalog`"
+            "`summary.not_run` lists the `pending` and `failed` checkouts, not `not_opted_in`"
         ),
         "the guide says which checkouts not_run lists:\n{guide}"
     );
@@ -975,8 +981,10 @@ async fn a_worktree_and_its_main_checkout_each_price_their_own_entries() {
     );
 }
 
-/// E4d-R16: `served` is present exactly on a run that tried the derived path; a repository that
-/// has not opted in gives no `served` (its report is the old one).
+/// E4d-R16: `served` is present exactly on a run that tried the derived path; a context that does
+/// not read derived (`DerivedSource::Absent`) gives no `served` (its report is the old one). A
+/// repository that has not opted in is on the derived path since E7e-1: `served` names it
+/// `not_opted_in`.
 // mutation: publish `served` on every run.
 #[tokio::test]
 async fn served_is_present_exactly_on_a_run_that_tried_the_derived_path() {
@@ -992,8 +1000,20 @@ async fn served_is_present_exactly_on_a_run_that_tried_the_derived_path() {
         &old_root,
         &[(".gitignore", "target/\n"), ("docs/n.md", KEY_DOC)],
     );
-    let old = call(
+    let not_opted_in = call(
         &umbrella_ctx(plain(&old_root), &[&old_root], &[], true),
+        json!({}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        served_of(&not_opted_in),
+        pairs(&[("old", "not_opted_in")]),
+        "{}",
+        not_opted_in["summary"]
+    );
+    let old = call(
+        &umbrella_ctx(plain(&old_root), &[&old_root], &[], false),
         json!({}),
     )
     .await

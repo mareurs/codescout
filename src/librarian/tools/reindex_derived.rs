@@ -1393,18 +1393,18 @@ mod tests {
             None,
             Catalog::open_in_memory().unwrap(),
         );
-        let base_out = super::super::reindex::call(&base, project_args())
-            .await
-            .unwrap();
-        let wired_out = super::super::reindex::call(&wired, project_args())
-            .await
-            .unwrap();
-        assert!(wired_out.get("derived_embed").is_none(), "{wired_out}");
-        assert_eq!(
-            serde_json::to_string(&wired_out).unwrap(),
-            serde_json::to_string(&base_out).unwrap(),
-            "the output is the base's, byte for byte"
-        );
+        // E7e-1: refused before the old phase, with or without a derived store, and neither the
+        // embedder nor the store is touched.
+        for ctx in [&wired, &base] {
+            let err = super::super::reindex::call(ctx, project_args())
+                .await
+                .expect_err("a checkout that has not opted in is refused");
+            assert!(
+                err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                    .is_some_and(|e| e.message.contains("has not opted in")),
+                "{err:#}"
+            );
+        }
         assert!(store.upsert_batches().is_empty());
         assert_eq!(emb.calls(), 0);
 

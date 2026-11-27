@@ -89,7 +89,14 @@ async fn call_at(ctx: &ToolContext, now: i64) -> Result<Value> {
         let cat = ctx.catalog.lock();
         reindex_progress::read_all(&cat.conn)?
     };
-    Ok(assemble(snap, derived_rows(ctx), now))
+    let mut out = assemble(snap, derived_rows(ctx), now);
+    // A checkout that has not opted in is named, with what to commit (E7e-1): `status` reports it
+    // where a read verb refuses, and the progress rows above are the only thing it can show there.
+    if let Some((name, no_git)) = super::unopted_session(ctx) {
+        let no_git: Vec<String> = no_git.then(|| name.clone()).into_iter().collect();
+        out["not_opted_in_remedy"] = json!(super::not_opted_in_line(&[name], &no_git));
+    }
+    Ok(out)
 }
 
 /// The answer over the old catalog's rows alone: what `status` says for a context that does not
@@ -378,13 +385,48 @@ mod tests {
             row(a_reaped_pid(), 60, 100),
         ];
         let now = reindex_progress::now_ms();
-        let got = call_at(&derived_ctx(&root, &rows), now).await.unwrap();
+        let mut got = call_at(&derived_ctx(&root, &rows), now).await.unwrap();
+        // The one addition (E7e-1): the checkout is named with its remedy.
+        assert!(got["not_opted_in_remedy"].is_string(), "{got:#}");
+        got.as_object_mut().unwrap().remove("not_opted_in_remedy");
         let want = base_at(&ctx_with(&rows), now).unwrap();
         assert_eq!(
             serde_json::to_string(&got).unwrap(),
             serde_json::to_string(&want).unwrap()
         );
         assert!(got.get("derived_progress_error").is_none());
+    }
+
+    /// E7e-1 Task 3: `status` on a checkout that has not opted in names it, with the one remedy
+    /// line, by its name and never a path; an opted-in checkout carries no such field.
+    // mutation: leave the field out; name the git root in it.
+    #[tokio::test]
+    async fn status_names_a_checkout_that_has_not_opted_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        crate::librarian::derived::testkit::committed_checkout(&root, &[("a.md", "x\n")]);
+        let ctx = derived_ctx(&root, &[]);
+        let name = crate::librarian::derived::fanout::checkout_name(&root);
+
+        let v = call(&ctx, json!({})).await.unwrap();
+
+        let line = v["not_opted_in_remedy"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the remedy line: {v:#}"));
+        assert!(line.contains(&format!("`{name}`")), "{line}");
+        assert!(line.contains("/.codescout/derived.db*"), "{line}");
+        assert!(line.contains(".gitignore"), "{line}");
+        assert!(!line.contains('\n'), "one line: {line}");
+        assert!(
+            !v.to_string().contains(root.to_str().unwrap()),
+            "no path: {v:#}"
+        );
+
+        let (_opted, opted_root) = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
+        let v = call(&derived_ctx(&opted_root, &[]), json!({}))
+            .await
+            .unwrap();
+        assert!(v.get("not_opted_in_remedy").is_none(), "{v:#}");
     }
 
     #[tokio::test]

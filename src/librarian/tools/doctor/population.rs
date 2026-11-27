@@ -98,14 +98,15 @@ pub(super) fn holds(root: &Path, path: &Path) -> bool {
     path == root || (path.starts_with(&root) && path.get(root.len()) == Some(&b'/'))
 }
 
-/// How doctor served one member checkout (E4d-R16): from its derived index, from the old catalog
-/// (it has not opted in, or has no git repository), or from the old catalog because its derived
-/// index was still opening at the fan-out deadline (`pending`) or could not be read (`failed`).
+/// How doctor served one member checkout (E4d-R16): from its derived index, not at all because it
+/// has not opted in or has no git repository (`not_opted_in`, E7e-1: `summary.not_opted_in_remedy`
+/// says what to commit), or from the old catalog because its derived index was still opening at
+/// the fan-out deadline (`pending`) or could not be read (`failed`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Source {
     Derived,
-    OldCatalog,
+    NotOptedIn,
     Pending,
     Failed,
 }
@@ -490,7 +491,7 @@ pub(super) struct NotRun {
 /// What the derived half of a report gathered before the catalog lock (E4d-R14, R16, R17).
 #[derive(Debug)]
 pub(super) enum DerivedChecks {
-    /// The repository has not opted in (`derived_checkout` is `None`): the old path, whose
+    /// The context does not read derived (`DerivedSource::Absent`, a test's): the old path, whose
     /// `by_check` key set and rows are what they were before the derived checks existed (C1).
     OldPath,
     /// The derived path was tried: the rows of the derived checks that ran, the checks that ran on
@@ -502,9 +503,12 @@ pub(super) enum DerivedChecks {
         rows: Vec<Violation>,
         ran: Vec<Check>,
         not_run: Vec<NotRun>,
-        docs: DocSource,
+        docs: Box<DocSource>,
         served: Vec<Served>,
         stopped: Vec<PathBuf>,
+        /// The one line naming the checkouts of the report that have not opted in and what to
+        /// commit; `None` when none.
+        remedy: Option<String>,
     },
 }
 
@@ -528,8 +532,9 @@ struct Planned {
 enum OptIn {
     /// Opted in: its derived index is read.
     Read,
-    /// Not opted in, or no git repository: the old catalog serves it.
-    OldCatalog,
+    /// Not opted in, or no git repository (`no_git`): nothing serves it, and its old-catalog rows
+    /// are not checked (E7e-1).
+    NotOptedIn { no_git: bool },
     /// Its opt-in could not be read: the old catalog serves it, for this reason.
     Failed(String),
 }
@@ -577,7 +582,7 @@ fn planned(root: PathBuf, repo: String, report: bool, whole: bool, state: OptIn)
 fn opt_in_state(root: &Path) -> OptIn {
     match crate::librarian::derived::guard::opted_in(root) {
         Ok(true) => OptIn::Read,
-        Ok(false) => OptIn::OldCatalog,
+        Ok(false) => OptIn::NotOptedIn { no_git: false },
         Err(e) => OptIn::Failed(failure_text(&e, root)),
     }
 }
@@ -593,13 +598,13 @@ fn plan_members(
     ctx: &ToolContext,
     cp: &CurrentProject,
     scope: Scope,
-    session_opt_in: Result<()>,
+    session_opt_in: Result<OptIn>,
 ) -> Vec<Planned> {
     let repo_scope = scope == Scope::Repo;
     let umbrella_scope = matches!(scope, Scope::Umbrella | Scope::All);
     let mut members = Vec::new();
     let state = match session_opt_in {
-        Ok(()) => OptIn::Read,
+        Ok(state) => state,
         Err(e) => OptIn::Failed(failure_text(&e, &cp.git_root)),
     };
     let session = Planned {
@@ -651,7 +656,7 @@ fn plan_members(
                     dir_name(&member),
                     umbrella_scope,
                     false,
-                    OptIn::OldCatalog,
+                    OptIn::NotOptedIn { no_git: true },
                 ),
             };
             plan(&mut members, new, false);
@@ -702,8 +707,10 @@ fn member_docs(
 /// documents scans 25-44 take from the derived indexes ([`DocSource`]), before the catalog lock
 /// (E4d-R17), and never refuse the report for them (E4d-R14).
 ///
-/// A repository that has not opted in is [`DerivedChecks::OldPath`], whatever its umbrella's
-/// members have done (C1). Otherwise every member of [`plan_members`] is served from its own store
+/// A repository that has not opted in is a member of the plan served by nothing
+/// ([`Source::NotOptedIn`]), whatever its umbrella's members have done; only a context that does
+/// not read derived is [`DerivedChecks::OldPath`] (C1). Otherwise every member of [`plan_members`]
+/// is served from its own store
 /// (E4d-R16): the members that opted in are read by one fan-out against one deadline
 /// ([`read_members`], half the tool timeout), and a member that is pending at the deadline, whose
 /// index cannot be read, or whose opt-in git cannot read is served from the old catalog. A
@@ -734,8 +741,17 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
         .filter(|c| c.is_row_upkeep())
         .collect();
     let (cp, session_opt_in) = match crate::librarian::tools::derived_checkout(ctx) {
-        Ok(None) => return DerivedChecks::OldPath,
-        Ok(Some(project)) => (project, Ok(())),
+        // A checkout that has not opted in (E7e-1) is a member like the others: served by nothing,
+        // named in `served`, its rows not checked. `OldPath` is the context that does not read
+        // derived (a test's).
+        Ok(None) => match (
+            crate::librarian::tools::unopted_session(ctx),
+            ctx.current_project.as_deref(),
+        ) {
+            (Some((_, no_git)), Some(cp)) => (cp, Ok(OptIn::NotOptedIn { no_git })),
+            _ => return DerivedChecks::OldPath,
+        },
+        Ok(Some(project)) => (project, Ok(OptIn::Read)),
         // `derived_checkout` refuses only with a current project (it answers `None` first
         // without one), so the checkout to name is there.
         Err(e) => match ctx.current_project.as_deref() {
@@ -770,19 +786,35 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
     let mut not_run = Vec::new();
     let mut ran = false;
     let mut stopped = Vec::new();
+    let mut unopted = Vec::new();
+    let mut unopted_no_git = Vec::new();
     let mut rows_ran = false;
     for (index, p) in planned.into_iter().enumerate() {
         // E6b-R20 (T13-I1): asked here, before the report's catalog lock, of every member that
         // reads its index. A member whose rows are not kept has them skipped by the row-upkeep
         // checks; a checkout of the report also lists those checks in `not_run`. A member whose
-        // rows are kept (one that has not opted in, or whose opt-in failed, among them) is where
-        // those checks ran.
-        let rows_kept = !matches!(p.state, OptIn::Read) || old_rows_maintained(ctx, &p.root);
+        // rows are kept (one whose opt-in failed) is where those checks ran. A member that has
+        // not opted in (E7e-1) has its rows skipped too, and is named by `not_opted_in_remedy`
+        // instead of by `not_run`.
+        let rows_kept = match p.state {
+            OptIn::Read => old_rows_maintained(ctx, &p.root),
+            OptIn::NotOptedIn { .. } => false,
+            OptIn::Failed(_) => true,
+        };
         if rows_kept {
             rows_ran = true;
         } else {
             stopped.push(p.root.clone());
         }
+        if let OptIn::NotOptedIn { no_git } = p.state {
+            if p.report {
+                unopted.push(p.name.clone());
+                if no_git {
+                    unopted_no_git.push(p.name.clone());
+                }
+            }
+        }
+        let unopted_member = matches!(p.state, OptIn::NotOptedIn { .. });
         let read = match p.state {
             OptIn::Read => {
                 let mut fanout = reads.next().expect("one read per member that opted in");
@@ -792,7 +824,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
                     (None, None) => Err((Source::Pending, PENDING.to_string())),
                 }
             }
-            OptIn::OldCatalog => Err((Source::OldCatalog, String::new())),
+            OptIn::NotOptedIn { .. } => Err((Source::NotOptedIn, String::new())),
             OptIn::Failed(reason) => Err((Source::Failed, reason)),
         };
         // The session's old ids come from its own catalog rows in a linked worktree (`old_ids`
@@ -833,7 +865,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
                 (source, Vec::new(), Vec::new())
             }
         };
-        if p.report && !rows_kept {
+        if p.report && !rows_kept && !unopted_member {
             not_run.extend(row_upkeep.iter().map(|c| NotRun {
                 check: c.as_str().to_string(),
                 reason: ROWS_NOT_MAINTAINED.to_string(),
@@ -867,9 +899,10 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
         rows,
         ran,
         not_run,
-        docs: DocSource::of_members(members),
+        docs: Box::new(DocSource::of_members(members)),
         served,
         stopped,
+        remedy: crate::librarian::tools::not_opted_in_line(&unopted, &unopted_no_git),
     }
 }
 

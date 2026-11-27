@@ -991,7 +991,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // has moved) on a blocking thread, so they run here, before the catalog lock below, never under
     // it (E4d-R17): a refresh behind that lock would block every other catalog user. They never
     // refuse the report (E4d-R14): what could not run is named in `summary.not_run`, and the
-    // catalog checks below run either way. `OldPath` is a repository that has not opted in, and it
+    // catalog checks below run either way. `OldPath` is a context that does not read derived, and it
     // is also what keeps the derived checks out of `summary.by_check` (E4d-R10).
     let derived_checks = read_derived_checks(ctx, effective_scope).await;
     // `DoctorScope::new` takes the connection rather than locking `ctx.catalog` itself, so the
@@ -1013,14 +1013,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     all_violations.extend(retired_vector_violations);
     // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14). The old
     // path runs every row-upkeep check: the old catalog's rows are its store (E6b-R20).
-    let (derived_rows, ran, not_run, served) = match derived_checks {
+    let (derived_rows, ran, not_run, served, not_opted_in_remedy) = match derived_checks {
         DerivedChecks::OldPath => {
             let rows_ran = Check::ALL
                 .iter()
                 .copied()
                 .filter(|c| c.is_row_upkeep())
                 .collect();
-            (Vec::new(), rows_ran, None, None)
+            (Vec::new(), rows_ran, None, None, None)
         }
         DerivedChecks::Tried {
             rows,
@@ -1029,14 +1029,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             docs,
             served,
             stopped,
+            remedy,
         } => {
             // Scans 25-44 read each member checkout from its own store (E4d-R16): its derived
             // index when it was read, the old catalog otherwise.
-            doctor_scope.serve(docs, &cat.conn)?;
+            doctor_scope.serve(*docs, &cat.conn)?;
             // The row scans below skip the rows of a checkout whose rows are no longer kept, for
             // the row-upkeep checks only (E6b-R20).
             doctor_scope.skip_row_upkeep_under(stopped);
-            (rows, ran, Some(not_run), Some(served))
+            (rows, ran, Some(not_run), Some(served), remedy)
         }
     };
     all_violations.extend(derived_rows);
@@ -1966,6 +1967,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // so a count can be read for the checkouts it covers.
     if let Some(served) = served {
         report["summary"]["served"] = json!(served);
+    }
+    // One line, only when a checkout of the report has not opted in (E7e-1): which, and what to
+    // commit. The row-upkeep checks do not run on it, so its old rows are in no row of the report.
+    if let Some(remedy) = not_opted_in_remedy {
+        report["summary"]["not_opted_in_remedy"] = json!(remedy);
     }
     Ok(report)
 }

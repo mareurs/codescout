@@ -339,8 +339,9 @@ async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_the_old_path() {
     }
     assert_eq!(
         report["summary"]["by_check"].as_object().unwrap().len(),
-        Check::ALL.len() - 2,
-        "the old path's key set is Check::ALL without the two derived-path checks"
+        Check::ALL.len() - 2 - ROW_UPKEEP_CHECKS.len(),
+        "Check::ALL without the two derived-path checks and without the row-upkeep checks, which do \
+         not run on a checkout that has not opted in (E7e-1)"
     );
 }
 
@@ -817,6 +818,28 @@ fn file_grain_ctx_with(
     }
 }
 
+/// [`file_grain_ctx`] over `DerivedSource::Absent`: the old doctor arm, which no production
+/// context reaches (a checkout that has not opted in is reported as `not_opted_in`, E7e-1). For
+/// the tests whose subject is that arm; E7e-5 deletes it and them together.
+fn file_grain_ctx_absent(
+    root: &std::path::Path,
+    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for row in rows {
+        art_upsert(&cat, row).unwrap();
+    }
+    TestToolContextBuilder::new(cat)
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(std::sync::Arc::new(
+            crate::librarian::tools::testfixture::plain(root),
+        ))
+        .build()
+}
+
 /// `text` with every occurrence of the fixture's root written `$ROOT`, so a snapshot does not
 /// depend on the temp directory.
 fn rooted(text: &str, root: &std::path::Path) -> String {
@@ -834,12 +857,16 @@ fn rooted(text: &str, root: &std::path::Path) -> String {
 ///
 /// Re-pinned when the doctor remedies stopped citing `tracker-conventions` sections: a row whose
 /// remedy cited one carries the new remedy text. The doctor code changed in those strings only.
+///
+/// E7e-1: the subject is the old arm (a context that does not read derived, `DerivedSource::Absent`);
+/// a checkout that has not opted in no longer reaches it (see
+/// `doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_and_runs_no_row_check`).
 #[tokio::test]
 async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
     use sha2::{Digest, Sha256};
 
     let (_tmp, root, rows) = file_grain_fixture(false);
-    let ctx = file_grain_ctx(&root, &rows);
+    let ctx = file_grain_ctx_absent(&root, &rows);
     assert!(
         crate::librarian::tools::derived_checkout(&ctx)
             .unwrap()
@@ -1251,7 +1278,7 @@ async fn not_run_is_an_empty_list_on_a_derived_run_and_absent_on_the_old_path() 
     assert_eq!(derived["summary"]["by_check"]["invalid_key"], 0);
 
     let (_tmp_old, old_root, old_rows) = file_grain_fixture(false);
-    let old = call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+    let old = call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
         .await
         .unwrap();
     assert!(
@@ -1628,10 +1655,10 @@ async fn derived_docs_of(ctx: &ToolContext) -> DocSource {
                 "the derived index must read: {served:?}"
             );
             assert!(
-                matches!(docs, DocSource::Derived { .. }),
+                matches!(*docs, DocSource::Derived { .. }),
                 "an opted-in checkout is served from its index"
             );
-            docs
+            *docs
         }
         DerivedChecks::OldPath => panic!("precondition: the repository has opted in"),
     }
@@ -2328,7 +2355,9 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
         .await
         .unwrap();
     let old_tmp = tempfile::tempdir().unwrap();
-    let old = call(&project_ctx(old_tmp.path()), json!({})).await.unwrap();
+    let old = call(&file_grain_ctx_absent(old_tmp.path(), &[]), json!({}))
+        .await
+        .unwrap();
 
     let keys = |r: &Value| -> BTreeSet<String> {
         r["summary"].as_object().unwrap().keys().cloned().collect()
@@ -2353,7 +2382,7 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
     }
     for source in [
         Source::Derived,
-        Source::OldCatalog,
+        Source::NotOptedIn,
         Source::Pending,
         Source::Failed,
     ] {
@@ -2387,11 +2416,90 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
         "the guide says when a key check is a `by_check` key:\n{guide}"
     );
     assert!(
-        flat.contains("all but `derived` are checked on the old catalog"),
-        "the guide says which store serves a non-derived checkout:\n{guide}"
+        flat.contains("`pending` and `failed` are checked on the old catalog"),
+        "the guide says which store serves a pending or failed checkout:\n{guide}"
+    );
+    assert!(
+        flat.contains("A `not_opted_in` checkout runs no catalog-row check"),
+        "the guide says what a checkout that has not opted in gets:\n{guide}"
     );
     assert!(
         a_sentence_holds(&guide, &["`pending`", "old catalog"]),
         "the guide says which store serves a pending or failed checkout:\n{guide}"
     );
+}
+
+/// E7e-1 Task 3 (R2): doctor on a checkout that has not opted in reports the state instead of
+/// checking the old catalog: `summary.served` has the checkout as `not_opted_in`, one remedy line
+/// names the line to commit, and no row-upkeep check runs: the old row of a file that is gone
+/// (which `missing_file` would report on the old path) is in no violation, no `by_check` key and no
+/// `not_run` entry.
+// mutation: return `DerivedChecks::OldPath` for a Checkout context that has not opted in; leave
+// the checkout out of `stopped`; leave `summary.not_opted_in_remedy` out.
+#[tokio::test]
+async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_and_runs_no_row_check(
+) {
+    use crate::librarian::derived::testkit::committed_checkout;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    committed_checkout(&root, &[("docs/a.md", KEY_DOC)]);
+    let ctx = project_ctx(&root);
+    art_upsert(
+        &ctx.catalog.lock(),
+        &crate::librarian::tools::find_derived::find_derived_tests::old_row(
+            &root,
+            "docs/gone.md",
+            "OLD-ONLY",
+        ),
+    )
+    .unwrap();
+    assert!(
+        crate::librarian::tools::derived_checkout(&ctx)
+            .unwrap()
+            .is_none(),
+        "precondition: a checkout that has not opted in"
+    );
+    let name = crate::librarian::derived::fanout::checkout_name(&root);
+
+    let report = call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        report["summary"]["served"],
+        json!([{"member": name, "source": "not_opted_in"}]),
+        "{}",
+        report["summary"]
+    );
+    let remedy = report["summary"]["not_opted_in_remedy"]
+        .as_str()
+        .unwrap_or_else(|| panic!("one remedy line: {}", report["summary"]));
+    assert!(remedy.contains("/.codescout/derived.db*"), "{remedy}");
+    assert!(remedy.contains(".gitignore"), "{remedy}");
+    assert!(!remedy.contains('\n'), "one line: {remedy}");
+    assert!(
+        !remedy.contains(root.to_str().unwrap()) && !remedy.contains(tmp.path().to_str().unwrap()),
+        "no absolute path: {remedy}"
+    );
+    let row_upkeep: Vec<&str> = Check::ALL
+        .iter()
+        .filter(|c| c.is_row_upkeep())
+        .map(|c| c.as_str())
+        .collect();
+    assert_eq!(row_upkeep.len(), ROW_UPKEEP_CHECKS.len());
+    for check in &row_upkeep {
+        assert!(
+            report["summary"]["by_check"].get(*check).is_none(),
+            "{check} is a by_check key: row checks did not run"
+        );
+        assert!(rows_of(&report, check).is_empty(), "{check} ran: {report}");
+    }
+    assert!(
+        !report.to_string().contains("OLD-ONLY")
+            && !report["violations"].to_string().contains("gone.md"),
+        "the old row is not read: {}",
+        report["violations"]
+    );
+    for (check, _, _) in not_run_of(&report) {
+        assert!(!row_upkeep.contains(&check.as_str()), "{check}");
+    }
 }

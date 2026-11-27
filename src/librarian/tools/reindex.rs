@@ -290,6 +290,71 @@ pub(super) fn publish_progress(ctx: &ToolContext, p: &ReindexProgress) {
     }
 }
 
+/// Per target of a reindex: its name and whether it has no git repository, when the context reads
+/// derived and the target's checkout has not opted in (or has no repository to opt in); `None`
+/// for an opted-in target, for a checkout whose opt-in git cannot read (the old phase's own
+/// rule applies there), and for every target of a context that does not read derived (E7e-1).
+/// Names are checkout names ([`checkout_name`]) or a directory's, never a path.
+///
+/// [`checkout_name`]: crate::librarian::derived::fanout::checkout_name
+fn unopted_targets(
+    ctx: &ToolContext,
+    targets: &[std::path::PathBuf],
+) -> Vec<Option<(String, bool)>> {
+    use crate::librarian::derived::fanout::{checkout_name, dir_name};
+    targets
+        .iter()
+        .map(|target| {
+            if ctx.derived != super::DerivedSource::Checkout {
+                return None;
+            }
+            match crate::librarian::current_project::lookup_git_root(target) {
+                Some(git_root) => matches!(
+                    crate::librarian::derived::guard::opted_in(&git_root),
+                    Ok(false)
+                )
+                .then(|| (checkout_name(&git_root), false)),
+                None => Some((dir_name(target), true)),
+            }
+        })
+        .collect()
+}
+
+/// The refusal of a reindex none of whose targets has opted in: for one checkout the shared
+/// what, why and where instead of a checkout that has not opted in; for several, the members'
+/// form naming each by name. One line, never a path.
+fn reindex_refusal(
+    scope: super::scope::Scope,
+    unopted: &[Option<(String, bool)>],
+) -> anyhow::Error {
+    use super::scope::Scope;
+    let named: Vec<&(String, bool)> = unopted.iter().flatten().collect();
+    if let ([(_, no_git)], Scope::Project | Scope::Repo) = (named.as_slice(), scope) {
+        return super::LibrarianRecoverableError::new(super::not_opted_in_refusal(
+            *no_git,
+            "reindex fills its derived index",
+        ));
+    }
+    let names: Vec<String> = named.iter().map(|(name, _)| name.clone()).collect();
+    let no_git: Vec<String> = named
+        .iter()
+        .filter(|(_, no_git)| *no_git)
+        .map(|(name, _)| name.clone())
+        .collect();
+    let scope = match scope {
+        Scope::Project => "project",
+        Scope::Repo => "repo",
+        Scope::Umbrella => "umbrella",
+        Scope::All => "all",
+    };
+    super::LibrarianRecoverableError::new(super::members_refusal(
+        scope,
+        "reindex fills it",
+        &names,
+        &no_git,
+    ))
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     use super::scope::Scope;
 
@@ -366,6 +431,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             umbrella.members.clone()
         }
     };
+
+    // E7e-1: a reindex fills the derived index of a checkout that has opted in. When no target
+    // has (a checkout without the committed line, or no git repository), it is refused here,
+    // before anything is written to the old catalog; a target that has not, among others that
+    // have, is skipped below and named in `old_phase_skipped`.
+    let unopted = unopted_targets(ctx, &targets);
+    if !targets.is_empty() && unopted.iter().all(Option::is_some) {
+        return Err(reindex_refusal(effective_scope, &unopted));
+    }
 
     // Prevention: refuse indexing a temp-dir root into the real shared catalog.
     {
@@ -483,14 +557,30 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // E6b-R11, R18: a target whose checkout keeps no old-catalog rows skips the old phase (the old
     // indexer, its embeds and the sidecar restore below), and the answer names it in
-    // `old_phase_skipped`; the commit backfill and the derived phase still run for it. A target with
-    // no git repository has no checkout to ask about and is indexed as before. Asked once per
-    // target, with no catalog lock held: the rule opens umbrella members with git.
+    // `old_phase_skipped`; the commit backfill and the derived phase still run for it. A target
+    // that has not opted in (E7e-1) is skipped too, with what to commit as its reason, and gets
+    // no commit backfill: it writes nothing to the old catalog. A target with no git repository,
+    // in a context that does not read derived, has no checkout to ask about and is indexed as
+    // before. Asked once per target, with no catalog lock held: the rule opens umbrella members
+    // with git.
     let mut old_phase_skipped: Vec<Value> = Vec::new();
     let mut old_phase_runs: Vec<bool> = Vec::with_capacity(targets.len());
-    for target in &targets {
-        let runs = match crate::librarian::current_project::lookup_git_root(target) {
-            Some(git_root) if !super::row_upkeep::old_rows_maintained(ctx, &git_root) => {
+    for (target, unopted) in targets.iter().zip(&unopted) {
+        let runs = match (
+            unopted,
+            crate::librarian::current_project::lookup_git_root(target),
+        ) {
+            (Some((name, no_git)), _) => {
+                old_phase_skipped.push(json!({
+                    "checkout": name,
+                    "reason": format!(
+                        "has not opted in to the derived index; {}",
+                        super::opt_in_remedy(*no_git)
+                    ),
+                }));
+                false
+            }
+            (None, Some(git_root)) if !super::row_upkeep::old_rows_maintained(ctx, &git_root) => {
                 old_phase_skipped.push(json!({
                     "checkout": crate::librarian::derived::fanout::checkout_name(&git_root),
                     "reason": super::row_upkeep::ROWS_NOT_MAINTAINED,
@@ -523,7 +613,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     };
 
-    for (abs_root, runs) in targets.iter().zip(&old_phase_runs) {
+    for ((abs_root, runs), unopted) in targets.iter().zip(&old_phase_runs).zip(&unopted) {
+        if unopted.is_some() {
+            continue; // nothing is written to the old catalog for it, the commit backfill included
+        }
         if !runs {
             backfill(abs_root, &mut backfill_errors);
             continue;
@@ -4401,14 +4494,20 @@ mod tests {
             ctx.derived_vectors = Some(PerRootFactory::new(vec![]));
             ctx
         };
-        let with = call(&build(true), json!({"scope": "umbrella"}))
+        // E7e-1: no member has opted in, so a context that reads derived refuses; the
+        // context that does not (`Absent`, the old arm) answers as it did, with no `derived_embed`.
+        let err = call(&build(true), json!({"scope": "umbrella"}))
             .await
-            .unwrap();
+            .expect_err("no member has opted in");
+        assert!(
+            err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .is_some_and(|e| e.message.contains("`one`") && e.message.contains("`two`")),
+            "{err:#}"
+        );
         let base_out = call(&build(false), json!({"scope": "umbrella"}))
             .await
             .unwrap();
-        assert!(with.get("derived_embed").is_none(), "{with}");
-        assert_eq!(with, base_out, "the output is the base's, byte for byte");
+        assert!(base_out.get("derived_embed").is_none(), "{base_out}");
     }
 
     #[tokio::test]
