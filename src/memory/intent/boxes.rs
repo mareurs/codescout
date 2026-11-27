@@ -3171,6 +3171,41 @@ mod tests {
         );
     }
 
+    /// In a default box, the holders named in `distinct_from` are listed by the words they share with the
+    /// new title, best first, not in the order the box lists them.
+    // mutation: `near_entries` drops the sort of the declared anchor matches.
+    #[tokio::test]
+    async fn distinct_from_holders_are_listed_by_the_words_they_share_with_the_title() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let first =
+            write_anchored_entry(&fx, "notes", "2026-11-20-one", "Entry one", &["src/a.rs#f"]);
+        let second = write_anchored_entry(
+            &fx,
+            "notes",
+            "2026-11-20-two",
+            "Cache policy drift",
+            &["src/a.rs#f"],
+        );
+
+        let answer = add_near(
+            &fx,
+            "Cache policy again",
+            &["src/a.rs#f"],
+            &[&first, &second],
+        )
+        .await
+        .unwrap();
+
+        let keys: Vec<&str> = answer["related"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, [second.as_str(), first.as_str()], "{answer}");
+    }
+
     /// Rewrites the readme of the box `key` so it declares the kinds `finding` and `note`, and lets
     /// `finding` share an anchor (`shared_anchor_kinds`). `finding` and `note` are both in
     /// `anchored_kinds`, the configuration a CLI `add --anchor` reaches.

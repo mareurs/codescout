@@ -1159,11 +1159,11 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?}");
         let used = body_len_of(&r, CACHE);
-        assert!(
-            out.stdout.starts_with(&format!(
-                "2026-11-05-cache-policy\nbytes: {used} of 200\ngit add"
-            )),
-            "{out:?}"
+        assert_eq!(
+            out.stdout,
+            format!(
+                "2026-11-05-cache-policy\nbytes: {used} of 200\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: edit 2026-11-05-cache-policy' -- {CACHE}\n"
+            )
         );
 
         let out = rewrite_through(
@@ -1284,6 +1284,48 @@ mod tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(v["entry_cap"], json!(200), "{v}");
         assert_eq!(v["bytes"], json!(body_len_of(&r, CACHE)), "{v}");
+    }
+
+    /// A batched box with a cap whose record fails: the write stands, the size line follows the key and
+    /// the commit line follows the size, and stderr says the write is not recorded.
+    // mutation: the arm of `Step::NotRecorded` in `rewrite` drops the size of the entry.
+    #[tokio::test]
+    async fn a_capped_now_whose_record_fails_names_the_size_before_the_commit_line() {
+        let r = box_k(&["finding"], false);
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            &BATCHED_README.replace("commit: batched\n", "commit: batched\nentry_cap: 200\n"),
+        );
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        committed(&r);
+        // A file where the record folder's parent should be: the record cannot be written.
+        r.write(".codescout/box/state", "not a folder\n");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "now",
+            &["cache", "--text", "body", "-"],
+            "fresh state\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let used = body_len_of(&r, CACHE);
+        assert_eq!(
+            out.stdout,
+            format!(
+                "2026-11-05-cache-policy\nbytes: {used} of 200\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}\n"
+            )
+        );
+        assert!(notes.starts_with("not recorded: "), "{notes}");
     }
 
     #[tokio::test]

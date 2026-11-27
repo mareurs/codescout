@@ -2613,6 +2613,69 @@ mod tests {
         );
     }
 
+    /// A batched box with a cap: the size line of `add` follows the key, before the pending line.
+    // mutation: `file` leaves the size out of a recorded add, or prints it after the pending line.
+    #[tokio::test]
+    async fn a_capped_add_in_a_batched_box_names_the_size_before_the_pending_line() {
+        let r = box_k(&["finding"], false);
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            &BATCHED_README.replace("commit: batched\n", "commit: batched\nentry_cap: 200\n"),
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_as(&door, &rec("s1"), &ADD_100, &"x".repeat(100), false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(
+            out.stdout,
+            format!("2026-11-21-sized\nbytes: 100 of 200\n{PENDING}\n")
+        );
+    }
+
+    /// With `--attach`, the size line of `add` follows the key, before the `attached:` lines.
+    // mutation: `file` prints the `attached:` lines before the size line.
+    #[tokio::test]
+    async fn a_capped_add_with_attach_names_the_size_before_the_files() {
+        let r = capped_box_k(200);
+        committed(&r);
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let mut args = ADD_100.to_vec();
+        args.extend(["--attach", src.as_str()]);
+        let (out, notes) = add_through(&door, &args, &"x".repeat(100), false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file("files", "2026-11-21-sized", "a.pdf");
+        assert_eq!(
+            out.stdout,
+            format!("2026-11-21-sized\nbytes: 100 of 200\nattached: {file} (committed)\n")
+        );
+    }
+
+    /// When no one-line command can carry the path, the answer still names the size, before the reason
+    /// there is no commit line; `--json` carries it beside `"commit": null`.
+    // mutation: `changed` drops the size in the arm without a commit line.
+    #[test]
+    fn a_change_with_no_commit_line_names_the_size_before_the_reason() {
+        let rel = "docs/boxes/k/k/e[x].md";
+        let why = commit_line("k", "now", "e-x", &[rel]).unwrap_err();
+        let size = json!({"bytes": 10, "entry_cap": 200});
+
+        let out = changed(false, "k", "now", "e-x", &[rel], size.clone());
+        assert_eq!(
+            out.stdout,
+            format!("e-x\nbytes: 10 of 200\nno commit line: {why}\n")
+        );
+
+        let out = changed(true, "k", "now", "e-x", &[rel], size);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            (&v["bytes"], &v["entry_cap"], &v["commit"]),
+            (&json!(10), &json!(200), &Value::Null),
+            "{v}"
+        );
+        assert_eq!(v["commit_not_printed"], json!(why), "{v}");
+    }
+
     /// The readme of a box says "add with a title and leave the body empty: the entry takes the
     /// skeleton". The real door files that call with the `## Entry template` section as the body.
     // mutation: `entry_of` refuses a missing `body` again.
