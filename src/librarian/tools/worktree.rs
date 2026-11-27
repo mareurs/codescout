@@ -4,6 +4,7 @@
 //! registrations it reads are already in the catalog; nothing here writes them.
 
 use anyhow::Result;
+use rusqlite::OptionalExtension;
 
 use crate::librarian::catalog::{worktree as reg, Catalog};
 use crate::librarian::current_project::CurrentProject;
@@ -42,14 +43,32 @@ pub(crate) fn shadow_main_pairs(
     Ok(pairs)
 }
 
-/// Worktree roots whose shadow rows this session must NOT see, ready to hand
-/// to [`apply_scope`](super::scope::apply_scope)'s `exclude_worktrees`.
+/// Roots of the linked worktrees git lists for the main checkout of the session `cp`, read from
+/// `<main>/.git/worktrees/*/gitdir` (no git subprocess). The main checkout is `cp.main_root` in a
+/// worktree session and `cp.git_root` otherwise. A main checkout whose `.git` is a file, or one
+/// whose listing cannot be read, lists nothing. Each root is given as git wrote it and, when it
+/// resolves to another spelling, as canonicalised too.
+fn git_listed_worktree_roots(cp: &CurrentProject) -> Vec<String> {
+    let main = cp.main_root.as_deref().unwrap_or(cp.git_root.as_path());
+    let mut roots = Vec::new();
+    for root in crate::util::path_security::list_git_worktrees(main) {
+        if let Ok(real) = std::fs::canonicalize(&root) {
+            roots.push(RepoPath::from(real.as_path()).into_string());
+        }
+        roots.push(RepoPath::from(root.as_path()).into_string());
+    }
+    roots
+}
+
+/// Worktree roots whose rows this session must NOT see, ready to hand to
+/// [`apply_scope`](super::scope::apply_scope)'s `exclude_worktrees`.
 ///
-/// Every ACTIVE registration except the caller's own: a session sees its own
-/// overlay and nobody else's. This matters for **every** session, not only
-/// worktree ones — an in-repo layout (`<main>/.worktrees/<n>`) puts foreign
-/// shadow rows underneath the main checkout's own path prefix, so a plain
-/// main-checkout query pulls them in unless they are excluded here.
+/// The roots of the worktrees git lists for the session's main checkout, and every ACTIVE
+/// registration, except the caller's own root: a session sees its own worktree's rows and nobody
+/// else's. This matters for **every** session, not only worktree ones: an in-repo layout
+/// (`<main>/.worktrees/<n>`) puts another worktree's rows underneath the main checkout's own path
+/// prefix, so a plain main-checkout query pulls them in unless they are excluded here. A row at a
+/// worktree path needs no registration to be excluded.
 pub(crate) fn overlay_exclusions(
     cat: &Catalog,
     current: Option<&CurrentProject>,
@@ -57,10 +76,58 @@ pub(crate) fn overlay_exclusions(
     let own = current
         .filter(|c| c.main_root.is_some())
         .map(|c| RepoPath::from(c.git_root.as_path()).into_string());
-    Ok(reg::active_roots(cat)?
+    let mut roots: std::collections::BTreeSet<String> =
+        reg::active_roots(cat)?.into_iter().collect();
+    if let Some(cp) = current {
+        roots.extend(git_listed_worktree_roots(cp));
+    }
+    Ok(roots
         .into_iter()
         .filter(|r| own.as_deref() != Some(r.as_str()))
         .collect())
+}
+
+/// The (main id, shadow id) pairs of the worktree session `cp`, empty for a session that is not in
+/// a linked worktree. A pair is a `worktree_of` link whose shadow lives under the session's root
+/// ([`shadow_main_pairs`]), or a row under that root whose relative path names a row of the main
+/// checkout (matched on its path). The second needs no link: a write in the worktree makes a row at the worktree path
+/// and nothing else.
+pub(crate) fn session_shadow_pairs(
+    cat: &Catalog,
+    cp: &CurrentProject,
+) -> Result<Vec<(String, String)>> {
+    let Some(main_root) = cp.main_root.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let wt = RepoPath::from(cp.git_root.as_path()).into_string();
+    let main = RepoPath::from(main_root.as_path()).into_string();
+    let mut pairs = shadow_main_pairs(cat, &wt)?;
+    let under_root = crate::librarian::util::descendant_path_like("?1");
+    let mut own = cat.conn.prepare(&format!(
+        "SELECT id, abs_path FROM artifact WHERE abs_path {under_root}"
+    ))?;
+    let rows = own
+        .query_map([&wt], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut main_row = cat
+        .conn
+        .prepare("SELECT id FROM artifact WHERE abs_path = ?1")?;
+    for (shadow_id, abs_path) in rows {
+        let Some(rel) = abs_path.strip_prefix(&format!("{wt}/")) else {
+            continue;
+        };
+        let main_id: Option<String> = main_row
+            .query_row([format!("{main}/{rel}")], |r| r.get(0))
+            .optional()?;
+        if let Some(main_id) = main_id {
+            if main_id != shadow_id && !pairs.iter().any(|(_, s)| *s == shadow_id) {
+                pairs.push((main_id, shadow_id));
+            }
+        }
+    }
+    Ok(pairs)
 }
 
 /// True iff `abs_path` sits inside any of `roots` (as produced by
@@ -88,8 +155,7 @@ pub(crate) fn shadowed_main_ids(
     let Some(cp) = current.filter(|c| c.main_root.is_some()) else {
         return Ok(Default::default());
     };
-    let wt = RepoPath::from(cp.git_root.as_path()).into_string();
-    Ok(shadow_main_pairs(cat, &wt)?
+    Ok(session_shadow_pairs(cat, cp)?
         .into_iter()
         .map(|(main_id, _)| main_id)
         .collect())
@@ -260,6 +326,100 @@ mod tests {
     use super::*;
     use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
     use crate::librarian::catalog::links;
+
+    /// A real repository with one linked worktree, `.worktrees/registered`, and a catalog that
+    /// holds no registration and no link. Returns the temp dir, the main checkout, the worktree.
+    fn git_listed_worktree() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let (tmp, root, wt) = crate::librarian::tools::testfixture::repo_with_worktree();
+        (
+            tmp,
+            std::fs::canonicalize(root).unwrap(),
+            std::fs::canonicalize(wt).unwrap(),
+        )
+    }
+
+    fn session(git_root: &std::path::Path, main_root: Option<&std::path::Path>) -> CurrentProject {
+        CurrentProject {
+            abs_path: git_root.to_path_buf(),
+            git_root: git_root.to_path_buf(),
+            main_root: main_root.map(|m| m.to_path_buf()),
+            umbrella: None,
+        }
+    }
+
+    /// Both kinds of session exclude every worktree git lists for the main checkout, without a
+    /// registration, except their own.
+    #[test]
+    fn overlay_exclusions_lists_the_worktrees_git_knows_without_a_registration() {
+        let (_tmp, root, wt) = git_listed_worktree();
+        let cat = Catalog::open_in_memory().unwrap();
+        let wt_s = RepoPath::from(wt.as_path()).into_string();
+        assert_eq!(
+            overlay_exclusions(&cat, Some(&session(&root, None))).unwrap(),
+            vec![wt_s.clone()],
+            "a main-checkout session excludes the listed worktree"
+        );
+        assert!(
+            overlay_exclusions(&cat, Some(&session(&wt, Some(&root))))
+                .unwrap()
+                .is_empty(),
+            "a worktree session never excludes its own root"
+        );
+        // A registration for a root git does not list is still honoured, once.
+        reg::upsert_active(
+            &cat,
+            &wt_s,
+            &RepoPath::from(root.as_path()).into_string(),
+            None,
+            1,
+        )
+        .unwrap();
+        reg::upsert_active(&cat, "/gone/.worktrees/x", "/gone", None, 1).unwrap();
+        assert_eq!(
+            overlay_exclusions(&cat, Some(&session(&root, None))).unwrap(),
+            vec![wt_s, "/gone/.worktrees/x".to_string()],
+        );
+    }
+
+    /// A row under the session's own root for a document main has is that document's shadow, with
+    /// no link; a document main has no row for shadows nothing.
+    #[test]
+    fn shadowed_main_ids_follow_the_relative_path_of_the_sessions_own_rows() {
+        let (_tmp, root, wt) = git_listed_worktree();
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (path, name) in [
+            (root.join("docs/a.md"), "main-a"),
+            (wt.join("docs/a.md"), "wt-a"),
+            (wt.join("docs/only-here.md"), "wt-only"),
+        ] {
+            let id = crate::librarian::ids::artifact_id_from_abs(&path);
+            artifact::upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&id)
+                    .with_abs_path(path.to_string_lossy().to_string())
+                    .with_title(name)
+                    .build(),
+            )
+            .unwrap();
+            ids.push(id);
+        }
+        let cp = session(&wt, Some(&root));
+        assert_eq!(
+            shadowed_main_ids(&cat, Some(&cp)).unwrap(),
+            std::collections::HashSet::from([ids[0].clone()])
+        );
+        assert_eq!(
+            session_shadow_pairs(&cat, &cp).unwrap(),
+            vec![(ids[0].clone(), ids[1].clone())]
+        );
+        assert!(
+            shadowed_main_ids(&cat, Some(&session(&root, None)))
+                .unwrap()
+                .is_empty(),
+            "a main-checkout session shadows nothing"
+        );
+    }
 
     /// What `seed_shadow` writes is exactly what the read side reads: the pair, the exclusion of
     /// every OTHER registered worktree, and the shadowed main id of the session's own worktree.

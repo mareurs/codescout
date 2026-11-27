@@ -2692,6 +2692,86 @@ mod tests {
         );
     }
 
+    /// A real repository with one linked worktree in the in-repo layout, and an old catalog with
+    /// no registration and no `worktree_of` link: a document of the main checkout (`mine`) and a
+    /// row at the worktree path (`wt`), as a write in the worktree leaves them. Returns the temp
+    /// dir, the main checkout, the worktree and the catalog.
+    fn overlay_free_fixture(
+        mine_rel: &str,
+        wt_rel: &str,
+    ) -> (TempDir, std::path::PathBuf, std::path::PathBuf, Catalog) {
+        let (tmp, root, wt) = crate::librarian::tools::testfixture::repo_with_worktree();
+        let root = std::fs::canonicalize(root).unwrap();
+        let wt = std::fs::canonicalize(wt).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        std::fs::write(root.join(mine_rel), "# auth\nmain body").unwrap();
+        std::fs::write(wt.join(wt_rel), "# auth\nworktree body").unwrap();
+        let mut mine = sample_row("mine", "x", mine_rel, "auth notes", Some("auth"));
+        mine.abs_path = root.join(mine_rel);
+        let mut wt_row = sample_row("wt", "x", wt_rel, "auth notes", Some("auth"));
+        wt_row.abs_path = wt.join(wt_rel);
+        artifact::upsert(&cat, &mine).unwrap();
+        artifact::upsert(&cat, &wt_row).unwrap();
+        (tmp, root, wt, cat)
+    }
+
+    fn included(v: &serde_json::Value) -> Vec<String> {
+        v["included_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The main checkout must not see the rows of a linked worktree that no registration names:
+    /// git's own listing of the worktrees says whose rows they are. (Old-catalog read, so the
+    /// context stays on the builder's default derived source, as its siblings do.)
+    #[tokio::test]
+    async fn a_main_checkout_excludes_the_rows_of_a_worktree_git_lists_without_a_registration() {
+        let (_tmp, root, _wt, cat) = overlay_free_fixture("auth.md", "other.md");
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_root(Root {
+                name: "x".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(
+                crate::librarian::current_project::CurrentProject {
+                    abs_path: root.clone(),
+                    git_root: root.clone(),
+                    main_root: None,
+                    umbrella: None,
+                },
+            ))
+            .build();
+        let v = call(&ctx, json!({"topic": "auth"})).await.unwrap();
+        assert_eq!(included(&v), vec!["mine".to_string()], "{v}");
+    }
+
+    /// A worktree session holds one row for a document main also has, with no link between them:
+    /// the bundle carries the worktree's row and not main's twin, and the session still sees its
+    /// own row.
+    #[tokio::test]
+    async fn a_worktree_session_drops_the_main_twin_of_its_own_row_without_a_link() {
+        let (_tmp, root, wt, cat) = overlay_free_fixture("auth.md", "auth.md");
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_root(Root {
+                name: "x".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(
+                crate::librarian::current_project::CurrentProject {
+                    abs_path: wt.clone(),
+                    git_root: wt.clone(),
+                    main_root: Some(root.clone()),
+                    umbrella: None,
+                },
+            ))
+            .build();
+        let v = call(&ctx, json!({"topic": "auth"})).await.unwrap();
+        assert_eq!(included(&v), vec!["wt".to_string()], "{v}");
+    }
+
     #[tokio::test]
     async fn no_args_with_no_active_goals_returns_empty() {
         let tmp = TempDir::new().unwrap();

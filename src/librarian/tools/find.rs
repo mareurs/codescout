@@ -945,13 +945,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let current = ctx.current_project.as_deref();
     let exclude_worktrees: Vec<String> = {
         let cat = ctx.catalog.lock();
-        let own = current
-            .filter(|c| c.main_root.is_some())
-            .map(|c| crate::util::fs::RepoPath::from(c.git_root.as_path()).into_string());
-        crate::librarian::catalog::worktree::active_roots(&cat)?
-            .into_iter()
-            .filter(|r| own.as_deref() != Some(r.as_str()))
-            .collect()
+        crate::librarian::tools::worktree::overlay_exclusions(&cat, current)?
     };
     let (scoped_filter, applied) = apply_scope(
         base.clone(),
@@ -1251,12 +1245,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .filter(|c| c.main_root.is_some())
             .filter(|_| derived_total.is_none() && semantic_coverage.is_none())
         {
-            Some(cp) => {
-                let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
-                Some(crate::librarian::tools::worktree::shadow_main_pairs(
-                    &cat, &wt,
-                )?)
-            }
+            Some(cp) => Some(crate::librarian::tools::worktree::session_shadow_pairs(
+                &cat, cp,
+            )?),
             None => None,
         };
 
@@ -2582,6 +2573,71 @@ mod tests {
             "a clean reindex clearing the marker must clear the hint too: {:?}",
             out_after["hints"]
         );
+    }
+
+    /// Rows of a worktree that git lists but no registration names, for a document main also has
+    /// (`mine`, `wt`). `wt_session` picks the session: the worktree's or the main checkout's.
+    async fn find_in_unregistered_worktree(wt_session: bool) -> Value {
+        let (_tmp, root, wt) = crate::librarian::tools::testfixture::repo_with_worktree();
+        let root = std::fs::canonicalize(root).unwrap();
+        let wt = std::fs::canonicalize(wt).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        for (id, path) in [
+            ("mine", root.join("docs/t.md")),
+            ("wt", wt.join("docs/t.md")),
+        ] {
+            artifact::upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(id)
+                    .with_abs_path(path.to_string_lossy().to_string())
+                    .build(),
+            )
+            .unwrap();
+        }
+        let project = if wt_session {
+            crate::librarian::current_project::CurrentProject {
+                abs_path: wt.clone(),
+                git_root: wt.clone(),
+                main_root: Some(root.clone()),
+                umbrella: None,
+            }
+        } else {
+            crate::librarian::current_project::CurrentProject {
+                abs_path: root.clone(),
+                git_root: root.clone(),
+                main_root: None,
+                umbrella: None,
+            }
+        };
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_current_project(Arc::new(project))
+            .build();
+        call(&ctx, json!({"scope": "project"})).await.unwrap()
+    }
+
+    fn found_ids(out: &Value) -> Vec<&str> {
+        out["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap())
+            .collect()
+    }
+
+    /// The main checkout's `find` leaves out the rows of a worktree that only git registers.
+    #[tokio::test]
+    async fn a_main_checkout_find_excludes_the_rows_of_a_worktree_git_lists() {
+        let out = find_in_unregistered_worktree(false).await;
+        assert_eq!(found_ids(&out), ["mine"], "{out}");
+    }
+
+    /// A worktree session's `find` returns its own row for a document and not main's twin, with no
+    /// `worktree_of` link between them, and flags the row.
+    #[tokio::test]
+    async fn a_worktree_find_returns_its_own_row_and_not_the_main_twin_without_a_link() {
+        let out = find_in_unregistered_worktree(true).await;
+        assert_eq!(found_ids(&out), ["wt"], "{out}");
+        assert_eq!(out["items"][0]["overlay"], true, "{out}");
     }
 
     #[tokio::test]
