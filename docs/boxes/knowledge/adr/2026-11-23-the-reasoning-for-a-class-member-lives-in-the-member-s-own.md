@@ -4,7 +4,7 @@ status: accepted
 title: The reasoning for a class member lives in the member's own bug file, as a Class fit section
 anchors:
 - src/librarian/requirements.rs#enforce_on_create sha256:a7a46592f2ed330b39a28e1ea00681cf7b02a1731361e3a73d77b0883e534b05
-- '.codescout/requirements.toml sha256:5ba10e8bc9c68ecf3f63921c02f9ba8cdfc8e8b48f222a9d600147fb9ecd332c'
+- '.codescout/requirements.toml sha256:974fdf97e0609036335fd4fb5dde9285c7302ecbfa27dd0fb9a627f06596818c'
 - scripts/pre-commit-ledger-counts.py#bug_files sha256:bad9068a58a61731df95deea95e246126a8e5a70ee77c0ff38fcf48a46bbfb3b
 confidence: medium
 created: 2026-11-23
@@ -12,8 +12,9 @@ entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 source: migrated from docs/adrs/2026-10-16-the-reasoning-for-a-class-member-lives-in-the-members-own-bug-file.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-27
 ---
 
 **Decision:** The reasoning for why a bug belongs to a defect class lives in the bug's own file, as a `## Class fit` section of at least 40 letters or digits, not on the class file's shared `**Members:**` line; the requirement is generic mechanism plus local policy: `src/librarian/requirements.rs` enforces whatever `.codescout/requirements.toml` declares, and this repository's file declares the `cluster/` tag and the `## Class fit` section for artifacts of kind `bug`.
@@ -47,3 +48,5 @@ status_since: 2026-11-23
 ## Reaffirmed
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
+
+2026-11-27: Checked at the bytes on 2026-11-28. The decision holds. The only change to .codescout/requirements.toml since 2026-11-23 is a comment block (e35d141fb, 2026-11-26) that records the scope: the requirement covers the legacy kind: bug files of docs/issues/ and nothing else, which the Scope paragraph here already says. The policy values are unchanged (kind bug, tag prefix cluster/, section Class fit, 40 characters). enforce_on_create is unchanged. The hook still holds CLASS_FIT_TITLE and CLASS_FIT_MIN, and bug_files() still lists git ls-files docs/issues. The test that pins the scope, the_live_policy_does_not_apply_to_a_bugs_box_entry, and the agreement test both exist.
