@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Deferred minors of the help, ranking and size-line fixes (ea20833aa, 4d70004f4, b27a612d7)
+closed: 2026-11-27
 created: 2026-11-25
 entry_kind: residual
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
-status_since: 2026-11-25
+- '2026-11-27 open -> done codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
+status_since: 2026-11-27
 ---
 
 **What is open.** Three commits of plan `docs/superpowers/plans/2026-11-25-help-ranking-and-size-line.md` passed their Opus reviews with no Critical or Important finding and left these Minor findings.
@@ -24,3 +26,7 @@ status_since: 2026-11-25
 **Process.** The gate caught an integration test (`tests/cli_box.rs`) that the first round of Task 2 never ran, because the brief named lib tests only. A change to a CLI answer needs `--test cli_box` in the brief and in the reviewer's checks.
 
 **What would close it.** The test gaps of Task 2 and the one unpinned `distinct_from` ordering, or a ruling that they stay as noted; the `close` and `edit --title/--field` size line and the widened test visibility need a ruling.
+
+## Closed
+
+Done in 4b5f4ffd0: the test gaps of Task 2 and the distinct_from order are pinned (each mutation was caught). Rulings: close and edit --title/--field print no size line, because a close ends the writes and a field edit leaves the body as the last body write measured it; the pub(super) test helpers stay, as every other FakeDoor method.

@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Deferred minors of the split-add fix (08a0b406e, 7135b4653): test gaps, a day-blind key check, wording'
+closed: 2026-11-27
 created: 2026-11-25
 entry_kind: residual
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
-status_since: 2026-11-25
+- '2026-11-27 open -> done codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
+status_since: 2026-11-27
 ---
 
 **What is open.** The task and fix reviews of the split-add fix (plan `docs/superpowers/plans/2026-11-25-split-add-validates-before-it-writes.md`) left these Minor findings, none of which blocks it. The code is `file_split` in `src/memory/intent/boxes.rs`.
@@ -23,3 +25,7 @@ status_since: 2026-11-25
 **Where it came from.** The Opus task review (`af73c6b3790237612`) and the scoped re-review (`a96ba0fc452d7f4d7`) of 2026-11-25; the report of the phase B review is `docs/research/data/2026-11-25-phase-b-review/2026-11-25-phase-b-review.md`.
 
 **What would close it.** One small change that takes the first three bullets (a would-be key comparison, a strict boundary test), or a ruling that the rest stay as they are.
+
+## Closed
+
+Done on experiments in 8673215dc (a split refuses before it writes every key doc(create) would refuse: name-style keys, a line break in the index title, closed entries) and 4b5f4ffd0. The first four bullets were already done in 8a74a3dbd. Stays by ruling: each check still returns on its first problem; collecting every problem needs a new refusal shape and the case is rare.

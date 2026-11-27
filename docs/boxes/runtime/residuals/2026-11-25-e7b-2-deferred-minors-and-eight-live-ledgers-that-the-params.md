@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'e7b-2: deferred minors and eight live ledgers that the params refusal now blocks'
+closed: 2026-11-27
 created: 2026-11-25
 entry_kind: residual
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-25
+- '2026-11-27 open -> done codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
+status_since: 2026-11-27
 ---
 
 **What:** E7b-2 is on `experiments` (`15d96fff3`). The whole-branch review deferred these minors, and one fact needs a decision.
@@ -27,3 +29,7 @@ Plan E7c-1 (branch `feat/e7b2-params-refusal-20261125`, 2026-11-26) closed these
 - The old arm of `update_entry` and of the other params writers is removed with the writers' old arms; `params_refusal.rs` names no arm.
 
 Left (not re-checked by E7c-1): Task 3 M-6 (a test case dropped, not converted), N-3 (catalog and sidecar disagree on `entry_collection`, no test), N-4 (the `update_entry` refusal names the hex id on the direct path and the typed key through the adapter), the `artifact.rs` comment about `update_entry` and labelled keys, the "keeps its entries in augmentation params" wording for a new document, and the M-7 text hits (`artifact-cutover.md`, `cross-machine-catalog-resume.md:307,316`, `guide_index.rs:817`, `shape_census.txt:35`, `entry-citations.md:12`, `librarian.md:73`, `prompts/mod.rs:3045`).
+
+## Closed
+
+Verified at the bytes: M-6 (the test file went with the namer in 6062f166b), N-4 (fixed in 85e8650a1) and the augmentation-params wording (85e8650a1) no longer held. N-3 is pinned in bfe967be1. The M-7 text hits and the artifact.rs comment are fixed in d86309ade. Stays: guide_index.rs:817 (a parser fixture) and shape_census.txt:35 (raw usage data). entry-citations.md:12 and librarian.md:73 already stated the refusal.
