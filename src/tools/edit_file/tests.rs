@@ -5130,6 +5130,101 @@ async fn a_structural_batch_that_breaks_the_parse_writes_nothing() {
 }
 
 #[tokio::test]
+async fn a_structural_batch_names_the_edit_that_holds_the_structural_change() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = "const X: i32 = 1;\nfn a() {\n    1;\n}\n";
+    std::fs::write(&path, before).unwrap();
+
+    let err = EditFile
+        .call(
+            json!({"path": "src/lib.rs", "edits": [
+                {"old_string": "const X: i32 = 1;", "new_string": "const X: i32 = 2;"},
+                {"old_string": "fn a() {\n    1;\n}", "new_string": "fn b( {\n    2;\n}"}
+            ]}),
+            &ctx,
+        )
+        .await
+        .expect_err("the batch breaks the parse through its second edit");
+
+    let msg = err.to_string();
+    assert!(
+        msg.contains("edit[1]"),
+        "must name the structural edit at index 1: {msg}"
+    );
+    assert!(
+        !msg.contains("edit[0]"),
+        "the safe edit is not the culprit: {msg}"
+    );
+    let hint = err
+        .downcast_ref::<RecoverableError>()
+        .and_then(|r| r.hint().map(str::to_string))
+        .unwrap_or_default();
+    assert!(
+        hint.contains("edit_code("),
+        "the rejection names the edit_code call that fits: {hint}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_batch_with_several_structural_edits_says_how_many_and_which_is_first() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = "fn a() {\n    1;\n}\nfn c() {\n    3;\n}\n";
+    std::fs::write(&path, before).unwrap();
+
+    let err = EditFile
+        .call(
+            json!({"path": "src/lib.rs", "edits": [
+                {"old_string": "fn a() {\n    1;\n}", "new_string": "fn b() {\n    2;\n}"},
+                {"old_string": "fn c() {\n    3;\n}", "new_string": "fn d( {\n    4;\n}"}
+            ]}),
+            &ctx,
+        )
+        .await
+        .expect_err("the second structural edit breaks the parse");
+
+    let msg = err.to_string();
+    assert!(
+        msg.contains("2 structural edits in this batch (the first is edit[0])"),
+        "the parse error belongs to the batch, so the message says so: {msg}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_multiline_edit_with_no_definition_that_breaks_the_parse_is_written_with_the_warning() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "const A: [i32; 2] = [\n    1,\n    2,\n];\n").unwrap();
+
+    let result = EditFile
+        .call(
+            json!({
+                "path": "src/lib.rs",
+                "old_string": "    1,\n    2,\n];",
+                "new_string": "    1,\n    2,\n"
+            }),
+            &ctx,
+        )
+        .await
+        .expect("an edit with no definition keyword is not structural, so it is written");
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "const A: [i32; 2] = [\n    1,\n    2,\n\n"
+    );
+    assert!(
+        result.to_string().contains("syntax error"),
+        "the parse error is reported as a warning: {result}"
+    );
+}
+
+#[tokio::test]
 async fn a_python_structural_edit_with_only_an_indentation_error_is_written_with_the_warning() {
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("app.py");

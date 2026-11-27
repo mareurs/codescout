@@ -300,7 +300,7 @@ fn validate_source(source: Option<&SourceArg>) -> Result<()> {
 
 /// Argument parse for `event_create` (on the flattened args): pure, no catalog or filesystem
 /// access — deserialisation plus the kind and payload checks. `call` runs it first, and
-/// [`preflight`] runs it alone so the worktree write guard can sit behind it.
+/// [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 fn parse_args(args: Value) -> Result<Args> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
         super::deser_error(

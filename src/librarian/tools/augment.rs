@@ -208,8 +208,7 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
 }
 
 /// Argument parse for `augment` (on the flattened args): pure, no catalog or filesystem access.
-/// `call` runs it first, and [`preflight`] runs it alone so the worktree write guard can sit
-/// behind it.
+/// `call` runs it first, and [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 fn parse_args(args: Value) -> Result<Args> {
     serde_json::from_value(args).map_err(|e| {
         super::deser_error(

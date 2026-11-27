@@ -1251,21 +1251,18 @@ fn is_mutating_doc_action(action: &str) -> bool {
             | "augment"
     )
 }
-/// Whether THIS `doc()` call can write, which is what the worktree guard must be keyed on —
+/// Whether THIS `doc()` call can write, which is what pre-dispatch validation is keyed on —
 /// not the action name alone. [`is_mutating_doc_action`] is the superset of names;
 /// this narrows it by the one argument that decides whether a call applies.
 ///
 /// `delete` and `graft` are dry runs unless `force=true` (`tools/delete.rs`, `tools/graft.rs`:
 /// `if !a.force.unwrap_or(false)` returns a preview built from catalog reads alone). A preview
-/// writes nothing, so refusing it only hides the answer to "what would this do?" from the
-/// caller who asked it before choosing a workspace.
+/// writes nothing, so it reaches the tool unchanged and answers "what would this do?".
 ///
 /// Anything other than an absent, null or boolean-`false` `force` counts as applying: a
-/// string `"true"`, a number, an object. The guard may refuse a call the tool would then have
-/// rejected as malformed, and that is the safe direction — the guard must never be skipped for
-/// a call that can write bytes. (`artifact::preflight` runs ahead of the guard and answers the
-/// malformed ones with their own validation error, so in practice only a well-formed call that
-/// can write reaches the guard.)
+/// string `"true"`, a number, an object. Such a call is validated ahead of dispatch, and that
+/// is the safe direction: validation must never be skipped for a call that can write bytes.
+/// (`artifact::preflight` answers a malformed call with its own validation error.)
 ///
 /// **`rekey_prefix` is deliberately NOT narrowed**, although it is also a dry run by default.
 /// Its preview calls `worktree::resolve_write_target` first, which forks a main-checkout

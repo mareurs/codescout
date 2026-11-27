@@ -301,7 +301,7 @@ fn resolve_status(kind: &str, requested: Option<&str>) -> anyhow::Result<String>
 }
 
 /// Argument parse for `create`: pure, no catalog or filesystem access. `call` runs it first, and
-/// [`preflight`] runs it alone so the worktree write guard can sit behind it.
+/// [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 ///
 /// Without `collection`, a plain create needs `rel_path`, `kind`, `title` and `body`; the first
 /// one missing is named in serde's own words, as when the four were required by the struct. With

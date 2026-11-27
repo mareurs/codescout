@@ -787,6 +787,41 @@ async fn an_unpinned_write_is_not_refused_when_a_linked_worktree_exists() {
     assert!(root.join("pinned.txt").exists());
 }
 
+/// The same, through the other write tools: an unpinned `edit_file` is served in a repo with a
+/// linked worktree, and the path aliases `relative_path` and `file` reach `create_file` and
+/// `edit_file` through the real dispatch (`call_content`), which renames them before `call`.
+#[tokio::test]
+async fn an_unpinned_edit_and_the_path_aliases_are_served_when_a_linked_worktree_exists() {
+    use crate::tools::Tool;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("main");
+    std::fs::create_dir_all(&root).unwrap();
+    seed_linked_worktree(&root, "feat");
+    let ctx = rooted_ctx(&root).await;
+
+    std::fs::write(root.join("a.txt"), "one two").unwrap();
+    crate::tools::edit_file::EditFile
+        .call_content(
+            serde_json::json!({ "relative_path": "a.txt", "old_string": "two", "new_string": "2" }),
+            &ctx,
+        )
+        .await
+        .expect("an unpinned edit with the `relative_path` alias is served");
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "one 2"
+    );
+
+    crate::tools::create_file::CreateFile
+        .call_content(
+            serde_json::json!({ "file": "b.txt", "content": "made" }),
+            &ctx,
+        )
+        .await
+        .expect("an unpinned create with the `file` alias is served");
+    assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "made");
+}
+
 /// `activate_call` writes the directory as a JSON string literal, so
 /// the call a notice prescribes reads back to the directory it names. Fed a `&str` that is
 /// not a real directory, so it runs on every platform.

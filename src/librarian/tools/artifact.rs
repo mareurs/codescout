@@ -86,10 +86,9 @@ fn id_as_artifact_id(args: &Value) -> Value {
 
 /// Refuse a malformed WRITE call with its own corrected-call error, before anything can write.
 ///
-/// `LibrarianAdapter::call` runs the worktree write guard for every call that can write, and it
-/// runs THIS first, so a call that fails argument validation gets the tool's validation error
-/// ("requires 'id' and 'new_rel_path'", with its `e.g.` hint) instead of "Write blocked". Such a
-/// call cannot write: each arm below is the same pure parse `call` begins with, and `call`
+/// `LibrarianAdapter::call` runs THIS first for every call that can write, so a call that fails
+/// argument validation gets the tool's validation error ("requires 'id' and 'new_rel_path'",
+/// with its `e.g.` hint) before the call resolves a workspace. Such a call cannot write: each arm below is the same pure parse `call` begins with, and `call`
 /// refuses at that parse on exactly the inputs this refuses on.
 ///
 /// Read actions and unknown actions return `Ok(())`: they are not guarded, and an unknown action
