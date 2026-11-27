@@ -26,8 +26,11 @@ hold one `anchored:<box>/<collection>/<key>` per entry shown, and its `blocks` h
 block it appended (`{"sha256": ..., "bytes": N}`). The bytes come from that field; no line
 length is guessed. A pair is one (cc_session_id, agent_id); a row without a cc_session_id is not
 counted.
-Without a stamped principal (a harness other than Claude Code) a parent and its subagents share one
-ledger, so a subagent's missing delivery counts as a miss.
+Without the companion's principal stamp (another harness, or Claude Code without the companion) every
+row has a NULL agent_id, so a parent and its subagents fall into ONE pair: a delivery to the parent
+counts as a delivery to the subagent, and (a), (c) and (d) read high, not low. Codex sends a shared
+root sessionId and no principal stamp, and the ledger ignores that native root, so its pairs do not
+separate.
 
 Prints:
   (a) of the (pair, entry) combinations at an edit (edit_code, edit_file, create_file on a path
