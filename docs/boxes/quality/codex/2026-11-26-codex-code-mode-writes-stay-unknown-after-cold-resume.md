@@ -70,7 +70,10 @@ A live replay using the paired local builds formatted the first MCP edit, accept
 
 Live single-process controls did format after a Codescout edit, including runs that first used workspace activation or status and symbol lookup. A longer cold-resume discovery replay surfaced the out-of-order producer event in [[2026-11-26-codex-journals-a-tool-callback-before-its-cell-start]]. In a separate single-process replay, a missing output buffer poisoned the coordination directory before any shell spawn, as tracked in [[2026-11-26-a-failed-output-buffer-lookup-blocks-native-codex-formatting]].
 
+Codex commit `fa2ac4d34c` records each cell binding before callbacks. Eight live cold-resume replays with the fixed producer recovered the original edit and formatted the expected bytes. The specific producer defect is verified in [[2026-11-26-codex-journals-a-tool-callback-before-its-cell-start]].
+
 ## Expected
+
 
 
 Report recovered authorship separately from completeness, and preserve both across resume. A positive ownership verdict for code mode requires a supported complete execution history.
