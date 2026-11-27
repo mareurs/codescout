@@ -29,3 +29,7 @@ status_since: 2026-11-26
 **Evidence:** reviewer reports of the E7c-1 whole-branch review and of the scoped re-review of its fix wave (Opus), 2026-11-26 and 2026-11-27.
 
 **Fix:** fold items 1-3 into the E7c-2 plan's test task; items 4-5 belong to the wording pass E7c-2 does when `move`, `graft`, `rekey_prefix` and `gather` stop asking the opt-in; item 6 is a one-line edit in `claude-plugins`.
+
+## Now
+
+Items 1-3 closed in E7c-2 Task 4 (branch `feat/e7b2-params-refusal-20261125`): the `doc_ref.rs` mutation note and the stale-main-row leg, the `ALWAYS_REFUSED` pointer to `update_entry_is_refused_and_writes_nothing`, and the catalog and `.codescout/` checks of the guarded-writes test. Items 4-6 carried: see the residual `2026-11-27-e7c-2-task-4-residuals-cli-move-rows-a-trivial-door-row-a` (item 5 awaits E7e; item 6 is another repository).
