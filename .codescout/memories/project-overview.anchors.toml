@@ -11,7 +11,7 @@ hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
 
 [[anchors]]
 path = "src/librarian/tools/mod.rs"
-hash = "7da2cbc5188c135fb0ef53e56fa5dbc4a721559a3a4f9df736a21f924762b3ea"
+hash = "bc1e564f1ab60b83205c120cfffe61573a8b3fa56c6114b3d1749fa00693320a"
 
 [[anchors]]
 path = "src/tools/guide.rs"

@@ -51,7 +51,7 @@ hash = "845f934e0d5f1a23d0c35c487a14a0e7b9e9a191ae6c71db9fc51fc0ad1e6d98"
 
 [[anchors]]
 path = "src/prompts/mod.rs"
-hash = "2561d3f530bc3f34032bda879d7688dbb4f668eee77fa8abd33a81767df424f4"
+hash = "1653023956237ad6c103b8666a619d3ed84c1ad662c3a8430fb5b923a5744cd1"
 
 [[anchors]]
 path = "src/prompts/README.md"
@@ -59,7 +59,7 @@ hash = "695c20e7038f309bbced1b50fc35a99ef7c6fc75e5e55f64aa81b9b609c8589d"
 
 [[anchors]]
 path = "docs/RELEASE.md"
-hash = "f9bd0b906004f40c1b8dfa7a1715125715f1d0ca694deb6568adc7c3314f5687"
+hash = "914672dca3f16f7d1bd471ebe696fd3ca5590d470ce548793b220e013d2bbcc6"
 
 [[anchors]]
 path = "src/lib.rs"
@@ -95,7 +95,7 @@ hash = "dad72315f7d2a71531df565cd14bed9cd24f4623082022ee5395c0935accf340"
 
 [[anchors]]
 path = "docs/manual/src/experimental/index.md"
-hash = "b773412235756424b28a64d95e6529d065b5e2ba8ebe7497c477bd3a4af6f09c"
+hash = "8521822a3d3025fa125d304e500e85209d0ffa375803f76f8d2cc057a6b8407f"
 
 [[anchors]]
 path = "docs/trackers/archive/experiments-to-master.md"

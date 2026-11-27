@@ -15,7 +15,7 @@ hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
 
 [[anchors]]
 path = "src/prompts/mod.rs"
-hash = "2561d3f530bc3f34032bda879d7688dbb4f668eee77fa8abd33a81767df424f4"
+hash = "1653023956237ad6c103b8666a619d3ed84c1ad662c3a8430fb5b923a5744cd1"
 
 [[anchors]]
 path = "src/tools/core/path_strip.rs"

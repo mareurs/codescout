@@ -7,7 +7,7 @@ hash = "fbeef65c9a7cf36b957da7cf90b1466bdafead5edbfad345ceb6e6a6d5206a0f"
 
 [[anchors]]
 path = "src/librarian/catalog/mod.rs"
-hash = "32d156e9b2db94f1038592ea987fec594cf91384030264f54a7b918e301dcf58"
+hash = "529b7131c97ed60604215045d6f0cb43c8032b58085ef6c85ca96b4e0efe1e52"
 
 [[anchors]]
 path = "src/librarian/filter.rs"
@@ -15,7 +15,7 @@ hash = "758b24dbc60fd691cb0eae747cad0c84e38b23ad0f9d31e954f5518e483a991a"
 
 [[anchors]]
 path = "src/librarian/catalog/augmentation.rs"
-hash = "56b8a713a8036c9b776de8c0b4b07c170112d6cdcf5653ab5c66628b21dfefaf"
+hash = "abe907c0aa28c4f0a5b887bb9a9f092032e399d3b2d11fc688075946e087505e"
 
 [[anchors]]
 path = "src/librarian/catalog/gc.rs"
@@ -31,15 +31,15 @@ hash = "6b6d9840b41a4548c3102acf5c6d94e682a41a661ac891d7ed6fe8a075ff34cb"
 
 [[anchors]]
 path = "src/librarian/catalog/worktree.rs"
-hash = "e43ce8270c30af676b838cbb6987981687822a97fb3e3e938fe9b548c6d82a87"
+hash = "06a517055f2e98f15c7255af9bd28c07dc39eb749da34a6041539306600652d0"
 
 [[anchors]]
 path = "src/librarian/tools/worktree.rs"
-hash = "c7b46b6e879e56cde64913bb40ed2db465370b4599c2250db89724fd74b42706"
+hash = "eb00ebb8ac1d2f8a06b0fd1918291078ff992ea2dd577705c94960c877f16a95"
 
 [[anchors]]
 path = "src/librarian/util.rs"
-hash = "430154073d37cedec0767691bce37526903048f4bb7f9bf513f8626741de18b7"
+hash = "58db9c5330b4d365c4b175bf721a1e545e5241b597f28a58694bb55ead3287b3"
 
 [[anchors]]
 path = "docs/trackers/archive/structural-debt-refactor.md"

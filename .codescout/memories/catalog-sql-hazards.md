@@ -62,8 +62,8 @@ pre-extraction SQL byte-for-byte so the refactor is provably behaviour-preservin
 Nested-`REPLACE` occurrences in `src` went 5 → 1 (the helper itself; the test that pins its
 SQL spells it a second time). Full record: `structural-debt-refactor.md` SD-2 and SD-5.
 
-**The one production call site of `descendant_path_like`** is `tools/worktree.rs`
-(`shadow_main_pairs`, operand `"?2"`). The "is this row at or under
+**The production call sites of `descendant_path_like`** are in `tools/worktree.rs`
+(`shadow_main_pairs`, operand `"?2"`, and `session_shadow_pairs`, operand `"?1"`; counted 2026-11-27). The "is this row at or under
 this root" queries in `tools/doctor.rs` (`prune_dead_root`, `count_dead_root`), `catalog/artifact.rs`
 (`delete_orphan_repos`), `catalog/augmentation.rs` (`list_stale`), `catalog/cite_text.rs`
 (`rows_under`) and `indexer.rs` (`index_repo_sync`, `backfill_chunk_vectors_with`) no longer use `LIKE` at all: they use
