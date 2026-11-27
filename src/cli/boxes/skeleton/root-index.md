@@ -1,6 +1,6 @@
 # The harness of this repository
 
-The harness is everything under `.codescout/` that makes a session in this repository work: the memories, the verbs, the system prompt and the configuration.
+The harness is everything under `.codescout/` that makes a session in this repository work: the memories, the system prompt and the configuration.
 `codescout box` is the entry point: a short view that routes to every box.
 `codescout box add` files in `runtime/runtime`, the root ledger, anything that no other box takes.
 Each box in the view says what it takes.

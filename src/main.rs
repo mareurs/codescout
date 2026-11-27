@@ -234,7 +234,7 @@ enum Commands {
     /// `<box>/<collection>` or its bare name when one box holds it: the binary answers the fifteen core verbs itself, in
     /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`,
     /// `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`, except that
-    /// `check` then runs the box's `check.py` when it has one. A script named after one of the
+    /// `check` then runs the `check.py` of the collection's `scripts/` folder (or the root's) when it has one. A script named after one of the
     /// other fourteen
     /// (`add.py`, `close.py`, ...) never runs. `add` files one entry through the `doc` door and
     /// prints its key, and commits it when the readme says `commit: new-entries`; `now`, `edit`,
