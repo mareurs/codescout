@@ -33,13 +33,29 @@ pub struct CurrentProject {
     pub umbrella: Option<String>,
 }
 
+/// The linked git worktree `root` lies in, as `(checkout, main)`: the top folder of the worktree
+/// and of its main checkout, both canonical when they exist. `None` for a main checkout, a
+/// submodule, a folder outside git, or a worktree whose main checkout the `.git` pointer does not
+/// name. The one worktree test, which `resolve` and the box write route both ask.
+pub(crate) fn linked_checkout(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let checkout = lookup_git_root(&root).unwrap_or(root);
+    if !is_linked_worktree(&checkout) {
+        return None;
+    }
+    let main = worktree_main_root(&checkout)?;
+    let main = std::fs::canonicalize(&main).unwrap_or(main);
+    Some((checkout, main))
+}
+
 pub fn resolve(active_path: &Path, ws: &WorkspaceConfig) -> Option<CurrentProject> {
     let abs_path = std::fs::canonicalize(active_path).ok()?;
-    let git_root = lookup_git_root(&abs_path).unwrap_or_else(|| abs_path.clone());
-    let main_root = if is_linked_worktree(&git_root) {
-        worktree_main_root(&git_root).and_then(|p| std::fs::canonicalize(&p).ok().or(Some(p)))
-    } else {
-        None
+    let (git_root, main_root) = match linked_checkout(&abs_path) {
+        Some((checkout, main)) => (checkout, Some(main)),
+        None => (
+            lookup_git_root(&abs_path).unwrap_or_else(|| abs_path.clone()),
+            None,
+        ),
     };
     // Umbrella membership is a property of the PROJECT, not the checkout —
     // resolve it against the main root so worktree sessions keep umbrella scope.
@@ -407,6 +423,31 @@ mod tests {
             cp.main_root.as_deref(),
             Some(std::fs::canonicalize(&main).unwrap().as_path())
         );
+    }
+
+    #[test]
+    fn linked_checkout_agrees_with_resolve_and_the_box_route() {
+        let tmp = TempDir::new().unwrap();
+        let main = tmp.path().join("main");
+        std::fs::create_dir_all(main.join(".git/worktrees/feat")).unwrap();
+        let wt = tmp.path().join("wt");
+        std::fs::create_dir_all(wt.join("sub")).unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}/.git/worktrees/feat\n", main.display()),
+        )
+        .unwrap();
+        let (checkout, canon_main) = linked_checkout(&wt.join("sub")).unwrap();
+        assert_eq!(checkout, std::fs::canonicalize(&wt).unwrap());
+        let cp = resolve(&wt, &WorkspaceConfig::default()).unwrap();
+        assert_eq!(cp.git_root, checkout);
+        assert_eq!(cp.main_root.as_deref(), Some(canon_main.as_path()));
+        let lw = crate::memory::intent::boxes::linked_worktree(&wt).unwrap();
+        assert_eq!((lw.checkout, lw.main), (checkout, canon_main));
+        // A plain repo is not a linked checkout.
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir_all(plain.join(".git")).unwrap();
+        assert!(linked_checkout(&plain).is_none());
     }
 
     #[test]

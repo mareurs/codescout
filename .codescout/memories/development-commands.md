@@ -47,7 +47,7 @@ How the script behaves, so you read its output right:
   (`--slot N` leases exactly slot-N; `--slot ram-N` leases exactly RAM slot-N). Do not reuse the
   path gate.sh printed by hand: it was leased for that run only.
 - The RAM tier is opt-in per machine. `scripts/slot-pool.sh` reads it from
-  `${XDG_CONFIG_HOME:-$HOME/.config}/codescout/gate-pool.env` (seven `CODESCOUT_GATE_RAM_*` keys,
+  `${XDG_CONFIG_HOME:-$HOME/.config}/codescout/gate-pool.env` (eight `CODESCOUT_GATE_RAM_*` keys,
   matched line by line, never sourced) or from the environment. It needs a zram mount, and it skips
   itself with a `RAM tier skipped: <why>` line when the mount, the memory floor or the pool budget
   fails. A named `--slot ram-N` never falls back to a disk slot: with the tier not configured, not
@@ -66,8 +66,9 @@ private `target/`, and `tests/cli_doc.rs` now executes a **hardlink of the built
 (`pinned_binary()`, pinned to the inode, so a peer's rebuild-by-rename cannot swap it
 mid-suite — `docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`).
 The `artifact` CLI subcommand is gone (collapsed into `doc`); it is pinned by `the_old_artifact_subcommand_is_gone` in `tests/cli_doc.rs`, which
-asserts Clap's own "unrecognized subcommand" error text for `artifact find`. Verified
-2026-10-19: the target is `cli_doc`, it holds **16** tests, and all 16 pass.
+asserts Clap's own "unrecognized subcommand" error text for `artifact find`. Listed
+2026-11-27 (`cargo test --test cli_doc -- --list`): the target is `cli_doc` and it holds **40**
+tests (16 on 2026-10-19); that count was listed, not run.
 
 **Each command is the wide form for a measured reason. Do not narrow any of them:**
 

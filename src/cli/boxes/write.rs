@@ -1682,11 +1682,12 @@ impl Reach {
 }
 
 /// Record what a decision verb wrote, in each batched box it wrote into ([`record_or_commit`]): the
-/// new file `new` (a box key and a path; it did not exist) and each of `changed` (a box key and a
-/// path; [`Reach::pre`] holds the blob it held before). Answers the paths that no record took, in
-/// the order of `new` and `changed`: a box that is not batched, a session with no id, a veto, a file
-/// that cannot be recorded (said on `notes`). The commit line names those, and when there are none
-/// the write is pending.
+/// new file `new` (a box key and a path; it did not exist) and each of `touched.changed` (a box key
+/// and a path; [`Reach::pre`] holds the blob it held before). Answers the paths that no record took,
+/// in the order of `new` and `touched.changed`: a box that is not batched, a session with no id, a
+/// veto, a file that cannot be recorded (said on `notes`). The commit line names those, and when
+/// there are none the write is pending. Each of `touched.unreadable` is said on `notes` (it could not
+/// be read to tell whether it changed) and is neither recorded nor answered, so it is on no commit line.
 fn land_decision(
     root: &Path,
     verb: &str,
@@ -1694,9 +1695,13 @@ fn land_decision(
     notes: &mut dyn Write,
     reach: &Reach,
     new: Option<(&str, &str)>,
-    changed: &[(&str, &str)],
+    touched: &Touched,
 ) -> Vec<String> {
     let mut left: Vec<String> = Vec::new();
+    // A file that could not be compared may not have been written: it is said, and on no commit line.
+    for (_, rel) in &touched.unreadable {
+        let _ = writeln!(notes, "could not read {rel} to tell whether it changed");
+    }
     // The files to record in each batched box, in the order they were written.
     let mut groups: Vec<(String, Vec<(String, Blob)>)> = Vec::new();
     let mut take = |b: &str, rel: &str, pre: Blob| match groups.iter_mut().find(|g| g.0 == b) {
@@ -1715,8 +1720,9 @@ fn land_decision(
             None => left.push(rel.to_string()),
         }
     }
-    for (b, rel) in changed {
-        match (reach.plans.contains_key(*b), reach.pre.get(*rel)) {
+    for (b, rel) in &touched.changed {
+        let (b, rel) = (b.as_str(), rel.as_str());
+        match (reach.plans.contains_key(b), reach.pre.get(rel)) {
             (true, Some(Ok(pre))) => take(b, rel, pre.clone()),
             (true, Some(Err(why))) => {
                 say_not_recorded(notes, b, verb, why, &[]);
@@ -1821,6 +1827,19 @@ fn refused_after_writes(
     refused_with(json, &r, (!landed.written.is_empty()).then_some(&landed))
 }
 
+/// The files a decision verb may have changed, for a call that failed ([`changed_after_failure`]).
+#[derive(Debug, Default, PartialEq)]
+struct Touched {
+    /// Written by the call: the ones `written` lists, and each candidate whose blob now differs from
+    /// the one [`Reach::pre`] holds. A box key and a path.
+    changed: Vec<(String, String)>,
+    /// Candidates that cannot be compared: the pre-image or the blob now cannot be read (a readable
+    /// pre-image with a blob that cannot be read now, such as a directory that replaced the file,
+    /// counts too: what the file holds is not known, so it is not taken for this call's write). The
+    /// call may or may not have written them, so they are said apart and are on no commit line.
+    unreadable: Vec<(String, String)>,
+}
+
 /// The files a decision verb changed, for a call that failed: the ones `written` lists, then each of
 /// `candidates` (a box key and a path, the files the verb may change) that is not listed yet and
 /// whose blob now differs from the one [`Reach::pre`] holds. A door can write a file and fail
@@ -1828,31 +1847,37 @@ fn refused_after_writes(
 /// wrote is not always listed. A differing blob is taken to be this call's write: the project write
 /// lock keeps out other codescout writers only, so a process that edits the file during the call
 /// could be mistaken for it, as on the success path. A candidate that cannot be compared (its
-/// pre-image or its blob cannot be read) counts as changed, so [`land_decision`] says why it is not
-/// recorded and the commit line names it; one that does not exist, before and after, does not.
+/// pre-image or its blob cannot be read) is `unreadable`, not changed: [`land_decision`] says that
+/// it could not be read and leaves it off the commit line; one that does not exist, before and
+/// after, is neither.
 fn changed_after_failure(
     root: &Path,
     reach: &Reach,
     written: &Written,
     candidates: &[(String, String)],
-) -> Vec<(String, String)> {
-    let mut changed = written.changed.clone();
+) -> Touched {
+    let mut touched = Touched {
+        changed: written.changed.clone(),
+        unreadable: Vec::new(),
+    };
     for (b, rel) in candidates {
-        if changed.iter().any(|(_, r)| r == rel)
+        if touched.changed.iter().any(|(_, r)| r == rel)
             || written.new.as_ref().is_some_and(|(_, r)| r == rel)
+            || touched.unreadable.iter().any(|(_, r)| r == rel)
         {
             continue;
         }
-        let differs = match (reach.pre.get(rel), batch::blob_read(root, rel)) {
-            (Some(Ok(pre)), Ok(now)) => *pre != now,
-            (Some(_), _) => true,
-            (None, _) => false,
-        };
-        if differs {
-            changed.push((b.clone(), rel.clone()));
+        match (reach.pre.get(rel), batch::blob_read(root, rel)) {
+            (Some(Ok(pre)), Ok(now)) => {
+                if *pre != now {
+                    touched.changed.push((b.clone(), rel.clone()));
+                }
+            }
+            (Some(_), _) => touched.unreadable.push((b.clone(), rel.clone())),
+            (None, _) => {}
         }
     }
-    changed
+    touched
 }
 
 /// `supersede` through `door` ([`box_supersede_tracked`]). A box that does not say `commit: batched` is not
@@ -1895,14 +1920,18 @@ async fn supersede_through(
         .as_ref()
         .map(|(b, rel)| (b.as_str(), rel.as_str()));
     let touched = match &result {
-        Ok(_) => written.changed.clone(),
+        Ok(_) => Touched {
+            changed: written.changed.clone(),
+            unreadable: Vec::new(),
+        },
         Err(_) => changed_after_failure(root, &reach, &written, &reach_files),
     };
     let closed_files: Vec<(&str, &str)> = touched
+        .changed
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let left = land_decision(root, "supersede", rec, notes, &reach, new, &closed_files);
+    let left = land_decision(root, "supersede", rec, notes, &reach, new, &touched);
     let done = match result {
         Ok(done) => done,
         Err(e) => {
@@ -2095,14 +2124,18 @@ async fn reaffirm_through(
     // The anchors may be written although the status was not: that file lands whether the call went
     // through or failed, with the pre-image read before the call, so the repeat chains onto it.
     let touched = match &result {
-        Ok(_) => written.changed.clone(),
+        Ok(_) => Touched {
+            changed: written.changed.clone(),
+            unreadable: Vec::new(),
+        },
         Err(_) => changed_after_failure(root, &reach, &written, &files),
     };
     let changed_files: Vec<(&str, &str)> = touched
+        .changed
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let left = land_decision(root, "reaffirm", rec, notes, &reach, None, &changed_files);
+    let left = land_decision(root, "reaffirm", rec, notes, &reach, None, &touched);
     let done = match result {
         Ok(done) => done,
         Err(e) => {
@@ -4567,7 +4600,10 @@ mod tests {
             &mut notes,
             &reach,
             None,
-            &[("k", CACHE)],
+            &Touched {
+                changed: vec![("k".to_string(), CACHE.to_string())],
+                unreadable: Vec::new(),
+            },
         );
         // The commit line still names the file, so nothing is lost; the note says why it is there.
         assert_eq!(left, vec![CACHE.to_string()]);
@@ -6741,10 +6777,53 @@ mod tests {
         );
     }
 
-    // mutation: `changed_after_failure` skips a candidate that it cannot compare, so a file that the
-    // door may have written is on no record and no commit line.
+    // mutation: `changed_after_failure` counts a candidate that it cannot compare as changed, so the
+    // second old decision, which the door never wrote, is named as written on the refusal.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_supersede_failing_on_the_first_old_says_the_unreadable_second_one_apart() {
+        let r = batched_decision_box();
+        let a = "2026-11-01-old-a";
+        let b = "2026-11-01-old-b";
+        let a_rel = decision_entry(&r, a, "Old a", "", "We chose a.\n");
+        let b_rel = decision_entry(&r, b, "Old b", "", "We chose b.\n");
+        committed(&r);
+        // `b` is a link to a file: its blob cannot be read, before or after the call.
+        let target = r.path().join("b-target.md");
+        std::fs::rename(r.path().join(&b_rel), &target).unwrap();
+        std::os::unix::fs::symlink(&target, r.path().join(&b_rel)).unwrap();
+        let door = FakeDoor::failing_after_update_of(&r, &a_rel);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[a.to_string(), b.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 1, "{out:?} {notes}");
+        assert!(
+            notes.contains(&format!(
+                "could not read {b_rel} to tell whether it changed\n"
+            )),
+            "{notes}"
+        );
+        assert!(!notes.contains(&format!("{b_rel} was not")), "{notes}");
+        assert!(
+            !out.stdout.contains(&b_rel),
+            "the unreadable file is on no commit line: {out:?}"
+        );
+        assert!(out.stdout.contains(&a_rel), "{out:?}");
+    }
+
+    // mutation: `changed_after_failure` counts a candidate that it cannot compare as changed, so a
+    // file that the door never reached is named on the commit line as written.
     #[test]
-    fn a_candidate_that_cannot_be_compared_counts_as_changed_and_one_that_is_absent_does_not() {
+    fn a_candidate_that_cannot_be_compared_is_listed_unreadable_and_one_that_is_absent_is_not() {
         let r = decision_box();
         let root = std::fs::canonicalize(r.path()).unwrap();
         let k = |name: &str| ("k".to_string(), format!("docs/boxes/k/k/{name}"));
@@ -6776,9 +6855,10 @@ mod tests {
             folder.clone(),
         ];
 
-        let changed = changed_after_failure(&root, &reach, &Written::default(), &candidates);
+        let touched = changed_after_failure(&root, &reach, &Written::default(), &candidates);
 
-        assert_eq!(changed, vec![unreadable, folder]);
+        assert_eq!(touched.changed, Vec::<(String, String)>::new());
+        assert_eq!(touched.unreadable, vec![unreadable, folder]);
     }
 
     #[tokio::test]

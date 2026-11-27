@@ -156,10 +156,14 @@ git_dir_abs="$(cd "$(git rev-parse --git-dir)" && pwd -P)" || exit 1
 priv="$git_dir_abs/commit-mine-index.$$"
 trap 'rm -f "$priv" "$priv.lock"' EXIT
 
-GIT_INDEX_FILE="$priv" git read-tree HEAD || exit 1
+commit_base=$(git rev-parse --verify HEAD) || exit 1
+commit_ref=$(git symbolic-ref --quiet HEAD) || commit_ref=""
+GIT_INDEX_FILE="$priv" git read-tree "$commit_base" || exit 1
+staged_entries=()
 for p in "${mine[@]}"; do
     # --literal-pathspecs: a path containing `*` or `?` must name itself, not a glob.
-    entry="$(env -u GIT_INDEX_FILE git --literal-pathspecs ls-files -s -- "$p")"
+    entry="$(env -u GIT_INDEX_FILE git --literal-pathspecs ls-files -s -- "$p")" || exit 1
+    staged_entries+=("$entry")
     if [ -z "$entry" ]; then
         GIT_INDEX_FILE="$priv" git update-index --force-remove -- "$p" || exit 1
         continue
@@ -185,5 +189,20 @@ if [ "$rc" -eq 0 ]; then
         closing="$closing; ${#unattributed_left[@]} unattributed (one may be yours — see above)"
     fi
     printf '%s.\n' "$closing" >&2
+elif [ "$rc" -eq 128 ] &&
+     head_now=$(git rev-parse --verify HEAD) &&
+     [ "$head_now" != "$commit_base" ] &&
+     [ "$(git symbolic-ref --quiet HEAD)" = "$commit_ref" ] &&
+     git merge-base --is-ancestor "$commit_base" "$head_now" &&
+     git --literal-pathspecs diff --quiet "$commit_base" "$head_now" -- "${mine[@]}"; then
+    # Compare the shared entries with the ones copied to the private index, including deletions.
+    for i in "${!mine[@]}"; do
+        if ! entry=$(env -u GIT_INDEX_FILE git --literal-pathspecs ls-files -s -- "${mine[$i]}") ||
+           [ "$entry" != "${staged_entries[$i]}" ]; then
+            exit "$rc"
+        fi
+    done
+    printf '%s\n' 'commit-mine: HEAD moved. Your staged entries are unchanged and the new HEAD leaves those paths alone.' >&2
+    printf '%s\n' '  To retry, rerun the same `commit-mine.sh` command.' >&2
 fi
 exit "$rc"

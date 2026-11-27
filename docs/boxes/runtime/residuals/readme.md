@@ -64,4 +64,5 @@ One entry per fact.
 ## Rules
 
 - Write in English. A bug in codescout also gets a file in `docs/issues/`; link it from the entry.
+- An entry is an interpretation, not a law. It records what someone saw at one time, and the tree may have moved since. Before you act on an entry, verify each of its claims at the bytes (the code, the tool output, the number). If a claim does not hold, say so in the entry and do not force the fix.
 - This collection ends when its `exit_when` holds.

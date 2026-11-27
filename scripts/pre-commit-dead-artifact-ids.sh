@@ -50,6 +50,18 @@ cd "$root" || exit 0
 # capped to `med` by `scan_code_comments` and would never reach the band this refuses —
 # including them would cost time to find nothing.
 staged="$(git diff --cached --name-only --diff-filter=ACMR -- '*.md' 2>/dev/null)"
+# Mid-merge, the staged diff against HEAD also carries every file the other parents
+# changed, which is already history there. Audit only the files that differ from every
+# MERGE_HEAD parent too (one line per parent; an octopus merge has several): the
+# committer's own resolutions.
+merge_heads="$(git rev-parse -q --git-path MERGE_HEAD 2>/dev/null)"
+if [ -n "$staged" ] && [ -f "$merge_heads" ]; then
+    while IFS= read -r parent; do
+        [ -n "$parent" ] || continue
+        theirs="$(git diff --cached --name-only --diff-filter=ACMR "$parent" -- '*.md' 2>/dev/null)"
+        staged="$(comm -12 <(printf '%s\n' "$staged" | sort) <(printf '%s\n' "$theirs" | sort))"
+    done < "$merge_heads"
+fi
 [ -n "$staged" ] || exit 0
 
 # DEGRADE OPEN AND LOUDLY, the rule the rest of this hook applies: a guard whose absence

@@ -162,6 +162,74 @@ run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
 eq   "8 nothing staged exits 0" "$RC" "0"
 eq   "8 and prints nothing at all" "$(printf '%s' "$OUT" | wc -c)" "0"
 
+# --- 9-10. A merge audits only files that differ from BOTH parents ----------
+# `git merge side` stages every markdown file `side` changed, so the staged diff against
+# HEAD carries the other parent's files. Those are already history there; only a file
+# that differs from MERGE_HEAD too is the committer's own.
+mkmerge() { # mkmerge -> echoes a repo mid-merge: doc.md arrives from `side` with a dead id
+    local p="$WORK/merge$RANDOM"
+    mkdir -p "$p"
+    git -C "$p" init -q -b main
+    git -C "$p" config user.email t@t; git -C "$p" config user.name t
+    printf 'base\n' > "$p/base.txt"
+    git -C "$p" add base.txt >/dev/null; git -C "$p" commit -qm base
+    git -C "$p" checkout -qb side
+    printf '# D\n\nFiled as `0000000000000000`.\n' > "$p/doc.md"
+    git -C "$p" add doc.md >/dev/null; git -C "$p" commit -qm side
+    git -C "$p" checkout -q main
+    printf 'main\n' > "$p/main.txt"
+    git -C "$p" add main.txt >/dev/null; git -C "$p" commit -qm main
+    git -C "$p" merge --no-ff --no-commit side >/dev/null 2>&1
+    echo "$p"
+}
+
+R=$(mkmerge)
+run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
+eq   "9 a merge staging the other parent's file unchanged does not refuse" "$RC" "0"
+
+R=$(mkmerge)
+printf '# D\n\nResolved, still `0000000000000000`.\n' > "$R/doc.md"
+git -C "$R" add doc.md >/dev/null
+run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
+eq   "10 a merge-resolved file that differs from both parents still refuses" "$RC" "1"
+has  "10 names the file and line" "$OUT" "doc.md:3"
+
+# 11. HEAD's own side already committed a dead id; the merged-in side adds a clean file.
+# Only the intersection with the diff against MERGE_HEAD keeps HEAD's file out: auditing
+# the MERGE_HEAD diff alone would pick up doc.md, which this merge never touched.
+R="$WORK/merge$RANDOM"
+mkdir -p "$R"
+git -C "$R" init -q -b main
+git -C "$R" config user.email t@t; git -C "$R" config user.name t
+printf 'base\n' > "$R/base.txt"
+git -C "$R" add base.txt >/dev/null; git -C "$R" commit -qm base
+git -C "$R" checkout -qb side
+printf '# O\n' > "$R/other.md"
+git -C "$R" add other.md >/dev/null; git -C "$R" commit -qm side
+git -C "$R" checkout -q main
+printf '# D\n\nFiled as `0000000000000000`.\n' > "$R/doc.md"
+git -C "$R" add doc.md >/dev/null; git -C "$R" commit -qm main
+git -C "$R" merge --no-ff --no-commit side >/dev/null 2>&1
+run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
+eq   "11 HEAD's own committed dead id is not audited by the merge" "$RC" "0"
+
+# 12. Octopus: a file staged unchanged from the SECOND parent is not the committer's.
+R="$WORK/merge$RANDOM"
+mkdir -p "$R"
+git -C "$R" init -q -b main
+git -C "$R" config user.email t@t; git -C "$R" config user.name t
+printf 'base\n' > "$R/base.txt"
+git -C "$R" add base.txt >/dev/null; git -C "$R" commit -qm base
+for b in a b; do
+    git -C "$R" checkout -qb "$b" main
+    [ "$b" = b ] && printf '# D\n\nFiled as `0000000000000000`.\n' > "$R/doc.md" || printf '# A\n' > "$R/a.md"
+    git -C "$R" add -A >/dev/null; git -C "$R" commit -qm "$b"
+done
+git -C "$R" checkout -q main
+git -C "$R" merge --no-commit a b >/dev/null 2>&1
+run "$R" "$(mkstub "$(report artifact_id artifact_missing high)")"
+eq   "12 an octopus merge does not audit any parent's unchanged file" "$RC" "0"
+
 echo
 echo "dead-artifact-ids: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

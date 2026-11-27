@@ -59,7 +59,7 @@ The reader is an agent: at session start through the hot view, when it opens a b
 - `codescout box <key> decisions` answers "what is decided now in this box" in one call, with each decision marked fresh, suspect or unanchored.
 - `codescout box <key> timeline` answers "what happened, and what replaced what", and `codescout box timeline` does so across boxes.
 - A decision that the code or another decision has overtaken is marked suspect at the next read, with its reason.
-- A suspect mark is cleared only by a written record: a reaffirmation or a supersession.
+- A suspect mark is cleared only by a written record: a reaffirmation, a supersession, or any other status change (D4).
 - The hot view shows suspect decisions, so the staleness reaches a session without a query.
 
 ## Non-goals
@@ -176,7 +176,7 @@ Resolving a citation across boxes. *(Writer's call.)*
 
 ### D5: the read views
 
-- `codescout box <key> decisions [--at <date>] [--json]`: the decisions of box `<key>` in force, each with its state (fresh, suspect with reasons, unanchored), title, key, status and `status_since`; then one line with the count of superseded and dropped decisions that are hidden. `--at <date>` lists the decisions in force on that date: `created` on or before it, and not left force on or before it (D1); it shows no fresh or suspect state. A text line reads `- [[key]] <status> since <status_since>, <state>: <title>`, with the reasons and notes indented below it; the date prefix of the key carries `created`, and `--json` carries `created` and `status_since` both.
+- `codescout box <key> decisions [--at <date>] [--json]`: the decisions of box `<key>` in force, each with its state (fresh, suspect with reasons, unanchored), title, key, status and `status_since`; then one line with the count of superseded and dropped decisions that are hidden. `--at <date>` lists the decisions in force on that date: `created` on or before it, and not left force on or before it (D1); it shows no fresh or suspect state, and a line reads `- [[key]] created <date>: <title>`. Without `--at`, a text line reads `- [[key]] <status> since <status_since>, <state>: <title>`, with the reasons and notes indented below it; the date prefix of the key carries `created`, and `--json` carries `created` and `status_since` both.
 - `codescout box <key> timeline [--since <date>] [--entry <entry>] [--json]`: the history of the decisions of box `<key>`, oldest first. One line per item: `created` (from the `log` item that records the creation, or from the `created` field and the first status the log shows when the log holds no such item), every status change and confirmation from `log`, and every supersession, written as `<old> superseded by <new> (<box>)`. Same date: ordered by entry key (operator decision 7). `--entry` follows one decision's chain of predecessors and successors across boxes.
 - `codescout box decisions` and `codescout box timeline` (the root, no key): the same over every box of the repository, archived stream folders included (operator decision 6). `decisions` and `timeline` join `help`, `new` and `scratch` as reserved keys (`RESERVED_KEYS`, `src/cli/boxes/new.rs`), so no box can take either name. *(Writer's call.)*
 - **The open view** (`codescout box <key>`) adds one line when the box holds decisions: `decisions: N in force, M suspect (codescout box <key> decisions)`.

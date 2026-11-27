@@ -3,11 +3,11 @@
 
 [[anchors]]
 path = "src/server.rs"
-hash = "28ad072a38c27df2fccf136dadbc7bd5015ccfb9141e3483ce97b4c22e5d1b17"
+hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
 
 [[anchors]]
 path = "src/tools/core/types.rs"
-hash = "d1bdc8ff6090bcef58694da528f529d93de789adbc56a04652f7fc1059762f43"
+hash = "b3d16deeffbefb8e58c71b7ea56c3267b892e155c330403b958789fa6ec1b354"
 
 [[anchors]]
 path = "src/tools/output.rs"
@@ -23,11 +23,11 @@ hash = "0e9a5bcf948baf17fc3dc10ac55a3f2bb2d6d78037505d1684f11fae969c532f"
 
 [[anchors]]
 path = "docs/PROGRESSIVE_DISCOVERABILITY.md"
-hash = "4a32fa7e1461ced82d13055a49065fc39976bdc39645e1f35fa2bd5cd9a3daa3"
+hash = "b5e00409704bc290e866dd99bbca5932d6af9d7efbd7c8a6e518ed45249ec5d0"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
+hash = "48ffbd886b99adcaeb71856f38e2bf90db3d0e9be5f3ec63fa524f2a6481955c"
 
 [[anchors]]
 path = "src/lib.rs"
@@ -35,12 +35,12 @@ hash = "ed54b3f52ba4f817e1946d0ebdde211127aaa8c5780b86f2f704c280727c118f"
 
 [[anchors]]
 path = "src/agent/mod.rs"
-hash = "304b9a30ae874e3662c684335f091e9a3c72d68a8f48bc7d9bd29a42e8f7559d"
+hash = "3abf1c177ae4823bd03df8e362ec2c2639eb4ecbce4a6506958d2ba7b47e09b5"
 
 [[anchors]]
 path = "src/tools/output_buffer.rs"
-hash = "435ec063faaf8130f12f63057bcc6a70617b60b104a27a8ba70bc6c5a8a1bf0e"
+hash = "bb8c391f337921d866f2bd81b5543d1fed925e7964ceed4568038f9eaddbed47"
 
 [[anchors]]
 path = "src/util/path_security.rs"
-hash = "ce25a57d863908219930d64dd83b2275f4199c883882589fe907b3ced0f139dd"
+hash = "dad72315f7d2a71531df565cd14bed9cd24f4623082022ee5395c0935accf340"

@@ -118,7 +118,9 @@ fn assert_refusal(label: &str, doc: &str, result: anyhow::Result<Value>) {
         .unwrap_or_else(|| panic!("{label}: not a recoverable refusal: {err:#}"));
     let text = refusal.to_string();
     assert!(
-        text.starts_with(&format!("{doc} keeps its entries in augmentation params")),
+        text.starts_with(&format!(
+            "{doc}: codescout does not write augmentation params"
+        )),
         "{label}: {text}"
     );
     assert!(text.contains("codescout box <key> add"), "{label}: {text}");
@@ -166,6 +168,19 @@ async fn append_entry_with_params_is_refused_and_writes_nothing() {
                "anchor_heading": "## Archive"}),
     )
     .await;
+}
+
+/// `update_entry` names the key the caller typed on the direct call, on the preflight and through
+/// the `doc` adapter alike.
+#[tokio::test]
+async fn update_entry_refusal_names_the_typed_key_on_every_path() {
+    let args = json!({"action": "update_entry", "id": "tasks", "entry_id": "T-1"});
+    let direct = super::update_entry::call(&legs()[0].ctx, args.clone()).await;
+    assert_refusal("direct", "tasks", direct);
+    let pre = super::update_entry::preflight(&args).map(|_| Value::Null);
+    assert_refusal("preflight", "tasks", pre);
+    let adapter = Artifact.call(&legs()[0].ctx, args).await;
+    assert_refusal("adapter", "tasks", adapter);
 }
 
 #[tokio::test]

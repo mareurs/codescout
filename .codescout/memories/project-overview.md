@@ -13,7 +13,7 @@ embedded workspace artifact registry ("librarian") that indexes markdown docs in
 - LSP: rust-analyzer, pyright-langserver, typescript-language-server, gopls, jdtls, kotlin-lsp, clangd, OmniSharp, solargraph, vscode-html/css-language-server, bash-language-server (defaults in `src/lsp/servers/mod.rs::default_config`)
 - Semantic search: sqlite-vec by default, Qdrant with `--features server-stack` (`VectorBackend::resolve`, `src/retrieval/code_store.rs`); codescout-embed with remote HTTP embeddings by default, local ONNX (fastembed) only with `--features local-embed`
 - Artifact registry: SQLite (librarian)
-- Primary MCP client: Claude Code; also Gemini CLI, Cursor, custom agents
+- Primary MCP client: Claude Code; the README also names GitHub Copilot, Cursor and any MCP-capable agent
 
 ## Package
 
@@ -53,8 +53,8 @@ folded into `read_file` / `edit_file`, and `artifact` / `artifact_event` / `arti
 - **Reading:** `read_file` — heading-addressed on markdown, `force=true` for a raw line range
 - **Semantic search:** `semantic_search`, `index` (`src/tools/semantic/`)
 - **Code editing:** `edit_code` (LSP-aware), `edit_file` (text + markdown heading grammar), `create_file`
-- **Memory:** `memory` (read/write/list/delete/remember/recall/forget/refresh_anchors; add/edit/drop on topic sections, now/close on box entries)
-- **Librarian:** `doc` (find/get/create/update/move/append_entry/augment/gather/…), `librarian`. `tools/list` advertises 9 of `doc`'s 18 actions; all 18 are callable by name (`src/librarian/advertised.rs`)
+- **Memory:** `memory` (advertised: read, list, add, edit, now, close, drop, write, delete, reviewed; `read` with `query` and no topic searches by meaning; `remember`, `forget` and `refresh_anchors` stay callable and are not advertised; `src/tools/memory/mod.rs`)
+- **Librarian:** `doc` (find/get/create/update/move/append_entry/augment/gather/…), `librarian`. `tools/list` advertises 9 of `doc`'s 17 actions; all 17 are callable by name (`src/librarian/advertised.rs`)
 - **Workspace:** `workspace` (`src/tools/config/`), `onboarding`, `tree`, `grep`, `run_command`, `library`
 - **Guidance + guards:** `get_guide` (`src/tools/guide.rs`), `approve_write`
 
@@ -63,7 +63,7 @@ someone. `call_graph`, `references` and `symbol_at` are `Availability::RequiresL
 filtered out of `tools/list` when no language server is available — a bare session
 advertises **18**. `run_command` is `RequiresShell`, and `semantic_search` and `index` are
 `RequiresEmbeddings`, so those are filtered too when the shell is off or no embedding backend
-is available. Going the other way, two tools are **opt-in and sit outside the 21**:
+is available. A project that sets `[librarian] doc_over_mcp = false` (this one does) also loses `doc` from `tools/list`: **20**. Going the other way, two tools are **opt-in and sit outside the 21**:
 `peer` (Unix-only, gated by `peer_enabled_at_runtime`, `src/server.rs`) and `probe`
 (`CODESCOUT_PROBE=1`, debug-only, the `env.probe` branch of the same constructor). Counting either into the total, or reporting 18
 as the surface, is the standing error this paragraph exists to prevent.

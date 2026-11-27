@@ -1106,7 +1106,7 @@ mod tests {
             .expect("the params refusal is the answer");
         assert!(
             refusal.message.starts_with(
-                "docs/trackers/legibility-backlog.md keeps its entries in augmentation params"
+                "docs/trackers/legibility-backlog.md: codescout does not write augmentation params"
             ),
             "{refusal}"
         );
@@ -1181,7 +1181,7 @@ mod tests {
             .as_str()
             .unwrap_or_else(|| panic!("the failure reaches the output: {out}"));
         assert!(
-            why.contains("keeps its entries in augmentation params"),
+            why.contains("codescout does not write augmentation params"),
             "{why}"
         );
         assert_eq!(

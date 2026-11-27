@@ -871,7 +871,10 @@ async fn call_with_index_cap(
             response["exit_code"] = json!(0);
             response["baseline_written"] = json!({ "path": rel, "findings": at.len() });
         } else {
-            let text = std::fs::read_to_string(&path).map_err(|e| {
+            let text = door.text(&path).map_err(|e| {
+                if e.is_refusal() {
+                    return e.into_anyhow();
+                }
                 LibrarianRecoverableError::with_hint(
                     format!("audit_doc_refs: cannot read the baseline `{rel}`: {e}"),
                     "create it with --baseline <file> --write-baseline",
@@ -886,8 +889,7 @@ async fn call_with_index_cap(
         return Err(LibrarianRecoverableError::with_hint(
             "audit_doc_refs: --write-baseline needs --baseline <file>".to_string(),
             "pass the file to write with --baseline",
-        )
-        .into());
+        ));
     }
     // Only on a failure: the answer of a run whose write landed keeps its old shape.
     if let Some(reason) = tracker_error {
@@ -1561,11 +1563,13 @@ fn findings_at_threshold<'a>(findings: &'a [Finding], fail_on: &str) -> Vec<&'a 
     let none = Baseline::default();
     findings
         .iter()
-        .filter(|f| match (counting_severity(f, &none), fail_on) {
-            (Some(Severity::High), "high" | "med" | "low" | "any") => true,
-            (Some(Severity::Med), "med" | "low" | "any") => true,
-            (Some(_), "low" | "any") => true,
-            _ => false,
+        .filter(|f| {
+            matches!(
+                (counting_severity(f, &none), fail_on),
+                (Some(Severity::High), "high" | "med" | "low" | "any")
+                    | (Some(Severity::Med), "med" | "low" | "any")
+                    | (Some(_), "low" | "any")
+            )
         })
         .collect()
 }
@@ -2066,7 +2070,7 @@ mod tests {
         let baseline = Baseline::parse(&Baseline::render(&[&known]));
 
         assert_eq!(
-            exit_code_for(&[known.clone()], "high", &baseline).unwrap(),
+            exit_code_for(std::slice::from_ref(&known), "high", &baseline).unwrap(),
             0
         );
         assert_eq!(
@@ -2435,7 +2439,7 @@ mod tests {
             .expect("the refusal is the answer");
         assert!(
             error.contains(
-                "docs/trackers/doc-ref-audit.md keeps its entries in augmentation params"
+                "docs/trackers/doc-ref-audit.md: codescout does not write augmentation params"
             ),
             "{error}"
         );

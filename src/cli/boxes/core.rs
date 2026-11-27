@@ -101,7 +101,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "timeline",
         usage: "codescout box [<key>] timeline [--since YYYY-MM-DD] [--entry <entry>] [--json]",
-        summary: "decision history, oldest first; --entry follows one chain across boxes; an entry with no log shows one `created <status>` line with its current status",
+        summary: "decision history, oldest first; --entry follows one chain across boxes; an entry whose log has no creation item shows one `created <status>` line, with the first status its log shows, or its current status when the log shows none",
     },
 ];
 
@@ -143,9 +143,9 @@ pub const CARD: &str = concat!(
     "  list          live entries [--status S] [--all]\n",
     "  show <entry>  status, Now [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",
-    "  add           file an entry [--title T] [--kind K] [--attach F [--hidden]]\n",
+    "  add           file an entry [--title T] [--kind K] [--attach F]\n",
     "  now <entry>   replace its Now [--text body -]\n",
-    "  edit <entry>  old->new or title/fields/status [--old T --new T] [--attach F [--hidden]]\n",
+    "  edit <entry>  old->new or title/fields/status [--old T --new T]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
     "  end           end a finished stream\n",
@@ -153,9 +153,10 @@ pub const CARD: &str = concat!(
     "  help [verb]   this card or a verb\n",
     "  decisions timeline supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
+    "Tags: `list`/`find` take `--tag T`; using one creates it.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes its own files.\n",
-    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names files. --json: one object.\n",
+    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing. --json: one object.\n",
 );
 
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.
@@ -389,12 +390,43 @@ mod tests {
             .and_then(|s| s.split("\n## ").next())
             .expect("harness.md has a section `The core verbs`");
         assert!(section.contains("fifteen verbs"), "{section}");
+        let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+        let (last, rest) = quoted.split_last().unwrap();
+        let list = format!("{} and {last}", rest.join(", "));
+        assert!(
+            section.contains(&format!(
+                "fifteen verbs that the binary answers itself: {list}."
+            )),
+            "harness.md § The core verbs does not list the verbs of CORE as `{list}`"
+        );
+        assert!(
+            section.contains("The fifteen names are reserved"),
+            "{section}"
+        );
         for name in &names {
             assert!(
                 section.contains(&format!("`{name}`")),
                 "harness.md § The core verbs does not name `{name}`"
             );
         }
+        let add_a_verb = harness
+            .split("\n## Add a verb")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("harness.md has a section `Add a verb`");
+        assert!(
+            add_a_verb.contains("(the fifteen of the card)"),
+            "harness.md § Add a verb does not say `(the fifteen of the card)`"
+        );
+    }
+
+    #[test]
+    fn the_card_advertises_entry_tags_without_naming_a_box() {
+        assert!(
+            CARD.contains("Tags: `list`/`find` take `--tag T`; using one creates it."),
+            "{CARD}"
+        );
+        assert!(!CARD.contains("frictions"), "{CARD}");
     }
 
     #[test]

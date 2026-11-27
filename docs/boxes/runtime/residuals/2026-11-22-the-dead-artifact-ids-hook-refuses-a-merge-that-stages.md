@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: done
 title: The dead-artifact-ids hook refuses a merge that stages experiments' own markdown when the merge direction makes it the committer's
+closed: 2026-11-27
 created: 2026-11-22
 direction: box
 entry_kind: finding
 log:
 - '2026-11-22 open created codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+- '2026-11-27 open -> done codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
 source: integration of the box timeline, 2026-11-22
-status_since: 2026-11-22
+status_since: 2026-11-27
 ---
 
 **Learned.** Merging `experiments` INTO a feature branch (`git merge experiments`) stages every markdown file experiments changed, and `scripts/pre-commit-dead-artifact-ids.sh` audits the staged files relative to the first parent. 42 citations of 9 artifact ids in those files are dead on experiments itself: each id is `sha256` of a main-checkout path `docs/issues/<file>.md` that was moved into the bugs box. The hook refused the merge commit. `--no-verify` is not allowed here.
@@ -39,3 +41,7 @@ c77c2a6e63c3fe86  1  docs/issues/2026-08-14-atomic-write-rename-not-detected-by-
 24f1f923d02614a6  1  docs/issues/2026-11-14-nested-worktree-routing-fix-for-entry-update-probably-does-not-apply-on-windows-path-spellings.md
 47e51f455165c4ed  1  docs/issues/2026-11-18-a-linked-worktrees-language-server-answers-first-after-23-s-and-compiles-the-workspace-into-a-fresh-target.md
 ```
+
+## Closed
+
+Fixed 2026-11-27: mid-merge the hook audits only files that differ from every parent in MERGE_HEAD (octopus merges included). Tests 9 to 12 pin both sides; a mutant that keeps one side fails them.

@@ -3,11 +3,11 @@
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
+hash = "48ffbd886b99adcaeb71856f38e2bf90db3d0e9be5f3ec63fa524f2a6481955c"
 
 [[anchors]]
 path = "docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md"
-hash = "5d18edaf1790cbfda3527945f608c607f38b54ed643b3af6f77bebb29c367f66"
+hash = "fe367dac47cf46da9c3e3cb59fb14e2ef2d0ff10593d53ccab39559bf5129166"
 
 [[anchors]]
 path = "src/tools/output.rs"
@@ -15,11 +15,11 @@ hash = "580156d6e5fd836bc495a9b01d60ee51ad02381cbe28bd298650d520f9ebfed3"
 
 [[anchors]]
 path = "docs/PROGRESSIVE_DISCOVERABILITY.md"
-hash = "4a32fa7e1461ced82d13055a49065fc39976bdc39645e1f35fa2bd5cd9a3daa3"
+hash = "b5e00409704bc290e866dd99bbca5932d6af9d7efbd7c8a6e518ed45249ec5d0"
 
 [[anchors]]
 path = "docs/trackers/archive/release-promotion-session-log.md"
-hash = "583a30f0f67b86dab843ed8c32058e327e69ec81438cbf3ebd44be3d00cc58de"
+hash = "7ea5c6e5a7e057c2d3f0ec5009a5357d8cf3d7742d6c15e4b4fd19ad4a991e98"
 
 [[anchors]]
 path = "src/retrieval/config.rs"
@@ -31,7 +31,7 @@ hash = "cae7a39a85f8c7abd08f099d5728b2ef77d0ac9a87f32f24e52d418843b9452a"
 
 [[anchors]]
 path = "src/lsp/client.rs"
-hash = "11ab2b4754bab3f66e0cb57572b0f5ea5991fb1bd9ec6acb50a8b40d12077710"
+hash = "36add19a6678c5c0f184153be15122e9986f6da8ce99d451ed5a059ff465bba3"
 
 [[anchors]]
 path = "docs/conventions/test-env-isolation.md"
@@ -39,7 +39,7 @@ hash = "2c29f251564f8a4e4c7cbb3d35126b1fb89f3583a31add01f5b897158dc8438e"
 
 [[anchors]]
 path = "src/agent/mod.rs"
-hash = "304b9a30ae874e3662c684335f091e9a3c72d68a8f48bc7d9bd29a42e8f7559d"
+hash = "3abf1c177ae4823bd03df8e362ec2c2639eb4ecbce4a6506958d2ba7b47e09b5"
 
 [[anchors]]
 path = "docs/trackers/local-onnx-embedding-session-log.md"
@@ -47,19 +47,19 @@ hash = "50ad1bfa32941b7589ac0ffe36d9e92b32950e0cd54c05c2d1a56062310dd1e0"
 
 [[anchors]]
 path = "docs/trackers/reconnaissance-patterns.md"
-hash = "a60912365fcd6446d5f82011297faf37328b7aff0ca9e3b897193e2f1ce39575"
+hash = "845f934e0d5f1a23d0c35c487a14a0e7b9e9a191ae6c71db9fc51fc0ad1e6d98"
 
 [[anchors]]
 path = "src/prompts/mod.rs"
-hash = "bd3d3aeaeb7143c833279b9fa04fc29c1329d746c0ddb330ebe38396dd024391"
+hash = "2561d3f530bc3f34032bda879d7688dbb4f668eee77fa8abd33a81767df424f4"
 
 [[anchors]]
 path = "src/prompts/README.md"
-hash = "759d9753fd0130fd6a1e4fde255791851f6ad28f44015a87085c544df8b9f463"
+hash = "695c20e7038f309bbced1b50fc35a99ef7c6fc75e5e55f64aa81b9b609c8589d"
 
 [[anchors]]
 path = "docs/RELEASE.md"
-hash = "4f088feb0c42d9f7556a54c7380b722ff6513f79a850e4219fcd6be9894ac495"
+hash = "f9bd0b906004f40c1b8dfa7a1715125715f1d0ca694deb6568adc7c3314f5687"
 
 [[anchors]]
 path = "src/lib.rs"
@@ -67,35 +67,35 @@ hash = "ed54b3f52ba4f817e1946d0ebdde211127aaa8c5780b86f2f704c280727c118f"
 
 [[anchors]]
 path = "src/tools/core/types.rs"
-hash = "d1bdc8ff6090bcef58694da528f529d93de789adbc56a04652f7fc1059762f43"
+hash = "b3d16deeffbefb8e58c71b7ea56c3267b892e155c330403b958789fa6ec1b354"
 
 [[anchors]]
 path = "src/lsp/mock.rs"
-hash = "877a5c04f32cc38864eff1b1c85dc028aa821fbbdbc7555eb30a470ae5f1d98e"
+hash = "c0741e065df00a3dcefc9b4ea268c39bc9c636e25e50220cf677b71f7eff60a3"
 
 [[anchors]]
 path = "src/prompts/source.md"
-hash = "ce31e529cd507702bb9571d3839738bf7332ff653c0236a723558ead66ead55c"
+hash = "9e99148c2f942fe9ec9409004716e3e4a93659f59b8a97f2a4b930d86123e6ed"
 
 [[anchors]]
 path = "src/prompts/builders.rs"
-hash = "b0940a1f5f75367d1ee7b792ad0b8a9f5345e70a84f668cea62bedec961ea490"
+hash = "dceb4fa483a1edba928040d4c6fa998b0b88ea6dc3e985c8275787c35bc3296a"
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
+hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
 
 [[anchors]]
 path = "src/tools/onboarding.rs"
-hash = "71440a4ab35bd46ebe4f38d349ef066c8ab2d12267f6a2d5164b7db7e39ce6a1"
+hash = "cc57965f1a46d9adde692f67d2494e517f63c3f5c4b3790c576aa23821a5e636"
 
 [[anchors]]
 path = "src/util/path_security.rs"
-hash = "ce25a57d863908219930d64dd83b2275f4199c883882589fe907b3ced0f139dd"
+hash = "dad72315f7d2a71531df565cd14bed9cd24f4623082022ee5395c0935accf340"
 
 [[anchors]]
 path = "docs/manual/src/experimental/index.md"
-hash = "f2f1bff209d7204c7575cb420ba2ea569031a8e255376cd8bbefb99c83bbf768"
+hash = "b773412235756424b28a64d95e6529d065b5e2ba8ebe7497c477bd3a4af6f09c"
 
 [[anchors]]
 path = "docs/trackers/archive/experiments-to-master.md"
@@ -107,12 +107,12 @@ hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
-hash = "050fe821876eb06a6a0c0005e9737cb046bb657d2a2504e1357819d5832f9f2c"
+hash = "5e947adbb1fc1f5e9676f7b835e9facdc372b938be3774c8b2539a5b889d4378"
 
 [[anchors]]
 path = "docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md"
-hash = "2b8e503ed8380a98543ca019dd8d5c012e91f34bed6c480d74211fad5bde0f59"
+hash = "6125e9ed094921dbf54b0658c7e418004b26afe0de99f572ab03014f1d489fdc"
 
 [[anchors]]
 path = "docs/conventions/gate-ordering.md"
-hash = "204c5fd9a7b437aad408f1a6c471f2ec9e0d029a774f7ab66cf40e0640094bd2"
+hash = "0e37b9cf93c181731e8abee0461f97e7c7f5b34c680aa86b85a01e20a46e1974"
