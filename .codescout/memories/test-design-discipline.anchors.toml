@@ -3,7 +3,7 @@
 
 [[anchors]]
 path = "docs/trackers/archive/release-promotion-session-log.md"
-hash = "583a30f0f67b86dab843ed8c32058e327e69ec81438cbf3ebd44be3d00cc58de"
+hash = "7ea5c6e5a7e057c2d3f0ec5009a5357d8cf3d7742d6c15e4b4fd19ad4a991e98"
 
 [[anchors]]
 path = "src/platform/windows.rs"
@@ -11,4 +11,4 @@ hash = "7b915593da083f6fbc756b7ee90ba62f5f15309c8ec43b75331d60c623627eec"
 
 [[anchors]]
 path = "docs/RELEASE.md"
-hash = "4f088feb0c42d9f7556a54c7380b722ff6513f79a850e4219fcd6be9894ac495"
+hash = "914672dca3f16f7d1bd471ebe696fd3ca5590d470ce548793b220e013d2bbcc6"
