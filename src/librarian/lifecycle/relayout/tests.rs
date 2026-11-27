@@ -581,7 +581,7 @@ fn a_frontmatter_hit_is_left_for_a_hand() {
 }
 
 #[test]
-fn a_relative_link_whose_target_moves_is_left_for_a_hand() {
+fn a_relative_link_whose_target_moves_is_rewritten_to_the_new_place() {
     let m = mapping(r#"{"boxes": {"quality": ["bugs", "frictions"]}}"#);
     let tf = files(&[
         // Outside the trackers: the link points into a folder that moves.
@@ -625,20 +625,28 @@ fn a_relative_link_whose_target_moves_is_left_for_a_hand() {
         ],
         &tf,
     );
+    // Every relative link that the move breaks is rewritten to the place its target lands, from the
+    // place the file lands: the link text and a `#fragment` stay.
+    assert_eq!(plan.by_hand, Vec::<(String, String)>::new());
+    let text_of = |path: &str| {
+        plan.rewrites
+            .iter()
+            .find(|r| r.path == path)
+            .map(|r| r.text.clone())
+            .unwrap_or_else(|| panic!("{path} is not rewritten: {:#?}", plan.rewrites))
+    };
     assert_eq!(
-        plan.by_hand,
-        pairs(&[
-            ("docs/conventions/c.md:2", "relative link"),
-            ("docs/notes.md:4", "relative link"),
-            ("docs/trackers/frictions/f.md:1", "relative link"),
-        ])
+        text_of("docs/conventions/c.md"),
+        "Intro\nSee [the bug](../boxes/quality/bugs/2026-x.md#why).\n"
     );
+    assert_eq!(
+        text_of("docs/trackers/frictions/f.md"),
+        "[ledger](../../boxes/quality/frictions/readme.md)\n"
+    );
+    assert!(text_of("docs/notes.md").contains("[by-hand]: boxes/quality/bugs/2026-x.md"));
     // The repository paths are rewritten; the relative links of the moved entry still hold.
-    assert_eq!(plan.rewrites.len(), 2, "{:#?}", plan.rewrites);
-    assert_eq!(plan.rewrites[1].path, "docs/notes.md");
-    assert!(plan.rewrites[1]
-        .text
-        .contains("[rewritten]: ../docs/boxes/quality/bugs/2026-x.md"));
+    assert_eq!(plan.rewrites.len(), 4, "{:#?}", plan.rewrites);
+    assert!(text_of("docs/notes.md").contains("[rewritten]: ../docs/boxes/quality/bugs/2026-x.md"));
     let entry = &plan.rewrites[0];
     assert_eq!(entry.path, "docs/boxes/quality/bugs/2026-x.md");
     assert!(entry
@@ -852,49 +860,15 @@ fn an_archived_entry_moves_flat_and_gains_archived() {
 }
 
 // A by-hand line names a line of the file as it is AFTER the run: the operator opens the moved file,
-// and the run has put an `archived:` line into its frontmatter by then. The line of a relative link
-// that breaks was counted in the text before that line went in, one too few.
-// mutation: count the by-hand lines in the text before `archived:` or `lifetime:` is inserted.
-#[test]
-fn a_by_hand_line_is_a_line_of_the_file_the_run_leaves() {
-    let m = mapping(r#"{"boxes": {"quality": ["bugs"]}}"#);
-    // From `archive/` four folders up is `docs/`; from the flat entry it is three: the link breaks.
-    let entry = "---\ntitle: X\nstatus: fixed\n---\nfirst\n[i](../../../../issues/i.md)\n";
-    let tf = files(&[("docs/trackers/ledgers/bugs/archive/2026-x.md", entry)]);
-    let plan = plan_of(
-        &m,
-        vec![old(
-            "ledgers",
-            "bugs",
-            &["readme.md", "archive/2026-x.md"],
-            Some(&readme("B")),
-        )],
-        &tf,
-    );
-    let moved = &plan.rewrites[0];
-    assert_eq!(moved.path, "docs/boxes/quality/bugs/2026-x.md");
-    let line_of_link = moved
-        .text
-        .lines()
-        .position(|l| l.contains("../../../../issues/i.md"))
-        .expect("the link is in the moved file")
-        + 1;
-    assert_eq!(
-        plan.by_hand,
-        pairs(&[(
-            &format!("docs/boxes/quality/bugs/2026-x.md:{line_of_link}"),
-            "relative link"
-        )])
-    );
-}
-
-// The same for a collection readme, which gains `lifetime:`.
+// and the run has put a `lifetime:` line into the frontmatter of a readme by then. The line of a
+// citation below it was counted in the text before that line went in, one too few.
 // mutation: count the by-hand lines of a readme in the text before `lifetime:` is inserted.
 #[test]
 fn a_by_hand_line_of_a_readme_is_a_line_of_the_readme_the_run_leaves() {
     let m = Mapping::default();
-    // Each collection becomes a box of its own, so a link to the sibling collection breaks.
-    let readme_text = "---\ntitle: B\n---\nfirst\n[f](../frictions/2026-f.md)\n";
+    // A frontmatter is never rewritten: a citation in one is listed by hand, below the title.
+    let readme_text =
+        "---\ntitle: B\nsource: docs/trackers/ledgers/frictions/2026-f.md\n---\nbody\n";
     let plan = plan_of(
         &m,
         vec![
@@ -913,15 +887,57 @@ fn a_by_hand_line_of_a_readme_is_a_line_of_the_readme_the_run_leaves() {
         .iter()
         .find(|(p, _)| p == "docs/boxes/bugs/bugs/readme.md")
         .expect("the readme gains lifetime");
-    let line_of_link = text
+    let line_of_citation = text
         .lines()
-        .position(|l| l.contains("../frictions/2026-f.md"))
-        .expect("the link is in the moved readme")
+        .position(|l| l.contains("source: docs/trackers/ledgers/frictions/2026-f.md"))
+        .expect("the citation is in the moved readme")
         + 1;
     assert_eq!(
         plan.by_hand,
-        pairs(&[(&format!("{path}:{line_of_link}"), "relative link")])
+        pairs(&[(&format!("{path}:{line_of_citation}"), "in frontmatter")])
     );
+}
+
+// A relative link that the move breaks is rewritten, from the place the file lands to the place its
+// target lands; one that holds is left as it is.
+// mutation: `relative_to` climbs one folder too many or too few, `fixed_relative_link` drops the
+// `#fragment`, or a link that holds is rewritten.
+#[test]
+fn relative_to_climbs_out_of_the_folder_and_descends_into_the_target() {
+    assert_eq!(relative_to("docs/a/b", "docs/a/c/x.md"), "../c/x.md");
+    assert_eq!(relative_to("docs/a", "docs/a/x.md"), "x.md");
+    assert_eq!(
+        relative_to("docs/trackers/frictions", "docs/boxes/q/x.md"),
+        "../../boxes/q/x.md"
+    );
+    assert_eq!(relative_to("docs/a", "docs/a"), ".");
+    assert_eq!(relative_to("docs/a/b", "docs/a"), "..");
+    assert_eq!(relative_to("", "docs/x.md"), "docs/x.md");
+}
+
+#[test]
+fn a_relative_link_keeps_its_fragment_and_a_link_that_holds_is_not_touched() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs"]}}"#);
+    let tf = files(&[(
+        "docs/conventions/c.md",
+        "[a](../trackers/ledgers/bugs/2026-x.md#why) [b](https://x.y/z) [c](other.md) [d](#top) [e](../trackers/ledgers/bugs/2026-y.md)\n",
+    )]);
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md", "2026-x.md", "2026-y.md"],
+            Some(&readme("B")),
+        )],
+        &tf,
+    );
+    assert_eq!(plan.by_hand, Vec::<(String, String)>::new());
+    assert_eq!(
+        plan.rewrites[0].text,
+        "[a](../boxes/quality/bugs/2026-x.md#why) [b](https://x.y/z) [c](other.md) [d](#top) [e](../boxes/quality/bugs/2026-y.md)\n"
+    );
+    assert_eq!(plan.rewrites[0].count, 2);
 }
 
 // The entry files of an old collection (`add --attach`, `--attach --hidden`) keep their place

@@ -17,8 +17,9 @@
 //! of `codescout box migrate` says so.
 //!
 //! Frontmatter is never rewritten (BL-34: a frontmatter edit is a byte-preserving splice, never a
-//! parse and re-emit): a citation found there is listed in `by_hand`, and so is a relative link
-//! whose target moves. The `lifetime:` and `archived:` lines are spliced in, every other byte kept.
+//! parse and re-emit): a citation found there is listed in `by_hand`. A relative link in a body
+//! that the move breaks is rewritten to the place its target lands. The `lifetime:` and `archived:`
+//! lines are spliced in, every other byte kept.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -701,8 +702,9 @@ pub(crate) fn box_readme(box_key: &str, summary: Option<String>) -> String {
 }
 
 /// Rewrite the citations of `text`, the file at `from` that will sit at `to`: the body only. A
-/// citation in the frontmatter, and a relative link whose target moves, go to `by_hand` as
-/// `to:line`. Returns the new text and the count of citations rewritten.
+/// citation in the frontmatter goes to `by_hand` as `to:line`. A relative link that the move
+/// breaks, because its file or its target moves, is rewritten to the place its target lands, from
+/// the place the file lands. Returns the new text and the count of citations rewritten.
 fn rewrite_text(
     rewriter: &Rewriter,
     paths: &[(String, String)],
@@ -718,14 +720,17 @@ fn rewrite_text(
             by_hand.push((format!("{to}:{}", i + 1), "in frontmatter".to_string()));
         }
     }
-    for (offset, target) in link_targets(body) {
-        if relative_link_breaks(rewriter, paths, from, to, target) {
-            let line = text[..body_start + offset].matches('\n').count() + 1;
-            by_hand.push((format!("{to}:{line}"), "relative link".to_string()));
+    // The fixes are applied from the end of the body, so each offset stays where `link_targets` put it.
+    let mut fixed = body.to_string();
+    let mut links = 0;
+    for (offset, target) in link_targets(body).into_iter().rev() {
+        if let Some(new_target) = fixed_relative_link(rewriter, paths, from, to, target) {
+            fixed.replace_range(offset..offset + target.len(), &new_target);
+            links += 1;
         }
     }
-    let (new_body, count) = rewriter.rewrite(body);
-    (format!("{head}{new_body}"), count)
+    let (new_body, count) = rewriter.rewrite(&fixed);
+    (format!("{head}{new_body}"), count + links)
 }
 
 /// The target of every inline link `](target)` and every reference definition `[id]: target` of
@@ -747,31 +752,55 @@ fn link_targets(body: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// True when the relative link `target` in the file at `from`, which moves to `to`, points
-/// somewhere else after the move than the place its old target moves to. A target the rewriter
-/// changes is a repository path, not a relative link; a URL, an anchor and an absolute path are
-/// left alone.
-fn relative_link_breaks(
+/// The new text of the relative link `target` in the file at `from`, which moves to `to`, when the
+/// move breaks it: the link points somewhere else after the move than the place its old target
+/// moves to. The new text is the path from the folder of `to` to that place, with a `#fragment`
+/// or `?query` and a trailing `/` kept. `None` when the link holds. A target the rewriter changes
+/// is a repository path, not a relative link; a URL, an anchor and an absolute path are left alone.
+fn fixed_relative_link(
     rewriter: &Rewriter,
     paths: &[(String, String)],
     from: &str,
     to: &str,
     target: &str,
-) -> bool {
+) -> Option<String> {
     if target.starts_with(['#', '/']) || target.contains("://") || target.starts_with("mailto:") {
-        return false;
+        return None;
     }
-    let target = target.split(['#', '?']).next().unwrap_or_default();
-    if target.is_empty() || rewriter.rewrite(target).1 > 0 {
-        return false;
+    let base = target.split(['#', '?']).next().unwrap_or_default();
+    if base.is_empty() || rewriter.rewrite(base).1 > 0 {
+        return None;
     }
     let (Some(old_target), Some(new_target)) =
-        (resolve(parent(from), target), resolve(parent(to), target))
+        (resolve(parent(from), base), resolve(parent(to), base))
     else {
-        return false;
+        return None;
     };
     let expected = map_path(&old_target, paths).unwrap_or(old_target);
-    expected != new_target
+    if expected == new_target {
+        return None;
+    }
+    let mut fixed = relative_to(parent(to), &expected);
+    if base.ends_with('/') && !fixed.ends_with('/') {
+        fixed.push('/');
+    }
+    fixed.push_str(&target[base.len()..]);
+    Some(fixed)
+}
+
+/// The path from the folder `dir` to `path`, both repo-relative: `..` for each folder of `dir` that
+/// `path` is not below, then the rest of `path`; `.` when they are the same folder.
+fn relative_to(dir: &str, path: &str) -> String {
+    let dir: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    let path: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let shared = dir.iter().zip(&path).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<&str> = vec![".."; dir.len() - shared];
+    parts.extend(&path[shared..]);
+    if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
 }
 
 /// The folder of a repo-relative path; `""` at the root.
