@@ -137,15 +137,15 @@ pub fn never_runs_a_script(name: &str) -> bool {
 /// The card that teaches the core. At most 1150 bytes (a test holds the number), and the text is
 /// within a few bytes of it: a line added needs another line shortened.
 pub const CARD: &str = concat!(
-    "box core: the verbs every box has\n",
+    "box core:\n",
     "codescout box <key> <verb>:\n",
     "  (no verb)     open: verbs, hot view, memories, rules\n",
     "  list          live entries [--status S] [--all]\n",
     "  show <entry>  status, Now [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",
-    "  add           file an entry [--title T] [--kind K] [--attach F [--hidden]]\n",
+    "  add           file an entry [--title T] [--kind K] [--attach F]\n",
     "  now <entry>   replace its Now [--text body -]\n",
-    "  edit <entry>  old->new or title/fields/status [--old T --new T] [--attach F [--hidden]]\n",
+    "  edit <entry>  old->new or title/fields/status [--old T --new T]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
     "  end           end a finished stream\n",
@@ -153,9 +153,10 @@ pub const CARD: &str = concat!(
     "  help [verb]   this card or a verb\n",
     "  decisions timeline supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
+    "Box entries carry tags: `list`/`find` take `--tag T`; a tag is created by using it.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes its own files.\n",
-    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names files. --json: one object.\n",
+    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing. --json: one object.\n",
 );
 
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.
@@ -395,6 +396,17 @@ mod tests {
                 "harness.md § The core verbs does not name `{name}`"
             );
         }
+    }
+
+    #[test]
+    fn the_card_advertises_entry_tags_without_naming_a_box() {
+        assert!(
+            CARD.contains(
+                "Box entries carry tags: `list`/`find` take `--tag T`; a tag is created by using it."
+            ),
+            "{CARD}"
+        );
+        assert!(!CARD.contains("frictions"), "{CARD}");
     }
 
     #[test]
