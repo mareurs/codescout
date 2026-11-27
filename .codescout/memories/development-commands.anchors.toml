@@ -3,20 +3,20 @@
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
+hash = "48ffbd886b99adcaeb71856f38e2bf90db3d0e9be5f3ec63fa524f2a6481955c"
 
 [[anchors]]
 path = "docs/conventions/gate-ordering.md"
-hash = "204c5fd9a7b437aad408f1a6c471f2ec9e0d029a774f7ab66cf40e0640094bd2"
+hash = "0e37b9cf93c181731e8abee0461f97e7c7f5b34c680aa86b85a01e20a46e1974"
 
 [[anchors]]
 path = "docs/conventions/harness-neutral-session-context.md"
-hash = "589f9535921e0dc7fe502046e8dc6e7fdd75dbd338c3f41f75995c03a67918ce"
+hash = "e5e4b40505cdf26addf55ca3c7a6428714ba8d4c13bfa642155348176e19c4ee"
 
 [[anchors]]
 path = "docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md"
-hash = "2b8e503ed8380a98543ca019dd8d5c012e91f34bed6c480d74211fad5bde0f59"
+hash = "6125e9ed094921dbf54b0658c7e418004b26afe0de99f572ab03014f1d489fdc"
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
+hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
