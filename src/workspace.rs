@@ -365,18 +365,24 @@ pub(crate) fn scan_languages_by_dominance(dir: &Path) -> Vec<String> {
     const MAX_DEPTH: usize = 6;
     // cap-class: RESULT_CAP workspace.scan_files — probed
     const FILE_CAP: usize = 1000;
+    // Entries visited, so a tree of unrecognised files still ends. The scan cap
+    // above counts source files only: markup and unknown files must not use it up.
+    const VISIT_CAP: usize = 20_000;
     let mut counts: std::collections::HashMap<&'static str, usize> =
         std::collections::HashMap::new();
     let walker = ignore::WalkBuilder::new(dir)
         .hidden(true)
         .git_ignore(true)
         .max_depth(Some(MAX_DEPTH))
+        .sort_by_file_name(|a, b| a.cmp(b))
         .build();
     let mut scanned = 0usize;
+    let mut visited = 0usize;
     for entry in walker.flatten() {
-        if scanned >= FILE_CAP {
+        if scanned >= FILE_CAP || visited >= VISIT_CAP {
             break;
         }
+        visited += 1;
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
@@ -387,8 +393,10 @@ pub(crate) fn scan_languages_by_dominance(dir: &Path) -> Vec<String> {
         {
             continue;
         }
-        scanned += 1;
         if let Some(lang) = crate::ast::detect_language(entry.path()) {
+            if lang != "markdown" {
+                scanned += 1;
+            }
             *counts.entry(lang).or_default() += 1;
         }
     }
@@ -986,6 +994,33 @@ mod tests {
         );
         assert_eq!(projects[0].relative_root, std::path::Path::new("."));
         assert_eq!(projects[0].manifest, Some("Cargo.toml".to_string()));
+    }
+
+    #[test]
+    fn dominant_language_ignores_markdown_when_spending_the_file_cap() {
+        // 1100 markdown files sort before the sources; they must not use up the
+        // scan cap, or the manifest language loses to whatever the cap saw.
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"t\"").unwrap();
+        let src = dir.path().join("b_src");
+        fs::create_dir_all(&src).unwrap();
+        for i in 0..5 {
+            fs::write(src.join(format!("m{i}.rs")), "fn main() {}").unwrap();
+        }
+        for i in 0..2 {
+            fs::write(src.join(format!("s{i}.py")), "x = 1").unwrap();
+        }
+        let docs = dir.path().join("a_docs");
+        fs::create_dir_all(&docs).unwrap();
+        for i in 0..1100 {
+            fs::write(docs.join(format!("n{i}.md")), "# n").unwrap();
+        }
+        assert_eq!(
+            dominant_language(dir.path()).as_deref(),
+            Some("rust"),
+            "languages: {:?}",
+            scan_languages_by_dominance(dir.path())
+        );
     }
 
     #[test]
