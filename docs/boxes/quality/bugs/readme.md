@@ -73,13 +73,11 @@ Reproduce it on `HEAD` before you read its **Fix**: the cause, scope and counts 
 
 ## Before you send a bug to an agent in a worktree
 
-A linked worktree writes its own files, so a status you set there reaches other sessions only at the merge. Claim the bug first, in the checkout the others read:
+A worktree's status edits reach others only at the merge. Before you dispatch an agent into one:
 
-1. In the main checkout, run `codescout box bugs edit <entry> --status taken` and set `claimed_by` to the id of the session that will work it.
-2. Commit that one file at once, with the sequence in `docs/conventions/shared-checkout-commit-sequence.md`. Do not wait for the fix.
-3. Only then create the worktree and dispatch the agent. Put in its brief: "The bug is `taken` on the main checkout. Do not claim it again. Move it to `landed` in your worktree, with the fix."
-
-If the claim commit is not in, another session may take the same bug. A dispatch with no claim commit is a defect of the dispatcher.
+1. In main: `codescout box bugs edit <entry> --status taken`, `claimed_by` = the working session.
+2. Commit that file at once.
+3. Then create the worktree. Brief: "Already `taken`; set `landed` with the fix."
 
 ## How an entry ends
 
