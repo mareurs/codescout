@@ -959,6 +959,9 @@ mod tests {
         )
         .await
         .unwrap();
+        // An empty directory the user already had: git tracks none, so nothing but the create's
+        // own bookkeeping tells it from one the call made.
+        std::fs::create_dir(root.join("kept-empty")).unwrap();
         let keeper_path = root.join("existing/keeper.md");
         let keeper_bytes = std::fs::read(&keeper_path).unwrap();
         if worktree {
@@ -976,7 +979,7 @@ mod tests {
         }
         ctx.catalog.lock().conn.execute_batch(trigger).unwrap();
         let args = json!({
-            "rel_path": "pending/new.md", "kind": "tracker",
+            "rel_path": "kept-empty/pending/sub/new.md", "kind": "tracker",
             "title": "New tracker", "body": "new body",
             "augment": {"prompt": "maintain this tracker"}
         });
@@ -1013,12 +1016,16 @@ mod tests {
             "no registration after a failed admission"
         );
         assert!(
-            !root.join("pending/new.md").exists(),
+            !root.join("kept-empty/pending/sub/new.md").exists(),
             "the call's own file is removed when its catalog write fails"
         );
         assert!(
-            !root.join("pending").exists(),
-            "the directory the call made is removed with its file"
+            !root.join("kept-empty/pending").exists(),
+            "every directory the call made is removed with its file, deepest first"
+        );
+        assert!(
+            root.join("kept-empty").is_dir(),
+            "an empty directory that was there before the call stays"
         );
         assert!(
             root.join("existing").is_dir(),
@@ -1037,11 +1044,11 @@ mod tests {
             .execute_batch("DROP TRIGGER fail_finalization")
             .unwrap();
         call(&ctx, args).await.unwrap();
-        assert!(root.join("pending/new.md").is_file());
+        assert!(root.join("kept-empty/pending/sub/new.md").is_file());
         assert_eq!(count("artifact"), 2);
         assert_eq!(count("artifact_augmentation"), 1);
         assert_eq!(count("worktree_registration"), 0);
-        let id = id_at(&root, "pending/new.md");
+        let id = id_at(&root, "kept-empty/pending/sub/new.md");
         let slug: Option<String> = ctx
             .catalog
             .lock()
@@ -1090,7 +1097,7 @@ mod tests {
     async fn failed_row_insert_in_a_worktree_leaves_no_partial_create() {
         assert_failed_catalog_finalization_is_atomic(
             "CREATE TRIGGER fail_finalization BEFORE INSERT ON artifact
-         WHEN NEW.abs_path LIKE '%pending/new.md'
+         WHEN NEW.abs_path LIKE '%pending/sub/new.md'
          BEGIN SELECT RAISE(ABORT, 'simulated row failure'); END;",
             "simulated row failure",
             true,
