@@ -98,7 +98,14 @@ impl Tool for Workspace {
         })
     }
 
-    async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+    async fn call(&self, mut input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+        // `action="post_compact"` is the flag spelled as an action: do what the agent meant.
+        if is_post_compact_action(&input) {
+            if let Some(obj) = input.as_object_mut() {
+                obj.remove("action");
+                obj.insert("post_compact".into(), json!(true));
+            }
+        }
         let post_compact = input
             .get("post_compact")
             .and_then(|v| v.as_bool())
@@ -176,6 +183,12 @@ impl Tool for Workspace {
 pub struct ActivateProject;
 impl ActivateProject {
     pub const NAME: &'static str = "activate_project";
+}
+
+/// True when a `workspace` request spells the compaction flag as an action
+/// (`action="post_compact"`); shared by `Workspace::call` and the server's gate re-arm.
+pub(crate) fn is_post_compact_action(input: &Value) -> bool {
+    input.get("action").and_then(|v| v.as_str()) == Some("post_compact")
 }
 
 /// Topics forgotten on a genuine project switch. Deliberately just the one:

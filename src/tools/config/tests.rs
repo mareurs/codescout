@@ -3023,6 +3023,32 @@ async fn workspace_post_compact_without_action_infers_status() {
     );
 }
 
+/// An agent that guesses `action="post_compact"` means the flag; the call does what it meant.
+#[tokio::test]
+async fn workspace_action_post_compact_means_the_flag() {
+    let ctx = ToolContext {
+        agent: Agent::new(None).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    };
+    let result = Workspace
+        .call(json!({ "action": "post_compact" }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["flushed"], json!(true), "expected flushed:true");
+    assert!(
+        result.get("project_root").is_none(),
+        "compact flush must not include status fields"
+    );
+}
+
 #[tokio::test]
 async fn activation_response_includes_stale_warning_when_no_stored_version() {
     // No project.toml → onboarding_version = None → stale

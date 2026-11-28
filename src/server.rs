@@ -2370,10 +2370,11 @@ impl CodeScoutServer {
         // no action infers `action="status"` (`src/tools/config/mod.rs`), so a match that
         // demanded a missing action would silently never fire on the common call.
         let is_post_compact = req.name == "workspace"
-            && input_for_record
+            && (input_for_record
                 .get("post_compact")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+                .unwrap_or(false)
+                || crate::tools::config::is_post_compact_action(&input_for_record));
         // Reset together, in one block, because they carry the same kind of fact:
         // something stated once INTO THE CONVERSATION, which is precisely what
         // `/compact` discards. The path banner used to re-arm on activation only while
@@ -11390,6 +11391,7 @@ mod tests {
         for args in [
             serde_json::json!({"post_compact": true}),
             serde_json::json!({"action": "status", "post_compact": true}),
+            serde_json::json!({"action": "post_compact"}),
         ] {
             let (_dir, server) = make_server().await;
             let payload = || CallToolResult::success(vec![Content::text("{}")]);
