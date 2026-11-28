@@ -60,3 +60,7 @@ An entry cited as `[[<key>:PV-<n>]]` needs the heading `## PV-<n> — <title>` i
 **Detail:** what the item says, in the words that a reader needs to act on it.
 
 **Evidence:** the measurement, the commit or the document that supports it.
+
+## When to open a bug
+
+## How an entry ends

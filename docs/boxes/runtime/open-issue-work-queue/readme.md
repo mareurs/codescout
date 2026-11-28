@@ -63,3 +63,7 @@ Run `codescout box open-issue-work-queue add --title "BL-<n>: <task>" --kind tas
 **Next:** one line that points at the `## Resume` of the bug.
 
 **Status note:** what changed in the last move, or nothing.
+
+## When to open a bug
+
+## How an entry ends

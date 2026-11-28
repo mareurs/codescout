@@ -66,3 +66,7 @@ Run `codescout box review-catches add --title "RC-<n>: <title>" --kind catch --t
 **Found by:** how the reviewer found it.
 
 **Lesson:** the rule, in one or two sentences.
+
+## When to open a bug
+
+## How an entry ends

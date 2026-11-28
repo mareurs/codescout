@@ -54,3 +54,7 @@ Run `codescout box claim-decay add --title "<the claim, and that nothing repairs
 **Detectable by:** the instrument that would catch it, or why none can.
 
 **Narrated in:** `<ledger>:<ID>`, the entry that tells the full story.
+
+## When to open a bug
+
+## How an entry ends

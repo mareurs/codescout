@@ -52,3 +52,7 @@ Run `codescout box tool-usage-patterns add --title "T-<n>: <summary>" --kind obs
 **Ideal.** The call that fits, and why it wins.
 
 **Prompt gap.** The sentence the prompt lacks, or "none".
+
+## When to open a bug
+
+## How an entry ends

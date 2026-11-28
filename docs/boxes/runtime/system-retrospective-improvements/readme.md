@@ -47,3 +47,7 @@ Run `codescout box system-retrospective-improvements add --title "SRI-<n>: <task
 **Done when:** the check that shows the task is finished.
 
 **Status:** the state and the date of its last change.
+
+## When to open a bug
+
+## How an entry ends
