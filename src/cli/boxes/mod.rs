@@ -1234,6 +1234,21 @@ fn box_result(verb: &str, code: i32, reason: &str) -> anyhow::Result<serde_json:
     crate::usage::door::run_result(code, reason)
 }
 
+/// `result` with the bytes of the run's stdout in its `output_bytes` key, which the door writes to
+/// the `output_bytes` column of the row. An error stays an error: its text is the size the column
+/// would hold, and the door does not record it.
+fn with_output_bytes(
+    result: anyhow::Result<serde_json::Value>,
+    bytes: usize,
+) -> anyhow::Result<serde_json::Value> {
+    result.map(|mut value| {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("output_bytes".to_string(), json!(bytes));
+        }
+        value
+    })
+}
+
 /// Write the `call:box` row of a run, after the run and before its output is printed. It never
 /// changes the run: a failure to write goes to `tracing::warn!`, and no `usage.db` means no row.
 /// `before` is the snapshot of the entry an editing verb was about to change
@@ -1254,7 +1269,10 @@ fn record_box_run(
     }
     let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
     let verb = input["verb"].as_str().unwrap_or_default();
-    let result = box_result(verb, done.outcome.code, &done.reason);
+    let result = with_output_bytes(
+        box_result(verb, done.outcome.code, &done.reason),
+        done.outcome.stdout.len(),
+    );
     if let Err(e) = crate::usage::door::record_run(
         root,
         "box",
@@ -2179,6 +2197,14 @@ mod tests {
         assert_eq!(full.code, 0, "{full:?}");
         assert!(full.stdout.contains("The readme body."), "{full:?}");
         assert!(!full.stdout.contains("readme printed earlier"), "{full:?}");
+    }
+
+    #[test]
+    fn a_box_result_names_the_bytes_the_run_printed_and_an_error_stays_an_error() {
+        let ok = with_output_bytes(Ok(json!({"code": 0})), 5169).unwrap();
+        assert_eq!(ok, json!({"code": 0, "output_bytes": 5169}));
+        let err = with_output_bytes(Err(anyhow!("refused")), 7);
+        assert_eq!(err.unwrap_err().to_string(), "refused");
     }
 
     #[test]

@@ -166,6 +166,14 @@ pub fn record_call(
             None
         };
 
+        // The bytes a caller received, when the caller names them in its result (a box run
+        // does: `output_bytes` is the length of its stdout). A result without the key
+        // records none; NULL reads "not recorded".
+        let output_bytes = result
+            .as_ref()
+            .ok()
+            .and_then(|v| v.get("output_bytes"))
+            .and_then(Value::as_i64);
         db::insert_record(
             &conn,
             &door_tool_name(tool),
@@ -191,6 +199,7 @@ pub fn record_call(
             db::MeasurementLinkage {
                 command_exit: exit,
                 client_name: Some("door"),
+                output_bytes,
                 ..db::MeasurementLinkage::default()
             },
         )?;
@@ -702,6 +711,42 @@ mod tests {
             r.project_root.as_deref(),
             Some(dir.path().to_string_lossy().as_ref())
         );
+    }
+
+    /// The `output_bytes` column of every row, oldest first.
+    fn output_bytes_of(root: &Path) -> Vec<Option<i64>> {
+        let conn = Connection::open_with_flags(
+            root.join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare("SELECT output_bytes FROM tool_calls ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    // mutation: leave `output_bytes` out of the measurement, or read it from another key.
+    #[test]
+    fn a_door_row_records_the_bytes_of_its_stdout_when_the_result_names_them() {
+        let dir = git_fixture();
+        let input = json!({"key": "k", "verb": "open", "args": []});
+        for result in [json!({"code": 0, "output_bytes": 1234}), json!({"code": 0})] {
+            record_run(
+                dir.path(),
+                "box",
+                &input,
+                "2026-11-28 10:00:00.000",
+                9,
+                Some("s1"),
+                &Ok(result),
+            )
+            .unwrap();
+        }
+        assert_eq!(output_bytes_of(dir.path()), vec![Some(1234), None]);
     }
 
     // mutation: build the project with `main_root: None`, so a worktree writes into its own folder.
