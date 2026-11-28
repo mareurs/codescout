@@ -1646,14 +1646,23 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
 /// `cli::boxes::read::resolve`, so a closed entry is still found (`close` refuses it, naming its
 /// status, and `now` replaces its `Now`) while no live entry has its title. No match is refused
 /// with the nearest live titles and the box; two matches of the same liveness are refused naming
-/// both paths.
+/// both paths. When no title matches, a `subject` equal to an entry's key (its file stem, as
+/// `box list` prints it) names that entry.
 fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
     let wanted = normalise(subject);
-    let (hits, others): (Vec<Entry>, Vec<Entry>) = bx
+    let (mut hits, mut others): (Vec<Entry>, Vec<Entry>) = bx
         .entries
         .iter()
         .cloned()
         .partition(|e| normalise(&e.title) == wanted);
+    if hits.is_empty() {
+        // No title matches: the subject may be the key `box list` prints, the file stem.
+        let key = subject.trim();
+        let key = key.strip_suffix(".md").unwrap_or(key);
+        (hits, others) = others
+            .into_iter()
+            .partition(|e| Path::new(&e.path).file_stem().and_then(|s| s.to_str()) == Some(key));
+    }
     let (mut live, terminal): (Vec<Entry>, Vec<Entry>) = hits.into_iter().partition(|e| e.live);
     let (mut hits, which) = if live.is_empty() {
         (terminal, "terminal entries")
@@ -1673,7 +1682,7 @@ fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
             Err(refuse(
                 format!("box `{}` has no entry titled `{subject}`; {seen}", bx.key),
                 format!(
-                    "use a title as memory(action=\"list\", box=\"{}\") shows it, or create the \
+                    "use a title or a key as memory(action=\"list\", box=\"{}\") shows it, or create the \
                      entry with memory(action=\"add\", box=\"{}\", kind=…, subject=\"{subject}\", \
                      content=…)",
                     bx.key, bx.key
@@ -4869,6 +4878,38 @@ mod tests {
             entry.id,
             crate::librarian::ids::artifact_id_from_abs(Path::new(&path)),
             "the id is the one the catalog gives the file"
+        );
+    }
+
+    #[test]
+    fn find_entry_accepts_the_key_a_list_prints_for_the_title() {
+        let entries = [
+            ("/b/2026-11-21-foo-bar.md", "Foo bar title", true),
+            ("/b/2026-11-22-other.md", "Unrelated words", true),
+        ];
+        // The key `box list` prints (the file stem) names the entry.
+        assert_eq!(
+            title_lands_on(&entries, "2026-11-21-foo-bar").unwrap(),
+            "/b/2026-11-21-foo-bar.md"
+        );
+        assert_eq!(
+            title_lands_on(&entries, "2026-11-21-foo-bar.md").unwrap(),
+            "/b/2026-11-21-foo-bar.md"
+        );
+        // A title still wins, and a key that names nothing is still refused.
+        assert_eq!(
+            title_lands_on(&entries, "unrelated WORDS").unwrap(),
+            "/b/2026-11-22-other.md"
+        );
+        assert!(title_lands_on(&entries, "2026-11-21-nothing").is_err());
+        // A live entry wins over a terminal one for the same key.
+        let two = [
+            ("/b/a/2026-11-21-x.md", "One", false),
+            ("/b/b/2026-11-21-x.md", "Two", true),
+        ];
+        assert_eq!(
+            title_lands_on(&two, "2026-11-21-x").unwrap(),
+            "/b/b/2026-11-21-x.md"
         );
     }
 
