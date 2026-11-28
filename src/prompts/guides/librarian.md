@@ -152,9 +152,8 @@ On a checkout that has not, `find`, `get`, `state_at`, `graph`, `event_list`, `g
 `list_stale`, `context`, `link_scan`, `workspace_state_at`, `legibility_scan` and `audit_doc_refs`
 at `project` scope are refused with that line to commit (no repository: `git init` hint);
 `tracker_design` is refused when it lists. With no project they are refused at every scope.
-`doctor` and `status` report the state, and `reindex` refuses when no target has opted in. `context` and `list_stale` at `all` scope are not.
-At `umbrella` and `all` scope `find` and `workspace_state_at` read the opted-in members, name
-the others in `hints.not_opted_in`, and refuse when none has opted in.
+`doctor` and `status` report the state, and `reindex` refuses when no target has opted in. `list_stale` at `all` scope is not.
+At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read the opted-in members, name the others in `hints.not_opted_in`, and refuse when none has opted in (`context` `all`: all workspace projects).
 
 | Action | What it does |
 |--------|-------------|

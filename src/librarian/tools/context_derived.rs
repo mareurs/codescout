@@ -24,11 +24,14 @@ use crate::librarian::derived::reader::Fresh;
 use crate::librarian::filter::FilterNode;
 use crate::librarian::read_door::ReadDoor;
 use crate::librarian::tools::doc_ref::{old_ids, resolve_for_read, ReadResolution};
-use crate::librarian::tools::find_derived::{derived_page, ArchivedCount};
-use crate::librarian::tools::find_semantic_derived::semantic_page;
+use crate::librarian::tools::find_derived::{
+    derived_page, derived_page_scoped, mark_partial, mark_skipped_members, ArchivedCount,
+    FanoutNotes,
+};
+use crate::librarian::tools::find_semantic_derived::{semantic_page, semantic_page_scoped};
 use crate::librarian::tools::get_derived::read_fresh;
 use crate::librarian::tools::link_scan::extract::{entry_sections, EntrySection};
-use crate::librarian::tools::scope::Scope;
+use crate::librarian::tools::scope::{Member, Members, Scope};
 use crate::librarian::tools::ToolContext;
 
 /// One document of a pack: what the index says of it and the old id the answer names it by.
@@ -38,6 +41,9 @@ pub(super) struct PackDoc {
     pub kind: String,
     pub status: String,
     pub title: Option<String>,
+    /// The place of the document among all candidates of the call, ascending. The pack keeps this
+    /// order within a class; sources that hold one checkout each leave it 0 and keep their own.
+    pub rank: usize,
 }
 
 /// One checkout's share of a pack: its git root (the files are read under it), the documents of
@@ -67,6 +73,7 @@ fn pack_doc(row: &DocumentRow, id: String) -> PackDoc {
         kind: row.kind.clone(),
         status: row.status.clone(),
         title: row.title.clone(),
+        rank: 0,
     }
 }
 
@@ -160,6 +167,167 @@ pub(super) async fn call(
         Some(project),
         scope_fallback,
     )
+}
+
+/// `context` over the derived indexes of the member checkouts of `members`, the ones that have
+/// opted in (scope `umbrella` or `all`). The scope widens discovery only: an anchor resolves in the
+/// session's own checkout, as at `project`. Members that have not opted in, and members that did not
+/// answer in time, are named as `find` names them.
+pub(super) async fn call_members(
+    ctx: &ToolContext,
+    members: &Members,
+    a: &Args,
+    scope: Scope,
+    scope_fallback: bool,
+    char_cap: usize,
+) -> Result<Value> {
+    if a.anchor_id.is_some() {
+        let project = crate::librarian::tools::derived_checkout_for_read(ctx)?
+            .ok_or_else(|| anyhow::anyhow!("internal: a members read has no session checkout"))?;
+        return call(ctx, project, a, scope, scope_fallback, char_cap).await;
+    }
+    let (found, capped, notes) = discover_members(ctx, members, a).await?;
+    let mut by_member: Vec<Vec<PackDoc>> = members.checkouts.iter().map(|_| Vec::new()).collect();
+    for (at, doc) in found {
+        by_member[at].push(doc);
+    }
+    let mut sources = Vec::new();
+    for (member, documents) in members.checkouts.iter().zip(by_member) {
+        if documents.is_empty() {
+            continue;
+        }
+        let project = member_project(ctx, member);
+        let shapes = read_fresh(&project, |fresh| {
+            Ok(query::augmentation_shapes(&fresh.conn)?)
+        })
+        .await?;
+        sources.push(PackSource {
+            git_root: member.git_root.clone(),
+            documents,
+            shapes,
+        });
+    }
+    let mut response = pack_derived(
+        ctx,
+        &sources,
+        a,
+        None,
+        capped,
+        char_cap,
+        scope,
+        ctx.current_project.as_deref(),
+        scope_fallback,
+    )?;
+    if !members.not_opted_in.is_empty() {
+        mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
+    }
+    if let Some(partial) = notes.partial_hints_covering("the pack") {
+        mark_partial(&mut response, partial);
+    }
+    Ok(response)
+}
+
+/// The project that opens `member`'s index: the session's own when it is the member (a linked
+/// worktree session reads its own checkout), else a bare one at the member's root.
+fn member_project(ctx: &ToolContext, member: &Member) -> CurrentProject {
+    match ctx
+        .current_project
+        .as_deref()
+        .filter(|cp| cp.git_root == member.git_root)
+    {
+        Some(cp) => cp.clone(),
+        None => CurrentProject {
+            abs_path: member.git_root.clone(),
+            git_root: member.git_root.clone(),
+            main_root: None,
+            umbrella: None,
+        },
+    }
+}
+
+/// [`discover`] over the members: the candidates, each with the index of the member (of
+/// `members.checkouts`) that holds it, in the order of the merged page, ranked by that order; whether
+/// discovery hit its cap; and what the fan-out left out.
+async fn discover_members(
+    ctx: &ToolContext,
+    members: &Members,
+    a: &Args,
+) -> Result<(Vec<(usize, PackDoc)>, bool, FanoutNotes)> {
+    let (items, capped, notes) = match a.topic.as_deref() {
+        None => {
+            let mut clauses = vec![
+                leaf("kind", json!({"eq": "tracker"})),
+                leaf("tags", json!({"contains": "goal"})),
+                leaf("status", json!({"eq": "active"})),
+            ];
+            if !a.include_archived {
+                clauses.push(hidden_clause());
+            }
+            let (page, notes) = derived_page_scoped(
+                ctx,
+                members,
+                Some(&FilterNode::And { and: clauses }),
+                ArchivedCount::NotHidden,
+                11,
+                0,
+            )
+            .await?;
+            let capped = page.items.len() > 10;
+            (
+                page.items.into_iter().take(10).collect::<Vec<_>>(),
+                capped,
+                notes,
+            )
+        }
+        Some(topic) => {
+            let archived = (!a.include_archived).then(hidden_clause);
+            if let (Some(svc), Some(_)) = (&ctx.embedding, &ctx.derived_vectors) {
+                let vec = svc.embedder.embed_query(topic).await?;
+                let (page, notes, _) =
+                    semantic_page_scoped(ctx, members, &vec, archived.as_ref(), 1, 51, 0).await?;
+                let capped = page.items.len() > 50 || page.candidates_capped;
+                (page.items.into_iter().take(50).collect(), capped, notes)
+            } else {
+                let topic_clause = FilterNode::Or {
+                    or: vec![
+                        leaf("title", json!({"contains": topic})),
+                        leaf("topic", json!({"contains": topic})),
+                    ],
+                };
+                let filter = match archived {
+                    Some(hidden) => FilterNode::And {
+                        and: vec![hidden, topic_clause],
+                    },
+                    None => topic_clause,
+                };
+                let (page, notes) = derived_page_scoped(
+                    ctx,
+                    members,
+                    Some(&filter),
+                    ArchivedCount::NotHidden,
+                    51,
+                    0,
+                )
+                .await?;
+                let capped = page.items.len() > 50;
+                (page.items.into_iter().take(50).collect(), capped, notes)
+            }
+        }
+    };
+    let found = items
+        .into_iter()
+        .enumerate()
+        .filter_map(|(rank, item)| {
+            let mut doc = item_doc(item.row.id.clone(), &item);
+            doc.rank = rank;
+            let at = members
+                .checkouts
+                .iter()
+                .position(|m| m.git_root.join(&doc.rel_path) == item.row.abs_path)?;
+            Some((at, doc))
+        })
+        .collect();
+    Ok((found, capped, notes))
 }
 
 /// The candidates of a call with no anchor: a topic (semantic with an embedder and derived vectors,
@@ -260,6 +428,7 @@ fn item_doc(id: String, item: &crate::librarian::tools::find::PageItem) -> PackD
         kind: item.row.kind.clone(),
         status: item.row.status.clone(),
         title: item.row.title.clone(),
+        rank: 0,
     }
 }
 
@@ -294,11 +463,12 @@ pub(super) fn pack_derived(
     };
     let mut sorted = documents;
     sorted.sort_by_key(|(source, d)| {
-        match (d.kind == "tracker", source.shapes.contains_key(&d.rel_path)) {
+        let class = match (d.kind == "tracker", source.shapes.contains_key(&d.rel_path)) {
             (true, _) => 0u8,
             (false, true) => 1,
             _ => 2,
-        }
+        };
+        (class, d.rank)
     });
 
     let active_goals_header = a.topic.is_none() && a.anchor_id.is_none() && !sorted.is_empty();

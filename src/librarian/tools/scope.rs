@@ -343,11 +343,6 @@ pub(crate) fn members_of(
     current: Option<&CurrentProject>,
     scope: Scope,
 ) -> Result<Members> {
-    /// A member as it is found: a git root and a prefix there, or no git repository at all.
-    enum Found {
-        Checkout(PathBuf, Vec<String>),
-        NoGit(String),
-    }
     let mut found: Vec<Found> = Vec::new();
     match scope {
         Scope::Project => {
@@ -369,32 +364,62 @@ pub(crate) fn members_of(
             };
             let cp = require(current, name)?;
             for member in &umbrella_of(ws, cp)?.members {
-                let path = std::fs::canonicalize(member).unwrap_or_else(|_| member.clone());
-                let Some(git_root) = lookup_git_root(&path) else {
-                    found.push(Found::NoGit(dir_name(member)));
-                    continue;
-                };
-                let prefix = rel_prefix(&git_root, &path).unwrap_or_default();
-                // A linked worktree session reads its own checkout for its main checkout's member.
-                let root = if cp.main_root.as_deref() == Some(git_root.as_path()) {
-                    cp.git_root.clone()
-                } else {
-                    git_root
-                };
-                let same = found.iter_mut().find_map(|f| match f {
-                    Found::Checkout(r, prefixes) if *r == root => Some(prefixes),
-                    _ => None,
-                });
-                match same {
-                    Some(prefixes) => prefixes.push(prefix),
-                    None => found.push(Found::Checkout(root, vec![prefix])),
-                }
+                found_member(&mut found, member, cp);
             }
         }
     }
-    // At an umbrella scope a refusal names the member (E4b2-R9): the session's own checkout may
-    // read fine.
-    let umbrella = matches!(scope, Scope::Umbrella | Scope::All);
+    classify(found, matches!(scope, Scope::Umbrella | Scope::All))
+}
+
+/// The members of a literal `all` (`UmbrellaPolicy::Literal`): every root of `ws`, umbrella or not,
+/// one checkout per git root, each opted in or named as skipped as [`members_of`] does at an
+/// umbrella scope. Needs a current project, as the other scopes do.
+pub(crate) fn literal_all_members(
+    ws: &WorkspaceConfig,
+    current: Option<&CurrentProject>,
+) -> Result<Members> {
+    let cp = require(current, "all")?;
+    let mut found: Vec<Found> = Vec::new();
+    for root in &ws.roots {
+        found_member(&mut found, &root.path, cp);
+    }
+    classify(found, true)
+}
+
+/// A member as it is found: a git root and a prefix there, or no git repository at all.
+enum Found {
+    Checkout(PathBuf, Vec<String>),
+    NoGit(String),
+}
+
+/// Add the member at `member` to `found`: a git root and the member's prefix there (members of one
+/// git root are one checkout), or no git repository at all. A linked worktree session reads its
+/// own checkout for its main checkout's member.
+fn found_member(found: &mut Vec<Found>, member: &Path, cp: &CurrentProject) {
+    let path = std::fs::canonicalize(member).unwrap_or_else(|_| member.to_path_buf());
+    let Some(git_root) = lookup_git_root(&path) else {
+        found.push(Found::NoGit(dir_name(member)));
+        return;
+    };
+    let prefix = rel_prefix(&git_root, &path).unwrap_or_default();
+    let root = if cp.main_root.as_deref() == Some(git_root.as_path()) {
+        cp.git_root.clone()
+    } else {
+        git_root
+    };
+    let same = found.iter_mut().find_map(|f| match f {
+        Found::Checkout(r, prefixes) if *r == root => Some(prefixes),
+        _ => None,
+    });
+    match same {
+        Some(prefixes) => prefixes.push(prefix),
+        None => found.push(Found::Checkout(root, vec![prefix])),
+    }
+}
+
+/// Split `found` into the checkouts that have opted in and the members that have not. At an
+/// umbrella scope a refusal names the member (E4b2-R9): the session's own checkout may read fine.
+fn classify(found: Vec<Found>, umbrella: bool) -> Result<Members> {
     let read_opt_in = |git_root: &Path| {
         if umbrella {
             member_opted_in(git_root, || checkout_name(git_root))
@@ -443,6 +468,18 @@ pub(crate) fn derived_members(ctx: &super::ToolContext, scope: Scope) -> Result<
         return Ok(None);
     };
     members_of(&ctx.workspace, Some(current), scope).map(Some)
+}
+
+/// [`literal_all_members`] for `ctx`, or `None` when the call reads the old catalog whatever its
+/// scope (see [`derived_members`]).
+pub(crate) fn derived_literal_all_members(ctx: &super::ToolContext) -> Result<Option<Members>> {
+    if ctx.derived != super::DerivedSource::Checkout {
+        return Ok(None);
+    }
+    let Some(current) = ctx.current_project.as_deref() else {
+        return Ok(None);
+    };
+    literal_all_members(&ctx.workspace, Some(current)).map(Some)
 }
 
 /// The `rel_path` prefix of `path` in the checkout at `git_root`: `""` for the root itself,
@@ -1410,6 +1447,105 @@ mod tests {
             .with_derived_reads()
             .build();
         assert_eq!(derived_members(&no_project, Scope::Umbrella).unwrap(), None);
+    }
+
+    /// One scope check for four callers: `Checkout` at `project`, `Members` at `umbrella`, `Absent`
+    /// for a context that does not read derived; and `all` with no umbrella is a refusal for
+    /// `Require` (`find`) and every root of the workspace for `Literal` (`context`).
+    // mutation: give `Literal` the umbrella reading of `all`; return `Checkout` at `umbrella`; read
+    // derived whatever the context; drop the empty-members refusal.
+    #[test]
+    fn derived_scope_for_read_is_one_check_for_every_scope() {
+        use crate::librarian::catalog::Catalog;
+        use crate::librarian::tools::{
+            derived_scope_for_read, DerivedScope, TestToolContextBuilder,
+        };
+        use crate::librarian::workspace::Root;
+        use std::sync::Arc;
+
+        let (_tmp, base) = base();
+        let a = repo_at(&base.join("a"), true, &[]);
+        let b = repo_at(&base.join("b"), true, &[]);
+        let c = repo_at(&base.join("c"), false, &[]);
+        let umbrellas = umbrella_ws(&[&a, &b]).umbrellas;
+        let plain = |root: &Path| CurrentProject {
+            umbrella: None,
+            ..in_umbrella(root, root)
+        };
+        let build = |derived: bool, umbrella: bool| {
+            let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+                .with_umbrellas(umbrellas.clone())
+                .with_current_project(Arc::new(if umbrella {
+                    in_umbrella(&a, &a)
+                } else {
+                    plain(&a)
+                }));
+            for (n, root) in [&a, &b, &c].into_iter().enumerate() {
+                builder = builder.with_root(Root {
+                    name: format!("r{n}"),
+                    path: root.clone(),
+                });
+            }
+            if derived {
+                builder = builder.with_derived_reads();
+            }
+            builder.build()
+        };
+        let ctx = build(true, true);
+
+        let project =
+            derived_scope_for_read(&ctx, Scope::Project, UmbrellaPolicy::Require).unwrap();
+        assert!(matches!(project, DerivedScope::Checkout(p) if p.git_root == a));
+        let umbrella =
+            derived_scope_for_read(&ctx, Scope::Umbrella, UmbrellaPolicy::Require).unwrap();
+        assert!(
+            matches!(&umbrella, DerivedScope::Members(m) if m.checkouts == [member(&a, &[""]), member(&b, &[""])]),
+        );
+        assert!(matches!(
+            derived_scope_for_read(
+                &build(false, true),
+                Scope::Umbrella,
+                UmbrellaPolicy::Require
+            )
+            .unwrap(),
+            DerivedScope::Absent
+        ));
+        assert!(matches!(
+            derived_scope_for_read(&build(false, true), Scope::Project, UmbrellaPolicy::Require)
+                .unwrap(),
+            DerivedScope::Absent
+        ));
+
+        // `all` with no umbrella declared for the project.
+        let loose = build(true, false);
+        let literal = derived_scope_for_read(&loose, Scope::All, UmbrellaPolicy::Literal).unwrap();
+        let DerivedScope::Members(m) = literal else {
+            panic!("a literal `all` reads the workspace roots");
+        };
+        assert_eq!(m.checkouts, [member(&a, &[""]), member(&b, &[""])]);
+        assert_eq!(
+            m.not_opted_in,
+            ["c"],
+            "the root that has not opted in is named"
+        );
+        assert!(
+            derived_scope_for_read(&loose, Scope::All, UmbrellaPolicy::Require).is_err(),
+            "no umbrella declared: the umbrella read refuses"
+        );
+
+        // No member opted in: refused as an umbrella of such members is.
+        let only_c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "c".into(),
+                path: c.clone(),
+            })
+            .with_current_project(Arc::new(plain(&c)))
+            .with_derived_reads()
+            .build();
+        let err = derived_scope_for_read(&only_c, Scope::All, UmbrellaPolicy::Literal)
+            .err()
+            .expect("no root has opted in");
+        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
     }
 
     // mutation: give `members_of` refusals of its own.

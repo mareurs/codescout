@@ -750,6 +750,55 @@ pub(crate) fn derived_checkout_for_read(
     Ok(None)
 }
 
+/// What a read at one scope takes its answer from ([`derived_scope_for_read`]).
+pub(crate) enum DerivedScope<'a> {
+    /// The session's checkout, which has opted in (scope `project` or `repo`).
+    Checkout(&'a crate::librarian::current_project::CurrentProject),
+    /// The member checkouts that have opted in (scope `umbrella` or `all`), with the members that
+    /// have not and the members with no git repository named in the set.
+    Members(scope::Members),
+    /// The context does not read the derived index (`DerivedSource::Absent`, a test's), or there is
+    /// no project to take members from; the caller keeps its own handling.
+    Absent,
+}
+
+/// The one scope check of a librarian read: [`DerivedScope::Checkout`] at `project` and `repo`
+/// (what [`derived_checkout_for_read`] gives, its refusals unchanged), [`DerivedScope::Members`] at
+/// `umbrella` and `all` (refused with [`umbrella_refusal`] when no member has opted in),
+/// [`DerivedScope::Absent`] when the context does not read derived.
+///
+/// `policy` says what `all` is: with [`scope::UmbrellaPolicy::Literal`] every root of the workspace
+/// (opt-in read as an umbrella's members are), with [`scope::UmbrellaPolicy::Require`] the umbrella
+/// ([`scope::derived_members`]; `resolve_scope` has already turned an `all` that has one into
+/// `umbrella`).
+pub(crate) fn derived_scope_for_read<'a>(
+    ctx: &'a ToolContext,
+    scope: scope::Scope,
+    policy: scope::UmbrellaPolicy,
+) -> Result<DerivedScope<'a>> {
+    let (members, name) = match scope {
+        scope::Scope::Project | scope::Scope::Repo => {
+            return Ok(match derived_checkout_for_read(ctx)? {
+                Some(project) => DerivedScope::Checkout(project),
+                None => DerivedScope::Absent,
+            });
+        }
+        scope::Scope::Umbrella => (scope::derived_members(ctx, scope)?, "umbrella"),
+        scope::Scope::All => (
+            match policy {
+                scope::UmbrellaPolicy::Literal => scope::derived_literal_all_members(ctx)?,
+                scope::UmbrellaPolicy::Require => scope::derived_members(ctx, scope)?,
+            },
+            "all",
+        ),
+    };
+    match members {
+        None => Ok(DerivedScope::Absent),
+        Some(members) if members.checkouts.is_empty() => Err(umbrella_refusal(name, &members)),
+        Some(members) => Ok(DerivedScope::Members(members)),
+    }
+}
+
 /// The refusal of a read that has no checkout to read: the one text of a read of a checkout that
 /// has not opted in ([`derived_checkout_for_read`]). A project that is not a git repository is
 /// named so and told [`no_git_remedy`]. An umbrella read none of whose members has opted in has

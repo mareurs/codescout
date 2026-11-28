@@ -7,7 +7,7 @@ use crate::librarian::catalog::{artifact, augmentation, links};
 use crate::librarian::filter::FilterNode;
 
 use super::scope::{apply_scope, resolve_scope, Scope, UmbrellaPolicy};
-use super::ToolContext;
+use super::{derived_scope_for_read, DerivedScope, ToolContext};
 
 use super::HIDDEN_STATUSES;
 
@@ -669,13 +669,25 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let (effective_scope, scope_fallback) =
         resolve_scope(a.scope, current, UmbrellaPolicy::Literal, Scope::Project)?;
     // A checkout that has not opted in is refused here, before any read of the old catalog
-    // (`derived_checkout_for_read`), at scope `project` and `repo`. A checkout that has takes the
-    // derived arm for the whole call: nothing below runs for it.
-    if matches!(effective_scope, Scope::Project | Scope::Repo) {
-        if let Some(project) = crate::librarian::tools::derived_checkout_for_read(ctx)? {
+    // (`derived_scope_for_read`). A scope that has takes the derived arm for the whole call: nothing
+    // below runs for it.
+    match derived_scope_for_read(ctx, effective_scope, UmbrellaPolicy::Literal)? {
+        DerivedScope::Checkout(project) => {
             return derived_arm::call(ctx, project, &a, effective_scope, scope_fallback, char_cap)
                 .await;
         }
+        DerivedScope::Members(members) => {
+            return derived_arm::call_members(
+                ctx,
+                &members,
+                &a,
+                effective_scope,
+                scope_fallback,
+                char_cap,
+            )
+            .await;
+        }
+        DerivedScope::Absent => {}
     }
     // Entry-grain anchor (Layer 4). Returns `None` for anything that does not resolve to
     // a Statement, so every file-grain anchor falls through to the path below with its

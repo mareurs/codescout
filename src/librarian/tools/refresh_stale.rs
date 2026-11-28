@@ -28,7 +28,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // the old catalog is read, at the scopes that name it (`project`, `repo`).
     super::refuse_no_project(ctx)?;
     if matches!(scope, Scope::Project | Scope::Repo) {
-        super::derived_checkout_for_read(ctx)?;
+        super::derived_scope_for_read(ctx, scope, super::scope::UmbrellaPolicy::Require)?;
     }
 
     let current = ctx.current_project.as_deref();

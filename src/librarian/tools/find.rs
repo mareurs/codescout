@@ -838,44 +838,34 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         UmbrellaPolicy::Require,
         Scope::Project,
     )?;
-    let read_checkout = if matches!(effective_scope, Scope::Project | Scope::Repo) {
-        super::derived_checkout_for_read(ctx)?
-    } else {
-        None
-    };
-
-    // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call of
-    // a context that reads derived reads the indexes of the umbrella's member checkouts that have
-    // opted in. A member that has not (no git, an unborn `HEAD`, no committed ignore line) is
-    // skipped and named in the response (E7e-1 R5); with no member opted in the call is refused.
-    // E5c-R1: a semantic call reads them too, through the members' vector stores, when the context
-    // has a derived vector store and an embedder; the same rule applies. Decided here, before
-    // the old catalog is read and the query embedded: it reads `workspace.toml` and git only.
+    // A semantic call at `umbrella` or `all` without a derived vector store and an embedder takes
+    // the old arm and is not asked for members.
     let umbrella_semantic =
         a.semantic.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some();
-    let (opted_in_members, skipped_members) =
-        if matches!(effective_scope, Scope::Umbrella | Scope::All)
-            && (a.semantic.is_none() || umbrella_semantic)
-        {
-            match super::scope::derived_members(ctx, effective_scope)? {
-                Some(members) if members.checkouts.is_empty() => {
-                    let name = if effective_scope == Scope::All {
-                        "all"
-                    } else {
-                        "umbrella"
-                    };
-                    return Err(super::umbrella_refusal(name, &members));
-                }
-                Some(members) => {
-                    let skipped = (!members.not_opted_in.is_empty())
-                        .then(|| (members.not_opted_in.clone(), members.no_git.clone()));
-                    (Some(members), skipped)
-                }
-                None => (None, None),
-            }
-        } else {
-            (None, None)
-        };
+    let read_scope = if matches!(effective_scope, Scope::Umbrella | Scope::All)
+        && a.semantic.is_some()
+        && !umbrella_semantic
+    {
+        super::DerivedScope::Absent
+    } else {
+        super::derived_scope_for_read(ctx, effective_scope, UmbrellaPolicy::Require)?
+    };
+    let (read_checkout, opted_in_members, skipped_members) = match read_scope {
+        super::DerivedScope::Checkout(project) => (Some(project), None, None),
+        // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call
+        // of a context that reads derived reads the indexes of the umbrella's member checkouts that
+        // have opted in. A member that has not (no git, an unborn `HEAD`, no committed ignore line)
+        // is skipped and named in the response (E7e-1 R5); with no member opted in the call is
+        // refused. E5c-R1: a semantic call reads them too, through the members' vector stores, when
+        // the context has a derived vector store and an embedder. Decided here, before the old
+        // catalog is read and the query embedded: it reads `workspace.toml` and git only.
+        super::DerivedScope::Members(members) => {
+            let skipped = (!members.not_opted_in.is_empty())
+                .then(|| (members.not_opted_in.clone(), members.no_git.clone()));
+            (None, Some(members), skipped)
+        }
+        super::DerivedScope::Absent => (None, None, None),
+    };
 
     // Grace-period visibility cutoff: rows missing (deleted/moved off-disk) at or
     // before this cutoff are hidden from listing/search (but not from `get`/`doctor`).
@@ -1013,15 +1003,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // arm. A checkout whose store lacks vectors answers from
     // what it has, with its coverage. A checkout that has not opted in, or whose opt-in
     // git cannot read, was refused above. Decided before any catalog lock is taken.
-    let derived_semantic = if semantic_vec.is_some()
-        && matches!(effective_scope, Scope::Project | Scope::Repo)
-        && ctx.derived_vectors.is_some()
-        && ctx.embedding.is_some()
-    {
-        read_checkout
-    } else {
-        None
-    };
+    let derived_semantic =
+        if semantic_vec.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some() {
+            read_checkout
+        } else {
+            None
+        };
     let (derived_members, semantic_members) = if a.semantic.is_some() {
         (None, opted_in_members)
     } else {

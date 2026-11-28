@@ -800,3 +800,182 @@ async fn a_bracketed_entry_anchor_is_the_same_anchor() {
         .unwrap();
     assert_eq!(bracketed, plain);
 }
+
+// ---- scope umbrella and all (E7e-3, Task 2) ----
+
+use crate::librarian::tools::find_derived::find_derived_tests::{
+    base_of, in_umbrella, member, member_not_opted_in, umbrella_ctx,
+};
+
+/// A context for `project` whose umbrella `u` holds `members` and whose workspace lists no root:
+/// the members' files are reachable only through the checkouts the pack reads.
+fn members_only_ctx(
+    project: crate::librarian::current_project::CurrentProject,
+    members: &[&Path],
+) -> ToolContext {
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+            name: "u".into(),
+            members: members.iter().map(|m| m.to_path_buf()).collect(),
+        }])
+        .with_current_project(Arc::new(project))
+        .with_derived_reads()
+        .build()
+}
+
+/// At `umbrella` the pack holds the documents of every opted-in member, bodies included (a member
+/// is no workspace root: the read door anchors its files at the member's own repository), and a
+/// member that has not opted in is named exactly as `find` names it at the same scope.
+// mutation: skip the documents of a member the session is not in (its body is not packed); name no
+// skipped member; read the session's checkout only.
+#[tokio::test]
+async fn an_umbrella_context_packs_the_opted_in_members_and_names_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let doc = |t: &str| md("spec", "active", t, "");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a.md", &doc("Umbrella Alpha"))],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[("docs/b.md", &doc("Umbrella Beta"))],
+    );
+    let gamma = member_not_opted_in(&base, "gamma", "gamma");
+    let ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma]);
+
+    let v = call(
+        &ctx,
+        json!({"scope": "umbrella", "topic": "Umbrella", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+
+    let md_text = markdown_of(&v);
+    assert!(md_text.contains("Umbrella Alpha"), "{v}");
+    assert!(md_text.contains("Umbrella Beta"), "{v}");
+    assert!(
+        md_text.contains("body"),
+        "a member's body is read, not only its header: {v}"
+    );
+    assert_eq!(v["overflow"]["included"], json!(2), "{v}");
+    assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
+    let found = crate::librarian::tools::find::call(&ctx, json!({"scope": "umbrella"}))
+        .await
+        .unwrap();
+    assert_eq!(found["hints"]["not_opted_in"], json!(["gamma"]), "{found}");
+    assert_eq!(
+        v["hints"]["not_opted_in"], found["hints"]["not_opted_in"],
+        "{v}"
+    );
+    assert_eq!(
+        v["hints"]["not_opted_in_hint"], found["hints"]["not_opted_in_hint"],
+        "{v}"
+    );
+}
+
+/// With no member opted in the call refuses with the umbrella refusal, the text `find` gives.
+// mutation: answer an empty pack; refuse with the single-checkout text.
+#[tokio::test]
+async fn an_umbrella_context_with_no_member_opted_in_refuses() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let beta = member_not_opted_in(&base, "beta", "beta");
+    let gamma = member_not_opted_in(&base, "gamma", "gamma");
+    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma], &[], true);
+
+    let msg = refusal_of(
+        call(&ctx, json!({"scope": "umbrella", "topic": "x"}))
+            .await
+            .unwrap_err(),
+    );
+
+    let members = crate::librarian::tools::scope::derived_members(
+        &ctx,
+        crate::librarian::tools::scope::Scope::Umbrella,
+    )
+    .unwrap()
+    .unwrap();
+    let expected = refusal_of(crate::librarian::tools::umbrella_refusal(
+        "umbrella", &members,
+    ));
+    assert_eq!(msg, expected);
+    assert!(msg.contains("`beta`, `gamma`"), "{msg}");
+}
+
+/// `scope: "all"` of `context` is literal: two opted-in workspace roots and no umbrella are both read.
+// mutation: require an umbrella for `all` (the call refuses); read the session's checkout only.
+#[tokio::test]
+async fn a_literal_all_reads_every_opted_in_project_without_an_umbrella() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let doc = |t: &str| md("spec", "active", t, "");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a.md", &doc("Literal Alpha"))],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[("docs/b.md", &doc("Literal Beta"))],
+    );
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "a".into(),
+            path: alpha.clone(),
+        })
+        .with_root(Root {
+            name: "b".into(),
+            path: beta.clone(),
+        })
+        .with_current_project(Arc::new(plain(&alpha)))
+        .with_derived_reads()
+        .build();
+
+    let v = call(
+        &ctx,
+        json!({"scope": "all", "topic": "Literal", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+
+    assert!(markdown_of(&v).contains("Literal Alpha"), "{v}");
+    assert!(markdown_of(&v).contains("Literal Beta"), "{v}");
+    assert_eq!(v["scope"]["applied"], "all", "{v}");
+}
+
+/// With no topic and no anchor, the active goal tracker of every opted-in member is under
+/// `## Active goals`.
+// mutation: read the session's checkout only for the goal trackers.
+#[tokio::test]
+async fn goal_trackers_at_umbrella_come_from_every_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let goal = |t: &str| md("tracker", "active", t, "tags: [goal]\n");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/g.md", &goal("Goal Alpha"))],
+    );
+    let beta = member(&base, "beta", "beta", &[("docs/g.md", &goal("Goal Beta"))]);
+    let ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
+
+    let v = call(&ctx, json!({"scope": "umbrella", "max_tokens": 5000}))
+        .await
+        .unwrap();
+
+    let text = markdown_of(&v);
+    assert!(text.starts_with("## Active goals"), "{v}");
+    assert!(
+        text.contains("Goal Alpha") && text.contains("Goal Beta"),
+        "{v}"
+    );
+}
