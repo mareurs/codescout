@@ -29,6 +29,7 @@ use crate::librarian::lifecycle::collection::{
 use crate::librarian::lifecycle::layout::{
     place, Placement, PlacementError, Role, BOXES_DIR, SCRIPTS_FOLDER,
 };
+use crate::librarian::lifecycle::refs::{evaluate, Evaluated, RefProblem, Targets};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
 use crate::librarian::lifecycle::schema::{SchemaError, KEY_LIFETIME};
 use crate::librarian::lifecycle::write::{new_entry, NewEntry, WriteProblem};
@@ -135,6 +136,19 @@ pub(super) fn problems_text(problems: &[WriteProblem]) -> String {
         .map(|p| p.to_string().replace("; ", ", "))
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+/// The problems [`evaluate`] found in the `ref` fields a write sets, as one refusal: each problem's
+/// own one-line text, as `check` reports it, several joined with ` | `. `update` on an entry refuses
+/// with it too.
+pub(super) fn ref_refusal(problems: &[RefProblem]) -> anyhow::Error {
+    refuse(
+        problems
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" | "),
+    )
 }
 
 /// The problems `new_entry` found, as one `<problem>; <remedy>` text (see [`problems_text`]).
@@ -247,9 +261,11 @@ fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<
 }
 
 /// Create an entry in the collection `a.collection` names: load the collection from the
-/// session's checkout, render the entry with `new_entry`, check its key, then write it with
+/// session's checkout, refuse a `ref` value that names no fit entry ([`evaluate`]), render the
+/// entry with `new_entry`, check its key, then write it with
 /// [`write_new`]. Returns `{"key", "rel_path", "collection"}`, plus `id` where the key cannot
-/// address the entry; no holders are counted, `check_key` refused them all;
+/// address the entry, and `understood` when a `ref` value was read as a bare key; no holders are
+/// counted, `check_key` refused them all;
 /// the `collection` field also keeps the flat-tracker guide sections from matching the entry.
 pub(super) async fn entry_mode(
     ctx: &ToolContext,
@@ -264,6 +280,10 @@ pub(super) async fn entry_mode(
     let input = entry_args(collection, a)?;
     let root = project.abs_path.as_path();
     let loaded = load_collection(root, input.collection).map_err(|e| refuse(e.to_string()))?;
+    // The `ref` fields the create sets, each a key of an entry of its target, stored bare.
+    let Evaluated { fields, understood } =
+        evaluate(root, loaded.schema(), &input.fields, &mut Targets::new())
+            .map_err(|problems| ref_refusal(&problems))?;
     let today = chrono::Utc::now().date_naive();
     let entry = new_entry(
         loaded.schema(),
@@ -276,7 +296,7 @@ pub(super) async fn entry_mode(
             tags: a.tags.clone(),
             valid: input.valid,
             revisit_by: input.revisit_by,
-            fields: input.fields,
+            fields,
             body: a.body.as_deref(),
         },
         today,
@@ -317,6 +337,9 @@ pub(super) async fn entry_mode(
     let mut result = write_new(ctx, project, art).await?;
     result["key"] = json!(entry.key.as_str());
     result["collection"] = json!(collection);
+    if !understood.is_empty() {
+        result["understood"] = json!(understood);
+    }
     Ok(result)
 }
 

@@ -14,19 +14,22 @@ use chrono::NaiveDate;
 use serde_json::Value;
 
 use super::create::{reject_reserved_extra_keys, ExtraKeySurface};
-use super::create_lifecycle::problems_text;
+use super::create_lifecycle::{problems_text, ref_refusal};
 use super::update::UpdatePatch;
 use super::LibrarianRecoverableError;
 use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::load_collection_dir;
 use crate::librarian::lifecycle::entry::{parse_date, KEY_ARCHIVED};
 use crate::librarian::lifecycle::layout::{place, Role};
+use crate::librarian::lifecycle::refs::{evaluate, Evaluated, Targets};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::write::{read_entry, update_entry, UpdateSpec, WriteProblem};
 
-/// An entry after its frontmatter change: the new document.
+/// An entry after its frontmatter change: the new document, and one line per `ref` value that was
+/// read as a bare key.
 pub(super) struct EntryUpdate {
     pub text: String,
+    pub understood: Vec<String>,
 }
 
 fn refuse(text: impl Into<String>) -> anyhow::Error {
@@ -106,7 +109,8 @@ fn not_repairable(rel_path: &str, problems: &[WriteProblem]) -> anyhow::Error {
 /// frontmatter: the generic path runs. `Ok(Some(..))` holds the document after the change, which
 /// reads back as an entry. Refused, before anything is read: `owners`, `topic`,
 /// `time_scope` and `params` (an entry has none). Refused after the collection is loaded: a status
-/// that reopens an archived entry, and every problem `update_entry` finds.
+/// that reopens an archived entry, a `ref` value the patch sets that names no fit entry
+/// ([`evaluate`]), and every problem `update_entry` finds.
 pub(super) fn entry_update(
     root: &Path,
     rel_path: &str,
@@ -169,13 +173,26 @@ pub(super) fn entry_update(
             )));
         }
     }
+    // The `ref` fields the patch sets, each a key of an entry of its target, passed on bare. A
+    // `null` deletes the field and is not judged; a field the patch does not name is not judged.
+    let mut fields = extra.fields;
+    let set: BTreeMap<String, Value> = fields
+        .iter()
+        .filter_map(|(name, value)| Some((name.clone(), value.clone()?)))
+        .collect();
+    let Evaluated {
+        fields: set,
+        understood,
+    } = evaluate(root, schema, &set, &mut Targets::new())
+        .map_err(|problems| ref_refusal(&problems))?;
+    fields.extend(set.into_iter().map(|(name, value)| (name, Some(value))));
     let spec = UpdateSpec {
         status: patch.status.as_deref(),
         revisit_by: extra.revisit_by,
         title: patch.title.as_deref(),
         tags: patch.tags.clone(),
         valid: extra.valid,
-        fields: extra.fields,
+        fields,
     };
     let text = update_entry(original, schema, &spec, today, actor).map_err(|problems| {
         refuse(format!(
@@ -189,7 +206,7 @@ pub(super) fn entry_update(
             problems_text(&problems)
         )
     })?;
-    Ok(Some(EntryUpdate { text }))
+    Ok(Some(EntryUpdate { text, understood }))
 }
 
 /// Whether the entry text carries an `archived:` key in its frontmatter.

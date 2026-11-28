@@ -1395,3 +1395,69 @@ async fn a_created_entry_carries_one_created_log_item() {
         "{item}"
     );
 }
+
+// ---- the `ref` gate --------------------------------------------------------------------------
+
+/// The ledger `d` whose field `case` is a `ref` to the collection `cases`.
+const REF_LEDGER: &str = "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  case: {type: ref, to: cases}\n---\n\n# Decisions\n";
+const CASES_README: &str = "docs/boxes/d/cases/readme.md";
+const CASES: &str = "---\ntitle: Cases\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+/// The one entry of `cases`, key `2026-11-01-a`.
+const CASE_A: &str = "docs/boxes/d/cases/2026-11-01-a.md";
+const CASE_A_TEXT: &str = "---\nentry_kind: f\ntitle: A\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n";
+
+/// The refusal of a `case` value that names no entry of `cases`: the one `RefProblem` text.
+const NO_ENTRY: &str = "case: \"2026-11-09-nope\" is no entry of collection cases; give the key of an entry of cases, as `codescout box cases list` shows it";
+
+fn ref_checkout() -> TempDir {
+    checkout(&[
+        (README, REF_LEDGER),
+        (CASES_README, CASES),
+        (CASE_A, CASE_A_TEXT),
+    ])
+}
+
+// mutation: drop the ref gate from `entry_mode`, or run it after `write_new`.
+#[tokio::test]
+async fn entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing() {
+    let tmp = ref_checkout();
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+
+    let text = refusal(&ctx, pick_x(json!({"case": "2026-11-09-nope"}))).await;
+
+    assert_eq!(text, NO_ENTRY);
+    assert_nothing_written(tmp.path(), &ctx);
+}
+
+// mutation: store the value as sent instead of `Evaluated.fields`; leave `understood` out of the
+// answer, or add it when it is empty.
+#[tokio::test]
+async fn entry_mode_stores_the_bare_key_of_a_wrapped_one() {
+    let tmp = ref_checkout();
+    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+
+    let v = call(&ctx, pick_x(json!({"case": "[[2026-11-01-a]]"})))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        v["understood"],
+        json!(["case: [[2026-11-01-a]] read as 2026-11-01-a"]),
+        "{v}"
+    );
+    let text = std::fs::read_to_string(tmp.path().join(pick_x_rel())).unwrap();
+    let fm = frontmatter::parse(&text).unwrap().0.unwrap();
+    assert_eq!(fm.extra.get("case"), Some(&json!("2026-11-01-a")), "{text}");
+
+    // A bare key holds and the answer says nothing more.
+    let v = call(
+        &ctx,
+        json!({
+            "collection": "d", "kind": "decision", "title": "Pick Y",
+            "extra": {"case": "2026-11-01-a"}
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(v.get("understood").is_none(), "{v}");
+}

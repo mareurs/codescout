@@ -14012,3 +14012,99 @@ fn box_new_in_a_checkout_that_has_not_opted_in_is_refused_and_leaves_nothing() {
         );
     }
 }
+
+// ---- the `ref` field -------------------------------------------------------------------------
+
+/// The collection `work/cases`; [`ref_collections`] gives it one entry, `2026-11-01-a`.
+const REF_CASES: &str = "---\ntitle: Cases\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+/// The collection `work/runs`, whose field `case` is a `ref` to `cases`.
+const REF_RUNS: &str = "---\ntitle: Runs\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  case: {type: ref, to: cases}\n---\nBody.\n";
+
+/// `work/cases` with its one entry and `work/runs`, committed in a repository with an identity.
+fn ref_collections(fx: &Fixture) {
+    opt_in(fx);
+    identity_repo(fx);
+    collection_at(fx, "work/cases", REF_CASES);
+    std::fs::write(
+        fx.root.join("docs/boxes/work/cases/2026-11-01-a.md"),
+        "---\nentry_kind: f\ntitle: A\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n",
+    )
+    .unwrap();
+    collection_at(fx, "work/runs", REF_RUNS);
+    commit_all(fx);
+}
+
+// mutation: drop the ref gate from `entry_mode`, or let the command line word the refusal apart
+// from the memory route (`memory_box_set_refuses_an_unfit_ref_with_the_same_text`).
+#[test]
+fn the_real_binary_refuses_a_ref_that_names_no_entry() {
+    let fx = fixture();
+    ref_collections(&fx);
+
+    let out = boxed_stdin(
+        &fx,
+        &["runs", "add"],
+        r#"{"entry_kind":"f","title":"Run one","body":"Ran.\n","fields":{"case":"2026-11-09-nope"}}"#,
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert_eq!(
+        stdout.lines().next(),
+        Some(
+            "NOT DONE — case: \"2026-11-09-nope\" is no entry of collection cases; give the key of an entry of cases, as `codescout box cases list` shows it"
+        ),
+        "the field, the value and the target collection: {stdout}"
+    );
+    assert!(entry_files(&fx, "work/runs").is_empty(), "{stdout}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+
+    // The key of an entry of `cases` files it.
+    let out = boxed_stdin(
+        &fx,
+        &["runs", "add"],
+        r#"{"entry_kind":"f","title":"Run one","body":"Ran.\n","fields":{"case":"2026-11-01-a"}}"#,
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(entry_files(&fx, "work/runs").len(), 1, "{stdout}");
+}
+
+/// [`LESSONS`] with a `ref` field whose `to` names no collection.
+const LESSONS_WITH_REF: &str = "---\ntitle: Lessons\ncommit: new-entries\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  case: {type: ref, to: nowhere}\n---\nBody.\n";
+
+// mutation: run the ref gate on the `ref` fields the readme declares rather than on the ones a
+// write sets.
+#[test]
+fn promote_into_a_collection_with_ref_fields_is_not_gated() {
+    let fx = fixture();
+    opt_in(&fx);
+    promote_boxes(&fx);
+    std::fs::write(
+        fx.root.join("docs/boxes/lessons/lessons/readme.md"),
+        LESSONS_WITH_REF,
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    let out = boxed(
+        &fx,
+        &[
+            "notes",
+            "promote",
+            "cache rule",
+            "--to",
+            "lessons",
+            "--title",
+            "Cache lesson",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let target = stdout.lines().next().unwrap();
+    assert!(
+        fx.root
+            .join(format!("docs/boxes/lessons/lessons/{target}.md"))
+            .is_file(),
+        "{stdout}"
+    );
+}

@@ -1095,3 +1095,114 @@ async fn a_supersedes_link_onto_a_non_entry_document_still_works() {
     let text = read(tmp.path(), PLAIN_REL);
     assert!(has_line(&text, "status: superseded"), "{text}");
 }
+
+// ---- the `ref` gate --------------------------------------------------------------------------
+
+/// The ledger `d` whose field `case` is a `ref` to the collection `cases`.
+const REF_LEDGER: &str = "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  area: {type: scalar}\n  case: {type: ref, to: cases}\n---\n\n# Decisions\n";
+const CASES_README: &str = "docs/boxes/d/cases/readme.md";
+const CASES: &str = "---\ntitle: Cases\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+/// The one entry of `cases`, key `2026-11-01-a`.
+const CASE_A: &str = "docs/boxes/d/cases/2026-11-01-a.md";
+const CASE_A_TEXT: &str = "---\nentry_kind: f\ntitle: A\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n";
+
+/// The refusal of a `case` value that names no entry of `cases`: the one `RefProblem` text.
+const NO_ENTRY: &str = "case: \"2026-11-09-nope\" is no entry of collection cases; give the key of an entry of cases, as `codescout box cases list` shows it";
+
+/// [`project`] with the ledger `d` made [`REF_LEDGER`], beside `cases` and its one entry.
+fn ref_project() -> TempDir {
+    let tmp = project(&[(CASES_README, CASES), (CASE_A, CASE_A_TEXT)]);
+    write(tmp.path(), README, REF_LEDGER);
+    tmp
+}
+
+/// An open entry whose `case` names an entry `cases` does not have: a ref that became unfit.
+fn stale_entry() -> String {
+    entry(&format!(
+        "kind: entry\n{OPEN_FIELDS}case: 2026-11-09-stale\n"
+    ))
+}
+
+fn case_of(text: &str) -> Option<Value> {
+    let fm = frontmatter::parse(text).unwrap().0.unwrap();
+    fm.extra.get("case").cloned()
+}
+
+// mutation: drop the ref gate from `entry_update`, or run it after the file is written.
+#[tokio::test]
+async fn entry_update_refuses_an_unfit_ref_it_sets() {
+    let tmp = ref_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+
+    let text = refusal(&ctx, &id, json!({"extra": {"case": "2026-11-09-nope"}})).await;
+
+    assert_eq!(text, NO_ENTRY);
+    assert_eq!(read(tmp.path(), ENTRY), open_entry(), "nothing is written");
+}
+
+// mutation: pass the patch's own value to `update_entry` instead of the evaluated one; leave
+// `understood` out of the answer of `update`.
+#[tokio::test]
+async fn entry_update_stores_the_bare_key_of_a_wrapped_one() {
+    let tmp = ref_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+
+    let v = update(&ctx, &id, json!({"extra": {"case": "[[2026-11-01-a]]"}}))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        v["understood"],
+        json!(["case: [[2026-11-01-a]] read as 2026-11-01-a"]),
+        "{v}"
+    );
+    let text = read(tmp.path(), ENTRY);
+    assert_eq!(case_of(&text), Some(json!("2026-11-01-a")), "{text}");
+
+    // A bare key holds, and the answer says nothing more.
+    let v = update(
+        &ctx,
+        &id,
+        json!({"extra": {"case": "2026-11-01-a", "area": "x"}}),
+    )
+    .await
+    .unwrap();
+    assert!(v.get("understood").is_none(), "{v}");
+}
+
+// mutation: check every `ref` field the entry holds, not only the ones the patch sets.
+#[tokio::test]
+async fn entry_update_does_not_check_a_ref_it_does_not_set() {
+    let tmp = ref_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &stale_entry(), "entry", "open");
+
+    update(&ctx, &id, json!({"title": "Pick Y"}))
+        .await
+        .unwrap_or_else(|e| panic!("a title edit: {e:#}"));
+    update(&ctx, &id, json!({"status": "done"}))
+        .await
+        .unwrap_or_else(|e| panic!("a close: {e:#}"));
+
+    let text = read(tmp.path(), ENTRY);
+    assert!(has_line(&text, "title: Pick Y"), "{text}");
+    assert!(has_line(&text, "status: done"), "{text}");
+    assert_eq!(case_of(&text), Some(json!("2026-11-09-stale")), "{text}");
+}
+
+// mutation: evaluate a deleted field (`null`) as a value, or turn the delete into a write.
+#[tokio::test]
+async fn entry_update_deletes_a_stale_ref_without_checking_it() {
+    let tmp = ref_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &stale_entry(), "entry", "open");
+
+    update(&ctx, &id, json!({"extra": {"case": null}}))
+        .await
+        .unwrap_or_else(|e| panic!("a delete: {e:#}"));
+
+    let text = read(tmp.path(), ENTRY);
+    assert_eq!(case_of(&text), None, "{text}");
+}

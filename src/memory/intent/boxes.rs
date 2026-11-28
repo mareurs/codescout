@@ -985,7 +985,9 @@ fn load_refusal(e: &CollectionLoadError, hint: Option<&str>) -> anyhow::Error {
 
 /// Adds what the box declares to a refusal of `doc(create)` or `doc(update)` that names a kind, a status or a field
 /// the readme does not declare without saying which ones it does. The refusal passes through; only
-/// its message gets the list appended, so the agent can correct the call at once.
+/// its message gets the list appended, so the agent can correct the call at once. A status is
+/// listed only for a status the readme does not declare: a refusal that names a status for
+/// another reason (a `ref` value whose entry has another status) keeps its own remedy.
 fn naming_the_declared(bx: &BoxInfo, mut e: anyhow::Error) -> anyhow::Error {
     let Some(refusal) = e.downcast_mut::<RecoverableError>() else {
         return e;
@@ -994,7 +996,7 @@ fn naming_the_declared(bx: &BoxInfo, mut e: anyhow::Error) -> anyhow::Error {
     if refusal.message.contains("entry_kind \"") {
         declared.push(format!("entry_kinds: {}", bx.entry_kinds.join(", ")));
     }
-    if refusal.message.contains("status \"") {
+    if refusal.message.contains("status \"") && refusal.message.contains("\" is not declared") {
         let words: Vec<&str> = bx.statuses.keys().map(String::as_str).collect();
         declared.push(format!("statuses: {}", words.join(", ")));
     }
@@ -4251,6 +4253,207 @@ mod tests {
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
         assert!(!read(&path).contains("\nseverity:"), "{}", read(&path));
+    }
+
+    /// The box `cases` with one open entry, `Case A`, and the box `runs` whose field `case` is a
+    /// `ref` to `cases`. Returns the answer of the add of `Case A`.
+    async fn ref_boxes(fx: &Fixture) -> Value {
+        ref_boxes_with(fx, json!({"type": "ref", "to": "cases"})).await
+    }
+
+    /// [`ref_boxes`] with `field` as the declaration of `case`.
+    async fn ref_boxes_with(fx: &Fixture, field: Value) -> Value {
+        make_box(fx, "cases").await;
+        let case = add(fx, "cases", "Case A", "A case.\n").await;
+        fx.doc
+            .call(
+                json!({
+                    "action": "create",
+                    "kind": "collection",
+                    "rel_path": "docs/boxes/runs/runs/readme.md",
+                    "title": "Box runs",
+                    "extra": {
+                        "lifetime": "ledger",
+                        "entry_kinds": ["finding"],
+                        "fields": {"case": field},
+                        "statuses": {
+                            "open": "open", "parked": "blocked",
+                            "done": "terminal", "dropped": "terminal"
+                        },
+                        "initial_status": "open"
+                    },
+                    "body": "A box.\n"
+                }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("making box runs: {e:#}"));
+        case
+    }
+
+    /// The refusal of a `case` value that names no entry of `cases`: the text the command line prints
+    /// after `NOT DONE — ` (`the_real_binary_refuses_a_ref_that_names_no_entry` in `tests/cli_box.rs`).
+    const NO_ENTRY: &str = "case: \"2026-11-09-nope\" is no entry of collection cases; give the key of an entry of cases, as `codescout box cases list` shows it";
+
+    // mutation: drop the ref gate from `entry_mode` or `entry_update`, or let the memory route word
+    // the refusal apart from the command line.
+    #[tokio::test]
+    async fn memory_box_set_refuses_an_unfit_ref_with_the_same_text() {
+        let fx = derived_fixture().await;
+        let case = ref_boxes(&fx).await;
+        let key = case["entry"]["key"].as_str().unwrap().to_string();
+
+        let err = box_add(
+            &door(&fx).await,
+            "runs",
+            "finding",
+            "Run zero",
+            SECTIONS,
+            Some(&json!({"case": "2026-11-09-nope"})),
+        )
+        .await
+        .expect_err("an add with an unfit ref is refused");
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can read: {err:#}"));
+        assert_eq!(refusal.message, NO_ENTRY);
+        assert_eq!(
+            files_in(&fx, "runs"),
+            ["readme.md"],
+            "the add wrote nothing"
+        );
+
+        let answer = box_add(
+            &door(&fx).await,
+            "runs",
+            "finding",
+            "Run one",
+            SECTIONS,
+            Some(&json!({"case": key})),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("an add with a fit ref: {e:#}"));
+        let path = path_of(&answer);
+        let before = read(&path);
+
+        let err = box_set(
+            &door(&fx).await,
+            "runs",
+            "Run one",
+            None,
+            &field_map(json!({"case": "2026-11-09-nope"})),
+            None,
+        )
+        .await
+        .expect_err("a set with an unfit ref is refused");
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can read: {err:#}"));
+        assert_eq!(refusal.message, NO_ENTRY);
+        assert_eq!(read(&path), before, "the set wrote nothing");
+    }
+
+    // mutation: let `naming_the_declared` append the statuses of the writing box to every refusal
+    // that holds `status "`.
+    #[tokio::test]
+    async fn a_ref_status_refusal_names_the_target_and_not_the_statuses_of_its_own_box() {
+        let fx = derived_fixture().await;
+        let case = ref_boxes_with(
+            &fx,
+            json!({"type": "ref", "to": "cases", "status": ["done"]}),
+        )
+        .await;
+        let key = case["entry"]["key"].as_str().unwrap().to_string();
+
+        let err = box_add(
+            &door(&fx).await,
+            "runs",
+            "finding",
+            "Run one",
+            SECTIONS,
+            Some(&json!({"case": key})),
+        )
+        .await
+        .expect_err("an add whose ref names an entry of another status is refused");
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can read: {err:#}"));
+        assert_eq!(
+            refusal.message,
+            format!(
+                "case: entry \"{key}\" of cases has status \"open\", not done; give an entry of cases whose status is done"
+            )
+        );
+
+        // A status the box does not declare still gets the list of the ones it does.
+        let entry = NewBoxEntry {
+            kind: Some("finding"),
+            title: "Run two",
+            body: SECTIONS,
+            status: Some("bogus"),
+            fields: None,
+            tags: &[],
+        };
+        let err = file_entry(&door(&fx).await, "runs", &entry)
+            .await
+            .expect_err("an undeclared status is refused");
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can read: {err:#}"));
+        assert!(
+            refusal
+                .message
+                .ends_with("(box `runs` declares statuses: done, dropped, open, parked)"),
+            "{}",
+            refusal.message
+        );
+    }
+
+    // mutation: run the ref gate on every `ref` field an entry holds, not only on the ones a write
+    // sets.
+    #[tokio::test]
+    async fn a_close_and_a_now_are_not_gated() {
+        let fx = derived_fixture().await;
+        let case = ref_boxes(&fx).await;
+        let key = case["entry"]["key"].as_str().unwrap().to_string();
+        let answer = box_add(
+            &door(&fx).await,
+            "runs",
+            "finding",
+            "Run one",
+            SECTIONS,
+            Some(&json!({"case": key})),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("an add with a fit ref: {e:#}"));
+        let path = path_of(&answer);
+        // The target entry goes: the ref of `Run one` names no entry now.
+        std::fs::remove_file(fx.root.join(path_of(&case))).unwrap();
+
+        box_now(&door(&fx).await, "runs", "Run one", "new state\n")
+            .await
+            .unwrap_or_else(|e| panic!("a now: {e:#}"));
+        box_set(
+            &door(&fx).await,
+            "runs",
+            "Run one",
+            Some("Run one, v2"),
+            &serde_json::Map::new(),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a title edit: {e:#}"));
+        box_close_with(&door(&fx).await, "runs", "Run one, v2", "done", Some("ran"))
+            .await
+            .unwrap_or_else(|e| panic!("a close: {e:#}"));
+
+        let text = read(&path);
+        assert!(text.contains("new state"), "{text}");
+        assert!(text.contains("status: done"), "{text}");
+        assert!(
+            text.contains(&format!("case: {key}")),
+            "the stale ref stays: {text}"
+        );
     }
 
     /// A box `key` like [`make_box`] that also declares the open status `zombie` and the scalar

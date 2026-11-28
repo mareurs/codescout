@@ -671,7 +671,7 @@ async fn call_derived(
         fix_anchor_advisory,
         consumed_subsections,
         untouched_rows,
-        ..
+        understood,
     } = {
         let guard = row_id.is_some().then(|| ctx.catalog.lock());
         let probe = match (guard.as_deref(), row_id.as_deref()) {
@@ -739,6 +739,7 @@ async fn call_derived(
             corrections,
             consumed_subsections,
             untouched_rows,
+            understood,
         },
     );
     Ok(out)
@@ -752,12 +753,16 @@ struct Report {
     corrections: Vec<String>,
     consumed_subsections: Vec<String>,
     untouched_rows: Vec<String>,
+    understood: Vec<String>,
 }
 
 /// Add `r` to the answer `out` of a landed update.
 fn add_report(out: &mut Value, r: Report) {
     if let Some(t) = r.fix_anchor_advisory {
         out["fix_anchor_advisory"] = json!(t);
+    }
+    if !r.understood.is_empty() {
+        out["understood"] = json!(r.understood);
     }
     if let Some(c) = r.committed {
         out["committed"] = json!(c);
@@ -827,6 +832,8 @@ struct FileEdit {
     fix_anchor_advisory: Option<String>,
     consumed_subsections: Vec<String>,
     untouched_rows: Vec<String>,
+    /// The `ref` values of an entry update that were read as bare keys.
+    understood: Vec<String>,
 }
 
 /// The augmentation of the row `probe` names; `None` without a row or an augmentation.
@@ -901,6 +908,10 @@ fn prepare_file_edit(
         )?,
         None => None,
     };
+    let understood = entry
+        .as_ref()
+        .map(|entry| entry.understood.clone())
+        .unwrap_or_default();
     let original = match &entry {
         Some(entry) => {
             // The one guard on `extra` below that `entry_update` does not run, run before `extra`
@@ -1143,6 +1154,7 @@ fn prepare_file_edit(
         fix_anchor_advisory,
         consumed_subsections,
         untouched_rows,
+        understood,
     })
 }
 
