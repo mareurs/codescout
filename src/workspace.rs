@@ -378,12 +378,10 @@ pub(crate) fn scan_languages_by_dominance(dir: &Path) -> Vec<String> {
         .sort_by_file_name(|a, b| a.cmp(b))
         .build();
     let mut scanned = 0usize;
-    let mut visited = 0usize;
-    for entry in walker.flatten() {
+    for (visited, entry) in walker.flatten().enumerate() {
         if scanned >= FILE_CAP || visited >= VISIT_CAP {
             break;
         }
-        visited += 1;
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
