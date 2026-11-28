@@ -970,9 +970,16 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
     ProbeRow {
         id: "workspace.scan_files",
         coverage: Coverage::Untested(
-            "no test constructs more than a handful of files; existing \
-             workspace-discovery tests use small fixture trees, far under this scan's \
-             file-count cap",
+            "no test exceeds 1000 source files; existing workspace-discovery tests use \
+             small fixture trees, far under this scan's source-file cap, and the one \
+             that writes 1100 markdown files adds only 7 source files",
+        ),
+    },
+    ProbeRow {
+        id: "workspace.scan_visits",
+        coverage: Coverage::Untested(
+            "the one test that drives the visit cap (language_scan_stops_after_the_visit_cap_on_a_tree_of_unrecognised_files) \
+             asserts an empty language list, not a truncation marker: the scan has none",
         ),
     },
     // -- src/librarian/catalog/find.rs --

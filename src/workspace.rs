@@ -367,6 +367,7 @@ pub(crate) fn scan_languages_by_dominance(dir: &Path) -> Vec<String> {
     const FILE_CAP: usize = 1000;
     // Entries visited, so a tree of unrecognised files still ends. The scan cap
     // above counts source files only: markup and unknown files must not use it up.
+    // cap-class: RESULT_CAP workspace.scan_visits — probed
     const VISIT_CAP: usize = 20_000;
     let mut counts: std::collections::HashMap<&'static str, usize> =
         std::collections::HashMap::new();
@@ -1020,6 +1021,26 @@ mod tests {
             Some("rust"),
             "languages: {:?}",
             scan_languages_by_dominance(dir.path())
+        );
+    }
+
+    #[test]
+    fn language_scan_stops_after_the_visit_cap_on_a_tree_of_unrecognised_files() {
+        // 20_001 unrecognised files sort before the one source file: the scan must
+        // end at its visit cap without reaching it. Without that bound the tree
+        // would be walked to the end and report rust.
+        let dir = tempdir().unwrap();
+        let junk = dir.path().join("a_junk");
+        fs::create_dir_all(&junk).unwrap();
+        for i in 0..20_001 {
+            fs::write(junk.join(format!("f{i}.dat")), "").unwrap();
+        }
+        let src = dir.path().join("b_src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("m.rs"), "fn main() {}").unwrap();
+        assert_eq!(
+            scan_languages_by_dominance(dir.path()),
+            Vec::<String>::new()
         );
     }
 
