@@ -3,17 +3,15 @@ kind: entry
 status: accepted
 title: A negative result names the scope it examined, and stays quiet when it is trustworthy
 anchors:
-- src/tools/grep.rs#unsatisfiable_absolute_glob sha256:ec1905222770d0d03a757c19211e2384534736fffed65ffa3fd7bc652b088101
-- src/tools/grep.rs#WalkAudit/completeness_warning sha256:144f025b7785a9094305dd911a27000ba6fca40e1f4307885cf161af9b33b02e
-- src/tools/symbol/symbols.rs#WalkAudit/completeness_warning sha256:5c80b4439cde26dc680b154c8466108ea7ba4ffe1f01b7fcc60eb579f6f8174f
-- src/tools/read_file.rs#read_file_text sha256:a367c37c12a860b70350045942695acff400525656bf08f8b74cf331e29a4063
+- src/tools/grep.rs sha256:cbc61f373edd988cfa95a50cd8faaabd14fb13f7aeed2c246b0613618bd4f30b
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-28 accepted confirmed codescout:40319392-8617-4398-a098-928546ea9349'
 source: migrated from docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-28
 ---
 
 **Decision:** A tool that can return a negative result (`0 matches`, `0 memories`, `file not found`, an empty list) must be able to name the scope it examined (the root, filter, directory or index that bounded it) on a suspicious negative, must stay silent on a trustworthy one, and must claim only what is proven, offering the rest as a thing to check.

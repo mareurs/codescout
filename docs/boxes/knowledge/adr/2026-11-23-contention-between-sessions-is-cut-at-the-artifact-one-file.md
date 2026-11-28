@@ -3,18 +3,16 @@ kind: entry
 status: accepted
 title: 'Contention between sessions is cut at the artifact: one file per record, an owner on each shared resource, leased build trees'
 anchors:
-- src/librarian/lifecycle/naming.rs#entry_stem sha256:453bb7481777986b4e8ff54cc57ecc3e0efe7fc8ca2ea19cbf57e826f9154b03
-- src/agent/write_guard.rs#acquire sha256:9d86f46351225385356c0dd559c445bab3a4dc01d9cf5082ed5138bccaad2d0d
-- scripts/with-slot.sh sha256:cd01cab3acc08671258ab37bc32208d7881ec825aaa102bcba3ecfab83625f73
-- tests/issue_clusters.rs#LEDGER_DIR sha256:40d03c3ee3b8fa294887f77e10dabc7dafcf63cc8ca374bd7d59fb92231f42e2
+- scripts/with-slot.sh sha256:9d727af4b221f7845de8be3508b1b1c2bbb51c76068d6e4707e82c6ae2eef911
 confidence: medium
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-11-28 accepted confirmed codescout:40319392-8617-4398-a098-928546ea9349'
 source: migrated from docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md on 2026-11-23
-status_since: 2026-11-27
+status_since: 2026-11-28
 ---
 
 **Decision:** Contention between the sessions of one checkout is cut at the artifact, not at the checkout: a record that every work stream writes lives in a file of its own, not on a shared line and not under an id taken from a shared counter; a resource that stays shared carries an owner record written inside its own lock; and `target/` is a pool of build trees leased to one command at a time, not a tree per session.
