@@ -113,6 +113,44 @@ def file_it(world, db=None, argv=()):
     return world.creates[0]["body"]
 
 
+def readme(world, statuses):
+    """Write the ledger's readme with a `statuses:` block of `{status: class}`."""
+    lines = ["---", "kind: collection", "statuses:"]
+    lines += [f"  {name}: {cls}" for name, cls in statuses.items()]
+    lines += ["initial_status: open", "---", "", "# Runtime", ""]
+    (world.root / LEDGER / "readme.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def test_superseded_closes_an_entry_when_the_readme_cannot_be_read(world):
+    # The ledger declares `superseded: terminal`; without a readme the verb's own list must hold it.
+    entry(world, "2026-11-02-a", status="superseded", log=["2026-11-02 open created codescout:s1", "2026-11-10 open -> superseded codescout:s1"])
+    body = file_it(world)
+    assert "2026-W46: opened 0, closed 1, net open 0" in body
+
+
+def test_the_terminal_statuses_come_from_the_readme(world):
+    # The readme names `retired` terminal and leaves `done` out: the readme wins over the fallback.
+    readme(world, {"open": "open", "done": "open", "retired": "terminal"})
+    entry(world, "2026-11-02-a", status="retired", log=["2026-11-02 open created codescout:s1", "2026-11-10 open -> retired codescout:s1"])
+    entry(world, "2026-11-03-b", status="done", log=["2026-11-03 open created codescout:s1", "2026-11-10 open -> done codescout:s1"])
+    body = file_it(world)
+    assert "2026-W46: opened 0, closed 1, net open 1" in body
+    assert "closed by a change to `retired` (the terminal statuses of the ledger's readme)" in body
+
+
+def test_a_readme_with_no_terminal_status_falls_back_to_the_verbs_list(world):
+    readme(world, {"open": "open"})
+    entry(world, "2026-11-02-a", status="done", log=["2026-11-02 open created codescout:s1", "2026-11-10 open -> done codescout:s1"])
+    body = file_it(world)
+    assert "2026-W46: opened 0, closed 1, net open 0" in body
+
+
+def test_the_navigation_blind_spot_names_the_session_start_hook(world):
+    body = file_it(world)
+    assert "SessionStart hook" in body
+    assert "the row does not name its caller" in body
+
+
 def test_emergence_counts_grown_boxes_and_rejections(world):
     box = world.root / BOXES / "work" / "notes"
     box.mkdir(parents=True)

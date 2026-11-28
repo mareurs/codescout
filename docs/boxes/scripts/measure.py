@@ -46,8 +46,9 @@ BOXES = "docs/boxes"
 # The address of the root ledger, which `codescout box runtime/runtime measure` runs under.
 LEDGER_KEY = "runtime/runtime"
 TOPIC = "runtime-experiment"
-# The terminal statuses of the `runtime` ledger; any other status is open.
-TERMINAL = {"done", "promoted", "dropped"}
+# The terminal statuses of the `runtime` ledger when its readme cannot be read; the readme's
+# `statuses:` block is read first ([`terminal_statuses`]). Any other status is open.
+TERMINAL = frozenset({"done", "promoted", "dropped", "superseded"})
 NOT_ENTRIES = {"readme.md", "index.md", "statistics.md"}
 # A readme cites the root ledger by its readme key, `runtime-runtime`, or by its box, `runtime`.
 GROWN_FROM = re.compile(r"^\*\*Grown from:\*\*.*\[\[runtime(?:-runtime)?\]\]", re.MULTILINE)
@@ -135,6 +136,33 @@ def ledger_dir():
     except codescout.CodescoutError:
         return f"{BOXES}/{LEDGER_KEY}"
 
+def terminal_statuses(root):
+    """The statuses of class `terminal` in the `statuses:` block of the ledger's readme.
+
+    The block is the one the box reads: `  <status>: <class>` lines under a top-level `statuses:`.
+    When the readme is missing, has no such block or names no terminal status, the answer is
+    [`TERMINAL`].
+    """
+    path = pathlib.Path(root) / ledger_dir() / "readme.md"
+    try:
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except (OSError, UnicodeDecodeError):
+        return TERMINAL
+    if not lines or lines[0].strip() != "---":
+        return TERMINAL
+    found, inside = set(), False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if line and line[0] not in " \t":
+            inside = line.split(":", 1)[0].strip() == "statuses"
+            continue
+        if inside and ":" in line:
+            name, _, cls = line.strip().partition(":")
+            if _unquote(cls) == "terminal":
+                found.add(_unquote(name))
+    return frozenset(found) or TERMINAL
+
 
 
 def read_entries(root):
@@ -206,8 +234,8 @@ def status_at(entry, day):
     return status
 
 
-def is_open(status):
-    return status is not None and status not in TERMINAL
+def is_open(status, terminal=TERMINAL):
+    return status is not None and status not in terminal
 
 
 def week_spans(since, today):
@@ -223,7 +251,7 @@ def week_spans(since, today):
     return spans
 
 
-def closure(entries, since, today):
+def closure(entries, since, today, terminal=TERMINAL):
     """The weekly opened, closed and net open counts, and the oldest entry still open."""
     weeks = []
     for label, first, last in week_spans(since, today):
@@ -232,17 +260,17 @@ def closure(entries, since, today):
             for date, kind, before, after in entry["events"]:
                 if not first <= date <= last:
                     continue
-                if kind == "created" and is_open(after):
+                if kind == "created" and is_open(after, terminal):
                     opened += 1
-                elif kind == "changed" and after in TERMINAL and is_open(before):
+                elif kind == "changed" and after in terminal and is_open(before, terminal):
                     closed += 1
-                elif kind == "changed" and is_open(after) and before in TERMINAL:
+                elif kind == "changed" and is_open(after, terminal) and before in terminal:
                     opened += 1
-        net = sum(1 for entry in entries if is_open(status_at(entry, last)))
+        net = sum(1 for entry in entries if is_open(status_at(entry, last), terminal))
         weeks.append({"week": label, "first": first, "last": last, "opened": opened, "closed": closed, "net": net})
     oldest = None
     for entry in entries:
-        if is_open(status_at(entry, today)) and entry["events"]:
+        if is_open(status_at(entry, today), terminal) and entry["events"]:
             age = (today - entry["events"][0][0]).days
             if oldest is None or age > oldest[1]:
                 oldest = (entry["name"], age)
@@ -441,7 +469,8 @@ def render(numbers, since, today, days, source, command_line):
         "Method: read the `log:` of each `runtime/runtime` entry, archived ones included. An entry is opened by a "
         "`created` item with a "
         "non-terminal status (or a change from a terminal status to a non-terminal one) and closed by a "
-        f"change to {', '.join(f'`{s}`' for s in sorted(TERMINAL))}. An entry created with a terminal status "
+        f"change to {', '.join(f'`{s}`' for s in sorted(numbers.get('terminal', TERMINAL)))} (the terminal "
+        "statuses of the ledger's readme). An entry created with a terminal status "
         "is neither opened nor closed. The net open count at the end of a "
         "week is the number of entries whose last log item up to that day leaves them non-terminal.",
         f"Window: {window}, by ISO week; the first and last week are clipped to the window.",
@@ -486,7 +515,10 @@ def render(numbers, since, today, days, source, command_line):
         "",
         f"Blind spot: {blind_db} A subagent's call can be the first "
         "`call:box` row of its session, so a session whose "
-        "subagent opened the root view first counts as root-first. A session that began before the "
+        "subagent opened the root view first counts as root-first. The SessionStart hook of "
+        "codescout-companion opens the root view (`codescout box --json`) before the agent's first call, and "
+        "its row has the same `key` null and verb `open`, so a session counts as root-first even when the "
+        "agent never opened the root view; the row does not name its caller. A session that began before the "
         "window counts from its first row in the window. A row with no `cc_session_id` is left out. A `call:box` row exists only for a call "
         "made through the binary with `usage.db` present. The transcript count of \"where should this go\" "
         "is a manual probe and is not here.",
@@ -548,9 +580,11 @@ def _run(argv, now):
     if not (pathlib.Path(root) / ledger_dir()).is_dir():
         raise Refusal(f"no ledger at {ledger_dir()}; create it with `codescout box new runtime --title Runtime`")
     entries, unreadable = read_entries(root)
+    terminal = terminal_statuses(root)
     numbers = {
         "emergence": emergence(root, entries, since_day, today),
-        "closure": closure(entries, since_day, today),
+        "closure": closure(entries, since_day, today, terminal),
+        "terminal": terminal,
         "unreadable": unreadable,
         "navigation": None,
         "navigation_why": "",
