@@ -1211,7 +1211,7 @@ Ranked by what to do first.
 | `docs/ROADMAP.md` standing backlog | The local five-step gate alias proposal |
 | `docs/trackers/reconnaissance-patterns.md` | [[reconnaissance-patterns-archived-entries:R-55]] (`miss → proposal`): query the ledger by file identity, not task category |
 | `docs/trackers/codescout-usage-frictions.md` | [[codescout-usage-frictions-2026-q2:U-30]] (IL3 ×4 + the orphaned deny hook), [[codescout-usage-frictions-2026-q2:U-31]] (shell-on-source blocks CI-gate repro), [[pika-pika:U-32]] (`.buddy` write asymmetry) |
-| `docs/trackers/codescout-usage-hookify.md` | [[codescout-usage-hookify:H-1]] stale flag **resolved** — deny hook orphaned by the `.sh` → `.mjs` port |
+| `docs/trackers/codescout-usage-hookify.md` | [[pika-pika:H-1]] stale flag **resolved** — deny hook orphaned by the `.sh` → `.mjs` port |
 | `docs/trackers/tool-usage-patterns.md` | T-14/15/16, plus [[2026-11-25-t-013-cargo-test-2-1-tail-25-then-grepping-that-25-line:T-013]] params row backfilled |
 | `docs/trackers/windows-platform-support.md` | WIN-28, WIN-29 |
 | `docs/RELEASE-TODO.md` | CI-gate record corrected (`audit-doc-refs` is a hard gate, and it is red) |

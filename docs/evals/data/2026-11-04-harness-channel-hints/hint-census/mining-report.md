@@ -68,7 +68,7 @@ Recency caution (Heuristic 12): several families are campaign-driven (two subage
 
 ## Rejected candidates
 1. il3_pipe_to_trimmer / il3_shell_on_source (730 / 513 errors; 208 / 159 in last 7d). Server refusal already carries the rewrite; cost is exactly the one refused call either way. 189 of the 208 recent pipe errors are the `cmd | tail; echo $?` compound shape; the largest caller (22 errors) spans 2 days, so no tight retry loop. A hook adds no saving unless it rewrites input, which is not a hint.
-2. Prior-art grep before filing a docs/issues file (hookify [[codescout-usage-hookify:H-14]]). The trigger (a new bug file) is checkable but "nearest prior art" needs judgement and the surface is a pre-commit script; the tracker itself says it needs a second datapoint.
+2. Prior-art grep before filing a docs/issues file (hookify [[pika-pika:H-14]]). The trigger (a new bug file) is checkable but "nearest prior art" needs judgement and the surface is a pre-commit script; the tracker itself says it needs a second datapoint.
 3. `grep -n @tool_x` numbers the buffer, not the source ([[2026-11-25-t-27-grep-n-on-a-tool-buffer-numbers-the-buffer-not-the:T-27]]). Checkable by handle ledger, but only one verified instance of a source-producing buffer in 92 `grep -n @tool_*` calls (35 in last 7d), most buffers were librarian/doc output. Also considered and dropped: a chained `cmd; echo $?` hint ([[2026-11-25-t-34-a-chained-run-command-reports-the-echo-s-exit-code-not:T-34]]; 751 cargo+echo$? commands, but agents read the marker, and the tracker lists it as an envelope defect for the server), and a "verify callers" retirement note (not a candidate).
 
 ## Observations for the decision

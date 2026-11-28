@@ -1425,7 +1425,7 @@ The bug was invisible until a tool returned `type: <a value not in {source, mark
 ## F-9 — `audit_doc_refs` `fail_on` arg silently ignores `med` and `low` despite docs advertising them
 
 **Observed:** 2026-05-24, pre-implementation reconnaissance for the
-`codescout audit-doc-refs` CLI subcommand ([[codescout-usage-hookify:H-5]] + [[reconnaissance-patterns:R-1]] shipping).
+`codescout audit-doc-refs` CLI subcommand ([[pika-pika:H-5]] + [[reconnaissance-patterns:R-1]] shipping).
 
 **When:** About to write the CLI arg parser with `--fail-on` accepting
 `high | med | low | never`, per `CLAUDE.md` § Standard Ship Sequence step 5
@@ -1511,7 +1511,7 @@ direction decision (task #17), not here.
 ## F-10 — RELEASE-TODO advertises "CI pipeline" as unchecked; workflow already exists, push trigger points at nonexistent branch
 
 **Observed:** 2026-05-24, scouting `.github/` directory before writing the CI
-workflow for [[codescout-usage-hookify:H-5]] + [[reconnaissance-patterns:R-1]].
+workflow for [[pika-pika:H-5]] + [[reconnaissance-patterns:R-1]].
 
 **When:** About to `create_file(.github/workflows/ci.yml, ...)` based on
 RELEASE-TODO High Priority item *"CI pipeline — GitHub Actions workflow
@@ -1552,7 +1552,7 @@ RELEASE-TODO, so a from-scratch write was a real risk.
 
 ## F-11 — CI runner missing mold linker required by `.cargo/config.toml`
 
-**Observed:** 2026-05-24, CI smoke test for [[codescout-usage-hookify:H-5]] + [[reconnaissance-patterns:R-1]] after sccache fix
+**Observed:** 2026-05-24, CI smoke test for [[pika-pika:H-5]] + [[reconnaissance-patterns:R-1]] after sccache fix
 shipped. Audit Doc Refs / Clippy / MSRV jobs fail with
 `collect2: fatal error: cannot find 'ld'` despite sccache now installing
 correctly.

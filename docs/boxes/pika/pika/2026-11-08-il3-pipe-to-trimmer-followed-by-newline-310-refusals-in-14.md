@@ -25,4 +25,4 @@ status_since: 2026-11-08
 
 **Severity:** high by volume, low per instance (one wasted round-trip, no wrong output).
 
-**Status:** open. Proposed hint, not a new block: [[codescout-usage-hookify:H-15]] (also covers [[pika-pika:U-54]]).
+**Status:** open. Proposed hint, not a new block: [[pika-pika:H-15]] (also covers [[pika-pika:U-54]]).
