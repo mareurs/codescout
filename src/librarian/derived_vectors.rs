@@ -41,6 +41,10 @@ pub trait DerivedVectorStore: Send + Sync {
     /// The `k` nearest chunk ids to `query`, closest first, each with its distance (lower is closer).
     async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>>;
 
+    /// Every chunk id the store holds a vector for, empty when it holds none (no table, no
+    /// collection). A reindex removes the ones no live chunk names, marker or not.
+    async fn stored_ids(&self) -> anyhow::Result<Vec<String>>;
+
     /// The vector size the store holds, or `None` when it holds none yet (no table, no
     /// collection) or cannot tell. A caller compares it with the embedder's before writing.
     async fn dimension(&self) -> anyhow::Result<Option<usize>>;
@@ -323,6 +327,20 @@ impl DerivedVectorStore for SqliteVecDerivedStore {
         })
         .await
     }
+    async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+        self.with_conn_blocking(|conn| {
+            if table_dim(conn)?.is_none() {
+                return Ok(Vec::new());
+            }
+            let mut stmt = conn.prepare(&format!("SELECT chunk_id FROM {VEC_TABLE}"))?;
+            let ids = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ids)
+        })
+        .await
+    }
+
     async fn dimension(&self) -> anyhow::Result<Option<usize>> {
         self.with_conn(|conn| table_dim(conn))
     }
@@ -483,6 +501,10 @@ pub mod test_support {
             hits.truncate(k);
             Ok(hits)
         }
+        async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+            Ok(self.chunk_ids())
+        }
+
         async fn dimension(&self) -> anyhow::Result<Option<usize>> {
             Ok(self.state.lock().dimension)
         }
@@ -544,6 +566,26 @@ mod tests {
 
     fn ids(hits: &[(String, f32)]) -> Vec<&str> {
         hits.iter().map(|(id, _)| id.as_str()).collect()
+    }
+
+    // mutation: list only the marked ids, or answer an error when the table is absent.
+    #[tokio::test]
+    async fn stored_ids_lists_every_vector_whatever_its_marker() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        assert!(
+            store.stored_ids().await.unwrap().is_empty(),
+            "no table yet: no ids"
+        );
+        store
+            .upsert(&[item("one", &[1.0, 0.0]), item("two", &[0.0, 1.0])])
+            .await
+            .unwrap();
+        let mut ids = store.stored_ids().await.unwrap();
+        ids.sort();
+        assert_eq!(ids, vec!["one".to_string(), "two".to_string()]);
+        store.remove(&["one".to_string()]).await.unwrap();
+        assert_eq!(store.stored_ids().await.unwrap(), vec!["two".to_string()]);
     }
 
     // mutation: order the knn by distance descending, or drop the ORDER BY.

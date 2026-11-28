@@ -5,7 +5,10 @@
 
 use anyhow::Context;
 use async_trait::async_trait;
-use qdrant_client::qdrant::{DeletePointsBuilder, PointId, PointStruct, PointsIdsList, Value};
+use qdrant_client::qdrant::{
+    DeletePointsBuilder, PayloadIncludeSelector, PointId, PointStruct, PointsIdsList,
+    ScrollPointsBuilder, Value,
+};
 use std::collections::HashMap;
 
 use super::artifact_store::artifact_collection_name;
@@ -156,6 +159,44 @@ impl DerivedVectorStore for QdrantDerivedStore {
             .artifact_knn_scored(&self.collection, None, query.to_vec(), k)
             .await
     }
+    /// A scroll over the collection's `chunk_id` payloads, a page at a time; empty when the
+    /// collection is absent.
+    async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+        let qdrant = self.client().await?;
+        if !qdrant.collection_exists(&self.collection).await? {
+            return Ok(Vec::new());
+        }
+        let mut ids = Vec::new();
+        let mut offset: Option<PointId> = None;
+        loop {
+            let mut builder = ScrollPointsBuilder::new(&self.collection)
+                .with_payload(PayloadIncludeSelector {
+                    fields: vec!["chunk_id".to_string()],
+                })
+                .with_vectors(false)
+                .limit(1000u32);
+            if let Some(off) = offset.take() {
+                builder = builder.offset(off);
+            }
+            let resp = qdrant
+                .client
+                .scroll(builder)
+                .await
+                .context("scroll(derived)")?;
+            ids.extend(resp.result.iter().filter_map(|pt| {
+                pt.get("chunk_id")
+                    .as_str()
+                    .map(|s| s.as_str().to_owned())
+                    .filter(|s| !s.is_empty())
+            }));
+            match resp.next_page_offset {
+                None => break,
+                Some(next) => offset = Some(next),
+            }
+        }
+        Ok(ids)
+    }
+
     /// The `dense` size of the collection; `None` when it is absent or the server could not
     /// tell (fail-open: the upsert then fails loudly and the caller stops after one batch).
     async fn dimension(&self) -> anyhow::Result<Option<usize>> {

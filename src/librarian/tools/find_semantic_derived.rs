@@ -1337,6 +1337,9 @@ mod tests {
             }
             self.inner.knn(query, k).await
         }
+        async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+            self.inner.stored_ids().await
+        }
         async fn dimension(&self) -> anyhow::Result<Option<usize>> {
             self.inner.dimension().await
         }

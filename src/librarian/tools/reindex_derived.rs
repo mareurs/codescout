@@ -443,15 +443,23 @@ pub async fn run(
     .await;
     let _ = svc.flush_cache();
 
-    // The vectors and markers of every marked chunk, under any model, that is no longer live. The
-    // markers go only once the store has dropped the vectors, so a failed remove is retried next
-    // run.
+    // The vectors of every chunk, under any model, that is no longer live: the marked ones and the
+    // ones the store holds with no marker (an upsert whose marker write failed). The markers go
+    // only once the store has dropped the vectors, so a failed remove is retried next run.
     let live: HashSet<&str> = items.iter().map(|item| item.chunk_id.as_str()).collect();
-    let mut stale: Vec<String> = marked_any_model
+    let mut candidates = marked_any_model;
+    match store.stored_ids().await {
+        Ok(ids) => candidates.extend(ids),
+        Err(e) => report
+            .errors
+            .push(format!("the store's vector ids were not listed: {e}")),
+    }
+    let mut stale: Vec<String> = candidates
         .into_iter()
         .filter(|id| !live.contains(id.as_str()))
         .collect();
     stale.sort();
+    stale.dedup();
     if !stale.is_empty() {
         match store.remove(&stale).await {
             Ok(()) => {
@@ -891,6 +899,38 @@ mod tests {
         );
     }
 
+    // mutation: build the stale set from the markers alone, or drop the store's own ids from it.
+    #[tokio::test]
+    async fn a_vector_with_no_marker_and_no_live_chunk_is_removed() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let live = fx.live();
+        // An upsert that landed while its marker write failed: a vector the sidecar does not name.
+        fx.store
+            .upsert(&[DerivedVector {
+                chunk_id: "orphan-chunk",
+                rel_path: "docs/gone.md",
+                vector: &[0.0, 1.0, 0.0, 0.0],
+            }])
+            .await
+            .unwrap();
+        assert!(fx.stored().contains("orphan-chunk"), "precondition");
+        assert!(
+            !fx.markers(IN_MEMORY, &fx.model_key())
+                .contains_key("orphan-chunk"),
+            "precondition: no marker"
+        );
+
+        let d = fx.derived(project_args()).await;
+
+        assert_eq!(n(&d, "removed"), 1, "{d}");
+        assert_eq!(
+            fx.stored(),
+            live,
+            "the orphan is gone, every live chunk kept"
+        );
+    }
+
     #[tokio::test]
     async fn reembed_re_embeds_every_chunk_without_reading_the_cache() {
         let fx = fx();
@@ -1292,6 +1332,9 @@ mod tests {
         async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
             self.inner.knn(query, k).await
         }
+        async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+            self.inner.stored_ids().await
+        }
         async fn dimension(&self) -> anyhow::Result<Option<usize>> {
             self.inner.dimension().await
         }
@@ -1481,6 +1524,9 @@ mod tests {
         async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
             self.inner.knn(query, k).await
         }
+        async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+            self.inner.stored_ids().await
+        }
         async fn dimension(&self) -> anyhow::Result<Option<usize>> {
             self.inner.dimension().await
         }
@@ -1655,6 +1701,9 @@ mod tests {
         async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
             self.inner.knn(query, k).await
         }
+        async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+            self.inner.stored_ids().await
+        }
         async fn dimension(&self) -> anyhow::Result<Option<usize>> {
             self.inner.dimension().await
         }
@@ -1731,6 +1780,9 @@ mod tests {
             Ok(())
         }
         async fn knn(&self, _query: &[f32], _k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+            Ok(Vec::new())
+        }
+        async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
             Ok(Vec::new())
         }
         async fn dimension(&self) -> anyhow::Result<Option<usize>> {
