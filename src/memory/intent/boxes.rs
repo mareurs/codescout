@@ -31,8 +31,9 @@ use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
+use crate::librarian::lifecycle::file_contract::{gate_status, PlannedFile, StatusWrite};
 use crate::librarian::lifecycle::naming::{entry_stem, slug, StemError};
-use crate::librarian::lifecycle::schema::KeyStyle;
+use crate::librarian::lifecycle::schema::{CollectionSchema, KeyStyle};
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
@@ -787,6 +788,11 @@ struct BoxInfo {
     contract: Option<String>,
     fields: Vec<String>,
     statuses: BTreeMap<String, String>,
+    /// The schema of the readme, which the file contract gate reads.
+    schema: CollectionSchema,
+    /// The collection folder relative to the door's root, as the loader names it: the `dir` the
+    /// gate takes.
+    collection_dir: String,
     /// The entries of the folder that are not archived, live and terminal, in the order
     /// `lifecycle::listing::rows` gives them (newest `created` first).
     entries: Vec<Entry>,
@@ -820,6 +826,8 @@ struct Entry {
     id: String,
     title: String,
     status: String,
+    /// The entry kind of the file; empty for an entry `doc(find)` lists.
+    kind: String,
     /// Absolute, `/`-separated.
     path: String,
     /// Live as `lifecycle::listing::rows` has it: not archived, and its status class is not
@@ -842,6 +850,35 @@ const HITS_PER_ARTIFACT: usize = 2;
 /// A refusal of the caller's input: `RecoverableError`, so the agent gets the hint and retries.
 pub(super) fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error {
     RecoverableError::with_hint(message, hint).into()
+}
+
+/// The file contract of the readme, asked where an entry is put in a status: a move into a status the
+/// contract of its kind binds is made only on an entry that holds the files it requires, the files
+/// `planned` counted (the command line's `--attach`; the memory route and `promote` plan none). The
+/// caller asks only when the status moves.
+fn gate_move(
+    door: &dyn DocDoor,
+    bx: &BoxInfo,
+    entry: &Entry,
+    verb: &str,
+    status: &str,
+    planned: &[PlannedFile],
+) -> Result<()> {
+    let key = Path::new(&entry.path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&entry.path);
+    let write = StatusWrite {
+        box_key: &bx.key,
+        verb,
+        dir: &bx.collection_dir,
+        entry: key,
+        entry_key: Some(key),
+        kind: &entry.kind,
+        status,
+    };
+    gate_status(door.root(), &bx.schema, &write, planned)
+        .map_err(|r| refuse(r.reason, r.hint.unwrap_or_default()))
 }
 
 /// A title as the duplicate check compares it: lowercase, punctuation removed, whitespace
@@ -916,6 +953,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
                 id: entry_handle(by_key, &abs),
                 title: row.node.meta.title.clone(),
                 status: row.node.meta.status.clone(),
+                kind: row.node.meta.entry_kind.clone(),
                 path: crate::util::fs::to_forward_slash(&abs),
                 live: row.live,
                 anchor_targets: row
@@ -949,6 +987,8 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         contract: schema.write_contract(),
         fields: schema.fields.keys().cloned().collect(),
         statuses,
+        schema: schema.clone(),
+        collection_dir: loaded.dir.clone(),
         entries,
         archived,
         unparsed: crate::librarian::lifecycle::listing::unparsed_only(&loaded)
@@ -1114,6 +1154,7 @@ async fn ranked_entries(
                 id,
                 title: item["title"].as_str().unwrap_or_default().to_string(),
                 status: item["status"].as_str().unwrap_or_default().to_string(),
+                kind: item["entry_kind"].as_str().unwrap_or_default().to_string(),
                 path,
                 live: bx
                     .statuses
@@ -1202,6 +1243,7 @@ pub(crate) async fn box_set(
     title: Option<&str>,
     fields: &serde_json::Map<String, Value>,
     status: Option<&str>,
+    planned: &[PlannedFile],
 ) -> Result<Value> {
     if title.is_none() && fields.is_empty() && status.is_none() {
         return Err(refuse(
@@ -1250,6 +1292,9 @@ pub(crate) async fn box_set(
                     entry.id
                 ),
             ));
+        }
+        if status != entry.status {
+            gate_move(door, &bx, &entry, "edit", status, planned)?;
         }
     }
     if let Some(title) = title {
@@ -1402,7 +1447,7 @@ pub(crate) async fn box_close(
     status: &str,
     content: &str,
 ) -> Result<Value> {
-    box_close_with(door, box_key, subject, status, Some(content)).await
+    box_close_with(door, box_key, subject, status, Some(content), &[]).await
 }
 
 /// [`box_close`] with the reason optional: without one the entry's body is written back as it is
@@ -1413,6 +1458,7 @@ pub(crate) async fn box_close_with(
     subject: &str,
     status: &str,
     content: Option<&str>,
+    planned: &[PlannedFile],
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let terminal: Vec<&str> = bx
@@ -1438,6 +1484,9 @@ pub(crate) async fn box_close_with(
     let entry = find_entry(&bx, subject)?;
     if terminal.contains(&entry.status.as_str()) {
         return Err(already_closed(&entry));
+    }
+    if status != entry.status {
+        gate_move(door, &bx, &entry, "close", status, planned)?;
     }
     let bytes = rewrite(door, &bx, &entry, Some(status), |body| match content {
         Some(content) => {
@@ -1637,12 +1686,20 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
         contract: None,
         fields: Vec::new(),
         statuses: BTreeMap::new(),
+        schema: crate::librarian::lifecycle::schema::parse_schema(
+            &crate::librarian::lifecycle::testkit::fm(
+                "title: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n",
+            ),
+        )
+        .expect("a schema"),
+        collection_dir: String::new(),
         entries: entries
             .iter()
             .map(|(path, title, live)| Entry {
                 id: String::new(),
                 title: (*title).to_string(),
                 status: String::new(),
+                kind: String::new(),
                 path: (*path).to_string(),
                 live: *live,
                 anchor_targets: Vec::new(),
@@ -3667,7 +3724,7 @@ mod tests {
         for (title, first) in [("Shipped one", "done"), ("Dropped one", "dropped")] {
             let path = path_of(&add(&fx, "notes", title, SECTIONS).await);
             // An entry that is not closed is closed, with and without a reason.
-            box_close_with(&door(&fx).await, "notes", title, first, None)
+            box_close_with(&door(&fx).await, "notes", title, first, None, &[])
                 .await
                 .unwrap_or_else(|e| panic!("closing {title}: {e:#}"));
             let closed = read(&path);
@@ -3675,7 +3732,7 @@ mod tests {
             for again in ["done", "dropped"] {
                 for reason in [None, Some("a second reason")] {
                     let err = err_text(
-                        box_close_with(&door(&fx).await, "notes", title, again, reason).await,
+                        box_close_with(&door(&fx).await, "notes", title, again, reason, &[]).await,
                     );
                     let stem = Path::new(&path).file_stem().unwrap().to_string_lossy();
                     assert!(
@@ -3737,7 +3794,7 @@ mod tests {
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
 
-        let answer = box_close_with(&door(&fx).await, "notes", "Cache policy", "done", None)
+        let answer = box_close_with(&door(&fx).await, "notes", "Cache policy", "done", None, &[])
             .await
             .unwrap();
 
@@ -3750,8 +3807,9 @@ mod tests {
         assert_eq!(answer["status"], json!("done"), "{answer}");
 
         // The terminal-status rule is the same with or without a reason.
-        let err =
-            err_text(box_close_with(&door(&fx).await, "notes", "Cache policy", "open", None).await);
+        let err = err_text(
+            box_close_with(&door(&fx).await, "notes", "Cache policy", "open", None, &[]).await,
+        );
         assert!(err.contains("not a terminal one"), "{err}");
     }
 
@@ -4239,6 +4297,7 @@ mod tests {
             Some("Cache policy, v2"),
             &field_map(json!({"severity": "high"})),
             None,
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
@@ -4261,6 +4320,7 @@ mod tests {
             None,
             &field_map(json!({"severity": null})),
             None,
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
@@ -4582,6 +4642,7 @@ mod tests {
             None,
             &serde_json::Map::new(),
             Some("zombie"),
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
@@ -4619,6 +4680,7 @@ mod tests {
                 None,
                 &serde_json::Map::new(),
                 Some("done"),
+                &[],
             )
             .await,
         );
@@ -4645,6 +4707,7 @@ mod tests {
                 None,
                 &serde_json::Map::new(),
                 Some("bogus"),
+                &[],
             )
             .await,
         );
@@ -4660,7 +4723,7 @@ mod tests {
         let fx = fixture().await;
         make_box_with_zombie(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
-        box_close_with(&door(&fx).await, "notes", "Cache policy", "done", None)
+        box_close_with(&door(&fx).await, "notes", "Cache policy", "done", None, &[])
             .await
             .unwrap();
         let before = read(&path);
@@ -4673,6 +4736,7 @@ mod tests {
                 None,
                 &serde_json::Map::new(),
                 Some("open"),
+                &[],
             )
             .await,
         );
@@ -4696,6 +4760,7 @@ mod tests {
                 None,
                 &serde_json::Map::new(),
                 Some("parked"),
+                &[],
             )
             .await,
         );
@@ -4731,6 +4796,7 @@ mod tests {
             None,
             &serde_json::Map::new(),
             Some("open"),
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
@@ -4774,6 +4840,7 @@ mod tests {
                 None,
                 &field_map(json!({"nope": 1})),
                 Some("zombie"),
+                &[],
             )
             .await,
         );
@@ -4796,6 +4863,7 @@ mod tests {
             None,
             &field_map(json!({"last_observed": "2026-11-11"})),
             Some("zombie"),
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
@@ -4840,6 +4908,7 @@ mod tests {
                     None,
                     &field_map(fields),
                     None,
+                    &[],
                 )
                 .await,
             );
@@ -4856,6 +4925,7 @@ mod tests {
                 Some("a\nb"),
                 &Default::default(),
                 None,
+                &[],
             )
             .await,
         );
@@ -4868,6 +4938,7 @@ mod tests {
                 None,
                 &Default::default(),
                 None,
+                &[],
             )
             .await,
         );
@@ -4906,6 +4977,7 @@ mod tests {
             None,
             &field_map(json!({"revisit_by": "2099-02-01"})),
             None,
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("moving the date: {e:#}"));
@@ -4923,6 +4995,7 @@ mod tests {
                 None,
                 &field_map(json!({"revisit_by": "2099-02-01"})),
                 None,
+                &[],
             )
             .await,
         );
@@ -4950,6 +5023,7 @@ mod tests {
                 Some("retry  BUDGET"),
                 &Default::default(),
                 None,
+                &[],
             )
             .await,
         );
@@ -4966,6 +5040,7 @@ mod tests {
                 Some("Cache policy v2"),
                 &field_map(json!({"bogus": 1})),
                 None,
+                &[],
             )
             .await,
         );

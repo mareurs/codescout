@@ -427,7 +427,7 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
                     "pass a status of the box that is not terminal (`close` takes a terminal one)",
                 )),
             };
-            boxes::box_set(door, key, subject, title, &fields, status).await
+            boxes::box_set(door, key, subject, title, &fields, status, &[]).await
         }
         "now" => boxes::box_now(door, key, subject, require_str_param(input, "content")?).await,
         "close" => {

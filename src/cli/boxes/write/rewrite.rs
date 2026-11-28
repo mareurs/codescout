@@ -655,11 +655,20 @@ pub(super) async fn rewrite(
                         title.as_deref(),
                         fields,
                         status.as_deref(),
+                        &planned_files(&rw.attach, rw.hidden),
                     )
                     .await
                 }
                 Change::Close { status, reason } => {
-                    box_close_with(door, key, &subject, status, reason.as_deref()).await
+                    box_close_with(
+                        door,
+                        key,
+                        &subject,
+                        status,
+                        reason.as_deref(),
+                        &planned_files(&rw.attach, rw.hidden),
+                    )
+                    .await
                 }
             };
             let answer = match done {
@@ -994,6 +1003,8 @@ mod tests {
         BATCHED_README, CACHE, GOAL_AND_NOW,
     };
     use super::*;
+    use crate::librarian::lifecycle::file_contract::PlannedFile;
+    use crate::memory::intent::boxes::box_close;
     use serde_json::json;
 
     // mutation: `now` or `close` of a batched box prints the commit line or records no pre-image.
@@ -3208,16 +3219,305 @@ mod tests {
         assert!(file_text(&r, CASE_FILE).contains("status: labelled\n"));
     }
 
-    // The scope ruling of the plan: the MCP route (`memory(box=...)`, which calls `box_set` and
-    // `box_close`) and `promote` are left to `check` in this part. When they are gated, this test
-    // fails and goes.
+    /// The refusal of a box function: its message and its hint, as one text to look into.
+    fn refusal_text(r: Result<Value>) -> String {
+        let e = r.expect_err("the write is refused");
+        let re = e
+            .downcast_ref::<crate::tools::RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {e:#}"));
+        format!("{}\n{}", re.message, re.hint().unwrap_or_default())
+    }
+
+    /// A door that holds only a root: a write that reaches it is a failure, so a refusal at the seam
+    /// is a refusal before any door call.
+    struct RootOnlyDoor(std::path::PathBuf);
+    #[async_trait::async_trait]
+    impl crate::memory::intent::boxes::DocDoor for RootOnlyDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            panic!("the door was called: {input}")
+        }
+        fn root(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    // The MCP route (`memory(box=...)`) and `promote` call `box_set` and `box_close_with` with no
+    // attach: they are gated at the seam, as the CLI is. mutation: remove the gate from `box_set`.
     #[tokio::test]
-    async fn the_mcp_route_is_not_gated_in_this_part() {
+    async fn the_mcp_route_is_gated_like_the_cli() {
         let r = contract_box_k();
         case_with(&r, "open", &[], &[]);
         let door = FakeDoor::new(&r);
-        let set = box_set(&door, "k", "Case one", None, &Map::new(), Some("labelled")).await;
+        let set = box_set(
+            &door,
+            "k",
+            "Case one",
+            None,
+            &Map::new(),
+            Some("labelled"),
+            &[],
+        )
+        .await;
+        assert!(set.is_err(), "{set:?}");
+        assert!(file_text(&r, CASE_FILE).contains("status: open\n"));
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+    }
+
+    // mutation: remove the gate from `box_set`, or make it refuse after the write.
+    #[tokio::test]
+    async fn box_set_into_a_bound_status_without_the_file_is_refused_and_writes_nothing() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[("expected.json", "{}")], &[]);
+        let door = FakeDoor::new(&r);
+        let before = file_text(&r, CASE_FILE);
+        let text = refusal_text(
+            box_set(
+                &door,
+                "k",
+                "Case one",
+                None,
+                &Map::new(),
+                Some("labelled"),
+                &[],
+            )
+            .await,
+        )
+        .to_string();
+        assert!(text.contains("input.html"), "{text}");
+        assert!(
+            text.contains(&format!("edit {CASE} --attach input.html")),
+            "the remedy names the entry: {text}"
+        );
+        assert!(!text.contains("expected.json"), "{text}");
+        assert_eq!(
+            file_text(&r, CASE_FILE),
+            before,
+            "the entry bytes are as before"
+        );
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+    }
+
+    // The gate must not refuse a legal move because MCP has no `--attach`.
+    // mutation: refuse every bound move on the MCP route.
+    #[tokio::test]
+    async fn box_set_into_a_bound_status_with_the_files_held_passes() {
+        let r = contract_box_k();
+        case_with(
+            &r,
+            "open",
+            &[("input.html", "<p>x</p>"), ("expected.json", "{}")],
+            &[],
+        );
+        let door = FakeDoor::new(&r);
+        let set = box_set(
+            &door,
+            "k",
+            "Case one",
+            None,
+            &Map::new(),
+            Some("labelled"),
+            &[],
+        )
+        .await;
         assert!(set.is_ok(), "{set:?}");
+        assert!(file_text(&r, CASE_FILE).contains("status: labelled\n"));
+    }
+
+    // mutation: remove the gate from `box_close_with`.
+    #[tokio::test]
+    async fn box_close_into_a_bound_terminal_status_without_the_file_is_refused() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[], &[]);
+        let door = FakeDoor::new(&r);
+        let before = file_text(&r, CASE_FILE);
+        let text = refusal_text(box_close(&door, "k", "Case one", "done", "why").await);
+        assert!(
+            text.contains("input.html") && text.contains("done"),
+            "{text}"
+        );
+        assert_eq!(file_text(&r, CASE_FILE), before);
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        // The same close with no reason is gated the same way.
+        let text = refusal_text(box_close_with(&door, "k", "Case one", "done", None, &[]).await);
+        assert!(text.contains("input.html"), "{text}");
+        assert_eq!(file_text(&r, CASE_FILE), before);
+    }
+
+    // mutation: gate a terminal status the contract does not list.
+    #[tokio::test]
+    async fn a_close_into_a_status_the_contract_does_not_bind_passes_at_the_seam() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[], &[]);
+        let door = FakeDoor::new(&r);
+        let closed = box_close(&door, "k", "Case one", "gone", "not ours").await;
+        assert!(closed.is_ok(), "{closed:?}");
+        assert!(file_text(&r, CASE_FILE).contains("status: gone\n"));
+    }
+
+    // A write that keeps the status is `check`'s to judge; the folder is not read. The entry is
+    // `labelled` with no file: the gate, if asked, would refuse.
+    // mutation: ask the gate for a title change, or for a status the entry already has.
+    #[tokio::test]
+    async fn box_set_that_keeps_the_status_or_changes_the_title_does_not_read_the_entry_folder() {
+        let r = contract_box_k();
+        case_with(&r, "labelled", &[], &[]);
+        let folder = r.path().join(k_file("files", CASE, ""));
+        let hidden = r.path().join(k_file(".hidden", CASE, ""));
+        assert!(
+            !folder.exists() && !hidden.exists(),
+            "the entry folder is missing"
+        );
+        let door = FakeDoor::new(&r);
+        let set = box_set(
+            &door,
+            "k",
+            "Case one",
+            None,
+            &Map::new(),
+            Some("labelled"),
+            &[],
+        )
+        .await;
+        assert!(set.is_ok(), "a same-status write passes: {set:?}");
+        let set = box_set(
+            &door,
+            "k",
+            "Case one",
+            Some("Case uno"),
+            &Map::new(),
+            None,
+            &[],
+        )
+        .await;
+        assert!(set.is_ok(), "a title-only write passes: {set:?}");
+        assert!(!folder.exists() && !hidden.exists(), "no folder was made");
+    }
+
+    // The hash file lists the hidden files; this clone holds none of them.
+    // mutation: let an absent hidden file pass the gate at the seam.
+    #[tokio::test]
+    async fn a_hash_line_whose_hidden_file_is_not_on_this_clone_refuses_with_the_clone_line() {
+        let r = contract_box_k();
+        case_with(
+            &r,
+            "open",
+            &[],
+            &[("input.html", "<p>x</p>"), ("expected.json", "{}")],
+        );
+        let door = FakeDoor::new(&r);
+        let text = refusal_text(
+            box_set(
+                &door,
+                "k",
+                "Case one",
+                None,
+                &Map::new(),
+                Some("labelled"),
+                &[],
+            )
+            .await,
+        );
+        for name in ["input.html", "expected.json"] {
+            assert!(
+                text.lines()
+                    .any(|l| l == format!("{name} {NOT_ON_THIS_CLONE}")),
+                "{text}"
+            );
+        }
+        assert_eq!(file_text(&r, CASE_FILE), case_text("open"));
+    }
+
+    // mutation: the seam names the checkout it runs in, not the main checkout.
+    #[tokio::test]
+    async fn box_set_in_a_linked_worktree_names_the_main_checkout() {
+        use super::super::super::door::worktree_testkit::{session_with_readme, snapshot};
+        let readme = super::super::tests::contract_readme(super::super::tests::LABELLED_AND_DONE);
+        let hash = hash_lines(&[("input.html", "<p>x</p>"), ("expected.json", "{}")]);
+        let hash_rel = k_file("files", CASE, "hidden.sha256");
+        let s = session_with_readme(
+            &readme,
+            &[(CASE_FILE, &case_text("open")), (&hash_rel, &hash)],
+        );
+        let before = snapshot(&s.wt);
+        let door = RootOnlyDoor(std::fs::canonicalize(&s.wt).unwrap());
+        let text = refusal_text(
+            box_set(
+                &door,
+                "k",
+                "Case one",
+                None,
+                &Map::new(),
+                Some("labelled"),
+                &[],
+            )
+            .await,
+        );
+        assert!(
+            text.contains(&format!("input.html {NOT_ON_THIS_CLONE}")),
+            "{text}"
+        );
+        let main = crate::util::fs::to_forward_slash(&s.main);
+        assert!(
+            text.contains(&format!("codescout box --project {main} k edit")),
+            "the remedy names the main checkout: {text}"
+        );
+        assert_eq!(snapshot(&s.wt), before, "nothing is written");
+    }
+
+    // The seam receives the `planned` list of the CLI, so the file that `--attach` supplies counts.
+    // mutation: pass no planned files from `rewrite` to the seam (or ignore them there).
+    #[tokio::test]
+    async fn edit_status_with_the_attach_that_supplies_the_file_passes_at_the_seam() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[("expected.json", "{}")], &[]);
+        let door = FakeDoor::new(&r);
+        let supplied = || {
+            vec![PlannedFile {
+                name: "input.html".to_string(),
+                hidden: true,
+                bytes: b"<p>x</p>".to_vec(),
+            }]
+        };
+        let none = box_set(
+            &door,
+            "k",
+            "Case one",
+            None,
+            &Map::new(),
+            Some("labelled"),
+            &[],
+        )
+        .await;
+        assert!(none.is_err(), "without the attach it is refused: {none:?}");
+        let set = box_set(
+            &door,
+            "k",
+            "Case one",
+            None,
+            &Map::new(),
+            Some("labelled"),
+            &supplied(),
+        )
+        .await;
+        assert!(set.is_ok(), "{set:?}");
+        let closed = box_close_with(&door, "k", "Case one", "done", None, &supplied()).await;
+        assert!(closed.is_ok(), "{closed:?}");
+        // End to end: the CLI route, whose early gate and seam get the same list.
+        let r = contract_box_k();
+        case_with(&r, "open", &[("expected.json", "{}")], &[]);
+        r.write(".gitignore", ".hidden/\n");
+        committed(&r);
+        let (_d, src) = outside_file("input.html", "<p>x</p>");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[CASE, "--status", "labelled", "--attach", &src, "--hidden"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
         assert!(file_text(&r, CASE_FILE).contains("status: labelled\n"));
     }
 

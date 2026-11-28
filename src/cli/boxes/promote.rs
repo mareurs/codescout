@@ -791,11 +791,23 @@ async fn deliver(
         Placed::File(_) => stay = files,
         _ => {}
     }
-    box_close_with(door, key, &source.title, PROMOTED, Some(&line))
+    box_close_with(door, key, &source.title, PROMOTED, Some(&line), &[])
         .await
         .map_err(|e| {
             let parts: Vec<&str> = filed.iter().skip(1).map(|f| f.rel.as_str()).collect();
-            let mut r = close_failed(key, &source, &line, &placed, &parts, &refusal_of(e).reason);
+            let why = refusal_of(e);
+            // The hint of a refusal can say what is missing (the file contract names the files).
+            let why = match &why.hint {
+                Some(hint) if !hint.is_empty() => {
+                    format!(
+                        "{}: {}",
+                        why.reason,
+                        hint.lines().collect::<Vec<_>>().join("; ")
+                    )
+                }
+                _ => why.reason,
+            };
+            let mut r = close_failed(key, &source, &line, &placed, &parts, &why);
             if let Placed::Entry { rel, key: new, .. } = &placed {
                 let folders = moved_folders(&moved, parent_of(rel), new);
                 if !folders.is_empty() {
@@ -1682,6 +1694,32 @@ mod tests {
         assert!(out.stdout.contains("closed already"), "{out:?}");
         assert!(out.stdout.contains("`promoted`"), "{out:?}");
         assert_eq!(files_of(&r, "t").len(), 2, "no second target");
+    }
+
+    // `promote` closes its source through `box_close_with`, where the file contract is asked.
+    // mutation: remove the gate from `box_close_with`.
+    #[tokio::test]
+    async fn promote_into_a_status_the_contract_binds_is_refused_and_leaves_the_source_byte_identical(
+    ) {
+        let r = boxes();
+        r.write(
+            "docs/boxes/s/s/readme.md",
+            "---\ntitle: s\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\nfiles:\n  finding:\n    statuses: [promoted]\n    required: [scan.pdf]\n---\nThe readme body.\n",
+        );
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        // The target was filed before the source was closed: a failure (exit 1), not a refusal.
+        assert_eq!(out.code, 1, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE"), "{out:?}");
+        assert!(
+            out.stdout.contains("scan.pdf"),
+            "the refusal names the file: {out:?}"
+        );
+        assert!(out.stdout.contains("box `s` is unchanged"), "{out:?}");
+        let source = text_of(&r, SRC);
+        assert_eq!(source, before, "the source is byte identical");
+        assert!(source.contains("\nstatus: open\n"), "{source}");
     }
 
     #[tokio::test]

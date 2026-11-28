@@ -626,6 +626,7 @@ mod tests {
             Some("Pick X again"),
             &serde_json::Map::new(),
             None,
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("set: {e:#}"));
