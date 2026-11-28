@@ -148,7 +148,7 @@ const NOT_ON_THIS_CLONE: &str =
 /// the contract of its kind binds ([`binds`]) and the entry, with the files `planned`, breaks it
 /// ([`evaluate`]). A hidden file absent here refuses too, unlike in `check`: a hash line names it
 /// when it was attached on another clone, and the refusal says so; in a linked worktree it names
-/// the main checkout, which holds the hidden files.
+/// the main checkout, where hidden files are attached and kept.
 pub(super) fn gate_status(
     root: &Path,
     schema: &CollectionSchema,
@@ -168,11 +168,9 @@ pub(super) fn gate_status(
         .and_then(|key| read_hash_file(root, &hash_file_rel(w.dir, key)).ok())
         .and_then(|text| hashes::parse(&text).ok())
         .unwrap_or_default();
-    let mut elsewhere = false;
     for absent in &verdict.absent_hidden {
         let name = absent.rsplit_once('/').map_or(absent.as_str(), |(_, n)| n);
         if hashed.contains_key(name) {
-            elsewhere = true;
             lines.push(format!("{name} {NOT_ON_THIS_CLONE}"));
         } else {
             lines.push(format!(
@@ -183,11 +181,13 @@ pub(super) fn gate_status(
     if lines.is_empty() {
         return Ok(());
     }
-    if elsewhere {
+    // A hidden file is attached and kept in one checkout only: `--attach --hidden` is refused in a
+    // linked worktree, so there the remedy of any absent hidden file is the main checkout.
+    if !verdict.absent_hidden.is_empty() {
         if let Some(wt) = linked_worktree(root) {
             let main = crate::util::fs::to_forward_slash(&wt.main);
             lines.push(format!(
-                "this checkout is a linked worktree, and the hidden files live in the main checkout: codescout box --project {main} {} {} …",
+                "this checkout is a linked worktree, and hidden files are attached and kept in the main checkout: codescout box --project {main} {} {} …",
                 w.box_key, w.verb
             ));
         }

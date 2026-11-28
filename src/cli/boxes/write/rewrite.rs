@@ -3001,9 +3001,16 @@ mod tests {
         let readme = super::super::tests::contract_readme(super::super::tests::LABELLED_AND_DONE);
         let hash = hash_lines(&[("input.html", "<p>x</p>"), ("expected.json", "{}")]);
         let hash_rel = k_file("files", CASE, "hidden.sha256");
+        // Case two: its hidden files were never attached, so it has no hash file.
+        let two_file = CASE_FILE.replace("case-one", "case-two");
+        let two_text = case_text("open").replace("Case one", "Case two");
         let s = session_with_readme(
             &readme,
-            &[(CASE_FILE, &case_text("open")), (&hash_rel, &hash)],
+            &[
+                (CASE_FILE, &case_text("open")),
+                (&hash_rel, &hash),
+                (&two_file, &two_text),
+            ],
         );
         let before = snapshot(&s.wt);
         let mut reason = String::new();
@@ -3026,6 +3033,31 @@ mod tests {
             out.stdout
         );
         let main = crate::util::fs::to_forward_slash(&s.main);
+        assert!(
+            out.stdout
+                .contains(&format!("codescout box --project {main} k edit")),
+            "the remedy names the main checkout: {}",
+            out.stdout
+        );
+        // Never attached: `--attach --hidden` is refused in a worktree, so the main checkout is named too.
+        let out = edit(
+            &s.wt,
+            "k",
+            &strings(&["2026-11-10-case-two", "--status", "labelled"]),
+            false,
+            &mut "".as_bytes(),
+            &mut reason,
+            &Recorder::none(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("input.html: required by the readme and not attached"),
+            "{}",
+            out.stdout
+        );
         assert!(
             out.stdout
                 .contains(&format!("codescout box --project {main} k edit")),
