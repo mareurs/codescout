@@ -12229,6 +12229,102 @@ fn a_tracked_file_in_a_folder_named_like_a_cache_is_counted() {
     );
 }
 
+// An untracked file left in an old collection verb folder whose new `scripts/` exists: the gate
+// refuses, the problem names the count, the first file and the `mv` that clears it, `--apply` is
+// refused and moves nothing; after that `mv` the caches left do not count, the gate clears and a
+// run removes the old tree.
+// mutation: drop the clause that names the file and the exit, or count a cache file in it.
+#[test]
+fn an_untracked_file_left_in_an_old_verb_folder_whose_place_exists_names_the_mv() {
+    let fx = verbs_moved_with_caches_left();
+    put(
+        &fx,
+        ".codescout/box/scripts/quality/bugs/my_draft.py",
+        "print('draft')\n",
+    );
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).ends_with(
+            "found 1 file(s) at the old place, the first .codescout/box/scripts/quality/bugs/my_draft.py\n"
+        ),
+        "{}",
+        text(&out.stdout)
+    );
+    let problem = "problem: docs/boxes/quality/bugs/scripts exists; .codescout/box/scripts/quality/bugs cannot move there: it still holds 1 file(s) git does not track, the first .codescout/box/scripts/quality/bugs/my_draft.py; mv each into docs/boxes/quality/bugs/scripts/ (or remove it), then run codescout box migrate again";
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let problems: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("problem"))
+        .collect();
+    assert_eq!(problems, [problem], "{stdout}");
+    let before = tree_bytes(&fx);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.lines().any(|l| l == problem), "{stdout}");
+    assert_eq!(tree_bytes(&fx), before, "nothing moved");
+
+    std::fs::rename(
+        fx.root
+            .join(".codescout/box/scripts/quality/bugs/my_draft.py"),
+        fx.root.join("docs/boxes/quality/bugs/scripts/my_draft.py"),
+    )
+    .unwrap();
+    let out = boxed(&fx, &[]);
+    let shown = text(&out.stdout);
+    assert!(!shown.contains("the verbs use the old place"), "{shown}");
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        !stdout
+            .lines()
+            .any(|l| l.starts_with("problem") || l.starts_with("verbs ")),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        stdout.lines().last(),
+        Some("nothing to migrate"),
+        "{stdout}"
+    );
+}
+
+// A tracked file still in an old collection verb folder whose new `scripts/` exists is the verb
+// twice: the problem says git still tracks it there and names the way out.
+// mutation: name a tracked file as one git does not track, or drop the exit.
+#[test]
+fn a_tracked_file_left_in_an_old_verb_folder_whose_place_exists_names_git() {
+    let fx = verbs_moved_with_caches_left();
+    put(
+        &fx,
+        ".codescout/box/scripts/quality/bugs/dupes.py",
+        "print('dupes')\n",
+    );
+    git(
+        &fx.root,
+        &["add", "--", ".codescout/box/scripts/quality/bugs/dupes.py"],
+    );
+    git(&fx.root, &["commit", "-q", "-m", "the verb twice"]);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    let problems: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("problem"))
+        .collect();
+    assert_eq!(
+        problems,
+        ["problem: docs/boxes/quality/bugs/scripts exists; .codescout/box/scripts/quality/bugs cannot move there: git still tracks .codescout/box/scripts/quality/bugs/dupes.py there; git rm or git mv each into docs/boxes/quality/bugs/scripts/, then run codescout box migrate again"],
+        "{stdout}"
+    );
+}
+
 // `tests` is a free key: a collection of that name is made, opened and checked clean.
 #[test]
 fn a_collection_named_tests_can_be_made_opened_and_checked_clean() {

@@ -1044,6 +1044,69 @@ fn nested_by_an_older_run(
     ))
 }
 
+/// The problem of a verb move from `from` to `to` when `to` exists. For a source at the old scripts
+/// place it names what `from` still holds, its files outside a tool cache ([`is_tool_cache`]),
+/// split by whether git tracks them, and the way out; for any other source the bare refusal.
+fn taken_place(root: &Path, from: &str, to: &str, tracked: &BTreeSet<String>) -> String {
+    let refusal = format!("{to} exists; {from} cannot move there");
+    if !from.starts_with(&format!("{OLD_SCRIPTS_DIR}/")) {
+        return refusal;
+    }
+    let again = "then run codescout box migrate again";
+    if !std::fs::symlink_metadata(root.join(from)).is_ok_and(|m| m.is_dir()) {
+        return if tracked.contains(from) {
+            format!("{refusal}: git still tracks it; merge it into {to} by hand or remove it (git rm), {again}")
+        } else {
+            format!("{refusal}: git does not track it; merge it into {to} by hand or remove it, {again}")
+        };
+    }
+    fn walk(root: &Path, rel: &str, tracked: &BTreeSet<String>, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
+            return;
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .collect();
+        names.sort();
+        for name in names {
+            let path = format!("{rel}/{name}");
+            if std::fs::symlink_metadata(root.join(&path)).is_ok_and(|m| m.is_dir()) {
+                if !is_tool_cache(&path, |d| tracked_below(tracked, d)) {
+                    walk(root, &path, tracked, out);
+                }
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, from, tracked, &mut files);
+    let (kept, loose): (Vec<String>, Vec<String>) =
+        files.into_iter().partition(|f| tracked.contains(f));
+    let count = |files: &[String]| match files {
+        [one] => format!("{one} there"),
+        [first, ..] => format!("{} file(s) there, the first {first}", files.len()),
+        [] => String::new(),
+    };
+    match (loose.first(), kept.first()) {
+        (Some(first), None) => format!(
+            "{refusal}: it still holds {} file(s) git does not track, the first {first}; mv each into {to}/ (or remove it), {again}",
+            loose.len()
+        ),
+        (None, Some(_)) => format!(
+            "{refusal}: git still tracks {}; git rm or git mv each into {to}/, {again}",
+            count(&kept)
+        ),
+        (Some(first), Some(_)) => format!(
+            "{refusal}: it still holds {} file(s) git does not track, the first {first}, and git still tracks {}; move each into {to}/ (mv, or git mv for a tracked one) or remove it, {again}",
+            loose.len(),
+            count(&kept)
+        ),
+        (None, None) => format!("{refusal}; move what it holds into {to}/ by hand, {again}"),
+    }
+}
+
 /// Read the checkout and plan the move.
 fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work> {
     let scan = scan(root, &source.mapping)?;
@@ -1205,7 +1268,7 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
                 continue;
             }
             plan.problems
-                .push(format!("{to} exists; {from} cannot move there"));
+                .push(taken_place(root, from, to, &scan.tracked));
             continue;
         }
         let tracked = tracked_at(&scan.tracked, from);
@@ -2693,8 +2756,8 @@ mod tests {
             [
                 ".codescout/box/scripts/quality holds 1 file(s) outside a collection folder, the first .codescout/box/scripts/quality/loose.py; move them by hand into the scripts/ folder of their collection",
                 ".codescout/box/scripts/quality/gone holds the verbs of quality/gone, and no collection docs/boxes/quality/gone exists; move them by hand or remove them",
-                "docs/boxes/quality/bugs/scripts exists; .codescout/box/scripts/quality/bugs cannot move there",
-                "docs/boxes/scripts/measure.py exists; .codescout/box/scripts/measure.py cannot move there",
+                "docs/boxes/quality/bugs/scripts exists; .codescout/box/scripts/quality/bugs cannot move there: it still holds 1 file(s) git does not track, the first .codescout/box/scripts/quality/bugs/draft.py, and git still tracks 2 file(s) there, the first .codescout/box/scripts/quality/bugs/find.py; move each into docs/boxes/quality/bugs/scripts/ (mv, or git mv for a tracked one) or remove it, then run codescout box migrate again",
+                "docs/boxes/scripts/measure.py exists; .codescout/box/scripts/measure.py cannot move there: git still tracks it; merge it into docs/boxes/scripts/measure.py by hand or remove it (git rm), then run codescout box migrate again",
             ]
         );
 
