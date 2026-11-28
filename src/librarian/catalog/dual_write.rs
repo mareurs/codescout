@@ -451,6 +451,12 @@ impl TwinWrite {
     /// this call wrote, and return an error that says what became of the file.
     pub(crate) fn undo(&self, what: &TwinWhat, cause: impl std::fmt::Display) -> anyhow::Error {
         let label = document_label(&self.path);
+        // A keyed document's label is already backticked (`[[key]]`); a file name is not.
+        let shown = if label.starts_with('`') {
+            label.clone()
+        } else {
+            format!("`{label}`")
+        };
         // Every lower-layer error that enters the text is stripped of the document's path first
         // (`without_path`): the catalog error, and the io error a failed restore carries.
         let cause = without_path(&cause.to_string(), &self.path, &label);
@@ -462,7 +468,7 @@ impl TwinWrite {
                 other => other,
             };
         anyhow::anyhow!(
-            "{}: the catalog write failed after `{label}` was written, so no {} was recorded: \
+            "{}: the catalog write failed after {shown} was written, so no {} was recorded: \
              {cause}. {}",
             what.caller,
             what.recorded,
@@ -1261,4 +1267,33 @@ mod tests {
     }
 
     // mutation: render the write error without `without_path`.
+
+    /// A keyed document is named once in the grammar form `` `[[key]]` ``; the label already
+    /// carries its backticks, so the error must not wrap them a second time.
+    #[test]
+    fn an_undo_error_names_a_keyed_document_with_one_pair_of_backticks() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        std::fs::create_dir(dir.path().join("docs")).unwrap();
+        let path = dir.path().join("docs/ledger.md");
+        std::fs::write(&path, "written\n").unwrap();
+        let file = TwinWrite {
+            path,
+            original: "original\n".into(),
+            written: "written\n".into(),
+        };
+        let what = TwinWhat {
+            caller: "doc(link)",
+            recorded: "link",
+            added: "relation line",
+        };
+        let text = format!("{:#}", file.undo(&what, "disk full"));
+        assert!(
+            text.starts_with("doc(link): the catalog write failed after `[[ledger]]` was written, so no link was recorded"),
+            "{text}"
+        );
+        assert!(!text.contains("``[["), "{text}");
+    }
+
+    // mutation: wrap the label in backticks unconditionally in `undo`.
 }
