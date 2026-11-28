@@ -85,11 +85,14 @@ def test_the_box_readme_body_fits_the_budget():
 
 
 def test_body_teaches_how_to_file_a_proposal_and_how_to_amend():
-    for path in (TEMPLATE, README):
-        _, body = _split(path)
-        assert "`add --kind proposal --status proposed`" in body, path
-        assert '`{"fields": {"revisit_by": "YYYY-MM-DD"}}`' in body, path
-        assert "a dated paragraph under `## Amendments`, with the reason." in body, path
+    # The box readme inherits these sections from the template (`template: adr`), so the
+    # template is where the text lives and the box is checked for the link to it.
+    head, _ = _split(README)
+    assert "template: adr" in head
+    _, body = _split(TEMPLATE)
+    assert "`add --kind proposal --status proposed`" in body
+    assert '`{"fields": {"revisit_by": "YYYY-MM-DD"}}`' in body
+    assert "a dated paragraph under `## Amendments`, with the reason." in body
 
 
 def test_entry_template_has_no_level_two_heading():
