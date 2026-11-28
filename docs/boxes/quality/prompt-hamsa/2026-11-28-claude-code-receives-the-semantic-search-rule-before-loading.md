@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: Claude Code receives the semantic search rule before loading its schema
+closed: 2026-11-28
 created: 2026-11-28
 entry_kind: audit
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> partial codescout:anonymous'
 status_since: 2026-11-28
 ---
 
@@ -28,3 +30,7 @@ status_since: 2026-11-28
 **Confidence** — High for the captured request shapes, bounded to this CLI version and fixture. Medium for recorded discovery in the covered traces. Causal effect on tool choice is unmeasured.
 
 **Outcome** — Partial. The first-request omission seen in [[2026-11-26-task-local-semantic-search-guidance-changes-codex-routing-in]] did not reproduce in the Claude fixture. The low observed discovery rate and the outcome after discovery leave distinct hypotheses to test.
+
+## Closed
+
+The rule reached the first Claude Code request under default tool search. ToolSearch added the schema in the forced-discovery fixture. Six recorded child discoveries and one subsequent use in the covered cohort establish exposure and follow-through counts. The causal effect of preloading the schema remains unmeasured.
