@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde_json::{json, Map, Value};
 
 use super::super::batch;
-use super::super::contract::{gate_status, hashed_names, planned_files, StatusWrite};
+use super::super::contract::{gate, hashed_names, planned_files, StatusWrite};
 use super::super::door::LibrarianDoor;
 use super::super::files::{
     attach_step, check_destinations, check_sources, gitignore_dirty, hidden_in_worktree,
@@ -525,7 +525,7 @@ pub(in super::super) fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Optio
 /// A box that cannot be read whole is left to the box function, which refuses it in its own words.
 /// Nothing is committed: the answer is the key of the entry and the one `git add … && git commit …`
 /// line to run ([`commit_line`]). A move into a status the `files:` contract of the readme binds is
-/// refused first when the entry breaks it ([`gate_status`]). `--hidden` is settled
+/// refused first when the entry breaks it ([`gate`]). `--hidden` is settled
 /// ([`prepare_hidden`]) before anything is written. The files of `rw.attach` are copied after the
 /// change, into the folder of the box (an
 /// archived entry is refused above, so the entry is a live one); with no change no door function
@@ -600,7 +600,7 @@ pub(super) async fn rewrite(
                 status,
             };
             let planned = planned_files(&rw.attach, rw.hidden);
-            if let Err(r) = gate_status(root, schema, &write, &planned) {
+            if let Err(r) = gate(root, schema, &write, &planned) {
                 return refused(json, &r);
             }
         }
@@ -2909,11 +2909,11 @@ mod tests {
             .map(|(n, b)| {
                 (
                     n.to_string(),
-                    super::super::super::hashes::sha256_hex(b.as_bytes()),
+                    crate::librarian::lifecycle::hashes::sha256_hex(b.as_bytes()),
                 )
             })
             .collect();
-        super::super::super::hashes::render(&lines)
+        crate::librarian::lifecycle::hashes::render(&lines)
     }
 
     /// The entry [`CASE`] in `status` in the contract box `r`: it holds the hidden files `held`

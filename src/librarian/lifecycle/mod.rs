@@ -9,6 +9,8 @@ pub mod box_folder;
 pub mod checks;
 pub mod collection;
 pub mod entry;
+pub mod file_contract;
+pub mod hashes;
 pub mod hot_view;
 pub mod layout;
 pub mod listing;

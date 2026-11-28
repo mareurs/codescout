@@ -1089,7 +1089,7 @@ async fn file(
             status: entry.status.as_deref().unwrap_or(&schema.initial_status),
         };
         let planned = super::contract::planned_files(&entry.attach, entry.hidden);
-        if let Err(r) = super::contract::gate_status(root, schema, &write, &planned) {
+        if let Err(r) = super::contract::gate(root, schema, &write, &planned) {
             return refused(json, &r);
         }
     }
@@ -3908,7 +3908,7 @@ mod tests {
             std::fs::read_to_string(r.path().join(&hash)).unwrap(),
             format!(
                 "{}  scan.pdf\n",
-                super::super::hashes::sha256_hex(b"secret")
+                crate::librarian::lifecycle::hashes::sha256_hex(b"secret")
             ),
         );
         assert_eq!(
@@ -4016,7 +4016,7 @@ mod tests {
             out.stdout
         );
         let hash = file_text(&r, &k_file("files", CACHE_KEY, "hidden.sha256"));
-        let h = super::super::hashes::sha256_hex;
+        let h = crate::librarian::lifecycle::hashes::sha256_hex;
         assert_eq!(
             hash,
             format!(

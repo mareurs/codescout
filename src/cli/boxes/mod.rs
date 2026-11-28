@@ -63,7 +63,6 @@ pub mod end;
 mod entry_facts;
 mod files;
 pub mod flush;
-mod hashes;
 pub mod judge;
 #[cfg(test)]
 mod judge_fixtures;

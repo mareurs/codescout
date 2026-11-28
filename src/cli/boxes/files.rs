@@ -11,11 +11,12 @@ use serde_json::{json, Map, Value};
 
 use super::batch::git;
 use super::contract::{binds, evaluate};
-use super::hashes;
 use super::record::commit_line;
 use super::write::Refusal;
 use crate::librarian::lifecycle::collection::LoadedCollection;
 use crate::librarian::lifecycle::entry::class_of;
+use crate::librarian::lifecycle::file_contract::{self, hash_file_rel};
+use crate::librarian::lifecycle::hashes;
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::memory::intent::boxes::LinkedWorktree;
@@ -524,32 +525,22 @@ pub(super) fn refuse_ignored_hash(
     )
 }
 
-/// The hash file of the hidden files of `entry_key`, repo-relative.
-pub(super) fn hash_file_rel(collection_dir: &str, entry_key: &str) -> String {
-    let dir = collection_dir.trim_matches('/');
-    format!(
-        "{dir}{}{FILES_DIR}/{entry_key}/{}",
-        if dir.is_empty() { "" } else { "/" },
-        hashes::HASH_FILE
-    )
-}
-
-/// The text of the hash file `rel`, empty when there is none. A file that cannot be read, or does
-/// not parse, is refused: a line written over it would drop the hashes it holds.
+/// The text of the hash file `rel` ([`file_contract::read_hash_file`]), the refusal of a file that
+/// does not parse with the hint that fixes it.
 pub(super) fn read_hash_file(root: &Path, rel: &str) -> Result<String, Refusal> {
-    let text = match std::fs::read_to_string(root.join(rel)) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => return Err(Refusal::new(format!("cannot read {rel}: {e}"))),
-    };
-    hashes::parse(&text).map_err(|why| Refusal {
-        reason: format!("{rel} is not a list of hashes ({why})"),
-        hint: Some(format!(
-            "fix the line, or run rm -- {} and attach again",
-            super::promote::quoted(rel)
-        )),
-    })?;
-    Ok(text)
+    file_contract::read_hash_file(root, rel).map_err(|reason| {
+        if reason.starts_with(&format!("{rel} is not a list of hashes (")) {
+            Refusal {
+                reason,
+                hint: Some(format!(
+                    "fix the line, or run rm -- {} and attach again",
+                    super::promote::quoted(rel)
+                )),
+            }
+        } else {
+            Refusal::new(reason)
+        }
+    })
 }
 
 /// Write the line of each hidden file of `attached` that `hashed` names into the hash file of the
@@ -2527,7 +2518,10 @@ mod tests {
     }
 
     fn hash_rel() -> String {
-        format!("{DIR}/files/e/{}", super::super::hashes::HASH_FILE)
+        format!(
+            "{DIR}/files/e/{}",
+            crate::librarian::lifecycle::hashes::HASH_FILE
+        )
     }
 
     fn hash_text(root: &Path) -> String {
@@ -2542,7 +2536,7 @@ mod tests {
         let paths = check_sources(root.path(), &src).unwrap();
         let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         assert!(step.failed.is_none(), "{:?}", step.failed);
-        let hex = super::super::hashes::sha256_hex(b"A");
+        let hex = crate::librarian::lifecycle::hashes::sha256_hex(b"A");
         assert_eq!(hash_text(root.path()), format!("{hex}  a.json\n"));
     }
 
@@ -2562,7 +2556,7 @@ mod tests {
                 .failed
                 .is_none()
         );
-        let h = super::super::hashes::sha256_hex;
+        let h = crate::librarian::lifecycle::hashes::sha256_hex;
         assert_eq!(
             hash_text(root.path()),
             format!("{}  a.json\n{}  b.json\n", h(b"A"), h(b"B"))
@@ -2579,7 +2573,7 @@ mod tests {
         std::fs::remove_file(root.path().join(hash_rel())).unwrap();
         let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         assert!(step.failed.is_none(), "{:?}", step.failed);
-        let hex = super::super::hashes::sha256_hex(b"A");
+        let hex = crate::librarian::lifecycle::hashes::sha256_hex(b"A");
         assert_eq!(hash_text(root.path()), format!("{hex}  a.json\n"));
     }
 
