@@ -588,6 +588,43 @@ fn wait_for_file(path: &std::path::Path) {
     }
 }
 
+/// Waits until the runner `pid` has told its signal forwarding the script's pid and sits in
+/// `waitid` (the wait of `signals.rs`), up to 10 s. The script writes its pid file a few
+/// milliseconds after it starts, which can be before a runner that a busy machine preempted right
+/// after the spawn has set the child: a kernel-sent SIGINT that reaches such a runner is kept
+/// pending and sent to a script that already got the group's copy, so the script sees two. A
+/// terminal's Ctrl-C comes seconds after the start, so a test that sends one waits for this
+/// first. Where `/proc/<pid>/syscall` cannot be read it returns at once, and the test goes
+/// on without the wait.
+#[cfg(target_os = "linux")]
+fn wait_until_runner_waits(pid: u32) {
+    if std::fs::read_to_string(format!("/proc/{pid}/syscall")).is_err() {
+        return;
+    }
+    let in_waitid = |task: std::fs::DirEntry| {
+        std::fs::read_to_string(task.path().join("syscall"))
+            .ok()
+            .and_then(|text| text.split_whitespace().next()?.parse::<i64>().ok())
+            == Some(libc::SYS_waitid as i64)
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let waiting = std::fs::read_dir(format!("/proc/{pid}/task"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(in_waitid);
+        if waiting {
+            return;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "the runner {pid} never waited for its script"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// The exit of `child`, waited for up to 10 s; `None` when it still runs (it is then killed).
 fn wait_bounded(child: &mut std::process::Child) -> Option<std::process::ExitStatus> {
     let start = std::time::Instant::now();
@@ -819,6 +856,7 @@ fn a_terminal_ctrl_c_reaches_the_script_once() {
             .spawn()
             .unwrap();
         let script = Reap(wait_for_pid(&pid_file));
+        wait_until_runner_waits(runner.id());
         (runner, script, master)
     };
 
