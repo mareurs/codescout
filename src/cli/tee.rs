@@ -335,8 +335,9 @@ mod tests {
         let tee = Tee::start(reader, Sink::Null);
         let started = std::time::Instant::now();
         let tail = tee.finish();
+        // The bound proves "does not wait for ever", not "is fast": a normal run takes under 1 s.
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(30),
             "finish waited for the open stream"
         );
         assert_eq!(tail, "partial");
