@@ -1,0 +1,133 @@
+//! The switch of a SQLite file to WAL mode, shared by every opener of a codescout SQLite file.
+
+use rusqlite::Connection;
+use std::time::{Duration, Instant};
+
+/// Put the connection's database in WAL mode, retrying a busy switch for up to `budget`.
+///
+/// The `journal_mode = WAL` switch of a file that is not WAL yet (a fresh file) takes a lock the
+/// busy handler does not wait on, so openers that start together fail with "database is locked".
+/// An already-WAL file needs no switch. Pass the connection's own busy timeout as `budget`, so a
+/// short timeout stays short. Every opener of a file that may be fresh goes through here.
+pub(crate) fn switch_to_wal(conn: &Connection, budget: Duration) -> rusqlite::Result<()> {
+    let is_wal = |conn: &Connection| {
+        conn.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+            .map(|m| m.eq_ignore_ascii_case("wal"))
+    };
+    let deadline = Instant::now() + budget;
+    loop {
+        if is_wal(conn).unwrap_or(false) {
+            return Ok(());
+        }
+        match conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())) {
+            Ok(()) => return Ok(()),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if matches!(
+                    e.code,
+                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                ) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::Path;
+    use std::sync::Barrier;
+
+    /// Release 8 threads at once onto each of 60 files that do not exist yet, every thread calling
+    /// `open(path)`, and fail if any open fails. The `journal_mode = WAL` switch of a fresh file
+    /// takes a lock the busy handler does not wait on, so an opener that switches unguarded fails
+    /// with "database is locked" in a few of the 480 opens.
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    pub(crate) fn assert_simultaneous_fresh_opens<E: std::fmt::Display + Send>(
+        what: &str,
+        open: impl Fn(&Path) -> Result<(), E> + Sync,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (rounds, openers) = (60, 8);
+        let mut failures = Vec::new();
+        for round in 0..rounds {
+            let path = dir.path().join(format!("fresh-{round}")).join("file.db");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let barrier = Barrier::new(openers);
+            let results: Vec<Result<(), E>> = std::thread::scope(|s| {
+                let handles: Vec<_> = (0..openers)
+                    .map(|_| {
+                        s.spawn(|| {
+                            barrier.wait();
+                            open(&path)
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            for r in results {
+                if let Err(e) = r {
+                    failures.push(format!("round {round}: {e}"));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{what}: {} of {} opens failed; first: {:?}",
+            failures.len(),
+            rounds * openers,
+            failures.first()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    /// The WAL switch of a fresh file waits for a peer that holds the file, instead of failing at
+    /// once with "database is locked". Every opener of a codescout SQLite file switches through
+    /// this helper.
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    #[test]
+    fn the_wal_switch_waits_for_a_peer_that_holds_a_fresh_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rounds, openers) = (60, 8);
+        let mut failures = Vec::new();
+        for round in 0..rounds {
+            let path = dir.path().join(format!("fresh-{round}.sqlite"));
+            let barrier = Arc::new(Barrier::new(openers));
+            let handles: Vec<_> = (0..openers)
+                .map(|_| {
+                    let (path, barrier) = (path.clone(), Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        let conn = Connection::open(&path).unwrap();
+                        conn.execute_batch("PRAGMA busy_timeout = 5000;").unwrap();
+                        switch_to_wal(&conn, Duration::from_secs(5)).map(|()| conn)
+                    })
+                })
+                .collect();
+            for h in handles {
+                match h.join().unwrap() {
+                    Ok(conn) => {
+                        let mode: String = conn
+                            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+                            .unwrap();
+                        assert_eq!(mode, "wal");
+                    }
+                    Err(e) => failures.push(format!("round {round}: {e}")),
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {} switches failed; first: {:?}",
+            failures.len(),
+            rounds * openers,
+            failures.first()
+        );
+    }
+}

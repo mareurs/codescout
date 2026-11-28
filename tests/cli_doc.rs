@@ -1011,9 +1011,9 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
 }
 
 /// A key that no file holds is refused with the resolver's text, which names the scope the key was
-/// looked up in ("of this repository"), on every verb that resolves a key (over the old catalog or
-/// the derived index, as the comments below say) and in every field that takes one. A key the repository does hold still works in the
-/// same project.
+/// looked up in ("of this checkout" over the derived index, "of this repository" over the old
+/// catalog), on every verb that resolves a key and in every field that takes one. A key the
+/// repository does hold still works in the same project.
 #[test]
 fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
     let tmp = TempDir::new().unwrap();

@@ -640,40 +640,8 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
 /// Set the connection pragmas every catalog open needs: the busy timeout first, then WAL.
 fn configure_connection(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
-    switch_to_wal(conn)?;
+    crate::sqlite_wal::switch_to_wal(conn, std::time::Duration::from_millis(5000))?;
     Ok(())
-}
-
-/// Put the connection's database in WAL mode, retrying a busy switch for a bounded time.
-///
-/// The `journal_mode = WAL` switch of a file that is not WAL yet (a fresh file) takes a lock the
-/// busy handler does not wait on, so openers that start together fail with "database is locked".
-/// An already-WAL file needs no switch. Every SQLite file this crate opens shares the hazard, so
-/// each opener goes through here.
-pub(crate) fn switch_to_wal(conn: &Connection) -> rusqlite::Result<()> {
-    const WAL_SWITCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
-    let is_wal = |conn: &Connection| {
-        conn.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
-            .map(|m| m.eq_ignore_ascii_case("wal"))
-    };
-    let deadline = std::time::Instant::now() + WAL_SWITCH_BUDGET;
-    loop {
-        if is_wal(conn).unwrap_or(false) {
-            return Ok(());
-        }
-        match conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())) {
-            Ok(()) => return Ok(()),
-            Err(rusqlite::Error::SqliteFailure(e, _))
-                if matches!(
-                    e.code,
-                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-                ) && std::time::Instant::now() < deadline =>
-            {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Err(e) => return Err(e),
-        }
-    }
 }
 
 /// Whether `db_path` is a legacy (pre-v6) catalog that still carries the columns
@@ -1831,9 +1799,10 @@ mod tests {
 
         let ws = Arc::new(WorkspaceConfig::default());
         let dir = tempfile::tempdir().unwrap();
-        // Three openers: enough to collide on every fresh-file step. More only lengthen the queue
-        // for the migration write lock, and under a loaded machine the last one waits out the 5 s
-        // busy timeout, which is the machine and not the race.
+        // Three openers: they collide on the WAL switch and the migration write lock. More only
+        // lengthen the queue for that lock, and under a loaded machine the last one waits out the
+        // 5 s busy timeout, which is the machine and not the race. The backup-name collision is
+        // pinned by `a_half_built_fresh_catalog_is_not_taken_for_a_legacy_one`, not by this test.
         let (rounds, openers) = (60, 3);
         let mut failures = Vec::new();
         for round in 0..rounds {
@@ -1909,52 +1878,6 @@ mod tests {
         assert!(
             catalog_needs_v6_migration(&legacy).unwrap(),
             "a file with the legacy columns must still be migrated"
-        );
-    }
-
-    /// The WAL switch of a fresh file waits for a peer that holds the file, instead of failing at
-    /// once with "database is locked". `derived.db` and the vector cache switch through the same
-    /// helper as the catalog.
-    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
-    #[test]
-    fn the_wal_switch_waits_for_a_peer_that_holds_a_fresh_file() {
-        use std::sync::{Arc, Barrier};
-
-        let dir = tempfile::tempdir().unwrap();
-        let (rounds, openers) = (60, 8);
-        let mut failures = Vec::new();
-        for round in 0..rounds {
-            let path = dir.path().join(format!("fresh-{round}.sqlite"));
-            let barrier = Arc::new(Barrier::new(openers));
-            let handles: Vec<_> = (0..openers)
-                .map(|_| {
-                    let (path, barrier) = (path.clone(), Arc::clone(&barrier));
-                    std::thread::spawn(move || {
-                        barrier.wait();
-                        let conn = Connection::open(&path).unwrap();
-                        conn.execute_batch("PRAGMA busy_timeout = 5000;").unwrap();
-                        switch_to_wal(&conn).map(|()| conn)
-                    })
-                })
-                .collect();
-            for h in handles {
-                match h.join().unwrap() {
-                    Ok(conn) => {
-                        let mode: String = conn
-                            .pragma_query_value(None, "journal_mode", |r| r.get(0))
-                            .unwrap();
-                        assert_eq!(mode, "wal");
-                    }
-                    Err(e) => failures.push(format!("round {round}: {e}")),
-                }
-            }
-        }
-        assert!(
-            failures.is_empty(),
-            "{} of {} switches failed; first: {:?}",
-            failures.len(),
-            rounds * openers,
-            failures.first()
         );
     }
 

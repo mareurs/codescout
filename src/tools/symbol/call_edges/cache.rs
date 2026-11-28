@@ -128,8 +128,10 @@ pub fn open_db(project_root: &std::path::Path) -> rusqlite::Result<Connection> {
     // WAL improves concurrent readers (LSP background traversals + foreground
     // tool calls). Busy timeout prevents transient SQLITE_BUSY when two
     // processes touch the cache (e.g. dashboard + MCP server).
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    // Busy timeout first: the WAL switch of a fresh file collides with a peer's, and is retried
+    // within the same budget (`switch_to_wal`).
     conn.pragma_update(None, "busy_timeout", 5000)?;
+    crate::sqlite_wal::switch_to_wal(&conn, std::time::Duration::from_millis(5000))?;
     apply_schema(&conn);
     Ok(conn)
 }

@@ -171,7 +171,7 @@ fn open_connection(path: Option<&Path>, busy: Duration) -> Result<Connection, St
         .map_err(|e| e.to_string())?;
     if version < FORMAT_VERSION {
         if path.is_some() {
-            crate::librarian::catalog::switch_to_wal(&conn).map_err(|e| e.to_string())?;
+            crate::sqlite_wal::switch_to_wal(&conn, busy).map_err(|e| e.to_string())?;
         }
         initialise(&conn)?;
     }
@@ -434,6 +434,21 @@ impl VectorCache {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The first open of a fresh cache file, made by processes that start together, leaves none
+    /// of them with an unavailable cache. The WAL switch of a fresh file takes a lock the busy
+    /// handler does not wait on.
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    #[test]
+    fn simultaneous_first_opens_of_a_fresh_cache_all_work() {
+        crate::sqlite_wal::test_support::assert_simultaneous_fresh_opens("vector cache", |p| {
+            let cache = VectorCache::open_with_busy_timeout(p, Duration::from_secs(5));
+            match cache.get(&key(), 3, "h") {
+                CacheLookup::Miss => Ok(()),
+                other => Err(format!("{other:?}")),
+            }
+        });
+    }
 
     fn key() -> ModelKey {
         ModelKey::new("m", 8000)

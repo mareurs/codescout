@@ -64,7 +64,10 @@ pub fn open(path: &Path) -> anyhow::Result<Connection> {
             );
         }
     }
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    crate::sqlite_wal::switch_to_wal(
+        &conn,
+        std::time::Duration::from_millis(super::schema::BUSY_TIMEOUT_MS as u64),
+    )?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let version = read_version(&tx)?;
     refuse(version)?;
@@ -209,6 +212,17 @@ pub fn read_progress(
 mod tests {
     use super::*;
     use crate::librarian::derived::guard::IGNORE_LINE;
+
+    /// The sidecar of a checkout is opened by every process that indexes it; processes that start
+    /// together must all get a connection. An open that switches to WAL unguarded fails with
+    /// "database is locked" in a few of 480.
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    #[test]
+    fn simultaneous_opens_of_a_fresh_vectors_sidecar_all_succeed() {
+        crate::sqlite_wal::test_support::assert_simultaneous_fresh_opens("vectors sidecar", |p| {
+            open(p).map(drop)
+        });
+    }
     #[cfg(unix)]
     use crate::librarian::derived::testkit::committed_checkout;
     use crate::librarian::derived::testkit::opted_in;

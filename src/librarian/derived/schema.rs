@@ -309,7 +309,10 @@ fn configure_and_init(conn: Connection, path: Option<&Path>) -> rusqlite::Result
     conn.pragma_update(None, "foreign_keys", true)?;
     init_schema(&conn, path)?;
     if path.is_some() {
-        crate::librarian::catalog::switch_to_wal(&conn)?;
+        crate::sqlite_wal::switch_to_wal(
+            &conn,
+            std::time::Duration::from_millis(busy_timeout_ms().max(0) as u64),
+        )?;
     }
     Ok(conn)
 }
@@ -632,6 +635,17 @@ mod tests {
             .query_row("SELECT count(*) FROM document", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 1, "a second open must keep the data");
+    }
+
+    /// Processes that start together on a derived index that does not exist yet must all get a
+    /// connection. The WAL switch of a fresh file takes a lock the busy handler does not wait on;
+    /// an unguarded switch fails with "database is locked" in a few of 480 opens.
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    #[test]
+    fn simultaneous_opens_of_a_fresh_derived_index_all_succeed() {
+        crate::sqlite_wal::test_support::assert_simultaneous_fresh_opens("derived index", |p| {
+            open(p).map(drop)
+        });
     }
 
     #[test]
