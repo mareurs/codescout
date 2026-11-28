@@ -1615,14 +1615,14 @@ fn ledger_with_body(fx: &Fixture, key: &str, body_bytes: usize) {
 }
 
 #[test]
-fn check_reports_a_readme_body_above_2000_bytes_through_the_binary() {
+fn check_reports_a_readme_body_above_3000_bytes_through_the_binary() {
     let fx = fixture();
-    ledger_with_body(&fx, "l", 2001);
+    ledger_with_body(&fx, "l", 3001);
     let out = boxed(&fx, &["l", "check"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     assert!(
-        stdout.contains("readme over budget (1):\n- docs/boxes/l/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"),
+        stdout.contains("readme over budget (1):\n- docs/boxes/l/l/readme.md: the body is 3001 bytes, above the limit of 3000 bytes"),
         "{stdout}"
     );
     let out = boxed(&fx, &["--json", "l", "check"]);
@@ -1630,14 +1630,15 @@ fn check_reports_a_readme_body_above_2000_bytes_through_the_binary() {
     let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
     assert_eq!(
         v["readme_over_budget"],
-        serde_json::json!({"path": "docs/boxes/l/l/readme.md", "bytes": 2001, "limit": 2000}),
+        serde_json::json!({"path": "docs/boxes/l/l/readme.md", "bytes": 3001, "limit": 3000}),
         "{v}"
     );
-    // 2,000 bytes is within the budget.
-    ledger_with_body(&fx, "l", 2000);
+    // 3,000 bytes is within the budget; from 2,700 bytes `check` adds a note and no finding.
+    ledger_with_body(&fx, "l", 3000);
     let out = boxed(&fx, &["l", "check"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     assert!(text(&out.stdout).contains("no findings."));
+    assert!(text(&out.stdout).contains("the body is 3000 of 3000 bytes."));
     assert!(
         !fx.state.path().join("codescout/venvs").exists(),
         "no Python ran"
