@@ -4942,7 +4942,8 @@ fn decisions_lists_the_decisions_in_force_with_their_state() {
         "decisions: l (docs/boxes/l/l): 2 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
          - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
          \x20   anchor src/lib.rs#beta changed\n\
-         - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n"
+         - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n\
+         next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>\n"
     );
     // `--json` carries the same facts.
     let out = boxed(&fx, &["l", "decisions", "--json"]);

@@ -374,6 +374,7 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
         return "decisions: no box holds a decision\n".to_string();
     }
     let mut out = String::new();
+    let mut anchor_changed = false;
     for (i, b) in boxes.iter().enumerate() {
         if i > 0 {
             out.push('\n');
@@ -398,6 +399,7 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
             ));
             if let State::Suspect(reasons) = &line.state {
                 for reason in reasons {
+                    anchor_changed |= matches!(reason, Reason::AnchorChanged { .. });
                     out.push_str(&format!("    {reason}\n"));
                 }
             }
@@ -405,6 +407,14 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
                 out.push_str(&format!("    {note}\n"));
             }
         }
+    }
+    if anchor_changed {
+        // The order is the one `reaffirm` enforces: it hashes the committed file, so the change
+        // is committed first.
+        out.push_str(
+            "next, for a changed anchor: commit the file, then codescout box <box> reaffirm \
+             <entry> --anchor <file>\n",
+        );
     }
     out
 }
@@ -1271,7 +1281,62 @@ mod tests {
             decisions_text(&boxes),
             "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded or dropped)\n\
              - [[2026-11-01-keep]] (law) in-force since 2026-11-01, suspect: Keep it\n\
-             \x20   anchor src/a.rs changed\n"
+             \x20   anchor src/a.rs changed\n\
+             next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>\n"
+        );
+    }
+
+    // mutation: print the next-step line for every suspect entry, or once per entry, or never.
+    #[test]
+    fn the_next_step_of_a_changed_anchor_is_named_once_and_only_for_that_reason() {
+        let docs = set(&[
+            (
+                path("l", "2026-11-01-one"),
+                law(
+                    "One",
+                    "in-force",
+                    "2026-11-01",
+                    &anchored("src/a.rs", '1'),
+                    "",
+                ),
+            ),
+            (
+                path("l", "2026-11-02-two"),
+                law(
+                    "Two",
+                    "in-force",
+                    "2026-11-02",
+                    &anchored("src/b.rs", '1'),
+                    "",
+                ),
+            ),
+            (
+                path("l", "2026-11-03-fine"),
+                law(
+                    "Fine",
+                    "in-force",
+                    "2026-11-03",
+                    &anchored("src/c.rs", '1'),
+                    "",
+                ),
+            ),
+        ]);
+        let o = only("l");
+        let views = box_views(&docs, Some(&o), &["law"]);
+        let changed = decisions_text(&reports(&docs, &views, &|_| hash_of('2')));
+        assert_eq!(
+            changed.matches("next, for a changed anchor").count(),
+            1,
+            "two suspect entries, one line: {changed}"
+        );
+        assert!(
+            changed.ends_with("--anchor <file>\n"),
+            "the line closes the text: {changed}"
+        );
+        let held = decisions_text(&reports(&docs, &views, &|_| hash_of('1')));
+        assert!(
+            !held.contains("next, for"),
+            "no suspect entry, no line: {held}"
         );
     }
 
@@ -1405,7 +1470,8 @@ mod tests {
              - [[2026-11-03-plain]] open since 2026-11-03, unanchored: Plain one\n\
              - [[2026-11-02-moved]] done since 2026-11-02, suspect: Moved one\n\
              \x20   anchor src/b.rs#g changed\n\
-             - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n"
+             - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n\
+             next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>\n"
         );
     }
 
