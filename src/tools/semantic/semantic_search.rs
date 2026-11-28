@@ -739,7 +739,7 @@ impl Tool for SemanticSearch {
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
                 "scope": {
-                    "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
+                    "description": "'project' (default), 'libraries', 'all', or 'lib:<name>'.",
                     // Nested combinator, not root-level — see the identical comment in
                     // src/tools/symbol/symbols.rs's "scope" property for the full rationale.
                     "oneOf": [

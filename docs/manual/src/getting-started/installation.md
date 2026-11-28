@@ -2,7 +2,7 @@
 
 > **Platform support:** codescout has been tested on **Linux**. macOS and Windows may work but have not been verified. Contributions welcome.
 
-> **This is a Claude Code tool.** codescout is built for [Claude Code](https://code.claude.com/) and currently requires it as the host agent.
+> CodeScout is an MCP server. The installation commands below use [Claude Code](https://code.claude.com/). The startup examples also cover Codex CLI and OpenCode.
 
 ## The Easy Way
 
@@ -90,6 +90,48 @@ A resulting `.mcp.json` entry looks like this:
 ```
 
 Replace `/path/to/your/project` with the absolute path to your repository root.
+
+
+### Load semantic search at startup
+
+When the build includes embedding support, CodeScout marks `semantic_search` for startup loading in Claude Code. Reconnect the server in a fresh session to pick up the tool metadata.
+
+Codex CLI 0.172.0 can load a dedicated namespace directly. Add `mcp__codescout_startup` to your existing `direct_only_tool_namespaces` list and keep your server's project and environment settings on both entries.
+
+```toml
+[features.code_mode]
+direct_only_tool_namespaces = ["mcp__codescout_startup"]
+
+[mcp_servers.codescout]
+command = "codescout"
+args = ["start", "--exclude-tool", "semantic_search"]
+
+[mcp_servers.codescout_startup]
+command = "codescout"
+args = ["start", "--only-tool", "semantic_search"]
+```
+
+OpenCode 2.3.2 can expose one MCP server directly with `codemode: false`.
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "codescout": {
+        "type": "local",
+        "command": ["codescout", "start", "--exclude-tool", "semantic_search"]
+      },
+      "codescout_startup": {
+        "type": "local",
+        "command": ["codescout", "start", "--only-tool", "semantic_search"],
+        "codemode": false
+      }
+    }
+  }
+}
+```
+
+The two entries expose the same CodeScout implementation. The startup entry supplies the semantic search schema. The regular entry supplies the rest of the tools through the host's usual discovery flow. Carry any existing permission for semantic search over to the startup namespace. If you switch projects mid-session, pass the target directory as `workspace` on the semantic search call. Each MCP server starts with its own active project.
 
 ## Verification
 

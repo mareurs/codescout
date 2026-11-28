@@ -619,6 +619,23 @@ impl CodeScoutServer {
         self.last_activity.clone()
     }
 
+    fn select_tools(&mut self, selection: &McpToolSelection) -> Result<()> {
+        let (names, keep) = match selection {
+            McpToolSelection::All => return Ok(()),
+            McpToolSelection::Only(names) => (names, true),
+            McpToolSelection::Exclude(names) => (names, false),
+        };
+        for name in names {
+            anyhow::ensure!(
+                self.find_tool(name).is_some(),
+                "Unknown MCP tool in startup selection: {name}"
+            );
+        }
+        self.tools
+            .retain(|tool| names.iter().any(|name| name == tool.name()) == keep);
+        Ok(())
+    }
+
     fn find_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.iter().find(|t| t.name() == name).cloned()
     }
@@ -953,6 +970,12 @@ impl CodeScoutServer {
                 let mut tool =
                     McpTool::new(t.name().to_owned(), t.description().to_owned(), schema_obj);
                 tool.annotations = t.annotations();
+                if t.name() == "semantic_search" {
+                    let mut meta = rmcp::model::Meta::new();
+                    meta.0
+                        .insert("anthropic/alwaysLoad".into(), Value::Bool(true));
+                    tool.meta = Some(meta);
+                }
                 tool
             })
             .collect()
@@ -3648,6 +3671,15 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         == 0
 }
 
+/// Select the tools offered and accepted by an MCP server process.
+#[derive(Debug, Default)]
+pub enum McpToolSelection {
+    #[default]
+    All,
+    Only(Vec<String>),
+    Exclude(Vec<String>),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
     project: Option<PathBuf>,
@@ -3657,6 +3689,30 @@ pub async fn run(
     auth_token: Option<String>,
     debug: bool,
     instance_id: Option<String>,
+) -> Result<()> {
+    run_with_tool_selection(
+        project,
+        transport,
+        host,
+        port,
+        auth_token,
+        debug,
+        instance_id,
+        McpToolSelection::All,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_tool_selection(
+    project: Option<PathBuf>,
+    transport: &str,
+    host: &str,
+    port: u16,
+    auth_token: Option<String>,
+    debug: bool,
+    instance_id: Option<String>,
+    selection: McpToolSelection,
 ) -> Result<()> {
     // If no --project given, auto-detect from CWD (Claude Code launches servers from the project dir).
     // Canonicalize early so every downstream consumer (Agent, LspManager) sees the same
@@ -3750,7 +3806,8 @@ pub async fn run(
                 tracing::warn!("--auth-token is ignored for stdio transport");
             }
             tracing::info!("codescout MCP server ready (stdio)");
-            let server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
+            let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
+            server.select_tools(&selection)?;
 
             // Opt-in idle shutdown. Neither channel codescout can watch will ever fire for a
             // session whose client has been abandoned but not exited: stdin stays open because
@@ -3825,7 +3882,8 @@ pub async fn run(
             };
 
             // Build the server once (async), then clone per session.
-            let server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
+            let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
+            server.select_tools(&selection)?;
 
             let ct = tokio_util::sync::CancellationToken::new();
             let service = StreamableHttpService::new(
@@ -6084,8 +6142,8 @@ mod tests {
     /// Measured against ALL capabilities true: that is the maximal advertised
     /// surface, and the only one that must be guaranteed to fit.
     ///
-    /// Returns `(name, description_chars, schema_chars, annotation_chars)` per tool.
-    fn advertised_surface(server: &CodeScoutServer) -> Vec<(String, usize, usize, usize)> {
+    /// Returns `(name, description_chars, schema_chars, annotation_chars, metadata_chars)`.
+    fn advertised_surface(server: &CodeScoutServer) -> Vec<(String, usize, usize, usize, usize)> {
         let caps = crate::tools::ToolCapabilities {
             has_lsp: true,
             has_embeddings: true,
@@ -6113,6 +6171,9 @@ mod tests {
                     t.description.as_deref().unwrap_or("").chars().count(),
                     schema_chars,
                     annot_chars,
+                    t.meta.as_ref().map_or(0, |meta| {
+                        Value::Object(meta.0.clone()).to_string().chars().count()
+                    }),
                 )
             })
             .collect()
@@ -6136,7 +6197,7 @@ mod tests {
     async fn tool_surface_under_budget() {
         let (_dir, server) = make_server().await;
         let rows = advertised_surface(&server);
-        let total: usize = rows.iter().map(|(_, d, s, a)| d + s + a).sum();
+        let total: usize = rows.iter().map(|(_, d, s, a, m)| d + s + a + m).sum();
         // FLOOR FIRST, and it is not decoration: the ceiling below is monotone under
         // REMOVAL. An empty registry sums to 0 and passes it, and every tool that
         // disappears makes it MORE comfortable — so the assertion that reads like a
@@ -6187,28 +6248,38 @@ mod tests {
     async fn tool_surface_report_lengths() {
         let (_dir, server) = make_server().await;
         let mut rows = advertised_surface(&server);
-        rows.sort_by_key(|r| std::cmp::Reverse(r.1 + r.2 + r.3));
+        rows.sort_by_key(|r| std::cmp::Reverse(r.1 + r.2 + r.3 + r.4));
 
         let desc_total: usize = rows.iter().map(|r| r.1).sum();
         let schema_total: usize = rows.iter().map(|r| r.2).sum();
         let annot_total: usize = rows.iter().map(|r| r.3).sum();
-        let total = desc_total + schema_total + annot_total;
+        let meta_total: usize = rows.iter().map(|r| r.4).sum();
+        let total = desc_total + schema_total + annot_total + meta_total;
 
         println!(
-            "\n  {:<22}{:>8}{:>9}{:>7}{:>9}",
-            "tool", "desc", "schema", "annot", "total"
+            "\n  {:<22}{:>8}{:>9}{:>7}{:>7}{:>9}",
+            "tool", "desc", "schema", "annot", "meta", "total"
         );
-        println!("  {}", "-".repeat(55));
-        for (name, d, s, a) in &rows {
-            println!("  {:<22}{:>8}{:>9}{:>7}{:>9}", name, d, s, a, d + s + a);
+        println!("  {}", "-".repeat(62));
+        for (name, d, s, a, m) in &rows {
+            println!(
+                "  {:<22}{:>8}{:>9}{:>7}{:>7}{:>9}",
+                name,
+                d,
+                s,
+                a,
+                m,
+                d + s + a + m
+            );
         }
-        println!("  {}", "-".repeat(55));
+        println!("  {}", "-".repeat(62));
         println!(
-            "  {:<22}{:>8}{:>9}{:>7}{:>9}",
+            "  {:<22}{:>8}{:>9}{:>7}{:>7}{:>9}",
             format!("TOTAL ({} tools)", rows.len()),
             desc_total,
             schema_total,
             annot_total,
+            meta_total,
             total
         );
         println!(
@@ -9056,6 +9127,55 @@ mod tests {
              non-idempotent, open-world — already describe it exactly, so anything emitted \
              here is dead weight paid on every request of every session."
         );
+    }
+
+    #[tokio::test]
+    async fn semantic_search_is_the_only_tool_with_the_startup_hint() {
+        let (_dir, server) = make_server().await;
+        let mut caps = server.current_capabilities().await;
+        caps.has_embeddings = true;
+        let tools = serde_json::to_value(server.advertised_mcp_tools(&caps)).unwrap();
+        let startup_tools: Vec<_> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tool| tool["_meta"]["anthropic/alwaysLoad"] == true)
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+
+        assert_eq!(startup_tools, ["semantic_search"]);
+    }
+
+    #[tokio::test]
+    async fn start_tool_selection_applies_to_both_the_advertised_and_callable_registry() {
+        let (_dir, server) = make_server().await;
+        let mut caps = server.current_capabilities().await;
+        caps.has_embeddings = true;
+
+        let mut startup = server.clone();
+        startup
+            .select_tools(&McpToolSelection::Only(vec!["semantic_search".into()]))
+            .unwrap();
+        let startup_tools = startup.advertised_mcp_tools(&caps);
+        assert_eq!(startup_tools.len(), 1);
+        assert_eq!(startup_tools[0].name, "semantic_search");
+        assert!(startup.find_tool("semantic_search").is_some());
+        assert!(startup.find_tool("grep").is_none());
+
+        let mut regular = server;
+        assert!(regular
+            .select_tools(&McpToolSelection::Exclude(vec!["typo".into()]))
+            .is_err());
+        assert!(regular.find_tool("semantic_search").is_some());
+        regular
+            .select_tools(&McpToolSelection::Exclude(vec!["semantic_search".into()]))
+            .unwrap();
+        assert!(regular
+            .advertised_mcp_tools(&caps)
+            .iter()
+            .all(|tool| tool.name != "semantic_search"));
+        assert!(regular.find_tool("semantic_search").is_none());
+        assert!(regular.find_tool("grep").is_some());
     }
 
     /// Why a `path~` selector served by `tool` could never match, or `None` if it can.
