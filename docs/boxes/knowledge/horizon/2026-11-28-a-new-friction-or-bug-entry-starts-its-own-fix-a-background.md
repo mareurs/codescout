@@ -15,6 +15,8 @@ when: later
 
 **Seen on 2026-11-28.** A session on the hook-host design filed a friction in the `claude-plugins` recon box while it worked on something else. The entry named a gap (a grep zero taken as proof). Nobody owned the follow-up.
 
+**Rests on:** [[2026-11-25-a-background-claude-code-session-runs-a-plan-in-a-named]]
+
 **What exists today.**
 - The trigger data: every friction, bug and recon entry is one file in a box, with `status: open` and a `created` date.
 - `./scripts/gate.sh` is the done-condition; `./scripts/rb.sh` is the build.
