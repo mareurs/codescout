@@ -72,7 +72,6 @@ pub(super) fn with_line(text: &str, name: &str, hex: &str) -> Result<String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     const H: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -95,8 +94,11 @@ mod tests {
         assert_eq!(sha256_hex(b"abc"), H);
     }
 
+    // Linux only: macOS does not promise a `sha256sum`, and the wine lane has no bare programs.
+    #[cfg(target_os = "linux")]
     #[test]
     fn sha256sum_accepts_the_rendered_file() {
+        use std::process::Command;
         let dir = tempfile::tempdir().unwrap();
         let mut m = BTreeMap::new();
         for (n, c) in [("a.json", b"one".as_slice()), ("b.json", b"two")] {
