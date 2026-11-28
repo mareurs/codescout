@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: CLI doc integration test expects the opt-in line in the no-repository refusal
 anchors:
 - tests/cli_doc.rs#cli_create_and_read_in_a_repository_that_is_not_opted_in_are_refused_and_make_no_derived_db sha256:9a6a8d849783bebc557041b2c43b645a89692f0d6a1e149fb630d74565b2ee24
+closed: 2026-11-28
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> landed codescout:anonymous'
+- '2026-11-28 landed -> fixed codescout:anonymous'
 status_since: 2026-11-28
 ---
 
@@ -38,3 +41,12 @@ Amend the existing CLI integration assertion to check each case's own remedy.
 ## Resume
 
 Verify on the next full integration gate.
+
+## Fix provenance
+
+- **SHA:** `68923a3306bb4a87bcc89c9ab8a912f5e9b790dd` (`experiments`)
+- **patch-id:** `58aad6d26df4d0b1187303c569ff5106cba2a60e`
+
+## Closed
+
+The CLI fixture now asserts the opt-in file pattern for the repository and the Git prerequisite for the non-repository directory. Both still refuse the call and leave no derived database. The amended test passed in both full Rust integration lanes on the merged change.
