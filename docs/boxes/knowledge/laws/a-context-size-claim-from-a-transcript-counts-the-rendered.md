@@ -3,11 +3,12 @@ kind: entry
 status: new
 title: A context-size claim from a transcript counts the rendered side, drops api-request-* rows and states its window
 anchors:
-- docs/PROBES.md sha256:2b07f370a96d2db355a9abb4483edb971f0855d36518c2adef9ca218864534ed
+- docs/PROBES.md sha256:62fe3032ece8fc467594c49533a2fbbb61f38e80ad69f91eadae7c3af68bf52a
 created: 2026-11-28
 entry_kind: law
 log:
 - '2026-11-28 new created codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+- '2026-11-28 new confirmed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 status_since: 2026-11-28
 ---
 
