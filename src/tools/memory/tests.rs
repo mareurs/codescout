@@ -4117,6 +4117,83 @@ async fn a_sub_project_resolves_two_distinct_directories() {
     assert_eq!(dirs.primary, ws_layout_dir(&root));
     assert_eq!(dirs.secondary, Some(local_layout_dir(&root)));
 }
+/// `src/a.rs` with different content in the root project and in `svc`; the root is focused.
+fn seed_diverging_sources(root: &std::path::Path) {
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.rs"), "root version").unwrap();
+    std::fs::create_dir_all(root.join("svc/src")).unwrap();
+    std::fs::write(root.join("svc/src/a.rs"), "svc version").unwrap();
+}
+
+/// Is the anchor sidecar of `topic` in `svc`'s write target fresh against `against`?
+fn svc_anchors_fresh_against(
+    root: &std::path::Path,
+    topic: &str,
+    against: &std::path::Path,
+) -> bool {
+    let sidecar = ws_layout_dir(root).join(format!("{topic}.anchors.toml"));
+    let af = crate::memory::anchors::read_anchor_file(&sidecar).expect("sidecar written");
+    assert_eq!(af.anchors.len(), 1, "one cited path");
+    crate::memory::anchors::check_path_staleness(against, &af)
+        .unwrap()
+        .is_fresh()
+}
+
+/// A write by `project_id` anchors against that project's root, not the focused project's.
+#[tokio::test]
+async fn a_write_by_project_id_anchors_against_that_projects_root() {
+    let (_dir, root, ctx) = workspace_ctx_with_sub_project().await;
+    seed_diverging_sources(&root);
+
+    Memory
+        .call(
+            json!({"action": "write", "project_id": "svc", "topic": "t", "content": "see `src/a.rs`"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        svc_anchors_fresh_against(&root, "t", &root.join("svc")),
+        "the hash must be svc/src/a.rs's"
+    );
+    assert!(
+        !svc_anchors_fresh_against(&root, "t", &root),
+        "the hash must not be the focused root's src/a.rs"
+    );
+}
+
+/// The section verbs share the anchor root of `write`.
+#[tokio::test]
+async fn an_add_by_project_id_anchors_against_that_projects_root() {
+    let (_dir, root, ctx) = workspace_ctx_with_sub_project().await;
+    seed_diverging_sources(&root);
+    Memory
+        .call(
+            json!({"action": "write", "project_id": "svc", "topic": "t", "content": "## One\nplain\n"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    Memory
+        .call(
+            json!({"action": "add", "project_id": "svc", "topic": "t", "subject": "Two", "content": "see `src/a.rs`"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        svc_anchors_fresh_against(&root, "t", &root.join("svc")),
+        "the hash must be svc/src/a.rs's"
+    );
+    assert!(
+        !svc_anchors_fresh_against(&root, "t", &root),
+        "the hash must not be the focused root's src/a.rs"
+    );
+}
+
 /// Make `dir` look like a linked git worktree of `main`: the `.git` FILE a `git worktree add`
 /// leaves, whose pointer has a `worktrees` component. Detection is filesystem-only.
 fn make_linked_worktree_of(dir: &std::path::Path, main: &std::path::Path) {

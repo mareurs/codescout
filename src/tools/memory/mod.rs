@@ -841,6 +841,37 @@ async fn resolve_memory_dir(
     Ok(resolve_memory_dirs(input, ctx).await?.primary)
 }
 
+/// The root a write's code anchors resolve against: the root of the project the topic is stored
+/// under. With a known `project_id` that is the member's own root (`Workspace::project_root_by_id`,
+/// as `resolve_memory_dirs` uses it for the secondary layout); otherwise the focused project's
+/// root. `None` when no root resolves, so anchors are skipped.
+pub(super) async fn anchor_root_for(
+    input: &Value,
+    ctx: &ToolContext,
+) -> Option<std::path::PathBuf> {
+    // Resolves (and makes resident) the pinned or default workspace first.
+    let focused = ctx
+        .agent
+        .require_project_root_for(ctx.workspace_override.as_deref())
+        .await
+        .ok()?;
+    let Some(id) = input.get("project_id").and_then(Value::as_str) else {
+        return Some(focused);
+    };
+    let inner = ctx.agent.inner.read().await;
+    let ws = match ctx.workspace_override.as_deref() {
+        Some(root) => {
+            let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            inner.workspaces.get(&key)
+        }
+        None => inner.default_workspace(),
+    };
+    Some(
+        ws.and_then(|ws| ws.project_root_by_id(id).ok())
+            .unwrap_or(focused),
+    )
+}
+
 /// Union `project_local` with the workspace-layout memory topics for the focused
 /// project, for `workspace(action="activate")`'s `memories` array.
 ///
@@ -1287,10 +1318,7 @@ impl Tool for Memory {
                 let anchor_root = if private {
                     None
                 } else {
-                    ctx.agent
-                        .require_project_root_for(ctx.workspace_override.as_deref())
-                        .await
-                        .ok()
+                    anchor_root_for(&input, ctx).await
                 };
 
                 if private {

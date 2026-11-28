@@ -179,11 +179,7 @@ async fn topic_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::R
             ));
         }
     }
-    let anchor_root = ctx
-        .agent
-        .require_project_root_for(ctx.workspace_override.as_deref())
-        .await
-        .ok();
+    let anchor_root = super::anchor_root_for(input, ctx).await;
     let store = crate::memory::MemoryStore::from_dir(dirs.primary.clone())?;
     let (content, mut warnings) = applied(&store, anchor_root.as_deref(), topic, verb)?;
     reembed(ctx, input, topic, &content, &dirs.primary, &mut warnings).await;
