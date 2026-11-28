@@ -285,7 +285,7 @@ impl Tool for Artifact {
                 },
                 "entry_filter": {
                     "type": "object",
-                    "description": "get: filter AST (same shape as find's `filter`) applied to a collection readme's entries, or to the params rows its augmentation's entry_collection names; returns matches as `entries` + `entry_total`. e.g. {\"and\":[{\"status\":{\"eq\":\"open\"}}]}"
+                    "description": "get: filter AST (same shape as find's `filter`) applied to a collection readme's entries; returns matches as `entries` + `entry_total`. e.g. {\"and\":[{\"status\":{\"eq\":\"open\"}}]}"
                 },
                 "start_line": { "type": "integer", "description": "get: 1-indexed FILE line to start at" },
                 "end_line": { "type": "integer", "description": "get: 1-indexed inclusive FILE end line" },
@@ -331,7 +331,7 @@ impl Tool for Artifact {
                         },
                         "entry_collection": {
                             "type": "string",
-                            "description": "Refused: codescout writes no augmentation params, so no params array is declared. Existing params stay readable with doc(get, entry_filter=...)."
+                            "description": "Refused: codescout writes no augmentation params, so no params array is declared."
                         },
                         "append_mode": {
                             "type": "boolean",

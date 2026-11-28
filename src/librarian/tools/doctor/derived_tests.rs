@@ -1411,6 +1411,16 @@ async fn a_checkout_that_keeps_its_rows_runs_the_row_checks_again() {
 async fn the_augmentation_checks_still_run_on_a_stopped_checkout() {
     let (_tmp, root, rows) = failure_fixture(true, true);
     let ctx = file_grain_ctx(&root, &rows);
+    // A document that declares an augmentation the catalog does not hold: the surviving check
+    // `augmentation_declared_but_absent` must report it, so a silent check cannot pass on keys.
+    let doc = root.join("docs/declared.md");
+    std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    std::fs::write(&doc, "---\nexpects_augmentation: true\n---\n# Declared\n").unwrap();
+    seed_artifact(
+        &ctx.catalog.lock(),
+        "declared",
+        &crate::util::fs::RepoPath::from(doc.as_path()).into_string(),
+    );
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -1423,6 +1433,9 @@ async fn the_augmentation_checks_still_run_on_a_stopped_checkout() {
             "{name}: {by_check:?}"
         );
     }
+    let absent = rows_of(&report, "augmentation_declared_but_absent");
+    assert_eq!(absent.len(), 1, "{absent:?}");
+    assert_eq!(absent[0]["artifact_id"], "declared", "{absent:?}");
 }
 
 /// The branches of `key_violations` no index can produce or no other test reaches (Task 2

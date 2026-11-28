@@ -380,13 +380,13 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
             // `librarian_status_is_a_read_or_it_cannot_observe_a_running_reindex`.
             Some("context" | "tracker_design" | "workspace_state_at" | "status") => false,
             // Conditional arms, and the polarities are NOT uniform — do not
-            // copy one onto another. audit_doc_refs and legibility_scan write
-            // by default and opt out on an explicit flag; link_scan, doctor
+            // copy one onto another. audit_doc_refs writes
+            // by default and opts out on an explicit flag; legibility_scan never writes; link_scan, doctor
             // and audit_log read by default and opt IN.
             Some("audit_doc_refs") => {
                 input.get("emit_tracker").and_then(Value::as_bool) != Some(false)
             }
-            Some("legibility_scan") => input.get("write").and_then(Value::as_bool) != Some(false),
+            Some("legibility_scan") => false,
             Some("link_scan") => input.get("write").and_then(Value::as_bool) == Some(true),
             // Read-default because both are long full-catalog scans — see the
             // doc comment. A write mode added to either that does not route
@@ -1490,7 +1490,7 @@ mod tests {
             ("tracker_design", false),
             ("workspace_state_at", false),
             ("audit_doc_refs", true),
-            ("legibility_scan", true),
+            ("legibility_scan", false),
             ("link_scan", false),
             ("doctor", false),
             ("audit_log", false),

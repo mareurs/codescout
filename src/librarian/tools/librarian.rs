@@ -53,7 +53,7 @@ impl Tool for Librarian {
          audit_doc_refs: stale code refs in markdown (paths, symbols, line refs, links); writes an \
          `audit_issues` tracker. \
          legibility_scan: rank refactor candidates from tool-call friction and the symbol index; \
-         pass write=false, write=true is refused. \
+         write=true is refused. \
          link_scan: citation report (dangling, ambiguous, cross-repo; legacy forms on a \
          derived-index checkout); write=true syncs rel=\"cites\" edges, refused there. \
          doctor: catalog health report, read-only; `fix` repairs. \
@@ -116,7 +116,7 @@ impl Tool for Librarian {
                 "emit_tracker": { "type": "boolean", "default": true, "description": "audit_doc_refs: create/update an audit_issues tracker artifact with results" },
                 "tracker_id": { "type": "string", "description": "audit_doc_refs: existing tracker id to update (creates new if omitted)" },
                 "fail_on": { "type": "string", "default": "never", "description": "audit_doc_refs: exit_code 1 when findings reach this severity (high | med | low | never)" },
-                "write": { "type": "boolean", "description": "legibility_scan/link_scan: legibility_scan needs false (true is refused), link_scan (default false) materializes/prunes cites edges (refused on a derived-index checkout); false = report only." },
+                "write": { "type": "boolean", "description": "legibility_scan/link_scan: legibility_scan refuses true, link_scan (default false) materializes/prunes cites edges (refused on a derived-index checkout); false = report only." },
                 "offset": { "type": "integer", "description": "doctor: skip this many abs_path_outside_managed_roots rows before the window (default 0); ordered by abs_path, so pages are stable and disjoint." },
                 "findings_offset": { "type": "integer", "description": "link_scan: skip N findings per array (default 0); page with findings_limit until counts.truncated is false." },
                 "findings_limit": { "type": "integer", "description": "link_scan: findings per array (default 50)." },

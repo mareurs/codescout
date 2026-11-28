@@ -155,7 +155,7 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `tracker_design` | Archetypes for a new tracker; call it before you create one. |
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker. |
-| `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. Pass `write=false`; `write=true` is refused. |
+| `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
 | `doctor` | Read-only checks: catalog drift, statement validity, bug records, augmentation drift and, on a derived-index checkout, keys. `fix=` repairs. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
 

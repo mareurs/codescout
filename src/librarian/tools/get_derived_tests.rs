@@ -544,6 +544,64 @@ async fn an_augmentation_block_holds_the_prompt_the_shape_fields_and_the_timesta
     assert!(bare["augmentation"].is_null(), "{bare}");
 }
 
+/// A document whose committed sidecar gives a prompt and shape fields, and which has no old
+/// catalog row (a fresh clone), is got with that shape: the same standing instruction `context`
+/// shows. The two timestamps only an old row holds are left out; with a row they come from it.
+// mutation: read the augmentation from the old catalog row only.
+#[tokio::test]
+async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
+    let doc = "---\nkind: tracker\nstatus: active\ntitle: Z\n\
+               expects_augmentation: docs/augmentations/z.yaml\n---\n# Z\n";
+    let sidecar = "prompt: P\nentry_collection: rows\nappend_mode: true\nhistory_cap: 5\n";
+    let (_tmp, root) = opted_in(&[("docs/z.md", doc), ("docs/augmentations/z.yaml", sidecar)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = got(&ctx, json!({"id": "z"})).await;
+
+    let aug = &v["augmentation"];
+    assert_eq!(aug["prompt"], "P", "{v}");
+    assert_eq!(aug["entry_collection"], "rows", "{v}");
+    assert_eq!(aug["append_mode"], true, "{v}");
+    assert_eq!(aug["history_cap"], 5, "{v}");
+    assert!(
+        aug.get("created_at").is_none(),
+        "no row, no timestamps: {v}"
+    );
+    assert!(
+        aug.get("updated_at").is_none(),
+        "no row, no timestamps: {v}"
+    );
+
+    // With an old row, the shape stays the sidecar's and the timestamps are the row's.
+    let old = id_at(&root, "docs/z.md");
+    let ctx = derived_ctx(plain(&root), &[old_row(&old, &root, "docs/z.md", "Z")]);
+    {
+        let cat = ctx.catalog.lock();
+        augmentation::upsert(
+            &cat,
+            &AugmentationRow {
+                artifact_id: old.clone(),
+                prompt: "OLD".to_string(),
+                params: "{}".to_string(),
+                created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                updated_at: "2026-01-03T00:00:00.000Z".to_string(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+            },
+        )
+        .unwrap();
+    }
+    let v = got(&ctx, json!({"id": "z"})).await;
+    assert_eq!(v["augmentation"]["prompt"], "P", "{v}");
+    assert_eq!(
+        v["augmentation"]["updated_at"], "2026-01-03T00:00:00.000Z",
+        "{v}"
+    );
+}
+
 /// `provenance.refreshed_at_commit` is the `head_commit` of the newest `reviewed` event and nothing
 /// else: an old augmentation row that still names a commit does not win over it, and a document
 /// with no `reviewed` event has none.

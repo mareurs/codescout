@@ -1,6 +1,6 @@
 //! `librarian(action="legibility_scan")` — runs the Phase-2a legibility engine and ranks the
-//! refactor candidates. The ranking is a dry run: `write=true`, which once reconciled the
-//! `docs/trackers/legibility-backlog.md` augmented artifact through its `params`, is refused.
+//! refactor candidates. The scan ranks and writes no backlog: a bare call returns the ranking,
+//! and an explicit `write=true` is refused.
 //! Phase 2b of docs/superpowers/specs/2026-06-13-dzo-friction-probes-design.md.
 
 use crate::librarian::tools::{LibrarianRecoverableError, ToolContext};
@@ -11,14 +11,10 @@ use serde_json::{json, Value};
 use crate::legibility::{Candidate, Defect, Friction, Tier};
 use std::collections::BTreeMap;
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Debug, Deserialize)]
 pub struct LegibilityScanArgs {
-    /// `false` ranks the candidates; `true` (the default) is refused.
-    #[serde(default = "default_true")]
+    /// The scan ranks and writes nothing; an explicit `true` is refused.
+    #[serde(default)]
     pub write: bool,
     /// Cap candidates returned.
     #[serde(default)]
@@ -34,8 +30,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     })?;
     if args.write {
         return Err(LibrarianRecoverableError::new(
-            "legibility_scan: write=true is refused, the backlog lives in a box, not in a \
-             tracker's params; nothing was written, resend with write=false for the ranking",
+            "legibility_scan: write=true is refused, the scan ranks candidates and writes no \
+             backlog; nothing was written, resend without write for the ranking",
         ));
     }
     crate::librarian::tools::refuse_no_project(ctx)?;
@@ -236,27 +232,40 @@ mod tests {
             .build()
     }
 
-    /// `write=true` (also the default) is refused in one line that names the remedy, before any
-    /// scan runs and with nothing written: no tracker row and no file appear.
+    /// An explicit `write=true` is refused in one line that names the remedy, before any scan
+    /// runs and with nothing written: no tracker row and no file appear.
     // mutation: let `write=true` fall through to the ranking.
     #[tokio::test]
-    async fn a_scan_that_writes_is_refused_and_writes_nothing() {
+    async fn an_explicit_write_true_is_refused_and_writes_nothing() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        for args in [
-            json!({ "action": "legibility_scan" }),
-            json!({ "action": "legibility_scan", "write": true }),
-        ] {
-            let err = call(&ctx, args).await.unwrap_err();
-            let msg = format!("{err}");
-            assert!(msg.contains("write=false"), "names the remedy: {msg}");
-            assert!(!msg.contains('\n'), "one line: {msg}");
-        }
+        let err = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
+            .await
+            .unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("resend without write"),
+            "names the remedy: {msg}"
+        );
+        assert!(!msg.contains('\n'), "one line: {msg}");
         assert_eq!(
             std::fs::read_dir(tmp.path()).unwrap().count(),
             0,
             "nothing was written"
         );
+    }
+
+    /// The call an agent would guess works: a bare call returns the ranking.
+    // mutation: default `write` to true again.
+    #[tokio::test]
+    async fn a_bare_call_returns_the_ranking() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
+        let out = call(&ctx, json!({ "action": "legibility_scan" }))
+            .await
+            .unwrap();
+        assert_eq!(out["dry_run"], true, "{out}");
+        assert!(out["candidates"].is_array(), "{out}");
     }
 
     #[tokio::test]

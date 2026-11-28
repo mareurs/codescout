@@ -16,8 +16,7 @@ to make a tracker filterable.
    `entry_collection`, with `anchor_heading` + `title` + `body`) allocates the id and writes the
    section.
 
-A tracker whose augmentation still holds params from before is read with
-`doc(get, id, entry_filter={…})`; the filter syntax below applies to that read.
+The filter syntax below applies to `doc(get, id, entry_filter={…})` on a collection readme.
 
 ## Filter syntax
 

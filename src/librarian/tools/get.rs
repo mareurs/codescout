@@ -365,9 +365,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         direction: a.links_direction.clone(),
         rel: a.links_rel.clone(),
     });
-    let (id, derived_row, derived_head, derived_events, derived_links) =
+    let (id, derived_row, derived_head, derived_events, derived_links, derived_aug) =
         match super::get_derived::subject(ctx, &a.id, link_query.as_ref()).await? {
-            super::get_derived::Subject::OldCatalog(id) => (id, None, None, None, None),
+            super::get_derived::Subject::OldCatalog(id) => (id, None, None, None, None, None),
             super::get_derived::Subject::Derived(derived) => {
                 let super::get_derived::Derived {
                     row,
@@ -375,6 +375,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     latest_event,
                     latest_reviewed_at,
                     reviewed_head_commit,
+                    augmentation,
                     superseded,
                     links,
                 } = *derived;
@@ -389,7 +390,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     reviewed_head_commit,
                     superseded,
                 };
-                (row.id.clone(), Some(row), Some(head), Some(events), links)
+                (
+                    row.id.clone(),
+                    Some(row),
+                    Some(head),
+                    Some(events),
+                    links,
+                    augmentation,
+                )
             }
         };
 
@@ -673,7 +681,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let Some(t) = &readme_table else {
             return Err(LibrarianRecoverableError::new(
                 "entry_filter reads the entry table of a collection readme; this document has \
-                 none, so it has no entries to filter",
+                 none, so it has no entries to filter. Query a box collection with \
+                 doc(find) or `codescout box <key> list`",
             ));
         };
         let arr: &Vec<Value> = &t.rows;
@@ -712,8 +721,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         out["entries"] = json!(matched);
     }
 
-    out["augmentation"] = match aug {
-        Some(a) => json!({
+    // A document of the checkout's index gives its shape from its committed sidecar; the old
+    // row, where there is one, adds the two timestamps only it holds. Without a sidecar shape the
+    // old row serves.
+    out["augmentation"] = match (derived_aug, aug) {
+        (Some(d), old) => {
+            let mut obj = json!({
+                "prompt": d.prompt,
+                "render_template": d.render_template,
+                "params_schema": d.params_schema,
+                "append_mode": d.append_mode,
+                "history_cap": d.history_cap,
+                "entry_collection": d.entry_collection,
+            });
+            if let Some(old) = old {
+                obj["created_at"] = json!(old.created_at);
+                obj["updated_at"] = json!(old.updated_at);
+            }
+            obj
+        }
+        (None, Some(a)) => json!({
             "prompt": a.prompt,
             "created_at": a.created_at,
             "updated_at": a.updated_at,
@@ -723,7 +750,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "history_cap": a.history_cap,
             "entry_collection": a.entry_collection,
         }),
-        None => Value::Null,
+        (None, None) => Value::Null,
     };
 
     let file_path = resolve_file_path(ctx, &row);

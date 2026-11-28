@@ -46,6 +46,8 @@ pub(super) struct Derived {
     /// The `head_commit` of the newest `reviewed` event section that carries one: the
     /// `refreshed_at_commit` of the provenance.
     pub reviewed_head_commit: Option<String>,
+    /// The shape its committed sidecar gives, when it has one with a prompt.
+    pub augmentation: Option<query::AugmentationRecord>,
     /// The document is superseded: its status is `superseded`, or a `superseded_by` event section
     /// exists anywhere in its history (the old catalog's `has_kind` rule).
     pub superseded: bool,
@@ -248,6 +250,7 @@ pub(super) async fn subject(
             1,
         )?
         .is_empty();
+    let augmentation = query::augmentation_of(&fresh.conn, &target.rel_path)?;
     let links = match links {
         Some(q) => {
             let ids = old_ids(ctx, project)?;
@@ -284,6 +287,7 @@ pub(super) async fn subject(
         latest_event,
         latest_reviewed_at,
         reviewed_head_commit,
+        augmentation,
         superseded,
         links,
     })))

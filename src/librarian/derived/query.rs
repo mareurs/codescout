@@ -525,6 +525,41 @@ pub(crate) struct AugmentationShape {
     pub render_template: Option<String>,
 }
 
+/// The whole augmentation shape of the document at `rel_path`: the standing instruction and the
+/// shape fields its sidecar gives. `None` for a document whose sidecar is missing, invalid or
+/// gives no prompt.
+pub(crate) struct AugmentationRecord {
+    pub prompt: String,
+    pub entry_collection: Option<String>,
+    pub params_schema: Option<String>,
+    pub render_template: Option<String>,
+    pub append_mode: bool,
+    pub history_cap: Option<i64>,
+}
+
+/// The augmentation shape of the document at `rel_path` ([`AugmentationRecord`]).
+pub(crate) fn augmentation_of(
+    conn: &Connection,
+    rel_path: &str,
+) -> rusqlite::Result<Option<AugmentationRecord>> {
+    use rusqlite::OptionalExtension;
+    conn.prepare_cached(
+        "SELECT prompt, entry_collection, params_schema, render_template, append_mode, history_cap \
+         FROM augmentation WHERE rel_path = ?1 AND prompt IS NOT NULL",
+    )?
+    .query_row([rel_path], |r| {
+        Ok(AugmentationRecord {
+            prompt: r.get(0)?,
+            entry_collection: r.get(1)?,
+            params_schema: r.get(2)?,
+            render_template: r.get(3)?,
+            append_mode: r.get::<_, Option<i64>>(4)?.unwrap_or(0) != 0,
+            history_cap: r.get(5)?,
+        })
+    })
+    .optional()
+}
+
 /// The augmentation shape of every document whose sidecar gives a prompt, by `rel_path`. A
 /// declaration whose sidecar is missing or invalid has no prompt and no entry.
 pub(crate) fn augmentation_shapes(

@@ -12750,6 +12750,7 @@ mod tests {
                     // and then report, truthfully, that nothing was running. The
                     // one action whose usefulness depends on this entry.
                     "status",
+                    "legibility_scan",
                     "link_scan",
                     "doctor",
                     "audit_log",
@@ -12814,9 +12815,10 @@ mod tests {
         // structurally cannot reach, and the half that stops the read sets above
         // from reading as "these actions never write".
         //
-        // The defaults are NOT uniform, and that is the trap: audit_doc_refs and
-        // legibility_scan WRITE unless a flag says otherwise, while link_scan,
-        // doctor and audit_log READ unless a flag says otherwise. Copying one
+        // The defaults are NOT uniform, and that is the trap: audit_doc_refs
+        // WRITES unless a flag says otherwise, while link_scan, doctor and
+        // audit_log READ unless a flag says otherwise, and legibility_scan
+        // never writes (an explicit write=true is refused). Copying one
         // arm's polarity onto another inverts a guard silently, so each is pinned
         // in both directions rather than by family.
         if server.tools.iter().any(|t| t.name() == "librarian") {
@@ -12825,8 +12827,8 @@ mod tests {
             assert!(!w(
                 json!({"action": "audit_doc_refs", "emit_tracker": false})
             ));
-            assert!(w(json!({"action": "legibility_scan"})));
-            assert!(!w(json!({"action": "legibility_scan", "write": false})));
+            assert!(!w(json!({"action": "legibility_scan"})));
+            assert!(!w(json!({"action": "legibility_scan", "write": true})));
             assert!(!w(json!({"action": "link_scan"})));
             assert!(w(json!({"action": "link_scan", "write": true})));
             // doctor guards on `fix` ALONE, dry run included — the guard has to
@@ -15277,16 +15279,13 @@ mod guide_hint_tests {
         assert!(!server.is_write_call("librarian", &json!({"action": "context"})));
         assert!(!server.is_write_call("librarian", &json!({"action": "doctor"})));
         assert!(!server.is_write_call("librarian", &json!({"action": "tracker_design"})));
-        assert!(server.is_write_call("librarian", &json!({"action": "legibility_scan"})));
-        assert!(server.is_write_call(
+        assert!(!server.is_write_call("librarian", &json!({"action": "legibility_scan"})));
+        // An explicit write=true is refused before it writes, so it is no write call either.
+        assert!(!server.is_write_call(
             "librarian",
             &json!({"action": "legibility_scan", "write": true})
         ));
-        assert!(!server.is_write_call(
-            "librarian",
-            &json!({"action": "legibility_scan", "write": false})
-        ));
-        // link_scan is READ-default — the polarity inverse of legibility_scan.
+        // link_scan is READ-default, like legibility_scan, which never writes.
         assert!(!server.is_write_call("librarian", &json!({"action": "link_scan"})));
         assert!(server.is_write_call("librarian", &json!({"action": "link_scan", "write": true})));
         assert!(!server.is_write_call("librarian", &json!({"action": "link_scan", "write": false})));
