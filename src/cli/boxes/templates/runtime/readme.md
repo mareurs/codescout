@@ -42,7 +42,8 @@ The entries of this repository that no other box holds: notes, questions, ideas,
 
 - File here what has no other box. If a box fits, file there; the root view lists them.
 - Give every entry at least one topic. Reuse a topic that the root view or `codescout box list` shows before inventing one. `check` reports each open entry with no topic.
-- A `script` entry holds the script in a fenced block, at most 150 lines. The box commits it as a record; nothing runs it. A longer script, or one used a second time, becomes a root verb with a test, or goes to `scripts/`.
+- A `script` entry holds the script in a fenced block, at most 150 lines. The box commits it as a record; nothing runs it. A longer script goes to `files/<entry-key>/` (`add --attach F`, or `edit <entry> --attach F`) and runs with `codescout py <path>`; a script used a second time becomes a root verb with a test.
+- Evidence that an entry cites (a log, a query result, a probe's output) goes to `files/<entry-key>/` the same way, or to `.hidden/<entry-key>/` with `--hidden` when it must not be committed. A scratchpad or `/tmp` path can vanish.
 - A `lesson` that held up goes to a memory topic, a convention or a box, and is never left `open` as a trophy: close its entry with `codescout box close <entry> promoted --text reason -` and the line `**Promoted to:** <where>` on stdin.
 
 ## How an entry ends
