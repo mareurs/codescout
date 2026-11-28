@@ -145,7 +145,6 @@ dirs           = "5"
 pulldown-cmark = "0.13"
 futures        = "0.3"
 ulid           = "1"
-minijinja      = { version = "2", default-features = false, features = ["builtins", "serde"] }
 jsonschema     = { version = "0.30", default-features = false }
 
 # jemalloc is a unix-only C library — autoconf-based build script fails on
