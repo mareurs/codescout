@@ -140,26 +140,20 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
             "entry_dated_stale",
             "entry_defined_twice",
             "entry_prefix_declared_twice",
-            "entry_without_definition",
             "fix_anchor_missing_patch_id",
             "frontmatter_id_is_not_a_catalog_id",
             "frontmatter_id_mismatch",
             "frontmatter_status_mismatch",
-            "ledger_defines_nothing",
             "missing_file",
             "non_terminal_status_with_fix_anchor",
             "open_bug_cited_from_source",
             "open_bug_under_live_edit",
-            "params_behind_body",
-            "params_status_drift",
             "premature_archive_citation",
-            "rendered_region_drift",
             "retired_object_still_present",
             "retired_vector_collection_present",
             "row_behind_file",
             "sidecar_shape_drift",
             "sidecar_unparseable",
-            "snapshot_drift",
             "terminal_status_with_caveat",
             "terminal_status_without_fix_anchor",
             "unregistered_worktree_dir",
@@ -908,16 +902,16 @@ async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
             r#""declared_root_missing":0,"dotdot_segment_in_abs_path":0,"#,
             r#""entry_cited_from_outside_but_undeclared":1,"entry_conditional_past_due":1,"#,
             r#""entry_dated_stale":1,"entry_defined_twice":1,"#,
-            r#""entry_prefix_declared_twice":2,"entry_without_definition":0,"#,
+            r#""entry_prefix_declared_twice":2,"#,
             r#""fix_anchor_missing_patch_id":1,"frontmatter_id_is_not_a_catalog_id":0,"#,
             r#""frontmatter_id_mismatch":0,"frontmatter_status_mismatch":0,"#,
-            r#""ledger_defines_nothing":0,"missing_file":0,"#,
+            r#""missing_file":0,"#,
             r#""non_terminal_status_with_fix_anchor":1,"open_bug_cited_from_source":0,"#,
-            r#""open_bug_under_live_edit":0,"params_behind_body":0,"params_status_drift":0,"#,
-            r#""premature_archive_citation":1,"rendered_region_drift":0,"#,
+            r#""open_bug_under_live_edit":0,"#,
+            r#""premature_archive_citation":1,"#,
             r#""retired_object_still_present":0,"retired_vector_collection_present":0,"#,
             r#""row_behind_file":0,"sidecar_shape_drift":0,"sidecar_unparseable":0,"#,
-            r#""snapshot_drift":0,"terminal_status_with_caveat":1,"#,
+            r#""terminal_status_with_caveat":1,"#,
             r#""terminal_status_without_fix_anchor":1,"unregistered_worktree_dir":0,"#,
             r#""unterminated_fence":1,"validity_unparseable":1}"#,
         ),
@@ -1043,9 +1037,9 @@ async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
     );
 }
 
-/// The 22 checks that read the old catalog on every path (E4d-R9: rows, params,
-/// augmentation and schema), and the three that read no catalog (45-47).
-const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 25] = [
+/// The checks that read the old catalog on every path (E4d-R9: rows, augmentation and
+/// schema), and the three that read no catalog.
+const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 19] = [
     "abs_path_must_be_absolute",
     "backslash_in_abs_path",
     "ads_colon_in_abs_path",
@@ -1058,12 +1052,6 @@ const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 25] = [
     "frontmatter_status_mismatch",
     "backslash_in_git_root",
     "retired_object_still_present",
-    "snapshot_drift",
-    "params_behind_body",
-    "params_status_drift",
-    "rendered_region_drift",
-    "ledger_defines_nothing",
-    "entry_without_definition",
     "augmentation_declared_but_absent",
     "augmentation_declaration_unparseable",
     "sidecar_shape_drift",
@@ -1416,27 +1404,13 @@ async fn a_checkout_that_keeps_its_rows_runs_the_row_checks_again() {
 }
 
 /// E6b-R20: on a stopped checkout the checks whose state still lives in the catalog keep
-/// running: a params row that disagrees with its body under the stopped root is
-/// `params_status_drift`, and every check but the eleven is a `by_check` key (params,
-/// augmentation, registration, commit and vector checks among them).
-// mutation: skip every check's rows under a stopped checkout, not the eleven only.
+/// running: every check but the ten is a `by_check` key (augmentation, registration, commit and
+/// vector checks among them).
+// mutation: skip every check's rows under a stopped checkout, not the ten only.
 #[tokio::test]
-async fn the_params_and_augmentation_checks_still_run_on_a_stopped_checkout() {
-    use super::tests::seed_status_tracker;
-
+async fn the_augmentation_checks_still_run_on_a_stopped_checkout() {
     let (_tmp, root, rows) = failure_fixture(true, true);
     let ctx = file_grain_ctx(&root, &rows);
-    {
-        let cat = ctx.catalog.lock();
-        seed_status_tracker(
-            &cat,
-            "drift",
-            &root.join("docs/trackers"),
-            "| ID | Task | Status |\n| BL-1 | a task | **done** |\n",
-            &[("BL-1", "open")],
-            &["open", "done"],
-        );
-    }
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -1449,9 +1423,6 @@ async fn the_params_and_augmentation_checks_still_run_on_a_stopped_checkout() {
             "{name}: {by_check:?}"
         );
     }
-    let drift = rows_of(&report, "params_status_drift");
-    assert_eq!(drift.len(), 1, "{drift:?}");
-    assert_eq!(drift[0]["artifact_id"], "drift", "{drift:?}");
 }
 
 /// The branches of `key_violations` no index can produce or no other test reaches (Task 2

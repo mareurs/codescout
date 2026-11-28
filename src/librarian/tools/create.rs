@@ -555,8 +555,6 @@ fn finalize_in_tx(
                 artifact_id: id.to_string(),
                 prompt: aug_spec.prompt.clone(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: now_ts.clone(),
                 updated_at: now_ts,
                 render_template: aug_spec.render_template.clone(),
@@ -569,7 +567,6 @@ fn finalize_in_tx(
                 history_cap: aug_spec.history_cap,
                 entry_collection: None,
                 // Server-computed provenance: never caller-supplied.
-                refreshed_at_commit: None,
             },
         )?;
     }

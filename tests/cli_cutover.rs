@@ -203,8 +203,6 @@ fn make_old_catalog(db: &Path) {
                 artifact_id: id_of("docs/flat.md"),
                 prompt: "keep it current".to_owned(),
                 params: r#"{"entries":[]}"#.to_owned(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 updated_at: "2026-01-01T00:00:00Z".to_owned(),
                 render_template: None,
@@ -212,7 +210,6 @@ fn make_old_catalog(db: &Path) {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: Some("entries".to_owned()),
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -223,8 +220,6 @@ fn make_old_catalog(db: &Path) {
                 prompt: "keep it current".to_owned(),
                 params: r#"{"entries":[{"id":"F-1","next":"ship it"},{"id":"F-2","title":"second"}],"gather_from":"somewhere"}"#
                     .to_owned(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 updated_at: "2026-01-01T00:00:00Z".to_owned(),
                 render_template: None,
@@ -232,7 +227,6 @@ fn make_old_catalog(db: &Path) {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: Some("entries".to_owned()),
-                refreshed_at_commit: None,
             },
         )
         .unwrap();

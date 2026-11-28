@@ -329,8 +329,6 @@ async fn doctor_export_augmentations_does_not_stamp_the_file_behind_a_catalogued
             artifact_id: id.clone(),
             prompt: "p".into(),
             params: "{}".into(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-08-01T00:00:00Z".into(),
             updated_at: "2026-08-01T00:00:00Z".into(),
             render_template: None,
@@ -338,7 +336,6 @@ async fn doctor_export_augmentations_does_not_stamp_the_file_behind_a_catalogued
             append_mode: false,
             history_cap: None,
             entry_collection: None,
-            refreshed_at_commit: None,
         },
     )
     .unwrap();

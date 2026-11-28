@@ -7123,8 +7123,6 @@ kind = "memory"
                 artifact_id: old_id.clone(),
                 prompt: "p".into(),
                 params: "{\"mine\":true}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-08-01T00:00:00Z".into(),
                 updated_at: "2026-08-01T00:00:00Z".into(),
                 render_template: None,
@@ -7132,7 +7130,6 @@ kind = "memory"
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();

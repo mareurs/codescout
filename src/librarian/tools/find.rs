@@ -3658,8 +3658,6 @@ mod tests {
                 artifact_id: "aug".to_string(),
                 prompt: "p".to_string(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -3667,7 +3665,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -3732,8 +3729,6 @@ mod tests {
                 artifact_id: "aug-spec".to_string(),
                 prompt: "p".to_string(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -3741,7 +3736,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -3777,8 +3771,6 @@ mod tests {
                 artifact_id: "rows".to_string(),
                 prompt: "p".to_string(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -3786,7 +3778,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: Some("findings".to_string()),
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -3796,8 +3787,6 @@ mod tests {
                 artifact_id: "prose".to_string(),
                 prompt: "p".to_string(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -3805,7 +3794,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -3842,8 +3830,6 @@ mod tests {
                 artifact_id: "aug".to_string(),
                 prompt: "p".to_string(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -3851,7 +3837,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();

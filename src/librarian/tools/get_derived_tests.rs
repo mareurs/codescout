@@ -414,8 +414,6 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
                 artifact_id: old.clone(),
                 prompt: "Keep updated".to_string(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 2,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -423,7 +421,6 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -481,6 +478,135 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
     assert!(v["latest_event"].is_null(), "{v}");
     assert_eq!(v["freshness"], "unknown", "{v}");
 }
+
+/// The augmentation block of `doc get` holds the standing instruction, the shape fields and the
+/// two timestamps, and nothing the refresh workflow wrote: no `params`, `last_refreshed_at`,
+/// `refresh_count` or `refreshed_at_commit`. A document with no old row has `augmentation: null`
+/// and is read all the same.
+// mutation: put `params`, `last_refreshed_at` or `refresh_count` back into the block.
+#[tokio::test]
+async fn an_augmentation_block_holds_the_prompt_the_shape_fields_and_the_timestamps_only() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/bare.md", "# Bare\n")]);
+    let old = id_at(&root, "docs/plan.md");
+    let ctx = derived_ctx(
+        plain(&root),
+        &[old_row(&old, &root, "docs/plan.md", "Plan A")],
+    );
+    {
+        let cat = ctx.catalog.lock();
+        augmentation::upsert(
+            &cat,
+            &AugmentationRow {
+                artifact_id: old.clone(),
+                prompt: "Keep updated".to_string(),
+                params: r#"{"rows":[]}"#.to_string(),
+                created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                updated_at: "2026-01-03T00:00:00.000Z".to_string(),
+                render_template: None,
+                params_schema: None,
+                append_mode: true,
+                history_cap: Some(10),
+                entry_collection: Some("rows".to_string()),
+            },
+        )
+        .unwrap();
+    }
+
+    let v = got(&ctx, json!({"id": "plan"})).await;
+    let keys: Vec<&str> = v["augmentation"]
+        .as_object()
+        .unwrap_or_else(|| panic!("augmentation is an object: {v}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut want = vec![
+        "append_mode",
+        "created_at",
+        "entry_collection",
+        "history_cap",
+        "params_schema",
+        "prompt",
+        "render_template",
+        "updated_at",
+    ];
+    let mut have = keys.clone();
+    have.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(have, want, "{v}");
+    assert_eq!(v["augmentation"]["prompt"], "Keep updated", "{v}");
+    assert_eq!(v["augmentation"]["entry_collection"], "rows", "{v}");
+    assert_eq!(
+        v["augmentation"]["updated_at"], "2026-01-03T00:00:00.000Z",
+        "{v}"
+    );
+
+    let bare = got(&ctx, json!({"id": "bare"})).await;
+    assert!(bare["augmentation"].is_null(), "{bare}");
+}
+
+/// `provenance.refreshed_at_commit` is the `head_commit` of the newest `reviewed` event and nothing
+/// else: an old augmentation row that still names a commit does not win over it, and a document
+/// with no `reviewed` event has none.
+// mutation: read the old augmentation row's commit before the reviewed event's.
+#[tokio::test]
+async fn provenance_comes_from_the_newest_reviewed_event_only() {
+    use crate::librarian::catalog::event_text::{render_event_section, EventText};
+
+    let event = |id: &str, at: i64, head: &str| EventText {
+        id: id.to_owned(),
+        kind: "reviewed".to_owned(),
+        created_at_ms: at,
+        author: None,
+        anchor_commit: None,
+        head_commit: Some(head.to_owned()),
+        parent: None,
+        resolves: None,
+        source: None,
+        mutates: Vec::new(),
+        payload: json!({"text": id}),
+    };
+    let mut text = String::from("---\ntitle: Notes\n---\n# Notes\n\n## Events\n\n");
+    for e in [event("r-old", 1, "c-old"), event("r-new", 2, "c-new")] {
+        text.push_str(&render_event_section(&e));
+    }
+    let (_tmp, root) = opted_in(&[("docs/notes.md", &text), ("docs/bare.md", "# Bare\n")]);
+    let old = id_at(&root, "docs/notes.md");
+    let ctx = derived_ctx(plain(&root), &[]);
+    {
+        let cat = ctx.catalog.lock();
+        artifact::upsert(&cat, &old_row(&old, &root, "docs/notes.md", "Notes")).unwrap();
+        augmentation::upsert(
+            &cat,
+            &AugmentationRow {
+                artifact_id: old.clone(),
+                prompt: "Keep updated".to_string(),
+                params: "{}".to_string(),
+                created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+            },
+        )
+        .unwrap();
+    }
+
+    let v = got(&ctx, json!({"id": "notes"})).await;
+    assert_eq!(v["provenance"]["refreshed_at_commit"], "c-new", "{v}");
+
+    let bare = got(&ctx, json!({"id": "bare"})).await;
+    assert!(
+        bare["provenance"]["refreshed_at_commit"].is_null(),
+        "{bare}"
+    );
+    assert!(
+        bare["provenance"]["commits_behind_head"].is_null(),
+        "{bare}"
+    );
+}
+
 /// In a worktree session that has forked a main document (a worktree row linked `worktree_of` to
 /// the main row), the main row's hex id reads the worktree's document by the worktree row's id
 /// (E4a-R8). The document is keyless, so the head shows the subject's id (E4c2-R3 (a)).

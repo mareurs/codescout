@@ -134,8 +134,6 @@ mod tests {
             artifact_id: "abc123".into(),
             prompt: "Maintain the T-N table.".into(),
             params: r#"{"observations":[{"id":"T-1"}]}"#.into(),
-            last_refreshed_at: None,
-            refresh_count: 7,
             created_at: "2026-08-01T00:00:00Z".into(),
             updated_at: "2026-08-30T00:00:00Z".into(),
             render_template: Some("{{ observations | length }}".into()),
@@ -143,7 +141,6 @@ mod tests {
             append_mode: true,
             history_cap: Some(20),
             entry_collection: Some("observations".into()),
-            refreshed_at_commit: None,
         }
     }
 

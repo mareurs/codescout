@@ -490,8 +490,6 @@ async fn doctor_export_does_not_create_sidecars_through_a_directory_link_out_of_
             artifact_id: id,
             prompt: "p".into(),
             params: "{}".into(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-08-01T00:00:00Z".into(),
             updated_at: "2026-08-01T00:00:00Z".into(),
             render_template: None,
@@ -499,7 +497,6 @@ async fn doctor_export_does_not_create_sidecars_through_a_directory_link_out_of_
             append_mode: false,
             history_cap: None,
             entry_collection: None,
-            refreshed_at_commit: None,
         },
     )
     .unwrap();
@@ -692,8 +689,6 @@ fn aug_row(id: &str) -> augmentation::AugmentationRow {
         artifact_id: id.into(),
         prompt: "p".into(),
         params: r#"{"keep":"me"}"#.into(),
-        last_refreshed_at: None,
-        refresh_count: 0,
         created_at: "2026-08-01T00:00:00Z".into(),
         updated_at: "2026-08-01T00:00:00Z".into(),
         render_template: None,
@@ -701,7 +696,6 @@ fn aug_row(id: &str) -> augmentation::AugmentationRow {
         append_mode: false,
         history_cap: None,
         entry_collection: None,
-        refreshed_at_commit: None,
     }
 }
 

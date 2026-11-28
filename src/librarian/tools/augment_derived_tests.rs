@@ -290,8 +290,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
             artifact_id: hex.clone(),
             prompt: "Kept.".into(),
             params: "{}".into(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-01-01T00:00:00.000Z".into(),
             updated_at: "2026-01-01T00:00:00.000Z".into(),
             render_template: None,
@@ -299,7 +297,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
             append_mode: false,
             history_cap: None,
             entry_collection: None,
-            refreshed_at_commit: None,
         },
     )
     .unwrap();

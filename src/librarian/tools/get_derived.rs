@@ -44,7 +44,7 @@ pub(super) struct Derived {
     /// `latest_reviewed_at`.
     pub latest_reviewed_at: Option<i64>,
     /// The `head_commit` of the newest `reviewed` event section that carries one: the
-    /// `refreshed_at_commit` of the provenance when the augmentation has none.
+    /// `refreshed_at_commit` of the provenance.
     pub reviewed_head_commit: Option<String>,
     /// The document is superseded: its status is `superseded`, or a `superseded_by` event section
     /// exists anywhere in its history (the old catalog's `has_kind` rule).

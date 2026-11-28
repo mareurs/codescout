@@ -166,6 +166,28 @@ async fn entry_filter_filters_on_status_and_on_a_declared_field() {
 }
 
 #[tokio::test]
+async fn entry_filter_warns_on_a_field_no_entry_has() {
+    let tmp = two_entry_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), README, "collection");
+
+    // A typo'd field is present in no entry: an empty result plus the warning, not a refusal.
+    let out = get(
+        &ctx,
+        json!({"id": id, "entry_filter": {"statuss": {"eq": "open"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["entry_total"], json!(2));
+    assert_eq!(out["entries"].as_array().unwrap().len(), 0, "{out}");
+    assert_eq!(
+        out["filter_warnings"]["unknown_fields"],
+        json!(["statuss"]),
+        "{out}"
+    );
+}
+
+#[tokio::test]
 async fn entry_filter_filters_on_status_since() {
     let tmp = two_entry_project();
     let ctx = mk_ctx(tmp.path());

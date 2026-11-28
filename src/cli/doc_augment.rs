@@ -59,8 +59,8 @@ async fn run_with_ctx(
     let tool_args = build_augment_tool_args(&args)?;
     // Through the dispatcher, which resolves a key in `id`, stamps `doc.augment` (after the key
     // resolves) and names the path the write landed on. Stamping inside `augment::call` would
-    // clobber the outer verb of `audit_doc_refs` and `legibility_scan`, which call it directly
-    // from inside their own `librarian.<action>`-stamped call; the dispatcher is the one place
+    // clobber the outer verb of `audit_doc_refs`, which calls it directly
+    // from inside its own `librarian.<action>`-stamped call; the dispatcher is the one place
     // that stamps for a caller that has no outer verb.
     crate::cli::doc::via_artifact(ctx, "augment", tool_args).await
 }

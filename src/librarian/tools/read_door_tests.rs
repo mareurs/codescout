@@ -485,8 +485,6 @@ fn aug_row(id: &str, params: serde_json::Value) -> augmentation::AugmentationRow
         artifact_id: id.to_string(),
         prompt: "p".to_string(),
         params: params.to_string(),
-        last_refreshed_at: None,
-        refresh_count: 0,
         created_at: "2026-01-01T00:00:00.000Z".to_string(),
         updated_at: "2026-01-01T00:00:00.000Z".to_string(),
         render_template: None,
@@ -494,7 +492,6 @@ fn aug_row(id: &str, params: serde_json::Value) -> augmentation::AugmentationRow
         append_mode: false,
         history_cap: None,
         entry_collection: None,
-        refreshed_at_commit: None,
     }
 }
 

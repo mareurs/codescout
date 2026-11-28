@@ -146,8 +146,6 @@ fn aug(id: &str, params: &str) -> AugmentationRow {
         artifact_id: id.into(),
         prompt: "Track tasks.".into(),
         params: params.into(),
-        last_refreshed_at: None,
-        refresh_count: 0,
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
         render_template: None,
@@ -155,7 +153,6 @@ fn aug(id: &str, params: &str) -> AugmentationRow {
         append_mode: false,
         history_cap: None,
         entry_collection: Some("items".into()),
-        refreshed_at_commit: None,
     }
 }
 

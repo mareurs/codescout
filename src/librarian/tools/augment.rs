@@ -181,8 +181,6 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
             params: existing
                 .as_ref()
                 .map_or_else(|| "{}".to_string(), |e| e.params.clone()),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: now.clone(),
             updated_at: now,
             render_template: a.render_template,
@@ -190,7 +188,6 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
             append_mode: a.append_mode.unwrap_or(false),
             history_cap: a.history_cap.map(|v| v as i64),
             entry_collection: existing.and_then(|e| e.entry_collection),
-            refreshed_at_commit: None,
         },
     )?;
 
@@ -359,8 +356,6 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
                     artifact_id: a.id.clone(),
                     prompt: a.prompt.clone().unwrap_or_else(|| existing.prompt.clone()),
                     params: existing.params.clone(),
-                    last_refreshed_at: existing.last_refreshed_at.clone(),
-                    refresh_count: existing.refresh_count,
                     created_at: existing.created_at.clone(),
                     updated_at: now,
                     render_template: a
@@ -371,7 +366,6 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
                     append_mode: a.append_mode.unwrap_or(existing.append_mode),
                     history_cap: a.history_cap.map(|v| v as i64).or(existing.history_cap),
                     entry_collection: existing.entry_collection.clone(),
-                    refreshed_at_commit: existing.refreshed_at_commit.clone(),
                 },
             )?;
             // The upsert PRESERVED every field this call did not pass, so only the passed ones
@@ -559,8 +553,6 @@ mod tests {
                 artifact_id: "fa0e000000000001".into(),
                 prompt: "p".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-08-01T00:00:00Z".into(),
                 updated_at: "2026-08-01T00:00:00Z".into(),
                 render_template: None,
@@ -568,7 +560,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -654,8 +645,6 @@ mod tests {
                 artifact_id: id.into(),
                 prompt: prompt.into(),
                 params: params.into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00.000Z".into(),
                 updated_at: "2026-01-01T00:00:00.000Z".into(),
                 render_template: None,
@@ -663,7 +652,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: Some("items".into()),
-                refreshed_at_commit: None,
             }
         }
 

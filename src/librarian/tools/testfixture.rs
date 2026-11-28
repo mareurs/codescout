@@ -404,8 +404,6 @@ fn catalog_snapshot_masks_a_time_column_stored_as_text() {
                 artifact_id: row.id.clone(),
                 prompt: "p".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: created_at.into(),
                 updated_at: "2026-01-01T00:00:00.000Z".into(),
                 render_template: None,
@@ -413,7 +411,6 @@ fn catalog_snapshot_masks_a_time_column_stored_as_text() {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();

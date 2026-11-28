@@ -15,8 +15,6 @@ pub struct AugmentationRow {
     pub artifact_id: String,
     pub prompt: String,
     pub params: String, // raw JSON text
-    pub last_refreshed_at: Option<String>,
-    pub refresh_count: i64,
     pub created_at: String,
     pub updated_at: String,
     /// Optional MiniJinja template projecting `params` into a markdown snippet
@@ -32,19 +30,14 @@ pub struct AugmentationRow {
     /// Names the params array whose objects are the tracker's filterable
     /// entry rows (e.g. "failures", "children"). None = not entry-filterable.
     pub entry_collection: Option<String>,
-    /// Server-computed provenance: repo HEAD at the last commit_refresh. None until a
-    /// refresh runs with a resolvable HEAD. Surfaced by doc(get) as
-    /// provenance.refreshed_at_commit; NOT overwritten by re-augment.
-    pub refreshed_at_commit: Option<String>,
 }
 
 pub fn upsert(cat: &Catalog, row: &AugmentationRow) -> Result<()> {
     cat.conn.execute(
         "INSERT INTO artifact_augmentation
-           (artifact_id, prompt, params, last_refreshed_at, refresh_count,
-            created_at, updated_at, render_template, params_schema,
-            append_mode, history_cap, entry_collection, refreshed_at_commit)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+           (artifact_id, prompt, params, created_at, updated_at, render_template,
+            params_schema, append_mode, history_cap, entry_collection)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(artifact_id) DO UPDATE SET
            prompt = excluded.prompt,
            params = excluded.params,
@@ -58,8 +51,6 @@ pub fn upsert(cat: &Catalog, row: &AugmentationRow) -> Result<()> {
             row.artifact_id,
             row.prompt,
             row.params,
-            row.last_refreshed_at,
-            row.refresh_count,
             row.created_at,
             row.updated_at,
             row.render_template,
@@ -67,7 +58,6 @@ pub fn upsert(cat: &Catalog, row: &AugmentationRow) -> Result<()> {
             row.append_mode as i64,
             row.history_cap,
             row.entry_collection,
-            row.refreshed_at_commit,
         ],
     )?;
     Ok(())
@@ -78,9 +68,9 @@ pub fn get(cat: &Catalog, artifact_id: &str) -> Result<Option<AugmentationRow>> 
 }
 
 /// The columns of `artifact_augmentation`, in the order [`row_from_sql`] reads them.
-pub(crate) const AUGMENTATION_COLUMNS: &str = "artifact_id, prompt, params, last_refreshed_at, \
-     refresh_count, created_at, updated_at, render_template, params_schema, append_mode, \
-     history_cap, entry_collection, refreshed_at_commit";
+pub(crate) const AUGMENTATION_COLUMNS: &str =
+    "artifact_id, prompt, params, created_at, updated_at, \
+     render_template, params_schema, append_mode, history_cap, entry_collection";
 
 /// `get` against a bare connection, for callers that hold one rather than a `Catalog` —
 /// notably `doctor`'s scan family, whose functions all take `&rusqlite::Connection`.
@@ -100,16 +90,13 @@ pub(crate) fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Augmenta
         artifact_id: row.get(0)?,
         prompt: row.get(1)?,
         params: row.get(2)?,
-        last_refreshed_at: row.get(3)?,
-        refresh_count: row.get(4)?,
-        created_at: row.get(5)?,
-        updated_at: row.get(6)?,
-        render_template: row.get(7)?,
-        params_schema: row.get(8)?,
-        append_mode: row.get::<_, i64>(9).map(|v| v != 0)?,
-        history_cap: row.get(10)?,
-        entry_collection: row.get(11)?,
-        refreshed_at_commit: row.get(12)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
+        render_template: row.get(5)?,
+        params_schema: row.get(6)?,
+        append_mode: row.get::<_, i64>(7).map(|v| v != 0)?,
+        history_cap: row.get(8)?,
+        entry_collection: row.get(9)?,
     })
 }
 
@@ -1341,8 +1328,7 @@ pub(crate) fn splice_pending_section(
 }
 
 /// Today as `YYYY-MM-DD`, UTC. `chrono` is already a workspace dependency and this
-/// exact format is already used elsewhere in this module tree (`tools/update.rs`,
-/// `tools/legibility_scan/mod.rs`) — a hand-rolled civil-date formatter here would be
+/// exact format is already used elsewhere in this module tree (`tools/update.rs`) — a hand-rolled civil-date formatter here would be
 /// exactly the duplication that drifts.
 fn today_iso() -> String {
     chrono::Utc::now().format("%Y-%m-%d").to_string()
@@ -1535,133 +1521,6 @@ pub(crate) fn body_claimed_indices(body: &str, id_prefix: &str) -> std::collecti
         .collect()
 }
 
-/// The subset of [`body_claimed_indices`] anchored in an **index-table row**
-/// (`| F-12 | … |`), excluding headings.
-///
-/// This is the set that answers *"does this body render a snapshot of `params`?"*.
-/// [`body_claimed_indices`] deliberately answers a different question — *"which
-/// ids does the body claim?"* — for which a heading counts every bit as much as a
-/// row, because it is what stops [`append_entry`] reissuing an id the body already
-/// uses. Merging the two is what made [`body_keeps_snapshot`] unable to tell a
-/// table from a set of section headings.
-///
-/// The distinction matters in both directions, and it is asymmetric:
-///
-/// - **Headings-only body** (`tool-usage-patterns`: 32 defining headings, 0 rows)
-///   — heading coverage cleared the majority gate, and the caller was told to add
-///   a row to a table that does not exist. There is no snapshot to be behind.
-/// - **Headings masking a lagging table** (`prompt-hamsa-audit-log`: every params
-///   id has a heading, the table has fewer rows) — the gate passed, but
-///   `claimed.difference(in_body)` came out *empty* because the headings filled
-///   the holes the rows left, so the check went silent on a genuine lag. This is
-///   the worse half: a false negative that looks like health.
-///
-/// Nothing is lost by excluding headings here. Whether an entry has a citable
-/// `## <ID> — <title>` heading is `undefined_in_body_note`'s question, it is not
-/// gated on [`body_keeps_snapshot`], and it fires independently.
-pub(crate) fn body_snapshot_row_indices(
-    body: &str,
-    id_prefix: &str,
-) -> std::collections::BTreeSet<u64> {
-    let esc = regex::escape(id_prefix);
-    // Same anchors and same wrapper tolerance as `body_claimed_indices`, minus
-    // the `#{1,6}` heading alternation. Keep the two regexes in step.
-    let Ok(re) = regex::Regex::new(&format!(r"(?m)^\|[ \t]*[`*\[]*{esc}-(\d+)\b")) else {
-        return Default::default();
-    };
-    re.captures_iter(body)
-        .filter_map(|c| c[1].parse::<u64>().ok())
-        .collect()
-}
-
-/// [`body_snapshot_row_indices`], narrowed to the artifact's DECLARED snapshot block
-/// when it declares one.
-///
-/// Takes the whole document rather than a body slice because it needs both halves —
-/// the frontmatter to read [`SNAPSHOT_ANCHOR_KEY`], the body to locate the block —
-/// and all three consumers already hold the file exactly as `read_to_string` returned
-/// it, so this costs no caller an extra read.
-///
-/// **An absent, drifted or ambiguous anchor falls back to the whole-document scan**,
-/// byte for byte today's behaviour. That is the asymmetry
-/// `docs/issues/archive/2026-09-12-body-snapshot-row-indices-counts-rows-from-unrelated-tables.md`
-/// already names: a **read** may fall back, a **write** may not — which is why
-/// no write guesses a block on the same input.
-///
-/// **Measured 2026-09-14 before wiring, and the population is why the fallback is a
-/// ruling rather than a compromise.** Of 13 params-backed ledgers in this repo, **4**
-/// pass [`body_keeps_snapshot`] — `prompt-hamsa-audit-log` (39/39),
-/// `windows-platform-support` (35/35), `2026-08-16-iron-law-gate-firing-audit` (8/8)
-/// and `open-issue-work-queue` (77/77). Of those four, exactly **one** anchors its ids
-/// in more than one table, and it is the one that declares. For the other three the
-/// block IS the document, so both readings agree by construction. The two defaults the
-/// bug file weighed therefore differ on **zero** files: absent-⇒-whole-body changes
-/// nothing anywhere, while absent-⇒-no-block would silence three working advisories to
-/// fix nothing observable. Re-derive before citing — the catalog is gitignored.
-pub(crate) fn snapshot_rows_in_declared_block(
-    doc: &str,
-    id_prefix: &str,
-) -> std::collections::BTreeSet<u64> {
-    let whole = || body_snapshot_row_indices(doc, id_prefix);
-    let Ok((fm, _)) = crate::librarian::frontmatter::parse(doc) else {
-        return whole();
-    };
-    let Some(anchor) = declared_snapshot_anchor(fm.as_ref()) else {
-        return whole();
-    };
-    let Some((start, end)) = snapshot_block_range(doc, &anchor) else {
-        return whole();
-    };
-    // Feed the primitive the block alone. Re-running the same regex over a slice keeps
-    // ONE definition of what a snapshot row looks like; a second regex scoped by line
-    // number would be a copy free to drift from it.
-    let block = doc
-        .lines()
-        .skip(start)
-        .take(end - start + 1)
-        .collect::<Vec<_>>()
-        .join("\n");
-    body_snapshot_row_indices(&block, id_prefix)
-}
-
-/// Every `<id_prefix>-N` index an artifact's markdown body **defines as a citable
-/// token** — a heading of the shape `## <ID> — <title>`, and nothing else.
-///
-/// The narrower twin of [`body_claimed_indices`], and the two are *supposed* to
-/// disagree. `body_claimed_indices` answers "is this number taken", where an index
-/// row is valid evidence and over-counting is safe. This answers "can anything cite
-/// this entry", where a row is worth nothing: `link_scan`'s resolver binds a token to
-/// a defining heading, so a row-only entry is uncitable no matter how visible it is
-/// in the rendered table.
-///
-/// Conflating the two is the defect this exists to close. The drift advisories built
-/// on `body_claimed_indices` are satisfied by a row, so they fall silent at exactly
-/// the point where citations break — an entry reads as fully written while every
-/// reference to it resolves to nothing, forever, with nothing reporting it.
-/// Measured 2026-08-18: ten row-only `A-N` entries with 25 dead cross-file citations,
-/// and a params-rendered ledger with **zero** `BL-N` definitions against 117.
-/// See `docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md`.
-///
-/// **Delegates to `link_scan::extract` on purpose — do not inline a regex here.**
-/// One definition rule in the codebase is the whole point. A second hand-copied
-/// approximation is the mechanism behind this bug, U-22 and U-44 alike: the rule
-/// changed in one place and the copy kept answering the old way. Delegating also
-/// buys the cmark-accurate cases a line regex gets wrong — fenced blocks, code-first
-/// headings, setext headings, frontmatter.
-///
-/// An **empty** set does not mean the body is broken: a params-canonical ledger that
-/// renders its index from `params` defines no token by construction, and that is a
-/// legitimate design. Callers must treat empty as "this ledger defines nothing" and
-/// not report per-entry breakage on every write.
-pub(crate) fn body_defined_indices(body: &str, id_prefix: &str) -> std::collections::BTreeSet<u64> {
-    let want = format!("{id_prefix}-");
-    crate::librarian::tools::link_scan::extract::extract(body)
-        .definitions
-        .into_iter()
-        .filter_map(|d| d.token.strip_prefix(&want)?.parse::<u64>().ok())
-        .collect()
-}
-
 /// The heading level this ledger already uses for its `<id_prefix>-N` entry sections.
 ///
 /// `None` when the body line-anchors no such heading: a params-only tracker, an index of
@@ -1690,67 +1549,6 @@ pub(crate) fn body_entry_heading_level(body: &str, id_prefix: &str) -> Option<us
         .into_iter()
         .max_by_key(|&(level, n)| (n, std::cmp::Reverse(level)))
         .map(|(level, _)| level)
-}
-
-/// Does this body actually MAINTAIN a snapshot of `params`, or does it merely
-/// mention a few ids in passing?
-///
-/// A non-empty [`body_claimed_indices`] is not enough on its own. A tracker can
-/// be **params-canonical by design** — rows live in `params`, the body carries
-/// narrative only for the entries that need more than a row — and still
-/// line-anchor a handful of ids incidentally: the first cell of an unrelated
-/// table (`| PV-25 | rule … |`), or a `### PV-2 —` write-up. Treating those as a
-/// lagging snapshot nags a tracker whose author deliberately kept the rows out
-/// of the file.
-///
-/// The discriminator is **majority coverage**: a snapshot that fell behind still
-/// carries most of its rows, because it is appended to and lags at the tail; a
-/// document that mentions ids carries a small minority, scattered.
-///
-/// Measured across the 13 snapshot-bearing trackers on the authoring machine,
-/// the two populations are bimodal and do not overlap:
-///
-/// | coverage | shape | what it was |
-/// |---|---|---|
-/// | 100% | contiguous prefix | 11 maintained snapshots, in sync |
-/// | 61% | contiguous prefix `1..14` | `prompt-hamsa-audit-log.md` — a real lag, caught |
-/// | 21% | scattered, holes throughout | `provenance-subsystem.md` — params-canonical, a false positive |
-///
-/// Fails safe: a genuinely maintained snapshot that has fallen more than half
-/// behind goes unreported, which is a smaller harm than telling every
-/// params-canonical tracker it is broken on every write.
-///
-/// # The input narrowed on 2026-08-28 — read the table above as history
-///
-/// Those three coverage figures were measured against [`body_claimed_indices`],
-/// which counts **headings and index rows alike**. Every caller now passes
-/// [`body_snapshot_row_indices`] instead, so the percentages a live run produces
-/// are not the ones tabulated above. The row is kept because it is what justifies
-/// the majority threshold, and that reasoning still holds — but do not re-derive
-/// today's numbers from it.
-///
-/// The threshold was never the defect. Coverage counted from the wide set is
-/// simply the wrong *question*, and it failed in both directions at once:
-///
-/// - **False positive** — `tool-usage-patterns`, 32 defining headings and **0**
-///   table rows, scored 100% and was told on every append that its rendered
-///   table had fallen behind. It has no table.
-/// - **False negative, the worse one** — `prompt-hamsa-audit-log`, where every
-///   params id has a heading and the table has fewer rows. Coverage was 100%, the
-///   gate passed, and then `claimed.difference(in_body)` came out *empty* because
-///   the headings filled the holes the rows left. A real lag reported as health.
-///
-/// Note that those two sit on **opposite sides of every threshold**, which is the
-/// evidence that no tuning could have separated them.
-/// See `docs/issues/archive/2026-08-28-body-keeps-snapshot-counts-headings-as-a-table.md`.
-pub(crate) fn body_keeps_snapshot(
-    claimed: &std::collections::BTreeSet<u64>,
-    in_body: &std::collections::BTreeSet<u64>,
-) -> bool {
-    if claimed.is_empty() || in_body.is_empty() {
-        return false;
-    }
-    claimed.intersection(in_body).count() * 2 > claimed.len()
 }
 
 #[cfg(test)]
@@ -1827,8 +1625,6 @@ mod tests {
             artifact_id: artifact_id.to_string(),
             prompt: "test prompt".to_string(),
             params: "{}".to_string(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-01-01T00:00:00.000Z".to_string(),
             updated_at: "2026-01-01T00:00:00.000Z".to_string(),
             render_template: None,
@@ -1836,7 +1632,6 @@ mod tests {
             append_mode: false,
             history_cap: None,
             entry_collection: None,
-            refreshed_at_commit: None,
         }
     }
 
@@ -1848,7 +1643,6 @@ mod tests {
         let row = get(&cat, "art1").unwrap().expect("row should exist");
         assert_eq!(row.artifact_id, "art1");
         assert_eq!(row.prompt, "test prompt");
-        assert_eq!(row.refresh_count, 0);
     }
 
     // ---- a file this module writes keeps its artifact row current --------------------------
@@ -2223,7 +2017,50 @@ mod tests {
         upsert(&cat, &updated).unwrap();
         let row = get(&cat, "art1").unwrap().unwrap();
         assert_eq!(row.prompt, "New prompt");
-        assert_eq!(row.refresh_count, 0);
+    }
+
+    /// `upsert` writes the ten columns of `AugmentationRow` and names no other: a row it inserts
+    /// carries the defaults of the three bookkeeping columns the table still has, and a conflict
+    /// leaves whatever those columns hold.
+    // pins the new shape of the SQL; the row has no field to write them from.
+    #[test]
+    fn upsert_names_the_ten_row_columns_and_no_bookkeeping_column() {
+        let cat = Catalog::open_in_memory().unwrap();
+        art_upsert(&cat, &sample_art("art1")).unwrap();
+        let bookkeeping = || -> (Option<String>, i64, Option<String>) {
+            cat.conn
+                .query_row(
+                    "SELECT last_refreshed_at, refresh_count, refreshed_at_commit \
+                     FROM artifact_augmentation WHERE artifact_id = 'art1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
+        };
+
+        upsert(&cat, &aug("art1")).unwrap();
+        assert_eq!(bookkeeping(), (None, 0, None));
+
+        cat.conn
+            .execute(
+                "UPDATE artifact_augmentation SET last_refreshed_at = '2026-01-02T00:00:00.000Z', \
+                 refresh_count = 4, refreshed_at_commit = 'c1' WHERE artifact_id = 'art1'",
+                [],
+            )
+            .unwrap();
+        let mut updated = aug("art1");
+        updated.prompt = "New prompt".to_string();
+        upsert(&cat, &updated).unwrap();
+
+        assert_eq!(get(&cat, "art1").unwrap().unwrap().prompt, "New prompt");
+        assert_eq!(
+            bookkeeping(),
+            (
+                Some("2026-01-02T00:00:00.000Z".to_string()),
+                4,
+                Some("c1".to_string())
+            )
+        );
     }
 
     #[test]
@@ -2293,8 +2130,6 @@ mod tests {
                 artifact_id: "ec-art".into(),
                 prompt: "p".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-05-28T00:00:00.000Z".into(),
                 updated_at: "2026-05-28T00:00:00.000Z".into(),
                 render_template: None,
@@ -2302,7 +2137,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: Some("failures".into()),
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -2320,147 +2154,6 @@ mod tests {
         assert_eq!(
             body_claimed_indices(body, "F"),
             [3, 4, 5, 7].into_iter().collect()
-        );
-    }
-
-    /// The split that `body_claimed_indices` above deliberately does not make.
-    /// Same body, same wrapper tolerance, but headings drop out — because a
-    /// heading is an entry, not a row in a rendered snapshot.
-    #[test]
-    fn body_snapshot_row_indices_reads_rows_and_ignores_headings() {
-        let body =
-            "## F-3 — a\n\n| ID | x |\n| `F-7` | y |\n###### **F-5** z\n| [F-4](#f-4) | w |\n";
-        assert_eq!(
-            body_claimed_indices(body, "F"),
-            [3, 4, 5, 7].into_iter().collect(),
-            "precondition: the wide reading still sees all four"
-        );
-        assert_eq!(
-            body_snapshot_row_indices(body, "F"),
-            [4, 7].into_iter().collect(),
-            "only the two `|`-anchored rows are snapshot rows"
-        );
-    }
-
-    /// A body of nothing but entry sections renders no snapshot at all, and
-    /// the empty set is what makes `body_keeps_snapshot` return false for it.
-    /// This is the `tool-usage-patterns` shape: 32 headings, 0 rows.
-    #[test]
-    fn body_snapshot_row_indices_is_empty_for_a_headings_only_body() {
-        let body = "# T\n\n## F-1 — a\nprose\n\n### F-2 — b\nprose\n\n#### F-3 — c\nprose\n";
-        assert!(!body_claimed_indices(body, "F").is_empty());
-        assert!(
-            body_snapshot_row_indices(body, "F").is_empty(),
-            "no `|` row anchors, so there is no table to fall behind"
-        );
-    }
-
-    /// The narrowing itself: a declared anchor confines the set to ITS block, so a
-    /// `PREFIX-N` row sitting in an unrelated table further down is not a snapshot
-    /// row. This is `20159deb3f4d4c09` /
-    /// `docs/issues/archive/2026-09-12-body-snapshot-row-indices-counts-rows-from-unrelated-tables.md`.
-    ///
-    /// **The first assertion is the control and it is what makes the second one
-    /// evidence.** Without it, a fixture whose second table simply failed to match
-    /// would satisfy the narrowing assertion while the narrowing did nothing —
-    /// § *Testing Discipline*'s "a broken world produces the same result".
-    ///
-    /// Fixture detail that is load-bearing: `| A-9 | z |` lives under a DIFFERENT
-    /// header (`| Other | T |`) separated by a blank line. Move it adjacent to the
-    /// first table and the contiguity walk swallows it legitimately, leaving this
-    /// test green and no longer discriminating.
-    ///
-    /// Mutation that reds here and nowhere else: pass `doc` instead of the sliced
-    /// `block` to `body_snapshot_row_indices`.
-    #[test]
-    fn snapshot_rows_in_declared_block_cannot_reach_an_unrelated_table() {
-        let doc = "---\nkind: tracker\nsnapshot_anchor: '| ID | X |'\n---\n\n\
-                   | ID | X |\n|----|---|\n| A-1 | a |\n| A-2 | b |\n\n\
-                   prose\n\n| Other | T |\n|---|---|\n| A-9 | z |\n";
-        assert_eq!(
-            body_snapshot_row_indices(doc, "A"),
-            [1, 2, 9].into_iter().collect(),
-            "precondition: the un-narrowed scan DOES reach the second table — without \
-             this the assertion below would pass on a fixture that never had a stray"
-        );
-        assert_eq!(
-            snapshot_rows_in_declared_block(doc, "A"),
-            [1, 2].into_iter().collect(),
-            "the declared block stops at the blank line; A-9 is in another table"
-        );
-    }
-
-    /// The ruling, pinned as a test: **an artifact that declares no anchor keeps
-    /// today's whole-document behaviour**, byte for byte.
-    ///
-    /// Measured 2026-09-14 over this repo's 13 params-backed ledgers, 4 of which pass
-    /// `body_keeps_snapshot`: exactly one of those four anchors ids in more than one
-    /// table, and it declares. So the rejected alternative (absent ⇒ no block) would
-    /// have silenced three working advisories — `prompt-hamsa-audit-log`,
-    /// `windows-platform-support`, `2026-08-16-iron-law-gate-firing-audit` — to fix
-    /// nothing observable.
-    ///
-    /// Mutation that reds here and nowhere else: return `Default::default()` from the
-    /// `declared_snapshot_anchor` `None` arm instead of `whole()`.
-    #[test]
-    fn snapshot_rows_in_declared_block_without_an_anchor_scans_the_whole_document() {
-        let doc = "---\nkind: tracker\n---\n\n\
-                   | ID | X |\n|----|---|\n| A-1 | a |\n\nprose\n\n\
-                   | Other | T |\n|---|---|\n| A-9 | z |\n";
-        assert_eq!(
-            snapshot_rows_in_declared_block(doc, "A"),
-            body_snapshot_row_indices(doc, "A"),
-            "no declaration means no narrowing — identical to the primitive, not empty"
-        );
-        assert_eq!(
-            snapshot_rows_in_declared_block(doc, "A"),
-            [1, 9].into_iter().collect(),
-            "and the un-narrowed set is genuinely wider than one table, so the \
-             equality above is not two empties agreeing"
-        );
-        assert_eq!(
-            snapshot_rows_in_declared_block("| A-1 | a |\n", "A"),
-            [1].into_iter().collect(),
-            "a document with no frontmatter block at all falls back too, rather than \
-             failing to parse into an empty set"
-        );
-    }
-
-    /// A declaration the body no longer answers to — drifted, or ambiguous — falls
-    /// back to the whole document rather than reporting an empty snapshot.
-    ///
-    /// This is the READ half of the asymmetry the bug file names: a read may fall
-    /// back, a write may not. A write declines the same input,
-    /// because guessing a block to SPLICE into is unrecoverable in a way guessing a block to
-    /// COUNT is not.
-    ///
-    /// Mutation that reds here and nowhere else: return `Default::default()` from the
-    /// `snapshot_block_range` `None` arm instead of `whole()`.
-    #[test]
-    fn snapshot_rows_in_declared_block_falls_back_when_the_anchor_does_not_identify_one() {
-        let drifted = "---\nkind: tracker\nsnapshot_anchor: '| Gone | Y |'\n---\n\n\
-                       | ID | X |\n|----|---|\n| A-1 | a |\n";
-        assert_eq!(
-            snapshot_rows_in_declared_block(drifted, "A"),
-            [1].into_iter().collect(),
-            "an anchor matching no line is a stale declaration, not an empty table"
-        );
-
-        // Two lines answer to this anchor, so `snapshot_block_range` refuses. The
-        // read must still report what it can see rather than going silent.
-        let ambiguous = "---\nkind: tracker\nsnapshot_anchor: '| ID | X |'\n---\n\n\
-                         | ID | X |\n|----|---|\n| A-1 | a |\n\nprose\n\n\
-                         | ID | X |\n|----|---|\n| A-9 | z |\n";
-        assert_eq!(
-            snapshot_block_range(ambiguous, "| ID | X |"),
-            None,
-            "precondition: the range walk genuinely refuses this input"
-        );
-        assert_eq!(
-            snapshot_rows_in_declared_block(ambiguous, "A"),
-            [1, 9].into_iter().collect(),
-            "an ambiguous anchor falls back to the wide read — the pre-fix behaviour, \
-             which is a false negative and never a false silence"
         );
     }
 
@@ -2561,64 +2254,6 @@ mod tests {
             parse("---\nkind: tracker\n---\n\nbody\n"),
             None,
             "no key at all is the CORRECT state for most trackers"
-        );
-    }
-
-    #[test]
-    fn an_index_row_without_a_heading_is_claimed_but_not_defined() {
-        // The bug, on the exact fixture the test above pins. Four ids are CLAIMED,
-        // so the drift advisory stays quiet about all four; only ONE is DEFINED, so
-        // citations of the other three resolve to nothing, forever, with nothing
-        // reporting it. `F-7` and `F-4` are table rows; `F-5` is a heading with no
-        // ` — title`, which link_scan reads as a section ABOUT F-5 rather than a
-        // definition of it.
-        //
-        // Mutation check: make body_defined_indices accept rows and this goes red
-        // while body_claimed_indices_reads_headings_and_index_rows stays green.
-        // That pair is the whole point — the two predicates answer different
-        // questions and must be allowed to disagree.
-        let body =
-            "## F-3 — a\n\n| ID | x |\n| `F-7` | y |\n###### **F-5** z\n| [F-4](#f-4) | w |\n";
-        assert_eq!(
-            body_claimed_indices(body, "F"),
-            [3, 4, 5, 7].into_iter().collect()
-        );
-        assert_eq!(body_defined_indices(body, "F"), [3].into_iter().collect());
-    }
-
-    #[test]
-    fn defined_indices_delegate_to_link_scans_own_definition_rule() {
-        // NOT a re-implementation: body_defined_indices calls link_scan's `extract`,
-        // so every case below is already pinned by that module's own tests
-        // (heading_without_dash_separator_does_not_define, code_first_heading_does_not_define,
-        // fenced_blocks_are_skipped_inline_code_is_scanned).
-        //
-        // This test exists so that a later "optimisation" swapping the call for a
-        // local regex has to reproduce all of them. Re-approximating the rule in a
-        // second place is exactly how the two predicates drifted apart to begin
-        // with — a hand-copied predicate is the mechanism behind U-22 and U-44 too.
-        let body = concat!(
-            "## A-1 — defined\n",
-            "## A-2\n",
-            "### `A-3` — code-first\n",
-            "```\n## A-4 — inside a fence\n```\n",
-            "| A-5 | table row |\n",
-        );
-        assert_eq!(body_defined_indices(body, "A"), [1].into_iter().collect());
-    }
-
-    #[test]
-    fn body_defined_indices_is_empty_when_the_body_defines_nothing() {
-        // A params-rendered index defines NO token — measured 2026-08-18: zero BL-N
-        // definitions repo-wide against 117 cross-file citations. So "0 defined
-        // alongside N claimed" is a whole legitimate ledger shape, not per-entry
-        // breakage, and any advisory built on this predicate must not fire blanket
-        // on every write to such a tracker.
-        let body = "# Queue\n\n| ID | task |\n|---|---|\n| BL-1 | a |\n| BL-2 | b |\n";
-        assert!(body_defined_indices(body, "BL").is_empty());
-        assert_eq!(
-            body_claimed_indices(body, "BL"),
-            [1, 2].into_iter().collect()
         );
     }
 

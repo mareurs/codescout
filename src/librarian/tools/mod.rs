@@ -196,7 +196,7 @@ pub(crate) fn derived_checkout(
 }
 
 /// The old-catalog row of a tracker `id`, found by `find` as `item`, as the id the scan reads and
-/// writes: the scans that call this (`legibility_scan`, `audit_doc_refs`) read and write the
+/// writes: the scan that calls this (`audit_doc_refs`) reads and writes the
 /// tracker's augmentation, which lives in the old catalog.
 ///
 /// `id` when the old catalog holds its row. Otherwise, on a checkout whose old-catalog rows are

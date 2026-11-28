@@ -93,7 +93,6 @@ pub fn archetypes() -> Value {
         archetype_audit_issues(),
         archetype_task_list(),
         archetype_reflective(),
-        archetype_goal(),
         archetype_constitution(),
     ])
 }
@@ -132,7 +131,7 @@ fn archetype_deployment_state() -> Value {
         },
         "render_template_example": "**Flag:** `{{ flag_name }}`  \n\n| env | enabled | since |\n|-----|:-------:|-------|\n{% for env, s in envs|items %}| {{ env }} | {{ \"✅\" if s.enabled else \"❌\" }} | {{ s.since or \"—\" }} |\n{% endfor %}\n_Last changed: {{ last_changed_commit or \"—\" }}_",
         "body_skeleton": "## Why this flag exists\n\n_Brief: what the flag controls, who owns it._\n\n## Rollout plan\n\n_Steps and gates._\n\n## History\n\n_Append dated session blocks: ### YYYY-MM-DD — <event>_",
-        "prompt_template": "This tracker is the source of truth for feature flag `<NAME>`'s rollout — read the env table above before relying on the flag. To act: if your target env shows `enabled: false`, the flag is not live there; `since` shows how long the current state has held. To maintain (refresh only): pull current values from settings files via `gather_from: file`; when envs disagree with the deployed commit (`gather_from: git_log`), prefer the most recent commit-derived value and note the divergence in body history; keep params strictly mechanical — narrative belongs in body."
+        "prompt_template": "This tracker is the source of truth for feature flag `<NAME>`'s rollout — read the env table above before relying on the flag. To act: if your target env shows `enabled: false`, the flag is not live there; `since` shows how long the current state has held. To maintain: when the env table disagrees with the deployed commit, prefer the most recent commit-derived value and note the divergence in body history; keep entries strictly mechanical — narrative belongs in body."
     })
 }
 
@@ -170,7 +169,7 @@ fn archetype_failure_table() -> Value {
         },
         "render_template_example": "**Suite:** `{{ suite }}` — {{ failures|selectattr(\"status\",\"equalto\",\"fail\")|list|length }} failing / {{ failures|length }} total\n\n| id | status | owner | last seen | notes |\n|----|--------|-------|-----------|-------|\n{% for f in failures %}| {{ f.id }} | {{ f.status }} | {{ f.owner or \"—\" }} | {{ f.last_seen or \"—\" }} | {{ f.notes or \"\" }} |\n{% endfor %}",
         "body_skeleton": "## Suite methodology\n\n_What the suite tests, how it runs, where results live._\n\n## F-N — <title>\n\n_One section per failure, and NOT optional: this heading is the only thing that makes `F-N` citable — a token binds only to `## <ID> — <title>` and a params row or a rendered table defines nothing. The render_template table is a reading surface in librarian(context), never a definition._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "Maintain the F-N failure list. After each suite run (gather_from: file pointing at the latest junit/json report), update each failure's status, last_seen, and notes. Add new F-N entries for new failures (next free integer). Never delete an entry — mark fixed entries as pass with a notes line citing the commit. Body holds methodology and per-failure deep dives."
+        "prompt_template": "Maintain the F-N failure list. After each suite run (read the latest junit/json report), update each failure's status, last_seen, and notes. Add new F-N entries for new failures (next free integer). Never delete an entry — mark fixed entries as pass with a notes line citing the commit. Body holds methodology and per-failure deep dives."
     })
 }
 
@@ -208,7 +207,7 @@ fn archetype_metric_baseline() -> Value {
         },
         "render_template_example": "**Baseline** ({{ baseline.captured }}): {% for k, v in baseline|items %}{% if k != 'captured' %}{{ k }}={{ v }} {% endif %}{% endfor %}\n**Current**  ({{ current.captured }}):  {% for k, v in current|items %}{% if k != 'captured' %}{{ k }}={{ v }} {% endif %}{% endfor %}\n\n## Sessions\n{% for s in sessions %}- **{{ s.date }} — {{ s.label }}**: {% for k, v in s.deltas|items %}{{ k }}={{ v }} {% endfor %}\n{% endfor %}",
         "body_skeleton": "## What we're measuring\n\n_Metrics, dataset, harness._\n\n## Method log\n\n_Append per-session writeups: why we ran this trial, what we changed, what we learned._\n\n### YYYY-MM-DD — <session label>",
-        "prompt_template": "Maintain baseline + current metrics + per-session deltas. After each benchmark run (gather_from: file pointing at metrics JSON), update `current` and append a session entry. Don't move `baseline` unless an explicit re-baselining is decided in body. Narrative (why we ran this, what we learned) lives in body, not params."
+        "prompt_template": "Maintain baseline + current metrics + per-session deltas. After each benchmark run (read the metrics JSON), update `current` and append a session entry. Don't move `baseline` unless an explicit re-baselining is decided in body. Narrative (why we ran this, what we learned) lives in body, not params."
     })
 }
 
@@ -268,12 +267,12 @@ fn archetype_task_list() -> Value {
         "params_shape_example": {
             "phases": [
                 { "n": 1, "title": "render_template + params_schema", "status": "code-complete" },
-                { "n": 2, "title": "refresh_stale tool",              "status": "open" }
+                { "n": 2, "title": "export tool",              "status": "open" }
             ],
             "tasks": [
                 { "id": "T-1", "task": "Merge feat branch",      "status": "done", "phase": 0 },
                 { "id": "T-2", "task": "Schema v4 columns",      "status": "done", "phase": 1 },
-                { "id": "T-9", "task": "refresh_stale design",   "status": "open", "phase": 2 }
+                { "id": "T-9", "task": "export design",   "status": "open", "phase": 2 }
             ]
         },
         "params_schema_example": {
@@ -310,14 +309,14 @@ fn archetype_task_list() -> Value {
         },
         "render_template_example": "## Phase status\n\n| Phase | Title | Status |\n|------:|-------|--------|\n{% for p in phases %}| {{ p.n }} | {{ p.title }} | {{ p.status }} |\n{% endfor %}\n## Tasks\n\n| ID | Task | Status | Phase |\n|---:|------|--------|------:|\n{% for t in tasks %}| {{ t.id }} | {{ t.task }} | {{ t.status }} | {{ t.phase if t.phase is defined else \"—\" }} |\n{% endfor %}",
         "body_skeleton": "## Why this initiative exists\n\n_Brief context._\n\n## Phase descriptions\n\n_For each phase: Why / Shape / Open questions / Acceptance._\n\n## T-N — <title>\n\n_One section per task. This heading is the only thing that makes `T-N` citable — a token binds only to `## <ID> — <title>`, and neither a params row nor the rendered table above defines one. A task list whose entries live only in rows has entries nothing can ever reference._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "Maintain the phase + task tables. Mark tasks done as commits land (gather_from: git_log filtered by relevant paths). Add new tasks under the right phase as scope expands. Don't delete completed tasks — they're part of the record. Phase descriptions live in body, individual task one-liners stay in params — but every task also gets its own `## T-N — <title>` section, which is what makes it citable."
+        "prompt_template": "Maintain the phase + task tables. Mark tasks done as commits land (read the git log filtered by relevant paths). Add new tasks under the right phase as scope expands. Don't delete completed tasks — they're part of the record. Phase descriptions live in body, individual task one-liners stay in params — but every task also gets its own `## T-N — <title>` section, which is what makes it citable."
     })
 }
 
 fn archetype_reflective() -> Value {
     json!({
         "name": "reflective",
-        "when_to_use": "Design brainstorm, decision log, options-being-weighed document. Content requires JUDGMENT, not gathering. Examples: 'plan-lifecycle-tracking', 'heuristic-code-analysis', 'agent-memory-research'. Keep params minimal or empty — the body IS the tracker.",
+        "when_to_use": "Design brainstorm, decision log, options-being-weighed document. Content requires JUDGMENT, not mechanical state. Examples: 'plan-lifecycle-tracking', 'heuristic-code-analysis', 'agent-memory-research'. Keep params minimal or empty — the body IS the tracker.",
         "params_shape_example": {
             "status": "scoping",
             "started": "2026-04-21"
@@ -331,105 +330,7 @@ fn archetype_reflective() -> Value {
         },
         "render_template_example": "_**Status:** {{ status or \"scoping\" }}{% if started %} — **Started:** {{ started }}{% endif %}_",
         "body_skeleton": "## Why this exists\n\n_The problem we're scoping._\n\n## Options being weighed\n\n- **Option A** — ...\n- **Option B** — ...\n\n## Anti-goals\n\n_What we're explicitly NOT trying to solve._\n\n## Decision deferred / made\n\n_If decided: when, by whom, why. If deferred: under what conditions we'd revisit._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
-        "prompt_template": "This is a reflective tracker — prose-driven, not state-driven. On refresh, do NOT rewrite body sections; only update the lightweight status line in params if the user explicitly changes status. New options or decisions go in body via append. Augmentation refresh should be rare — most updates here are human edits."
-    })
-}
-
-// Phase 1 — per-archetype reconciliation clauses. These are the strings the LLM
-// reads from rule 1 of the augmentation prompt.
-//
-// Edit here, NOT inline in `archetype_goal()`'s prompt JSON.
-
-fn archetype_goal() -> Value {
-    json!({
-        "name": "goal",
-        "when_to_use": "Tracking an outcome-stated objective whose completion depends on a named criterion and on aggregated state of sibling/child artifacts. Use when the work has a definable 'done' line, decomposes into typed sub-trackers (tests, tasks, metrics, audits), and survives across sessions. Examples: 'all flaky tests resolved + suite green for 3 runs', 'retrieval P@5 reaches 0.20 on benchmark X', 'plan-lifecycle subsystem ships behind feature flag'. Not for: open-ended research (use `reflective`), single-metric tracking (use `metric_baseline`), bare task lists with no completion semantics (use `task_list`), goals with fewer than 2 child sub-trackers (the container archetype's job is aggregation — without 2+ children to aggregate, use the underlying archetype directly).",
-        "params_shape_example": {
-            "criterion": "Retrieval pipeline P@5 ≥ 0.20 on benchmark-25tc, with no regression on R@5",
-            "status": "active",
-            "blocked_reason": null,
-            "acceptance_signals": [
-                {"description": "P@5 ≥ 0.20 on benchmark-25tc", "met": false, "evidence": "metric_baseline C-1: current.P@5=0.193 >= 0.20", "kind": "metric_threshold", "evidence_child_id": "C-1", "metric_key": "P@5", "op": ">=", "threshold": 0.20},
-                {"description": "No new failures in chat-eval-v3", "met": true,  "evidence": "failure_table C-2: 0/12 fail|flaky", "kind": "failure_table_clean", "evidence_child_id": "C-2"},
-                {"description": "All reranker-tuning tasks done", "met": false, "evidence": "task_list C-3: 4/7 done", "kind": "task_list_complete", "evidence_child_id": "C-3"},
-                {"description": "Out-of-band human review complete", "met": false, "evidence": "pending stakeholder sign-off", "kind": "freeform"}
-            ],
-            "children": [
-                {"id": "C-1", "artifact_id": "a1b2c3d4", "title": "Retrieval Benchmark",   "archetype": "metric_baseline", "status": "in-progress"},
-                {"id": "C-2", "artifact_id": "d4e5f6a7", "title": "chat-eval-v3 failures",  "archetype": "failure_table",   "status": "active"},
-                {"id": "C-3", "artifact_id": "b9c8d7e6", "title": "Reranker tuning tasks",  "archetype": "task_list",        "status": "done"}
-            ],
-            "progress_log": [
-                {"date": "2026-05-12", "note": "Reranker tuning landed. P@5 0.145 → 0.193.", "evidence_commits": ["abc1234"], "evidence_artifacts": ["a1b2c3d4"]},
-                {"date": "2026-05-14", "note": "chat-eval-v3 stable. Need final 7pt P@5.",  "evidence_commits": [],          "evidence_artifacts": ["d4e5f6a7"]}
-            ],
-            "gather_from": [
-                {
-                    "source": "git_log",
-                    "since": "last_refreshed_at",
-                    "limit": 30,
-                    "grep": "<path or component pattern named in your criterion>"
-                }
-            ]
-        },
-        "params_schema_example": {
-            "type": "object",
-            "required": ["criterion", "status", "children"],
-            "properties": {
-                "criterion":      { "type": "string" },
-                "status":         { "type": "string", "enum": ["scoping","active","pending-confirmation","done","blocked","abandoned"] },
-                "blocked_reason": { "type": ["string","null"] },
-                "acceptance_signals": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": ["description","met"],
-                        "properties": {
-                            "description":       { "type": "string" },
-                            "met":               { "type": "boolean" },
-                            "evidence":          { "type": "string" },
-                            "kind":              { "type": "string", "enum": ["freeform","audit_issues_open_count","failure_table_clean","task_list_complete","metric_threshold","reflective_decided","deployment_envs_enabled"], "description": "Optional discriminator for Rust-side evaluation (amendment D4). Default freeform — human-evaluated. Other kinds drive deterministic .met derivation from the cited child's params." },
-                            "evidence_child_id": { "type": "string", "pattern": "^C-\\d+$", "description": "Required for non-freeform kinds — names the child whose params satisfy the signal." },
-                            "max_open":          { "type": "integer", "minimum": 0, "description": "audit_issues_open_count only — max allowed status=open count." },
-                            "metric_key":        { "type": "string", "description": "metric_threshold only — key path under child's params.current to read." },
-                            "op":                { "type": "string", "enum": [">=",">","<=","<","=="], "description": "metric_threshold only — comparison operator." },
-                            "threshold":         { "type": "number", "description": "metric_threshold only — RHS of the comparison." },
-                            "envs":              { "type": ["array","null"], "items": {"type": "string"}, "description": "deployment_envs_enabled only — subset of envs required enabled. null = all envs must be enabled." }
-                        }
-                    }
-                },
-                "children": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": ["id","artifact_id","title","archetype","status"],
-                        "properties": {
-                            "id":          { "type": "string", "pattern": "^C-\\d+$" },
-                            "artifact_id": { "type": "string" },
-                            "title":       { "type": "string" },
-                            "archetype":   { "type": "string" },
-                            "status":      { "type": "string", "enum": ["pending","active","in-progress","done","blocked","orphan","unknown"] }
-                        }
-                    }
-                },
-                "progress_log": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": ["date","note"],
-                        "properties": {
-                            "date":               { "type": "string" },
-                            "note":               { "type": "string" },
-                            "evidence_commits":   { "type": "array", "items": { "type": "string" } },
-                            "evidence_artifacts": { "type": "array", "items": { "type": "string" } }
-                        }
-                    }
-                }
-            }
-        },
-        "render_template_example": "**Goal:** {{ criterion }}\n**Status:** {{ status }}{% if blocked_reason %} — _blocked: {{ blocked_reason }}_{% endif %}\n\n{% if acceptance_signals %}**Acceptance signals** — {{ acceptance_signals|selectattr(\"met\")|list|length }}/{{ acceptance_signals|length }} met\n\n| signal | met | evidence |\n|--------|:---:|----------|\n{% for s in acceptance_signals %}| {{ s.description }} | {{ \"✅\" if s.met else \"❌\" }} | {{ s.evidence or \"—\" }} |\n{% endfor %}{% endif %}\n\n**Children** — {{ children|selectattr(\"status\",\"equalto\",\"done\")|list|length }}/{{ children|length }} done\n\n| id | title | archetype | status |\n|---:|-------|-----------|--------|\n{% for c in children %}| {{ c.id }} | {{ c.title }} | {{ c.archetype }} | {{ c.status }} |\n{% endfor %}\n\n{% if progress_log %}**Recent progress** _(last 3 of {{ progress_log|length }})_\n\n{% for p in progress_log|reverse|slice(3)|first %}- **{{ p.date }}**: {{ p.note }}\n{% endfor %}{% endif %}",
-        "body_skeleton": "## Why this goal exists\n\n_Briefly: the business / engineering driver. Two to four sentences._\n\n## Acceptance criteria (prose)\n\n_Long-form acceptance criteria. Mirrors `acceptance_signals` in params but with rationale, counterexamples, and what's explicitly out of scope._\n\n## Decomposition rationale\n\n_Why these children, in this archetype mix. When new children are spawned mid-refresh, the synthesizer appends a one-paragraph rationale here citing the trigger._\n\n## History\n\n_### YYYY-MM-DD — <event>_\n",
-        "prompt_template": "Maintain a goal-tracker. Your job is **aggregation**, not evaluation: reconcile each child's state into the goal's params using ground truth supplied by the refresh pipeline. Do not recompute children's evidence — trust the child's own params.\n\nINPUTS (gather):\n- This goal's current params.\n- `context.deterministic_child_statuses` — an array, one entry per linked child, of `{child_id, artifact_id, archetype, status, basis}`. `basis` is `\"deterministic\"` for archetypes the Rust kernel resolved, `\"needs parent context\"` for `metric_baseline` (you evaluate it via rule 1b), `\"unknown archetype\"` for any archetype the kernel doesn't know, `\"no augmentation\"` if the child has no augmentation row, or `\"child unreachable\"` if the artifact_id has no row in the catalog.\n- Optional: commit log scoped to paths the criterion names (gather_from: git_log).\n\nUPDATE RULES:\n\n1. Reconcile each `children[].status` from the child's actual status:\n\n   a. **First, copy ground truth from `context.deterministic_child_statuses`.** For every entry whose `basis == \"deterministic\"`, copy its `status` into `children[id].status` verbatim. Do not reinterpret — these archetypes are handled by the Rust kernel and its verdict is authoritative.\n\n   b. **For entries whose `basis != \"deterministic\"`** — e.g. `basis == \"needs parent context\"` (a `metric_baseline` child with no citing `acceptance_signals[kind=metric_threshold]`), `basis == \"unknown archetype\"` (archetype not yet in the Rust kernel), or `basis == \"no augmentation\"` (child has no augmentation row) — leave `children[id].status` at the value the entry carries (the gather produced a best-guess `\"active\"`) and append a progress_log note flagging the gap so a future refresh can close it.\n\n   c. **For entries with `basis == \"child unreachable\"`** → set `children[id].status = \"orphan\"`. Do NOT delete the row.\n\n2. For each `acceptance_signals[i]`, set `.met` by looking up the cited child's params and copying the relevant value forward. Do not re-derive the underlying metric — read it from the child's params verbatim and compare against the signal's description. Update the `evidence` string to cite the child id and the specific datum.\n\n3. `refresh_meta` is **read-only** for you — Rust computes it. Copy `context.refresh_meta` verbatim into `params.refresh_meta` (every field, byte-identical). Then optionally append at most one entry to `progress_log` IFF `refresh_meta.children_status_delta` is non-empty OR `refresh_meta.commit_count_since_last > 0`. Skip the append on a no-change refresh — Rust increments `refresh_meta.unchanged_refreshes`. **When you DO append, populate every field of the new entry — none are optional in practice:**\n   - `date`: today (UTC, `YYYY-MM-DD`).\n   - `note`: one-line summary — cite the children that flipped status and the commits that landed.\n   - `evidence_commits`: short `hash` strings selected from `context.git_log`, restricted to commits whose `subject` indicates work on a path or component named in this goal's `criterion`. The gather is already date-windowed (the augmentation's `gather_from: git_log` should set `since: \"last_refreshed_at\"` so `context.git_log` only carries commits after `refresh_meta.last_refresh_at`). `refresh_meta.commit_count_since_last` equals `len(context.git_log)`; if zero, leave `[]`.\n   - `evidence_artifacts`: child `artifact_id`s for each entry in `refresh_meta.children_status_delta` — look up the delta's `child_id` in `params.children` and copy its `artifact_id`. If the delta is empty, leave `[]`.\n\n4. AUTO-CLOSE GATE — **Rust enforces this; you may propose `status: \"done\"` but the merge will be rejected unless ALL conditions hold:**\n   a. `len(children) >= 2` (amendment D9 — single-child or empty goals should use the underlying archetype directly)\n   b. Every `children[].status == \"done\"`\n   c. Every `acceptance_signals[].met` is true\n   If you flip status to \"done\" with any condition unmet, the augment call returns a recoverable error citing the failing condition. Leave status unchanged in that case; the prior body's History entry stays as-is.\n\n5. SCOPE GROWTH: if your aggregation surfaces a missing sub-objective, you MAY add **at most one** new child per refresh (amendment D10 — Rust rejects merges that introduce more than one new `children[].id`). Defer the rest to a follow-up refresh.\n   a. Call doc(action=\"create\", kind=\"tracker\", augment={}) with the appropriate existing archetype (failure_table, task_list, metric_baseline, audit_issues, reflective, deployment_state, or nested goal).\n   b. Call doc(action=\"link\", src_id=THIS_GOAL_ID, dst_id=NEW_CHILD_ID, rel=\"child\").\n   c. Add the new child to `children[]` with the next free C-N id.\n   d. Append one paragraph to body \"Decomposition rationale\" citing the trigger.\n\nSTOP CONDITION (you are done with this refresh when):\n- All children reconciled.\n- One progress_log entry appended.\n- Auto-close gate evaluated.\n- Output: the new params object. Body edits only for History append or Decomposition rationale append on scope growth.\n\nBody holds rationale and history; params hold mechanical state. Keep them separated."
+        "prompt_template": "This is a reflective tracker — prose-driven, not state-driven. Do NOT rewrite body sections; only update the lightweight status line if the user explicitly changes status. New options or decisions go in body via append. Most updates here are human edits."
     })
 }
 
@@ -486,7 +387,7 @@ A tracker is an artifact that mixes **live state** (repeating entries, changed o
 
 ## Step 1 — Pick an archetype
 
-Match the user's intent to one of the 8 archetypes. Use this decision sketch:
+Match the user's intent to one of the 7 archetypes. Use this decision sketch:
 
 - **Will state change mechanically per commit/run/deploy?** → `deployment_state`, `failure_table`, `metric_baseline`, `audit_issues`, or `task_list`.
 - **Is the content options/decisions/research that requires human judgment?** → `reflective`.
@@ -500,8 +401,8 @@ If you're unsure, ask the user which pattern fits before composing.
 
 ## Step 2 — Write the augmentation prompt
 
-The `prompt` has **two readers**, and most authors brief only the first: the **refresh synthesizer**
-that maintains the tracker, and **every agent that meets it cold** via the `[LIVE]` block in
+The `prompt` has **two readers**, and most authors brief only the first: the **agent that maintains
+the tracker**, and **every agent that meets it cold** via the `[LIVE]` block in
 `librarian(context)` — which sees this prompt verbatim as a standing instruction.
 
 Write **reader-first**: lead with what a consumer should *do with* this tracker, then how to
@@ -509,11 +410,11 @@ maintain it. A tracker is a skill for its own state.
 
 - **Open with the read/act contract.** "To act: take the highest-severity `open` row, read its body
   section, verify against current code before fixing."
-- **Then the maintenance rules** (for the synthesizer): imperative voice ("Maintain the F-N table",
-  not "this tracks failures"); name which gather source feeds which field; say which source wins on
+- **Then the maintenance rules** (for the maintainer): imperative voice ("Maintain the F-N table",
+  not "this tracks failures"); name which source feeds which entry field; say which source wins on
   conflict ("newer commit beats older entries"); state the body-vs-entries boundary; give a length
   budget ("body under 200 lines, entries under 50").
-- **Escape hatch** when consumers outnumber maintainers: "Readers: the gather/refresh rules below
+- **Escape hatch** when consumers outnumber maintainers: "Readers: the maintenance rules below
   are not yours."
 
 The archetype's `prompt_template` already leads reader-first — keep that order.
@@ -543,7 +444,7 @@ The archetype's `prompt_template` already leads reader-first — keep that order
 
 - Each archetype has a `body_skeleton`. Use it.
 - **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A box row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap.
-- Body sections are written by humans (or AI in `doc(action="gather")` synthesis), edited rarely.
+- Body sections are written by humans (or an agent maintaining the tracker), edited rarely.
 - Always include a **History** section for dated session blocks (`### YYYY-MM-DD — <event>`). This is the universal cross-project pattern.
 
 ## Step 7 — Check for collisions
@@ -559,8 +460,7 @@ duplicate that is worded differently, which is the collision that actually happe
 
 - ❌ **Narrative in an entry field.** Multi-sentence strings = use body.
 - ❌ **Premature schema lock-in.** The first entries will reveal shape changes.
-- ❌ **Manual tracker file AND `kind: tracker` artifact for one concern.** Pick one: manual for human-driven content, augmented artifact for gather+refresh-driven.
-- ❌ **Over-gathering.** Each gather source costs tokens per refresh. Pull only what the prompt needs.
+- ❌ **Manual tracker file AND `kind: tracker` artifact for one concern.** Pick one: manual for human-driven content, augmented artifact for state an agent maintains.
 - ❌ **Empty render_template.** If you set it, make it earn its place.
 
 ## Final step
@@ -631,9 +531,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         if existing.len() >= EXISTING_TRACKERS_CAP {
             continue;
         }
-        // Only what Step 7 reads. `last_refreshed_at` / `refresh_count` were carried
-        // here but answer no question the collision check asks — and dropping them
-        // also drops an `augmentation::get` per tracker.
+        // Only what Step 7 reads: the collision check needs the id, title and kind.
         existing.push(json!({
             "id": id,
             "title": art.title,
@@ -690,7 +588,7 @@ mod tests {
         let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(v["design_version"], "1");
         assert!(v["system_prompt"].as_str().unwrap().len() > 1000);
-        assert_eq!(v["archetypes"].as_array().unwrap().len(), 8);
+        assert_eq!(v["archetypes"].as_array().unwrap().len(), 7);
         assert!(v["next_step"]
             .as_str()
             .unwrap()
@@ -750,8 +648,6 @@ mod tests {
                         artifact_id: id,
                         prompt: "p".into(),
                         params: "{}".into(),
-                        last_refreshed_at: None,
-                        refresh_count: 0,
                         created_at: "2026-01-01T00:00:00.000Z".into(),
                         updated_at: "2026-01-01T00:00:00.000Z".into(),
                         render_template: None,
@@ -759,7 +655,6 @@ mod tests {
                         append_mode: false,
                         history_cap: None,
                         entry_collection: None,
-                        refreshed_at_commit: None,
                     },
                 )
                 .unwrap();
@@ -803,7 +698,7 @@ mod tests {
         let ctx = mk_ctx();
         let v = call(&ctx, json!({})).await.unwrap();
         let list = v["archetypes"].as_array().expect("archetypes array");
-        assert_eq!(list.len(), 8, "all 8 must remain choosable inline");
+        assert_eq!(list.len(), 7, "all 7 must remain choosable inline");
         for a in list {
             assert!(a["name"].is_string(), "menu entry needs a name: {a}");
             assert!(
@@ -883,8 +778,6 @@ mod tests {
                         artifact_id: id.into(),
                         prompt: "p".into(),
                         params: "{}".into(),
-                        last_refreshed_at: None,
-                        refresh_count: 0,
                         created_at: "2026-01-01T00:00:00.000Z".into(),
                         updated_at: "2026-01-01T00:00:00.000Z".into(),
                         render_template: None,
@@ -892,7 +785,6 @@ mod tests {
                         append_mode: false,
                         history_cap: None,
                         entry_collection: None,
-                        refreshed_at_commit: None,
                     },
                 )
                 .unwrap();
@@ -941,8 +833,6 @@ mod tests {
                         artifact_id: id,
                         prompt: "p".into(),
                         params: "{}".into(),
-                        last_refreshed_at: None,
-                        refresh_count: 0,
                         created_at: "2026-01-01T00:00:00.000Z".into(),
                         updated_at: "2026-01-01T00:00:00.000Z".into(),
                         render_template: None,
@@ -950,7 +840,6 @@ mod tests {
                         append_mode: false,
                         history_cap: None,
                         entry_collection: None,
-                        refreshed_at_commit: None,
                     },
                 )
                 .unwrap();
@@ -1033,68 +922,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn goal_archetype_present_and_registered() {
+    async fn the_seven_archetypes_are_registered_and_none_is_a_goal() {
         let v = archetypes();
         let arr = v.as_array().unwrap();
-        assert_eq!(
-            arr.len(),
-            8,
-            "expected 8 archetypes including goal and constitution"
-        );
+        assert_eq!(arr.len(), 7, "expected 7 archetypes including constitution");
         let names: Vec<&str> = arr.iter().map(|a| a["name"].as_str().unwrap()).collect();
         assert!(
-            names.contains(&"goal"),
-            "goal archetype missing from archetypes() — got {names:?}"
-        );
-    }
-
-    /// H-8 follow-through — goal-tracker prompt rule 3 must explicitly tell
-    /// the LLM how to populate `progress_log[].evidence_commits` and
-    /// `evidence_artifacts`. The Rust kernel provides `context.git_log` +
-    /// `refresh_meta.last_refresh_at` + `refresh_meta.children_status_delta`;
-    /// the prompt has to anchor the LLM to those names. Without this
-    /// instruction the LLM leaves evidence_commits empty (the failure mode
-    /// H-8 surfaced in the 2026-05-17 audit).
-    #[test]
-    fn goal_prompt_rule_3_anchors_evidence_fields_to_gather_context() {
-        let v = super::archetype_goal();
-        let prompt = v.get("prompt_template").and_then(|p| p.as_str()).unwrap();
-
-        // Carve out rule 3 — between "3. `refresh_meta`" and the rule 4 header.
-        let rule_3 = prompt
-            .split("3. `refresh_meta`")
-            .nth(1)
-            .and_then(|s| s.split("4. AUTO-CLOSE GATE").next())
-            .expect("rule 3 must be present and precede rule 4");
-
-        // Evidence-commits anchoring — both the source (`context.git_log`) and
-        // the date cutoff (`refresh_meta.last_refresh_at`) must be named so
-        // the LLM knows where to look and how far back to scan.
-        assert!(
-            rule_3.contains("evidence_commits") && rule_3.contains("context.git_log"),
-            "rule 3 must instruct the LLM to populate evidence_commits from context.git_log"
-        );
-        assert!(
-            rule_3.contains("refresh_meta.last_refresh_at"),
-            "rule 3 must anchor evidence_commits selection to refresh_meta.last_refresh_at"
-        );
-
-        // Evidence-artifacts anchoring — the source (`children_status_delta`)
-        // and the lookup path (`params.children`) must be named so the LLM
-        // can map child_id → artifact_id.
-        assert!(
-            rule_3.contains("evidence_artifacts")
-                && rule_3.contains("children_status_delta"),
-            "rule 3 must instruct the LLM to populate evidence_artifacts from children_status_delta"
-        );
-
-        // Regression guard — the old misleading claim about field ownership
-        // must not return. `date`, `note`, `evidence_commits`, and
-        // `evidence_artifacts` are ALL LLM-owned. Only `refresh_meta` is
-        // Rust-owned.
-        assert!(
-            !rule_3.contains("`note` is the only LLM-owned field"),
-            "rule 3 must not claim note is the only LLM-owned field — date/evidence_* are also LLM-owned"
+            !names.contains(&"goal"),
+            "no goal archetype: its kernel is gone — got {names:?}"
         );
     }
 

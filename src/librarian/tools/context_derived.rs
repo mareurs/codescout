@@ -429,8 +429,8 @@ fn item_doc(id: String, item: &crate::librarian::tools::find::PageItem) -> PackD
 /// file the read door refuses or cannot read is left out, as it is on the old catalog.
 ///
 /// `anchor` is the old id of the anchor document, whose section is cut to half the budget when it
-/// has neighbours. The live header's `refresh #`, `last refreshed` and `params` are the old
-/// augmentation row's, by old id: `refresh #0`, `never` and `{}` for a document that has none.
+/// has neighbours. The `params` a `render_template` projects are the old augmentation row's, by
+/// old id: `{}` for a document that has none.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pack_derived(
     ctx: &ToolContext,
@@ -493,10 +493,6 @@ pub(super) fn pack_derived(
         let title = doc.title.as_deref().unwrap_or("(untitled)");
         let mut section = if let Some(shape) = source.shapes.get(&doc.rel_path) {
             let old = live.get(&doc.id);
-            let refreshed = old
-                .and_then(|r| r.last_refreshed_at.as_deref())
-                .unwrap_or("never");
-            let refresh_count = old.map_or(0, |r| r.refresh_count);
             let params: Value = old
                 .and_then(|r| serde_json::from_str(&r.params).ok())
                 .unwrap_or(Value::Object(Default::default()));
@@ -507,12 +503,10 @@ pub(super) fn pack_derived(
                 }
             });
             format!(
-                "<!-- [LIVE]: {} | last refreshed: {} | refresh #{} -->\n\
+                "<!-- [LIVE]: {} -->\n\
                  > Standing instruction: {}\n\n\
                  {}## {}  — {}/{}  ({})\n{}\n\n",
                 title,
-                refreshed,
-                refresh_count,
                 shape.prompt,
                 rendered.as_deref().unwrap_or(""),
                 title,

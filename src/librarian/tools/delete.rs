@@ -594,8 +594,6 @@ mod tests {
                 artifact_id: ID.into(),
                 prompt: "maintain".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "0".into(),
                 updated_at: "0".into(),
                 render_template: None,
@@ -603,7 +601,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();

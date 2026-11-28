@@ -650,8 +650,7 @@ async fn the_tap_counts_distinct_citing_documents_and_disarms_on_held() {
 }
 
 /// A document that declares a committed sidecar shows its standing instruction and sorts before a
-/// plain document; with no old augmentation row the header's live fields are `never` and `#0`, and
-/// with one they are the row's.
+/// plain document; an old augmentation row never changes the prompt or the header.
 // mutation: read the prompt from the old augmentation row; mark a document augmented by its old row.
 #[tokio::test]
 async fn an_augmented_document_shows_its_sidecar_prompt() {
@@ -676,10 +675,7 @@ async fn an_augmented_document_shows_its_sidecar_prompt() {
 
     let md = markdown_of(&v);
     assert!(md.contains("> Standing instruction: STANDING"), "{md}");
-    assert!(
-        md.contains("<!-- [LIVE]: Doc Z | last refreshed: never | refresh #0 -->"),
-        "{md}"
-    );
+    assert!(md.contains("<!-- [LIVE]: Doc Z -->"), "{md}");
     assert_eq!(
         included(&v),
         [
@@ -689,7 +685,7 @@ async fn an_augmented_document_shows_its_sidecar_prompt() {
         "the augmented document leads: {v}"
     );
 
-    // The live fields come from the old row where there is one.
+    // An old row for the document changes neither the prompt nor the header.
     let ctx2 = crate::librarian::tools::testfixture::derived_ctx(
         plain(&root),
         &[old_row(&root, "docs/z-aug.md")],
@@ -702,8 +698,6 @@ async fn an_augmented_document_shows_its_sidecar_prompt() {
                 artifact_id: id_at(&root, "docs/z-aug.md"),
                 prompt: "OLD-PROMPT".into(),
                 params: "{}".into(),
-                last_refreshed_at: Some("2026-01-02T00:00:00.000Z".into()),
-                refresh_count: 3,
                 created_at: "2026-01-01T00:00:00.000Z".into(),
                 updated_at: "2026-01-01T00:00:00.000Z".into(),
                 render_template: None,
@@ -711,7 +705,6 @@ async fn an_augmented_document_shows_its_sidecar_prompt() {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -720,12 +713,40 @@ async fn an_augmented_document_shows_its_sidecar_prompt() {
         .await
         .unwrap();
     let md = markdown_of(&w);
-    assert!(
-        md.contains("last refreshed: 2026-01-02T00:00:00.000Z | refresh #3"),
-        "{md}"
-    );
+    assert!(md.contains("<!-- [LIVE]: Doc Z -->"), "{md}");
     assert!(md.contains("> Standing instruction: STANDING"), "{md}");
     assert!(!md.contains("OLD-PROMPT"), "{md}");
+}
+
+/// The live header of an augmented document names its title and carries the standing instruction
+/// below it; it never prints a refresh time or a refresh count, with or without an old row.
+// mutation: print `last refreshed: …` or `refresh #N` in the header.
+#[tokio::test]
+async fn a_live_header_names_the_title_and_the_standing_instruction_only() {
+    let declared = md(
+        "spec",
+        "active",
+        "Doc Z",
+        "expects_augmentation: docs/augmentations/z.yaml\n",
+    );
+    let files = [
+        ("docs/z-aug.md", declared.as_str()),
+        ("docs/augmentations/z.yaml", "prompt: STANDING\n"),
+    ];
+    let (_tmp, root) = opted_in(&files);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), &[]);
+
+    let v = call(&ctx, json!({"topic": "Doc Z", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    let md = markdown_of(&v);
+
+    assert!(
+        md.starts_with("<!-- [LIVE]: Doc Z -->\n> Standing instruction: STANDING\n"),
+        "{md}"
+    );
+    assert!(!md.contains("last refreshed"), "{md}");
+    assert!(!md.contains("refresh #"), "{md}");
 }
 
 /// A session in a linked worktree packs the worktree's own documents: the document changed there

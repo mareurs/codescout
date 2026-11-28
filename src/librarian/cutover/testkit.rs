@@ -97,8 +97,6 @@ pub(crate) fn add_augmentation(
             artifact_id: artifact_id.to_owned(),
             prompt: "keep it current".to_owned(),
             params: params.to_owned(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-01-01T00:00:00Z".to_owned(),
             updated_at: "2026-01-01T00:00:00Z".to_owned(),
             render_template: None,
@@ -106,7 +104,6 @@ pub(crate) fn add_augmentation(
             append_mode: false,
             history_cap: None,
             entry_collection: entry_collection.map(str::to_owned),
-            refreshed_at_commit: None,
         },
     )
     .expect("the augmentation is stored");

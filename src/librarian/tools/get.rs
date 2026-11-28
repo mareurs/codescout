@@ -543,25 +543,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 .ok()
                 .flatten()
         });
-        // refreshed_at_commit: the tracker's last-refresh HEAD, else the latest reviewed
-        // event's commit (both server-written); None when neither exists.
-        let refreshed_at_commit = aug
-            .as_ref()
-            .and_then(|a| a.refreshed_at_commit.clone())
-            .or_else(|| match &derived_events {
-                Some(events) => events.reviewed_head_commit.clone(),
-                None => cat
-                    .conn
-                    .query_row(
-                        "SELECT head_commit FROM events \
-                         WHERE artifact_id=?1 AND kind='reviewed' AND head_commit IS NOT NULL \
-                         ORDER BY created_at DESC, id DESC LIMIT 1",
-                        rusqlite::params![&id],
-                        |r| r.get::<_, Option<String>>(0),
-                    )
-                    .ok()
-                    .flatten(),
-            });
+        // refreshed_at_commit: the commit of the newest `reviewed` event (server-written); None
+        // when the document has none.
+        let refreshed_at_commit = match &derived_events {
+            Some(events) => events.reviewed_head_commit.clone(),
+            None => cat
+                .conn
+                .query_row(
+                    "SELECT head_commit FROM events \
+                     WHERE artifact_id=?1 AND kind='reviewed' AND head_commit IS NOT NULL \
+                     ORDER BY created_at DESC, id DESC LIMIT 1",
+                    rusqlite::params![&id],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .ok()
+                .flatten(),
+        };
         let commits_behind_head = match (
             git_root_str.as_deref(),
             refreshed_at_commit.as_deref(),
@@ -673,34 +670,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
 
     if let Some(ref filter) = a.entry_filter {
-        let params: Value;
-        let arr: &Vec<Value> = match &readme_table {
-            Some(t) => &t.rows,
-            None => {
-                let aug_row = aug.as_ref().ok_or_else(|| {
-                    LibrarianRecoverableError::new(
-                        "entry_filter set but this artifact is not augmented — declare \
-                         entry_collection on its augmentation, or retrofit it \
-                         (docs/conventions/retrofitting-trackers-for-filtering.md)",
-                    )
-                })?;
-                let collection = aug_row.entry_collection.as_deref().ok_or_else(|| {
-                    LibrarianRecoverableError::new(
-                        "entry_filter set but the augmentation has no entry_collection — \
-                         declare which params array holds the filterable rows",
-                    )
-                })?;
-                params = serde_json::from_str(&aug_row.params)?;
-                params
-                    .get(collection)
-                    .and_then(|v| v.as_array())
-                    .ok_or_else(|| {
-                        LibrarianRecoverableError::new(format!(
-                            "entry_collection points at `{collection}` but params has no array there"
-                        ))
-                    })?
-            }
+        let Some(t) = &readme_table else {
+            return Err(LibrarianRecoverableError::new(
+                "entry_filter reads the entry table of a collection readme; this document has \
+                 none, so it has no entries to filter",
+            ));
         };
+        let arr: &Vec<Value> = &t.rows;
         let mut matched: Vec<Value> = Vec::new();
         let mut considered = 0usize;
         for item in arr {
@@ -739,9 +715,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     out["augmentation"] = match aug {
         Some(a) => json!({
             "prompt": a.prompt,
-            "params": serde_json::from_str::<Value>(&a.params).unwrap_or_else(|_| json!({})),
-            "last_refreshed_at": a.last_refreshed_at,
-            "refresh_count": a.refresh_count,
             "created_at": a.created_at,
             "updated_at": a.updated_at,
             "render_template": a.render_template,
@@ -749,7 +722,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "append_mode": a.append_mode,
             "history_cap": a.history_cap,
             "entry_collection": a.entry_collection,
-            "refreshed_at_commit": a.refreshed_at_commit,
         }),
         None => Value::Null,
     };
@@ -1008,35 +980,6 @@ mod tests {
             .with_title(id.to_uppercase())
             .with_updated_at(1)
             .build()
-    }
-
-    /// Seed an augmentation holding `params` (a library call: no tool writes params now).
-    fn seed_params(
-        ctx: &ToolContext,
-        id: &str,
-        prompt: &str,
-        params: serde_json::Value,
-        entry_collection: &str,
-    ) {
-        crate::librarian::catalog::augmentation::upsert(
-            &ctx.catalog.lock(),
-            &crate::librarian::catalog::augmentation::AugmentationRow {
-                artifact_id: id.to_string(),
-                prompt: prompt.to_string(),
-                params: params.to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
-                created_at: "2026-01-01T00:00:00.000Z".into(),
-                updated_at: "2026-01-01T00:00:00.000Z".into(),
-                render_template: None,
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some(entry_collection.to_string()),
-                refreshed_at_commit: None,
-            },
-        )
-        .unwrap();
     }
 
     #[tokio::test]
@@ -2404,8 +2347,6 @@ mod tests {
                 artifact_id: "aug-art".to_string(),
                 prompt: "Keep updated".to_string(),
                 params: r#"{"format":"table"}"#.to_string(),
-                last_refreshed_at: Some("2026-05-01T00:00:00.000Z".to_string()),
-                refresh_count: 5,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -2413,7 +2354,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -2421,9 +2361,14 @@ mod tests {
         let result = call(&ctx, json!({"id": "aug-art"})).await.unwrap();
         let aug = &result["augmentation"];
         assert_eq!(aug["prompt"], "Keep updated");
-        assert_eq!(aug["refresh_count"], 5);
-        assert_eq!(aug["last_refreshed_at"], "2026-05-01T00:00:00.000Z");
-        assert_eq!(aug["params"]["format"], "table");
+        for gone in [
+            "params",
+            "refresh_count",
+            "last_refreshed_at",
+            "refreshed_at_commit",
+        ] {
+            assert!(aug.get(gone).is_none(), "{gone} is not in the block: {aug}");
+        }
     }
 
     /// Helper: context with a real current_project so provenance HEAD resolution works.
@@ -2441,8 +2386,8 @@ mod tests {
 
     #[tokio::test]
     async fn artifact_get_includes_provenance_keys() {
-        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
         use crate::librarian::catalog::commits::{self, CommitRow};
+        use crate::librarian::catalog::events;
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(&cat, &mk_row("a")).unwrap();
         let root = std::path::PathBuf::from("/test/repo");
@@ -2467,22 +2412,17 @@ mod tests {
             ],
         )
         .unwrap();
-        augmentation::upsert(
+        events::insert(
             &cat,
-            &AugmentationRow {
+            &events::EventRow {
+                id: "ev1".into(),
                 artifact_id: "a".into(),
-                prompt: "p".into(),
-                params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
-                created_at: "0".into(),
-                updated_at: "0".into(),
-                render_template: None,
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-                refreshed_at_commit: Some("c_old".into()),
+                kind: "reviewed".into(),
+                payload: "{}".into(),
+                anchor_commit: None,
+                head_commit: Some("c_old".into()),
+                author: None,
+                created_at: 100,
             },
         )
         .unwrap();
@@ -2554,8 +2494,6 @@ mod tests {
                 artifact_id: "a".into(),
                 prompt: "p".into(),
                 params: "{\"rows\":[]}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "0".into(),
                 updated_at: "0".into(),
                 render_template: None,
@@ -2563,7 +2501,6 @@ mod tests {
                 append_mode: true,
                 history_cap: Some(10),
                 entry_collection: Some("rows".into()),
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -2767,88 +2704,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn entry_filter_returns_matching_rows() {
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("0ad0000000000001")).unwrap();
-        let ctx = mk_ctx(cat);
-        seed_params(
-            &ctx,
-            "0ad0000000000001",
-            "maintain items",
-            json!({ "items": [
-                {"id": "R-1", "category": "hardware", "status": "open"},
-                {"id": "R-2", "category": "software", "status": "open"},
-                {"id": "R-3", "category": "hardware", "status": "done"}
-            ]}),
-            "items",
-        );
-
-        let out = call(
-            &ctx,
-            json!({
-                "id": "0ad0000000000001",
-                "entry_filter": {"and": [
-                    {"category": {"eq": "hardware"}},
-                    {"status": {"eq": "open"}}
-                ]}
-            }),
-        )
-        .await
-        .unwrap();
-
-        let entries = out["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0]["id"], "R-1");
-        assert_eq!(out["entry_total"], 3);
-    }
-    #[tokio::test]
-    async fn entry_filter_warns_on_unknown_field() {
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("0ad0000000000002")).unwrap();
-        let ctx = mk_ctx(cat);
-        seed_params(
-            &ctx,
-            "0ad0000000000002",
-            "maintain items",
-            json!({ "items": [
-                {"id": "R-1", "category": "hardware", "status": "open"},
-                {"id": "R-2", "category": "software", "status": "done"}
-            ]}),
-            "items",
-        );
-
-        // Typo'd field ("statuss") is present in no entry → silent empty result
-        // plus a filter_warnings.unknown_fields entry (F-7).
-        let out = call(
-            &ctx,
-            json!({ "id": "0ad0000000000002", "entry_filter": {"statuss": {"eq": "open"}} }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out["entry_total"], 2);
-        assert_eq!(out["entries"].as_array().unwrap().len(), 0);
-        let unknown = out["filter_warnings"]["unknown_fields"]
-            .as_array()
-            .expect("filter_warnings.unknown_fields present for a typo'd field");
-        assert_eq!(unknown.len(), 1);
-        assert_eq!(unknown[0], "statuss");
-
-        // A genuinely-present field produces NO warning, even on zero matches.
-        let out2 = call(
-            &ctx,
-            json!({ "id": "0ad0000000000002", "entry_filter": {"status": {"eq": "nonexistent"}} }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out2["entries"].as_array().unwrap().len(), 0);
-        assert!(
-            out2.get("filter_warnings").is_none(),
-            "no warning for a known field, even with zero matches"
-        );
-    }
-
-    #[tokio::test]
-    async fn entry_filter_on_non_augmented_is_recoverable_error() {
+    async fn entry_filter_on_a_document_with_no_entry_table_is_refused() {
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         artifact::upsert(&cat, &mk_row("plain")).unwrap();
         let ctx = mk_ctx(cat);
@@ -2862,36 +2718,8 @@ mod tests {
         .await
         .unwrap_err();
         assert!(
-            err.to_string().contains("not augmented")
-                || err.to_string().contains("entry_collection"),
-            "error message was: {}",
-            err
-        );
-    }
-    #[tokio::test]
-    async fn entry_filter_missing_collection_key_is_error() {
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("0ad0000000000003")).unwrap();
-        let ctx = mk_ctx(cat);
-        seed_params(
-            &ctx,
-            "0ad0000000000003",
-            "p",
-            json!({ "items": [] }),
-            "nonexistent",
-        );
-        let err = call(
-            &ctx,
-            json!({
-                "id": "0ad0000000000003",
-                "entry_filter": {"x": {"eq": "y"}}
-            }),
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("no array there") || err.to_string().contains("nonexistent"),
-            "got: {err}"
+            err.to_string().contains("no entries to filter"),
+            "error message was: {err}"
         );
     }
 }

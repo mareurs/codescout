@@ -694,8 +694,6 @@ mod tests {
             artifact_id: "a".into(),
             prompt: "keep it current".into(),
             params: params.into(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: "2026-01-01T00:00:00Z".into(),
             render_template: None,
@@ -703,7 +701,6 @@ mod tests {
             append_mode: false,
             history_cap: None,
             entry_collection: collection.map(str::to_owned),
-            refreshed_at_commit: None,
         }
     }
 

@@ -103,7 +103,7 @@ pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
 /// document at its `rel_path` ([`old_id_for`], E4c2-R4). `None` when it has neither an `id` nor a
 /// `rel_path`, or the session has no project.
 ///
-/// For a caller that reads or writes the old catalog (`audit_doc_refs`, `legibility_scan`: a
+/// For a caller that reads or writes the old catalog (`audit_doc_refs`: a
 /// tracker's augmentation lives there) and so needs the hex id even when the item names the
 /// document by its key. [`reference_of`] is for a caller that only passes the name on.
 pub(crate) fn old_id_of_item(

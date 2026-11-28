@@ -3388,8 +3388,6 @@ mod tests {
                 artifact_id: rich.clone(),
                 prompt: "p".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-08-01T00:00:00Z".into(),
                 updated_at: "2026-08-01T00:00:00Z".into(),
                 render_template: None,
@@ -3397,7 +3395,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();

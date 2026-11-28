@@ -110,8 +110,6 @@ fn augment(ctx: &ToolContext, id: &str) {
             artifact_id: id.to_string(),
             prompt: "Keep updated".to_string(),
             params: "{}".to_string(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-01-01T00:00:00.000Z".to_string(),
             updated_at: "2026-01-01T00:00:00.000Z".to_string(),
             render_template: None,
@@ -119,7 +117,6 @@ fn augment(ctx: &ToolContext, id: &str) {
             append_mode: false,
             history_cap: None,
             entry_collection: None,
-            refreshed_at_commit: None,
         },
     )
     .unwrap();

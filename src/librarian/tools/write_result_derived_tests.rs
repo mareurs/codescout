@@ -72,8 +72,6 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
             artifact_id: tracker.clone(),
             prompt: "p".into(),
             params: r#"{"items":[{"id":"F-1","t":"a"}],"note":"base"}"#.into(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: "2026-01-01T00:00:00.000Z".into(),
             updated_at: "2026-01-01T00:00:00.000Z".into(),
             render_template: None,
@@ -81,7 +79,6 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
             append_mode: false,
             history_cap: None,
             entry_collection: Some("items".into()),
-            refreshed_at_commit: None,
         },
     )
     .unwrap();

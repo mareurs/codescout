@@ -141,7 +141,7 @@ the schema lists; an unknown key is refused with the valid ones.
 
 A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitignore`.
 On a checkout that has not, `find`, `get`, `state_at`, `graph`, `event_list`,
-`context`, `link_scan`, `workspace_state_at`, `legibility_scan` and `audit_doc_refs`
+`context`, `link_scan`, `workspace_state_at` and `audit_doc_refs`
 at `project` scope are refused with that line to commit (no repository: `git init` hint);
 `tracker_design` is refused when it lists. With no project they are refused at every scope.
 `doctor` and `status` report the state, and `reindex` refuses when no target has opted in.
@@ -155,7 +155,7 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `tracker_design` | Archetypes for a new tracker; call it before you create one. |
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker. |
-| `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index into the `legibility-backlog` tracker, closing the refactored ones. |
+| `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. Pass `write=false`; `write=true` is refused. |
 | `doctor` | Read-only checks: catalog drift, statement validity, bug records, augmentation drift and, on a derived-index checkout, keys. `fix=` repairs. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
 

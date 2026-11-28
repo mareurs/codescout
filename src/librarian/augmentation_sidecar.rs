@@ -157,9 +157,8 @@ pub fn refuse_foreign_owner(repo_root: &Path, sidecar_abs: &Path, owner: &str) -
 }
 
 impl AugmentationSidecar {
-    /// Project a catalog row onto its committable shape, dropping `params` and every
-    /// bookkeeping column (`refresh_count`, `last_refreshed_at`, `refreshed_at_commit`,
-    /// timestamps) — those describe this machine's history with the artifact, not the
+    /// Project a catalog row onto its committable shape, dropping `params` and the
+    /// timestamps — those describe this machine's history with the artifact, not the
     /// artifact.
     pub fn from_row(row: &AugmentationRow) -> Self {
         Self {
@@ -192,8 +191,6 @@ impl AugmentationSidecar {
             artifact_id: artifact_id.to_string(),
             prompt: self.prompt.clone(),
             params: "{}".to_string(),
-            last_refreshed_at: None,
-            refresh_count: 0,
             created_at: now.clone(),
             updated_at: now,
             render_template: self.render_template.clone(),
@@ -204,7 +201,6 @@ impl AugmentationSidecar {
             append_mode: self.append_mode,
             history_cap: self.history_cap,
             entry_collection: self.entry_collection.clone(),
-            refreshed_at_commit: None,
         }
     }
 }
@@ -643,8 +639,6 @@ mod tests {
             artifact_id: "abc123".into(),
             prompt: "Maintain the T-N table.".into(),
             params: r#"{"observations":[{"id":"T-1"}]}"#.into(),
-            last_refreshed_at: Some("2026-08-30T00:00:00Z".into()),
-            refresh_count: 7,
             created_at: "2026-08-01T00:00:00Z".into(),
             updated_at: "2026-08-30T00:00:00Z".into(),
             render_template: Some("{{ observations | length }}".into()),
@@ -652,7 +646,6 @@ mod tests {
             append_mode: true,
             history_cap: Some(20),
             entry_collection: Some("observations".into()),
-            refreshed_at_commit: Some("deadbeef".into()),
         }
     }
     /// `render` is the one place a sidecar becomes text: the bytes `write` puts on disk are the
@@ -983,16 +976,11 @@ mod tests {
         );
     }
 
-    /// Bookkeeping columns describe this machine's history with the artifact, not the
-    /// artifact. A restored row must start clean rather than inherit another machine's
-    /// refresh count.
+    /// `params` is the data half and never travels: a restored row starts with none.
     #[test]
-    fn to_row_starts_with_empty_params_and_no_refresh_history() {
+    fn to_row_starts_with_empty_params() {
         let restored = AugmentationSidecar::from_row(&row()).to_row("other-id");
         assert_eq!(restored.params, "{}");
-        assert_eq!(restored.refresh_count, 0);
-        assert_eq!(restored.last_refreshed_at, None);
-        assert_eq!(restored.refreshed_at_commit, None);
         // ...while every shape field survives the trip.
         assert_eq!(restored.entry_collection.as_deref(), Some("observations"));
         assert_eq!(restored.history_cap, Some(20));

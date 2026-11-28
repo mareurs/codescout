@@ -799,8 +799,6 @@ mod tests {
                 artifact_id: "a1".into(),
                 prompt: "track".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: now_ts.clone(),
                 updated_at: now_ts,
                 render_template: None,
@@ -808,7 +806,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -858,8 +855,6 @@ mod tests {
                 artifact_id: "a2".into(),
                 prompt: "track".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: now_ts.clone(),
                 updated_at: now_ts,
                 render_template: None,
@@ -867,7 +862,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
@@ -989,8 +983,6 @@ mod tests {
                 artifact_id: "old".into(),
                 prompt: "track".into(),
                 params: "{}".into(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: now_ts.clone(),
                 updated_at: now_ts,
                 render_template: None,
@@ -998,7 +990,6 @@ mod tests {
                 append_mode: false,
                 history_cap: None,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();

@@ -89,10 +89,6 @@ fn gated_reads(id: &str) -> Vec<(&'static str, Value)> {
             json!({"action": "workspace_state_at", "timestamp": 9_999_999_999_999i64}),
         ),
         (
-            "librarian.legibility_scan",
-            json!({"action": "legibility_scan"}),
-        ),
-        (
             "librarian.audit_doc_refs",
             json!({"action": "audit_doc_refs"}),
         ),
@@ -100,7 +96,11 @@ fn gated_reads(id: &str) -> Vec<(&'static str, Value)> {
 }
 
 /// The read verbs this gate leaves out, each with why.
-const EXCLUDED: [(&str, &str); 4] = [
+const EXCLUDED: [(&str, &str); 5] = [
+    (
+        "librarian.legibility_scan",
+        "ranks candidates from the symbol index and the usage db; it reads no catalog",
+    ),
     (
         "librarian.doctor",
         "reports the state instead of refusing (E7e-1 Task 3)",
@@ -185,7 +185,7 @@ async fn a_read_on_a_checkout_that_has_not_opted_in_refuses_for_every_read_verb(
 
     let refused = refusals(&ctx, &id).await;
 
-    assert!(refused.len() >= 11, "the table is not vacuous: {refused:?}");
+    assert!(refused.len() >= 10, "the table is not vacuous: {refused:?}");
     for (key, msg) in &refused {
         assert!(msg.contains("has not opted in"), "{key} what: {msg}");
         assert!(msg.contains("reads come from"), "{key} why: {msg}");
@@ -429,7 +429,7 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
     );
     // Anti-vacuity floors: the doc reads and the librarian actions are really there, and every
     // exclusion has a reason.
-    assert!(gated.len() >= 11, "{gated:?}");
+    assert!(gated.len() >= 10, "{gated:?}");
     assert!(
         gated.iter().filter(|k| k.starts_with("doc.")).count() >= 5,
         "{gated:?}"
@@ -451,7 +451,7 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
 }
 
 /// The verbs that take an `id` refuse a checkout that has not opted in by their own gate, with no
-/// `Artifact` door in front of them (`legibility_scan` and `audit_doc_refs` call them so): each is
+/// `Artifact` door in front of them (`audit_doc_refs` calls them so): each is
 /// called directly with well-formed arguments.
 /// Mutation: revert `get_derived::subject` or `derived_read::with_subject` to
 /// `derived_checkout` (or drop its gate); the call then reads the old catalog and this goes red.
@@ -534,7 +534,7 @@ async fn every_gated_read_refuses_before_it_touches_the_old_catalog() {
 
     let refused = refusals(&ctx, &id).await;
 
-    assert!(refused.len() >= 11, "{refused:?}");
+    assert!(refused.len() >= 10, "{refused:?}");
     for (key, msg) in &refused {
         assert!(
             msg.contains(IGNORE_LINE),
@@ -639,7 +639,7 @@ async fn every_gated_read_refuses_with_no_project_before_it_touches_the_old_cata
         assert_no_project_refusal(key, &message(err, key));
         n += 1;
     }
-    assert!(n >= 11, "the table is not vacuous");
+    assert!(n >= 10, "the table is not vacuous");
 }
 
 /// The scopes that reach no door of their own (`all`, and `project`/`repo`, which `resolve_scope`

@@ -3540,8 +3540,6 @@ text
                 artifact_id: id.clone(),
                 prompt: "test".to_string(),
                 params: "{}".to_string(),
-                last_refreshed_at: None,
-                refresh_count: 0,
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
                 render_template: None,
@@ -3549,7 +3547,6 @@ text
                 append_mode,
                 history_cap,
                 entry_collection: None,
-                refreshed_at_commit: None,
             },
         )
         .unwrap();
