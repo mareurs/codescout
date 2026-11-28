@@ -204,6 +204,12 @@ eq "UNKNOWN exits 1" "$RC" "1"
 eq "UNKNOWN left the file unwritten" "$(grep -c 'pub fn f(  )' "$P/src/lib.rs")" "1"
 has "UNKNOWN refuses" "$OUT" "REFUSED"
 has "UNKNOWN is framed as coverage" "$OUT" "COVERAGE"
+# The coverage rows can run to dozens of lines; the one actionable line (the narrow rustfmt
+# command) must come BEFORE them, not after. Compare first-match line numbers in the output.
+CMD_LN=$(printf '%s\n' "$OUT" | grep -nF -- "rustfmt --edition 2021" | head -1 | cut -d: -f1)
+ROW_LN=$(printf '%s\n' "$OUT" | grep -nF -- "no record of any session" | head -1 | cut -d: -f1)
+[ -n "$CMD_LN" ] && [ -n "$ROW_LN" ] && [ "$CMD_LN" -lt "$ROW_LN" ] && ORDER=before || ORDER="after (cmd=$CMD_LN row=$ROW_LN)"
+eq "UNKNOWN prints the narrow rustfmt command before the coverage rows" "$ORDER" "before"
 # The real tool exits 1 on an all-UNKNOWN scan. Reading that as a failed scan is a
 # DIFFERENT refusal with a different diagnosis, and it sends the reader to debug a scan
 # that worked. Both refuse and both fail closed, so only the message separates them.
