@@ -71,6 +71,16 @@ Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add 
 
 Reproduce it on `HEAD` before you read its **Fix**: the cause, scope and counts of a filing are hypotheses. A regression test that cites a bug id in its name or doc comment pins the current behavior as intended: close the entry `wontfix` and name that test.
 
+## Before you send a bug to an agent in a worktree
+
+A linked worktree writes its own files, so a status you set there reaches other sessions only at the merge. Claim the bug first, in the checkout the others read:
+
+1. In the main checkout, run `codescout box bugs edit <entry> --status taken` and set `claimed_by` to the id of the session that will work it.
+2. Commit that one file at once, with the sequence in `docs/conventions/shared-checkout-commit-sequence.md`. Do not wait for the fix.
+3. Only then create the worktree and dispatch the agent. Put in its brief: "The bug is `taken` on the main checkout. Do not claim it again. Move it to `landed` in your worktree, with the fix."
+
+If the claim commit is not in, another session may take the same bug. A dispatch with no claim commit is a defect of the dispatcher.
+
 ## How an entry ends
 
 A `fixed` or `mitigated` entry needs `## Fix provenance` with `- **SHA:** <sha> (<branch>)` and `- **patch-id:** <id>`; `codescout box bugs provenance <entry> <sha>` writes both. With no commit, set `no_fix_commit` to the reason. Set `unverified` to what is not established; discharge it with CLEARED, REFUTED, RESOLVED or WITHDRAWN as its first word.
