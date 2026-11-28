@@ -97,6 +97,10 @@ pub(super) fn render(
             "the kernel records the lock as held by {}{more}",
             list.join("; ")
         ));
+    } else if owners_cut {
+        // Same rule as for `open`: an owner search that was cut and found nothing must say so,
+        // or the message reads as "no lock owner", which the search did not establish.
+        parts.push("the search for lock owners stopped early and found none".to_string());
     }
     if parts.is_empty() {
         String::new()
@@ -371,6 +375,19 @@ not a lock line at all
             render(&[], true, &[], false).contains("stopped early"),
             "a cut with nothing at all is still not an empty message"
         );
+    }
+
+    // Mutation: drop owners_cut when the owner list is empty.
+    #[test]
+    fn render_reports_an_owner_scan_cutoff_with_no_owner_records() {
+        let open = [(42, Some("sleep".to_string()))];
+        let cut = render(&open, false, &[], true);
+        let complete = render(&open, false, &[], false);
+        let marker = "the search for lock owners stopped early and found none";
+        assert!(cut.contains("open in pid 42 (sleep)"), "{cut}");
+        assert!(cut.contains(marker), "{cut}");
+        assert!(!complete.contains(marker), "{complete}");
+        assert!(render(&[], false, &[], true).contains(marker));
     }
 
     /// A list cut by its size or by the time limit must say so. A short list that reads as the
