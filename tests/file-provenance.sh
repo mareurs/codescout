@@ -1683,6 +1683,7 @@ eq    "a path that is not staged gets exactly one staged-by line" \
       "$(printf '%s\n' "$out" | grep -c 'staged by')" "1"
 out="$(runv src/unlogged.rs)"
 has   "a staged path with no log row says nobody on record" "$out" "staged by: nobody on record"
+has   "an unlogged path that a peer wrote still prints its writer" "$out" "written by"
 out="$(runv src/stale.rs)"
 has   "a staged path whose only row is for an older blob says nobody on record" \
       "$out" "staged by: nobody on record"
@@ -1695,7 +1696,6 @@ has   "a directory with staged files says to ask per file" "$out" "2 staged entr
 hasnt "a directory names no file's stager" "$out" "$DIRA"
 eq    "a directory gets exactly one staged-by line" \
       "$(printf '%s\n' "$out" | grep -c 'staged by')" "1"
-has   "an unlogged path that a peer wrote still prints its writer" "$out" "written by"
 has   "owner - reads as unrecorded" "$(runv src/dashed.rs)" "staged by: unrecorded (owner \`-\`"
 has   "a named-foreign row says the owner is attributed, not observed" \
       "$(runv src/foreign.rs)" "route named-foreign: attributed from a recorded write"

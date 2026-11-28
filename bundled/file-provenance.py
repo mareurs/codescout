@@ -1134,7 +1134,9 @@ def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
     Known edges, shared with the recorder and with pre-commit-foreign-index.sh: the blob
     is git's ABBREVIATED object name, whose length grows with the object count, so a row
     recorded before it grew no longer matches; an unmerged entry (status U, an all-zero
-    blob) matches no row. Both print `nobody on record`.
+    blob) matches no row. Both print `nobody on record`. So does a path git quotes
+    (core.quotePath: a non-ASCII or special character): the recorder keys on the quoted,
+    non-`-z` raw path, this reader on the unquoted one.
     """
     cached = subprocess.run(
         ["git", "--literal-pathspecs", "-C", str(root), "diff", "--cached", "--raw",
@@ -1147,11 +1149,10 @@ def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
     tokens = cached.stdout.split("\0")
     entries = 0
     blob_now = ""
-    for i, tok in enumerate(tokens[:-1]):
-        if not tok.startswith(":"):
-            continue
+    # Walk (meta, path) pairs: a staged file NAMED `:x` must not read as a second header.
+    for i in range(0, len(tokens) - 1, 2):
         entries += 1
-        head = tok.split()
+        head = tokens[i].split()
         if len(head) >= 4 and tokens[i + 1] == path:
             blob_now = head[3]
     if not entries:
