@@ -627,6 +627,27 @@ pub(crate) async fn wip_author_diagnostic_with(
     wip_author_diagnostic_in(&std::env::temp_dir(), exit_code, red_text, work_dir, env).await
 }
 
+/// Feed `input` to the child's stdin, then collect its output, all under one `ceiling`.
+///
+/// On timeout the future is dropped and, with `kill_on_drop` set on the command, the child
+/// is killed. A broken pipe on the write is the ENGINE deciding it has read enough, not an
+/// error: stages 1 and 2 can both conclude before the text is fully consumed.
+async fn feed_and_wait(
+    mut child: tokio::process::Child,
+    input: &[u8],
+    ceiling: Duration,
+) -> Result<std::io::Result<std::process::Output>, tokio::time::error::Elapsed> {
+    tokio::time::timeout(ceiling, async move {
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            let _ = stdin.write_all(input).await;
+            let _ = stdin.shutdown().await;
+        }
+        child.wait_with_output().await
+    })
+    .await
+}
+
 /// The body of [`wip_author_diagnostic_with`], with the directory the engine is extracted
 /// under as a parameter, so a test can drive the SHIPPED spawn path against a base of its own.
 pub(crate) async fn wip_author_diagnostic_in(
@@ -673,9 +694,12 @@ pub(crate) async fn wip_author_diagnostic_in(
         .envs(env.engine_env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stderr(std::process::Stdio::piped())
+        // A scan that passes its ceiling is abandoned, not waited for: dropping the child
+        // without this leaves the engine running its transcript scan to the end.
+        .kill_on_drop(true);
 
-    let mut child = match cmd.spawn() {
+    let child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
             attribution_outcome::record(Outcome::SpawnFailed, ms());
@@ -683,15 +707,12 @@ pub(crate) async fn wip_author_diagnostic_in(
             return None;
         }
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        use tokio::io::AsyncWriteExt;
-        // A broken pipe here is the ENGINE deciding it has read enough, not an error:
-        // stages 1 and 2 can both conclude before the text is fully consumed.
-        let _ = stdin.write_all(red_text.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    }
 
-    let out = match tokio::time::timeout(env.timeout, child.wait_with_output()).await {
+    // One ceiling over the stdin write AND the wait, counted from `started`. The write used
+    // to sit outside the timeout: an engine that had not yet read stdin (it reads it after
+    // its imports) blocked a red larger than the pipe buffer for as long as it liked.
+    let remaining = env.timeout.saturating_sub(started.elapsed());
+    let out = match feed_and_wait(child, red_text.as_bytes(), remaining).await {
         Ok(Ok(o)) => o,
         // The ceiling passed. Silent in the RESPONSE, per the doc above — never "nobody
         // wrote it" — but not in the log or in `usage.db` (`attribution_outcome`), where a
@@ -1732,6 +1753,32 @@ mod tests {
             (1..30_000).contains(&recorded.elapsed_ms),
             "a 1 ms ceiling cannot record {} ms",
             recorded.elapsed_ms
+        );
+    }
+
+    /// The ceiling bounds the stdin write too. `sleep` never reads stdin, so a 4 MiB write
+    /// to it blocks on the full pipe forever; with the write outside the timeout this test
+    /// hangs, with it inside the call returns `Elapsed` at the ceiling. The child is killed
+    /// on drop, so it does not outlive the test.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_ceiling_bounds_the_stdin_write_not_only_the_wait() {
+        let child = tokio::process::Command::new("sleep")
+            .arg("30")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("sleep is spawnable");
+        let big = vec![b'x'; 4 * 1024 * 1024];
+        let started = Instant::now();
+        let got = feed_and_wait(child, &big, Duration::from_millis(200)).await;
+        assert!(got.is_err(), "a stalled reader must hit the ceiling");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the ceiling must end the call, took {:?}",
+            started.elapsed()
         );
     }
 
