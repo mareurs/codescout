@@ -332,14 +332,17 @@ mod tests {
         use std::os::unix::net::UnixStream;
         let (mut writer, reader) = UnixStream::pair().unwrap();
         writer.write_all(b"partial").unwrap();
-        let tee = Tee::start(reader, Sink::Null);
-        let started = std::time::Instant::now();
-        let tail = tee.finish();
-        // The bound proves "does not wait for ever", not "is fast": a normal run takes under 1 s.
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "finish waited for the open stream"
-        );
+        let (sent, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let tee = Tee::start(reader, Sink::Null);
+            let _ = sent.send(tee.finish());
+        });
+        // `finish` runs on its own thread, so a wait for ever fails here instead of hanging the run.
+        // The bound is loose on purpose: a normal run takes under 1 s, and a loaded machine must not
+        // fail it. It tells "returns" from "never returns", not "is fast".
+        let tail = got
+            .recv_timeout(Duration::from_secs(30))
+            .expect("finish waited for the open stream");
         assert_eq!(tail, "partial");
         drop(writer);
     }
