@@ -323,6 +323,11 @@ pub(super) fn parse_args(args: Value) -> Result<Args> {
         super::create_lifecycle::check_box_args(&a)?;
         return Ok(a);
     }
+    // Before the missing-field check: an entry call by path needs no body, so naming the four
+    // plain fields first would send the caller to a second refusal.
+    if let Some(rel_path) = a.rel_path.as_deref() {
+        refuse_entry_path(rel_path)?;
+    }
     let missing = [
         ("rel_path", a.rel_path.is_none()),
         ("kind", a.kind.is_none()),
@@ -335,6 +340,24 @@ pub(super) fn parse_args(args: Value) -> Result<Args> {
         return Err(plain_args_error(format_args!("missing field `{name}`")));
     }
     Ok(a)
+}
+
+/// A plain create of a file that `layout::place` calls an entry is refused: only `entry_mode`
+/// checks an entry against the schema of its collection, so a plain write would skip every check.
+/// `doc(update)` routes by the same path.
+fn refuse_entry_path(rel_path: &str) -> Result<()> {
+    use crate::librarian::lifecycle::layout::{place, Role};
+    let Some(Ok(placement)) = place(rel_path) else {
+        return Ok(());
+    };
+    if placement.role != Role::Entry {
+        return Ok(());
+    }
+    let address = placement.address;
+    Err(LibrarianRecoverableError::with_hint(
+        format!("{rel_path} is an entry of the collection {address}, and a plain create runs none of its checks"),
+        format!("pass collection=\"{address}\" and no rel_path: doc(action=\"create\", collection=\"{address}\", kind=\"<entry kind>\", title=\"…\")"),
+    ))
 }
 
 /// The lead and the corrected call of a plain `create` that lacks one of its four fields. The
@@ -2919,6 +2942,49 @@ mod tests {
             "kind": "decision", "title": "Pick X", "body": "the body"
         }))
         .unwrap();
+    }
+
+    // mutation: a plain create whose `rel_path` places as an entry takes the plain path, so the
+    // entry is written without `entry_mode` and none of its checks run.
+    #[test]
+    fn a_plain_create_into_a_collection_folder_is_refused_with_the_collection_call() {
+        let err = preflight(&json!({
+            "action": "create", "rel_path": "docs/boxes/d/c/2026-11-02-probe.md",
+            "kind": "entry", "title": "Probe", "body": "x\n"
+        }))
+        .unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("collection=\"d/c\""), "{text}");
+        assert!(text.contains("no rel_path"), "{text}");
+    }
+
+    // mutation: the refusal runs after the missing-field check, so an entry call by path without a
+    // body is told to add one and only then to use `collection`.
+    #[test]
+    fn an_entry_call_by_path_without_a_body_gets_the_collection_refusal_first() {
+        let err = preflight(&json!({
+            "action": "create", "rel_path": "docs/boxes/d/c/2026-11-02-probe.md",
+            "kind": "entry", "title": "Probe"
+        }))
+        .unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("collection=\"d/c\""), "{text}");
+        assert!(!text.contains("missing field"), "{text}");
+    }
+
+    #[test]
+    fn a_plain_create_elsewhere_passes_preflight() {
+        for rel_path in [
+            "docs/plans/my-plan.md",
+            "docs/boxes/d/readme.md",
+            "docs/boxes/d/c/readme.md",
+        ] {
+            preflight(&json!({
+                "action": "create", "rel_path": rel_path,
+                "kind": "spec", "title": "T", "body": "b\n"
+            }))
+            .unwrap_or_else(|e| panic!("{rel_path}: {e:#}"));
+        }
     }
 
     #[test]
