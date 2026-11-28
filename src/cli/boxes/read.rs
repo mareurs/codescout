@@ -736,8 +736,13 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             "text": text,
             "sections": headings,
         });
+        // A section was asked for: the count says there are files, the list stays out.
         if !entry_files.is_empty() {
-            value["files"] = super::files::file_values(collection_dir, &entry_files);
+            if opts.section.is_some() && !opts.full {
+                value["file_count"] = json!(entry_files.len());
+            } else {
+                value["files"] = super::files::file_values(collection_dir, &entry_files);
+            }
         }
         format!("{value}\n")
     } else {
@@ -2735,6 +2740,34 @@ mod tests {
         let out = show_of(&r, &["new", "--section", "Notes"]);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.ends_with("the notes\nfiles: 2\n"), "{out:?}");
+        assert!(!out.stdout.contains("a.pdf"), "{out:?}");
+    }
+
+    #[test]
+    fn show_json_with_a_section_counts_the_files_and_does_not_list_them() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Now\n\nn\n\n## Notes\n\nthe notes\n",
+        );
+        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
+        r.write(&format!("{K}/.hidden/2026-11-05-new/b.pdf"), "abc");
+        let out = call(
+            &r,
+            Some("k"),
+            Some("show"),
+            &["new", "--section", "Notes"],
+            false,
+            true,
+        );
+        assert_eq!(out.code, 0, "{out:?}");
+        let value = parse(&out);
+        assert!(value.get("files").is_none(), "{value}");
+        assert_eq!(value["file_count"], 2, "{value}");
         assert!(!out.stdout.contains("a.pdf"), "{out:?}");
     }
 

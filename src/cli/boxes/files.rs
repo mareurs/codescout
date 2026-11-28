@@ -986,7 +986,10 @@ pub(super) fn move_entry_files(
         let (old, new) = (join(from, &f.rel), join(to, &new_rel));
         let same = match std::fs::symlink_metadata(root.join(&new)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e),
+            Err(e) => {
+                conflicts.push(format!("cannot read {new}: {e}"));
+                continue;
+            }
             Ok(m) if m.is_file() && same_bytes(&root.join(&old), &root.join(&new))? => true,
             Ok(_) => {
                 conflicts.push(format!("{new} exists and holds other bytes than {old}"));
@@ -2480,6 +2483,26 @@ mod tests {
         assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap().len(), 2);
         assert_eq!(files_below(&root.join(TO)), [".hidden/n/b", "files/n/a.py"]);
         assert_eq!(files_below(&root.join(FROM)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn move_entry_files_names_the_path_it_cannot_read_and_keeps_the_conflicts() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        w(root, &format!("{FROM}/files/k/a.py"), "A");
+        w(root, &format!("{FROM}/.hidden/k/c"), "C");
+        w(root, &format!("{TO}/.hidden/n/c"), "other c");
+        // `files/n` is no folder, so the destination of `a.py` cannot be looked at.
+        w(root, &format!("{TO}/files/n"), "not a folder");
+        let e = move_entry_files(root, FROM, "k", TO, "n").unwrap_err();
+        let text = e.to_string();
+        assert!(text.contains(&format!("{TO}/files/n/a.py")), "{text}");
+        assert!(text.contains(&format!("{TO}/.hidden/n/c")), "{text}");
+        assert_eq!(
+            files_below(&root.join(FROM)),
+            [".hidden/k/c", "files/k/a.py"],
+            "nothing moved"
+        );
     }
 
     #[test]

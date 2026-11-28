@@ -2158,7 +2158,10 @@ mod tests {
             .find_map(|l| l.split_once(", then run: "))
             .unwrap_or_else(|| panic!("no move command: {out:?}"));
         assert!(cause.contains("clear the cause first ("), "{cause}");
-        assert!(cause.contains("Not a directory"), "{cause}");
+        assert!(
+            cause.contains(&format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "{cause}"
+        );
         std::fs::remove_file(r.path().join(format!("{T_DIR}/files"))).unwrap();
         let status = std::process::Command::new("sh")
             .args(["-c", cmd])
