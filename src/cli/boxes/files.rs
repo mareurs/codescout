@@ -335,12 +335,15 @@ fn in_git_repo(root: &Path) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Whether HEAD holds `rel` (relative to `root`, inside a repository) with the bytes of the working
-/// copy, and the index holds no other version of it (a staged file is not committed, a modified one
-/// is not unchanged, and a plain `git commit` would record another staged version). Read-only and
-/// lock-free: nothing here refreshes the stat cache, so no `.git/index.lock` is taken (a porcelain
-/// `git diff` does, and a peer's `git add` fails meanwhile). A repository with no commit holds
-/// nothing, and a check that fails after git answered counts as changed (the safe side).
+/// Whether HEAD holds `rel` (relative to `root`, inside a repository) with the bytes and the mode of
+/// the working copy, and the index holds no other version of it (a staged file is not committed, a
+/// modified one is not unchanged, and a plain `git commit` would record another staged version). It
+/// takes no index lock: nothing here refreshes the stat cache, so no `.git/index.lock` is taken (a
+/// porcelain `git diff` does, and a peer's `git add` fails meanwhile). A repository with no commit
+/// holds nothing, and a check that fails after git answered counts as changed (the safe side). Two
+/// cases read as changed where the file is the same: a CRLF blob in HEAD under `autocrlf` or
+/// `text=auto` (`hash-object` skips `safe.crlf`), and a `.gitattributes` deleted from the working
+/// copy but still in the index.
 fn head_holds_unchanged(root: &Path, rel: &str) -> bool {
     let git = || {
         let mut c = super::batch::git(root);
@@ -354,17 +357,56 @@ fn head_holds_unchanged(root: &Path, rel: &str) -> bool {
             .ok()
             .filter(|o| o.status.success())
     };
-    // The blob HEAD holds, against the blob the working copy would become (filters and EOL
-    // normalisation applied, as `git add` would).
-    let held = out(&["rev-parse", "--verify", "-q", &format!("HEAD:./{rel}")]);
+    // The entry HEAD holds (`<mode> blob <id>\t<path>`) against the blob the working copy would
+    // become (filters and EOL normalisation applied, as `git add` would) and its type and mode.
+    let held = out(&["ls-tree", "HEAD", "--", rel]).and_then(|o| {
+        let line = String::from_utf8(o.stdout).ok()?;
+        let mut f = line.split_whitespace();
+        Some((f.next()?.to_string(), f.nth(1)?.to_string()))
+    });
     let wanted = out(&["hash-object", &format!("--path={rel}"), "--", rel]);
-    let same_bytes = matches!((held, wanted), (Some(h), Some(w)) if h.stdout == w.stdout);
+    let same_bytes = matches!(
+        (&held, wanted),
+        (Some((_, id)), Some(w)) if id.as_bytes() == w.stdout.trim_ascii_end()
+    );
+    let same_mode = held.is_some_and(|(mode, _)| {
+        let exec_bit = out(&["config", "--type=bool", "core.fileMode"])
+            .is_none_or(|o| o.stdout.trim_ascii() != b"false");
+        let mode = if exec_bit || mode != "100755" {
+            mode
+        } else {
+            "100644".to_string()
+        };
+        mode == working_mode(&root.join(rel), exec_bit)
+    });
     // The index against HEAD: exit 0 only when it holds no other version.
     same_bytes
+        && same_mode
         && git()
             .args(["diff-index", "--quiet", "--cached", "HEAD", "--", rel])
             .output()
             .is_ok_and(|o| o.status.code() == Some(0))
+}
+
+/// The git mode of the working file at `path`: 120000 for a symlink, 100755 or 100644 for a regular
+/// file (the executable bit counts only when the repository tracks it, `exec_bit`). A file that
+/// cannot be read has no mode.
+fn working_mode(path: &Path, exec_bit: bool) -> &'static str {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return "";
+    };
+    if meta.file_type().is_symlink() {
+        return "120000";
+    }
+    #[cfg(unix)]
+    if exec_bit {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o100 != 0 {
+            return "100755";
+        }
+    }
+    let _ = exec_bit;
+    "100644"
 }
 
 /// Where each of `sources` goes, read-only: the destination of every file (one per name) and
@@ -2078,6 +2120,64 @@ mod tests {
         assert!(head_holds_unchanged(&sub, "a.txt"));
         std::fs::write(sub.join("a.txt"), "B").unwrap();
         assert!(!head_holds_unchanged(&sub, "a.txt"));
+    }
+
+    // bug 2026-11-25-minors-of-the-lock-free-git-tracks-a-mode-or-type-change: same bytes, other
+    // mode: a committed 100644 file made executable is not what HEAD holds.
+    #[cfg(unix)]
+    #[test]
+    fn head_holds_unchanged_sees_a_mode_change_of_the_same_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        std::fs::write(root.path().join("a.txt"), "x\n").unwrap();
+        git_in(root.path(), &["add", "--", "a.txt"]);
+        commit_in(root.path());
+        assert!(head_holds_unchanged(root.path(), "a.txt"));
+        let path = root.path().join("a.txt");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!head_holds_unchanged(root.path(), "a.txt"), "chmod +x");
+        // The same file, committed executable: tracked again.
+        git_in(root.path(), &["add", "--", "a.txt"]);
+        commit_in(root.path());
+        assert!(
+            head_holds_unchanged(root.path(), "a.txt"),
+            "committed 100755"
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!head_holds_unchanged(root.path(), "a.txt"), "chmod -x");
+    }
+
+    // HEAD holds a symlink; the working copy is a regular file holding the link target: the blob
+    // id is the same, the type is not.
+    #[cfg(unix)]
+    #[test]
+    fn head_holds_unchanged_sees_a_symlink_replaced_by_a_regular_file() {
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let path = root.path().join("a.txt");
+        std::os::unix::fs::symlink("target", &path).unwrap();
+        git_in(root.path(), &["add", "--", "a.txt"]);
+        commit_in(root.path());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "target").unwrap();
+        assert!(!head_holds_unchanged(root.path(), "a.txt"));
+    }
+
+    // The fail-safe: where git answered and `hash-object` then fails (a clean filter that exits
+    // non-zero), the file counts as changed.
+    #[test]
+    fn head_holds_unchanged_counts_a_failing_clean_filter_as_changed() {
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        std::fs::write(root.path().join("a.txt"), "x\n").unwrap();
+        git_in(root.path(), &["add", "--", "a.txt"]);
+        commit_in(root.path());
+        assert!(head_holds_unchanged(root.path(), "a.txt"));
+        std::fs::write(root.path().join(".gitattributes"), "*.txt filter=x\n").unwrap();
+        git_in(root.path(), &["config", "filter.x.clean", "false"]);
+        git_in(root.path(), &["config", "filter.x.required", "true"]);
+        assert!(!head_holds_unchanged(root.path(), "a.txt"));
     }
 
     // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
