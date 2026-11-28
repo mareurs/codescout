@@ -1476,6 +1476,19 @@ mod tests {
             .output()
             .unwrap();
         assert!(out.status.success());
+        // Likewise a global attributes file (`text=auto`, `eol`) must not change the committed bytes.
+        let empty_attrs = d.path().join(".git").join("empty-attributes");
+        std::fs::write(&empty_attrs, "").unwrap();
+        let out = std::process::Command::new("git")
+            .args(["config", "core.attributesFile"])
+            .arg(&empty_attrs)
+            .current_dir(d.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
         d
     }
 
@@ -1797,6 +1810,7 @@ mod tests {
 
     /// Git never reads a `.gitignore` that is a link, so the line goes to the target and git still
     /// does not ignore the folder: the note names the link, not a `.gitignore` in a subfolder.
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_gitignore_is_named_as_the_cause_not_a_subfolder_one() {
         let d = repo();
