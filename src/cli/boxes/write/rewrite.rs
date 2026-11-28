@@ -579,6 +579,7 @@ pub(super) async fn rewrite(
     // The file contract of the readme: a move into a status it binds is made only on an entry that
     // keeps it, the files of `--attach` counted. A write that keeps the status is `check`'s to judge.
     // Asked before `.gitignore` changes, so a refusal writes nothing.
+    let planned = planned_files(&rw.attach, rw.hidden);
     let moved_to = match change {
         Some(Change::Set {
             status: Some(s), ..
@@ -599,7 +600,6 @@ pub(super) async fn rewrite(
                 kind,
                 status,
             };
-            let planned = planned_files(&rw.attach, rw.hidden);
             if let Err(r) = gate(root, schema, &write, &planned) {
                 return refused(json, &r);
             }
@@ -655,7 +655,7 @@ pub(super) async fn rewrite(
                         title.as_deref(),
                         fields,
                         status.as_deref(),
-                        &planned_files(&rw.attach, rw.hidden),
+                        &planned,
                     )
                     .await
                 }
@@ -666,7 +666,7 @@ pub(super) async fn rewrite(
                         &subject,
                         status,
                         reason.as_deref(),
-                        &planned_files(&rw.attach, rw.hidden),
+                        &planned,
                     )
                     .await
                 }
@@ -3258,7 +3258,11 @@ mod tests {
             &[],
         )
         .await;
-        assert!(set.is_err(), "{set:?}");
+        let text = refusal_text(set);
+        assert!(
+            text.contains("input.html"),
+            "the refusal names the missing file: {text}"
+        );
         assert!(file_text(&r, CASE_FILE).contains("status: open\n"));
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
     }

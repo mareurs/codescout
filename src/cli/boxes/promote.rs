@@ -36,6 +36,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use super::contract::{gate, PlannedFile, StatusWrite};
 use super::door::LibrarianDoor;
 use super::files::{
     entry_files, file_values, gitignore_dirty, hidden_added, move_entry_files, prepare_hidden_for,
@@ -51,7 +52,7 @@ use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve as address_of};
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
-use crate::librarian::lifecycle::schema::StatusClass;
+use crate::librarian::lifecycle::schema::{CollectionSchema, StatusClass};
 use crate::memory::intent::boxes::{
     box_close_with, box_rewrite, file_entry, linked_worktree, DocDoor, LinkedWorktree,
     LiveDuplicate, NewBoxEntry,
@@ -264,6 +265,11 @@ struct Source {
     rel: String,
     title: String,
     body: String,
+    /// The collection folder of the box, as the loader names it, its schema and the kind of the
+    /// entry: what the file contract gate reads.
+    dir: String,
+    schema: CollectionSchema,
+    kind: String,
 }
 
 /// Where the lesson went.
@@ -348,6 +354,9 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
         rel: row.node.rel_path.clone(),
         title: row.node.meta.title.clone(),
         body: body.to_string(),
+        dir: loaded.dir.clone(),
+        schema: loaded.node().schema.clone(),
+        kind: row.node.meta.entry_kind.clone(),
     })
 }
 
@@ -535,6 +544,18 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
             ))));
         }
     }
+    // The close at the end is gated by the file contract of the readme: asked before anything is
+    // filed or moved, so a source that breaks it is refused with nothing written.
+    let write = StatusWrite {
+        box_key: key,
+        verb: "close",
+        dir: &source.dir,
+        entry: &source.key,
+        entry_key: Some(&source.key),
+        kind: &source.kind,
+        status: PROMOTED,
+    };
+    gate(root, &source.schema, &write, &[])?;
     let files = entry_files(root, parent_of(&source.rel), &source.key);
     let gitignore = match &args.target {
         Target::Box(to) => {
@@ -548,6 +569,26 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
         .map_err(|stop| {
             stop.map(|r| with_gitignore_note(r, key, gitignore, gitignore_dirty(root, gitignore)))
         })
+}
+
+/// The files of the entry as the contract counts them once they stand under the target: each by its
+/// name below `files/<key>/` or `.hidden/<key>/`, its bytes read where they are now. The hash file is
+/// not one of them: the lines of the hidden ones come from the files.
+fn moved_files_as_planned(root: &Path, from_dir: &str, files: &[EntryFile]) -> Vec<PlannedFile> {
+    files
+        .iter()
+        .filter_map(|f| {
+            let name = f.rel.split_once('/')?.1.split_once('/')?.1;
+            if name == crate::librarian::lifecycle::hashes::HASH_FILE {
+                return None;
+            }
+            Some(PlannedFile {
+                name: name.to_string(),
+                hidden: f.hidden,
+                bytes: std::fs::read(root.join(from_dir).join(&f.rel)).ok()?,
+            })
+        })
+        .collect()
 }
 
 /// The folder of the repo-relative file `rel`.
@@ -742,6 +783,8 @@ async fn deliver(
     };
     let (mut moved, mut stale) = (Vec::new(), Vec::new());
     let mut stay = Vec::new();
+    // The files that move with the entry still count for the contract at the close.
+    let planned = moved_files_as_planned(root, parent_of(&source.rel), &files);
     match &placed {
         Placed::Entry {
             box_key,
@@ -791,23 +834,11 @@ async fn deliver(
         Placed::File(_) => stay = files,
         _ => {}
     }
-    box_close_with(door, key, &source.title, PROMOTED, Some(&line), &[])
+    box_close_with(door, key, &source.title, PROMOTED, Some(&line), &planned)
         .await
         .map_err(|e| {
             let parts: Vec<&str> = filed.iter().skip(1).map(|f| f.rel.as_str()).collect();
-            let why = refusal_of(e);
-            // The hint of a refusal can say what is missing (the file contract names the files).
-            let why = match &why.hint {
-                Some(hint) if !hint.is_empty() => {
-                    format!(
-                        "{}: {}",
-                        why.reason,
-                        hint.lines().collect::<Vec<_>>().join("; ")
-                    )
-                }
-                _ => why.reason,
-            };
-            let mut r = close_failed(key, &source, &line, &placed, &parts, &why);
+            let mut r = close_failed(key, &source, &line, &placed, &parts, &refusal_of(e).reason);
             if let Placed::Entry { rel, key: new, .. } = &placed {
                 let folders = moved_folders(&moved, parent_of(rel), new);
                 if !folders.is_empty() {
@@ -1696,30 +1727,90 @@ mod tests {
         assert_eq!(files_of(&r, "t").len(), 2, "no second target");
     }
 
-    // `promote` closes its source through `box_close_with`, where the file contract is asked.
-    // mutation: remove the gate from `box_close_with`.
+    /// The readme of the source box `s` with a contract on `finding`: it requires `required` (and
+    /// hides `hidden`) and binds every status, `promoted` among them.
+    fn contract_readme_s(r: &Repo, required: &str, hidden: &str) {
+        r.write(
+            "docs/boxes/s/s/readme.md",
+            &format!(
+                "---\ntitle: s\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {{open: open, promoted: terminal, done: terminal}}\ninitial_status: open\nfiles:\n  finding:\n    required: [{required}]\n    hidden: [{hidden}]\n---\nThe readme body.\n"
+            ),
+        );
+    }
+
+    /// `promote` closes its source through `box_close_with`, where the file contract is asked; it
+    /// is asked first, before the target is filed or a file moves, so a refusal writes nothing.
+    // mutation: remove the pre-flight gate of `steps`.
     #[tokio::test]
     async fn promote_into_a_status_the_contract_binds_is_refused_and_leaves_the_source_byte_identical(
     ) {
         let r = boxes();
-        r.write(
-            "docs/boxes/s/s/readme.md",
-            "---\ntitle: s\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\nfiles:\n  finding:\n    statuses: [promoted]\n    required: [scan.pdf]\n---\nThe readme body.\n",
-        );
+        contract_readme_s(&r, "scan.pdf", "");
+        with_files(&r, &["a.py"], &[]);
         let before = text_of(&r, SRC);
         let door = PromoteDoor::new(&r);
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
-        // The target was filed before the source was closed: a failure (exit 1), not a refusal.
-        assert_eq!(out.code, 1, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE"), "{out:?}");
+        assert_eq!(out.code, 2, "{out:?}");
         assert!(
             out.stdout.contains("scan.pdf"),
             "the refusal names the file: {out:?}"
         );
-        assert!(out.stdout.contains("box `s` is unchanged"), "{out:?}");
+        assert_eq!(files_of(&r, "t"), ["readme.md"], "no target was filed");
+        assert_eq!(door.actions(), Vec::<String>::new(), "no door call at all");
         let source = text_of(&r, SRC);
         assert_eq!(source, before, "the source is byte identical");
         assert!(source.contains("\nstatus: open\n"), "{source}");
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/a.py")),
+            "a.py",
+            "its files folder is as it was"
+        );
+    }
+
+    /// A source that keeps the contract is promoted, and its files that move to the target still
+    /// count at the close: the committed one, and a hidden one with its hash line.
+    // mutation: pass no planned files to the close of `deliver`.
+    #[tokio::test]
+    async fn promote_of_a_source_that_keeps_the_contract_moves_its_files_and_closes() {
+        let r = boxes();
+        contract_readme_s(&r, "a.py", "");
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &["a.py"], &[]);
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+
+        let r = boxes();
+        contract_readme_s(&r, "b.pdf", "b.pdf");
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &[], &["b.pdf"]);
+        let lines = [(
+            "b.pdf".to_string(),
+            crate::librarian::lifecycle::hashes::sha256_hex(b"b.pdf"),
+        )]
+        .into_iter()
+        .collect();
+        r.write(
+            &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
+            &crate::librarian::lifecycle::hashes::render(&lines),
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/.hidden/{NEW_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
     }
 
     #[tokio::test]
