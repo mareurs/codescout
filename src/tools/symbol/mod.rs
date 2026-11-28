@@ -47,11 +47,16 @@ pub(crate) fn source_language_of(
     full_path: &std::path::Path,
     rel_path: &str,
 ) -> Result<&'static str, crate::tools::RecoverableError> {
-    if let Some(lang) = crate::ast::detect_language(full_path) {
-        return Ok(lang);
+    // A directory is never a source file, even one named `foo.rs`: the extension alone would
+    // send it on to the language server.
+    let is_dir = full_path.is_dir();
+    if !is_dir {
+        if let Some(lang) = crate::ast::detect_language(full_path) {
+            return Ok(lang);
+        }
     }
     let message = format!("unsupported language: {rel_path}");
-    let hint = if full_path.is_dir() {
+    let hint = if is_dir {
         "this tool needs a source file, not a directory; use symbols(path=<dir>) or grep for a directory"
             .to_string()
     } else {
@@ -63,4 +68,23 @@ pub(crate) fn source_language_of(
         }
     };
     Err(crate::tools::RecoverableError::with_hint(message, hint))
+}
+
+#[cfg(test)]
+mod source_language_tests {
+    use super::source_language_of;
+
+    #[test]
+    fn a_directory_named_like_a_source_file_is_refused_as_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("foo.rs");
+        std::fs::create_dir(&dir).unwrap();
+        let err = source_language_of(&dir, "foo.rs").unwrap_err();
+        assert!(err.message.contains("unsupported language: foo.rs"));
+        assert!(err.hint().unwrap().contains("not a directory"));
+
+        let file = tmp.path().join("bar.rs");
+        std::fs::write(&file, "fn main() {}").unwrap();
+        assert_eq!(source_language_of(&file, "bar.rs").unwrap(), "rust");
+    }
 }
