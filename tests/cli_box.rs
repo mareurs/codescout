@@ -9821,6 +9821,27 @@ fn a_keyless_show_of_an_exact_key_beats_a_longer_key_of_another_collection() {
 }
 
 #[test]
+fn a_keyless_show_ranks_the_deciding_rule_above_liveness_across_collections() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    // aa holds the exact key in a terminal entry (rule 0); bb holds a longer key in a live one
+    // (rule 1). The rule decides before liveness does, so the exact key is the one meant.
+    put_entry(&fx, "aa", "2026-11-10-lock", "lock wait", "fixed");
+    put_entry(
+        &fx,
+        "bb",
+        "2026-11-10-lock-again",
+        "lock wait again",
+        "open",
+    );
+
+    let out = boxed(&fx, &["show", "2026-11-10-lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert_eq!(shown.lines().next(), Some("understood: aa/aa"), "{shown}");
+}
+
+#[test]
 fn a_keyless_show_prefers_a_live_entry_to_a_terminal_one_of_another_collection() {
     let fx = fixture();
     runtime_box(&fx, &[]);
@@ -9853,6 +9874,9 @@ fn a_named_ledger_scope_does_not_widen_a_show_to_other_collections() {
     let fx = fixture();
     aa_box_with_a_lock_entry(&fx);
 
+    // `runtime/runtime` is the root ledger, the one scope a keyless show widens from: the named
+    // form of it must not widen. `runtime` alone is a box key, so it never widens either; that
+    // step only pins that the miss stays a refusal.
     for scope in ["runtime", "runtime/runtime"] {
         let out = boxed(&fx, &[scope, "show", "2026-11-10-lock"]);
         let shown = text(&out.stdout);

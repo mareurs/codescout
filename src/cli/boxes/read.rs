@@ -163,14 +163,13 @@ fn unbracketed(wanted: &str) -> &str {
         .map_or(wanted, str::trim)
 }
 
-/// The live collections other than the root ledger that hold the entry `wanted` names, each with
-/// the number of entries that fit: the address and the count. Collections are ranked as `resolve`
-/// ranks entries (the deciding rule first, a live pool over a terminal one), and only those at the
-/// best rank are returned, so an exact key is not tied with a longer key that holds it. A
-/// collection that cannot be loaded holds none.
-fn other_collections_holding(root: &Path, wanted: &str) -> Vec<(String, usize)> {
+/// The addresses of the live collections other than the root ledger that hold the entry `wanted`
+/// names. Collections are ranked as `resolve` ranks entries (the deciding rule first, a live pool
+/// over a terminal one), and only those at the best rank are returned, so an exact key is not tied
+/// with a longer key that holds it. A collection that cannot be loaded holds none.
+fn other_collections_holding(root: &Path, wanted: &str) -> Vec<String> {
     let wanted = unbracketed(wanted);
-    let mut held: Vec<((usize, bool), String, usize)> = Vec::new();
+    let mut held: Vec<((usize, bool), String)> = Vec::new();
     for (_, address) in collection_targets(root) {
         let address = address.to_string();
         if address == super::root::ROOT_LEDGER {
@@ -180,16 +179,16 @@ fn other_collections_holding(root: &Path, wanted: &str) -> Vec<(String, usize)> 
             continue;
         };
         let all = rows(&loaded);
-        if let Some((rank, pool)) = ranked_pool(&all, wanted) {
-            held.push((rank, address, pool.len()));
+        if let Some((rank, _)) = ranked_pool(&all, wanted) {
+            held.push((rank, address));
         }
     }
-    let Some(best) = held.iter().map(|(rank, _, _)| *rank).min() else {
+    let Some(best) = held.iter().map(|(rank, _)| *rank).min() else {
         return Vec::new();
     };
     held.into_iter()
-        .filter(|(rank, _, _)| *rank == best)
-        .map(|(_, address, count)| (address, count))
+        .filter(|(rank, _)| *rank == best)
+        .map(|(_, address)| address)
         .collect()
 }
 
@@ -653,7 +652,7 @@ fn show_in(root: &Path, key: &str, args: &[String], json: bool, widen: bool) -> 
                     // One other collection holds the name: it is the one meant. Its own `show`
                     // answers, a tie between its entries included, and the answer says where.
                     let held = other_collections_holding(root, wanted);
-                    if let [(address, _)] = held.as_slice() {
+                    if let [address] = held.as_slice() {
                         let mut out = show(root, address, &args, json)?;
                         if json {
                             if let Ok(serde_json::Value::Object(mut object)) =
@@ -668,13 +667,12 @@ fn show_in(root: &Path, key: &str, args: &[String], json: bool, widen: bool) -> 
                         return Ok(out);
                     }
                     if !held.is_empty() {
-                        let addresses: Vec<&str> = held.iter().map(|(a, _)| a.as_str()).collect();
                         return Ok(not_done(
                             json,
                             &format!(
                                 "{wanted:?} fits entries of several collections: {}; \
                                  name one: `codescout box <box>/<collection> show <entry>`",
-                                addresses.join(", ")
+                                held.join(", ")
                             ),
                         ));
                     }
