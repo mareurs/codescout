@@ -354,6 +354,16 @@ def test_a_unique_key_attributes_its_path(fp, tmp_path, monkeypatch):
     assert link == [str(root / "docs/other.md"), str(root / "docs/trackers/x.md")]
 
 
+def test_a_forced_rekey_prefix_attributes_the_ledger_it_names(fp, tmp_path, monkeypatch):
+    """`rekey_prefix` rewrites the ledger `id` names (and its sidecar): a call is a write whose
+    target is that document."""
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/trackers/ledger.md", "docs/other.md"])
+    call = {"action": "rekey_prefix", "id": "ledger", "from": "T", "to": "SRI", "force": True}
+    assert list(fp.catalog_targets(DOC, call, root)) == [str(root / "docs/trackers/ledger.md")]
+    assert "rekey_prefix" in fp.ARTIFACT_WRITE_ACTIONS
+
+
 def test_a_shared_or_absent_key_attributes_nothing(fp, tmp_path, monkeypatch):
     root = tmp_path / "repo"
     _key_rows(fp, monkeypatch, root, ["docs/a/notes.md", "docs/b/notes.md", "docs/x.md"])

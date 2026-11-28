@@ -923,8 +923,8 @@ mod tests {
     }
 
     /// `create` and `find` read no document argument, and their `Args` drop a key they do not
-    /// declare: a stray `id` there, or a stray `dst_id` on `move`, is passed on untouched, as
-    /// the verb would have received it with no resolver in front of it.
+    /// declare: a stray `id` there is passed on untouched, as the verb would have
+    /// received it with no resolver in front of it.
     #[test]
     fn a_key_in_a_field_the_action_does_not_read_is_left_alone() {
         let tmp = tempfile::tempdir().unwrap();
@@ -937,8 +937,6 @@ mod tests {
             json!({"action": "find", "id": "nothing-has-this-key"}),
             json!({"action": "find", "src_id": "conventions", "dst_id": "[[x:F-1]]"}),
             json!({"action": "list_stale", "id": "conventions"}),
-            json!({"action": "move", "id": HEX, "dst_id": "docs/not-a-key.md",
-                   "src_id": "nothing-has-this-key"}),
             json!({"action": "link", "id": "nothing-has-this-key", "src_id": HEX, "dst_id": HEX}),
             json!({"id": "conventions"}),
         ] {

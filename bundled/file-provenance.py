@@ -524,7 +524,8 @@ def catalog_targets(name: str, inp: object, key_root: Path | None = None,
 # ARTIFACT_WRITE_ACTIONS. A key in any other field is not read, so it names no target.
 _KEY_FIELDS_BY_ACTION = {
     **{action: ("id",) for action in
-       ("update", "move", "delete", "append_entry", "update_entry", "augment")},
+       ("update", "move", "delete", "append_entry", "update_entry", "augment",
+        "rekey_prefix")},
     "link": ("src_id", "dst_id"),
 }
 _KEY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")

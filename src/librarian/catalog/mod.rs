@@ -637,6 +637,38 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// Set the connection pragmas every catalog open needs: the busy timeout first, then WAL.
+///
+/// The `journal_mode = WAL` switch of a file that is not WAL yet (a fresh catalog) takes a lock
+/// the busy handler does not wait on, so openers that start together fail with "database is
+/// locked". An already-WAL file needs no switch, and the switch is retried for a bounded time.
+fn configure_connection(conn: &Connection) -> Result<()> {
+    const WAL_SWITCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
+    let is_wal = |conn: &Connection| {
+        conn.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+            .map(|m| m.eq_ignore_ascii_case("wal"))
+    };
+    let deadline = std::time::Instant::now() + WAL_SWITCH_BUDGET;
+    loop {
+        if is_wal(conn).unwrap_or(false) {
+            return Ok(());
+        }
+        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+            Ok(()) => return Ok(()),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if matches!(
+                    e.code,
+                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                ) && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 fn catalog_needs_v6_migration(db_path: &Path) -> Result<bool> {
     if !db_path.exists() {
         return Ok(false);
@@ -781,9 +813,7 @@ impl Catalog {
             Connection::open(db_path).with_context(|| format!("opening {}", db_path.display()))?;
         // Cross-process writers (separate codescout server instances sharing one
         // catalog file) block and retry instead of failing immediately.
-        conn.execute_batch(
-            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;",
-        )?;
+        configure_connection(&conn)?;
         apply_schema(&conn)?;
         run_migrations(&conn, None).context("running migrations")?;
         audit::install(&conn).context("installing audit triggers")?;
@@ -818,9 +848,7 @@ impl Catalog {
             Connection::open(db_path).with_context(|| format!("opening {}", db_path.display()))?;
         // Cross-process writers (separate codescout server instances sharing one
         // catalog file) block and retry instead of failing immediately.
-        conn.execute_batch(
-            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;",
-        )?;
+        configure_connection(&conn)?;
         apply_schema(&conn)?;
         run_migrations(&conn, Some(ws)).context("running migrations")?;
         if needs_v6 {
@@ -1769,6 +1797,46 @@ mod tests {
             .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
             .unwrap();
         assert_eq!(ms, 5000);
+    }
+
+    /// Several openers released at once onto a catalog file that does not exist yet must all
+    /// succeed. The `journal_mode = WAL` switch of a fresh file takes a lock the busy handler does
+    /// not wait on; an open that issues it unguarded fails with "database is locked".
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    #[test]
+    fn simultaneous_opens_of_a_fresh_catalog_all_succeed() {
+        use std::sync::{Arc, Barrier};
+
+        let ws = Arc::new(WorkspaceConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        let (rounds, openers) = (30, 6);
+        let mut failures = Vec::new();
+        for round in 0..rounds {
+            let path = dir.path().join(format!("fresh-{round}")).join("cat.sqlite");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let barrier = Arc::new(Barrier::new(openers));
+            let handles: Vec<_> = (0..openers)
+                .map(|_| {
+                    let (path, ws, barrier) = (path.clone(), Arc::clone(&ws), Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        Catalog::open_with_workspace(&path, &ws).map(drop)
+                    })
+                })
+                .collect();
+            for h in handles {
+                if let Err(e) = h.join().unwrap() {
+                    failures.push(format!("round {round}: {e:#}"));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {} opens failed; first: {:?}",
+            failures.len(),
+            rounds * openers,
+            failures.first()
+        );
     }
 
     #[test]

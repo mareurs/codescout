@@ -965,9 +965,9 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
     );
 }
 
-/// Two files with one key: a key naming both is refused naming both holders, on every verb whose
-/// key the door resolves over the old catalog (the writers resolve theirs over the derived index
-/// of an opted-in checkout); the 16-hex id of either still works.
+/// Two files with one key: a key naming both is refused naming both holders, on every verb that
+/// takes a key (the door resolves it over the old catalog; `move` and the other writers resolve it
+/// over the derived index of an opted-in checkout); the 16-hex id of either still works.
 #[test]
 fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
@@ -983,6 +983,10 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
         (vec!["get", "notes"], "id"),
         (vec!["refresh", "gather", "notes"], "id"),
         (vec!["event", "list", "--id", "notes"], "id"),
+        (
+            vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
+            "id",
+        ),
     ] {
         let out = doc_in(&tmp, &work, &args).failure();
         let err = stderr_of(&out);
@@ -1017,8 +1021,8 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
     opt_in(&work);
     let held = seeded_note(&tmp, &work, "docs/held.md");
 
-    // `get` and `event list` resolve the key over the checkout's derived index; `gather` still
-    // resolves it over the old catalog.
+    // `get`, `event list` and `move` resolve the key over the checkout's derived index; `gather`
+    // still resolves it over the old catalog.
     for (args, field, scope) in [
         (
             vec!["get", "nobody-holds-this"],
@@ -1032,6 +1036,16 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
         ),
         (
             vec!["event", "list", "--id", "nobody-holds-this"],
+            "id",
+            "no committed or working-tree document of this checkout has the key `nobody-holds-this`",
+        ),
+        (
+            vec![
+                "move",
+                "nobody-holds-this",
+                "--new-rel-path",
+                "docs/c/moved.md",
+            ],
             "id",
             "no committed or working-tree document of this checkout has the key `nobody-holds-this`",
         ),
@@ -1055,6 +1069,8 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
         (serde_json::json!("held"), serde_json::json!("docs/held.md")),
         "{got} (made as {held})"
     );
+    assert!(work.join("docs/held.md").is_file());
+    assert!(!work.join("docs/c/moved.md").exists());
 }
 
 /// `codescout doc event list --id <not a key>`: the dispatcher's text, which names the field and what

@@ -40,7 +40,7 @@ NATIVE_WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 # augmentation write and no other assertion notices.
 # `event_create` is deliberately absent: it writes a catalog row, not the file.
 ARTIFACT_WRITE_ACTIONS = {"create", "update", "move", "delete", "graft", "link",
-                          "append_entry", "update_entry", "augment"}
+                          "append_entry", "update_entry", "augment", "rekey_prefix"}
 
 # Every tool name `write_targets` has a branch for. Any other name yields nothing, so the function
 # returns at once for it. One scan of the real corpus makes 249,056 calls, 33,017 of them for
