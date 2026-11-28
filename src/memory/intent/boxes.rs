@@ -4436,6 +4436,7 @@ mod tests {
             None,
             &field_map(json!({"case": "2026-11-09-nope"})),
             None,
+            &[],
         )
         .await
         .expect_err("a set with an unfit ref is refused");
@@ -4492,6 +4493,7 @@ mod tests {
             None,
             &field_map(json!({"case": format!("[[{b}]]")})),
             None,
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("a set with a wrapped key: {e:#}"));
@@ -4589,12 +4591,20 @@ mod tests {
             Some("Run one, v2"),
             &serde_json::Map::new(),
             None,
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("a title edit: {e:#}"));
-        box_close_with(&door(&fx).await, "runs", "Run one, v2", "done", Some("ran"))
-            .await
-            .unwrap_or_else(|e| panic!("a close: {e:#}"));
+        box_close_with(
+            &door(&fx).await,
+            "runs",
+            "Run one, v2",
+            "done",
+            Some("ran"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a close: {e:#}"));
 
         let text = read(&path);
         assert!(text.contains("new state"), "{text}");
