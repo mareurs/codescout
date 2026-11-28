@@ -574,6 +574,9 @@ pub(crate) struct MemoryReadDirs {
     /// linked git worktree (see [`inherited_memory_dirs`]). Empty everywhere else. A topic found
     /// here is reported as `resolved_from`, and a later write forks it into `primary`.
     pub(crate) inherited: Vec<std::path::PathBuf>,
+    /// The root of the project the topic belongs to: the root its code anchors resolve against.
+    /// The member's own root for a `project_id`, the focused project's root otherwise.
+    pub(crate) root: std::path::PathBuf,
 }
 
 impl MemoryReadDirs {
@@ -800,10 +803,14 @@ async fn resolve_memory_dirs(input: &Value, ctx: &ToolContext) -> anyhow::Result
         let own: Vec<&std::path::PathBuf> =
             std::iter::once(&primary).chain(secondary.iter()).collect();
         let inherited = inherited_memory_dirs(&ws.root, &own);
+        let root = ws
+            .project_root_by_id(&project_id)
+            .unwrap_or_else(|_| ws.root.clone());
         Ok(MemoryReadDirs {
             primary,
             secondary,
             inherited,
+            root,
         })
     } else {
         // No workspace — fall back to the active project's memory dir. That store
@@ -821,10 +828,12 @@ async fn resolve_memory_dirs(input: &Value, ctx: &ToolContext) -> anyhow::Result
         })?;
         let primary = p.memory.dir().to_path_buf();
         let inherited = inherited_memory_dirs(&p.root, &[&primary]);
+        let root = p.root.clone();
         Ok(MemoryReadDirs {
             primary,
             secondary: None,
             inherited,
+            root,
         })
     }
 }
@@ -841,35 +850,15 @@ async fn resolve_memory_dir(
     Ok(resolve_memory_dirs(input, ctx).await?.primary)
 }
 
-/// The root a write's code anchors resolve against: the root of the project the topic is stored
-/// under. With a known `project_id` that is the member's own root (`Workspace::project_root_by_id`,
-/// as `resolve_memory_dirs` uses it for the secondary layout); otherwise the focused project's
-/// root. `None` when no root resolves, so anchors are skipped.
+/// The root a topic's code anchors resolve against, for a write, a read and `reviewed` alike:
+/// the root of the project the topic is stored under ([`MemoryReadDirs::root`]), so the hash a
+/// write seeds is the one a read checks and `reviewed` refreshes. `None` when the store does not
+/// resolve, so anchors are skipped.
 pub(super) async fn anchor_root_for(
     input: &Value,
     ctx: &ToolContext,
 ) -> Option<std::path::PathBuf> {
-    // Resolves (and makes resident) the pinned or default workspace first.
-    let focused = ctx
-        .agent
-        .require_project_root_for(ctx.workspace_override.as_deref())
-        .await
-        .ok()?;
-    let Some(id) = input.get("project_id").and_then(Value::as_str) else {
-        return Some(focused);
-    };
-    let inner = ctx.agent.inner.read().await;
-    let ws = match ctx.workspace_override.as_deref() {
-        Some(root) => {
-            let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-            inner.workspaces.get(&key)
-        }
-        None => inner.default_workspace(),
-    };
-    Some(
-        ws.and_then(|ws| ws.project_root_by_id(id).ok())
-            .unwrap_or(focused),
-    )
+    resolve_memory_dirs(input, ctx).await.ok().map(|d| d.root)
 }
 
 /// Union `project_local` with the workspace-layout memory topics for the focused
@@ -1394,7 +1383,7 @@ impl Tool for Memory {
                 // upsert (best-effort, non-fatal)
                 if !private {
                     let path_files: HashSet<String> = {
-                        if let Ok(root) = ctx.agent.require_project_root_for(ctx.workspace_override.as_deref()).await {
+                        if let Some(root) = anchor_root_for(&input, ctx).await {
                             let memories_dir =
                                 resolve_memory_dir(&input, ctx).await.unwrap_or_else(|_| {
                                     root.join(".codescout").join("memories")
@@ -1465,7 +1454,7 @@ impl Tool for Memory {
                         .await
                 } else {
                     let dirs = resolve_memory_dirs(&input, ctx).await?;
-                    let root = ctx.agent.require_project_root_for(ctx.workspace_override.as_deref()).await.ok();
+                    let root = Some(dirs.root.clone());
                     match dirs.read_first(topic)? {
                         Some((content, from)) => {
                             // Resolved from the OTHER layout, not the write target.
@@ -1750,10 +1739,10 @@ impl Tool for Memory {
                         Ok(json!("ok"))
                     }).await;
                 }
-                let root = ctx.agent.require_project_root_for(ctx.workspace_override.as_deref()).await?;
-                let memories_dir = resolve_memory_dir(&input, ctx).await.unwrap_or_else(|_| {
-                    root.join(".codescout").join("memories")
-                });
+                // The root and the store come from one resolution: a topic of a member is
+                // rehashed against the member's root, the one its write anchored against.
+                let MemoryReadDirs { primary: memories_dir, root, .. } =
+                    resolve_memory_dirs(&input, ctx).await?;
 
                 // Check that the memory topic exists
                 let topic_path = memories_dir.join(format!("{}.md", topic));

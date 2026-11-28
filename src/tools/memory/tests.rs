@@ -4194,6 +4194,46 @@ async fn an_add_by_project_id_anchors_against_that_projects_root() {
     );
 }
 
+/// A write and the read and `reviewed` that follow it by the same `project_id` agree on the root:
+/// the read reports no anchor change, and `reviewed` finds nothing to rehash and keeps the hash.
+#[tokio::test]
+async fn a_member_read_and_reviewed_after_its_write_use_the_members_root() {
+    let (_dir, root, ctx) = workspace_ctx_with_sub_project().await;
+    seed_diverging_sources(&root);
+    Memory
+        .call(
+            json!({"action": "write", "project_id": "svc", "topic": "t", "content": "see `src/a.rs`"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let read = Memory
+        .call(
+            json!({"action": "read", "project_id": "svc", "topic": "t"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert!(
+        read["metadata"].get("anchors_changed").is_none(),
+        "a fresh write must not read back as stale: {read}"
+    );
+
+    let reviewed = Memory
+        .call(
+            json!({"action": "reviewed", "project_id": "svc", "topic": "t"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reviewed, json!("ok"), "nothing to rehash: {reviewed}");
+    assert!(
+        svc_anchors_fresh_against(&root, "t", &root.join("svc")),
+        "reviewed must keep svc/src/a.rs's hash"
+    );
+}
+
 /// Make `dir` look like a linked git worktree of `main`: the `.git` FILE a `git worktree add`
 /// leaves, whose pointer has a `worktrees` component. Detection is filesystem-only.
 fn make_linked_worktree_of(dir: &std::path::Path, main: &std::path::Path) {
@@ -4919,7 +4959,8 @@ fn an_oversized_memory_read_lists_its_sections_beside_the_handle() {
     assert!(v.get("sections").is_none(), "no headings, no key: {v:.300}");
 }
 
-/// The `sections` list is the first thing the `file_id` arm gives up when it does not fit.
+/// The `sections` list is the first thing the `file_id` arm gives up when it does not fit, and
+/// the hint that advertises it goes with it: the hint must not name a list the response lacks.
 #[test]
 fn a_section_list_too_wide_for_the_response_is_dropped_first() {
     let buf = Arc::new(crate::tools::output_buffer::OutputBuffer::new(20));
@@ -4938,6 +4979,10 @@ fn a_section_list_too_wide_for_the_response_is_dropped_first() {
     assert!(
         v.get("sections").is_none(),
         "too wide, so dropped: {v:.300}"
+    );
+    assert!(
+        !v["hint"].as_str().unwrap_or_default().contains("sections="),
+        "the hint must not advertise a list that was dropped: {v:.300}"
     );
 }
 

@@ -61,9 +61,51 @@ fn boundary_level(lines: &[&str], code: &[bool]) -> Option<usize> {
 /// The section names of `content`, in file order: the names `sections=[...]` accepts.
 /// Empty when the topic has no heading below its title.
 pub fn section_names(content: &str) -> Vec<String> {
-    // `filter_sections` reports every section it found as `available`, whatever it matched.
-    // The name below is not a heading, so nothing matches and nothing is copied.
-    filter_sections(content, &["\u{0}"]).available
+    let lines: Vec<&str> = content.lines().collect();
+    split_blocks(&lines)
+        .1
+        .into_iter()
+        .map(|(heading, _)| heading)
+        .collect()
+}
+
+/// A topic split into its preamble lines and its blocks, each `(normalized_heading, raw lines
+/// including the heading line)`.
+///
+/// Fenced code is never a heading, by the fence rule every heading scan shares (fences count only
+/// when they balance over the whole topic), so a fenced `## comment` neither moves the boundary
+/// level nor starts a block. With no eligible heading anywhere everything is preamble.
+fn split_blocks<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<(String, Vec<&'a str>)>) {
+    let code = crate::util::markdown_fence::code_lines(lines.iter().copied());
+    let boundary = boundary_level(lines, &code);
+
+    let mut preamble_lines: Vec<&str> = Vec::new();
+    let mut blocks: Vec<(String, Vec<&str>)> = Vec::new();
+    let mut in_preamble = true;
+
+    for (&line, &is_code) in lines.iter().zip(&code) {
+        // Only a heading AT the boundary level splits; deeper ones fall through to
+        // the body arms below, which is what keeps `####` inside its `###`.
+        let is_boundary = match (boundary, heading_at(line)) {
+            (Some(b), Some((level, _))) => !is_code && level == b,
+            _ => false,
+        };
+
+        if is_boundary {
+            // Normalize: strip the hashes + one space, trim surrounding whitespace.
+            // The raw line is preserved in the block's line vec for output.
+            let normalized = heading_at(line)
+                .map(|(_, text)| text.trim().to_string())
+                .unwrap_or_default();
+            blocks.push((normalized, vec![line]));
+            in_preamble = false;
+        } else if in_preamble {
+            preamble_lines.push(line);
+        } else if let Some(block) = blocks.last_mut() {
+            block.1.push(line);
+        }
+    }
+    (preamble_lines, blocks)
 }
 
 /// Filter markdown content to only the requested sections.
@@ -93,40 +135,7 @@ pub fn filter_sections(content: &str, sections: &[&str]) -> FilterResult {
     // count only when they balance over the whole topic), so a fenced `## comment` neither
     // moves the boundary level nor starts a block.
     let lines: Vec<&str> = content.lines().collect();
-    let code = crate::util::markdown_fence::code_lines(lines.iter().copied());
-
-    // Which level splits this document. `None` = no eligible heading anywhere, so
-    // everything is preamble and nothing can match.
-    let boundary = boundary_level(&lines, &code);
-
-    // --- Parse content into preamble + blocks ---
-    // Each block: (normalized_heading, Vec of raw lines including the heading line)
-    let mut preamble_lines: Vec<&str> = Vec::new();
-    let mut blocks: Vec<(String, Vec<&str>)> = Vec::new();
-    let mut in_preamble = true;
-
-    for (&line, &is_code) in lines.iter().zip(&code) {
-        // Only a heading AT the boundary level splits; deeper ones fall through to
-        // the body arms below, which is what keeps `####` inside its `###`.
-        let is_boundary = match (boundary, heading_at(line)) {
-            (Some(b), Some((level, _))) => !is_code && level == b,
-            _ => false,
-        };
-
-        if is_boundary {
-            // Normalize: strip the hashes + one space, trim surrounding whitespace.
-            // The raw line is preserved in the block's line vec for output.
-            let normalized = heading_at(line)
-                .map(|(_, text)| text.trim().to_string())
-                .unwrap_or_default();
-            blocks.push((normalized, vec![line]));
-            in_preamble = false;
-        } else if in_preamble {
-            preamble_lines.push(line);
-        } else if let Some(block) = blocks.last_mut() {
-            block.1.push(line);
-        }
-    }
+    let (preamble_lines, blocks) = split_blocks(&lines);
 
     // available: normalized heading text of every block, in file order
     let available: Vec<String> = blocks.iter().map(|(h, _)| h.clone()).collect();
