@@ -21,3 +21,11 @@ status_since: 2026-11-28
 8. The reviewer declined to judge: the session id of native `Bash` after `/clear`; a subagent's own compaction; `output_bytes` on the script and check paths; sessions whose binary predates `rb.sh`.
 
 **Follow-ups:** `runtime/open-issue-work-queue` is 3293 bytes against the 3000-byte cap (a finding of `check`). Seven days after the release, rerun the measure of the design ("Measured on 2026-11-28": 750 repeat opens, about 1.5 MB) and file the result in `knowledge/horizon`; `call:box` rows now carry `output_bytes`. The audit idea is the horizon entry `2026-11-28-a-box-audits-itself-it-names-the-text-its-readme-repeats`.
+
+**Status, later on 2026-11-28:**
+
+- Fixed: 1, 5, 6 (`a07425b7b`), 3 and 7 (`a47e121c8`). The work-queue readme follow-up is done (`bf6f39ec8`, 2900 bytes).
+- Minor 2, not fixed: five tests of `tests/cli_box.rs` assert that a box made from a path records `template: <name>` and `template_version`. The record is provenance, so the note "template X not found" stays. It is a note, never a finding.
+- Minor 4, not fixed: `persist` documents "last writer wins". The window is the life of one CLI process. A lost re-arm costs one skipped readme, and the repeat line says `run codescout box {key} --full`.
+- Minor 8: the reviewer declined to judge these four cases. They are no defects to fix.
+- Still open: the measure of the design on 2026-12-05, filed in `knowledge/horizon`.
