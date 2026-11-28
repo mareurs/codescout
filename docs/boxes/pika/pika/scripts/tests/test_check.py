@@ -108,6 +108,20 @@ def test_a_proposed_rule_needs_no_rule_file(tmp_path, monkeypatch):
     assert verb.main([]) == 0
 
 
+@pytest.mark.parametrize("status", ["landed", "deferred", "dropped"])
+def test_a_settled_rule_is_not_checked(status, tmp_path, monkeypatch):
+    answer = project_with(tmp_path, monkeypatch, {"r": ("hookify", status, "**Pattern:** moved in from an old tracker\n")})
+    verb = load(FakeCodescout(answer))
+    assert verb.main([]) == 0
+
+
+def test_an_active_rule_with_no_citations_is_still_a_finding(tmp_path, monkeypatch, capsys):
+    answer = project_with(tmp_path, monkeypatch, {"r": ("hookify", "active", "**Rule file:** x\n")})
+    verb = load(FakeCodescout(answer))
+    assert verb.main([]) == 1
+    assert "cites 0 frictions" in capsys.readouterr().out
+
+
 def test_a_friction_is_not_read(tmp_path, monkeypatch):
     answer = project_with(tmp_path, monkeypatch, {"f": ("friction", "open", "no confirming line at all")})
     verb = load(FakeCodescout(answer))

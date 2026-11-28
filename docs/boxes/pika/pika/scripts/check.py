@@ -2,8 +2,9 @@
 
     codescout box <address> check
 
-Runs after the core check. Reads every `hookify` entry, terminal ones too, and prints one line per
-finding, `<key>: <what is wrong>`:
+Runs after the core check. Reads every `hookify` entry and prints one line per finding,
+`<key>: <what is wrong>`. An entry that is `landed`, `deferred` or `dropped` is settled, so it is
+not checked: a rule moved in from an old tracker has no `**Confirming data:**` line to show.
   - the entry cites fewer than two frictions in its `**Confirming data:**` line (`[[key]]` links);
   - the entry is `drafted` or `active` and has no `**Rule file:**` line.
 Exit 0 when nothing is found, 1 when there are findings, 2 on `NOT DONE — <reason>` (the box cannot be read).
@@ -17,6 +18,7 @@ import codescout
 
 REFUSAL = "NOT DONE — "
 MIN_CITED = 2
+SETTLED = ("landed", "deferred", "dropped")
 NEEDS_RULE_FILE = ("drafted", "active")
 CONFIRMING = re.compile(r"^\*\*Confirming data:\*\*(.*)$", re.MULTILINE)
 RULE_FILE = re.compile(r"^\*\*Rule file:\*\*\s*\S", re.MULTILINE)
@@ -26,6 +28,8 @@ LINK = re.compile(r"\[\[([^\]]+)\]\]")
 def findings_of(entry, body):
     """The findings for one `hookify` entry whose file text is `body`."""
     out = []
+    if entry.get("status") in SETTLED:
+        return out
     line = CONFIRMING.search(body)
     cited = LINK.findall(line.group(1)) if line else []
     if len(set(cited)) < MIN_CITED:

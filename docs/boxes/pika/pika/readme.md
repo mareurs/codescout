@@ -58,7 +58,7 @@ Run `codescout box <box>/<collection> hookify <friction-key> <friction-key>… -
 
 ## Check
 
-`codescout box <box>/<collection> check` reports a `hookify` entry with fewer than two cited frictions, and an `active` or `drafted` entry with no `**Rule file:**` line.
+`codescout box <box>/<collection> check` reports a `hookify` entry with fewer than two cited frictions, and an `active` or `drafted` entry with no `**Rule file:**` line. It skips an entry that is `landed`, `deferred` or `dropped`: a rule moved in from an old tracker has no cited frictions.
 
 ## Entry template
 
