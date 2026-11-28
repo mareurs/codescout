@@ -18,6 +18,7 @@ use super::names::{
 };
 use super::new::ROOT_LEDGER_NAME;
 use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
+use super::readme;
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
@@ -91,21 +92,14 @@ fn verb_lines(label: &str, list: &[Verb]) -> String {
 
 /// The body of the readme of the collection folder `dir` (repo-relative), frontmatter removed.
 fn readme_body(root: &Path, dir: &str) -> Result<String> {
-    let mut names: Vec<String> = std::fs::read_dir(root.join(dir))?
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
-        .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .filter(|n| is_folder_index(n))
-        .collect();
-    names.sort();
-    let name = names
-        .first()
-        .ok_or_else(|| anyhow!("{dir} has no readme"))?;
-    let text = std::fs::read_to_string(root.join(dir).join(name))?;
-    Ok(match frontmatter::parse(&text) {
-        Ok((_, body)) => body.trim().to_string(),
-        Err(_) => text.trim().to_string(),
-    })
+    Ok(readme_served(root, dir)?.0)
+}
+
+/// The body of the readme of `dir` as the open view prints it (trimmed), and the bytes that
+/// [`readme::served`] measures (untrimmed): the number the budget line and `check` name.
+fn readme_served(root: &Path, dir: &str) -> Result<(String, usize)> {
+    let served = readme::served(root, dir).ok_or_else(|| anyhow!("{dir} has no readme"))?;
+    Ok((served.text.trim().to_string(), served.text.len()))
 }
 
 /// What the open view adds to the description of a box's `check.py`.
@@ -199,7 +193,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     };
     let key = target.as_str();
     let loaded = load_collection_lenient(root, key)?;
-    let readme = readme_body(root, &loaded.dir)?;
+    let (readme, readme_bytes) = readme_served(root, &loaded.dir)?;
     // One judgement of the box serves the flags of the hot view and the counts of the open view.
     let judged = judge_box(root, &loaded);
     let hot = hot_view::evaluate_without_unread_note(
@@ -381,6 +375,10 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         text.push_str(&memory_lines(key, &memories));
         if !readme.is_empty() {
             text.push('\n');
+            if let Some(line) = readme::budget_line(readme_bytes) {
+                text.push_str(&line);
+                text.push('\n');
+            }
             text.push_str(&readme);
             text.push('\n');
         }
@@ -1782,6 +1780,32 @@ mod tests {
         );
         assert!(!text.contains("Closed one"), "{text}");
         assert!(!text.contains("  - A plain note"), "{text}");
+    }
+
+    /// The memory box whose readme body is `bytes` bytes: `x` and a closing newline.
+    fn readme_box(bytes: usize) -> tempfile::TempDir {
+        let readme = MEMORY_README.replace(
+            "The readme body.\n",
+            &format!("{}\n", "x".repeat(bytes - 1)),
+        );
+        checkout(&[("docs/boxes/s/s/readme.md", readme.as_bytes())])
+    }
+
+    #[test]
+    fn the_open_view_prints_the_budget_line_directly_above_the_readme_from_2700_bytes() {
+        let text = open_s(&readme_box(2700), false).stdout;
+        let line = crate::cli::boxes::readme::budget_line(2700).unwrap();
+        assert!(
+            text.contains(&format!("{line}\n{}", "x".repeat(40))),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_open_view_prints_no_budget_line_at_2699_bytes() {
+        let text = open_s(&readme_box(2699), false).stdout;
+        assert!(!text.contains("readme: "), "{text}");
+        assert!(text.contains(&"x".repeat(40)), "{text}");
     }
 
     #[test]

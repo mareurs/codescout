@@ -28,12 +28,11 @@ use super::judge::judge_box;
 use super::names::{box_shadowed, box_verbs, script, shadowed, target_name, verbs};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, flattened, unread_json, UNREAD_PATH_CLIP};
+use super::readme::{self, README_BODY_BUDGET, README_NOTE_AT};
 use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
-use crate::librarian::frontmatter;
-use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, resolve, LoadedCollection, Unread,
@@ -47,13 +46,6 @@ use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
 /// The status `promote` writes, and the label of the line that names where the entry went.
 const PROMOTED: &str = "promoted";
 const PROMOTED_TO: &str = "Promoted to";
-
-/// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes
-/// after the frontmatter's closing `---` line (`\n---\n`), untrimmed and counted in bytes, not
-/// characters: it is what [`readme_body_bytes`] returns. The open view's `readme_body` trims
-/// leading and trailing whitespace, so it shows fewer bytes than this measure.
-// cap-class: NOT_A_CAP — a threshold that turns a readme body above it into a `check` finding naming the size; nothing is read, shown or returned in part because of it
-const README_BODY_BUDGET: usize = 2000;
 
 /// The one key of [`RESERVED_KEYS`] that is a note and not a finding: `scratch` is the folder
 /// scratch boxes live under and has no meaning for `codescout box` yet, so a box with that key
@@ -98,8 +90,11 @@ pub struct Findings {
     /// measured; empty when the box has no readable readme to measure.
     pub readme_path: String,
     /// The bytes of the readme body when they are above [`README_BODY_BUDGET`], else `None`. See
-    /// [`readme_body_bytes`] for the span.
+    /// [`readme::served`] for the span.
     pub readme_over_budget: Option<usize>,
+    /// The bytes of the readme body, whatever their number; `None` when the box has no readable
+    /// readme. `--json` carries it as `readme_bytes`.
+    pub readme_bytes: Option<usize>,
     /// The box's key when it is one of [`RESERVED_KEYS`] other than `scratch`: `flush`, `help`,
     /// `new`, `decisions`, `timeline` (the binary answers `codescout box <that key>` before it looks
     /// up a box, so no command line reaches `check` of such a box) or `batched` (no command of the
@@ -174,29 +169,6 @@ fn tag_drift<'a>(tags: impl IntoIterator<Item = &'a str>) -> Vec<String> {
             )
         })
         .collect()
-}
-
-/// The repo-relative readme of the collection folder `dir` and the bytes of its body: the bytes
-/// after the frontmatter's closing `\n---\n`, untrimmed. A readme with no frontmatter is measured
-/// whole, as the open view reads it. `None` when the folder has no readme or it cannot be read as
-/// text: the load that precedes this refuses those, so `None` guards a race and never stops the
-/// check.
-fn readme_body_bytes(root: &Path, dir: &str) -> Option<(String, usize)> {
-    let mut names: Vec<String> = std::fs::read_dir(root.join(dir))
-        .ok()?
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
-        .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .filter(|n| is_folder_index(n))
-        .collect();
-    names.sort();
-    let name = names.into_iter().next()?;
-    let text = std::fs::read_to_string(root.join(dir).join(&name)).ok()?;
-    let bytes = match frontmatter::parse(&text) {
-        Ok((_, body)) => body.len(),
-        Err(_) => text.len(),
-    };
-    Some((format!("{dir}/{name}"), bytes))
 }
 
 /// The key of each entry of the collection (archived ones included) whose status is `promoted` and
@@ -356,7 +328,9 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             .flat_map(|c| &c.entries)
             .flat_map(|e| e.meta.tags.iter().map(String::as_str)),
     );
-    let (readme_path, readme_bytes) = readme_body_bytes(root, &loaded.dir).unzip();
+    let served = readme::served(root, &loaded.dir);
+    let readme_bytes = served.as_ref().map(|s| s.text.len());
+    let readme_path = served.map(|s| s.path);
     // `help`, `new`, `decisions`, `timeline` and `batched` make the bare name of a collection
     // unreachable or share its folder (a finding); `scratch` is only noted.
     let name = loaded.address.collection.as_str();
@@ -371,6 +345,14 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     };
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
+    if let (Some(path), Some(bytes)) = (&readme_path, readme_bytes) {
+        if (README_NOTE_AT..=README_BODY_BUDGET).contains(&bytes) {
+            notes.push(format!(
+                "{path}: the body is {bytes} of {README_BODY_BUDGET} bytes. {}",
+                readme::LESSON
+            ));
+        }
+    }
     let promoted_without_target = promoted_without_target(root, &loaded);
     Ok(Findings {
         address: loaded.address.clone(),
@@ -388,6 +370,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         suspect,
         readme_path: readme_path.unwrap_or_default(),
         readme_over_budget: readme_bytes.filter(|&n| n > README_BODY_BUDGET),
+        readme_bytes,
         reserved_key,
         promoted_without_target,
         notes,
@@ -625,6 +608,8 @@ pub(super) fn check_with(
                 "supersedes_target_live": f.supersedes_target_live,
                 "suspect": f.suspect,
                 "readme_over_budget": readme_over_budget,
+                "readme_bytes": f.readme_bytes,
+                "limit": README_BODY_BUDGET,
                 "reserved_key": f.reserved_key,
                 "tag_drift": f.tag_drift,
                 "promoted_without_target": f.promoted_without_target,
@@ -644,6 +629,8 @@ pub(super) fn check_with(
                     "supersedes_target_live": f.supersedes_target_live,
                     "suspect": f.suspect,
                     "readme_over_budget": readme_over_budget,
+                    "readme_bytes": f.readme_bytes,
+                    "limit": README_BODY_BUDGET,
                     "reserved_key": f.reserved_key,
                     "tag_drift": f.tag_drift,
                     "promoted_without_target": f.promoted_without_target,
@@ -814,17 +801,17 @@ mod tests {
     // The span the budget measures: the bytes after the frontmatter's closing `\n---\n`,
     // untrimmed. `body_of(n)` is exactly that span, so `n` is the number the finding names.
     #[test]
-    fn a_readme_body_of_2001_bytes_is_a_finding() {
+    fn a_readme_body_of_3001_bytes_is_a_finding() {
         let r = Repo::new();
-        r.body(&body_of(2001));
+        r.body(&body_of(3001));
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(f.readme_over_budget, Some(2001), "{f:?}");
+        assert_eq!(f.readme_over_budget, Some(3001), "{f:?}");
         assert!(!f.is_empty(), "{f:?}");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 1, "the finding alone exits 1: {text}");
         assert!(
             text.contains(
-                "readme over budget (1):\n- docs/boxes/l/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"
+                "readme over budget (1):\n- docs/boxes/l/l/readme.md: the body is 3001 bytes, above the limit of 3000 bytes"
             ),
             "{text}"
         );
@@ -832,9 +819,9 @@ mod tests {
     }
 
     #[test]
-    fn a_readme_body_of_2000_bytes_is_clean() {
+    fn a_readme_body_of_3000_bytes_is_clean() {
         let r = Repo::new();
-        r.body(&body_of(2000));
+        r.body(&body_of(3000));
         let f = findings(r.0.path(), "l").unwrap();
         assert_eq!(f.readme_over_budget, None, "{f:?}");
         let (text, o) = r.check(false);
@@ -843,20 +830,50 @@ mod tests {
     }
 
     #[test]
+    fn a_readme_body_of_2700_bytes_is_a_note_and_not_a_finding() {
+        let r = Repo::new();
+        r.body(&body_of(2700));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, None, "{f:?}");
+        assert_eq!(f.readme_bytes, Some(2700), "{f:?}");
+        assert_eq!(f.notes.len(), 1, "{f:?}");
+        assert_eq!(
+            f.notes[0],
+            format!(
+                "docs/boxes/l/l/readme.md: the body is 2700 of 3000 bytes. {}",
+                crate::cli::boxes::readme::LESSON
+            )
+        );
+        assert!(f.is_empty(), "a note is no finding: {f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("2700 of 3000 bytes"), "{text}");
+    }
+
+    #[test]
+    fn a_readme_body_of_2699_bytes_has_no_note() {
+        let r = Repo::new();
+        r.body(&body_of(2699));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_bytes, Some(2699), "{f:?}");
+        assert!(f.notes.is_empty(), "{f:?}");
+    }
+
+    #[test]
     fn the_finding_is_in_json_and_names_the_size() {
         let r = Repo::new();
-        r.body(&body_of(2001));
+        r.body(&body_of(3001));
         let (text, o) = r.check(true);
         assert_eq!(text, "");
         assert_eq!(o.code, 1);
         let v: Value = serde_json::from_str(&o.stdout).unwrap();
         assert_eq!(
             v["readme_over_budget"],
-            json!({"path": "docs/boxes/l/l/readme.md", "bytes": 2001, "limit": 2000}),
+            json!({"path": "docs/boxes/l/l/readme.md", "bytes": 3001, "limit": 3000}),
             "{v}"
         );
         // Within the budget the key is there and null.
-        r.body(&body_of(2000));
+        r.body(&body_of(3000));
         let (_, o) = r.check(true);
         let v: Value = serde_json::from_str(&o.stdout).unwrap();
         assert_eq!(v["readme_over_budget"], Value::Null, "{v}");
@@ -864,26 +881,36 @@ mod tests {
     }
 
     #[test]
+    fn the_json_carries_readme_bytes_and_limit_for_a_box_with_a_readme() {
+        let r = Repo::new();
+        r.body(&body_of(1234));
+        let (_, o) = r.check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["readme_bytes"], 1234, "{v}");
+        assert_eq!(v["limit"], 3000, "{v}");
+    }
+
+    #[test]
     fn the_budget_counts_bytes_not_characters() {
         let r = Repo::new();
-        // 1,000 two-byte characters, no newline: 1,000 chars, 2,000 bytes.
-        r.body(&"é".repeat(1000));
+        // 1,500 two-byte characters, no newline: 1,500 chars, 3,000 bytes.
+        r.body(&"é".repeat(1500));
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(f.readme_over_budget, None, "2000 bytes, 1000 chars: {f:?}");
-        r.body(&"é".repeat(1001));
+        assert_eq!(f.readme_over_budget, None, "3000 bytes, 1500 chars: {f:?}");
+        r.body(&"é".repeat(1501));
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(f.readme_over_budget, Some(2002), "1001 chars: {f:?}");
+        assert_eq!(f.readme_over_budget, Some(3002), "1501 chars: {f:?}");
     }
 
     #[test]
     fn a_crlf_counts_as_two_bytes() {
         let r = Repo::new();
-        r.body(&format!("{}\r\n", "x".repeat(1998)));
+        r.body(&format!("{}\r\n", "x".repeat(2998)));
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(f.readme_over_budget, None, "1998 + CRLF = 2000 bytes");
-        r.body(&format!("{}\r\n", "x".repeat(1999)));
+        assert_eq!(f.readme_over_budget, None, "2998 + CRLF = 3000 bytes");
+        r.body(&format!("{}\r\n", "x".repeat(2999)));
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(f.readme_over_budget, Some(2001), "1999 + CRLF = 2001 bytes");
+        assert_eq!(f.readme_over_budget, Some(3001), "2999 + CRLF = 3001 bytes");
     }
 
     #[test]
@@ -892,13 +919,13 @@ mod tests {
         let dir = "docs/boxes/l/l";
         // No frontmatter: the whole text is the body, as the open view reads it.
         r.write(&format!("{dir}/readme.md"), &body_of(2500));
-        let (path, bytes) = readme_body_bytes(r.0.path(), dir).unwrap();
-        assert_eq!(path, format!("{dir}/readme.md"));
-        assert_eq!(bytes, 2500);
+        let served = crate::cli::boxes::readme::served(r.0.path(), dir).unwrap();
+        assert_eq!(served.path, format!("{dir}/readme.md"));
+        assert_eq!(served.text.len(), 2500);
         // Not UTF-8, or no readme at all: nothing to measure, no panic.
         std::fs::write(r.0.path().join(dir).join("readme.md"), [0xffu8, 0xfe]).unwrap();
-        assert_eq!(readme_body_bytes(r.0.path(), dir), None);
-        assert_eq!(readme_body_bytes(r.0.path(), "docs/nowhere"), None);
+        assert!(crate::cli::boxes::readme::served(r.0.path(), dir).is_none());
+        assert!(crate::cli::boxes::readme::served(r.0.path(), "docs/nowhere").is_none());
         // `check` of such a box is the refusal it always was (`NOT SHOWN`), not a panic.
         let mut out = Vec::new();
         assert!(check_box(Err("none"), r.0.path(), "l", false, &[], &mut out).is_err());

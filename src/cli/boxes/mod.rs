@@ -74,6 +74,7 @@ pub mod open;
 pub mod pending;
 pub mod promote;
 pub mod read;
+pub mod readme;
 pub mod record;
 pub mod root;
 pub mod run_verb;
