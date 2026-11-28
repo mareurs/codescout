@@ -49,6 +49,7 @@ import codescout
 
 REFUSAL = "NOT DONE — "
 DEFAULT_LINE_LIMIT = 500
+TEMPLATE_README = ".codescout/box/templates/adr/readme.md"
 MAX_BYTES = 2 * 1024 * 1024
 
 EVIDENCE_PREFIXES = (
@@ -464,13 +465,21 @@ def _scan_findings(docs, tracked, read, root):
     return found
 
 
+def _limit_text(root, read):
+    """The readme text that sets the limit: the box's own, else the template's, which the box inherits."""
+    own = read(os.path.join(root, _box_dir(), "readme.md")) or ""
+    if LINE_LIMIT.search(own):
+        return own
+    return read(os.path.join(root, TEMPLATE_README)) or own
+
+
 def findings(root, docs, tracked, read=read_text):
     """Every finding for `docs` (the entries read in full), the tracked paths and a reader.
 
     `read(absolute_path)` returns the text, or None for a missing, binary or non-UTF-8 file.
     Pure apart from `read`.
     """
-    limit = line_limit(read(os.path.join(root, _box_dir(), "readme.md")) or "")
+    limit = line_limit(_limit_text(root, read))
     return (
         _entry_findings(docs)
         + _anchor_findings(docs, tracked, read, root, limit)

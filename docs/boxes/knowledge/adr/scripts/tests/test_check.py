@@ -322,6 +322,18 @@ def test_f3_a_whole_file_anchor_on_a_file_over_2_mb(verb, tmp_path):
 
 
 
+def test_f3_the_limit_is_read_from_the_template_when_the_box_readme_has_none(verb):
+    # A box inherits the template's sections, so its own readme may not hold the line.
+    text = "line\n" * 11
+    files = {
+        f"{BOX_DIR}/readme.md": "# adr\n",
+        ".codescout/box/templates/adr/readme.md": "Anchor line limit: 10.\n",
+        "src/m.rs": text,
+    }
+    found = run(verb, [doc("2026-11-01-a", anchors=[anchor("src/m.rs", text)])], files)
+    assert codes(found) == ["F3"]
+
+
 def test_line_limit_defaults_to_500(verb):
     assert verb.line_limit("nothing here") == 500
     assert verb.line_limit("x\nAnchor line limit: 80.\n") == 80
