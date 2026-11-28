@@ -50,18 +50,25 @@ pub fn open(path: &Path) -> anyhow::Result<Connection> {
         }
         Ok(())
     };
-    let version = read_version(&conn).context("the vectors sidecar is not a database")?;
-    refuse(version)?;
-    if version == 0 {
-        let tables: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table'",
-            [],
-            |r| r.get(0),
-        )?;
-        if tables > 0 {
-            bail!(
-                "{VECTORS_REL} is not a vectors sidecar: it is a database with tables of its own"
-            );
+    // One read snapshot for the version and the table count. A peer that opens the fresh file
+    // creates its tables and sets the version in one commit, so two reads outside a transaction
+    // can see version 0 and then its tables, and take the peer's sidecar for a foreign database.
+    // The snapshot ends here, before the WAL switch, so a refused file is left unchanged.
+    {
+        let snapshot = conn.transaction()?;
+        let version = read_version(&snapshot).context("the vectors sidecar is not a database")?;
+        refuse(version)?;
+        if version == 0 {
+            let tables: i64 = snapshot.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table'",
+                [],
+                |r| r.get(0),
+            )?;
+            if tables > 0 {
+                bail!(
+                    "{VECTORS_REL} is not a vectors sidecar: it is a database with tables of its own"
+                );
+            }
         }
     }
     crate::sqlite_wal::switch_to_wal(
