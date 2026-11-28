@@ -8745,6 +8745,78 @@ async fn symbol_at_honors_workspace_override_for_relative_path() {
     );
 }
 
+/// A path the position tools cannot read as source is an expected, input-driven failure: a
+/// `RecoverableError` that names the path and says what to do instead, not a bare fatal
+/// "unsupported language". A directory gets the pointer to `grep` / `symbols`.
+#[tokio::test]
+async fn position_tools_say_what_to_do_for_a_directory_or_a_non_source_path() {
+    use crate::tools::symbol::references::References;
+    use crate::tools::symbol::symbol_at::SymbolAt;
+    use crate::tools::RecoverableError;
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    std::fs::create_dir_all(dir.path().join("some_dir")).unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+    let ctx = test_ctx_with_agent(agent);
+
+    let calls = [
+        (
+            "references",
+            References
+                .call(json!({ "symbol": "Whatever", "path": "some_dir" }), &ctx)
+                .await,
+        ),
+        (
+            "references",
+            References
+                .call(json!({ "symbol": "Whatever", "path": "notes.txt" }), &ctx)
+                .await,
+        ),
+        (
+            "symbol_at",
+            SymbolAt
+                .call(json!({ "path": "some_dir", "line": 1 }), &ctx)
+                .await,
+        ),
+        (
+            "symbol_at",
+            SymbolAt
+                .call(json!({ "path": "notes.txt", "line": 1 }), &ctx)
+                .await,
+        ),
+    ];
+    let expected_path = ["some_dir", "notes.txt", "some_dir", "notes.txt"];
+
+    for (i, (tool, res)) in calls.into_iter().enumerate() {
+        let err = res.unwrap_err();
+        let rec = err.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
+            panic!(
+                "{tool} on {} must be a RecoverableError; got: {err}",
+                expected_path[i]
+            )
+        });
+        assert!(
+            rec.message.contains("unsupported language") && rec.message.contains(expected_path[i]),
+            "{tool}: message must keep 'unsupported language' and name the path; got: {}",
+            rec.message
+        );
+        let hint = rec.hint().unwrap_or_else(|| panic!("{tool} needs a hint"));
+        if expected_path[i] == "some_dir" {
+            assert!(
+                hint.contains("directory") && hint.contains("symbols"),
+                "{tool}: a directory hint points at symbols/grep; got: {hint}"
+            );
+        } else {
+            assert!(
+                hint.contains(".txt") && hint.contains(".rs"),
+                "{tool}: a non-source hint names the extension and the supported ones; got: {hint}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn call_graph_honors_workspace_override_for_relative_path() {
     use crate::tools::symbol::call_graph::CallGraph;

@@ -358,8 +358,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
 
     if full_path.is_file() {
-        let raw_lang = ast::detect_language(&full_path)
-            .ok_or_else(|| anyhow::anyhow!("unsupported language"))?;
+        let raw_lang = super::source_language_of(&full_path, rel_path)?;
         let root = ctx
             .agent
             .require_project_root_for(ctx.workspace_override.as_deref())

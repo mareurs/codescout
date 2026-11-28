@@ -4,7 +4,6 @@
 
 use serde_json::{json, Value};
 
-use crate::ast;
 use crate::tools::{require_u64_param, OutputForm, RecoverableError, Tool, ToolContext};
 
 use super::display::{format_goto_definition, format_hover};
@@ -74,8 +73,7 @@ pub(crate) async fn fetch_definition(ctx: &ToolContext, input: &Value) -> anyhow
 
     let full_path =
         resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), &rel_path).await?;
-    let raw_lang =
-        ast::detect_language(&full_path).ok_or_else(|| anyhow::anyhow!("unsupported language"))?;
+    let raw_lang = super::source_language_of(&full_path, &rel_path)?;
     let root = ctx
         .agent
         .require_project_root_for(ctx.workspace_override.as_deref())
@@ -213,8 +211,7 @@ pub(crate) async fn fetch_hover(ctx: &ToolContext, input: &Value) -> anyhow::Res
 
     let full_path =
         resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), &rel_path).await?;
-    let raw_lang =
-        ast::detect_language(&full_path).ok_or_else(|| anyhow::anyhow!("unsupported language"))?;
+    let raw_lang = super::source_language_of(&full_path, &rel_path)?;
     let (client, lang) = get_lsp_client(
         &ctx.agent,
         &*ctx.lsp,
