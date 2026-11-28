@@ -26,8 +26,17 @@ pub(crate) fn rebuild_buffered_summary(raw: Value, output_id: &str) -> Value {
         map.insert("exit_code".into(), v.clone());
     }
 
-    // 2. Buffer reference — most action-relevant, agent needs this to query results
+    // 2. Buffer reference and recovery before the previews.
     map.insert("output_id".into(), json!(output_id));
+    if raw["type"] == "generic" && raw.get("stdout").is_some() {
+        map.insert(
+            "hint".into(),
+            json!(format!(
+                "Read text with read_file(\"{output_id}\", start_line=1, end_line=20). \
+                 Filter complete JSON stdout with run_command(\"jq '<filter>' {output_id}\")."
+            )),
+        );
+    }
 
     // 3. Type-specific compact fields (counts, not content)
     let raw_obj = raw.as_object().expect("summary is always an object");

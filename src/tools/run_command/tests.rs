@@ -1440,12 +1440,13 @@ async fn execute_shell_command_output_truncated() {
         )
         .await
         .unwrap();
-    // Large output is buffered, not byte-truncated.
+    // The large output is stored behind a named buffer.
+    let output_id = result["output_id"].as_str().expect("buffer reference");
+    let hint = result["hint"].as_str().expect("buffer recovery hint");
     assert!(
-        result["output_id"].as_str().is_some(),
-        "large output should be buffered with output_id"
+        hint.contains(&format!("read_file(\"{output_id}\",")),
+        "{hint}"
     );
-    assert!(result["hint"].is_null(), "hint field should be absent");
     assert!(
         result["total_stdout_lines"].is_null(),
         "total_stdout_lines should be absent"
@@ -2887,7 +2888,11 @@ async fn run_command_large_output_stored_in_buffer() {
         "output_id should start with @cmd_: {}",
         output_id
     );
-    assert!(result["hint"].is_null(), "hint field should be absent");
+    let hint = result["hint"].as_str().expect("buffer recovery hint");
+    assert!(
+        hint.contains(&format!("read_file(\"{output_id}\",")),
+        "{hint}"
+    );
     assert!(
         result["total_stdout_lines"].is_null(),
         "total_stdout_lines should be absent"
@@ -2945,6 +2950,17 @@ async fn a_huge_stdout_line_is_summarized_inline_not_rebuffered() {
     assert!(
         response.get("buffered_bytes").is_none(),
         "`buffered_bytes` is the `@tool_*` re-buffering envelope's field: {response}"
+    );
+    let hint = response["hint"]
+        .as_str()
+        .expect("a standalone buffer recovery hint");
+    assert!(
+        hint.contains(&format!("read_file(\"{output_id}\",")),
+        "{hint}"
+    );
+    assert!(
+        hint.contains(&format!("jq '<filter>' {output_id}")),
+        "{hint}"
     );
     let stdout = response["stdout"].as_str().expect("an inline stdout");
     assert!(
