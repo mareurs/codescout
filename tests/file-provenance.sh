@@ -1630,27 +1630,57 @@ has   "activating the root by relative path does not make a subagent's writes un
 echo
 echo "== staging is a separate fact from writing =="
 # `written by` names an author. On a shared index the stager can be another session, so the
-# output carries one `staged by` line read from <git-dir>/session-stage-log.
+# output carries ONE `staged by` line read from <git-dir>/session-stage-log, keyed on the
+# (blob, path) pair the index holds NOW. The log also keeps up to 1000 `retained` rows for
+# pairs that are no longer staged; a lookup on the path alone names those as stagers.
 G="$T/gitrepo"
 mkdir -p "$G/src"
 git -C "$G" init -q
 git -C "$G" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
-printf 'x\n' > "$G/src/staged.rs"; printf 'x\n' > "$G/src/unstaged.rs"
-git -C "$G" add src/staged.rs src/unstaged.rs
+printf 'x\n' > "$G/src/committed.rs"
+git -C "$G" add src/committed.rs
+git -C "$G" -c user.email=t@t -c user.name=t commit -q -m "seed committed"
+for f in staged unlogged dashed foreign; do printf 'x\n' > "$G/src/$f.rs"; done
+git -C "$G" add src/staged.rs src/unlogged.rs src/dashed.rs src/foreign.rs
+blob_of() { git -C "$G" diff --cached --raw --no-renames -- "$1" | awk -F'\t' '{ split($1, a, " "); print a[4] }'; }
 STAGER="33333333-aaaa-bbbb-cccc-000000000003"
-printf '%s\t%s\t%s\t%s\n' "$STAGER" "abcdef1234567" "src/staged.rs" "named" \
-    > "$G/.git/session-stage-log"
+OLDER="44444444-aaaa-bbbb-cccc-000000000004"
+# Newest first, as the recorder writes it: the stale rows come BEFORE the live one, so a
+# lookup that takes the first row for a path names the wrong session.
+{
+    printf '%s\t%s\t%s\t%s\t%s\n' "$OLDER" "0ld0ld0ld" "src/staged.rs" "named" "retained"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$OLDER" "0ld0ld0ld" "src/committed.rs" "named" "retained"
+    printf '%s\t%s\t%s\t%s\n' "$STAGER" "$(blob_of src/staged.rs)" "src/staged.rs" "named"
+    printf '%s\t%s\t%s\t%s\n' "-" "$(blob_of src/dashed.rs)" "src/dashed.rs" "not-staging"
+    printf '%s\t%s\t%s\t%s\n' "$OLDER" "$(blob_of src/foreign.rs)" "src/foreign.rs" "named-foreign"
+} > "$G/.git/session-stage-log"
 tool_use "$B" mcp__codescout__create_file '{"path":"src/staged.rs","content":"x"}'
-tool_use "$B" mcp__codescout__create_file '{"path":"src/unstaged.rs","content":"x"}'
+tool_use "$B" mcp__codescout__create_file '{"path":"src/unlogged.rs","content":"x"}'
 runv() { (cd "$G" && REPO_ROOT="$G" FILE_PROVENANCE_ROOTS="$ROOTS" \
           CLAUDE_CODE_SESSION_ID="$ME" python3 "$TOOL" "$@" 2>&1); }
 out="$(runv src/staged.rs)"
-has "a writer line is still printed" "$out" "written by"
-has "a path with a log row names its stager" "$out" "staged by $STAGER (blob abcdef123)"
-out="$(runv src/unstaged.rs)"
-has "a path with no log row says nobody on record" "$out" "staged by: nobody on record"
+has   "a writer line is still printed" "$out" "written by"
+has   "a path with a log row names its stager" "$out" "staged by $STAGER (blob $(blob_of src/staged.rs)"
+hasnt "a retained row for an old blob of a staged path is not named" "$out" "$OLDER"
+eq    "a staged path gets exactly one staged-by line" \
+      "$(printf '%s\n' "$out" | grep -c 'staged by')" "1"
+out="$(runv src/committed.rs)"
+has   "a path with only a retained row for an old blob is not staged" "$out" "staged by: not staged"
+hasnt "a path that is not staged names no stager" "$out" "$OLDER"
+eq    "a path that is not staged gets exactly one staged-by line" \
+      "$(printf '%s\n' "$out" | grep -c 'staged by')" "1"
+out="$(runv src/unlogged.rs)"
+has   "a staged path with no log row says nobody on record" "$out" "staged by: nobody on record"
+has   "an unlogged path that a peer wrote still prints its writer" "$out" "written by"
+has   "owner - reads as unrecorded" "$(runv src/dashed.rs)" "staged by: unrecorded (owner \`-\`"
+has   "a named-foreign row says the owner is attributed, not observed" \
+      "$(runv src/foreign.rs)" "route named-foreign: attributed from a recorded write"
+# A path no session wrote reaches the other call site (the UNKNOWN branch).
+has   "a path nobody wrote still says who staged it" \
+      "$(runv src/dashed.rs)" "staged by"
 rm "$G/.git/session-stage-log"
 has "a missing log says it cannot tell" "$(runv src/staged.rs)" "staged by: unknown"
+has "a missing log still says a clean path is not staged" "$(runv src/committed.rs)" "staged by: not staged"
 
 echo
 echo "passed=$PASS failed=$FAIL"

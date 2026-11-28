@@ -31,8 +31,10 @@
 # Ownership is keyed on the pair (staged blob, path), not on the path alone. A blob is
 # the content itself, so a later index write that does not change the content — a
 # `git status` stat-refresh, for instance — introduces no new pair and reassigns
-# nothing. Rows for pairs no longer staged are dropped on each run, so the log is
-# self-pruning and needs no post-commit truncation step.
+# nothing. Rows for pairs no longer staged are carried forward marked `retained`
+# (newest first, at most STAGE_LOG_MAX_RETAINED, 1000 by default), so ownership
+# survives a transiently empty index and the log stays bounded. A reader that names a
+# stager must match the (blob, path) pair staged NOW, never the path alone.
 #
 # THE STAGER WINS, NOT THE FIRST OBSERVER. This is the correction that matters.
 # `post-index-change` fires on EVERY index write, and measured 2026-09-01 that includes

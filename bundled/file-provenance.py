@@ -1113,14 +1113,32 @@ def worktree_is_dirty(path: str, root: Path) -> bool | None:
     return bool(out.stdout.strip())
 
 def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
-    """Who STAGED this path, a separate fact from who wrote it.
+    """Who STAGED this path, a separate fact from who wrote it. Always ONE line.
 
-    Reads `<git-dir>/session-stage-log` (tab rows: owner, blob, path, route), which
-    scripts/post-index-change-stage-log.sh keeps. A `written by` line names an author;
-    on a shared index the stager can be another session, so without this line a reader
-    takes the writer for the stager. One line per row; `nobody on record` when the log
-    has no row for the path, and says so when the log cannot be read at all.
+    A `written by` line names an author; on a shared index the stager can be another
+    session, so without this line a reader takes the writer for the stager.
+
+    Ownership in `<git-dir>/session-stage-log` (tab rows: owner, blob, path, route,
+    retained-marker; kept by scripts/post-index-change-stage-log.sh) is keyed on the
+    (blob, path) pair the INDEX holds now, as pre-commit-foreign-index.sh reads it. The
+    log also keeps up to 1000 `retained` rows for pairs no longer staged, so a lookup on
+    the path alone names sessions that do not stage it. Hence: ask git first. Nothing
+    staged for the path prints `not staged` whatever the log says; else the row for that
+    exact pair, a live row before a retained one, or `nobody on record`.
     """
+    cached = subprocess.run(
+        ["git", "-C", str(root), "diff", "--cached", "--raw", "--no-renames", "--", path],
+        capture_output=True, text=True)
+    if cached.returncode != 0:
+        return [f"{indent}staged by: unknown (git cannot read the index)"]
+    # Same extraction the recorder uses: field 4 of the raw line is the staged blob.
+    blob_now = ""
+    for raw in cached.stdout.splitlines():
+        head = raw.split("\t")[0].split()
+        if len(head) >= 4:
+            blob_now = head[3]
+    if not blob_now:
+        return [f"{indent}staged by: not staged"]
     out = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "--path-format=absolute",
          "--git-path", "session-stage-log"],
@@ -1132,24 +1150,28 @@ def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
         text = None
     if text is None:
         return [f"{indent}staged by: unknown (no readable session-stage-log)"]
-    lines = []
+    match = None
     for row in text.splitlines():
         cols = row.split("\t")
-        if len(cols) < 3 or cols[2] != path:
+        if len(cols) < 3 or cols[2] != path or cols[1] != blob_now:
             continue
-        owner, blob = cols[0], cols[1][:9]
-        route = cols[3] if len(cols) > 3 else ""
-        if owner == "-":
-            lines.append(f"{indent}staged by: unrecorded (owner `-`, blob {blob}, "
-                         f"route {route or '-'})")
-        elif route == "named-foreign":
-            lines.append(f"{indent}staged by {owner} (blob {blob}, route {route}: "
-                         f"attributed from a recorded write, not from observed staging)")
-        else:
-            lines.append(f"{indent}staged by {owner} (blob {blob})")
-    return lines or [f"{indent}staged by: nobody on record (no row in session-stage-log)"]
-
-
+        retained = len(cols) > 4 and cols[4] == "retained"
+        if match is None or (match[1] and not retained):
+            match = (cols, retained)
+        if not retained:
+            break
+    if match is None:
+        return [f"{indent}staged by: nobody on record (no row in session-stage-log)"]
+    cols = match[0]
+    owner, blob = cols[0], cols[1][:9]
+    route = cols[3] if len(cols) > 3 else ""
+    if owner == "-":
+        return [f"{indent}staged by: unrecorded (owner `-`, blob {blob}, "
+                f"route {route or '-'})"]
+    if route == "named-foreign":
+        return [f"{indent}staged by {owner} (blob {blob}, route {route}: "
+                f"attributed from a recorded write, not from observed staging)"]
+    return [f"{indent}staged by {owner} (blob {blob})"]
 
 
 def _key(iso: str) -> str:
