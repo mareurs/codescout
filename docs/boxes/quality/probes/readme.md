@@ -29,13 +29,6 @@ A probe is a script that measures; it is not a box verb. One entry holds one pro
 
 A probe reports on the system's state or history and is meant to be re-run and compared over time. It measures something and prints a result, or scores a corpus. A script that builds, installs, fetches or captures is infrastructure, not an instrument: it stays in `scripts/` and has no entry. Before you quote a number from a probe, read the laws that `docs/PROBES.md` lists under *Before you trust any probe*.
 
-## What goes in an entry
-
-- Title: the question the probe answers, in one line.
-- **Measures:** what it counts or times, and over what window.
-- **Run:** the command, `codescout py <path of the attached script> [args]`. The script is in `files/<entry-key>/`, and `show <entry> --full` prints its path.
-- **Know before you run it:** the blind spots, and what was checked and when. A probe whose blind spot is unknown is not ready; say "not checked" and what.
-
 ## How an entry ends
 
 - `retired`: nobody runs it and nothing cites it. The body says why.

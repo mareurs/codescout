@@ -43,27 +43,12 @@ template_version: 1
 
 The bugs of this repository. One entry per bug. An entry ends as `fixed`, `mitigated`, `wontfix` or `superseded`.
 
-## When to open a bug
-
-- The user asks to log it, or it blocks the current task.
-- You notice a bug that you will not fix in this session.
-- A fixed bug whose investigation is worth keeping.
-- Not here: a typo (the commit message is enough), a feature idea, a dislike.
-
 ## Statuses
 
 - `open`: logged, not started. `taken`: a live session holds it; set `claimed_by` to its session id.
 - `investigating`: worked, no live owner. `zombie`: not seen again, cause unconfirmed; set `last_observed`.
 - `fixed`: cause removed, regression test, verified. `mitigated`: workaround only.
 - `wontfix`: the entry says why. `superseded`: another entry covers it.
-
-## How to add
-
-Run `codescout box <key> add --title "..."` and leave the body empty: the entry takes the skeleton below. Then fill the sections in the entry file.
-
-## How an entry ends
-
-A `fixed` or `mitigated` entry needs a `## Fix provenance` section with two bullets: `- **SHA:** <sha> (<branch>)` and `- **patch-id:** <id>` (`git show <sha> | git patch-id --stable`). With no commit at all, set `no_fix_commit` to the reason. Set `unverified` to what is not established; discharge it with CLEARED, REFUTED, RESOLVED or WITHDRAWN as its first word.
 
 ## Entry template
 
