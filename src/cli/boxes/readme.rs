@@ -2,13 +2,16 @@
 //! collection's readme, and the bytes `check` counts against the cap. One function reads the
 //! text, so the open view, the `check` finding and the budget line agree.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
 use super::core::Session;
+use super::templates;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::lifecycle::write::{split_sections, Section};
 use crate::tools::guide_ledger::GuideLedger;
 
 /// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes
@@ -31,13 +34,19 @@ pub const LESSON: &str = "Every open of this box prints these bytes once per ses
 pub struct Served {
     /// The repo-relative readme file.
     pub path: String,
-    /// The bytes after the frontmatter, untrimmed.
+    /// The bytes after the frontmatter, untrimmed, with the sections the box inherits from its
+    /// template added (see [`compose`]).
     pub text: String,
+    /// The template the text inherits sections from and the bytes they add; `None` when nothing
+    /// was inherited.
+    pub inherited: Option<(String, usize)>,
+    /// The template the readme names when none holds that name: the text is the readme as written.
+    pub missing_template: Option<String>,
 }
 
 /// The readme of the folder `dir` (repo-relative). A readme with no frontmatter is read whole.
 /// `None` when the folder has no readme or it cannot be read as text.
-pub fn served(root: &Path, dir: &str) -> Option<Served> {
+pub fn served(root: &Path, dir: &str, template: Option<&str>) -> Option<Served> {
     let mut names: Vec<String> = std::fs::read_dir(root.join(dir))
         .ok()?
         .flatten()
@@ -52,10 +61,76 @@ pub fn served(root: &Path, dir: &str) -> Option<Served> {
         Ok((_, body)) => body.to_string(),
         Err(_) => text,
     };
+    let (text, inherited, missing_template) = match template {
+        None => (body, None, None),
+        Some(wanted) => match templates::load(root)
+            .templates
+            .into_iter()
+            .find(|t| t.name == wanted)
+        {
+            Some(t) => {
+                let composed = compose(&body, &t.body);
+                let added = composed.len().saturating_sub(body.len());
+                (
+                    composed,
+                    (added > 0).then(|| (wanted.to_string(), added)),
+                    None,
+                )
+            }
+            None => (body, None, Some(wanted.to_string())),
+        },
+    };
     Some(Served {
         path: format!("{dir}/{name}"),
-        text: body,
+        text,
+        inherited,
+        missing_template,
     })
+}
+
+/// The box's readme body with the `## ` sections of its template that the box lacks added after it,
+/// in the template's order. A heading matches trimmed and case-insensitive. A box section with a
+/// matching heading and an empty body drops the template's section: the open view prints neither.
+/// `## Entry template` is never inherited. The template's intro is not inherited. A box that
+/// inherits and drops nothing comes back as written.
+pub fn compose(box_body: &str, template_body: &str) -> String {
+    let own = split_sections(box_body);
+    let template = split_sections(template_body);
+    let key = |heading: &str| heading.trim().to_lowercase();
+    let entry_template = key("Entry template");
+    let own_keys: HashSet<String> = own.sections.iter().map(|s| key(&s.heading)).collect();
+    let template_keys: HashSet<String> =
+        template.sections.iter().map(|s| key(&s.heading)).collect();
+    // A box section with no body under a heading the template holds: the box drops that section.
+    let drops = |s: &Section| {
+        let k = key(&s.heading);
+        k != entry_template
+            && template_keys.contains(&k)
+            && s.text.lines().skip(1).all(|l| l.trim().is_empty())
+    };
+    let inherited: Vec<&Section> = template
+        .sections
+        .iter()
+        .filter(|s| {
+            let k = key(&s.heading);
+            k != entry_template && !own_keys.contains(&k)
+        })
+        .collect();
+    if inherited.is_empty() && !own.sections.iter().any(drops) {
+        return box_body.to_string();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if !own.intro.is_empty() {
+        parts.push(&own.intro);
+    }
+    parts.extend(
+        own.sections
+            .iter()
+            .filter(|s| !drops(s))
+            .map(|s| s.text.as_str()),
+    );
+    parts.extend(inherited.iter().map(|s| s.text.as_str()));
+    format!("{}\n", parts.join("\n\n"))
 }
 
 /// The line the open view prints above the readme from [`README_NOTE_AT`] bytes.
@@ -151,7 +226,7 @@ mod tests {
         let dir = d.path().join("docs/boxes/b/b");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("readme.md"), "---\ntitle: B\n---\n\nBody.\n\n").unwrap();
-        let s = served(d.path(), "docs/boxes/b/b").unwrap();
+        let s = served(d.path(), "docs/boxes/b/b", None).unwrap();
         assert_eq!(s.path, "docs/boxes/b/b/readme.md");
         assert_eq!(s.text, "\nBody.\n\n");
     }
@@ -275,5 +350,89 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&ledger).is_ok(),
             "{ledger}"
         );
+    }
+
+    const TEMPLATE: &str = "# {title}\nTemplate intro.\n\n## Statuses\n- open\n\n## Rules\n- r1\n\n## Entry template\nSkeleton.\n\n## Extra\n```\n## Not a section\n```\nend\n";
+
+    #[test]
+    fn a_box_with_nothing_to_inherit_is_unchanged() {
+        let own = "# B\nintro\n\n## Statuses\nmine\n\n## Rules\nmine\n\n## Extra\nmine\n";
+        assert_eq!(compose(own, TEMPLATE), own);
+    }
+
+    #[test]
+    fn a_missing_section_is_appended_in_the_template_order() {
+        let own = "# B\nintro\n\n## Rules\nmine\n";
+        assert_eq!(
+            compose(own, TEMPLATE),
+            "# B\nintro\n\n## Rules\nmine\n\n## Statuses\n- open\n\n## Extra\n```\n## Not a section\n```\nend\n"
+        );
+    }
+
+    #[test]
+    fn a_box_section_overrides_the_inherited_one() {
+        let out = compose("# B\n\n## Statuses\nmine\n", TEMPLATE);
+        assert!(out.contains("## Statuses\nmine"), "{out}");
+        assert!(!out.contains("- open"), "{out}");
+    }
+
+    #[test]
+    fn headings_match_trimmed_and_case_insensitive() {
+        let out = compose("# B\n\n## statuses \nmine\n", TEMPLATE);
+        assert_eq!(
+            out.to_lowercase().matches("## statuses").count(),
+            1,
+            "{out}"
+        );
+        assert!(!out.contains("- open"), "{out}");
+    }
+
+    #[test]
+    fn an_empty_box_heading_drops_the_inherited_section() {
+        let out = compose("# B\nintro\n\n## Statuses\n\n## Rules\nmine\n", TEMPLATE);
+        assert_eq!(
+            out,
+            "# B\nintro\n\n## Rules\nmine\n\n## Extra\n```\n## Not a section\n```\nend\n"
+        );
+    }
+
+    #[test]
+    fn the_entry_template_and_the_template_intro_are_never_inherited() {
+        let out = compose("# B\n", TEMPLATE);
+        assert!(!out.contains("Skeleton."), "{out}");
+        assert!(!out.contains("Template intro."), "{out}");
+        assert!(!out.contains("{title}"), "{out}");
+        let own = compose("# B\n\n## Entry template\nMine.\n", TEMPLATE);
+        assert!(own.contains("## Entry template\nMine."), "{own}");
+    }
+
+    fn box_dir(readme: &str) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("docs/boxes/b/b");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), readme).unwrap();
+        d
+    }
+
+    #[test]
+    fn served_inherits_the_sections_of_a_built_in_template() {
+        let d = box_dir("---\ntitle: B\n---\n# B\nThe intro.\n");
+        let body = "# B\nThe intro.\n";
+        let s = served(d.path(), "docs/boxes/b/b", Some("issues")).unwrap();
+        assert!(s.text.starts_with(body), "{}", s.text);
+        assert!(s.text.contains("## Statuses"), "{}", s.text);
+        let (name, bytes) = s.inherited.clone().unwrap();
+        assert_eq!(name, "issues");
+        assert_eq!(bytes, s.text.len() - body.len());
+        assert_eq!(s.missing_template, None);
+    }
+
+    #[test]
+    fn served_names_a_template_nothing_holds_and_reads_the_body_as_written() {
+        let d = box_dir("---\ntitle: B\n---\n# B\nThe intro.\n");
+        let s = served(d.path(), "docs/boxes/b/b", Some("no-such-template")).unwrap();
+        assert_eq!(s.text, "# B\nThe intro.\n");
+        assert_eq!(s.inherited, None);
+        assert_eq!(s.missing_template.as_deref(), Some("no-such-template"));
     }
 }

@@ -92,13 +92,15 @@ fn verb_lines(label: &str, list: &[Verb]) -> String {
 
 /// The body of the readme of the collection folder `dir` (repo-relative), frontmatter removed.
 fn readme_body(root: &Path, dir: &str) -> Result<String> {
-    Ok(readme_served(root, dir)?.0)
+    Ok(readme_served(root, dir, None)?.0)
 }
 
 /// The body of the readme of `dir` as the open view prints it (trimmed), and the bytes that
-/// [`readme::served`] measures (untrimmed): the number the budget line and `check` name.
-fn readme_served(root: &Path, dir: &str) -> Result<(String, usize)> {
-    let served = readme::served(root, dir).ok_or_else(|| anyhow!("{dir} has no readme"))?;
+/// [`readme::served`] measures (untrimmed): the number the budget line and `check` name. `template`
+/// is the template the readme names, whose sections it inherits.
+fn readme_served(root: &Path, dir: &str, template: Option<&str>) -> Result<(String, usize)> {
+    let served =
+        readme::served(root, dir, template).ok_or_else(|| anyhow!("{dir} has no readme"))?;
     Ok((served.text.trim().to_string(), served.text.len()))
 }
 
@@ -201,7 +203,8 @@ pub fn open_box(
     };
     let key = target.as_str();
     let loaded = load_collection_lenient(root, key)?;
-    let (readme, readme_bytes) = readme_served(root, &loaded.dir)?;
+    let (readme, readme_bytes) =
+        readme_served(root, &loaded.dir, loaded.schema().template_name.as_deref())?;
     // One judgement of the box serves the flags of the hot view and the counts of the open view.
     let judged = judge_box(root, &loaded);
     let hot = hot_view::evaluate_without_unread_note(
@@ -1847,6 +1850,18 @@ mod tests {
         let text = open_s(&readme_box(2699), false).stdout;
         assert!(!text.contains("readme: "), "{text}");
         assert!(text.contains(&"x".repeat(40)), "{text}");
+    }
+
+    #[test]
+    fn a_box_opens_with_the_sections_of_its_template() {
+        let readme = MEMORY_README
+            .replace("lifetime: stream\n", "lifetime: stream\ntemplate: issues\n")
+            .replace("The readme body.\n", "# S\nThe readme body.\n");
+        let d = checkout(&[("docs/boxes/s/s/readme.md", readme.as_bytes())]);
+        let text = open_s(&d, false).stdout;
+        assert!(text.contains("The readme body."), "{text}");
+        assert!(text.contains("## Statuses"), "{text}");
+        assert!(!text.contains("## Entry template"), "{text}");
     }
 
     #[test]

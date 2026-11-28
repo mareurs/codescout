@@ -92,6 +92,9 @@ pub struct Findings {
     /// The bytes of the readme body when they are above [`README_BODY_BUDGET`], else `None`. See
     /// [`readme::served`] for the span.
     pub readme_over_budget: Option<usize>,
+    /// The template whose sections the readme inherits and the bytes they add to the body; `None`
+    /// when it inherits nothing.
+    pub readme_inherited: Option<(String, usize)>,
     /// The bytes of the readme body, whatever their number; `None` when the box has no readable
     /// readme. `--json` carries it as `readme_bytes`.
     pub readme_bytes: Option<usize>,
@@ -328,8 +331,10 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             .flat_map(|c| &c.entries)
             .flat_map(|e| e.meta.tags.iter().map(String::as_str)),
     );
-    let served = readme::served(root, &loaded.dir);
+    let served = readme::served(root, &loaded.dir, loaded.schema().template_name.as_deref());
     let readme_bytes = served.as_ref().map(|s| s.text.len());
+    let readme_inherited = served.as_ref().and_then(|s| s.inherited.clone());
+    let missing_template = served.as_ref().and_then(|s| s.missing_template.clone());
     let readme_path = served.map(|s| s.path);
     // `help`, `new`, `decisions`, `timeline` and `batched` make the bare name of a collection
     // unreachable or share its folder (a finding); `scratch` is only noted.
@@ -345,6 +350,11 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     };
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
+    if let Some(name) = missing_template {
+        notes.push(format!(
+            "template {name} not found; the readme is read as written"
+        ));
+    }
     if let (Some(path), Some(bytes)) = (&readme_path, readme_bytes) {
         if (README_NOTE_AT..=README_BODY_BUDGET).contains(&bytes) {
             notes.push(format!(
@@ -370,6 +380,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         suspect,
         readme_path: readme_path.unwrap_or_default(),
         readme_over_budget: readme_bytes.filter(|&n| n > README_BODY_BUDGET),
+        readme_inherited,
         readme_bytes,
         reserved_key,
         promoted_without_target,
@@ -447,12 +458,17 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
             )
         })
         .collect();
+    let from = f
+        .readme_inherited
+        .as_ref()
+        .map(|(name, bytes)| format!(" ({bytes} from template {name})"))
+        .unwrap_or_default();
     let over_budget: Vec<String> = f
         .readme_over_budget
         .iter()
         .map(|bytes| {
             format!(
-                "{}: the body is {bytes} bytes, above the limit of {README_BODY_BUDGET} bytes (the bytes after the frontmatter, untrimmed); cut the readme body to {README_BODY_BUDGET} bytes",
+                "{}: the body is {bytes} bytes{from}, above the limit of {README_BODY_BUDGET} bytes (the bytes after the frontmatter, untrimmed); cut the readme body to {README_BODY_BUDGET} bytes",
                 f.readme_path
             )
         })
@@ -860,6 +876,46 @@ mod tests {
     }
 
     #[test]
+    fn a_box_over_budget_only_through_inheritance_is_a_finding_that_names_the_inherited_bytes() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &README
+                .replace("lifetime: ledger\n", "lifetime: ledger\ntemplate: issues\n")
+                .replace("Body.\n", &body_of(2900)),
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.readme_over_budget.is_some(), "{f:?}");
+        let (name, bytes) = f.readme_inherited.clone().unwrap();
+        assert_eq!(name, "issues");
+        assert!(bytes > 0, "{f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(&format!(
+                "bytes ({bytes} from template issues), above the limit of 3000 bytes"
+            )),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_missing_template_is_a_note_and_not_a_finding() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &README.replace("lifetime: ledger\n", "lifetime: ledger\ntemplate: nope\n"),
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(
+            f.notes,
+            vec!["template nope not found; the readme is read as written".to_string()],
+            "{f:?}"
+        );
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
     fn the_finding_is_in_json_and_names_the_size() {
         let r = Repo::new();
         r.body(&body_of(3001));
@@ -919,13 +975,13 @@ mod tests {
         let dir = "docs/boxes/l/l";
         // No frontmatter: the whole text is the body, as the open view reads it.
         r.write(&format!("{dir}/readme.md"), &body_of(2500));
-        let served = crate::cli::boxes::readme::served(r.0.path(), dir).unwrap();
+        let served = crate::cli::boxes::readme::served(r.0.path(), dir, None).unwrap();
         assert_eq!(served.path, format!("{dir}/readme.md"));
         assert_eq!(served.text.len(), 2500);
         // Not UTF-8, or no readme at all: nothing to measure, no panic.
         std::fs::write(r.0.path().join(dir).join("readme.md"), [0xffu8, 0xfe]).unwrap();
-        assert!(crate::cli::boxes::readme::served(r.0.path(), dir).is_none());
-        assert!(crate::cli::boxes::readme::served(r.0.path(), "docs/nowhere").is_none());
+        assert!(crate::cli::boxes::readme::served(r.0.path(), dir, None).is_none());
+        assert!(crate::cli::boxes::readme::served(r.0.path(), "docs/nowhere", None).is_none());
         // `check` of such a box is the refusal it always was (`NOT SHOWN`), not a panic.
         let mut out = Vec::new();
         assert!(check_box(Err("none"), r.0.path(), "l", false, &[], &mut out).is_err());
