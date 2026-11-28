@@ -345,7 +345,7 @@ After confirming all 6 memories and the system prompt with the user, deliver thi
   5. `librarian(action=context, topic="...")` → `doc(action=find, semantic="...")` → `doc(action=create)` — track decisions, issues, or plans as artifacts (call `librarian(action=tracker_design)` first for structured multi-entry trackers)
 - **Library support:**
   - Libraries are **auto-discovered** when `symbol_at` resolves outside the project root.
-  - `library(action="list")` — view all registered libraries and their index/version status.
+  - `workspace(action="libraries")` — view all registered libraries and their index/version status.
   - `index(action='build', scope="lib:<name>")` — index a specific library for semantic search.
   - Once registered, use `scope="lib:<name>"` with `symbols`, `references` and
     `semantic_search` to navigate library code.

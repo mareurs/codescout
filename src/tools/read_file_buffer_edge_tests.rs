@@ -1048,7 +1048,7 @@ async fn heading_on_a_non_markdown_file_is_refused_within_the_limit() {
 
 /// A file of a registered library carries `source: "lib:<name>"`, beside the content in both
 /// range arms and in the inline whole-file arm. Measured at the edge in every class, with a
-/// short library name and a 2 KB one (a name is the caller's, given to `library(register)`).
+/// short library name and a 2 KB one (a name is the caller's, given to `workspace(register_library)`).
 #[tokio::test]
 async fn a_library_file_read_counts_its_source_tag() {
     let proj = tempfile::tempdir().unwrap();

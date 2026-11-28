@@ -237,7 +237,7 @@ fn a_missing_required_param_teaches_the_call_instead_of_restating_the_error() {
 ///
 /// `path` is three different things across its three `require_str_param` call
 /// sites: a file awaiting approval (`approve_write`), a project **directory**
-/// (`workspace(activate)`), and a library root (`library(register)`). A single
+/// (`workspace(activate)`), and a library root (`workspace(register_library)`). A single
 /// global hint for `path` would be confidently wrong in two of the three — worse
 /// than the generic template it replaces, because it reads as authoritative.
 ///
@@ -266,7 +266,7 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
     let register = crate::tools::library::RegisterLibrary
         .call(json!({}), &ctx)
         .await
-        .expect_err("library(register) without `path` must be refused")
+        .expect_err("workspace(register_library) without `path` must be refused")
         .to_string();
 
     for (label, err) in [
@@ -293,7 +293,7 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
     );
     assert_ne!(
         activate, register,
-        "workspace(activate) wants a project root, library(register) wants a library \
+        "workspace(activate) wants a project root, workspace(register_library) wants a library \
          root — one hint cannot be right for both"
     );
     assert_ne!(approve, register, "these want different things too");

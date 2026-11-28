@@ -14,7 +14,7 @@ use super::types::RecoverableError;
 ///
 /// **Deliberately absent: `path` and `action`.** Both name different things in
 /// different tools — `path` is a directory to approve (`approve_write`), a project
-/// root (`workspace(activate)`) and a library root (`library(register)`); `action`
+/// root (`workspace(activate)`) and a library root (`workspace(register_library)`); `action`
 /// indexes a different enum per tool. A shared entry would be confidently wrong at
 /// two sites out of three and would read as authoritative, which is worse than
 /// saying little. Those call sites pass their own hint through

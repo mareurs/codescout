@@ -25,7 +25,6 @@ use crate::tools::{
     create_file::CreateFile,
     edit_file::EditFile,
     grep::Grep,
-    library::Library,
     memory::Memory,
     progress,
     read_file::ReadFile,
@@ -40,9 +39,7 @@ use crate::util::fs::display_path;
 #[cfg(test)]
 use crate::util::fs::to_forward_slash;
 
-// Note: `library` (action='register') writes libraries.json but is intentionally excluded —
-// it is idempotent and write-lock overhead on registration is not warranted.
-// `onboarding` writes memory but is also excluded — it is infrequent and
+// Note: `onboarding` writes memory but is excluded from the write lock — it is infrequent and
 // memory writes are small; the `memory` tool's write actions cover the
 // common case.
 
@@ -421,8 +418,6 @@ impl CodeScoutServer {
             Arc::new(Index),
             // Config tools
             Arc::new(Workspace),
-            // Library tools
-            Arc::new(Library),
             // Deep-guidance tool — see docs/architecture/mcp-channel-caps.md
             Arc::new(crate::tools::guide::GetGuide::new()),
         ];
@@ -3984,7 +3979,6 @@ mod tests {
             "semantic_search",
             "index",
             "workspace",
-            "library",
             "get_guide",
         ];
         let core_count = server
@@ -4018,11 +4012,13 @@ mod tests {
             .filter(|t| !is_librarian_tool(t.name()))
             .count();
         // `peer` is opt-in (see peer_enabled_at_runtime) and not registered by
-        // `make_server()`'s default env, so the L3 target is 19 core tools
+        // `make_server()`'s default env, so the L3 target is 18 core tools
         // regardless of platform. Was 21 until `read_markdown` was folded into
         // `read_file` (heading-addressed by default on markdown paths), then 20
-        // until `edit_markdown` was folded into `edit_file` (Task 8) the same way.
-        let expected = 19;
+        // until `edit_markdown` was folded into `edit_file` (Task 8) the same way,
+        // then 19 until `library` was folded into `workspace` (`libraries`,
+        // `register_library`).
+        let expected = 18;
         assert_eq!(
             core_count,
             expected,
@@ -4297,7 +4293,7 @@ mod tests {
     /// Returning `None` is what makes an unclassified tool a failure rather than a pass.
     fn action_contract(tool: &str) -> Option<ActionContract> {
         Some(match tool {
-            "workspace" | "library" | "edit_code" | "index" | "memory" | "doc" | "librarian" => {
+            "workspace" | "edit_code" | "index" | "memory" | "doc" | "librarian" => {
                 ActionContract::Inventory
             }
             // `edit_file` (5 markdown actions, folded in from `edit_markdown`) describes
@@ -7540,7 +7536,6 @@ mod tests {
             "get_guide",
             "grep",
             "index",
-            "library",
             "memory",
             "onboarding",
             "read_file",
@@ -11990,50 +11985,6 @@ mod tests {
         }
     }
 
-    /// Regression: `library` is the only surface on which a library can be registered
-    /// (`register` is one of its actions), and its `availability` gated on `has_libraries`,
-    /// which `current_capabilities` computes as *"at least one library is already registered"*.
-    /// The tool that establishes the precondition was hidden by that precondition.
-    ///
-    /// Measured 2026-09-01 before the fix, in a fresh git repo with no registered libraries:
-    /// **15** tools advertised and `library` absent — while `library(action="register", path=…)`
-    /// dispatched normally and returned `Registered library 'codescout' (rust)`. Discovery and
-    /// dispatch disagreed, and discovery is the only surface an agent can read.
-    ///
-    /// **The load-bearing fixture detail is `has_libraries: false`.** Flip it to `true` and
-    /// this test passes against the *unfixed* code, because `true` is exactly the state the old
-    /// gate admitted. The assertion discriminates in one direction only, so the `false` is what
-    /// makes it a test rather than a restatement.
-    #[tokio::test]
-    async fn library_is_advertised_when_no_library_is_registered_yet() {
-        use crate::tools::ToolCapabilities;
-
-        let caps = ToolCapabilities {
-            has_lsp: true,
-            has_embeddings: true,
-            has_git_remote: true,
-            // Load-bearing: the state the old gate hid `library` in. See doc comment.
-            has_libraries: false,
-            shell_enabled: true,
-            doc_over_mcp: true,
-        };
-
-        let (_dir, server) = make_server().await;
-        let visible: Vec<&str> = server
-            .tools
-            .iter()
-            .filter(|t| t.availability(&caps).is_available(&caps))
-            .map(|t| t.name())
-            .collect();
-
-        assert!(
-            visible.contains(&"library"),
-            "`library` must be advertised when has_libraries=false — it is the only surface \
-             that can register the first library, so gating it on one already existing hides \
-             the bootstrap path in exactly the state that needs it. Visible: {visible:?}"
-        );
-    }
-
     #[tokio::test]
     async fn list_tools_shows_lsp_tools_when_has_lsp() {
         use crate::tools::ToolCapabilities;
@@ -12350,8 +12301,8 @@ mod tests {
         assert!(server.is_write_call("index", &json!({"action": "build"})));
         assert!(!server.is_write_call("index", &json!({"action": "status"})));
         assert!(server.is_write_call("onboarding", &json!({})));
-        assert!(server.is_write_call("library", &json!({"action": "register"})));
-        assert!(!server.is_write_call("library", &json!({"action": "list"})));
+        assert!(server.is_write_call("workspace", &json!({"action": "register_library"})));
+        assert!(!server.is_write_call("workspace", &json!({"action": "libraries"})));
         assert!(!server.is_write_call("read_file", &json!({})));
         assert!(!server.is_write_call("symbols", &json!({})));
     }

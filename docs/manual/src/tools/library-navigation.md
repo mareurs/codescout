@@ -45,26 +45,26 @@ distinguish origin.
 
 ---
 
-## `library`
+## `workspace(action: libraries)` and `workspace(action: register_library)`
 
-Dispatched by `action`: `"list"` or `"register"`.
+The library registry is part of `workspace`.
 
-**Purpose:** Show all registered libraries, their root paths, and whether a
-semantic index has been built for each. Use `library(action: list)`.
-You can also register a new library manually with `library(action: register)`.
+**Purpose:** `libraries` shows all registered libraries, their root paths, and whether a
+semantic index has been built for each. `register_library` registers a library manually.
 
 **Parameters:**
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `action` | string | yes | — | `"list"` or `"register"` |
-| `path` | string | for `register` | — | Root path of the library to register |
+| `action` | string | yes | — | `"libraries"` or `"register_library"` |
+| `path` | string | for `register_library` | — | Root path of the library to register |
 | `name` | string | no | — | Friendly name for the library (inferred from manifest if omitted) |
+| `language` | string | no | — | Primary language (inferred from manifest if omitted) |
 
-**Example (list):**
+**Example (libraries):**
 
 ```json
-{ "action": "list" }
+{ "action": "libraries" }
 ```
 
 **Output:**
@@ -95,19 +95,9 @@ You can also register a new library manually with `library(action: register)`.
   directly if you need to edit or remove an entry.
 
 ---
-## `list_libraries`
-
-Backward-compatible alias for `library(action="list")`. The dedicated tool is
-still registered; new code should prefer the action-dispatched form.
-
-## `register_library`
-
-Backward-compatible alias for `library(action="register")`. The dedicated tool
-is still registered; new code should prefer the action-dispatched form.
-
 ## Indexing a Library for Semantic Search
 
-Once a library is registered (via `library(action: list)` or auto-discovery), build its
+Once a library is registered (via `workspace(action: register_library)` or auto-discovery), build its
 semantic index by pointing `index(action: build)` at its root:
 
 ```json
@@ -127,7 +117,7 @@ After indexing, `semantic_search` with `scope: "lib:<name>"` searches within tha
 ```
 
 A library that is not registered, or is registered but not yet indexed, is refused with a message
-that names the call to run next (`library(action: list)` or `index(action: build, scope: "lib:<name>")`).
+that names the call to run next (`workspace(action: libraries)` or `index(action: build, scope: "lib:<name>")`).
 An empty page therefore means the indexed library has no match, not that the index is missing.
 
 **Tips:**
@@ -135,4 +125,4 @@ An empty page therefore means the indexed library has no match, not that the ind
 - Only index libraries you actively need to search semantically. LSP symbol
   navigation (`symbols`, `symbols`) works without indexing.
 - Indexing a large library (e.g. `tokio`) may take a few minutes on the first
-  run. The library path is shown in `library(action: list)` output.
+  run. The library path is shown in `workspace(action: libraries)` output.

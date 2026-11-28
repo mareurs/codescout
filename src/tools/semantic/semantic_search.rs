@@ -860,8 +860,8 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
                 None => {
                     return Err(crate::tools::RecoverableError::with_hint(
                         format!("library '{name}' is not registered"),
-                        "Use `library(action='list')` to see registered libraries, or \
-                         `library(action='register', ...)` to add one.",
+                        "Use `workspace(action='libraries')` to see registered libraries, or \
+                         `workspace(action='register_library', ...)` to add one.",
                     )
                     .into());
                 }

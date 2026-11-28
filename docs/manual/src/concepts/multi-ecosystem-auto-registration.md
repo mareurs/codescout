@@ -38,7 +38,7 @@ such a library, they receive a `RecoverableError` with a hint:
 Library source code is not available locally for: jackson-databind
 Hint: To browse library source, download it using the project's build tool
 (e.g. ./gradlew dependencies, mvn dependency:sources), then call
-register_library(name, "/path/to/source", language) and retry.
+workspace(action: register_library, path: "/path/to/source") and retry.
 ```
 
 ## Output

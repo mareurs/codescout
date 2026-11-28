@@ -1139,11 +1139,11 @@ mod uncallable_tool_tests {
 
     // mutation: turn the hard check in `run_recorded_in` back into a `debug_assert!` (a release
     // build then runs the registered `librarian` tool and writes a row), or move the check below
-    // `CallRecord::start_with`/`run_recorded_tail`; the `librarian` case then fails (a debug build
+    // `CallRecord::start_with`/`run_recorded_tail`; the `memory` case then fails (a debug build
     // panics on the assert, which is the same defect seen from a debug build).
     #[tokio::test]
     async fn a_tool_outside_callable_tools_is_refused_before_a_row_or_a_ledger_file_exists() {
-        for tool in ["librarian", "no_such_tool"] {
+        for tool in ["memory", "no_such_tool"] {
             let (dir, ctx) = project_with_usage_db();
             let ledger = dir.path().join("guide_hints");
             assert_eq!(rows(&dir), 0, "control: no row before the call");

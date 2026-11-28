@@ -4161,7 +4161,7 @@ mod tests {
             file_write_enabled: false,
             ..PathSecurityConfig::default()
         };
-        for tool in &["create_file", "edit_file", "edit_code", "library"] {
+        for tool in &["create_file", "edit_file", "edit_code", "workspace"] {
             assert!(
                 check_tool_access(tool, true, &config).is_err(),
                 "{} should be blocked",
@@ -4465,22 +4465,22 @@ mod tests {
     }
 
     #[test]
-    fn library_disabled_when_file_write_false() {
+    fn workspace_writes_disabled_when_file_write_false() {
         let config = PathSecurityConfig {
             file_write_enabled: false,
             ..PathSecurityConfig::default()
         };
         assert!(
-            check_tool_access("library", true, &config).is_err(),
-            "library should be blocked when file_write_enabled = false"
+            check_tool_access("workspace", true, &config).is_err(),
+            "workspace writes should be blocked when file_write_enabled = false"
         );
         let config = PathSecurityConfig {
             file_write_enabled: true,
             ..PathSecurityConfig::default()
         };
         assert!(
-            check_tool_access("library", true, &config).is_ok(),
-            "library should be allowed when file_write_enabled = true"
+            check_tool_access("workspace", true, &config).is_ok(),
+            "workspace writes should be allowed when file_write_enabled = true"
         );
     }
 

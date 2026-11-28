@@ -58,7 +58,7 @@ use super::{parse_bool_param, Tool, ToolContext};
 // Bumped 2026-11-24 (stale onboarding text): two slice headings were fused onto the line before
 // them, so a heading read of Phase 3 failed; the dispatch checklist named headings that do not
 // exist; the stored prompt cited a retired Iron Law 4 and a `memory` call with no `action`.
-pub(crate) const ONBOARDING_VERSION: u32 = 36;
+pub(crate) const ONBOARDING_VERSION: u32 = 37;
 
 /// Returns true if the stored onboarding version is stale (needs refresh).
 /// `None` means pre-versioning project — always stale.

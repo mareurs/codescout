@@ -823,7 +823,7 @@ async fn a_library_search_refuses_an_unregistered_library_by_name() {
         .expect("a RecoverableError, not a plain failure");
     assert_eq!(rec.message, "library 'ghost' is not registered");
     assert!(
-        format!("{:?}", rec.guidance).contains("library(action='list')"),
+        format!("{:?}", rec.guidance).contains("workspace(action='libraries')"),
         "the hint must point at the registry listing: {:?}",
         rec.guidance
     );

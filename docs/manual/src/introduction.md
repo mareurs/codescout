@@ -102,7 +102,7 @@ Navigate third-party dependency source code without leaving your agent workflow.
 Libraries auto-register when LSP `symbol_at` returns paths outside the
 project root.
 
-- `library(action: list)` — see all registered libraries and their status (use `index(action: build)` with a library scope to build a semantic index for it)
+- `workspace(action: libraries)` — see all registered libraries and their status (use `index(action: build)` with a library scope to build a semantic index for it)
 
 ### The Rest
 

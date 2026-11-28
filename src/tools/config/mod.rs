@@ -1,6 +1,7 @@
 //! Configuration and project management tools.
 
 use super::{optional_bool_param, parse_bool_param, Tool, ToolContext};
+use crate::tools::library::{ListLibraries, RegisterLibrary};
 use crate::tools::onboarding::{
     hash_system_prompt, onboarding_version_stale, stamp_witnessed_refresh, system_prompt_stale,
     ONBOARDING_VERSION,
@@ -27,11 +28,15 @@ impl Tool for Workspace {
     /// serialises behind the write lock alongside genuine writers.
     ///
     /// `is_write` is per-CALL, not per-tool (`Tool::is_write` takes `&Value`; see
-    /// `Library::is_write`, `Memory::is_write` for the same pattern), so switching on
-    /// `action` here locks exactly the mutating dispatch branch and none of the others.
+    /// `Memory::is_write` for the same pattern), so switching on
+    /// `action` here locks exactly the mutating dispatch branches (`activate`, and
+    /// `register_library`, which also persists `.codescout/libraries.json`) and none of the others.
     /// Fixes `docs/issues/archive/2026-09-03-workspace-activate-writes-libraries-json-outside-the-write-lock.md`.
     fn is_write(&self, input: &Value) -> bool {
-        input.get("action").and_then(Value::as_str) == Some("activate")
+        matches!(
+            input.get("action").and_then(Value::as_str),
+            Some("activate" | "register_library")
+        )
     }
     /// `activate` is the exit from a write block, and the call every write refusal prescribes.
     /// It stays `is_write` (it persists `.codescout/libraries.json` and takes the lock), but
@@ -55,9 +60,9 @@ impl Tool for Workspace {
 
     fn description(&self) -> &str {
         "Project workspace operations. Actions: \
-         `activate` (switch active project; pass `path` and optional `read_only`), \
-         `status` (current project + index + memories), \
-         `list_projects` (workspace members)."
+         `activate` (switch project; `path`, optional `read_only`), \
+         `status`, `list_projects`, `libraries` (registered libraries), \
+         `register_library` (`path`, optional `name`/`language`)."
     }
 
     fn input_schema(&self) -> Value {
@@ -66,12 +71,20 @@ impl Tool for Workspace {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["activate", "status", "list_projects"],
+                    "enum": ["activate", "status", "list_projects", "libraries", "register_library"],
                     "description": "Operation to perform. Required unless post_compact=true, which implies status."
                 },
                 "path": {
                     "type": "string",
-                    "description": "For action='activate': project path or workspace project id."
+                    "description": "activate/register_library: activate takes a project path or workspace project id; register_library takes the library root directory."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "register_library: override the auto-detected library name."
+                },
+                "language": {
+                    "type": "string",
+                    "description": "register_library: override the auto-detected language."
                 },
                 "read_only": {
                     "type": "boolean",
@@ -96,7 +109,7 @@ impl Tool for Workspace {
             None => {
                 return Err(super::RecoverableError::with_hint(
                     "workspace requires 'action' parameter",
-                    "Pass action='activate' | 'status' | 'list_projects'.",
+                    "Pass action='activate' | 'status' | 'list_projects' | 'libraries' | 'register_library'.",
                 )
                 .into());
             }
@@ -104,13 +117,15 @@ impl Tool for Workspace {
         match action {
             "activate" => ActivateProject.call(input, ctx).await,
             "status" => ProjectStatus.call(input, ctx).await,
+            "libraries" => ListLibraries.call(input, ctx).await,
+            "register_library" => RegisterLibrary.call(input, ctx).await,
             "list_projects" => {
                 let full = ProjectStatus.call(json!({}), ctx).await?;
                 Ok(json!({ "workspace": full.get("workspace") }))
             }
             other => Err(super::RecoverableError::with_hint(
                 format!("unknown workspace action: {}", other),
-                "Valid actions: 'activate', 'status', 'list_projects'.",
+                "Valid actions: 'activate', 'status', 'list_projects', 'libraries', 'register_library'.",
             )
             .into()),
         }
@@ -120,7 +135,14 @@ impl Tool for Workspace {
         // `activate` responses carry `auto_libs` or `project_root` at the top level;
         // `status` responses carry `index`/`memory_staleness`; `list_projects` carries
         // only `workspace`. Use shape detection.
-        if result.get("project_hints").is_some() {
+        if result["libraries"].is_array() {
+            ListLibraries.format_compact(result)
+        } else if result.get("project_hints").is_none()
+            && result.get("name").is_some()
+            && result.get("language").is_some()
+        {
+            RegisterLibrary.format_compact(result)
+        } else if result.get("project_hints").is_some() {
             Some(format_activate_project(result))
         } else {
             Some(format_project_status(result))

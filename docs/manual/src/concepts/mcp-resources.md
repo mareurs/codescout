@@ -35,8 +35,6 @@ missing:
   hidden when no LSP provider is wired for the project's language.
 - Embedding tools (`semantic_search`, `index`) — hidden
   when embeddings are disabled at build time.
-- Library tools (`library`) — hidden when no
-  supported language is detected in the registry.
 
 `workspace(action: activate)` emits `notifications/tools/list_changed` when the set
 shifts, so Claude Code refreshes its tool palette automatically.

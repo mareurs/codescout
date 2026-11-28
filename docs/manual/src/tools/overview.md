@@ -59,7 +59,7 @@ root; you can also register them manually.
 
 | Tool | Description |
 |------|-------------|
-| `library` | Show all registered libraries and their index status (`action: list`), or register a new library (`action: register`) |
+| `workspace` | Switch project (`action: activate`), show state (`status`, `list_projects`), list registered libraries (`libraries`) or register one (`register_library`) |
 
 **Scope parameter** — once a library is registered, pass `scope` to any
 navigation or search tool to target it:
@@ -132,7 +132,7 @@ for.
 | Rename a function everywhere | `edit_code(action="rename")` |
 | Find code that does something (concept, not name) | `semantic_search` |
 | Find code by concept inside a library | `semantic_search` with `scope: "lib:<name>"` (after `index(action: build)` on the library) |
-| See what third-party libraries are registered | `library(action: list)` |
+| See what third-party libraries are registered | `workspace(action: libraries)` |
 | Check index health, file count, drift scores | `index(action: status)` |
 | Check project config and usage stats | `workspace(action: status)` |
 | Search for a string or regex across files | `grep` |

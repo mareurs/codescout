@@ -240,7 +240,7 @@ is documented here because the `Tool Docs Sync` CI gate diffs every `Tool::name(
 in `src/tools/` against the headings on this page.
 
 Use `index(action="build")`, consistent with the other meta-tools (`workspace`,
-`library`, `memory`).
+`workspace`, `memory`).
 
 > Corrected 2026-08-26. This section previously said "the dedicated tool is still
 > registered", which was false against `src/server.rs`.

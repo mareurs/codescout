@@ -5083,8 +5083,8 @@ fn system_prompt_points_to_tool_guide_resource() {
     // ONBOARDING_VERSION so a bump cannot be silent — it must be paired with an edit here.
     // Bumping is required when the `onboarding_prompt` surface changes, because already-
     // onboarded projects cache the rendered prompt; see src/prompts/README.md. Last moved
-    // to 36 when stale onboarding text (fused headings, a retired Iron Law 4) was removed.
-    assert_eq!(ONBOARDING_VERSION, 36);
+    // to 37 when `library(action="list")` became `workspace(action="libraries")` in the text.
+    assert_eq!(ONBOARDING_VERSION, 37);
 }
 
 #[test]

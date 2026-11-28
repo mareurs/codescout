@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::{OutputForm, Tool, ToolContext};
+use super::{Tool, ToolContext};
 use crate::util::fs::to_forward_slash;
 
 pub struct ListLibraries;
@@ -137,7 +137,7 @@ impl Tool for RegisterLibrary {
 
         // Scope guard (phase-5 S2): reject registering the home directory,
         // its parent, or a system path like `/etc` / `/usr`. Without this,
-        // a prompt-injected `library(action="register", path="/etc")` would let a later
+        // a prompt-injected `workspace(action="register_library", path="/etc")` would let a later
         // `index_project(scope="lib:…")` walk and embed the entire directory,
         // leaking secrets back to the LLM via `semantic_search`.
         //
@@ -245,124 +245,12 @@ fn format_list_libraries(result: &Value) -> String {
     out
 }
 
-pub struct Library;
-
-#[async_trait::async_trait]
-impl Tool for Library {
-    fn name(&self) -> &str {
-        "library"
-    }
-
-    /// Mixed: `list` reads, `register` writes. Registration is additive to
-    /// `libraries.json` and `auto_register_deps_idempotent` pins that a second identical
-    /// run registers nothing new.
-    fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
-        crate::tools::annot::additive_closed()
-    }
-
-    fn is_write(&self, input: &Value) -> bool {
-        input.get("action").and_then(Value::as_str) == Some("register")
-    }
-
-    fn description(&self) -> &str {
-        "Library registry. Actions: \
-         `list` (show registered libraries with index/version status), \
-         `register` (add a library directory for cross-project search; \
-         pass `path` and optional `name`/`language`)."
-    }
-
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list", "register"],
-                    "description": "Operation to perform."
-                },
-                "path": {
-                    "type": "string",
-                    "description": "register: directory path of the library."
-                },
-                "name": {
-                    "type": "string",
-                    "description": "register: override the auto-detected library name."
-                },
-                "language": {
-                    "type": "string",
-                    "description": "register: override the auto-detected language."
-                }
-            },
-            "required": ["action"]
-        })
-    }
-
-    async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
-        let action = input
-            .get("action")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                super::RecoverableError::with_hint(
-                    "library requires 'action' parameter",
-                    "Pass action='list' or action='register'.",
-                )
-            })?;
-        match action {
-            "list" => ListLibraries.call(input, ctx).await,
-            "register" => RegisterLibrary.call(input, ctx).await,
-            other => Err(super::RecoverableError::with_hint(
-                format!("unknown library action: {}", other),
-                "Valid actions: 'list', 'register'.",
-            )
-            .into()),
-        }
-    }
-
-    fn output_form(&self) -> OutputForm {
-        OutputForm::Text
-    }
-
-    fn format_compact(&self, result: &Value) -> Option<String> {
-        if result.get("libraries").is_some() {
-            ListLibraries.format_compact(result)
-        } else {
-            RegisterLibrary.format_compact(result)
-        }
-    }
-
-    /// `Always`, deliberately — this method is the fix for a circular gate.
-    ///
-    /// It used to delegate to `ListLibraries.availability(caps)`, i.e.
-    /// `Availability::RequiresLibraries`, i.e. `caps.has_libraries`, which
-    /// `current_capabilities` computes as *"at least one library is already registered for
-    /// the active project"* (`src/server.rs`). But `library` is the **only** surface on which
-    /// a library can be registered — `register` is one of its actions. So the tool that
-    /// establishes the precondition was gated on that precondition: hidden from `tools/list`
-    /// in exactly the state where you need it.
-    ///
-    /// **Measured 2026-09-01**, fresh git repo with no registered libraries: **15** tools
-    /// advertised and `library` absent — yet `library(action="register", path=…)` dispatched
-    /// normally and returned `Registered library 'codescout' (rust)`. The gate removed the
-    /// capability from **discovery** without removing it from **dispatch**, which is the bad
-    /// half of each: an agent reading the only discovery surface it has concludes the
-    /// capability does not exist, while the capability sits there working.
-    ///
-    /// `auto_register_deps` (run on every project activation) masks this wherever a
-    /// dependency manifest is detectable, which is why it survived — it fails exactly for the
-    /// project that has no manifest and therefore has to register by hand.
-    ///
-    /// Do not re-gate this on `has_libraries`. A future gate must key on something
-    /// **upstream** of registration, never on its outcome.
-    fn availability(&self, _caps: &crate::tools::ToolCapabilities) -> crate::tools::Availability {
-        crate::tools::Availability::Always
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::agent::Agent;
     use crate::lsp::LspManager;
+    use crate::tools::config::Workspace;
     use std::path::PathBuf;
 
     async fn project_ctx() -> ToolContext {
@@ -404,8 +292,8 @@ mod tests {
     #[tokio::test]
     async fn list_libraries_empty() {
         let ctx = project_ctx().await;
-        let result = Library
-            .call(json!({ "action": "list" }), &ctx)
+        let result = Workspace
+            .call(json!({ "action": "libraries" }), &ctx)
             .await
             .unwrap();
         let libs = result["libraries"].as_array().unwrap();
@@ -426,8 +314,8 @@ mod tests {
                 true,
             );
         }
-        let result = Library
-            .call(json!({ "action": "list" }), &ctx)
+        let result = Workspace
+            .call(json!({ "action": "libraries" }), &ctx)
             .await
             .unwrap();
         let libs = result["libraries"].as_array().unwrap();
@@ -451,7 +339,7 @@ mod tests {
             guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
             workspace_override: None,
         };
-        let result = Library.call(json!({ "action": "list" }), &ctx).await;
+        let result = Workspace.call(json!({ "action": "libraries" }), &ctx).await;
         assert!(result.is_err());
     }
 
@@ -478,16 +366,6 @@ mod tests {
             out.contains("indexed"),
             "should show index status, got: {out}"
         );
-    }
-
-    #[test]
-    fn library_declares_output_form_text() {
-        // Pinned wire contract: small `library` results (lib list with status)
-        // render via the compact text form, not pretty JSON. format_list_libraries
-        // is lossless (every lib + indexed/stale flags, no cap), so the small path
-        // is safe to flip.
-        use crate::tools::{OutputForm, Tool};
-        assert_eq!(Library.output_form(), OutputForm::Text);
     }
 
     #[tokio::test]
@@ -518,10 +396,10 @@ mod tests {
 
         let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
         let ctx = project_ctx_with_agent(agent.clone());
-        let result = Library
+        let result = Workspace
             .call(
                 json!({
-                    "action": "register",
+                    "action": "register_library",
                     "path": lib_dir.path().display().to_string(),
                 }),
                 &ctx,
@@ -545,10 +423,10 @@ mod tests {
 
         let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
         let ctx = project_ctx_with_agent(agent.clone());
-        let result = Library
+        let result = Workspace
             .call(
                 json!({
-                    "action": "register",
+                    "action": "register_library",
                     "path": lib_dir.path().display().to_string(),
                     "name": "custom-name",
                     "language": "python",
@@ -568,10 +446,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
         let ctx = project_ctx_with_agent(agent);
-        let result = Library
+        let result = Workspace
             .call(
                 json!({
-                    "action": "register",
+                    "action": "register_library",
                     "path": "/nonexistent/path/to/lib",
                 }),
                 &ctx,
@@ -579,101 +457,5 @@ mod tests {
             .await;
 
         assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn library_action_unknown_errors() {
-        let ctx = project_ctx().await;
-        let err = Library
-            .call(json!({ "action": "wat" }), &ctx)
-            .await
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("unknown library action"),
-            "expected unknown action error, got: {err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn library_action_missing_errors() {
-        let ctx = project_ctx().await;
-        let err = Library.call(json!({}), &ctx).await.unwrap_err();
-        assert!(
-            err.to_string().contains("library requires 'action'"),
-            "expected missing action error, got: {err}"
-        );
-    }
-
-    #[test]
-    fn library_is_write_depends_on_action() {
-        assert!(Library.is_write(&json!({ "action": "register" })));
-        assert!(!Library.is_write(&json!({ "action": "list" })));
-        assert!(!Library.is_write(&json!({})));
-    }
-
-    /// Probe site for `library`, and the first outside `src/librarian/` — see
-    /// `crate::tools::param_probe` for why it compares two calls and what `accepts_any_json`
-    /// admits.
-    ///
-    /// `library` sat on that probe's Owed list as one of three unprobed multi-action tools. Two
-    /// things had to change first, both **measured 2026-09-02 rather than inferred from the
-    /// list**:
-    ///
-    /// - Its three labelled keys read `For action='register': …`. `sweep` parses a label as
-    ///   `desc.split(':').next()`, which yields `For action='register'` — matching no action, so
-    ///   every key was skipped and the probe would have passed **having checked zero keys**.
-    ///   Relabelled to `register: …`. `floor` catches that convention breaking wholesale; it
-    ///   cannot catch one key losing its label, so this was invisible in the direction that
-    ///   matters.
-    /// - `name` and `language` are read `input["name"].as_str()` — an untyped accessor, where
-    ///   every wrong type reads as *absent*. No ill-typed value exists for them, so the probe
-    ///   cannot speak for either and they are declared in `accepts_any_json`: an admission, not
-    ///   a pass. `path` goes through `require_str_param_or_hint`, which type-checks, so it is
-    ///   genuinely probeable.
-    ///
-    /// **Hence the floor is 1, not 3, and 1 is the honest number.** A floor of 0 would have
-    /// reproduced the zero-keys defect at this new site while the shared helper stayed correct —
-    /// the reason `floor` is per-call-site rather than a constant inside `assert_all_honored`.
-    #[tokio::test]
-    async fn every_action_labelled_schema_key_is_honored_by_that_action() {
-        use crate::tools::param_probe::{assert_all_honored, assert_required_are_advertised, Spec};
-
-        fn required(action: &str) -> serde_json::Map<String, Value> {
-            let mut m = serde_json::Map::new();
-            if action == "register" {
-                // Type-valid, and chosen to fail resolution *after* deserialisation: the path
-                // does not exist, so the baseline dies in `RegisterLibrary`'s path check rather
-                // than in serde, and a deser error is visibly different from it. Reusing the
-                // literal from `register_library_fails_for_nonexistent_path`, which establishes
-                // that this input does fail.
-                m.insert("path".into(), json!("/nonexistent/path/to/lib"));
-            }
-            m
-        }
-
-        let spec = Spec {
-            actions: &["list", "register"],
-            accepts_any_json: &["name", "language"],
-            required,
-        };
-
-        assert_required_are_advertised("library", &Library.input_schema(), &spec);
-        assert_all_honored(
-            "library",
-            &Library.input_schema(),
-            &spec,
-            // Measured, not chosen: raising this to 99 reports "covered 1". `path` is the only
-            // type-checked key of the three labelled `register:` — `name` and `language` are
-            // untyped accessors and sit in `accepts_any_json`. If this ever reads 0 the relabel
-            // has been undone; if it reads 3 the two accessors have been given real types and
-            // should leave `accepts_any_json`.
-            1,
-            // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
-            // of a label here (`name` and `language` are skipped as `accepts_any_json`, which
-            // `assert_all_honored` reconciles against the spec on its own).
-            &[],
-            |args| async move { Library.call(args, &project_ctx().await).await },
-        )
-        .await;
     }
 }

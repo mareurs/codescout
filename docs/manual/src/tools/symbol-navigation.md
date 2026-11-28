@@ -329,7 +329,7 @@ the file holds. A page is a slice of one order across files, so the pages do not
 definition location(s) (`def`) and/or type information + doc comments (`hover`).
 Pass the `fields` parameter to choose which queries to run; the default runs
 both. When a definition lives outside the project root, the library is
-auto-discovered and registered in `library(action: list)`.
+auto-discovered and registered in `workspace(action: libraries)`.
 
 **Parameters:**
 
@@ -377,7 +377,7 @@ auto-discovered and registered in `library(action: list)`.
 
 When the definition is in a library (outside the project root), each entry in
 `def.definitions` carries a `source` tag (e.g. `"lib:serde"`) and the library
-is added to `library(action: list)`.
+is added to `workspace(action: libraries)`.
 
 **Example — hover only:**
 

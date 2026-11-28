@@ -320,7 +320,7 @@ pub(crate) async fn resolve_library_roots(
                 ),
                 "To browse library source, download it using the project's build tool \
                  (e.g. ./gradlew dependencies, mvn dependency:sources), then call \
-                 library(action='register', path=\"/path/to/source\", name, language) and retry.",
+                 workspace(action='register_library', path=\"/path/to/source\", name, language) and retry.",
             )
             .into());
         }
