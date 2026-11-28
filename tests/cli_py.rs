@@ -125,7 +125,8 @@ fn py(fx: &Fixture, args: &[&str]) -> Command {
     cmd
 }
 
-/// Run `cmd` with `input` on its stdin.
+/// Run `cmd` with `input` on its stdin. A child that exits without reading has refused the input,
+/// so a broken pipe is a normal outcome and the caller's assertions judge the result.
 fn output_with_stdin(mut cmd: Command, input: &str) -> Output {
     let mut child = cmd
         .stdin(Stdio::piped())
@@ -133,13 +134,22 @@ fn output_with_stdin(mut cmd: Command, input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    match child.stdin.take().unwrap().write_all(input.as_bytes()) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(e) => panic!("writing the child's stdin failed: {e}"),
+    }
     child.wait_with_output().unwrap()
+}
+
+/// A child that exits without reading its stdin has refused the input. The helper returns its
+/// output instead of panicking on the broken pipe.
+#[test]
+fn output_with_stdin_returns_when_the_child_exits_without_reading() {
+    // 1 MiB is far over the pipe buffer, so the write cannot finish before the child is gone.
+    let input = "x".repeat(1 << 20);
+    let out = output_with_stdin(Command::new("true"), &input);
+    assert!(out.status.success());
 }
 
 fn write_script(fx: &Fixture, name: &str, text: &str) {
