@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: Cutover collision advice suggests renaming files other tools read by name
 anchors:
 - src/librarian/cutover/rename.rs sha256:81b4fe7a95592f99de37f06fb2b9a6775dc850ea56f51351d75bd1064cfdfa56
@@ -8,6 +8,7 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> landed codescout:anonymous'
 severity: low
 status_since: 2026-11-28
 ---
@@ -35,3 +36,8 @@ Suppress suggestions for protected paths and search for an available suffix for 
 
 ## Resume
 Confirm with the original checkout when available.
+
+## Fix provenance
+
+- **SHA:** `1668e3b278cd17ef3191b0e676c012a2b5b305cb` (`bug/copilot-cli-handshake-and-migration-frictions`)
+- **patch-id:** `6bbc666500f316d98ecb86aa482bb9df30d65434`

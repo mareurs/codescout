@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: Box add passes a Windows verbatim absolute path to the commit step
 anchors:
 - src/cli/boxes/write.rs sha256:bce12da06fe6b9801767c476e7a005a190e4493aeda2fc3e1f7af36b026b9057
@@ -8,6 +8,7 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> landed codescout:anonymous'
 severity: medium
 status_since: 2026-11-28
 ---
@@ -27,5 +28,16 @@ The CLI converts the response path with `Path::strip_prefix(root)`. When the pat
 ## Evidence
 Windows report `5eee095db`, section 4.
 
+## Fix
+Convert slash-normalized verbatim paths before stripping the checkout prefix. Keep an outside path unchanged so the commit validator still refuses it.
+
+## Tests added
+`box_paths_strip_the_windows_verbatim_root_from_write_replies` failed with the previous conversion and passed with the fixed conversion in an isolated Windows-target test under Wine. The full Windows test binary fails to compile at Unix-only permission calls in `src/server.rs`.
+
 ## Resume
-Keep derived reply paths relative and normalize Windows absolute path spellings before applying the component-based containment check.
+Run `box add` end to end with Git for Windows and `commit: new-entries`.
+
+## Fix provenance
+
+- **SHA:** `1668e3b278cd17ef3191b0e676c012a2b5b305cb` (`bug/copilot-cli-handshake-and-migration-frictions`)
+- **patch-id:** `6bbc666500f316d98ecb86aa482bb9df30d65434`

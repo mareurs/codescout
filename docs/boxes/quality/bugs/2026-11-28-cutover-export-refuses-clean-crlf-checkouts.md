@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: Cutover export refuses clean CRLF checkouts
 anchors:
 - src/librarian/cutover/apply.rs sha256:fb9a6c07cb7c3fed561c43f7686c9f32a746d4fcc0312cdbe6914c6106084cb6
@@ -8,6 +8,7 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> landed codescout:anonymous'
 severity: medium
 status_since: 2026-11-28
 ---
@@ -35,3 +36,8 @@ Compare EOL-only differences with Git's clean conversion before accepting a writ
 
 ## Resume
 Confirm with the original checkout when available.
+
+## Fix provenance
+
+- **SHA:** `1668e3b278cd17ef3191b0e676c012a2b5b305cb` (`bug/copilot-cli-handshake-and-migration-frictions`)
+- **patch-id:** `6bbc666500f316d98ecb86aa482bb9df30d65434`

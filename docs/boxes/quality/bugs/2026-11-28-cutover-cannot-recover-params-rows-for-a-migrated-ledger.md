@@ -27,5 +27,8 @@ Cutover plans against HEAD and the old document path. The plan has no mapping fr
 ## Evidence
 Windows report `5eee095db`, section 3. The written record text was retained in live entries and history for that run. Related context: [[2026-11-25-a-params-ledger-is-more-than-its-file-trackers-apply-would]].
 
+## Tests
+`an_augmentation_whose_document_is_not_in_head_is_unrecoverable` confirms the current report for params rows and checks that no files are written.
+
 ## Resume
-Export recoverable params rows before migration. For recovery after deletion, establish a trusted source-to-entry mapping before attempting to place rows.
+Export recoverable params rows before migration. For recovery after deletion, use a historical checkout of the original ledger and verify the source-to-entry mapping before placing rows. The tracker migration manual documents this sequence.
