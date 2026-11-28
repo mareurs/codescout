@@ -65,5 +65,61 @@ class UsageCountsMcpCallsOnly(unittest.TestCase):
         self.assertEqual(total, 0)
 
 
+class BinaryIsNotStale(unittest.TestCase):
+    """Default `--binary` is the newer of the debug and release builds, and an old one is flagged
+    (bug 2026-11-24-probe-tool-surface-py-measures-target-debug-codescout-by)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+        self.probe = load_probe()
+
+    def build(self, kind, mtime):
+        path = os.path.join(self.root, "target", kind, "codescout")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Path(path).write_text("")
+        os.utime(path, (mtime, mtime))
+        return path
+
+    def test_the_newer_of_debug_and_release_is_chosen(self):
+        self.build("debug", 1_000)
+        release = self.build("release", 2_000)
+        self.assertEqual(self.probe.resolve_binary(self.root), release)
+
+    def test_debug_wins_when_it_is_the_newer(self):
+        debug = self.build("debug", 3_000)
+        self.build("release", 2_000)
+        self.assertEqual(self.probe.resolve_binary(self.root), debug)
+
+    def test_a_single_build_is_chosen(self):
+        release = self.build("release", 2_000)
+        self.assertEqual(self.probe.resolve_binary(self.root), release)
+
+    def test_an_explicit_binary_is_kept(self):
+        self.build("release", 2_000)
+        self.assertEqual(self.probe.resolve_binary(self.root, "/x/y"), "/x/y")
+
+    def test_no_build_falls_back_to_the_debug_path(self):
+        self.assertEqual(
+            self.probe.resolve_binary(self.root),
+            os.path.join(self.root, "target/debug/codescout"),
+        )
+
+    def test_a_binary_older_than_the_src_commit_is_flagged(self):
+        binary = self.build("debug", 1_000)
+        note = self.probe.stale_note(binary, 2_000)
+        self.assertIn("older", note)
+        self.assertIn(binary, note)
+
+    def test_a_binary_newer_than_the_src_commit_is_not_flagged(self):
+        binary = self.build("debug", 3_000)
+        self.assertIsNone(self.probe.stale_note(binary, 2_000))
+
+    def test_an_unknown_src_commit_time_is_not_flagged(self):
+        binary = self.build("debug", 1_000)
+        self.assertIsNone(self.probe.stale_note(binary, None))
+
+
 if __name__ == "__main__":
     unittest.main()

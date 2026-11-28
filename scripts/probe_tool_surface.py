@@ -134,6 +134,43 @@ def fetch_tools(binary):
     return tools
 
 
+def resolve_binary(root, explicit=None):
+    """`--binary` if given, else the newer (by mtime) of the debug and release builds.
+
+    The gate and `rb.sh` build different targets, so a fixed default can be days old and report
+    the `tools/list` of an old build."""
+    if explicit:
+        return explicit
+    builds = [os.path.join(root, "target", k, "codescout") for k in ("debug", "release")]
+    present = [b for b in builds if os.path.exists(b)]
+    return max(present, key=os.path.getmtime) if present else builds[0]
+
+
+def src_commit_time(root):
+    """Unix time of the newest commit touching `src/`, or None when git cannot say."""
+    try:
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%ct", "--", "src"],
+            cwd=root, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        return int(out) if out else None
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return None
+
+
+def stale_note(binary, src_time):
+    """One line naming both times when `binary` predates the newest `src/` commit, else None."""
+    if src_time is None or not os.path.exists(binary):
+        return None
+    built = os.path.getmtime(binary)
+    if built >= src_time:
+        return None
+    from datetime import datetime
+    fmt = lambda t: datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
+    return "warning: %s (built %s) is older than the newest src commit (%s); rebuild before sizing the surface" % (
+        binary, fmt(built), fmt(src_time))
+
+
 # Mirrors `DOOR_PREFIX` in src/usage/door.rs: a `codescout call` row is stored as `call:<tool>`.
 DOOR_PREFIX = "call:"
 
@@ -171,11 +208,16 @@ def usage(db):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=os.path.join(ROOT, ".codescout/usage.db"))
-    ap.add_argument("--binary", default=os.path.join(ROOT, "target/debug/codescout"))
+    ap.add_argument("--binary", default=None,
+                    help="default: the newer of target/debug and target/release")
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 
+    a.binary = resolve_binary(ROOT, a.binary)
+    note = stale_note(a.binary, src_commit_time(ROOT))
+    if note:
+        print(note, file=sys.stderr)
     tools = fetch_tools(a.binary)
     surface = {}
     unmodelled = Counter()
