@@ -2,7 +2,7 @@
 //! an entry goes to a place that lasts, and the entry says where.
 //!
 //! `--to <box>/<collection>` (or a collection's bare name, when one box holds it) files a new entry
-//! in that collection through its own `add` path ([`file_entry`]: the
+//! in that collection through its own `add` path (`file_entry_in`: the
 //! schema, the kind and the duplicate title are checked there), with `--kind`, `--title` and
 //! `--text body -` when given and the kind, title and body of the source otherwise. The body ends
 //! with the line `**Promoted from:** [[<source key>]]`. The source then moves to the status
@@ -20,7 +20,9 @@
 //!
 //! Everything that can refuse is checked before the first write: the source resolves and is not
 //! closed, its readme declares `promoted: terminal`, the target is another box, a file target
-//! exists. The target is written first and the source second, so a refusal of the target leaves the
+//! exists, the file contract of the source (its close) and of the target (its add, with the files that
+//! move counted) hold, and the hash file the target entry gets, written from the target contract, can
+//! be read and written. The target is written first and the source second, so a refusal of the target leaves the
 //! source as it was. If the source write fails after the target write, the target entry exists and the
 //! refusal names it with the command that finishes the job by hand ([`close_failed`]); a second
 //! `promote` would meet the duplicate title of the target.
@@ -559,7 +561,7 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     let files = entry_files(root, parent_of(&source.rel), &source.key);
     // The target is filed in its initial status: its contract is asked before `.gitignore` changes.
     let target = match &args.target {
-        Target::Box(to) => target_planned(root, to, args, &source, &files)?,
+        Target::Box(to) => target_planned(root, to, key, args, &source, &files)?,
         Target::File(_) => TargetPlan::default(),
     };
     let gitignore = match &args.target {
@@ -620,13 +622,14 @@ struct TargetPlan {
 /// the `initial_status` of the target readme, and a kind whose contract binds that status takes it only
 /// with the files it requires. The files of the source count, as they will stand under the target
 /// ([`moved_files_as_planned`], by the contract of the target kind). A kind with a contract also gets
-/// its hash lines planned ([`plan_moved_hashes`]: the source hash file is read, an ignored target hash
+/// its hash lines planned (`plan_moved_hashes` in `files`: the source hash file is read, an ignored target hash
 /// file refused), so everything `deliver` reads or checks afterwards is read or checked here. A target
 /// box that cannot be read, or a kind that is not settled, is left to the filing, which words its
 /// refusal.
 fn target_planned(
     root: &Path,
     to: &str,
+    source_box: &str,
     args: &PromoteArgs,
     source: &Source,
     files: &[EntryFile],
@@ -663,6 +666,7 @@ fn target_planned(
             root,
             &target.dir,
             &source_hash,
+            (source_box, &source.key),
             hashed,
             &planned,
         )?)
@@ -2042,7 +2046,8 @@ mod tests {
 
     /// An entry whose only file is its hash file (its hidden file lives on another clone) still has
     /// its links repointed, and the answer says the folder moved.
-    // mutation: decide `any_moved` after the hash pair is taken out of `moved`.
+    // mutation: drop the hash pair from `moved` whether or not a hash file stands at the target (an
+    // unconditional `retain`).
     #[tokio::test]
     async fn promote_of_an_entry_holding_only_its_hash_file_repoints_its_links() {
         let r = boxes();
@@ -2082,6 +2087,86 @@ mod tests {
         assert!(
             out.stdout.contains("moved"),
             "the answer says it moved: {out:?}"
+        );
+    }
+
+    /// A source whose contract hides `b.pdf` and a target whose contract hides it and binds `done`
+    /// alone: the readmes of the two boxes of the hash-rule tests.
+    fn hash_rule_boxes(r: &Repo) {
+        r.write(
+            "docs/boxes/s/s/readme.md",
+            "---\ntitle: s\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\nfiles:\n  finding:\n    statuses: [done]\n    required: [b.pdf]\n    hidden: [b.pdf]\n---\nThe readme body.\n",
+        );
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfiles:\n  lesson:\n    statuses: [done]\n    required: [b.pdf]\n    hidden: [b.pdf]\n---\nThe readme body.\n",
+        );
+        r.write(".gitignore", &format!("{S_DIR}/.hidden/\n"));
+        with_files(r, &[], &["b.pdf"]);
+    }
+
+    /// The source hash file records other bytes for `b.pdf` than the file now holds: promote does not
+    /// bless them again, it refuses before anything is filed.
+    // mutation: remove the comparison of the planned bytes with the recorded line.
+    #[tokio::test]
+    async fn promote_of_a_hidden_file_that_changed_since_its_hash_was_recorded_is_refused() {
+        let r = boxes();
+        hash_rule_boxes(&r);
+        let was = crate::librarian::lifecycle::hashes::sha256_hex(b"original");
+        let lines = [("b.pdf".to_string(), was.clone())].into_iter().collect();
+        r.write(
+            &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
+            &crate::librarian::lifecycle::hashes::render(&lines),
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let (src, ignore) = (text_of(&r, SRC), text_of(&r, ".gitignore"));
+        let target_before = files_of(&r, "t");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        let now = crate::librarian::lifecycle::hashes::sha256_hex(b"b.pdf");
+        assert!(
+            out.stdout.contains(&now[..12]) && out.stdout.contains(&was[..12]),
+            "both hashes are named: {out:?}"
+        );
+        assert!(
+            out.stdout.contains(&format!(
+                "codescout box s edit {SRC_KEY} --attach b.pdf --hidden"
+            )),
+            "the remedy is named: {out:?}"
+        );
+        assert_eq!(files_of(&r, "t"), target_before, "nothing was filed");
+        assert_eq!(text_of(&r, SRC), src, "the source is byte identical");
+        assert_eq!(text_of(&r, ".gitignore"), ignore);
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        assert_eq!(door.actions(), Vec::<String>::new(), "no door call");
+    }
+
+    /// The same boxes with a line that matches the file: the promotion goes through and the target
+    /// keeps that line.
+    // mutation: refuse every planned hidden file that has a recorded line.
+    #[tokio::test]
+    async fn promote_of_a_hidden_file_whose_recorded_hash_matches_keeps_the_line() {
+        let r = boxes();
+        hash_rule_boxes(&r);
+        let hex = crate::librarian::lifecycle::hashes::sha256_hex(b"b.pdf");
+        let lines = [("b.pdf".to_string(), hex.clone())].into_iter().collect();
+        r.write(
+            &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
+            &crate::librarian::lifecycle::hashes::render(&lines),
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/hidden.sha256")),
+            format!("{hex}  b.pdf\n")
         );
     }
 

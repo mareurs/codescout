@@ -595,7 +595,9 @@ pub(super) struct HashPlan {
 
 /// Plan the hash file of the entry `promote` files in the collection `target_dir`, from the contract of
 /// the target kind (`hashed`, the hidden names it lists): a fresh line, from the bytes in `planned`, for
-/// each hidden file the entry brings that the contract lists; the line of the source hash file
+/// each hidden file the entry brings that the contract lists, unless the source hash file records other
+/// bytes for it (refused, naming `source`, the box and key of the source entry, in the remedy); the line
+/// of the source hash file
 /// (`source_hash_rel`) for a listed name whose file is not on this clone; no other line. The source
 /// hash file is read and parsed ([`read_hash_file`]), and a target hash file that git ignores is
 /// refused ([`refuse_ignored_hash`]) when lines would be written. Writes nothing.
@@ -603,16 +605,32 @@ pub(super) fn plan_moved_hashes(
     root: &Path,
     target_dir: &str,
     source_hash_rel: &str,
+    source: (&str, &str),
     hashed: &[String],
     planned: &[file_contract::PlannedFile],
 ) -> Result<HashPlan, Refusal> {
-    let before = read_hash_file(root, source_hash_rel)?;
-    let old =
-        hashes::parse(&before).map_err(|why| Refusal::new(format!("{source_hash_rel}: {why}")))?;
+    let (source_box, source_key) = source;
+    // `read_hash_file` refused text that does not parse: the parse below cannot fail.
+    let old = hashes::parse(&read_hash_file(root, source_hash_rel)?).unwrap_or_default();
+    // A hidden file whose bytes are not the ones the source hash file recorded is the evidence the hash
+    // rule keeps: promote does not bless it again.
     let mut lines = std::collections::BTreeMap::new();
     for name in hashed {
         if let Some(f) = planned.iter().find(|f| f.hidden && f.name == *name) {
-            lines.insert(name.clone(), hashes::sha256_hex(&f.bytes));
+            let now = hashes::sha256_hex(&f.bytes);
+            if let Some(was) = old.get(name).filter(|was| **was != now) {
+                return Err(Refusal {
+                    reason: format!(
+                        "{name}: its hash {} is not the {} that {source_hash_rel} records",
+                        &now[..12],
+                        &was[..12.min(was.len())]
+                    ),
+                    hint: Some(format!(
+                        "restore the file, or attach it again with `codescout box {source_box} edit {source_key} --attach {name} --hidden`"
+                    )),
+                });
+            }
+            lines.insert(name.clone(), now);
         } else if let Some(hex) = old.get(name) {
             lines.insert(name.clone(), hex.clone());
         }
