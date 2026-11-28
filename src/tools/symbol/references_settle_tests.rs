@@ -898,7 +898,50 @@ async fn a_first_attempt_timeout_offers_the_grep_and_call_graph_fallback() {
         hint.contains("grep(pattern=\"helper\", whole_word=true)"),
         "{hint}"
     );
-    assert!(hint.contains("call_graph(direction=\"callers\")"), "{hint}");
+    assert!(
+        hint.contains("call_graph(symbol=\"helper\", path=\"src/lib.rs\", direction=\"callers\")"),
+        "{hint}"
+    );
+}
+
+/// (m) The production timeout is a `RecoverableError` whose `Display` already appends the generic
+/// "retry in a moment" hint. The agent reads ONE hint: the message keeps only the failure text.
+#[test]
+fn a_production_timeout_message_carries_no_generic_hint() {
+    use crate::tools::symbol::references::{is_server_timeout, timeout_with_fallback};
+
+    let e: anyhow::Error = crate::tools::RecoverableError::with_hint(
+        "LSP request timed out after 30s: textDocument/references",
+        "The server did not respond in time. This is common during cold start or heavy \
+         indexing; retry in a moment.",
+    )
+    .into();
+    assert!(is_server_timeout(&e));
+
+    let out = timeout_with_fallback(&e, "helper", "Mod/helper", "src/lib.rs", true);
+    let rec = out
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .expect("a recoverable error");
+
+    assert_eq!(
+        rec.message, "LSP request timed out after 30s: textDocument/references",
+        "{}",
+        rec.message
+    );
+    let shown = out.to_string();
+    assert_eq!(
+        shown.matches("retry").count(),
+        1,
+        "one retry hint, not two: {shown}"
+    );
+    assert!(!shown.contains("retry in a moment"), "{shown}");
+    assert!(
+        shown.contains(
+            "call_graph(symbol=\"Mod/helper\", path=\"src/lib.rs\", direction=\"callers\")"
+        ),
+        "{shown}"
+    );
+    assert!(!rec.message.contains(" — hint:"), "{}", rec.message);
 }
 
 /// (l) Past the cold-start window a timeout is not blamed on indexing; the fallback stays.

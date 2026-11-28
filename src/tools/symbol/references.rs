@@ -458,22 +458,34 @@ fn is_transient_attempt_error(e: &anyhow::Error) -> bool {
 }
 
 /// The error `LspClient::request_with_timeout` returns when the server did not answer in time.
-fn is_server_timeout(e: &anyhow::Error) -> bool {
+pub(super) fn is_server_timeout(e: &anyhow::Error) -> bool {
     e.to_string().contains("LSP request timed out after")
 }
 
 /// A first-attempt server timeout as a `RecoverableError` that keeps its message and names the
 /// fallback: the server is still starting (`cold`) or busy, and grep / call_graph answer meanwhile.
-fn timeout_with_fallback(e: &anyhow::Error, ident: &str, cold: bool) -> anyhow::Error {
+pub(super) fn timeout_with_fallback(
+    e: &anyhow::Error,
+    ident: &str,
+    name_path: &str,
+    rel_path: &str,
+    cold: bool,
+) -> anyhow::Error {
     let state = if cold {
         "The server is still starting or indexing"
     } else {
         "The server is busy"
     };
+    // `Display` of the client's own `RecoverableError` appends its generic hint; keep only the
+    // failure text, so the agent reads one hint.
+    let message = e
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .map(|r| r.message.clone())
+        .unwrap_or_else(|| e.to_string());
     crate::tools::RecoverableError::with_hint(
-        e.to_string(),
+        message,
         format!(
-            "{state}. Meanwhile use grep(pattern=\"{ident}\", whole_word=true) or call_graph(direction=\"callers\"), then retry."
+            "{state}. Meanwhile use grep(pattern=\"{ident}\", whole_word=true) or call_graph(symbol=\"{name_path}\", path=\"{rel_path}\", direction=\"callers\"), then retry."
         ),
     )
     .into()
@@ -680,6 +692,8 @@ impl References {
                 return Err(timeout_with_fallback(
                     &e,
                     ident,
+                    name_path,
+                    rel_path,
                     used_now().0.cold_start_window_open(),
                 ));
             }
