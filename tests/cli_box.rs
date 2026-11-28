@@ -2487,6 +2487,11 @@ fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
         shown.contains("git add docs/boxes/one/readme.md docs/boxes/one/one/readme.md .gitignore"),
         "{shown}"
     );
+    // The note may warn that the commit line takes other changes of `.gitignore`: it stands above
+    // that line, as the notes of attach and promote do.
+    let note_at = shown.find("note: added the line .hidden/").expect(&shown);
+    let commit_at = shown.find("commit it:").expect(&shown);
+    assert!(note_at < commit_at, "{shown}");
     let ignore = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
     assert_eq!(ignore, "/.codescout/derived.db*\n.hidden/\n");
 

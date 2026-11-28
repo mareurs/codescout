@@ -611,7 +611,13 @@ pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<
         Ok(true) => (
             true,
             Some(format!(
-                "added the line .hidden/ to .gitignore, but git still does not ignore {collection_dir}/.hidden/: a .gitignore in a subfolder overrides it{}",
+                "added the line .hidden/ to .gitignore, but git still does not ignore {collection_dir}/.hidden/: {}{}",
+                // Git never reads a `.gitignore` that is a link, so the line went to its target.
+                if gitignore_is_link(root) {
+                    "the .gitignore is a link, which git does not read; the line went to its target"
+                } else {
+                    "a .gitignore in a subfolder overrides it"
+                },
                 if gitignore_dirty(root, true) {
                     format!("; {GITIGNORE_DIRTY}")
                 } else {
@@ -627,6 +633,11 @@ pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<
             )),
         ),
     }
+}
+
+/// Whether `<root>/.gitignore` is a link, which git does not read.
+fn gitignore_is_link(root: &Path) -> bool {
+    std::fs::symlink_metadata(root.join(".gitignore")).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// The refusal of `--attach --hidden` in the linked worktree `wt`: a local file lives in one
@@ -1752,6 +1763,18 @@ mod tests {
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         commit_gitignore(&d, "target/\r\n");
+        // The branch under test needs a blob that holds the CR: a global `text=auto` attributes
+        // file would store LF, and the test would then pass through the other branch.
+        let blob = std::process::Command::new("git")
+            .args(["cat-file", "-p", "HEAD:.gitignore"])
+            .current_dir(d.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(blob.status.success(), "{blob:?}");
+        assert_eq!(blob.stdout, b"target/\r\n", "the blob holds the CR");
         std::fs::remove_file(d.path().join(".gitignore")).unwrap();
         assert!(gitignore_has_other_changes(d.path()));
         // The control: the same blob with the line appended in its own bytes is clean.
@@ -1770,6 +1793,21 @@ mod tests {
         let (added, note) = ignore_hidden(overridden.path(), DIR);
         assert!(added && note.is_some());
         assert_eq!(ignore_hidden(overridden.path(), DIR), (false, None));
+    }
+
+    /// Git never reads a `.gitignore` that is a link, so the line goes to the target and git still
+    /// does not ignore the folder: the note names the link, not a `.gitignore` in a subfolder.
+    #[test]
+    fn a_symlinked_gitignore_is_named_as_the_cause_not_a_subfolder_one() {
+        let d = repo();
+        std::fs::write(d.path().join("real-ignore"), "target/\n").unwrap();
+        std::os::unix::fs::symlink("real-ignore", d.path().join(".gitignore")).unwrap();
+        let (added, note) = ignore_hidden(d.path(), DIR);
+        let note = note.unwrap();
+        assert!(added);
+        assert!(note.contains("still does not ignore"), "{note}");
+        assert!(note.contains("the .gitignore is a link"), "{note}");
+        assert!(!note.contains("in a subfolder"), "{note}");
     }
 
     /// A `.gitignore` that `HEAD` lacks counts as empty, and one deleted from the working tree is

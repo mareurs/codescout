@@ -1208,26 +1208,39 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
                 rel_of(root, &scripts)
             )
         };
+        // The note of the `.gitignore` line may warn that the commit line takes other changes of
+        // the file; the warning says to read the diff first, so it stands before that line.
+        let hidden_line = hidden_note
+            .as_ref()
+            .map(|n| format!("note: {n}\n"))
+            .unwrap_or_default();
         format!(
             concat!(
                 "created {rel} from template {name}\n",
                 "{box_line}",
                 "{copy}",
                 "open it:    codescout box {target}\n",
+                "{hidden}",
                 "commit it:  {add}\n",
                 "            {commit}\n",
             ),
             rel = rel_path,
             box_line = box_line,
             copy = copy_line,
+            hidden = hidden_line,
             name = name,
             target = target,
             add = add,
             commit = commit,
         )
     };
-    // The note of the `.gitignore` line comes last, where it stood among the notes.
-    let all: Vec<String> = notes.iter().chain(hidden_note).cloned().collect();
+    // In text the note of the `.gitignore` line stands above the commit line; in JSON it comes last
+    // among the notes, where it stood.
+    let all: Vec<String> = if json {
+        notes.iter().chain(hidden_note).cloned().collect()
+    } else {
+        notes.clone()
+    };
     super::read::with_notes(Outcome { code: 0, stdout }, &all, json)
 }
 

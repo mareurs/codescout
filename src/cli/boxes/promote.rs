@@ -2147,7 +2147,7 @@ mod tests {
     #[tokio::test]
     async fn the_move_command_of_a_failed_move_creates_a_missing_parent() {
         let r = boxes();
-        with_files(&r, &["a.py"], &[]);
+        with_files(&r, &["a.py", "c.py"], &[]);
         r.write(&format!("{T_DIR}/files"), "not a folder");
         let door = PromoteDoor::new(&r);
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
@@ -2162,6 +2162,11 @@ mod tests {
             cause.contains(&format!("{T_DIR}/files/{NEW_KEY}/a.py")),
             "{cause}"
         );
+        // Every file the move cannot place is named, not the first alone.
+        assert!(
+            cause.contains(&format!("{T_DIR}/files/{NEW_KEY}/c.py")),
+            "{cause}"
+        );
         std::fs::remove_file(r.path().join(format!("{T_DIR}/files"))).unwrap();
         let status = std::process::Command::new("sh")
             .args(["-c", cmd])
@@ -2172,6 +2177,10 @@ mod tests {
         assert_eq!(
             text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
             "a.py"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/c.py")),
+            "c.py"
         );
         assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
     }
