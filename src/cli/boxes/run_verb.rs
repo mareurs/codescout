@@ -1248,11 +1248,9 @@ mod tests {
     /// A root verb `top` and a stub, with the stub still open for writing: an exec of it fails with
     /// `ETXTBSY` until the returned handle is dropped.
     fn busy_stub(r: &Path) -> (std::path::PathBuf, std::fs::File) {
-        std::fs::write(
-            r.join(".codescout/box/scripts/top.py"),
-            "\"\"\"Top.\"\"\"\n",
-        )
-        .unwrap();
+        let scripts = r.join("docs/boxes/scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("top.py"), "\"\"\"Top.\"\"\"\n").unwrap();
         let exe = stub(r, 0);
         let held = std::fs::OpenOptions::new().append(true).open(&exe).unwrap();
         (exe, held)
