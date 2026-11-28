@@ -13,7 +13,7 @@ status_since: 2026-11-28
 tool: edit_file
 ---
 
-**What happened:** `edit_file` refuses `edits` with "edits could not be read as an array of edit objects: it is a string that is not valid JSON (expected `:` at line 1 column 15)". 37 rows in `.codescout/usage.db` from 2026-11-09 to 2026-11-28 (26 sessions, 1 to 4 a day, still firing on 11-28). In 33 of the 37 the string starts with `[{"new_string">` or `[{"old_string">` (bytes `22 3E` after the key): the `": "` between the first key and its value became `>`, and the value text follows with no opening quote. The rest of the string looks like valid JSON of the same array. 4 rows have other shapes.
+**What happened:** `edit_file` refuses `edits` with "edits could not be read as an array of edit objects: it is a string that is not valid JSON (expected `:` at line 1 column 15)". 37 rows in `.codescout/usage.db` from 2026-11-09 to 2026-11-28 (26 sessions, 1 to 4 a day, still firing on 11-28). In 33 of the 37 the string starts with `[{"new_string">` or `[{"old_string">` (bytes `22 3E` after the key): every `": "` after `old_string` or `new_string` became `>`, and the value text follows with no opening quote. Replacing `"old_string">` and `"new_string">` by the original `": "` makes 23 of the 37 parse to an array of objects (checked on the stored `input_json` strings). The other 14 have more damage (raw newlines, bad escapes, cut-off strings, other key shapes). 4 rows have other shapes.
 
 **What the user said:** User didn't comment; observed by the model.
 
