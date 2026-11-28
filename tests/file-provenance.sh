@@ -1640,14 +1640,26 @@ git -C "$G" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
 printf 'x\n' > "$G/src/committed.rs"
 git -C "$G" add src/committed.rs
 git -C "$G" -c user.email=t@t -c user.name=t commit -q -m "seed committed"
-for f in staged unlogged dashed foreign; do printf 'x\n' > "$G/src/$f.rs"; done
-git -C "$G" add src/staged.rs src/unlogged.rs src/dashed.rs src/foreign.rs
+for f in staged unlogged dashed foreign stale; do printf 'x\n' > "$G/src/$f.rs"; done
+mkdir -p "$G/src/dirx"
+printf 'a\n' > "$G/src/dirx/a.rs"
+printf 'b\n' > "$G/src/dirx/b.rs"
+git -C "$G" add src/staged.rs src/unlogged.rs src/dashed.rs src/foreign.rs src/stale.rs \
+    src/dirx/a.rs src/dirx/b.rs
 blob_of() { git -C "$G" diff --cached --raw --no-renames -- "$1" | awk -F'\t' '{ split($1, a, " "); print a[4] }'; }
 STAGER="33333333-aaaa-bbbb-cccc-000000000003"
 OLDER="44444444-aaaa-bbbb-cccc-000000000004"
-# Newest first, as the recorder writes it: the stale rows come BEFORE the live one, so a
-# lookup that takes the first row for a path names the wrong session.
+STALE=55555555-aaaa-bbbb-cccc-000000000005
+DIRA=66666666-aaaa-bbbb-cccc-000000000006
+DIRB=77777777-aaaa-bbbb-cccc-000000000007
+# Adversarial order (the recorder writes the staged block first): the stale rows come
+# BEFORE the live one, so a lookup that takes the first row for a path names the wrong
+# session. src/stale.rs is staged at a blob its only row does not carry (a stale log, as
+# when the index was written with hooks off): only the (blob, path) match refuses it.
 {
+    printf '%s\t%s\t%s\t%s\n' "$STALE" "0ld0ld0ld" "src/stale.rs" "named"
+    printf '%s\t%s\t%s\t%s\n' "$DIRA" "$(blob_of src/dirx/a.rs)" "src/dirx/a.rs" "named"
+    printf '%s\t%s\t%s\t%s\n' "$DIRB" "$(blob_of src/dirx/b.rs)" "src/dirx/b.rs" "named"
     printf '%s\t%s\t%s\t%s\t%s\n' "$OLDER" "0ld0ld0ld" "src/staged.rs" "named" "retained"
     printf '%s\t%s\t%s\t%s\t%s\n' "$OLDER" "0ld0ld0ld" "src/committed.rs" "named" "retained"
     printf '%s\t%s\t%s\t%s\n' "$STAGER" "$(blob_of src/staged.rs)" "src/staged.rs" "named"
@@ -1671,6 +1683,18 @@ eq    "a path that is not staged gets exactly one staged-by line" \
       "$(printf '%s\n' "$out" | grep -c 'staged by')" "1"
 out="$(runv src/unlogged.rs)"
 has   "a staged path with no log row says nobody on record" "$out" "staged by: nobody on record"
+out="$(runv src/stale.rs)"
+has   "a staged path whose only row is for an older blob says nobody on record" \
+      "$out" "staged by: nobody on record"
+hasnt "a row for an older blob of the path does not name its session" "$out" "$STALE"
+# A directory: the raw entries belong to other files, so the blob of one of them must not
+# stand for the directory, and `nobody on record` would be a false negative.
+out="$(runv src/dirx/)"
+hasnt "a directory with staged files is not nobody on record" "$out" "nobody on record"
+has   "a directory with staged files says to ask per file" "$out" "2 staged entries under this path"
+hasnt "a directory names no file's stager" "$out" "$DIRA"
+eq    "a directory gets exactly one staged-by line" \
+      "$(printf '%s\n' "$out" | grep -c 'staged by')" "1"
 has   "an unlogged path that a peer wrote still prints its writer" "$out" "written by"
 has   "owner - reads as unrecorded" "$(runv src/dashed.rs)" "staged by: unrecorded (owner \`-\`"
 has   "a named-foreign row says the owner is attributed, not observed" \

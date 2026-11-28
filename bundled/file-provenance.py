@@ -1125,20 +1125,39 @@ def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
     the path alone names sessions that do not stage it. Hence: ask git first. Nothing
     staged for the path prints `not staged` whatever the log says; else the row for that
     exact pair, a live row before a retained one, or `nobody on record`.
+
+    The pathspec is LITERAL and the blob is read only from the raw entry whose path IS
+    `path`: for a directory (or a name with glob characters) the entries git lists belong
+    to other files, and a blob taken from one of them would turn a path with no single
+    stager into a false `nobody on record`. That case prints the count and asks per file.
+
+    Known edges, shared with the recorder and with pre-commit-foreign-index.sh: the blob
+    is git's ABBREVIATED object name, whose length grows with the object count, so a row
+    recorded before it grew no longer matches; an unmerged entry (status U, an all-zero
+    blob) matches no row. Both print `nobody on record`.
     """
     cached = subprocess.run(
-        ["git", "-C", str(root), "diff", "--cached", "--raw", "--no-renames", "--", path],
+        ["git", "--literal-pathspecs", "-C", str(root), "diff", "--cached", "--raw",
+         "--no-renames", "-z", "--", path],
         capture_output=True, text=True)
     if cached.returncode != 0:
         return [f"{indent}staged by: unknown (git cannot read the index)"]
-    # Same extraction the recorder uses: field 4 of the raw line is the staged blob.
+    # `-z` raw output is `:<modes> <old> <new> <status>\0<path>\0` per entry (no renames,
+    # so one path each); field 4 of the meta part is the staged blob, as the recorder reads it.
+    tokens = cached.stdout.split("\0")
+    entries = 0
     blob_now = ""
-    for raw in cached.stdout.splitlines():
-        head = raw.split("\t")[0].split()
-        if len(head) >= 4:
+    for i, tok in enumerate(tokens[:-1]):
+        if not tok.startswith(":"):
+            continue
+        entries += 1
+        head = tok.split()
+        if len(head) >= 4 and tokens[i + 1] == path:
             blob_now = head[3]
-    if not blob_now:
+    if not entries:
         return [f"{indent}staged by: not staged"]
+    if not blob_now:
+        return [f"{indent}staged by: {entries} staged entries under this path; ask per file"]
     out = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "--path-format=absolute",
          "--git-path", "session-stage-log"],
