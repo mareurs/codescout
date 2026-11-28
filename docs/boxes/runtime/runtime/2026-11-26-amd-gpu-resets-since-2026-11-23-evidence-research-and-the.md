@@ -43,4 +43,4 @@ Count resets since the experiment: `journalctl -k -b 0 --since "2026-11-26 11:15
 
 After every reset: `docker restart codescout-sparse-amd` and check `docker inspect codescout-sparse-amd --format '{{.State.Health.Status}}'`.
 
-Evidence file (the scratchpad can vanish on reboot): /home/marius/.cache/cc-tmp/claude-1000/-home-marius-work-claude-codescout/52f2d9b1-0879-4c52-8283-0f343790ef0b/scratchpad/amdgpu-evidence.txt
+Evidence file: `.hidden/2026-11-26-amd-gpu-resets-since-2026-11-23-evidence-research-and-the/amdgpu-evidence.txt` of this collection (`codescout box runtime/runtime show 2026-11-26-amd-gpu-resets-since-2026-11-23-evidence-research-and-the --full` names it). It is kept on this machine only and is not committed: it holds the kernel command line (`root=PARTUUID=...`) and the boot ids. Copied 2026-11-28 from the scratchpad of session `52f2d9b1`.
