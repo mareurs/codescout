@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: The box check integration test still expects the retired 2000-byte readme budget
 anchors:
 - tests/cli_box.rs sha256:464bab5915b228b43c0f3c301eb0e8fedb046ee0afbafcb41371f8d25d97151c
@@ -8,6 +8,7 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> landed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 status_since: 2026-11-28
 ---
 
@@ -42,3 +43,8 @@ Update the existing binary-level boundary test.
 ## Resume
 
 Verify the updated integration test and rerun the gate before fast-forward.
+
+## Fix provenance
+
+- **SHA:** `fd794842657103540cbee34aaa5afe04aa191e63` (`experiments`)
+- **patch-id:** `2777e5be5bb7c9da43ef326e7f941da387f19b6a`
