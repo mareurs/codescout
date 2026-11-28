@@ -37,9 +37,11 @@ use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, resolve, LoadedCollection, Unread,
 };
+use crate::librarian::lifecycle::entry::class_of;
 use crate::librarian::lifecycle::log::log_disagreement;
+use crate::librarian::lifecycle::refs::{evaluate, schema_problems, RefProblem, Targets};
 use crate::librarian::lifecycle::relations::relation_labels;
-use crate::librarian::lifecycle::schema::{CollectionSchema, StatusClass};
+use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::lifecycle::timeline::load::hash_in_worktree;
 use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
 
@@ -119,6 +121,10 @@ pub struct Findings {
     /// ignore. The notes of the files (a `.hidden/…` link not on this machine, a committed file over
     /// 5 MB) are in `notes`.
     pub files: Vec<String>,
+    /// The `ref` problems of the collection (see [`ref_findings`]): a `ref` field of the readme whose
+    /// `to` does not load or whose `status` names a status the target does not declare (one line
+    /// per field), and a `ref` value of a live entry that no longer holds, `<entry path>: <problem>`.
+    pub refs: Vec<String>,
 }
 
 impl Findings {
@@ -137,6 +143,7 @@ impl Findings {
             && self.tag_drift.is_empty()
             && self.promoted_without_target.is_empty()
             && self.files.is_empty()
+            && self.refs.is_empty()
     }
 }
 
@@ -350,6 +357,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     };
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
+    let refs = ref_findings(root, &loaded);
     if let Some(name) = missing_template {
         notes.push(format!(
             "template {name} not found; the readme is read as written"
@@ -387,7 +395,51 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         notes,
         tag_drift,
         files: file_report.findings,
+        refs,
     })
+}
+
+/// The `ref` problems of the collection `loaded`, one line each. The readme is judged once
+/// ([`schema_problems`]: `<collection dir>/readme.md: <problem>`), then each live entry (not
+/// archived, status class not terminal, as [`file_report`] reads "live") through [`evaluate`] over
+/// its fields (`<entry path>: <problem>`). One [`Targets`] serves the run, so each target
+/// collection loads once. A collection with no `ref` field loads no other collection.
+fn ref_findings(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
+    let schema = loaded.schema();
+    if !schema
+        .fields
+        .values()
+        .any(|ty| matches!(ty, FieldType::Ref { .. }))
+    {
+        return Vec::new();
+    }
+    let mut targets = Targets::new();
+    let readme = format!("{}/readme.md", loaded.dir.trim_matches('/'));
+    let mut lines: Vec<String> = schema_problems(root, schema, &mut targets)
+        .iter()
+        .map(|p| format!("{readme}: {p}"))
+        .collect();
+    for entry in loaded.node().entries.iter().filter(|e| !e.archived) {
+        if class_of(schema, &entry.meta) == Some(StatusClass::Terminal) {
+            continue;
+        }
+        if let Err(problems) = evaluate(root, schema, &entry.meta.fields, &mut targets) {
+            // A problem of the readme is said once, above, not once per entry.
+            lines.extend(
+                problems
+                    .iter()
+                    .filter(|p| {
+                        !matches!(
+                            p,
+                            RefProblem::TargetCollection { .. }
+                                | RefProblem::StatusUndeclared { .. }
+                        )
+                    })
+                    .map(|p| format!("{}: {p}", entry.rel_path)),
+            );
+        }
+    }
+    lines
 }
 
 /// What the root check adds to the findings of the ledger `runtime`: more lists of findings, notes
@@ -516,6 +568,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("tag drift", &f.tag_drift),
         ("promoted without a target", &promoted),
         ("files", &f.files),
+        ("refs", &f.refs),
     ];
     let more = extra.map_or(&[][..], |e| &e.lists[..]);
     let lists = own
@@ -636,6 +689,7 @@ pub(super) fn check_with(
                 "tag_drift": f.tag_drift,
                 "promoted_without_target": f.promoted_without_target,
                 "files": f.files,
+                "refs": f.refs,
                 "notes": f.notes,
                 "box_check": box_check,
             }),
@@ -657,6 +711,7 @@ pub(super) fn check_with(
                     "tag_drift": f.tag_drift,
                     "promoted_without_target": f.promoted_without_target,
                     "files": f.files,
+                    "refs": f.refs,
                     "notes": f.notes,
                 });
                 let mut object = serde_json::Map::new();
@@ -1533,6 +1588,131 @@ mod tests {
         std::fs::write(p.join("readme.md"), README).unwrap();
         let f = findings(dir.path(), "l").unwrap();
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    // ---- `ref` fields ----
+
+    /// The target collection `cases` of the box `t`: `draft` and `labelled` are live, `retired` ends.
+    const CASES_README: &str = "---\ntitle: C\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {draft: open, labelled: open, retired: terminal}\ninitial_status: draft\n---\nBody.\n";
+
+    /// The box `l` with a `ref` field `case` (`fields_yaml` after `fields:`) and the collection
+    /// `cases` with one entry, `2026-11-01-a`, in `case_status`.
+    fn ref_repo(fields_yaml: &str, case_status: &str) -> Repo {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &README.replace("---\nBody.", &format!("fields:\n{fields_yaml}---\nBody.")),
+        );
+        r.write("docs/boxes/t/cases/readme.md", CASES_README);
+        r.write(
+            "docs/boxes/t/cases/2026-11-01-a.md",
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: {case_status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n"
+            ),
+        );
+        r
+    }
+
+    const CASE_LABELLED: &str = "  case: {type: ref, to: cases, status: [labelled]}\n";
+
+    /// An entry `name` of the box `l` in `status` whose `case` is `value`.
+    fn citing(r: &Repo, name: &str, status: &str, value: &str) {
+        let closed = if status == "fixed" {
+            "closed: 2026-11-10\n"
+        } else {
+            ""
+        };
+        r.write(
+            &format!("docs/boxes/l/l/{name}.md"),
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{closed}case: {value}\n---\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn check_flags_a_ref_whose_target_left_the_allowed_status() {
+        let r = ref_repo(CASE_LABELLED, "labelled");
+        citing(&r, "s", "open", "2026-11-01-a");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "a cited labelled case holds: {text}");
+        assert!(!text.contains("refs ("), "{text}");
+
+        r.write(
+            "docs/boxes/t/cases/2026-11-01-a.md",
+            "---\nentry_kind: f\ntitle: t\nstatus: draft\nstatus_since: 2026-11-11\ncreated: 2026-11-10\n---\n",
+        );
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("refs (1):\n- docs/boxes/l/l/s.md: case: entry \"2026-11-01-a\" of cases has status \"draft\", not labelled;"),
+            "{text}"
+        );
+        let o = check_box(Err("none"), r.0.path(), "l", true, &[], &mut Vec::new()).unwrap();
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["refs"].as_array().unwrap().len(), 1, "{v}");
+    }
+
+    #[test]
+    fn check_flags_a_ref_to_a_missing_key() {
+        let r = ref_repo(CASE_LABELLED, "labelled");
+        citing(&r, "s", "open", "2026-11-09-gone");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(
+                "- docs/boxes/l/l/s.md: case: \"2026-11-09-gone\" is no entry of collection cases;"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn check_does_not_read_a_closed_entry() {
+        let r = ref_repo(CASE_LABELLED, "draft");
+        citing(&r, "s", "fixed", "2026-11-09-gone");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(!text.contains("refs ("), "{text}");
+    }
+
+    #[test]
+    fn check_flags_a_ref_field_whose_to_is_unresolved_or_names_an_undeclared_status() {
+        // Two live entries cite the same field: the readme's problem is said once.
+        let r = ref_repo(
+            "  case: {type: ref, to: cases, status: [labelled, nope]}\n  other: {type: ref, to: nowhere}\n",
+            "labelled",
+        );
+        citing(&r, "s1", "open", "2026-11-01-a");
+        citing(&r, "s2", "open", "2026-11-01-a");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert_eq!(
+            text.matches("docs/boxes/l/l/readme.md: case: status \"nope\" in the readme is no status of collection cases").count(),
+            1,
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("docs/boxes/l/l/readme.md: other: no collection \"nowhere\" exists")
+                .count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains("refs (2):"), "{text}");
+    }
+
+    #[test]
+    fn check_on_a_collection_without_a_ref_field_adds_nothing() {
+        let r = Repo::new();
+        r.entry("a", "open", &[]);
+        // A collection that would not load as a target changes nothing for a box with no `ref` field.
+        r.write("docs/boxes/q/cases/readme.md", CASES_README);
+        r.write("docs/boxes/w/cases/readme.md", CASES_README);
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.refs.is_empty(), "{f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(!text.contains("refs"), "{text}");
     }
 
     // ---- entry files: `files/`, `.hidden/` ----

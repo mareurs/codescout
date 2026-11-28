@@ -1137,6 +1137,46 @@ fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
 /// The ledger `l` whose readme binds an `f` in `labelled` to hold the hidden file `input.html`.
 const CONTRACT_LEDGER: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, labelled: open, fixed: terminal}\ninitial_status: open\nfiles:\n  f:\n    statuses: [labelled]\n    required: [input.html]\n    hidden: [input.html]\n---\nBody.\n";
 
+// mutation: `check` does not read the `ref` fields of the live entries.
+#[test]
+fn the_real_binary_exits_1_when_a_cited_case_is_no_longer_labelled() {
+    let fx = fixture();
+    box_with_verb_in(
+        &fx,
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nfields:\n  case: {type: ref, to: cases, status: [labelled]}\n---\nBody.\n",
+        "noop",
+        "print('x')\n",
+    );
+    let write = |rel: &str, text: &str| {
+        let p = fx.root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write(
+        "docs/boxes/t/cases/readme.md",
+        "---\ntitle: C\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {draft: open, labelled: open, retired: terminal}\ninitial_status: draft\n---\nBody.\n",
+    );
+    let case = |status: &str| {
+        format!("---\nentry_kind: f\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n")
+    };
+    write("docs/boxes/t/cases/2026-11-01-a.md", &case("labelled"));
+    write(
+        "docs/boxes/l/l/s.md",
+        "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\ncase: 2026-11-01-a\n---\n",
+    );
+    let out = boxed(&fx, &["l", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+
+    write("docs/boxes/t/cases/2026-11-01-a.md", &case("draft"));
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("docs/boxes/l/l/s.md: case: entry \"2026-11-01-a\" of cases has status \"draft\", not labelled"),
+        "{stdout}"
+    );
+}
+
 // mutation: the gate is skipped on the `edit` the Python helper runs.
 #[test]
 fn the_real_binary_refuses_a_labelled_edit_through_a_verb_script() {

@@ -46,6 +46,15 @@ files:
 
 A `case` in `labelled` must have its files. `codescout box <box> check` reports an entry that breaks the contract; a hidden file absent from this clone is no finding, and `check` says how many hashes it could not verify. `add --status S`, `edit --status S` and `close S` into a contract status refuse while a file is missing, naming each. `--hidden` applies to every `--attach` of a call, so an entry that needs a hidden and a committed file takes two calls: file it outside the contract, then `edit <entry> --status S --attach ...`. `--hidden` is refused in a linked worktree. The gate covers `codescout box` and the Python verb helper; the MCP `memory(box=...)` route and `promote` are not gated, and `check` still reports them. By hand: `cd <collection>/.hidden/<key> && sha256sum -c ../../files/<key>/hidden.sha256` (the lines hold bare names).
 
+A readme field of `type: ref` holds the key of an entry of another collection (archived ones count), `[[key]]` is stored as `key`:
+
+```yaml
+fields:
+  case_set: {type: ref, to: cases, status: [labelled], many: true}   # to: a collection name or box/collection; status: allowed statuses of the target; many: a list of keys
+```
+
+`add` and `edit` refuse a key that is no entry, or an entry whose status is not in `status`. `codescout box <box> check` reports, as `refs`, a live entry whose key stopped to hold (the target left `status`, or is gone), and a `to` that names no collection or a `status` the target does not declare; a closed entry is not read.
+
 A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a collection. The readme key `memory_kinds` (default `[memory]`) names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another collection reaches a memory only through `[[key]]` links. The readme key `judged_kinds` (default `[decision]`) names the anchored kinds that `check`, the hot view, the open view and `codescout box <key> decisions` judge by their anchors (laws: `[law, gotcha]`).
 
 ## Making a box
