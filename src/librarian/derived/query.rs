@@ -517,6 +517,34 @@ pub(crate) fn document_keys(conn: &Connection) -> rusqlite::Result<Vec<(String, 
         .collect()
 }
 
+/// What a document's committed sidecar says of its augmentation: the standing instruction and the
+/// template that renders its live params.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AugmentationShape {
+    pub prompt: String,
+    pub render_template: Option<String>,
+}
+
+/// The augmentation shape of every document whose sidecar gives a prompt, by `rel_path`. A
+/// declaration whose sidecar is missing or invalid has no prompt and no entry.
+pub(crate) fn augmentation_shapes(
+    conn: &Connection,
+) -> rusqlite::Result<std::collections::HashMap<String, AugmentationShape>> {
+    conn.prepare_cached(
+        "SELECT rel_path, prompt, render_template FROM augmentation WHERE prompt IS NOT NULL",
+    )?
+    .query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            AugmentationShape {
+                prompt: r.get(1)?,
+                render_template: r.get(2)?,
+            },
+        ))
+    })?
+    .collect()
+}
+
 /// One commit of a document's first-parent history (`doc_history`), a cache of what git holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistoryRow {
@@ -1354,6 +1382,40 @@ mod tests {
             ("logs/x-log.md", "## F-1 — x\n"),
             ("logs/y-log.md", "## F-1 — y\n"),
         ])
+    }
+
+    // mutation: key the map by the sidecar's path; keep a row with no prompt; drop the template.
+    #[test]
+    fn augmentation_shapes_give_the_prompt_and_template_of_each_declaring_document() {
+        let declaring = |decl: &str| {
+            format!("---\nkind: tracker\nstatus: active\nexpects_augmentation: {decl}\n---\n# T\n")
+        };
+        let built = build_files(&[
+            ("docs/t.md", &declaring("docs/aug/t.yaml")),
+            (
+                "docs/aug/t.yaml",
+                "prompt: P\nrender_template: \"- {{a}}\"\n",
+            ),
+            ("docs/u.md", &declaring("docs/aug/u.yaml")),
+            ("docs/aug/u.yaml", "prompt: Q\n"),
+            ("docs/missing.md", &declaring("docs/aug/none.yaml")),
+            ("docs/plain.md", "# Plain\n"),
+        ]);
+
+        let shapes = augmentation_shapes(&built.conn).unwrap();
+
+        let mut got: Vec<(&str, &str, Option<&str>)> = shapes
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.prompt.as_str(), v.render_template.as_deref()))
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("docs/t.md", "P", Some("- {{a}}")),
+                ("docs/u.md", "Q", None)
+            ]
+        );
     }
 
     // mutation: give a NULL `rel` an empty string, or the kind; show a stored `rel` as `cites`.

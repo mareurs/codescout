@@ -152,10 +152,6 @@ fn statement_node(
     local: &str,
     direction: &'static str,
 ) -> Result<Option<StatementNode>> {
-    use crate::librarian::statements::{
-        declared_section_text, parse_rests_on, parse_validity, Validity,
-    };
-
     if !cache.contains_key(slug) {
         let loaded = load_slug(cat, door, slug)?;
         cache.insert(slug.to_string(), loaded);
@@ -165,6 +161,32 @@ fn statement_node(
     };
     let Some(section) = sections.iter().find(|s| s.id == local) else {
         return Ok(None);
+    };
+
+    let display_path = root
+        .and_then(|r| std::path::Path::new(abs).strip_prefix(r).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| abs.clone());
+
+    Ok(Some(node_of_section(
+        format!("{slug}:{local}"),
+        display_path,
+        section,
+        sections,
+        direction,
+    )))
+}
+
+/// The packed node of one entry `section` of a document whose entries are `sections`.
+fn node_of_section(
+    reference: String,
+    display_path: String,
+    section: &crate::librarian::tools::link_scan::extract::EntrySection,
+    sections: &[crate::librarian::tools::link_scan::extract::EntrySection],
+    direction: &'static str,
+) -> StatementNode {
+    use crate::librarian::statements::{
+        declared_section_text, parse_rests_on, parse_validity, Validity,
     };
 
     // Never `section.text` — a nested child's declaration would be read as this
@@ -182,19 +204,14 @@ fn statement_node(
         Err(_) => "unparseable — see doctor(validity_unparseable)".to_string(),
     };
 
-    let display_path = root
-        .and_then(|r| std::path::Path::new(abs).strip_prefix(r).ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| abs.clone());
-
-    Ok(Some(StatementNode {
-        reference: format!("{slug}:{local}"),
+    StatementNode {
+        reference,
         display_path,
         validity,
         rests_on: parse_rests_on(&declared),
         text: section.text.clone(),
         direction,
-    }))
+    }
 }
 
 /// The declared decay class of a Statement, or `None` when it has not declared one.
@@ -386,6 +403,52 @@ fn pack_entry_anchor(
         exposure >= ATTESTATION_EXPOSURE_THRESHOLD && !matches!(appraisal.as_deref(), Some("held"));
     drop(cat);
 
+    Ok(Some(assemble_entry_pack(
+        anchor,
+        nodes,
+        unresolved,
+        Tap {
+            exposure,
+            armed,
+            appraisal,
+            appraisal_count,
+        },
+        char_cap,
+        effective_scope,
+        current,
+        scope_fallback,
+    )))
+}
+
+/// The tap's state for one entry anchor: how many distinct documents cite it, whether its
+/// `verification` fact block is shown, and the appraisals behind that.
+struct Tap {
+    exposure: usize,
+    armed: bool,
+    /// The verdict of the latest evidence-carrying appraisal.
+    appraisal: Option<String>,
+    appraisal_count: usize,
+}
+
+/// The entry-grain pack of `anchor` and its neighbours `nodes`, whichever catalog they were read
+/// from: dedup by reference, order, budget, and the `verification` block when `tap` is armed.
+#[allow(clippy::too_many_arguments)]
+fn assemble_entry_pack(
+    anchor: StatementNode,
+    nodes: Vec<StatementNode>,
+    unresolved: usize,
+    tap: Tap,
+    char_cap: usize,
+    effective_scope: Scope,
+    current: Option<&crate::librarian::current_project::CurrentProject>,
+    scope_fallback: bool,
+) -> Value {
+    let Tap {
+        exposure,
+        armed,
+        appraisal,
+        appraisal_count,
+    } = tap;
     // Dedup by REFERENCE, never by (reference, direction). An entry that cites the anchor
     // AND is cited by it is ONE node — packing it under both labels duplicates its whole
     // section. Measured 2026-08-21: 182 bidirectional rows (91 mutual pairs) corpus-wide,
@@ -583,31 +646,7 @@ fn pack_entry_anchor(
             "cited_by_statements": exposure,
         });
     }
-    Ok(Some(out))
-}
-
-/// Which of `ids` name a row of the old catalog. It deliberately skips the old catalog's
-/// visibility predicate (`gc::visibility_sql`, the `missing_since` grace): the document exists in
-/// the checkout's derived index, which is why it is a hit, so a row the old catalog still holds
-/// (hidden or not) is enough to pack; the old catalog's own visibility rules apply to the old
-/// catalog's candidates, not to the index's.
-fn existing_ids(
-    cat: &crate::librarian::catalog::Catalog,
-    ids: &[String],
-) -> Result<std::collections::HashSet<String>> {
-    if ids.is_empty() {
-        return Ok(Default::default());
-    }
-    let placeholders = vec!["?"; ids.len()].join(", ");
-    let mut stmt = cat.conn.prepare(&format!(
-        "SELECT id FROM artifact WHERE id IN ({placeholders})"
-    ))?;
-    let found = stmt
-        .query_map(rusqlite::params_from_iter(ids.iter()), |r| {
-            r.get::<_, String>(0)
-        })?
-        .collect::<Result<_, _>>()?;
-    Ok(found)
+    out
 }
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
@@ -630,12 +669,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let (effective_scope, scope_fallback) =
         resolve_scope(a.scope, current, UmbrellaPolicy::Literal, Scope::Project)?;
     // A checkout that has not opted in is refused here, before any read of the old catalog
-    // (`derived_checkout_for_read`), at scope `project` and `repo`.
-    let read_checkout = if matches!(effective_scope, Scope::Project | Scope::Repo) {
-        crate::librarian::tools::derived_checkout_for_read(ctx)?
-    } else {
-        None
-    };
+    // (`derived_checkout_for_read`), at scope `project` and `repo`. A checkout that has takes the
+    // derived arm for the whole call: nothing below runs for it.
+    if matches!(effective_scope, Scope::Project | Scope::Repo) {
+        if let Some(project) = crate::librarian::tools::derived_checkout_for_read(ctx)? {
+            return derived_arm::call(ctx, project, &a, effective_scope, scope_fallback, char_cap)
+                .await;
+        }
+    }
     // Entry-grain anchor (Layer 4). Returns `None` for anything that does not resolve to
     // a Statement, so every file-grain anchor falls through to the path below with its
     // behaviour untouched — the requirement holds by construction, not by regression test.
@@ -685,71 +726,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-    // E5a-R9: a topic at scope `project` takes its candidates from the checkout's derived vectors
-    // when the call reads the checkout's derived index and has a derived vector store and an
-    // embedder (the gate `find` uses for its semantic page). Every other call stays on the old
-    // catalog, unchanged. A checkout that has not opted in, or whose opt-in git cannot read, was
-    // refused at the entry. Decided before any catalog lock is taken: the derived call awaits.
-    let mut derived_without_old_id: Option<usize> = None;
-    let derived_candidate_ids: Option<Vec<String>> = match (&topic_vec, a.anchor_id.is_none()) {
-        (Some(vec), true)
-            if effective_scope == Scope::Project
-                && ctx.derived_vectors.is_some()
-                && ctx.embedding.is_some() =>
-        {
-            match read_checkout {
-                Some(project) => {
-                    let archived_clause = if a.include_archived {
-                        None
-                    } else {
-                        Some(FilterNode::Leaf(
-                            [("status".to_string(), json!({"nin": HIDDEN_STATUSES}))]
-                                .into_iter()
-                                .collect(),
-                        ))
-                    };
-                    // One chunk per document and 51 to see whether the 50 are capped, as the old
-                    // path below. The filter is the archived hide alone, as `find`'s `base`: the
-                    // scope's path prefixes and the worktree exclusions describe the old
-                    // catalog's rows, not the index's.
-                    let page = crate::librarian::tools::find_semantic_derived::semantic_page(
-                        ctx,
-                        project,
-                        effective_scope,
-                        vec,
-                        archived_clause.as_ref(),
-                        1,
-                        51,
-                        0,
-                    )
-                    .await?;
-                    let mut ids: Vec<String> = page.items.into_iter().map(|i| i.row.id).collect();
-                    // A hit whose old id names no row of the old catalog has nothing to pack: it
-                    // is dropped and counted, so the pack does not hide that the index holds more.
-                    // Dropped before the cap is read, as the old path's `semantic_find` drops
-                    // inside its loop: a dropped hit frees its slot of the 50.
-                    let known = {
-                        let cat = ctx.catalog.lock();
-                        existing_ids(&cat, &ids)?
-                    };
-                    let before = ids.len();
-                    ids.retain(|id| known.contains(id));
-                    derived_without_old_id = Some(before - ids.len());
-                    candidates_capped = ids.len() > 50 || page.candidates_capped;
-                    ids.truncate(50);
-                    Some(ids)
-                }
-                None => None,
-            }
-        }
-        _ => None,
-    };
-
     // Semantic topic path: the async store-backed coordinator (manages its own
     // catalog locking), hoisted out of the sync candidate_ids block below.
-    let semantic_candidate_ids: Option<Vec<String>> = if derived_candidate_ids.is_some() {
-        derived_candidate_ids
-    } else if a.anchor_id.is_none() {
+    let semantic_candidate_ids: Option<Vec<String>> = if a.anchor_id.is_none() {
         if let Some(vec) = topic_vec {
             let store = ctx.artifact_store.as_ref().ok_or_else(|| {
                 crate::librarian::tools::LibrarianRecoverableError::new(
@@ -1122,17 +1101,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
         overflow["hint"] = json!(hint.trim_end());
     }
-    let mut out = json!({
+    Ok(json!({
         "markdown": markdown,
         "included_ids": included_ids,
         "overflow": overflow,
         "scope": scope_summary(effective_scope, current, scope_fallback),
-    });
-    // Present only when the candidates came from the derived vectors.
-    if let Some(n) = derived_without_old_id {
-        out["derived_candidates_without_old_id"] = json!(n);
-    }
-    Ok(out)
+    }))
 }
 
 #[cfg(test)]
@@ -3168,6 +3142,9 @@ mod tests {
         assert_eq!(included[1], "plain");
     }
 }
+
+#[path = "context_derived.rs"]
+mod derived_arm;
 
 #[cfg(test)]
 #[path = "context_derived_tests.rs"]

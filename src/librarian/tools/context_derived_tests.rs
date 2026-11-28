@@ -1,8 +1,9 @@
-//! `context` with a `topic` at scope `project` over an opted-in checkout with a derived vector store
-//! (E5a-R9): the candidates are the old ids of the derived hits, in hit order, and the graph ranking
-//! after them is the old catalog's, unchanged. Each test builds a temp project that is its own
-//! opted-in git repository, stages vectors straight into an [`InMemoryDerivedStore`], and gives the
-//! old catalog rows for the documents so the old ids resolve.
+//! `context` at scope `project` and `repo` over an opted-in checkout (E5a-R9, E7e-3): the pack is the
+//! derived index's. With a `topic`, an embedder and a derived vector store the candidates are the
+//! derived hits, in hit order, each named by its old id; the tests below the vector ones cover the
+//! rest of the derived arm (substring topic, goal trackers, anchors, the tap, the live header).
+//! Each test builds a temp project that is its own opted-in git repository and stages vectors
+//! straight into an [`InMemoryDerivedStore`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -171,17 +172,15 @@ async fn topic_candidates_come_from_the_derived_vectors_when_opted_in() {
         ],
         "{v}"
     );
-    assert_eq!(v["derived_candidates_without_old_id"], json!(0), "{v}");
+    assert!(v.get("derived_candidates_without_old_id").is_none(), "{v}");
     assert_eq!(v["overflow"]["candidates"], json!(3), "{v}");
 }
 
-/// A derived hit the old catalog holds no row for is dropped and counted, and the rest of the pack
-/// is as it would be.
-// mutation: keep the hit in the pack (it has no row to pack: the rows_map filter drops it, so
-// `candidates` stays 2 and only the counter assertion catches this); drop it without counting it;
-// count every hit.
+/// A derived hit the old catalog holds no row for is packed like any other: it keeps its place in
+/// the hit order, and no field counts a drop.
+// mutation: drop the hits no old row names (the nearest, c.md, leaves the pack); count them.
 #[tokio::test]
-async fn a_derived_hit_with_no_old_id_is_dropped_and_counted() {
+async fn a_derived_hit_with_no_old_row_is_packed() {
     let doc = |t: &str| md("spec", "active", t, "");
     let fx = fx(
         &[
@@ -200,11 +199,15 @@ async fn a_derived_hit_with_no_old_id_is_dropped_and_counted() {
         .unwrap();
     assert_eq!(
         included(&v),
-        [id_at(&fx.root, "docs/a.md"), id_at(&fx.root, "docs/b.md")],
+        [
+            id_at(&fx.root, "docs/c.md"),
+            id_at(&fx.root, "docs/a.md"),
+            id_at(&fx.root, "docs/b.md")
+        ],
         "{v}"
     );
-    assert_eq!(v["derived_candidates_without_old_id"], json!(1), "{v}");
-    assert_eq!(v["overflow"]["candidates"], json!(2), "{v}");
+    assert!(v.get("derived_candidates_without_old_id").is_none(), "{v}");
+    assert_eq!(v["overflow"]["candidates"], json!(3), "{v}");
 }
 /// A derived page that stopped at the KNN's budget before finding 51 documents says so: the pack
 /// reports that candidate discovery hit its cap, as the old path does.
@@ -228,12 +231,12 @@ async fn a_derived_page_that_hit_the_knn_budget_reports_candidates_capped() {
     assert_eq!(v["overflow"]["candidates_capped"], json!(true), "{v}");
 }
 
-/// 51 hits of which one has no old row: the drop frees a slot, so 50 candidates remain, the drop is
-/// counted, and with no more than 50 left (and a page that was not short) discovery is not capped.
-// mutation: truncate to 50 before dropping (49 candidates remain); read `candidates_capped` before
-// the drop (51 > 50 reports capped).
+/// 51 hits: the pack keeps the nearest 50 (the nearest, d00, has no old row and is among them) and
+/// says that discovery hit its cap.
+// mutation: truncate to 49; read `candidates_capped` after the truncation (50 is not > 50); drop the
+// hits no old row names (d00 leaves the pack).
 #[tokio::test]
-async fn a_dropped_hit_frees_its_slot_of_the_fifty() {
+async fn fifty_one_hits_pack_fifty_and_report_the_cap() {
     let docs: Vec<(String, String)> = (0..52)
         .map(|i| {
             (
@@ -255,9 +258,10 @@ async fn a_dropped_hit_frees_its_slot_of_the_fifty() {
     let v = call(&fx.ctx, json!({"topic": TOPIC, "max_tokens": 100000}))
         .await
         .unwrap();
-    assert_eq!(v["derived_candidates_without_old_id"], json!(1), "{v}");
+    assert!(v.get("derived_candidates_without_old_id").is_none(), "{v}");
     assert_eq!(v["overflow"]["candidates"], json!(50), "{v}");
-    assert_eq!(v["overflow"]["candidates_capped"], json!(false), "{v}");
+    assert_eq!(v["overflow"]["candidates_capped"], json!(true), "{v}");
+    assert_eq!(included(&v)[0], id_at(&fx.root, "docs/d00.md"), "{v}");
 }
 
 /// The old-path context over `files`, with the old artifact store holding one chunk per file at
@@ -301,32 +305,38 @@ async fn old_path_ctx(root: &Path, files: &[&str], derived_reads: bool) -> ToolC
     b.build()
 }
 
-/// Without a derived vector store (or without the opt-in) the topic path is the base's: the same
-/// bytes as a context that never had derived reads, and no new field.
-// mutation: take the derived path whenever the checkout is opted in, whatever the context holds;
-// add the new field to every response.
+/// Without a derived vector store a topic on an opted-in checkout is a title/topic substring over
+/// the index and never the old artifact store's ranking; a context that has not opted in, the old
+/// arm, answers with the old store's ranking and no new field.
+// mutation: take the old semantic path whenever the derived context holds no derived vector store;
+// add the removed counter field to the old arm's response.
 #[tokio::test]
-async fn not_opted_in_context_is_byte_identical_to_the_base() {
+async fn without_a_derived_vector_store_the_topic_is_a_substring_over_the_index() {
     let doc = |t: &str| md("spec", "active", t, "");
-    let (_tmp, root) = opted_in(&[("docs/a.md", &doc("A")), ("docs/b.md", &doc("B"))]);
+    let (_tmp, root) = opted_in(&[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))]);
     let files = ["docs/a.md", "docs/b.md"];
 
-    let base = old_path_ctx(&root, &files, false).await;
-    let no_vectors = old_path_ctx(&root, &files, true).await;
-    let args = json!({"topic": TOPIC, "max_tokens": 5000});
-    let want = call(&base, args.clone()).await.unwrap();
-    let got = call(&no_vectors, args).await.unwrap();
+    let old_arm = old_path_ctx(&root, &files, false).await;
+    let derived = old_path_ctx(&root, &files, true).await;
 
+    let semantic = call(&old_arm, json!({"topic": TOPIC, "max_tokens": 5000}))
+        .await
+        .unwrap();
     assert_eq!(
-        included(&want).len(),
+        included(&semantic).len(),
         2,
-        "precondition: the old path packs both: {want}"
+        "precondition: the old arm ranks both by the old store: {semantic}"
     );
-    assert!(want.get("derived_candidates_without_old_id").is_none());
-    assert_eq!(
-        serde_json::to_vec(&got).unwrap(),
-        serde_json::to_vec(&want).unwrap()
-    );
+    assert!(semantic.get("derived_candidates_without_old_id").is_none());
+
+    let none = call(&derived, json!({"topic": TOPIC, "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert!(included(&none).is_empty(), "{none}");
+    let beta = call(&derived, json!({"topic": "Beta", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(included(&beta), [id_at(&root, "docs/b.md")], "{beta}");
 }
 
 /// A checkout whose repository git cannot open (its config does not parse) refuses a topic with the
@@ -371,4 +381,373 @@ async fn a_checkout_git_cannot_open_refuses_the_topic() {
         store.knn_ks().is_empty(),
         "the derived store is never asked"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// E7e-3 Task 1: `context` at `project` and `repo` builds its whole pack from the derived index.
+// ---------------------------------------------------------------------------------------------
+
+/// A context over an opted-in checkout of `files`, no embedder and no derived vector store, the old
+/// catalog holding `rows`.
+fn plain_fx(
+    files: &[(&str, &str)],
+    rows: &[artifact::ArtifactRow],
+) -> (tempfile::TempDir, PathBuf, ToolContext) {
+    let (tmp, root) = opted_in(files);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), rows);
+    (tmp, root, ctx)
+}
+
+/// Drop every table of the old catalog but `keep`: a derived call that still reads another table
+/// fails with `no such table`.
+fn drop_old_tables_but(ctx: &ToolContext, keep: &[&str]) {
+    let cat = ctx.catalog.lock();
+    let tables: Vec<String> = cat
+        .conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        tables.len() > 5 && keep.iter().all(|k| tables.iter().any(|t| t == k)),
+        "the catalog has tables to drop and the ones to keep: {tables:?}"
+    );
+    cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    for table in tables.iter().filter(|t| !keep.contains(&t.as_str())) {
+        let _ = cat
+            .conn
+            .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
+    }
+    let left: i64 = cat
+        .conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'events'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0, "the other tables are gone");
+}
+
+fn markdown_of(v: &Value) -> &str {
+    v["markdown"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no markdown: {v}"))
+}
+
+/// The pack of a derived `context` reads no old table but `artifact` and `artifact_augmentation`:
+/// with every other table dropped, a call with no topic and no anchor still answers with the active
+/// goal tracker the index holds.
+// mutation: read the visibility cutoff (`gc`) or the pack rows from the old catalog on the derived
+// arm (the dropped tables fail the call).
+#[tokio::test]
+async fn a_derived_context_reads_no_old_table_but_ids_and_live_fields() {
+    let goal = md("tracker", "active", "Goal One", "tags: [goal]\n");
+    let other = md("spec", "active", "Not A Goal", "");
+    let (_tmp, _root, ctx) = plain_fx(&[("docs/goal.md", &goal), ("docs/other.md", &other)], &[]);
+    drop_old_tables_but(&ctx, &["artifact", "artifact_augmentation"]);
+
+    let v = call(&ctx, json!({"max_tokens": 5000})).await.unwrap();
+
+    assert!(markdown_of(&v).starts_with("## Active goals"), "{v}");
+    assert!(markdown_of(&v).contains("Goal One"), "{v}");
+    assert!(!markdown_of(&v).contains("Not A Goal"), "{v}");
+}
+
+/// A document the index holds and the old catalog has no row for (committed after the last old
+/// indexing) is found by its title and packed with title, kind and status; its old id is the id its
+/// path gives.
+// mutation: keep only the hits an old row names (the old arm's rule).
+#[tokio::test]
+async fn a_document_only_the_index_holds_is_packed() {
+    let fresh_doc = md("spec", "draft", "Brand New Doc", "");
+    let (_tmp, root, ctx) = plain_fx(&[("docs/new.md", &fresh_doc)], &[]);
+
+    let v = call(&ctx, json!({"topic": "Brand New", "max_tokens": 5000}))
+        .await
+        .unwrap();
+
+    let md = markdown_of(&v);
+    assert!(md.contains("## Brand New Doc  — spec/draft"), "{md}");
+    assert!(md.contains("docs/new.md"), "{md}");
+    assert_eq!(included(&v), [id_at(&root, "docs/new.md")], "{v}");
+    assert!(v.get("derived_candidates_without_old_id").is_none(), "{v}");
+}
+
+/// A file-grain anchor, by key and by hex id, packs the anchor first, then the documents it cites
+/// and those citing it, each once; a neighbour's body excerpt is in the pack.
+// mutation: drop the incoming edges (`edges_to`); drop the outgoing edges (`edges_from`); put the
+// anchor last.
+#[tokio::test]
+async fn a_file_grain_anchor_packs_its_derived_neighbours() {
+    let (_tmp, root, ctx) = plain_fx(
+        &[
+            ("docs/a.md", "# A\n\nCites [[b]].\n"),
+            ("docs/b.md", "# B\n\nBODY-OF-B\n"),
+            ("docs/c.md", "# C\n\nCites [[a]].\n"),
+            ("docs/d.md", "# D\n\nUnrelated.\n"),
+        ],
+        &[],
+    );
+    let want = [
+        id_at(&root, "docs/a.md"),
+        id_at(&root, "docs/b.md"),
+        id_at(&root, "docs/c.md"),
+    ];
+
+    for anchor in ["a".to_string(), id_at(&root, "docs/a.md")] {
+        let v = call(&ctx, json!({"anchor_id": anchor, "max_tokens": 5000}))
+            .await
+            .unwrap();
+        assert_eq!(included(&v), want, "anchor {anchor}: {v}");
+        assert!(markdown_of(&v).contains("BODY-OF-B"), "{v}");
+        assert!(!markdown_of(&v).contains("Unrelated"), "{v}");
+    }
+}
+
+/// The ledger of the entry-anchor tests: `l` holds `F-1` (cites `m:F-2`) and a distractor `F-5`
+/// that cites `q:Z-9`; `m:F-2` cites `l:F-1` back; `n` cites `l:F-1` from `G-1` and the distractor
+/// `l:F-5` from `G-2`.
+fn entry_fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
+    plain_fx(
+        &[
+            (
+                "docs/l.md",
+                "# L\n\n## F-1 — x\n\nBODY-F1 cites [[m:F-2]].\n\n## F-5 — distractor\n\nCites [[q:Z-9]].\n",
+            ),
+            ("docs/m.md", "# M\n\n## F-2 — y\n\nBODY-F2 cites [[l:F-1]].\n"),
+            (
+                "docs/n.md",
+                "# N\n\n## G-1 — z\n\nBODY-G1 cites [[l:F-1]].\n\n## G-2 — w\n\nBODY-G2 cites [[l:F-5]].\n",
+            ),
+            ("docs/q.md", "# Q\n\n## Z-9 — far\n\nBODY-Z9.\n"),
+        ],
+        &[],
+    )
+}
+
+/// An entry anchor `<key>:<token>` packs the entry, its `cites`, `cited-by` and `mutual`
+/// neighbours, each reference once and as `<key>:<token>`; an entry cited by another entry of the
+/// anchor's document, or citing another entry, is not a neighbour.
+// mutation: take every outgoing entry edge of the document, not the entry's lines; take every
+// incoming edge of the key, not the token's; merge no directions (a mutual neighbour twice).
+#[tokio::test]
+async fn an_entry_anchor_by_key_and_token_packs_cites_cited_by_and_mutual() {
+    let (_tmp, _root, ctx) = entry_fixture();
+
+    let v = call(&ctx, json!({"anchor_id": "l:F-1", "max_tokens": 5000}))
+        .await
+        .unwrap();
+
+    assert_eq!(included(&v), ["l:F-1", "m:F-2", "n:G-1"], "{v}");
+    let md = markdown_of(&v);
+    assert!(md.contains("## l:F-1 · anchor"), "{md}");
+    assert!(md.contains("## m:F-2 · mutual"), "{md}");
+    assert!(md.contains("## n:G-1 · cited-by"), "{md}");
+    assert_eq!(md.matches("## m:F-2").count(), 1, "{md}");
+    assert!(!md.contains("Z-9") && !md.contains("BODY-G2"), "{md}");
+    assert_eq!(v["overflow"]["grain"], json!("entry"), "{v}");
+
+    // An entry that only cites the anchor's entry is `cites`.
+    let w = call(&ctx, json!({"anchor_id": "n:G-1", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(included(&w), ["n:G-1", "l:F-1"], "{w}");
+    assert!(markdown_of(&w).contains("## l:F-1 · cites"), "{w}");
+}
+
+const REVIEWED_AT_MS: i64 = 1_794_637_800_000;
+
+/// A `reviewed` event section on `entry`, its payload the three evidence fields and `verdict` with
+/// the keys of `without` left out.
+fn reviewed(entry: &str, verdict: &str, without: &[&str]) -> String {
+    let mut payload = json!({
+        "entry": entry,
+        "instrument": "grep",
+        "observed": "3 hits",
+        "verdict": verdict,
+    });
+    for k in without {
+        payload.as_object_mut().unwrap().remove(*k);
+    }
+    crate::librarian::catalog::event_text::render_event_section(
+        &crate::librarian::catalog::event_text::EventText {
+            id: "ev-1".into(),
+            kind: "reviewed".into(),
+            created_at_ms: REVIEWED_AT_MS,
+            author: Some("t".into()),
+            anchor_commit: None,
+            head_commit: None,
+            parent: None,
+            resolves: None,
+            source: None,
+            mutates: vec![],
+            payload,
+        },
+    )
+}
+
+/// Ledger `l` whose entry `F-1` is cited by `ATTESTATION_EXPOSURE_THRESHOLD` other documents and,
+/// from `F-9`, by its own document; `events` is appended to `l` under `## Events`.
+fn tap_fixture(events: &str) -> (tempfile::TempDir, PathBuf, ToolContext) {
+    let ledger = format!(
+        "# L\n\n## F-1 — anchor\n\nbody\n\n## F-9 — self citer\n\nSee [[l:F-1]].\n\n## Events\n\n{events}"
+    );
+    let citers: Vec<(String, String)> = (0..super::ATTESTATION_EXPOSURE_THRESHOLD)
+        .map(|i| {
+            (
+                format!("docs/c{i}.md"),
+                format!("# C{i}\n\n## C-{i} — citer\n\nCites [[l:F-1]].\n"),
+            )
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = vec![("docs/l.md", ledger.as_str())];
+    files.extend(citers.iter().map(|(p, t)| (p.as_str(), t.as_str())));
+    plain_fx(&files, &[])
+}
+
+/// The tap counts distinct citing DOCUMENTS (a same-document citer is not one), arms at the floor,
+/// and disarms on an evidence-carrying `held` appraisal of this entry only: a `refuted` verdict, a
+/// missing `instrument` and an appraisal of another entry leave it armed.
+// mutation: count the same-document citer; skip the `held` check (always armed); drop the evidence
+// rule (an event without `instrument` counts); ignore the event's `entry`.
+#[tokio::test]
+async fn the_tap_counts_distinct_citing_documents_and_disarms_on_held() {
+    let ask = |ctx: ToolContext| async move {
+        call(&ctx, json!({"anchor_id": "l:F-1", "max_tokens": 20000}))
+            .await
+            .unwrap()
+    };
+
+    let (_t, _r, ctx) = tap_fixture("");
+    let armed = ask(ctx).await;
+    assert_eq!(
+        armed["verification"]["cited_by_statements"],
+        json!(super::ATTESTATION_EXPOSURE_THRESHOLD),
+        "the same-document citer is not counted: {armed}"
+    );
+    assert_eq!(armed["verification"]["verification_state"], "unverified");
+    assert!(
+        included(&armed).contains(&"l:F-9".to_string()),
+        "the same-document citer is still a neighbour: {armed}"
+    );
+
+    let (_t, _r, ctx) = tap_fixture(&reviewed("l:F-1", "held", &[]));
+    let held = ask(ctx).await;
+    assert!(held.get("verification").is_none(), "held disarms: {held}");
+
+    for (what, events) in [
+        ("refuted", reviewed("l:F-1", "refuted", &[])),
+        ("no instrument", reviewed("l:F-1", "held", &["instrument"])),
+        ("another entry", reviewed("l:F-9", "held", &[])),
+    ] {
+        let (_t, _r, ctx) = tap_fixture(&events);
+        let v = ask(ctx).await;
+        assert!(v.get("verification").is_some(), "{what} stays armed: {v}");
+    }
+}
+
+/// A document that declares a committed sidecar shows its standing instruction and sorts before a
+/// plain document; with no old augmentation row the header's live fields are `never` and `#0`, and
+/// with one they are the row's.
+// mutation: read the prompt from the old augmentation row; mark a document augmented by its old row.
+#[tokio::test]
+async fn an_augmented_document_shows_its_sidecar_prompt() {
+    let declared = md(
+        "spec",
+        "active",
+        "Doc Z",
+        "expects_augmentation: docs/augmentations/z.yaml\n",
+    );
+    let plain_doc = md("spec", "active", "Doc A", "");
+    let files = [
+        ("docs/a-plain.md", plain_doc.as_str()),
+        ("docs/z-aug.md", declared.as_str()),
+        ("docs/augmentations/z.yaml", "prompt: STANDING\n"),
+    ];
+    let (_tmp, root) = opted_in(&files);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), &[]);
+
+    let v = call(&ctx, json!({"topic": "Doc ", "max_tokens": 5000}))
+        .await
+        .unwrap();
+
+    let md = markdown_of(&v);
+    assert!(md.contains("> Standing instruction: STANDING"), "{md}");
+    assert!(
+        md.contains("<!-- [LIVE]: Doc Z | last refreshed: never | refresh #0 -->"),
+        "{md}"
+    );
+    assert_eq!(
+        included(&v),
+        [
+            id_at(&root, "docs/z-aug.md"),
+            id_at(&root, "docs/a-plain.md")
+        ],
+        "the augmented document leads: {v}"
+    );
+
+    // The live fields come from the old row where there is one.
+    let ctx2 = crate::librarian::tools::testfixture::derived_ctx(
+        plain(&root),
+        &[old_row(&root, "docs/z-aug.md")],
+    );
+    {
+        let cat = ctx2.catalog.lock();
+        crate::librarian::catalog::augmentation::upsert(
+            &cat,
+            &crate::librarian::catalog::augmentation::AugmentationRow {
+                artifact_id: id_at(&root, "docs/z-aug.md"),
+                prompt: "OLD-PROMPT".into(),
+                params: "{}".into(),
+                last_refreshed_at: Some("2026-01-02T00:00:00.000Z".into()),
+                refresh_count: 3,
+                created_at: "2026-01-01T00:00:00.000Z".into(),
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+                refreshed_at_commit: None,
+            },
+        )
+        .unwrap();
+    }
+    let w = call(&ctx2, json!({"topic": "Doc Z", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    let md = markdown_of(&w);
+    assert!(
+        md.contains("last refreshed: 2026-01-02T00:00:00.000Z | refresh #3"),
+        "{md}"
+    );
+    assert!(md.contains("> Standing instruction: STANDING"), "{md}");
+    assert!(!md.contains("OLD-PROMPT"), "{md}");
+}
+
+/// A session in a linked worktree packs the worktree's own documents: the document changed there
+/// shows the worktree's title, once, with no main twin.
+// mutation: read the file under the main checkout's root instead of the session's git root.
+#[tokio::test]
+async fn a_worktree_session_packs_its_own_checkout_only() {
+    let (_tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&[(
+        "docs/a.md",
+        &md("spec", "active", "Main A", ""),
+    )]);
+    std::fs::write(wt.join("docs/a.md"), md("spec", "active", "Worktree A", "")).unwrap();
+    let main_row = old_row(&main, "docs/a.md");
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(project, &[main_row]);
+
+    let v = call(&ctx, json!({"topic": "A", "max_tokens": 5000}))
+        .await
+        .unwrap();
+
+    let md = markdown_of(&v);
+    assert!(md.contains("## Worktree A  — spec/active"), "{md}");
+    assert!(!md.contains("Main A"), "{md}");
+    assert_eq!(md.matches("— spec/active").count(), 1, "{md}");
+    assert_eq!(included(&v).len(), 1, "{v}");
 }
