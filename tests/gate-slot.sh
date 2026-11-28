@@ -403,6 +403,28 @@ run_with k7 CODESCOUT_GATE_POOL_KEEP=x bash "$WITH" sh -c ': > "$1"' _ "$WORK/ra
 eq "a failed lease exits 2" "$?" "2"
 eq "and never runs the command" "$(state "$WORK/ran-k7")" "gone"
 
+echo "K3. with-slot.sh refuses a --manifest-path outside the checkout of the working directory"
+# The slot's lessee is the checkout of the cwd, so a scratch build leased from the real tree would not evict the
+# real tree's units, and the next real run could execute the scratch binary.
+mkdir -p "$WORK/k3bin" "$WORK/scratch-k3" "$WORK/scratch-k3g" "$WORK/repo/sub-k3"
+git -C "$WORK/scratch-k3g" init -q
+printf '#!/bin/sh\n: > "$WORK/k3ran"\n' > "$WORK/k3bin/cargo"; chmod +x "$WORK/k3bin/cargo"
+k3_run() { # k3_run <tag> <cargo args...> — runs the stub cargo through with-slot.sh from the repository
+    local tag="$1"; shift
+    rm -f "$WORK/k3ran"
+    run_with "$tag" PATH="$WORK/k3bin:$PATH" WORK="$WORK" bash "$WITH" cargo "$@"
+}
+POOL="$WORK/pool-k3"
+k3_run k3a test --manifest-path "$WORK/scratch-k3/Cargo.toml"; eq "a manifest outside any git tree exits 2" "$?" "2"
+eq "and the command did not run" "$([ -e "$WORK/k3ran" ] && echo ran || echo none)" "none"
+eq "and the message names both trees" "$(grep -c "scratch-k3.*$WORK/repo\|$WORK/repo.*scratch-k3" "$WORK/out-k3a")" "1"
+k3_run k3b test --manifest-path="$WORK/scratch-k3g/Cargo.toml"; eq "the = form in another git tree exits 2" "$?" "2"
+eq "and the command did not run" "$([ -e "$WORK/k3ran" ] && echo ran || echo none)" "none"
+k3_run k3c test --manifest-path "$WORK/repo/sub-k3/Cargo.toml"; eq "a manifest inside the checkout runs" "$?" "0"
+eq "and the command ran" "$([ -e "$WORK/k3ran" ] && echo ran || echo none)" "ran"
+k3_run k3d test -- --manifest-path "$WORK/scratch-k3/Cargo.toml"; eq "an argument after -- is the test binary's, not cargo's" "$?" "0"
+eq "and the command ran" "$([ -e "$WORK/k3ran" ] && echo ran || echo none)" "ran"
+
 echo "K2. with-slot.sh moves TMPDIR off a root that has a .git or .jj above it (bug 171ecb0b8c6ffdf8)"
 # The command records the TMPDIR it sees. Each marker is an EMPTY directory, as on the machine that has
 # the hazard: the code under test tests `.git` with exists(), so an empty one counts.
@@ -2133,6 +2155,14 @@ eq "AC7 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_BUDGE
 ac_run ac7b CODESCOUT_GATE_DISK_COLD_MB=x; eq "AC7 a bad COLD exits 2" "$?" "2"
 eq "AC7 and the command did not run" "$(ac_ran ac7b)" "none"
 eq "AC7 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_COLD_MB' "$WORK/out-ac7b")" "1"
+# AC8: reclaim empties the largest free slot first and stops once the pool fits. Slot-0 is the new lease (owes
+# 8), slot-1 holds 3 fills (about 7) and slot-2 holds 7 (about 15): about 30 over 20. Emptying the 15 fits, so
+# the 7 stays; smallest-first would empty both.
+POOL="$WORK/pool-ac8"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1" 3; ac_slot "$POOL/slot-2" 7
+ac_run ac8; eq "AC8 a pool over budget with two free slots is admitted" "$?" "0"
+eq "AC8 the command ran" "$(ac_ran ac8)" "ran"
+eq "AC8 the larger free slot was emptied" "$(state "$POOL/slot-2/f1")" "gone"
+eq "AC8 the smaller free slot was kept" "$(state "$POOL/slot-1/f1")" "kept"
 rm -rf "$POOL"
 
 echo

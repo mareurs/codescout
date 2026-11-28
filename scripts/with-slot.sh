@@ -116,6 +116,31 @@ fi
 
 [ -n "${CARGO_TARGET_DIR:-}" ] && { relocate_tmp; exec "$@"; }
 
+# manifest_outside_checkout <args...> — the lease is recorded for the checkout of the working directory
+# (scripts/slot-pool.sh, lease_evict_lessee). A cargo command whose --manifest-path (before any `--`) lies in
+# another git tree, or in none, would build that tree in this checkout's slot and leave units the next real run
+# in the slot takes as fresh. Prints one line and returns 0 for the first such path; returns 1 otherwise.
+# A manifest whose directory does not exist, or a working directory outside git, is not checked.
+manifest_outside_checkout() {
+    local here there a p="" want=0 dir
+    here=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+    for a in "$@"; do
+        [ "$a" = -- ] && break
+        if [ "$want" = 1 ]; then p="$a"; want=0
+        elif [ "$a" = --manifest-path ]; then want=1; continue
+        elif [ "${a#--manifest-path=}" != "$a" ]; then p="${a#--manifest-path=}"
+        else continue; fi
+        dir=$(cd "$(dirname -- "$p")" 2>/dev/null && pwd -P) || continue
+        there=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || there="no git tree"
+        [ "$there" = "$here" ] || { printf '%s (%s) is not in %s' "$p" "$there" "$here"; return 0; }
+    done
+    return 1
+}
+if why=$(manifest_outside_checkout "$@"); then
+    echo "with-slot.sh: --manifest-path $why; the slot is leased for the checkout of the working directory, so a scratch build would leave units there that the next real run takes as fresh. Run it from inside the scratch directory; nothing was run." >&2
+    exit 2
+fi
+
 . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 lease_gate_target with-slot.sh "$slot" || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
