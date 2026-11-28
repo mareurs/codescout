@@ -7255,6 +7255,9 @@ fn scan_sidecar_shape_drift(
 /// none. Deliberately NOT a general hex sweep — see [`scan_archived_fix_sha_unresolvable`]
 /// for why that would be worse than useless.
 ///
+/// A value is read in backticks, or bare as the first token when that token is hex of at least
+/// seven characters (`f897457de (experiments)`), the form the bugs readme template shows.
+///
 /// **Plural, because a fix is not always one commit, and the singular shape hid one.**
 /// `docs/issues/archive/2026-08-19-entry-without-definition-…` is fixed by two commits in
 /// two files, neither superseding the other. Written against a parser that could hold one
@@ -7267,6 +7270,19 @@ fn structured_fix_pointers(content: &str) -> Vec<(String, Option<String>)> {
         let rest = s.get(start..)?;
         let end = rest.find('`')?;
         Some(rest[..end].to_string())
+    }
+    // A value is a backticked token, or else a bare leading token that is hex of 7+ chars.
+    // Prose such as `none` or `n/a` is no pointer.
+    fn pointer_value(s: &str) -> Option<String> {
+        let t = s.trim_start();
+        if !t.starts_with('`') {
+            if let Some(tok) = t.split_whitespace().next() {
+                if tok.len() >= 7 && tok.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Some(tok.to_string());
+                }
+            }
+        }
+        backticked(s)
     }
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     // Fenced lines are quotations, not declarations. A bug file that shows a provenance
@@ -7287,7 +7303,7 @@ fn structured_fix_pointers(content: &str) -> Vec<(String, Option<String>)> {
             continue;
         }
         if let Some(rest) = t.strip_prefix("- **SHA:**") {
-            if let Some(sha) = backticked(rest) {
+            if let Some(sha) = pointer_value(rest) {
                 out.push((sha, None));
             }
             continue;
@@ -7298,7 +7314,7 @@ fn structured_fix_pointers(content: &str) -> Vec<(String, Option<String>)> {
             // rather than guessed onto a later commit it may not describe.
             if let Some(last) = out.last_mut() {
                 if last.1.is_none() {
-                    last.1 = backticked(rest);
+                    last.1 = pointer_value(rest);
                 }
             }
         }
@@ -13955,6 +13971,30 @@ mod tests {
             "a ``` inside a ```` block is content; a bare toggle flips on it and swallows \
              every declaration that follows"
         );
+    }
+
+    /// The bugs readme shows the provenance bullets with bare values; a bare pair reads as the
+    /// backticked pair does, and a bare SHA followed by a backticked branch is not mistaken for
+    /// the branch.
+    #[test]
+    fn structured_fix_pointers_reads_a_bare_pair_like_a_backticked_one() {
+        let bare = "- **SHA:** f897457de (experiments)\n- **patch-id:** e9f8df63b911\n";
+        let ticked = "- **SHA:** `f897457de` (`experiments`)\n- **patch-id:** `e9f8df63b911`\n";
+        let want = vec![("f897457de".to_string(), Some("e9f8df63b911".to_string()))];
+        assert_eq!(structured_fix_pointers(bare), want);
+        assert_eq!(structured_fix_pointers(ticked), want);
+        let mixed = "- **SHA:** f897457de (`experiments`)\n- **patch-id:** e9f8df63b911\n";
+        assert_eq!(structured_fix_pointers(mixed), want);
+    }
+
+    /// Prose in a SHA slot is no pointer, and a fenced bare pair stays a quotation.
+    #[test]
+    fn structured_fix_pointers_ignores_bare_prose_and_a_fenced_bare_pair() {
+        assert!(structured_fix_pointers("- **SHA:** n/a\n- **patch-id:** none\n").is_empty());
+        assert!(structured_fix_pointers("- **SHA:** none (experiments)\n").is_empty());
+        assert!(structured_fix_pointers("- **SHA:** abc12\n").is_empty());
+        let fenced = "```\n- **SHA:** f897457de (experiments)\n- **patch-id:** e9f8df63b911\n```\n";
+        assert!(structured_fix_pointers(fenced).is_empty());
     }
 
     /// The balanced file is the control. Without it, a check that fired on every
