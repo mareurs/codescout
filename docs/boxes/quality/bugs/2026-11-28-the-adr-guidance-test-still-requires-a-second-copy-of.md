@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: The ADR guidance test still requires a second copy of template instructions in the box readme
 anchors:
 - tests/test_box_adr_template.py sha256:9aed89b926a4e2b9b118811b407ed075b254afe88f8ab9ebc77a0e70e3d69649
+closed: 2026-11-28
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
 - '2026-11-28 open -> landed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-11-28 landed -> fixed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 status_since: 2026-11-28
 ---
 
@@ -44,3 +46,7 @@ Update the existing Python test. Run its module and the full gate.
 
 - **SHA:** `f603413f2346aa3722c7dc81a8e2db703aedeac6` (`experiments`)
 - **patch-id:** `0dbcf5cfeb484d537162c7316f6dc52c9f89216b`
+
+## Closed
+
+Fixed in f603413f2: tests/test_box_adr_template.py asserts the filing and amending text in the template and template: adr in the box readme, which inherits those sections. The Python light lane passes: 2848 passed.
