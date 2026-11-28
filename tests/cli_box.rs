@@ -1253,6 +1253,94 @@ fn the_real_binary_refuses_a_labelled_edit_through_a_verb_script() {
     );
 }
 
+/// The boxes `src` (its contract binds `promoted` to the committed file `required`) and `dst`, both
+/// committed, and one entry `Cache rule` in `src` holding the committed file `a.py`; its key.
+fn promote_contract_boxes(fx: &Fixture, required: &str) -> String {
+    identity_repo(fx);
+    for (key, readme) in [
+        (
+            "src",
+            format!("---\ntitle: Src\ncommit: new-entries\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {{open: open, promoted: terminal}}\ninitial_status: open\nfiles:\n  note:\n    statuses: [promoted]\n    required: [{required}]\n---\nBody.\n"),
+        ),
+        (
+            "dst",
+            "---\ntitle: Dst\ncommit: new-entries\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n".to_string(),
+        ),
+    ] {
+        let dir = fx.root.join(format!("docs/boxes/{key}/{key}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), readme).unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "boxes"]);
+    let file = body_file(fx, "Cache everything.\n");
+    let out = boxed(
+        fx,
+        &[
+            "src",
+            "add",
+            "--title",
+            "Cache rule",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let key = text(&out.stdout).trim_end().to_string();
+    let files = fx.root.join(format!("docs/boxes/src/src/files/{key}"));
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("a.py"), "a.py").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "entry"]);
+    key
+}
+
+// mutation: remove the pre-flight gate of `steps` in `src/cli/boxes/promote.rs`.
+#[test]
+fn the_real_binary_refuses_a_promote_the_file_contract_refuses_and_writes_nothing() {
+    let fx = fixture();
+    opt_in(&fx);
+    let key = promote_contract_boxes(&fx, "scan.pdf");
+    let source = fx.root.join(format!("docs/boxes/src/src/{key}.md"));
+    let before = std::fs::read(&source).unwrap();
+    let dst = fx.root.join("docs/boxes/dst/dst");
+    let out = boxed(&fx, &["src", "promote", &key, "--to", "dst"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE"), "{stdout}");
+    assert!(stdout.contains("scan.pdf"), "the missing file: {stdout}");
+    assert_eq!(std::fs::read(&source).unwrap(), before, "source untouched");
+    assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 1, "only readme");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(format!("docs/boxes/src/src/files/{key}/a.py")))
+            .unwrap(),
+        "a.py"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+// pins the pass side: the gate refuses only what the contract refuses.
+#[test]
+fn the_real_binary_promotes_a_source_that_keeps_the_file_contract_and_moves_its_files() {
+    let fx = fixture();
+    opt_in(&fx);
+    let key = promote_contract_boxes(&fx, "a.py");
+    let out = boxed(&fx, &["src", "promote", &key, "--to", "dst"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let target = stdout.lines().next().unwrap();
+    let moved = fx
+        .root
+        .join(format!("docs/boxes/dst/dst/files/{target}/a.py"));
+    assert_eq!(std::fs::read_to_string(moved).unwrap(), "a.py", "{stdout}");
+    let source =
+        std::fs::read_to_string(fx.root.join(format!("docs/boxes/src/src/{key}.md"))).unwrap();
+    assert!(source.contains("\nstatus: promoted\n"), "{source}");
+}
+
 #[test]
 fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
     let fx = fixture();

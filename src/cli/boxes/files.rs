@@ -2731,6 +2731,31 @@ mod tests {
         assert!(check_destinations(root.path(), DIR, "e", &paths, true, &hides()).is_err());
     }
 
+    // mutation: reword `is not a list of hashes (` in `file_contract::read_hash_file`, or drop the
+    // hint of the wrapper `read_hash_file` here.
+    #[test]
+    fn a_corrupt_hash_file_refusal_carries_the_fix_hint() {
+        let (_s, src) = sources(&[("a.json", "A")]);
+        let root = hidden_repo();
+        let corrupt = root.path().join(hash_rel());
+        std::fs::create_dir_all(corrupt.parent().unwrap()).unwrap();
+        std::fs::write(&corrupt, "not a line\n").unwrap();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
+        let why = step.failed.as_ref().expect("refused");
+        assert_eq!(
+            why.hint.as_deref(),
+            Some(
+                format!(
+                    "fix the line, or run rm -- {} and attach again",
+                    super::super::promote::quoted(&hash_rel())
+                )
+                .as_str()
+            ),
+            "{why:?}"
+        );
+    }
+
     // mutation: the attach answer names the state with a `hidden` bool, unlike `show`.
     #[test]
     fn the_attach_answer_names_each_file_by_the_state_show_uses() {
