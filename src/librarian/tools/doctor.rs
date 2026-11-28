@@ -7271,18 +7271,28 @@ fn structured_fix_pointers(content: &str) -> Vec<(String, Option<String>)> {
         let end = rest.find('`')?;
         Some(rest[..end].to_string())
     }
-    // A value is a backticked token, or else a bare leading token that is hex of 7+ chars.
-    // Prose such as `none` or `n/a` is no pointer.
+    // A value is a leading backticked token, or else a bare leading token that is hex of 7+
+    // chars, optionally behind a `<repo>:` prefix (a sibling-repo citation). Prose such as
+    // `none` or `n/a` is no pointer, and neither is a code span that merely follows prose.
     fn pointer_value(s: &str) -> Option<String> {
         let t = s.trim_start();
-        if !t.starts_with('`') {
-            if let Some(tok) = t.split_whitespace().next() {
-                if tok.len() >= 7 && tok.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Some(tok.to_string());
-                }
-            }
+        if t.starts_with('`') {
+            return backticked(t);
         }
-        backticked(s)
+        let tok = t.split_whitespace().next()?;
+        let hex = match tok.split_once(':') {
+            Some((repo, hex))
+                if !repo.is_empty()
+                    && repo
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
+            {
+                hex
+            }
+            Some(_) => return None,
+            None => tok,
+        };
+        (hex.len() >= 7 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| tok.to_string())
     }
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     // Fenced lines are quotations, not declarations. A bug file that shows a provenance
@@ -13993,8 +14003,40 @@ mod tests {
         assert!(structured_fix_pointers("- **SHA:** n/a\n- **patch-id:** none\n").is_empty());
         assert!(structured_fix_pointers("- **SHA:** none (experiments)\n").is_empty());
         assert!(structured_fix_pointers("- **SHA:** abc12\n").is_empty());
+        // A word of 7+ characters that is not hex is prose too: only the hex check rejects it.
+        assert!(structured_fix_pointers("- **SHA:** pending (experiments)\n").is_empty());
+        assert!(structured_fix_pointers(
+            "- **SHA:** `f897457de`\n- **patch-id:** reconstructed from two commits\n"
+        )
+        .contains(&("f897457de".to_string(), None)));
         let fenced = "```\n- **SHA:** f897457de (experiments)\n- **patch-id:** e9f8df63b911\n```\n";
         assert!(structured_fix_pointers(fenced).is_empty());
+    }
+
+    /// A bare cross-repo pointer `<repo>:<hex>` is read as the backticked one is, and its bare
+    /// patch-id attaches to it.
+    #[test]
+    fn structured_fix_pointers_reads_a_bare_cross_repo_pointer() {
+        let bare = "- **SHA:** codex:fa2ac4d34cf81e4c935dc79224f15329d92f842f (main)\n- **patch-id:** e9f8df63b911\n";
+        let want = vec![(
+            "codex:fa2ac4d34cf81e4c935dc79224f15329d92f842f".to_string(),
+            Some("e9f8df63b911".to_string()),
+        )];
+        assert_eq!(structured_fix_pointers(bare), want);
+        // The prefix must be an identifier and the tail hex: prose with a colon is no pointer.
+        assert!(structured_fix_pointers("- **SHA:** note:pending (x)\n").is_empty());
+    }
+
+    /// A backticked span counts only as the value itself, not any code span later in the
+    /// line: prose followed by code is no pointer.
+    #[test]
+    fn structured_fix_pointers_ignores_a_code_span_that_follows_prose() {
+        assert!(structured_fix_pointers("- **SHA:** none (`experiments`)\n").is_empty());
+        let s = "- **SHA:** `f897457de`\n- **patch-id:** reconstructed — `git diff a..b`\n";
+        assert_eq!(
+            structured_fix_pointers(s),
+            vec![("f897457de".to_string(), None)]
+        );
     }
 
     /// The balanced file is the control. Without it, a check that fired on every
