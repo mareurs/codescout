@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::files::{hash_file_rel, read_hash_file};
 use super::hashes;
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::FileContract;
@@ -45,31 +46,41 @@ pub(super) fn evaluate(
     let key = entry_key.unwrap_or("<new>");
     let held = |top: &str, name: &str| -> Option<Vec<u8>> {
         entry_key?;
-        std::fs::read(root.join(dir).join(top).join(key).join(name)).ok()
+        std::fs::read(root.join(at(dir, &format!("{top}/{key}/{name}")))).ok()
     };
     let mut v = Verdict::default();
     let is_hidden = |name: &str| contract.hidden.iter().any(|h| h == name);
-    let content = |name: &str| -> Option<Vec<u8>> {
-        match planned.iter().find(|p| p.name == name) {
-            Some(p) => Some(p.bytes.clone()),
-            None => held(
-                if is_hidden(name) {
-                    HIDDEN_DIR
-                } else {
-                    FILES_DIR
-                },
-                name,
-            ),
-        }
-    };
-    let path_of = |name: &str| {
-        let top = if is_hidden(name) {
+    let top_of = |name: &str| {
+        if is_hidden(name) {
             HIDDEN_DIR
         } else {
             FILES_DIR
-        };
-        format!("{dir}/{top}/{key}/{name}")
+        }
     };
+    let content = |name: &str| -> Option<Vec<u8>> {
+        match planned.iter().find(|p| p.name == name) {
+            Some(p) => Some(p.bytes.clone()),
+            None => held(top_of(name), name),
+        }
+    };
+    let path_of = |name: &str| at(dir, &format!("{}/{key}/{name}", top_of(name)));
+    let entry_arg = entry_key.unwrap_or("<entry>");
+
+    for p in planned {
+        if contract.required.contains(&p.name) && p.hidden != is_hidden(&p.name) {
+            v.problems.push(if p.hidden {
+                format!(
+                    "{}: is not hidden in the contract; attach it without --hidden",
+                    p.name
+                )
+            } else {
+                format!(
+                    "{}: is hidden in the contract; attach it with --hidden",
+                    p.name
+                )
+            });
+        }
+    }
 
     let mut present: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     for name in &contract.required {
@@ -79,21 +90,13 @@ pub(super) fn evaluate(
             }
             None if is_hidden(name) => v.absent_hidden.push(format!("{key}/{name}")),
             None => v.problems.push(format!(
-                "{}: required by the readme and not there; attach it with codescout box attach",
+                "{}: required by the readme and not there; attach it with `codescout box <key> edit {entry_arg} --attach {name}`",
                 path_of(name)
             )),
         }
     }
 
-    hash_problems(
-        root,
-        dir,
-        key,
-        entry_key.is_some(),
-        contract,
-        &present,
-        &mut v,
-    );
+    hash_problems(root, dir, entry_key, contract, &present, planned, &mut v);
 
     for (name, schema_rel) in &contract.schema {
         if let Some(bytes) = present.get(name.as_str()) {
@@ -104,43 +107,50 @@ pub(super) fn evaluate(
 }
 
 /// Each hidden file present must match its line of `files/<key>/hidden.sha256`; a line must name a
-/// hidden file of the contract.
+/// hidden file of the contract. A planned hidden file replaces its line, as the write does.
 fn hash_problems(
     root: &Path,
     dir: &str,
-    key: &str,
-    held: bool,
+    entry_key: Option<&str>,
     contract: &FileContract,
     present: &BTreeMap<&str, Vec<u8>>,
+    planned: &[PlannedFile],
     v: &mut Verdict,
 ) {
-    let hash_path = format!("{dir}/{FILES_DIR}/{key}/{}", hashes::HASH_FILE);
-    let text = held
-        .then(|| std::fs::read_to_string(root.join(&hash_path)).ok())
-        .flatten()
-        .unwrap_or_default();
-    let lines = match hashes::parse(&text) {
-        Ok(lines) => lines,
-        Err(e) => {
-            v.problems.push(format!("{hash_path}: {e}"));
-            return;
+    let key = entry_key.unwrap_or("<new>");
+    let hash_path = hash_file_rel(dir, key);
+    let text = if entry_key.is_some() {
+        match read_hash_file(root, &hash_path) {
+            Ok(text) => text,
+            Err(refusal) => {
+                v.problems.push(refusal.reason);
+                return;
+            }
         }
+    } else {
+        String::new()
     };
+    let Ok(mut lines) = hashes::parse(&text) else {
+        return;
+    };
+    for p in planned.iter().filter(|p| contract.hidden.contains(&p.name)) {
+        lines.insert(p.name.clone(), hashes::sha256_hex(&p.bytes));
+    }
     for name in &contract.hidden {
         let Some(bytes) = present.get(name.as_str()) else {
             continue;
         };
         let actual = hashes::sha256_hex(bytes);
+        let file = at(dir, &format!("{HIDDEN_DIR}/{key}/{name}"));
         match lines.get(name) {
             Some(want) if *want == actual => {}
             Some(want) => v.problems.push(format!(
-                "{dir}/{HIDDEN_DIR}/{key}/{name}: its hash {} is not the {} of {hash_path}; the file \
-                 changed after it was attached",
+                "{file}: its hash {} is not the {} of {hash_path}; the file changed after it was attached",
                 &actual[..12],
                 &want[..12]
             )),
             None => v.problems.push(format!(
-                "{dir}/{HIDDEN_DIR}/{key}/{name}: {hash_path} has no line for it; attach it again"
+                "{file}: {hash_path} has no line for it; attach it again"
             )),
         }
     }
@@ -153,6 +163,16 @@ fn hash_problems(
     }
 }
 
+/// `tail` below the collection folder `dir`, repo-relative; `dir` is empty for a collection at the
+/// repository root.
+fn at(dir: &str, tail: &str) -> String {
+    if dir.is_empty() {
+        tail.to_string()
+    } else {
+        format!("{dir}/{tail}")
+    }
+}
+
 /// `bytes` (the file at `file_path`) against the schema file `schema_rel` of the collection folder.
 fn schema_problems(
     root: &Path,
@@ -162,7 +182,7 @@ fn schema_problems(
     bytes: &[u8],
     v: &mut Verdict,
 ) {
-    let schema_path = format!("{dir}/{schema_rel}");
+    let schema_path = at(dir, schema_rel);
     let Ok(text) = std::fs::read_to_string(root.join(&schema_path)) else {
         v.problems.push(format!(
             "{schema_path}: the schema of {file_path} is not there or cannot be read"
@@ -459,36 +479,114 @@ mod tests {
         assert!(v.problems[0].contains(".hidden/k/b.json"), "{v:?}");
     }
 
+    fn plan(bytes: &str, h_hidden: bool) -> Vec<PlannedFile> {
+        vec![
+            PlannedFile {
+                name: "h.json".into(),
+                hidden: h_hidden,
+                bytes: bytes.into(),
+            },
+            PlannedFile {
+                name: "v.txt".into(),
+                hidden: false,
+                bytes: b"v".to_vec(),
+            },
+        ]
+    }
+
     #[test]
     fn planned_files_count_as_present_and_are_hashed_from_their_bytes() {
-        let d = tempfile::tempdir().unwrap();
-        hash_file(d.path(), "k", &[("h.json", "right")]);
         let c = contract(&["h.json", "v.txt"], &["h.json"], &[]);
-        let plan = |bytes: &str| {
-            vec![
-                PlannedFile {
-                    name: "h.json".into(),
-                    hidden: true,
-                    bytes: bytes.into(),
-                },
-                PlannedFile {
-                    name: "v.txt".into(),
-                    hidden: false,
-                    bytes: b"v".to_vec(),
-                },
-            ]
-        };
-        // Nothing on disk but the hash line: the planned files stand in for the held ones.
-        assert_eq!(eval(d.path(), &c, &plan("right")), Verdict::default());
-        let v = eval(d.path(), &c, &plan("wrong"));
+        // A new entry, no hash file: the plan alone is whole (the write adds the line).
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(
+            evaluate(d.path(), DIR, None, &c, &plan("new", true)),
+            Verdict::default()
+        );
+        // An existing entry with an old line: new bytes replace it, as the write does.
+        let d = tempfile::tempdir().unwrap();
+        hash_file(d.path(), "k", &[("h.json", "old")]);
+        assert_eq!(eval(d.path(), &c, &plan("new", true)), Verdict::default());
+        // A line of a file that is not planned still counts: another name's stray line is a problem.
+        hash_file(d.path(), "k", &[("h.json", "old"), ("stray.json", "s")]);
+        let v = eval(d.path(), &c, &plan("new", true));
         assert_eq!(v.problems.len(), 1, "{v:?}");
+        assert!(v.problems[0].contains("stray.json"), "{v:?}");
+        // A new entry that plans only the visible file: h.json is hidden, so absent.
+        let d = tempfile::tempdir().unwrap();
+        let v = evaluate(d.path(), DIR, None, &c, &plan("x", true)[1..]);
+        assert!(v.problems.is_empty(), "{v:?}");
+        assert_eq!(v.absent_hidden, ["<new>/h.json"]);
+    }
+
+    #[test]
+    fn a_planned_file_attached_on_the_wrong_side_of_hidden_is_a_problem() {
+        let c = contract(&["h.json", "v.txt"], &["h.json"], &[]);
+        let d = tempfile::tempdir().unwrap();
+        let v = evaluate(d.path(), DIR, None, &c, &plan("x", false));
         assert!(
-            v.problems[0].contains(&hashes::sha256_hex(b"wrong")[..12]),
+            v.problems
+                .iter()
+                .any(|p| p.contains("h.json") && p.contains("attach it with --hidden")),
             "{v:?}"
         );
-        // A new entry holds nothing: only the planned files count.
-        let v = evaluate(d.path(), DIR, None, &c, &plan("right")[1..]);
-        assert!(v.problems.is_empty(), "h.json is hidden, so absent: {v:?}");
-        assert_eq!(v.absent_hidden, ["<new>/h.json"]);
+        let mut wrong = plan("x", true);
+        wrong[1].hidden = true;
+        let v = evaluate(d.path(), DIR, None, &c, &wrong);
+        assert!(
+            v.problems
+                .iter()
+                .any(|p| p.contains("v.txt") && p.contains("without --hidden")),
+            "{v:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_required_file_names_the_real_verb() {
+        let d = tempfile::tempdir().unwrap();
+        let v = eval(d.path(), &contract(&["a.txt"], &[], &[]), &[]);
+        assert!(
+            v.problems[0].contains("codescout box <key> edit k --attach a.txt"),
+            "{v:?}"
+        );
+    }
+
+    #[test]
+    fn a_collection_at_the_repository_root_reads_below_the_root() {
+        let d = tempfile::tempdir().unwrap();
+        let w = |rel: &str, text: &str| {
+            let p = d.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        w(".hidden/k/h.json", "[]");
+        w(
+            "files/k/hidden.sha256",
+            &format!("{}  h.json\n", hashes::sha256_hex(b"[]")),
+        );
+        w("s.json", r#"{"type":"array"}"#);
+        let c = contract(&["h.json"], &["h.json"], &[("h.json", "s.json")]);
+        assert_eq!(
+            evaluate(d.path(), "", Some("k"), &c, &[]),
+            Verdict::default()
+        );
+        w(".hidden/k/h.json", "{}");
+        let v = evaluate(d.path(), "", Some("k"), &c, &[]);
+        assert!(v.problems.iter().all(|p| !p.starts_with('/')), "{v:?}");
+    }
+
+    #[test]
+    fn an_unreadable_hash_file_is_reported_once() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), ".hidden/k/a.json", "1");
+        put(d.path(), ".hidden/k/b.json", "2");
+        let p = d.path().join(DIR).join("files/k");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("hidden.sha256"), [0xff, 0xfe, 0x00]).unwrap();
+        let c = contract(&["a.json", "b.json"], &["a.json", "b.json"], &[]);
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems.len(), 1, "{v:?}");
+        assert!(v.problems[0].contains("hidden.sha256"), "{v:?}");
+        assert!(!v.problems[0].contains("no line"), "{v:?}");
     }
 }

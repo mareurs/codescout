@@ -510,7 +510,7 @@ pub(super) fn refuse_ignored_hash(
 }
 
 /// The hash file of the hidden files of `entry_key`, repo-relative.
-fn hash_file_rel(collection_dir: &str, entry_key: &str) -> String {
+pub(super) fn hash_file_rel(collection_dir: &str, entry_key: &str) -> String {
     let dir = collection_dir.trim_matches('/');
     format!(
         "{dir}{}{FILES_DIR}/{entry_key}/{}",
@@ -521,7 +521,7 @@ fn hash_file_rel(collection_dir: &str, entry_key: &str) -> String {
 
 /// The text of the hash file `rel`, empty when there is none. A file that cannot be read, or does
 /// not parse, is refused: a line written over it would drop the hashes it holds.
-fn read_hash_file(root: &Path, rel: &str) -> Result<String, Refusal> {
+pub(super) fn read_hash_file(root: &Path, rel: &str) -> Result<String, Refusal> {
     let text = match std::fs::read_to_string(root.join(rel)) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
