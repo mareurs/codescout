@@ -77,6 +77,11 @@ cleanup() {
     # spinning mutant once filled /tmp with ~500k lock files after its wrapper was killed.
     for f in "$WORK"/gatepid-*; do [ -e "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done
     for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
+    # A lease watcher (scripts/gate_pool_log.py) is detached and follows its leader for up to a second after it
+    # ends, then appends an `end` line: that write would recreate $WORK, or its log, behind `rm -rf`. Its command
+    # line names a pool or slot dir under $WORK, a path no peer shares, so this cannot hit a peer's process.
+    pkill -KILL -f -- "gate_pool_log\.py watch .*$WORK/" 2>/dev/null
+    for _ in $(seq 1 20); do pgrep -f -- "gate_pool_log\.py watch .*$WORK/" >/dev/null 2>&1 || break; sleep 0.1; done
     [ -n "${CLEAN_TMP:-}" ] && rm -rf "$CLEAN_TMP"
     rm -rf "$WORK"
 }
@@ -86,6 +91,16 @@ export CODESCOUT_GATE_POOL_LOG="$WORK/gate-pool.log"
 
 POOL="$WORK/pool"
 mkdir -p "$WORK/repo/scripts" "$WORK/repo/bundled" "$WORK/bin" "$WORK/home"
+# Case AD drives this hook: a lease watcher that outlives its leader by two seconds, then an immediate exit, so
+# `cleanup` runs while the watcher is alive. The watcher writes an `end` line when its leader ends.
+if [ -n "${GATE_SLOT_CLEANUP_SELFTEST:-}" ]; then
+    mkdir -p "$POOL/slot-0"
+    setsid sleep 2 </dev/null >/dev/null 2>&1 &
+    setsid python3 -I "$(dirname "$GATE")/gate_pool_log.py" watch --pid "$!" --pool "$POOL" --tier disk \
+        --slot-dir "$POOL/slot-0" --who selftest </dev/null >/dev/null 2>&1 &
+    for _ in $(seq 1 50); do [ -s "$CODESCOUT_GATE_POOL_LOG" ] && break; sleep 0.1; done
+    exit 0
+fi
 git -C "$WORK/repo" init -q
 cp "$(dirname "$GATE")/session-context-v1.schema.json" "$WORK/repo/scripts/"
 cp "$(dirname "$GATE")/../bundled/session_context.py" "$WORK/repo/bundled/"
@@ -2164,6 +2179,16 @@ eq "AC8 the command ran" "$(ac_ran ac8)" "ran"
 eq "AC8 the larger free slot was emptied" "$(state "$POOL/slot-2/f1")" "gone"
 eq "AC8 the smaller free slot was kept" "$(state "$POOL/slot-1/f1")" "kept"
 rm -rf "$POOL"
+
+# AD: a suite run leaves nothing of its temp dir behind, though a lease watcher still runs when `cleanup` starts
+# (bug 2026-11-25-tests-gate-slot-sh-leaves-its-temp-dir-behind-with-only-gate). The watcher's `end` line used to
+# recreate the removed directory, or its log file inside it, and `rm -rf` printed 'Directory not empty'.
+AD_TMP="$WORK/ad-tmp"; mkdir -p "$AD_TMP"
+env -u CODESCOUT_GATE_POOL_LOG TMPDIR="$AD_TMP" GATE_SLOT_CLEANUP_SELFTEST=1 bash "$0" > "$WORK/out-ad" 2>&1; ad_rc=$?
+sleep 4.5
+eq "AD the self-test run exits 0" "$ad_rc" "0"
+eq "AD it leaves no temp dir behind" "$(ls -A "$AD_TMP" | wc -l | tr -d ' ')" "0"
+eq "AD and cleanup prints no 'Directory not empty'" "$(grep -c 'Directory not empty' "$WORK/out-ad")" "0"
 
 echo
 echo "  $PASS passed, $FAIL failed"
