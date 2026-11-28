@@ -296,14 +296,14 @@ fn launch(
     for (name, value) in env {
         command.env(name, value);
     }
-    let mut child = command
+    let command = command
         // The verb's stdout is a pipe (the tee needs it), and Python block-buffers a pipe: a line
         // printed without a flush would reach the caller only when the verb ends.
         .env("PYTHONUNBUFFERED", "1")
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("cannot run {}", exe.display()))?;
+        .stderr(Stdio::piped());
+    let mut child =
+        spawn_when_not_busy(command).with_context(|| format!("cannot run {}", exe.display()))?;
     let out_tee = child.stdout.take().map(|s| Tee::start(s, stdout));
     let err_tee = child.stderr.take().map(|s| Tee::start(s, Sink::Stderr));
     watch.child(&child);
@@ -314,6 +314,26 @@ fn launch(
     let stdout_tail = out_tee.map(Tee::finish).unwrap_or_default();
     let stderr_tail = err_tee.map(Tee::finish).unwrap_or_default();
     Ok((exit_code(status), stdout_tail, stderr_tail))
+}
+
+/// How many times [`spawn_when_not_busy`] tries, and how long it waits between tries.
+const SPAWN_TRIES: u32 = 50;
+const SPAWN_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// `command.spawn()`, tried again while the file to run is busy (`ETXTBSY`): a script written a
+/// moment ago can still be open for writing in a forked child that has not yet exec'd. Any other
+/// error, and the busy error after the last try, is returned as it is.
+fn spawn_when_not_busy(command: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut tries = 1;
+    loop {
+        match command.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < SPAWN_TRIES => {
+                tries += 1;
+                std::thread::sleep(SPAWN_PAUSE);
+            }
+            other => return other,
+        }
+    }
 }
 /// Run the verb as [`run_verb`] does and, when it exits 0, commit the entries it created if the
 /// box's readme says `commit: new-entries` and every condition of spec § 6 holds. Returns the
@@ -1018,6 +1038,42 @@ mod tests {
         // A core name never runs a script, so `list.py` is not a root verb either.
         let why = not_done(run_root_verb(&exe, r.path(), "list", &[]));
         assert!(why.contains("\"list\""), "{why}");
+    }
+
+    /// A root verb `top` and a stub, with the stub still open for writing: an exec of it fails with
+    /// `ETXTBSY` until the returned handle is dropped.
+    fn busy_stub(r: &Path) -> (std::path::PathBuf, std::fs::File) {
+        std::fs::write(
+            r.join(".codescout/box/scripts/top.py"),
+            "\"\"\"Top.\"\"\"\n",
+        )
+        .unwrap();
+        let exe = stub(r, 0);
+        let held = std::fs::OpenOptions::new().append(true).open(&exe).unwrap();
+        (exe, held)
+    }
+
+    #[test]
+    fn a_script_still_open_for_writing_is_run_once_it_is_closed() {
+        let r = repo();
+        let (exe, held) = busy_stub(r.path());
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        let ran = run_root_verb(&exe, r.path(), "top", &[]).unwrap();
+        closer.join().unwrap();
+        assert_eq!(ran.code, 0);
+    }
+
+    #[test]
+    fn a_script_that_stays_busy_is_reported_as_not_runnable() {
+        let r = repo();
+        let (exe, _held) = busy_stub(r.path());
+        let err = run_root_verb(&exe, r.path(), "top", &[]).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("cannot run"), "{text}");
+        assert!(text.contains("Text file busy"), "{text}");
     }
 
     fn not_done_code(r: Result<i32>) -> String {
