@@ -20,11 +20,11 @@ template_version: 1
 
 # Review catches
 
-Defects an external reviewer caught that the author missed. One entry per defect or wrong claim that a reviewer other than the author caught, titled `RC-N: <title>`. The reviewer might be Codex, an Opus review subagent or a human. For each: what the author had built or claimed, how the reviewer found it, what happened, and the lesson in a form that can move to where future work will read it.
+Defects an external reviewer caught that the author missed: one entry per defect or wrong claim, titled `RC-N: <title>`. The reviewer might be Codex, an Opus review subagent or a human.
 
 ## Why it exists
 
-A correction recorded only in a review document, a bug file or a commit message is read once and then forgotten. Authors repeat defects their own context hides (`observer-blindness`; the measurement is `docs/evals/review-model-vs-context-2026-09-24.md`). Here the lessons live in one queryable place, each with a named home and a promotion status. Distributing them is then a filter, not a re-reading of the review documents.
+A correction recorded only in a review document, a bug file or a commit message is read once and then forgotten. Authors repeat defects their own context hides (`observer-blindness`; the measurement is `docs/evals/review-model-vs-context-2026-09-24.md`). Here the lessons live in one queryable place, each with a named home and a promotion status. Distributing them is then a filter, not a re-reading.
 
 ## Boundaries
 
@@ -37,7 +37,7 @@ A correction recorded only in a review document, a bug file or a commit message 
 
 - `pending`: the lesson waits for its home. `Lesson home` names it.
 - `promoted`: the lesson is in its home. The close reason cites it as `<path>@<sha>`.
-- `duplicate`: the home already held the lesson in other words.
+- `duplicate`: the home already holds the lesson.
 - `not-promotable`: the lesson cannot move to a home.
 
 ## How to distribute a lesson
@@ -49,7 +49,7 @@ A correction recorded only in a review document, a bug file or a commit message 
 
 ## How to add
 
-Run `codescout box review-catches add --title "RC-<n>: <title>" --kind catch --text body -`, with `<n>` one more than the highest `RC-N` in the box, and give the entry template on stdin. `add` refuses an empty body.
+Run `codescout box review-catches add --title "RC-<n>: <title>" --kind catch --text body -`, with `<n>` one more than the highest `RC-N`, and give the entry template on stdin. `add` refuses an empty body.
 
 ## Entry template
 
