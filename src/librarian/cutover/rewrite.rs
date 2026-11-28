@@ -415,6 +415,19 @@ impl<'a> Pass<'a> {
                 .iter()
                 .any(|o| o != range && o.start <= range.start && range.end <= o.end)
         };
+        // The `key:TOKEN` of each wiki link that already is the closed grammar, with its line. The
+        // old scanner reads that text as a qualified token too; when it has no range (a key that
+        // starts with digits or holds a dot makes the match start inside the key), `inside_other`
+        // cannot place it, and a link that an earlier run wrote would be reported as unrecoverable.
+        let mut canonical: Vec<(u32, String)> = grammar
+            .iter()
+            .filter_map(|g| match &g.citation.reference {
+                Reference::Entry { key, token, .. } => {
+                    Some((g.citation.line, format!("{key}:{token}")))
+                }
+                _ => None,
+            })
+            .collect();
 
         for g in &grammar {
             match &g.citation.reference {
@@ -435,7 +448,18 @@ impl<'a> Pass<'a> {
                 continue;
             }
             match &s.range {
-                None => self.without_range(s),
+                None => {
+                    // One canonical link accounts for one span.
+                    let held = s.kind == CitationKind::CrossRepoToken
+                        && canonical
+                            .iter()
+                            .position(|(line, form)| *line == s.line && form.ends_with(&s.raw))
+                            .map(|at| canonical.remove(at))
+                            .is_some();
+                    if !held {
+                        self.without_range(s);
+                    }
+                }
                 Some(range) if !inside_other(range) => self.hit(s, range),
                 Some(_) => {}
             }
@@ -1527,6 +1551,22 @@ mod tests {
                 .any(|x| unresolved(x).0 == "escape or entity in the text run"),
             "{f:?}"
         );
+    }
+
+    // A key that starts with digits (`2026-11-25-notes`) makes the old scanner's qualified match
+    // start inside the key (`notes:F-7`), against a `-`: that hit has no range, and a second plan
+    // reported the `[[key:TOKEN]]` an earlier export wrote as unrecoverable.
+    // mutation: drop the `canonical` hold in `scan` (the link is then reported as "escape or
+    // entity in the text run").
+    #[test]
+    fn a_canonical_entry_link_with_a_digit_key_is_not_reported() {
+        let mut docs = default_docs();
+        docs.push(("docs/2026-11-25-notes.md", "# N\n\n## F-7 — seven\n"));
+        let fx = Fx::new(&docs);
+        let text = "# Src\n\nsee [[2026-11-25-notes:F-7]] here\n";
+        let (out, f) = fx.run("docs/src.md", text);
+        assert_eq!(out, text, "byte for byte");
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]
