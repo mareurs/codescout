@@ -493,6 +493,35 @@ async fn native_codex_root_is_the_recorded_session_not_the_rendezvous_slot() {
 }
 
 #[tokio::test]
+async fn native_codex_root_keeps_its_bootstrap_when_a_sibling_stamps_the_slot() {
+    let mut wire = NativeContextWire::new("codex-mcp-client").await;
+    let meta = json!({"sessionId":"native-root","threadId":"native-root"});
+    let marker = format!(
+        "<!-- auto-injected get_guide('{}')",
+        crate::prompts::SESSION_OPENING_GUIDE
+    );
+    let has_bootstrap = |response: &Value| {
+        response["result"]["content"]
+            .as_array()
+            .expect("tool response content")
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .any(|text| text.contains(&marker))
+    };
+    let first = wire
+        .call_tool(2, "tree", meta.clone(), json!({"path":"."}))
+        .await;
+    assert!(has_bootstrap(&first), "{first}");
+
+    native_stamp_rendezvous(wire.dir.path(), "other-threads-session");
+    let second = wire.call_tool(3, "tree", meta, json!({"path":"."})).await;
+    assert!(
+        !has_bootstrap(&second),
+        "sibling stamp re-sent the opener: {second}"
+    );
+}
+
+#[tokio::test]
 async fn native_codex_interleaved_roots_are_recorded_each_under_its_own_id() {
     let mut wire = NativeContextWire::new("codex-mcp-client").await;
     wire.call(

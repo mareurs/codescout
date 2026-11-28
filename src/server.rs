@@ -1039,7 +1039,7 @@ impl CodeScoutServer {
         }
         let polled = match &identity.rendezvous {
             Some(already) => already.clone(),
-            None => self.poll_rendezvous(),
+            None => self.poll_rendezvous(identity.native_root.as_deref()),
         };
         let cc_session = identity
             .principal
@@ -1525,14 +1525,23 @@ impl CodeScoutServer {
     /// construction-time `cc_session_id` snapshot — which is otherwise never
     /// updated for the lifetime of the process.
     /// docs/issues/archive/2026-08-20-telemetry-session-id-frozen-while-the-ledger-re-keys-per-call.md
-    fn poll_rendezvous(&self) -> Option<String> {
-        // Two independent mutexes, never held together: the rendezvous guard is
-        // scoped to the block below and drops before the ledger lock is taken.
+    fn poll_rendezvous(&self, native_root: Option<&str>) -> Option<String> {
+        // Drop the rendezvous guard before taking a ledger lock.
         let (changed, active, current) = {
             let mut rv = self.rendezvous.lock();
-            let changed = rv.poll();
+            let changed = if native_root.is_some() {
+                rv.poll_for(native_root)
+            } else {
+                rv.poll()
+            };
             (changed, rv.is_active(), rv.current().map(str::to_string))
         };
+        // A native request adopts its own ledger. A process-wide /clear rekey could
+        // otherwise clear a different thread's ledger before that adoption.
+        if let Some(root) = native_root {
+            return current.filter(|session| session == root);
+        }
+
         let live = self.live_ledger();
         let mut led = live.lock();
         led.set_rendezvous_active(active);
@@ -1542,8 +1551,7 @@ impl CodeScoutServer {
                 "conversation changed via the rendezvous slot; re-arming the guide ledger"
             );
             led.rekey(&session);
-            // `codescout box` still runs under the id this server was spawned with: what its
-            // ledger says was printed, the new conversation never saw.
+            // The box CLI may still run under the server's original session id.
             led.re_arm_box_ledgers(crate::tools::guide_ledger::RearmCause::Rekey);
         }
         current
@@ -1711,7 +1719,7 @@ impl CodeScoutServer {
     /// Test-only; its callers live in `guide_hint_tests`.
     #[cfg(test)]
     pub(crate) fn rendezvous_poll_for_test(&self) {
-        self.poll_rendezvous();
+        self.poll_rendezvous(None);
     }
 
     /// The entry point tests and the MCP handler call. Runs [`Self::dispatch_tool_call`] and
@@ -2092,8 +2100,9 @@ impl CodeScoutServer {
                 let caller = asserted_principal
                     .clone()
                     .or_else(|| asserted_conversation.clone())
+                    .or_else(|| native_root.clone())
                     .or_else(|| {
-                        let p = self.poll_rendezvous();
+                        let p = self.poll_rendezvous(None);
                         polled = Some(p.clone());
                         p
                     })
@@ -2131,30 +2140,16 @@ impl CodeScoutServer {
         // `self.cc_session_id` is a construction-time snapshot that a `/clear` or a
         // subagent reusing this live process never updates, while the rendezvous is
         // polled on every call and tracks the conversation we are CURRENTLY serving.
-        let rendezvous_session = self.poll_rendezvous();
+        let rendezvous_session = self.poll_rendezvous(native_root.as_deref());
         // Handed to an exit below that is taken after this poll, so the row it gets does not poll
         // again (the poll is consumed once per call).
         identity.rendezvous = Some(rendezvous_session.clone());
-        // A principal or conversation asserted on the REQUEST outranks the
-        // rendezvous slot: both are per-call rather than per-process, and they are
-        // the only sources that can separate a subagent's calls from its parent's.
-        //
-        // The principal stamp outranks the `_meta` conversation because it is the
-        // one that exists: measured 2026-09-14, a subagent's `PreToolUse` payload
-        // carries `agent_id` and `agent_type` while a parent's carries neither, so
-        // the companion can compose a conversation-unique token today. The `_meta`
-        // tier is still `None` on every live call — no client sends a
-        // conversation-scoped key — and is kept as the path that needs no plugin
-        // once one does. Without the companion both are `None` and this leaves the
-        // rendezvous result exactly as it was.
-        let (asserted_back, ledger) = self.adopt_request_conversation(
-            asserted_principal.or(asserted_conversation),
-            rendezvous_session.clone(),
-        );
-        // Kept apart from `serving_session`: the recorder ranks the request's native Codex root
-        // BETWEEN the asserted tier and the rendezvous slot (see `recorded_session` below).
-        let asserted_session = asserted_back.clone();
-        let serving_session = asserted_back.or(rendezvous_session);
+        // Request identity outranks the process-wide slot. The companion's principal and
+        // conversation stamps are more specific than the native Codex root.
+        let root = native_root.clone().or(rendezvous_session);
+        let (asserted_back, ledger) = self
+            .adopt_request_conversation(asserted_principal.or(asserted_conversation), root.clone());
+        let serving_session = asserted_back.or(root);
         // WHO is making this call, for the tools that must tell a parent from its
         // subagent. The same value that picked the ledger above — the stamped
         // principal (`<session_id>/<agent_id>`) for a subagent, else the session's
@@ -2169,18 +2164,28 @@ impl CodeScoutServer {
         // on the principal being served, and through `ledger`, so a sibling adopting
         // concurrently cannot redirect it. Two locks in sequence, never held
         // together. See `GuideLedger::session_start_source`.
-        let session_start = self
-            .rendezvous
-            .lock()
-            .session_start_source()
-            .map(str::to_string);
-        // Per call, and set where `asserted_agent` is still in hand: the opener ships a
-        // subagent the short bootstrap body. Not derived from the ledger key's shape — a
-        // `_meta` conversation id or a Codex root could contain `/` without being a subagent.
-        ledger
-            .lock()
-            .set_caller_is_subagent(asserted_agent.is_some());
-        ledger.lock().set_session_start_source(session_start);
+        let (session_start, native_rendezvous_active) = {
+            let rv = self.rendezvous.lock();
+            let matches_root = native_root
+                .as_deref()
+                .is_none_or(|root| rv.current() == Some(root));
+            let source = if matches_root {
+                rv.session_start_source()
+            } else {
+                None
+            };
+            let active = native_root.as_ref().map(|_| matches_root && rv.is_active());
+            (source.map(str::to_string), active)
+        };
+        {
+            let mut caller_ledger = ledger.lock();
+            // The companion's agent stamp identifies a subagent. A slash in a session ID does not.
+            caller_ledger.set_caller_is_subagent(asserted_agent.is_some());
+            caller_ledger.set_session_start_source(session_start);
+            if let Some(active) = native_rendezvous_active {
+                caller_ledger.set_rendezvous_active(active);
+            }
+        }
         self.poll_guide_rearm(asserted_agent.as_deref(), &ledger);
 
         let mut ctx = self.build_context(progress, peer, ledger);
@@ -2197,10 +2202,7 @@ impl CodeScoutServer {
                 .ok()
         };
 
-        let recorded_session = asserted_session
-            .or(native_root)
-            .or(serving_session)
-            .unwrap_or_else(|| self.cc_session_id.clone());
+        let recorded_session = serving_session.unwrap_or_else(|| self.cc_session_id.clone());
         let recorder = UsageRecorder::new(
             self.agent.clone(),
             self.debug,

@@ -226,31 +226,30 @@ impl Rendezvous {
     /// Every I/O or parse failure yields `None` — a missing, truncated or
     /// corrupt slot costs the `/clear` refresh, never correctness.
     pub fn poll(&mut self) -> Option<String> {
+        self.poll_for(None)
+    }
+
+    /// Accept a slot stamp only from the expected conversation when the request has a native root.
+    pub(crate) fn poll_for(&mut self, expected_session: Option<&str>) -> Option<String> {
         let path = self.path.as_deref()?;
         let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
         if self.last_mtime == Some(mtime) {
             return None;
         }
-        // Commit the mtime only once the read AND parse both succeed. A poll
-        // landing mid-write (the hook writes non-atomically) can see a
-        // truncated file at this mtime; if we recorded it anyway, a truncated
-        // and a completed write sharing one mtime tick would make the server
-        // silently never see the completed stamp. Leaving `last_mtime`
-        // unchanged on failure makes the next poll retry this same mtime.
+        // Retry an incomplete read. A torn and a complete write can share an mtime tick.
         let entry: Entry = std::fs::read_to_string(path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())?;
+        if expected_session.is_some_and(|session| entry.session.as_deref() != Some(session)) {
+            return None;
+        }
         self.last_mtime = Some(mtime);
         if entry.hook_at.is_some() {
             self.active = true;
         }
-        // Taken BEFORE the same-session early return below: a compaction re-stamps
-        // the source while the session id stays put, which is exactly that path.
+        // Compaction can change the source while keeping the same session id.
         self.session_start_source = entry.hook_source;
         let session = entry.session?;
-        // A repeated stamp of the SAME session must be silent: every
-        // `SessionStart` stamps, `resume` included, and re-arming there would
-        // punish resuming a conversation.
         if self.current.as_deref() == Some(session.as_str()) {
             return None;
         }
