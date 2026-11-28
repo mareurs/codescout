@@ -212,54 +212,93 @@ pub fn hash_text(text: &str) -> String {
 /// `source` are unified first, so symbol and heading cuts, and the hash of what they return, see
 /// one line model whatever the file's line ends are. The text returned has `\n` line ends.
 pub fn target_text(source: &str, target: &AnchorTarget) -> Result<String, AnchorError> {
-    let source = unify_line_ends(source);
-    match target {
-        AnchorTarget::File { .. } => Ok(source),
-        AnchorTarget::Symbol { path, name_path } => symbol_text(&source, path, name_path),
-        AnchorTarget::Heading { heading, .. } => heading_text(&source, heading),
-    }
+    Source::new(source).cut(target)
 }
 
-fn symbol_text(source: &str, path: &str, name_path: &str) -> Result<String, AnchorError> {
-    let file = Path::new(path);
-    let has_grammar = crate::ast::detect_language(file)
-        .is_some_and(crate::ast::parser::supports_symbol_extraction);
-    if !has_grammar {
-        return Err(AnchorError::NoGrammar {
-            path: path.to_string(),
+/// The text of one file, ready to cut targets out of: line ends unified once, and the file parsed
+/// at most once however many symbol targets are cut from it. One `Source` serves the targets of
+/// one file.
+pub struct Source {
+    text: String,
+    symbols: std::cell::OnceCell<Result<Vec<SymbolInfo>, String>>,
+    #[cfg(test)]
+    parses: std::cell::Cell<u32>,
+}
+
+impl Source {
+    pub fn new(text: &str) -> Source {
+        Source {
+            text: unify_line_ends(text),
+            symbols: std::cell::OnceCell::new(),
+            #[cfg(test)]
+            parses: std::cell::Cell::new(0),
+        }
+    }
+
+    /// The text of `target` in this file, as [`target_text`] cuts it.
+    pub fn cut(&self, target: &AnchorTarget) -> Result<String, AnchorError> {
+        match target {
+            AnchorTarget::File { .. } => Ok(self.text.clone()),
+            AnchorTarget::Symbol { path, name_path } => self.symbol_text(path, name_path),
+            AnchorTarget::Heading { heading, .. } => heading_text(&self.text, heading),
+        }
+    }
+
+    #[cfg(test)]
+    fn parses(&self) -> u32 {
+        self.parses.get()
+    }
+
+    fn symbol_text(&self, path: &str, name_path: &str) -> Result<String, AnchorError> {
+        let file = Path::new(path);
+        let has_grammar = crate::ast::detect_language(file)
+            .is_some_and(crate::ast::parser::supports_symbol_extraction);
+        if !has_grammar {
+            return Err(AnchorError::NoGrammar {
+                path: path.to_string(),
+            });
+        }
+        let source = self.text.as_str();
+        let parsed = self.symbols.get_or_init(|| {
+            #[cfg(test)]
+            self.parses.set(self.parses.get() + 1);
+            crate::ast::extract_symbols_from_text(source, file).map_err(|e| e.to_string())
         });
-    }
-    let symbols = crate::ast::extract_symbols_from_text(source, file).map_err(|e| {
-        AnchorError::Unparsable {
-            path: path.to_string(),
-            why: e.to_string(),
+        let symbols = match parsed {
+            Ok(symbols) => symbols,
+            Err(why) => {
+                return Err(AnchorError::Unparsable {
+                    path: path.to_string(),
+                    why: why.clone(),
+                })
+            }
+        };
+        let mut found = Vec::new();
+        collect_named(symbols, name_path, &mut found);
+        if found.is_empty() {
+            // `symbols` prints a method of a trait impl as `impl Trait for Type/method`, and the AST
+            // extractor names it `Type/method`: read the printed form as the type it is about.
+            let plain = without_impl_qualifiers(name_path);
+            if plain != name_path {
+                collect_named(symbols, &plain, &mut found);
+            }
         }
-    })?;
-    let mut found = Vec::new();
-    collect_named(&symbols, name_path, &mut found);
-    if found.is_empty() {
-        // `symbols` prints a method of a trait impl as `impl Trait for Type/method`, and the AST
-        // extractor names it `Type/method`: read the printed form as the type it is about.
-        let plain = without_impl_qualifiers(name_path);
-        if plain != name_path {
-            collect_named(&symbols, &plain, &mut found);
+        match found.as_slice() {
+            [] => Err(AnchorError::SymbolNotFound {
+                name_path: name_path.to_string(),
+            }),
+            // `SymbolInfo` lines are 0-indexed and inclusive at both ends.
+            [(start, end)] => Ok(source
+                .lines()
+                .skip(*start as usize)
+                .take(end.saturating_sub(*start) as usize + 1)
+                .collect::<Vec<_>>()
+                .join("\n")),
+            many => Err(AnchorError::SymbolAmbiguous {
+                name_path: name_path.to_string(),
+                lines: many.iter().map(|(start, _)| start + 1).collect(),
+            }),
         }
-    }
-    match found.as_slice() {
-        [] => Err(AnchorError::SymbolNotFound {
-            name_path: name_path.to_string(),
-        }),
-        // `SymbolInfo` lines are 0-indexed and inclusive at both ends.
-        [(start, end)] => Ok(source
-            .lines()
-            .skip(*start as usize)
-            .take(end.saturating_sub(*start) as usize + 1)
-            .collect::<Vec<_>>()
-            .join("\n")),
-        many => Err(AnchorError::SymbolAmbiguous {
-            name_path: name_path.to_string(),
-            lines: many.iter().map(|(start, _)| start + 1).collect(),
-        }),
     }
 }
 
@@ -321,6 +360,25 @@ mod tests {
     use super::*;
 
     const RS: &str = "fn alpha() {\n    1\n}\n\nfn beta() {\n    2\n}\n\nstruct S;\nimpl S {\n    fn new() -> S { S }\n}\n";
+
+    #[test]
+    fn many_symbol_targets_of_one_file_share_one_parse() {
+        let source = Source::new(RS);
+        for (name, body) in [
+            ("alpha", "fn alpha() {\n    1\n}"),
+            ("beta", "fn beta() {\n    2\n}"),
+            ("S/new", "    fn new() -> S { S }"),
+        ] {
+            let t = parse_target(&format!("src/x.rs#{name}")).unwrap();
+            assert_eq!(source.cut(&t).unwrap(), body);
+        }
+        let missing = parse_target("src/x.rs#nope").unwrap();
+        assert!(matches!(
+            source.cut(&missing),
+            Err(AnchorError::SymbolNotFound { .. })
+        ));
+        assert_eq!(source.parses(), 1, "one file is parsed once");
+    }
 
     #[test]
     fn a_change_in_the_anchored_symbol_changes_its_hash_and_a_change_elsewhere_does_not() {

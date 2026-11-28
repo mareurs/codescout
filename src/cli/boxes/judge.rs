@@ -41,7 +41,8 @@ fn holds_judged(loaded: &LoadedCollection) -> bool {
 /// `load_for_box`, so a citation into another folder is followed. A box whose tree holds no
 /// judged entry costs no repository listing: the answer is empty and nothing is read.
 pub fn judge_box(root: &Path, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
-    let hash = memoised(|target| load::hash_in_worktree(root, target));
+    let hasher = load::WorktreeHasher::new(root);
+    let hash = memoised(|target| hasher.hash(target));
     judge_box_with(
         loaded,
         || load::load_for_box(root, std::slice::from_ref(&loaded.dir)),
@@ -147,7 +148,8 @@ pub fn suspects_by_box(
     let Ok(set) = load::load_for_box(root, &dirs) else {
         return BTreeMap::new();
     };
-    let hash = memoised(|target| load::hash_in_worktree(root, target));
+    let hasher = load::WorktreeHasher::new(root);
+    let hash = memoised(|target| hasher.hash(target));
     judged
         .into_iter()
         .map(|loaded| {

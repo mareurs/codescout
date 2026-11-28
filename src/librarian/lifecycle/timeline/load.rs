@@ -15,16 +15,18 @@
 //!
 //! Every file read goes through the read door (`read_door`).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
+use std::rc::Rc;
 
 use anyhow::{anyhow, bail};
 use chrono::NaiveDate;
 
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::{key_of, Key};
-use crate::librarian::lifecycle::anchor::{hash_text, target_text, AnchorTarget};
+use crate::librarian::lifecycle::anchor::{hash_text, AnchorTarget, Source};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
 use crate::librarian::lifecycle::layout::{place, Placement, BOXES_DIR};
@@ -479,22 +481,54 @@ pub enum AnchorState {
 
 /// The hash of `t` in the file as it is on disk now (uncommitted edits included).
 pub fn hash_in_worktree(root: &Path, t: &AnchorTarget) -> AnchorState {
-    let loader = Loader::new(root);
-    let text = match loader.door.text(&root.join(t.path())) {
-        Ok(text) => text,
-        Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            return AnchorState::Gone("file is missing".to_string())
+    WorktreeHasher::new(root).hash(t)
+}
+
+/// [`hash_in_worktree`] for many targets of one judgement: the read door is opened once, and each
+/// file is read and parsed once however many targets cut text out of it. The files are read as
+/// they are on disk when first asked for; a hasher is for one judgement, not a long-lived cache.
+pub struct WorktreeHasher<'r> {
+    root: &'r Path,
+    loader: Loader<'r>,
+    files: RefCell<BTreeMap<String, Result<Rc<Source>, AnchorState>>>,
+}
+
+impl<'r> WorktreeHasher<'r> {
+    pub fn new(root: &'r Path) -> WorktreeHasher<'r> {
+        WorktreeHasher {
+            root,
+            loader: Loader::new(root),
+            files: RefCell::new(BTreeMap::new()),
         }
-        Err(e) => {
-            return AnchorState::Gone(format!(
+    }
+
+    pub fn hash(&self, t: &AnchorTarget) -> AnchorState {
+        let file = self
+            .files
+            .borrow_mut()
+            .entry(t.path().to_string())
+            .or_insert_with(|| self.read(t.path()))
+            .clone();
+        match file {
+            Ok(source) => match source.cut(t) {
+                Ok(cut) => AnchorState::Hash(hash_text(&cut)),
+                Err(e) => AnchorState::Gone(e.to_string()),
+            },
+            Err(gone) => gone,
+        }
+    }
+
+    fn read(&self, path: &str) -> Result<Rc<Source>, AnchorState> {
+        match self.loader.door.text(&self.root.join(path)) {
+            Ok(text) => Ok(Rc::new(Source::new(&text))),
+            Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(AnchorState::Gone("file is missing".to_string()))
+            }
+            Err(e) => Err(AnchorState::Gone(format!(
                 "file cannot be read: {}",
-                loader.reason(&e, t.path())
-            ))
+                self.loader.reason(&e, path)
+            ))),
         }
-    };
-    match target_text(&text, t) {
-        Ok(cut) => AnchorState::Hash(hash_text(&cut)),
-        Err(e) => AnchorState::Gone(e.to_string()),
     }
 }
 
@@ -1029,6 +1063,34 @@ mod tests {
             AnchorState::Hash(hash_text(&target_text("one\nthree\n", &t).unwrap()))
         );
         assert_ne!(edited, AnchorState::Hash(committed));
+    }
+
+    #[test]
+    fn a_worktree_hasher_reads_a_file_once_and_hashes_as_hash_in_worktree_does() {
+        let r = Repo::new();
+        let src = "fn alpha() {\n    1\n}\n\nfn beta() {\n    2\n}\n";
+        r.track("src/x.rs", src);
+        let alpha = AnchorTarget::Symbol {
+            path: "src/x.rs".to_string(),
+            name_path: "alpha".to_string(),
+        };
+        let beta = AnchorTarget::Symbol {
+            path: "src/x.rs".to_string(),
+            name_path: "beta".to_string(),
+        };
+        let gone = AnchorTarget::File {
+            path: "src/none.txt".to_string(),
+        };
+        let hasher = WorktreeHasher::new(r.root());
+        assert_eq!(hasher.hash(&alpha), hash_in_worktree(r.root(), &alpha));
+        assert_eq!(hasher.hash(&gone), hash_in_worktree(r.root(), &gone));
+        // The file is on the hasher's books now: an edit on disk is not read again.
+        r.write("src/x.rs", &src.replace("    2", "    3"));
+        assert_ne!(hash_in_worktree(r.root(), &beta), hasher.hash(&beta));
+        assert_eq!(
+            hasher.hash(&beta),
+            AnchorState::Hash(hash_text(&target_text(src, &beta).unwrap()))
+        );
     }
 
     #[test]

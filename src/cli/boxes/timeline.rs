@@ -651,7 +651,8 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
         }
         let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
         let views = box_views(&set, only.as_ref(), &kinds);
-        let hash = memoised(|target| load::hash_in_worktree(root, target));
+        let hasher = load::WorktreeHasher::new(root);
+        let hash = memoised(|target| hasher.hash(target));
         let boxes = reports(&set, &views, &hash);
         Ok(outcome(
             json,
