@@ -79,7 +79,7 @@
 
 - [ ] **Step 1: Write failing tests.** Handlers: `entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing`; `entry_mode_stores_the_bare_key_of_a_wrapped_one`; `entry_update_refuses_an_unfit_ref_it_sets`; `entry_update_does_not_check_a_ref_it_does_not_set` (a stale `ref` on the entry, a title edit passes); `a_close_and_a_now_are_not_gated`; `promote_into_a_collection_with_ref_fields_is_not_gated` (it files its target with no fields). Real binary, in `tests/cli_box.rs`: `the_real_binary_refuses_a_ref_that_names_no_entry` (exit 2, nothing written, the text names the field and the target collection). MCP: `memory_box_set_refuses_an_unfit_ref_with_the_same_text` (same text as the CLI test).
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- librarian::tools memory::intent` and `scripts/with-slot.sh cargo test --test cli_box -- ref` → FAIL.
-- [ ] **Step 3: Implement.** In `entry_mode`, call `evaluate(root, loaded.schema(), &input.fields)` after the collection loads and before `new_entry`. In `entry_update`, call it with the `Some` values of `extra.fields` (a `None` deletes: skip), after `load_collection_dir` and before `update_entry`, and pass the normalized values on. Confirm by reading that `box_add`, `box_set` and `box_close_with` in `src/memory/intent/boxes.rs` reach these two handlers; name in the report any route that does not.
+- [ ] **Step 3: Implement.** In `entry_mode`, call `evaluate(root, loaded.schema(), &input.fields, &mut Targets::new())` after the collection loads and before `new_entry`. In `entry_update`, call it with the `Some` values of `extra.fields` (a `None` deletes: skip), after `load_collection_dir` and before `update_entry`, and pass the normalized values on. Confirm by reading that `box_add`, `box_set` and `box_close_with` in `src/memory/intent/boxes.rs` reach these two handlers; name in the report any route that does not.
 - [ ] **Step 4: Run** the same commands → PASS.
 - [ ] **Step 5: Commit** `feat(boxes): a write that sets a ref is refused when the ref does not hold`.
 
@@ -90,7 +90,7 @@
 - Test: `tests` module of `check.rs`; `tests/cli_box.rs`
 
 **Interfaces:**
-- Consumes: `refs::{evaluate, schema_problems}`.
+- Consumes: `refs::{evaluate, schema_problems, Targets}`. `Targets` is the caller-owned cache of loaded target collections (`&mut Targets` is the last parameter of both functions): `check` builds one per run and passes it to every call; a write builds one. A `RefProblem` is printed through its `Display` (the `TargetCollection` reason holds problem and remedy), never through a field.
 - Produces: `Findings.refs: Vec<String>` (label `refs`, key `refs` in the JSON); a finding makes `check` exit 1.
 
 - [ ] **Step 1: Write failing tests.** `check_flags_a_ref_whose_target_left_the_allowed_status` (a statistics entry cites a case; the case leaves `labelled`; exit 1, text names entry and field); `check_flags_a_ref_to_a_missing_key`; `check_does_not_read_a_closed_entry`; `check_flags_a_ref_field_whose_to_is_unresolved_or_names_an_undeclared_status` (once per collection, not per entry); `check_on_a_collection_without_a_ref_field_adds_nothing`. Real binary: `the_real_binary_exits_1_when_a_cited_case_is_no_longer_labelled`.
