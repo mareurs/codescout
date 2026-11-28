@@ -1008,3 +1008,22 @@ fn a_collection_readme_keeps_entry_cap_and_anchored_kinds() {
     assert_eq!(schema.shared_anchor_kinds, ["gotcha"], "{text}");
     assert_eq!(schema.judged_kinds, ["law"], "{text}");
 }
+
+#[test]
+fn a_collection_readme_keeps_the_files_contract() {
+    let mut extra = extra_of(serde_json::json!({
+        "lifetime": "ledger",
+        "entry_kinds": ["case"],
+        "statuses": {"new": "open", "labelled": "deferred", "gone": "terminal"},
+        "initial_status": "new"
+    }));
+    extra.insert(
+        "files".into(),
+        serde_json::json!({"case": {"statuses": ["labelled"], "required": ["expected.json"]}}),
+    );
+    let text = collection_readme("Cases", &extra, "").unwrap();
+    assert!(text.contains("files:"), "{text}");
+    let (fm, _) = frontmatter::parse(&text).unwrap();
+    let schema = parse_schema(&fm.unwrap()).unwrap();
+    assert_eq!(schema.files["case"].required, ["expected.json"], "{text}");
+}

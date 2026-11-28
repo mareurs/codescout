@@ -199,6 +199,22 @@ pub struct CollectionSchema {
     pub judged_kinds: Vec<String>,
     /// What the readme says about the order of a listing: `rank`, `sink` and `hints`.
     pub ranking: Ranking,
+    /// The files an entry of a kind must own, keyed by entry kind; empty when the readme has no
+    /// `files` key.
+    pub files: BTreeMap<String, FileContract>,
+}
+
+/// The `files` contract of one entry kind: which files an entry folder must hold.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileContract {
+    /// The statuses the contract binds; empty means every status.
+    pub statuses: Vec<String>,
+    /// File names the entry folder must hold (flat names).
+    pub required: Vec<String>,
+    /// Subset of `required` whose content hash is kept in a hidden file.
+    pub hidden: Vec<String>,
+    /// File name -> JSON Schema path relative to the collection folder.
+    pub schema: BTreeMap<String, String>,
 }
 
 impl CollectionSchema {
@@ -368,9 +384,11 @@ pub const KEY_RANK: &str = "rank";
 pub const KEY_SINK: &str = "sink";
 /// The readme key that maps a status to one short phrase a listing prints for it.
 pub const KEY_HINTS: &str = "hints";
+/// The readme key that maps an entry kind to the files an entry of that kind must own.
+pub const KEY_FILES: &str = "files";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 25] = [
+pub const SCHEMA_KEYS: [&str; 26] = [
     KEY_LIFETIME,
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
@@ -396,6 +414,7 @@ pub const SCHEMA_KEYS: [&str; 25] = [
     KEY_RANK,
     KEY_SINK,
     KEY_HINTS,
+    KEY_FILES,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -642,6 +661,158 @@ fn parse_kind_list(
     kinds
 }
 
+/// A name an entry folder may own: flat, so no `/`, no `\` (sha256sum escapes such names), no
+/// `..` and not empty.
+fn flat_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && !name.contains(['/', '\\']) && !name.contains("..")
+}
+
+/// A path relative to the collection folder: not absolute, no `..` part, not empty.
+fn relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with(['/', '\\'])
+        && !path.split(['/', '\\']).any(|p| p == "..")
+}
+
+/// A list of file names under `what`; each name must be flat. Pushes an error and returns `None`
+/// when the value is no list or a name is not flat.
+fn file_names(v: &Value, what: &str, errs: &mut Vec<SchemaError>) -> Option<Vec<String>> {
+    let Some(items) = v.as_array() else {
+        errs.push(malformed(
+            KEY_FILES,
+            format!("{what} must be a list of file names"),
+        ));
+        return None;
+    };
+    let mut out = Vec::new();
+    let mut ok = true;
+    for item in items {
+        match item.as_str().map(str::trim) {
+            Some(n) if flat_name(n) => out.push(n.to_string()),
+            _ => {
+                ok = false;
+                errs.push(malformed(
+                    KEY_FILES,
+                    format!(
+                        "{what} holds {item}, which is not a file name (flat: not empty, no `/`, no `\\`, no `..`)"
+                    ),
+                ));
+            }
+        }
+    }
+    ok.then_some(out)
+}
+
+/// The `files` contract: a map from a declared entry kind to the files an entry of that kind owns.
+/// Absent is empty. `declared_kinds` and `declared_statuses` are `None` when `entry_kinds` or
+/// `statuses` is itself malformed, which is reported on its own.
+fn parse_files(
+    fm: &Frontmatter,
+    declared_kinds: Option<&[String]>,
+    declared_statuses: Option<&[String]>,
+    errs: &mut Vec<SchemaError>,
+) -> BTreeMap<String, FileContract> {
+    let mut out = BTreeMap::new();
+    let Some(v) = present(fm, KEY_FILES) else {
+        return out;
+    };
+    let Some(map) = v.as_object() else {
+        errs.push(malformed(
+            KEY_FILES,
+            "`files` must map an entry kind to its contract",
+        ));
+        return out;
+    };
+    for (kind, body) in map {
+        if declared_kinds.is_some_and(|d| !d.contains(kind)) {
+            errs.push(malformed(
+                KEY_FILES,
+                format!("{kind} is not among the declared entry kinds"),
+            ));
+        }
+        let Some(body) = body.as_object() else {
+            errs.push(malformed(
+                KEY_FILES,
+                format!("the contract of {kind} must be a map with `required`"),
+            ));
+            continue;
+        };
+        let mut contract = FileContract::default();
+        if let Some(sv) = body.get("statuses").filter(|v| !v.is_null()) {
+            if let Some(names) = string_list(sv, KEY_FILES, &format!("{kind} `statuses`"), errs) {
+                if let Some(declared) = declared_statuses {
+                    for s in names.iter().filter(|s| !declared.contains(s)) {
+                        errs.push(malformed(
+                            KEY_FILES,
+                            format!("{kind}: status {s} is not among the declared statuses"),
+                        ));
+                    }
+                }
+                contract.statuses = names;
+            }
+        }
+        match body.get("required").filter(|v| !v.is_null()) {
+            None => errs.push(malformed(
+                KEY_FILES,
+                format!("{kind} needs `required`, a non-empty list of file names"),
+            )),
+            Some(rv) => {
+                if let Some(names) = file_names(rv, &format!("{kind} `required`"), errs) {
+                    if names.is_empty() {
+                        errs.push(malformed(
+                            KEY_FILES,
+                            format!("{kind} `required` must not be empty"),
+                        ));
+                    }
+                    contract.required = names;
+                }
+            }
+        }
+        if let Some(hv) = body.get("hidden").filter(|v| !v.is_null()) {
+            if let Some(names) = file_names(hv, &format!("{kind} `hidden`"), errs) {
+                for n in names.iter().filter(|n| !contract.required.contains(n)) {
+                    errs.push(malformed(
+                        KEY_FILES,
+                        format!("{kind}: hidden file {n} is not in `required`"),
+                    ));
+                }
+                contract.hidden = names;
+            }
+        }
+        if let Some(sv) = body.get("schema").filter(|v| !v.is_null()) {
+            match sv.as_object() {
+                None => errs.push(malformed(
+                    KEY_FILES,
+                    format!("{kind} `schema` must map a file name to a schema path"),
+                )),
+                Some(m) => {
+                    for (name, path) in m {
+                        if !contract.required.contains(name) {
+                            errs.push(malformed(
+                                KEY_FILES,
+                                format!("{kind}: schema file {name} is not in `required`"),
+                            ));
+                        }
+                        match path.as_str().map(str::trim).filter(|p| relative_path(p)) {
+                            Some(p) => {
+                                contract.schema.insert(name.clone(), p.to_string());
+                            }
+                            None => errs.push(malformed(
+                                KEY_FILES,
+                                format!(
+                                    "{kind}: schema path of {name} must be relative to the collection folder (no leading `/`, no `..`)"
+                                ),
+                            )),
+                        }
+                    }
+                }
+            }
+        }
+        out.insert(kind.clone(), contract);
+    }
+    out
+}
+
 /// `rank`, `sink` and `hints`: absent is empty. `rank` names declared enum fields, `sink` and the
 /// keys of `hints` name declared statuses (`declared` is `None` when `statuses` is itself
 /// malformed, which is reported on its own), and a hint is a non-empty one-line string.
@@ -858,6 +1029,12 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         statuses.as_ref().map(|(declared, _)| declared.as_slice()),
         &mut errs,
     );
+    let files = parse_files(
+        fm,
+        entry_kinds.as_deref(),
+        statuses.as_ref().map(|(declared, _)| declared.as_slice()),
+        &mut errs,
+    );
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -904,6 +1081,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             shared_anchor_kinds,
             judged_kinds,
             ranking,
+            files,
         }),
         _ => Err(errs),
     }
@@ -1015,9 +1193,107 @@ mod tests {
         }
     }
 
+    const CASES: &str = "title: Cases\nlifetime: ledger\nentry_kinds: [case]\nstatuses: {new: open, labelled: deferred, gone: terminal}\ninitial_status: new\n";
+
+    fn cases(files: &str) -> Result<CollectionSchema, Vec<SchemaError>> {
+        parse_schema(&fm(&format!("{CASES}{files}")))
+    }
+
+    fn files_error(files: &str, cause: &str) {
+        let errs = cases(files).unwrap_err();
+        assert!(
+            errs.iter().any(|e| matches!(e,
+                SchemaError::Malformed { key: "files", detail } if detail.contains(cause))),
+            "{files:?} should be refused naming {cause:?}: {errs:?}"
+        );
+    }
+
     #[test]
-    fn schema_keys_has_twenty_five_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 25);
+    fn schema_keys_hold_files_and_collection_readme_keeps_it() {
+        assert_eq!(SCHEMA_KEYS.len(), 26);
+        assert_eq!(SCHEMA_KEYS[25], "files");
+        assert_eq!(KEY_FILES, "files");
+    }
+
+    #[test]
+    fn files_contract_parses() {
+        let s = cases("files:\n  case:\n    statuses: [labelled]\n    required: [html_texts.json, expected.json]\n    hidden: [html_texts.json, expected.json]\n    schema:\n      expected.json: scripts/expected.schema.json\n").unwrap();
+        let c = &s.files["case"];
+        assert_eq!(c.statuses, ["labelled"]);
+        assert_eq!(c.required, ["html_texts.json", "expected.json"]);
+        assert_eq!(c.hidden, ["html_texts.json", "expected.json"]);
+        assert_eq!(
+            c.schema.get("expected.json").map(String::as_str),
+            Some("scripts/expected.schema.json")
+        );
+        assert_eq!(s.files.len(), 1);
+    }
+
+    #[test]
+    fn files_absent_is_empty_map() {
+        assert!(cases("").unwrap().files.is_empty());
+        let s = cases("files:\n  case:\n    required: [a.json]\n").unwrap();
+        assert!(s.files["case"].statuses.is_empty());
+        assert!(s.files["case"].hidden.is_empty());
+        assert!(s.files["case"].schema.is_empty());
+    }
+
+    #[test]
+    fn files_refuses_a_kind_that_entry_kinds_does_not_declare() {
+        files_error("files:\n  other:\n    required: [a.json]\n", "other");
+    }
+
+    #[test]
+    fn files_refuses_an_undeclared_status() {
+        files_error(
+            "files:\n  case:\n    statuses: [nope]\n    required: [a.json]\n",
+            "nope",
+        );
+    }
+
+    #[test]
+    fn files_refuses_a_name_that_is_not_flat() {
+        for name in ["a/b.json", "..", "\"\"", "a\\\\b.json", "x..y/z"] {
+            files_error(
+                &format!("files:\n  case:\n    required: [{name}]\n"),
+                "file name",
+            );
+        }
+    }
+
+    #[test]
+    fn files_refuses_hidden_or_schema_names_outside_required() {
+        files_error(
+            "files:\n  case:\n    required: [a.json]\n    hidden: [b.json]\n",
+            "b.json",
+        );
+        files_error(
+            "files:\n  case:\n    required: [a.json]\n    schema:\n      b.json: s/b.json\n",
+            "b.json",
+        );
+    }
+
+    #[test]
+    fn files_refuses_a_schema_path_that_is_absolute_or_climbs() {
+        for path in ["/etc/s.json", "../s.json", "a/../s.json"] {
+            files_error(
+                &format!(
+                    "files:\n  case:\n    required: [a.json]\n    schema:\n      a.json: {path}\n"
+                ),
+                "schema path",
+            );
+        }
+    }
+
+    #[test]
+    fn files_refuses_required_missing_or_empty() {
+        files_error("files:\n  case:\n    statuses: [labelled]\n", "required");
+        files_error("files:\n  case:\n    required: []\n", "required");
+    }
+
+    #[test]
+    fn schema_keys_has_twenty_six_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 26);
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
         assert_eq!(SCHEMA_KEYS[8], "ended");
         assert_eq!(SCHEMA_KEYS[13], "commit");
