@@ -275,6 +275,18 @@ pub(crate) async fn file_entry_in(
     if !clashes.is_empty() {
         return Err(NearDuplicate { matches: clashes }.into());
     }
+    let title = format!("{:?}", entry.title);
+    let write = StatusWrite {
+        box_key: &bx.key,
+        verb: "add",
+        dir: &bx.collection_dir,
+        entry: &title,
+        entry_key: None,
+        kind: &kind,
+        status: entry.status.unwrap_or(&bx.schema.initial_status),
+    };
+    gate_status(door.root(), &bx.schema, &write, ctx.planned)
+        .map_err(|r| refuse(r.reason, r.hint.unwrap_or_default()))?;
     let mut created = match bx.entry_cap {
         Some(cap) if entry.body.trim().len() > cap as usize => {
             file_split(door, &bx, &kind, entry, cap, &live).await?
@@ -305,6 +317,9 @@ pub(crate) struct AddContext<'a> {
     /// The keys of live entries the caller declares different from the new one: an anchor that one of
     /// them holds is not a duplicate.
     pub(crate) distinct_from: &'a [String],
+    /// The files the add puts in the entry's folder that the entry does not hold yet (the command
+    /// line's `--attach`; `promote`, the files it moves to the target). The file contract counts them.
+    pub(crate) planned: &'a [PlannedFile],
 }
 
 /// A live entry that holds an anchor of the new entry: its key, its title and the anchors it holds
@@ -3162,6 +3177,7 @@ mod tests {
         let ctx = AddContext {
             anchors: &anchors,
             distinct_from: &distinct_from,
+            ..AddContext::default()
         };
         file_entry_in(&door(fx).await, "notes", &entry, &ctx).await
     }
@@ -3330,6 +3346,7 @@ mod tests {
         let ctx = AddContext {
             anchors: &anchors,
             distinct_from: &[],
+            ..AddContext::default()
         };
         file_entry_in(&door(fx).await, "notes", &entry, &ctx).await
     }

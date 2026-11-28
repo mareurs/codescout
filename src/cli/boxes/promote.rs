@@ -54,8 +54,8 @@ use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve a
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::{CollectionSchema, FileContract, StatusClass};
 use crate::memory::intent::boxes::{
-    box_close_with, box_rewrite, file_entry, linked_worktree, DocDoor, LinkedWorktree,
-    LiveDuplicate, NewBoxEntry,
+    box_close_with, box_rewrite, file_entry_in, linked_worktree, AddContext, DocDoor,
+    LinkedWorktree, LiveDuplicate, NewBoxEntry,
 };
 use crate::util::text::shell_quote;
 
@@ -557,6 +557,11 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     };
     gate(root, &source.schema, &write, &[])?;
     let files = entry_files(root, parent_of(&source.rel), &source.key);
+    // The target is filed in its initial status: its contract is asked before `.gitignore` changes.
+    let target_files = match &args.target {
+        Target::Box(to) => target_planned(root, to, args, &source, &files)?,
+        Target::File(_) => Vec::new(),
+    };
     let gitignore = match &args.target {
         Target::Box(to) => {
             committed_ready(root, to, &source, &files)?;
@@ -564,7 +569,7 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
         }
         Target::File(_) => false,
     };
-    deliver(door, key, args, source, files, gitignore)
+    deliver(door, key, args, source, files, &target_files, gitignore)
         .await
         .map_err(|stop| {
             stop.map(|r| with_gitignore_note(r, key, gitignore, gitignore_dirty(root, gitignore)))
@@ -600,6 +605,44 @@ fn moved_files_as_planned(
             })
         })
         .collect()
+}
+
+/// The file contract of the target box, asked before anything is filed or moved: the entry is filed in
+/// the `initial_status` of the target readme, and a kind whose contract binds that status takes it only
+/// with the files it requires. The files of the source count, as they will stand under the target
+/// ([`moved_files_as_planned`], by the contract of the target kind). Answers those files, which the
+/// filing counts again at its seam. A target box that cannot be read, or a kind that is not settled, is
+/// left to the filing, which words its refusal.
+fn target_planned(
+    root: &Path,
+    to: &str,
+    args: &PromoteArgs,
+    source: &Source,
+    files: &[EntryFile],
+) -> Result<Vec<PlannedFile>, Refusal> {
+    let Ok(target) = load_collection_lenient(root, to) else {
+        return Ok(Vec::new());
+    };
+    let schema = target.schema();
+    let kind = match (args.kind.as_deref(), schema.entry_kinds.as_slice()) {
+        (Some(kind), _) => kind,
+        (None, [only]) => only.as_str(),
+        (None, _) => return Ok(Vec::new()),
+    };
+    let planned =
+        moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));
+    let title = format!("{:?}", args.title.as_deref().unwrap_or(&source.title));
+    let write = StatusWrite {
+        box_key: to,
+        verb: "add",
+        dir: &target.dir,
+        entry: &title,
+        entry_key: None,
+        kind,
+        status: &schema.initial_status,
+    };
+    gate(root, schema, &write, &planned)?;
+    Ok(planned)
 }
 
 /// The folder of the repo-relative file `rel`.
@@ -715,6 +758,7 @@ async fn deliver(
     args: &PromoteArgs,
     source: Source,
     files: Vec<EntryFile>,
+    target_files: &[PlannedFile],
     gitignore: bool,
 ) -> Result<Done, Stop> {
     let root = door.root();
@@ -734,7 +778,11 @@ async fn deliver(
                 fields: None,
                 tags: &[],
             };
-            let (created, used) = match file_entry(door, to, &new).await {
+            let ctx = AddContext {
+                planned: target_files,
+                ..AddContext::default()
+            };
+            let (created, used) = match file_entry_in(door, to, &new, &ctx).await {
                 Ok(created) => (created, title.to_string()),
                 Err(e) => {
                     let refusal = target_refused(e, args, &source, root, key, to);
@@ -746,7 +794,7 @@ async fn deliver(
                         title: &retitled,
                         ..new
                     };
-                    let created = file_entry(door, to, &again)
+                    let created = file_entry_in(door, to, &again, &ctx)
                         .await
                         .map_err(|e| target_refused(e, args, &source, root, key, to))?;
                     notes.push(format!(
@@ -1827,6 +1875,72 @@ mod tests {
             "b.pdf"
         );
         assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+    }
+
+    /// The readme of the target box `t` with a contract on `lesson`: it requires `required` and binds
+    /// every status, the `open` the target is filed in among them.
+    fn contract_readme_t(r: &Repo, required: &str) {
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            &format!(
+                "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\nfiles:\n  lesson:\n    required: [{required}]\n    hidden: []\n---\nThe readme body.\n"
+            ),
+        );
+    }
+
+    /// The target is filed in its initial status, which its contract binds: the files that move with
+    /// the entry count, at the pre-flight and at the seam of the filing.
+    // mutation: pass no planned files to the `file_entry_in` calls of `deliver`.
+    #[tokio::test]
+    async fn promote_into_a_target_whose_contract_the_moved_files_keep_files_and_moves_them() {
+        let r = boxes();
+        contract_readme_t(&r, "a.py");
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &["a.py"], &[]);
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+    }
+
+    /// A target contract that requires a file the source lacks: refused before anything is filed or
+    /// moved, naming the file.
+    // mutation: remove the target pre-flight of `steps`.
+    #[tokio::test]
+    async fn promote_into_a_target_whose_contract_the_source_files_break_is_refused_and_writes_nothing(
+    ) {
+        let r = boxes();
+        contract_readme_t(&r, "scan.pdf");
+        // A local file makes the filing prepare `.gitignore`: the pre-flight comes before that.
+        with_files(&r, &["a.py"], &["b.pdf"]);
+        let before = text_of(&r, SRC);
+        let target_before = files_of(&r, "t");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("scan.pdf"),
+            "the refusal names the file: {out:?}"
+        );
+        assert!(
+            !r.path().join(".gitignore").exists(),
+            "`.gitignore` is not touched by a refused promotion"
+        );
+        assert_eq!(files_of(&r, "t"), target_before, "no target was filed");
+        assert!(!r.path().join(format!("{T_DIR}/files")).exists());
+        assert_eq!(door.actions(), Vec::<String>::new(), "no door call at all");
+        assert_eq!(text_of(&r, SRC), before, "the source is byte identical");
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/a.py")),
+            "a.py",
+            "its files folder is as it was"
+        );
     }
 
     /// `evaluate` reads the side of a file that the contract names. A stray copy of a committed name

@@ -29,6 +29,7 @@ use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::anchor::{prepare, Anchor};
 use crate::librarian::lifecycle::collection::load_collection_dir;
 use crate::librarian::lifecycle::entry::parse_entry;
+use crate::librarian::lifecycle::file_contract::PlannedFile;
 use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::timeline::in_force;
 use crate::librarian::lifecycle::timeline::load::{
@@ -718,6 +719,7 @@ pub(crate) async fn file_decision(
     entry: &NewBoxEntry<'_>,
     anchors: &[String],
     distinct_from: &[String],
+    planned: &[PlannedFile],
 ) -> Result<Value> {
     let declared = box_declarations(door, box_key).await?;
     let kind = match (entry.kind, declared.entry_kinds.as_slice()) {
@@ -753,6 +755,7 @@ pub(crate) async fn file_decision(
     let ctx = super::boxes::AddContext {
         anchors,
         distinct_from,
+        planned,
     };
     let mut created = super::boxes::file_entry_in(door, box_key, entry, &ctx).await?;
     if !hashed.is_empty() {
@@ -1477,6 +1480,7 @@ mod tests {
             },
             &[ALPHA_TARGET.to_string()],
             &[],
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("file {title}: {e:#}"));
@@ -2082,9 +2086,16 @@ mod tests {
                 kind,
                 ..new_entry("A finding with an anchor", "Seen.\n")
             };
-            let err = file_decision(&door, box_key, &entry, &[ALPHA_TARGET.to_string()], &[])
-                .await
-                .expect_err("an anchor is for a decision");
+            let err = file_decision(
+                &door,
+                box_key,
+                &entry,
+                &[ALPHA_TARGET.to_string()],
+                &[],
+                &[],
+            )
+            .await
+            .expect_err("an anchor is for a decision");
             let text = refusal_text(&err);
             assert!(
                 text.contains("`finding`") && text.contains("`decision`"),
@@ -2098,6 +2109,7 @@ mod tests {
             "a",
             &new_entry("No kind", "x\n"),
             &[ALPHA_TARGET.to_string()],
+            &[],
             &[],
         )
         .await
@@ -2126,7 +2138,7 @@ mod tests {
             kind: Some("law"),
             ..new_entry("A law with an anchor", "Never.\n")
         };
-        let filed = file_decision(&door, "l", &law, &[ALPHA_TARGET.to_string()], &[])
+        let filed = file_decision(&door, "l", &law, &[ALPHA_TARGET.to_string()], &[], &[])
             .await
             .unwrap();
         assert_eq!(filed["anchors"], json!(1), "{filed}");
@@ -2148,7 +2160,7 @@ mod tests {
             kind: Some("decision"),
             ..new_entry("A decision with an anchor", "We chose.\n")
         };
-        let err = file_decision(&door, "l", &decision, &[ALPHA_TARGET.to_string()], &[])
+        let err = file_decision(&door, "l", &decision, &[ALPHA_TARGET.to_string()], &[], &[])
             .await
             .unwrap_err();
         let text = refusal_text(&err);
@@ -2171,7 +2183,7 @@ mod tests {
             ..new_entry("Lean on alpha too", "Also alpha.\n")
         };
 
-        let err = file_decision(&door, "a", &second, &[ALPHA_TARGET.to_string()], &[])
+        let err = file_decision(&door, "a", &second, &[ALPHA_TARGET.to_string()], &[], &[])
             .await
             .unwrap_err();
         let near = err
@@ -2186,6 +2198,7 @@ mod tests {
             &second,
             &[ALPHA_TARGET.to_string()],
             std::slice::from_ref(&first),
+            &[],
         )
         .await
         .unwrap();

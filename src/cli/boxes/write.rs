@@ -1077,6 +1077,8 @@ async fn file(
     }
     // The file contract of the readme: a status it binds is set only on an entry that keeps it,
     // the files of `--attach` counted. Asked before `.gitignore` changes, so a refusal writes nothing.
+    // The seam in `file_entry_in` asks again and gets the same list.
+    let planned = super::contract::planned_files(&entry.attach, entry.hidden);
     if let (Some((dir, schema, _)), Some(kind)) = (&plan, kind.as_deref()) {
         let title = format!("{:?}", entry.title);
         let write = super::contract::StatusWrite {
@@ -1088,7 +1090,6 @@ async fn file(
             kind,
             status: entry.status.as_deref().unwrap_or(&schema.initial_status),
         };
-        let planned = super::contract::planned_files(&entry.attach, entry.hidden);
         if let Err(r) = super::contract::gate(root, schema, &write, &planned) {
             return refused(json, &r);
         }
@@ -1144,10 +1145,19 @@ async fn file(
         let ctx = AddContext {
             anchors: &[],
             distinct_from: &entry.distinct_from,
+            planned: &planned,
         };
         file_entry_in(door, key, &new, &ctx).await
     } else {
-        file_decision(door, key, &new, &entry.anchors, &entry.distinct_from).await
+        file_decision(
+            door,
+            key,
+            &new,
+            &entry.anchors,
+            &entry.distinct_from,
+            &planned,
+        )
+        .await
     };
     let created = match filed {
         Ok(created) => created,
@@ -4234,6 +4244,99 @@ mod tests {
         assert!(!r.path().join(".gitignore").exists(), "no .gitignore line");
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
         assert_eq!(files_of_box_k(&r), before, "nothing is written");
+    }
+
+    // mutation: remove the gate from `file_entry_in`.
+    #[tokio::test]
+    async fn box_add_of_a_kind_whose_contract_binds_the_initial_status_is_refused() {
+        let r = contract_box_k();
+        r.write(K_README, &contract_readme(""));
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+        let entry = NewBoxEntry {
+            kind: Some("finding"),
+            title: "Case one",
+            body: "body\n",
+            status: None,
+            fields: None,
+            tags: &[],
+        };
+        let err = file_entry_in(&door, "k", &entry, &AddContext::default())
+            .await
+            .expect_err("an add that breaks the contract is refused");
+        let re = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
+        let text = format!("{}\n{}", re.message, re.hint().unwrap_or_default());
+        assert!(
+            text.contains("add `--attach input.html --hidden` to this call"),
+            "{text}"
+        );
+        assert!(
+            door.calls().iter().all(|c| c["action"] != "create"),
+            "no create call: {:?}",
+            door.calls()
+        );
+        assert_eq!(files_of_box_k(&r), before, "no file is created");
+    }
+
+    #[tokio::test]
+    async fn box_add_of_a_kind_without_a_contract_is_unchanged() {
+        let r = box_k(&["finding"], false);
+        let door = FakeDoor::new(&r);
+        let entry = NewBoxEntry {
+            kind: Some("finding"),
+            title: "Case one",
+            body: "body\n",
+            status: None,
+            fields: None,
+            tags: &[],
+        };
+        let filed = file_entry_in(&door, "k", &entry, &AddContext::default()).await;
+        assert!(filed.is_ok(), "{filed:?}");
+        assert_eq!(create_call(&door)["status"], serde_json::Value::Null);
+    }
+
+    // The seam receives the `planned` list of the CLI, so the files that `--attach` supplies count.
+    // mutation: pass no planned files from `file` to `file_entry_in` (or ignore them there).
+    #[tokio::test]
+    async fn add_with_the_attach_that_supplies_the_file_passes_at_the_seam() {
+        let r = contract_box_k();
+        r.write(K_README, &contract_readme(""));
+        r.write(".gitignore", ".hidden/\n");
+        committed(&r);
+        let d = tempfile::tempdir().unwrap();
+        let input = d.path().join("input.html");
+        let expected = d.path().join("expected.json");
+        std::fs::write(&input, "<p>x</p>").unwrap();
+        std::fs::write(&expected, "{}").unwrap();
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                input.to_str().unwrap(),
+                "--attach",
+                expected.to_str().unwrap(),
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        for name in ["input.html", "expected.json"] {
+            assert!(
+                r.path().join(k_file(".hidden", CACHE_KEY, name)).is_file(),
+                "{name}: {}",
+                out.stdout
+            );
+        }
     }
 
     // mutation: check the sources after the entry is filed.
