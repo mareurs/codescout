@@ -44,7 +44,7 @@ use crate::librarian::lifecycle::layout::{old_layout, OLD_LAYOUT, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::CollectionSchema;
 use crate::librarian::read_door::{ReadDoor, ReadError};
 use crate::librarian::tracker_migration::check::{
-    check_migration, CheckFinding, CheckInput, CheckReport,
+    check_migration, same_entry, CheckFinding, CheckInput, CheckReport,
 };
 use crate::librarian::tracker_migration::dates::blame_dates;
 use crate::librarian::tracker_migration::inventory::{
@@ -1682,13 +1682,16 @@ fn check_run(req: &CheckRequest<'_>, cwd: &Path, today: NaiveDate) -> Result<Che
         .collect();
     let mut collection_files = BTreeMap::new();
     files_under(&git_root, &plan.target_dir, &door, &mut collection_files)?;
+    // The `scripts/` folder holds the verbs of a box: it is not an entry, as `box check` reads it.
+    let scripts = format!("{}/scripts/", plan.target_dir);
+    collection_files.retain(|path, _| !path.starts_with(&scripts));
     let unchanged_at_head: BTreeSet<String> = collection_files
         .iter()
         .filter(|(path, text)| {
             blob_text(&repo, &commit, path)
                 .ok()
                 .flatten()
-                .is_some_and(|at_head| same_text(&at_head, text))
+                .is_some_and(|at_head| same_entry(&at_head, text))
         })
         .map(|(path, _)| path.clone())
         .collect();

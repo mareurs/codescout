@@ -40,7 +40,8 @@ pub struct CheckInput<'a> {
     /// The sources and, with `sidecar = retire`, their sidecars that are still on disk. The CLI
     /// derives these paths from the mapping, not from `plan.deletes`.
     pub still_present: &'a BTreeSet<String>,
-    /// The files of `collection_files` whose disk text equals their text at `HEAD`. In
+    /// The files of `collection_files` that are the same entry as at `HEAD` ([`same_entry`]: the
+    /// text is equal, or only a citation changed and the first heading is the same). In
     /// `existing` mode (`plan.readme_path` is `None`) such a file is an entry the collection had
     /// before this run, and not an extra file.
     pub unchanged_at_head: &'a BTreeSet<String>,
@@ -317,6 +318,15 @@ fn is_readme(target_dir: &str, path: &str) -> bool {
 
 fn is_markdown(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".md")
+}
+
+/// Whether a file on disk is the same entry as its text at `HEAD`: the texts are equal, or the
+/// first heading carries the same token. `apply` rewrites a citation inside an older entry of an
+/// existing collection and touches nothing else there, so a changed older entry keeps its heading.
+pub fn same_entry(at_head: &str, on_disk: &str) -> bool {
+    at_head.replace("\r\n", "\n") == on_disk.replace("\r\n", "\n")
+        || first_heading_token(at_head)
+            .is_some_and(|token| first_heading_token(on_disk).as_deref() == Some(token.as_str()))
 }
 
 /// The token of the first heading of a file's body (after its frontmatter).
@@ -1409,6 +1419,21 @@ Body three.
                 CheckFinding::EntryMissing(F1.into())
             ]
         );
+    }
+
+    /// `same_entry` accepts equal texts (CRLF or LF) and a changed body under the same first
+    /// heading token, and refuses another token or a file with no heading. Breaks if a changed
+    /// heading or a headless file reads as the same entry.
+    #[test]
+    fn same_entry_compares_text_then_the_first_heading_token() {
+        let at_head = "## F-7 — Older\n\nBody.\n";
+        assert!(same_entry(at_head, "## F-7 — Older\r\n\r\nBody.\r\n"));
+        assert!(same_entry(
+            at_head,
+            "## F-7 — Older\n\nBody.\nSee [[x:F-3]].\n"
+        ));
+        assert!(!same_entry(at_head, "## F-8 — Older\n\nBody.\n"));
+        assert!(!same_entry("No heading.\n", "No heading, changed.\n"));
     }
 
     /// In `existing` mode an entry the collection had before the run, unchanged since HEAD, is

@@ -1184,6 +1184,77 @@ async fn migrated() -> Work {
     w
 }
 
+/// The repository after a first apply, then a late record F-3 merged in and applied in existing
+/// mode, the working tree uncommitted: the state in which `check` runs for a second tracker.
+async fn migrated_then_late_applied() -> Work {
+    let w = migrated().await;
+    write_files(&w.root, &[(X, &format!("{X_TRACKER}{LATE}"))]);
+    commit_all(&w.repo, at(2026, 9, 5));
+    let out = run_apply(&w, EXISTING, true).await;
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    w
+}
+
+/// The `scripts/` folder of an existing collection holds the verbs of a box, and `check` does
+/// not read it as an entry (`box check` does not). The control is a stray markdown file beside
+/// them, which still blocks. Breaks if `check` lists a script as a file the plan writes no entry
+/// for, or if the skip reaches a file outside `scripts/`.
+#[tokio::test]
+async fn check_skips_the_scripts_folder_of_an_existing_collection() {
+    let w = migrated_then_late_applied().await;
+    let dir = "docs/boxes/quality/x";
+    write_files(
+        &w.root,
+        &[
+            (&format!("{dir}/scripts/check.py"), "print('ok')\n"),
+            (&format!("{dir}/scripts/tests/test_check.py"), "pass\n"),
+        ],
+    );
+    let out = run_check(&w, EXISTING, true);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    write_files(&w.root, &[(&format!("{dir}/stray.md"), "# Stray\n")]);
+    let out = run_check(&w, EXISTING, true);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(
+        blocking_of(&out)
+            .iter()
+            .any(|f| f.contains("stray.md") && f.contains("plan writes no entry")),
+        "{}",
+        out.stdout
+    );
+}
+
+/// An older entry of an existing collection that the run touched only to rewrite a citation is
+/// not a blocking finding: its first heading is still the one it had at HEAD. A different first
+/// heading on the same file still blocks. Breaks if `check` reads a changed older entry as extra
+/// whatever changed in it, or lets a new heading pass.
+#[tokio::test]
+async fn check_accepts_an_older_entry_that_only_a_citation_changed() {
+    // An older entry of the collection that the second source does not hold (G-1), committed
+    // before the run, as the entries of the first Pika tracker were.
+    let w = migrated().await;
+    let older = "docs/boxes/quality/x/2026-07-01-older-thing.md";
+    let text = read(&w, F1_PATH)
+        .replace("F-1", "G-1")
+        .replace("First thing", "Older thing");
+    write_files(&w.root, &[(older, &text)]);
+    commit_all(&w.repo, at(2026, 9, 2));
+    write_files(&w.root, &[(X, &format!("{X_TRACKER}{LATE}"))]);
+    commit_all(&w.repo, at(2026, 9, 5));
+    let out = run_apply(&w, EXISTING, true).await;
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    write_files(
+        &w.root,
+        &[(older, &format!("{text}\nSee [[quality-x:F-3]].\n"))],
+    );
+    let out = run_check(&w, EXISTING, true);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let renamed = text.replace("G-1", "G-9");
+    write_files(&w.root, &[(older, &renamed)]);
+    let out = run_check(&w, EXISTING, true);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+}
+
 /// The flat file comes back with F-3 appended, in a merge committed on 2026-09-05. Apply in
 /// existing mode writes F-3 only (its lines were last changed on 2026-09-05, so that is its
 /// created date), leaves F-1 as it is, and deletes the file again. Breaks if existing
