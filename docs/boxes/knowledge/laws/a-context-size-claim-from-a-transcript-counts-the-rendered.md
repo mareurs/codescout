@@ -1,0 +1,19 @@
+---
+kind: entry
+status: new
+title: A context-size claim from a transcript counts the rendered side, drops api-request-* rows and states its window
+anchors:
+- docs/PROBES.md sha256:2b07f370a96d2db355a9abb4483edb971f0855d36518c2adef9ca218864534ed
+created: 2026-11-28
+entry_kind: law
+log:
+- '2026-11-28 new created codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
+---
+
+**A context-size claim from a transcript counts the `rendered` side, drops `api-request-*` rows and states its window.**
+An attachment row stores its text twice: `attachment` holds it and `rendered` holds the model-visible form. Count `rendered`. Rows of type `api-request-blob` and `api-request-shape` are logging copies of the prompt, not model context: exclude them. Model-visible hook text is in attachment rows of `attachment.type == "hook_additional_context"`; a `hook_success` row keeps its text in `stdout` and has no `rendered`. State the row window of the count, and count a session id once when it appears in several profile directories.
+
+Measured (session 9e5f6732, 2026-11-26): an `invoked_skills` attachment read 191 KB and is 95 KB. A line-dedup found 94,750 redundant chars, and 1,372 once the `api-request-*` rows were excluded.
+
+Source: friction `2026-11-26-transcript-size-counts-mislead-attachment-rows-store-their` in `quality/frictions`.
