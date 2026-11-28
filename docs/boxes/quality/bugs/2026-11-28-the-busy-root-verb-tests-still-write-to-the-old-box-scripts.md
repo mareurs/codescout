@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The busy root-verb tests still write to the old box scripts directory
 anchors:
 - src/cli/boxes/run_verb.rs sha256:bf0d6553e28438a9bdba32311fb6cf0629304457bd84345d7a0037ef9c57d5a5
+closed: 2026-11-28
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> landed codescout:anonymous'
+- '2026-11-28 landed -> fixed codescout:anonymous'
 status_since: 2026-11-28
 ---
 
@@ -42,3 +45,12 @@ Existing retry tests cover both success after a writer closes and the bounded bu
 ## Resume
 
 Run the two fixture consumers and rerun the full gate before fast-forward.
+
+## Fix provenance
+
+- **SHA:** `c1c85439094fdd92bc269199db2e62170aa612ae` (`experiments`)
+- **patch-id:** `8c340d948b84da898f7db3c9dc282c57f8b7d981`
+
+## Closed
+
+The shared fixture creates the root scripts directory and writes its test verb in the location used by the migrated dispatcher. Both retry tests passed in the targeted run and in both Rust lanes of the full integration gate. Fast-forwarded into experiments at c1c85439094fdd92bc269199db2e62170aa612ae.
