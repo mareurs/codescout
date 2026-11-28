@@ -242,6 +242,15 @@ staging_op() {
 patch_paths() {
     [ -f "$1" ] || return 0
     awk '
+        # A pure rename (100% similarity) has no `---`/`+++` lines, only these two. Anchored at
+        # column 0, so a diff of a diff, whose content lines start with +, - or a space, cannot
+        # name a path the invocation never touched.
+        /^rename from / || /^rename to / {
+            p = $0
+            sub(/^rename (from|to) /, "", p)
+            if (p != "") print p
+            next
+        }
         /^--- a\// || /^\+\+\+ b\// {
             p = substr($0, 5)
             sub(/\t.*$/, "", p)

@@ -793,6 +793,21 @@ git reset -q --hard > /dev/null 2>&1
 CLAUDE_CODE_SESSION_ID="$A" git apply --cached del.patch
 eq "a deletion patch (+++ /dev/null) is claimed" "$(owner_of doomed.txt)" "$A"
 
+# Pure rename patch: a 100%-similarity rename has NO `---`/`+++` lines, only `rename from` and
+# `rename to`, so the paths vanished from the claim and both rows went to `-` ("pre-staged"). The
+# foreign-index guard then called the stager's own rename a peer's. Seen 2026-11-28 on the four
+# renames of `cutover export`, applied with `git apply --index`.
+new_repo
+printf 'a\n' > old-name.txt
+git add old-name.txt > /dev/null 2>&1
+git commit -qm base > /dev/null 2>&1
+git mv old-name.txt new-name.txt > /dev/null 2>&1
+git diff --cached -M > ren.patch
+git reset -q --hard > /dev/null 2>&1
+CLAUDE_CODE_SESSION_ID="$A" git apply --cached ren.patch
+eq "a pure rename claims its destination" "$(owner_of new-name.txt)" "$A"
+eq "a pure rename claims its source" "$(owner_of old-name.txt)" "$A"
+
 # Multi-file patch: every path it names, not merely the first.
 new_repo
 printf 'a\n' > m1.txt
