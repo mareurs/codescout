@@ -673,6 +673,8 @@ fi
         echo "that created it was not a recognised staging command, or carried no session id."
         echo "Re-staging it yourself makes it yours by the recorder's rule and this guard goes"
         echo "quiet -- which is attribution by stager, not approval, so record them anyway."
+        echo "A directory, \`.\`, \`-A\` or \`git rm --cached -r\` records \`-\`: stage again by exact file"
+        echo "name (git add <file> ...; git rm --cached <file> ...)."
         echo
     fi
     echo "Staged by:"

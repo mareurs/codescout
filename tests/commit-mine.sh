@@ -440,6 +440,23 @@ HOOK
     esac
 done
 
+# F15: a directory add records `-`, and the leftover block says how to stage by name.
+# `git add <dir>` (and `.`, `-A`, `git rm --cached -r`) names no file, so the recorder stamps `-`.
+# The refusal said only `git add -p` / `update-index`; a session that staged a folder read no cause.
+cd "$(new_repo)" || exit 1
+echo mine > a.txt
+as "$A" git add -- a.txt
+mkdir sub
+echo folder > sub/x.txt
+as "$A" git add sub
+awk -F'\t' '$1 == "-" && $3 == "sub/x.txt" { f = 1 } END { exit !f }' .git/session-stage-log \
+    && ok || no "F15 fixture: sub/x.txt must be recorded as \`-\`"
+out=$(as "$A" bash scripts/commit-mine.sh -m x 2>&1); rc=$?
+eq "F15 exit 0" "$rc" "0"
+has "F15 names the path it left" "$out" "sub/x.txt"
+has "F15 names the directory form as a cause" "$out" "git rm --cached -r"
+has "F15 says to stage by exact file name" "$out" "exact file name"
+
 echo
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
