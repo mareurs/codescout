@@ -530,13 +530,17 @@ impl CodeScoutServer {
         let idle_ttl = env.guide_idle_ttl.unwrap_or(std::time::Duration::from_secs(
             crate::tools::guide_ledger::DEFAULT_IDLE_TTL_SECS,
         ));
-        let guide_hints_emitted = Arc::new(parking_lot::Mutex::new(match session_key.id() {
+        let mut guide_ledger = match session_key.id() {
             Some(id) => crate::tools::guide_ledger::GuideLedger::load(id, guide_hints_dir),
             // Zero is an explicit operator opt-out, accepting starvation.
             None => crate::tools::guide_ledger::GuideLedger::anonymous(
                 (!idle_ttl.is_zero()).then_some(idle_ttl),
             ),
-        }));
+        };
+        // `codescout box` runs under this id for the life of the process: a `/clear` changes the
+        // ledger's key, not the environment of the commands this server starts.
+        guide_ledger.set_cli_session(env.cc_session_id.clone());
+        let guide_hints_emitted = Arc::new(parking_lot::Mutex::new(guide_ledger));
         // A non-empty ledger at construction means a prior server already served
         // this conversation. The model still holds the bootstrap guide from before
         // the restart, whichever project this server starts against, so the opener
@@ -1502,6 +1506,9 @@ impl CodeScoutServer {
                 "conversation changed via the rendezvous slot; re-arming the guide ledger"
             );
             led.rekey(&session);
+            // `codescout box` still runs under the id this server was spawned with: what its
+            // ledger says was printed, the new conversation never saw.
+            led.re_arm_box_ledgers(crate::tools::guide_ledger::RearmCause::Rekey);
         }
         current
     }
@@ -15807,6 +15814,54 @@ mod guide_hint_tests {
             "no hook stamp ⇒ the gate stays closed; a hardcoded `true` here \
              would send Task 3 down the precise path on a hookless client"
         );
+    }
+
+    #[tokio::test]
+    /// `/clear` keeps the server process and gives the conversation a new id, but `codescout box`
+    /// keeps running under the id the server was spawned with: its ledger `box-<spawn id>` is the
+    /// one that holds what the new conversation never saw.
+    async fn a_conversation_change_re_arms_the_box_ledger_of_the_cli_session() {
+        use crate::tools::guide_ledger::GuideLedger;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let servers = tempfile::tempdir().unwrap();
+        let hints = dir.path().join("guide_hints");
+        let mut box_ledger = GuideLedger::load("box-spawn-a", Some(hints.clone()));
+        box_ledger.insert("box-core".to_string());
+        box_ledger.insert("box-readme#aaaa1111/k/bbbb2222".to_string());
+        box_ledger.insert("another-topic".to_string());
+
+        let env = ServerEnv {
+            session_id_explicit: Some("conv-A".to_string()),
+            cc_session_id: Some("spawn-a".to_string()),
+            servers_dir: Some(servers.path().to_path_buf()),
+            librarian: crate::server::test_support::librarian_env(dir.path()),
+            ..test_env(dir.path())
+        };
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let server =
+            CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
+
+        let slot = servers.path().join(format!("{}.json", std::process::id()));
+        let mut entry: crate::tools::rendezvous::Entry =
+            serde_json::from_str(&std::fs::read_to_string(&slot).unwrap()).unwrap();
+        entry.session = Some("conv-B".to_string());
+        entry.hook_at = Some(chrono::Utc::now());
+        std::fs::write(&slot, serde_json::to_string(&entry).unwrap()).unwrap();
+        filetime::set_file_mtime(&slot, filetime::FileTime::from_unix_time(2_000_000_000, 0))
+            .unwrap();
+
+        server.rendezvous_poll_for_test();
+
+        let after = GuideLedger::load("box-spawn-a", Some(hints));
+        assert!(!after.contains("box-core"), "the card is re-armed");
+        assert!(
+            !after.contains("box-readme#aaaa1111/k/bbbb2222"),
+            "a printed readme is re-armed"
+        );
+        assert!(after.contains("another-topic"), "other topics stay");
     }
 
     #[tokio::test]

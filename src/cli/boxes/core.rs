@@ -17,7 +17,7 @@ use crate::librarian::lifecycle::collection::resolve;
 use crate::tools::guide_ledger::GuideLedger;
 
 /// The topic the session's box ledger records once the card is printed.
-const CARD_TOPIC: &str = "box-core";
+const CARD_TOPIC: &str = crate::tools::guide_ledger::BOX_CARD_TOPIC;
 
 /// One core verb: its name, its usage line and what it does in one line.
 pub struct CoreVerb {

@@ -2164,6 +2164,33 @@ async fn post_compact_after_a_plain_reconnect_leaves_the_box_ledger_alone() {
     assert!(after.contains("box-readme#aaaa1111/k/bbbb2222"));
 }
 
+/// After a `/clear` the server's ledger has the conversation's new id, and `codescout box` still
+/// runs under the id the server was spawned with. A compaction must reach that ledger too.
+#[tokio::test]
+async fn post_compact_re_arms_the_box_ledger_of_the_cli_session_after_a_clear() {
+    use crate::tools::guide_ledger::GuideLedger;
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let hints = tempdir().unwrap();
+    let mut box_ledger = GuideLedger::load("box-spawn-x", Some(hints.path().to_path_buf()));
+    box_ledger.insert("box-core".to_string());
+    box_ledger.insert("box-readme#aaaa1111/k/bbbb2222".to_string());
+    let mut led = GuideLedger::load("conv-new", Some(hints.path().to_path_buf()));
+    led.set_cli_session(Some("spawn-x".to_string()));
+    led.set_rendezvous_active(true);
+    led.set_session_start_source(Some("compact".to_string()));
+    let ctx = post_compact_ctx(led, dir.path()).await;
+
+    let result = ProjectStatus
+        .call(json!({"post_compact": true}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["ledger"], json!("cleared"));
+    let after = GuideLedger::load("box-spawn-x", Some(hints.path().to_path_buf()));
+    assert!(!after.contains("box-core"));
+    assert!(!after.contains("box-readme#aaaa1111/k/bbbb2222"));
+}
+
 #[tokio::test]
 async fn post_compact_flushes_lsp_clients_and_returns_flushed() {
     let dir = tempdir().unwrap();

@@ -12,7 +12,7 @@ use super::templates;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::write::{split_sections, Section};
-use crate::tools::guide_ledger::GuideLedger;
+use crate::tools::guide_ledger::{GuideLedger, BOX_README_TOPIC};
 
 /// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes
 /// after the frontmatter's closing `---` line (`\n---\n`), untrimmed and counted in bytes, not
@@ -162,7 +162,8 @@ fn hash8(text: &str) -> String {
 /// a changed readme a new topic.
 pub fn topic(project: &Path, address_key: &str, text: &str) -> String {
     format!(
-        "box-readme#{}/{address_key}/{}",
+        "{}#{}/{address_key}/{}",
+        BOX_README_TOPIC,
         hash8(&project.to_string_lossy()),
         hash8(text)
     )

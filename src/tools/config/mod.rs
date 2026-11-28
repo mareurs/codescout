@@ -530,14 +530,10 @@ impl Tool for ProjectStatus {
                 } else {
                     led.clear(crate::tools::guide_ledger::RearmCause::PostCompact);
                     // The box CLI keeps the readmes it printed and its core card in `box-<id>`,
-                    // a ledger of its own in the same directory; a compaction summarized them
-                    // out of context too.
-                    if let Some(id) = led.key().map(str::to_string) {
-                        led.sibling(&format!("box-{id}")).re_arm(
-                            &["box-readme", "box-core"],
-                            crate::tools::guide_ledger::RearmCause::PostCompact,
-                        );
-                    }
+                    // ledgers of their own in the same directory; a compaction summarized them
+                    // out of context too. They sit under the conversation's key and under the
+                    // id the server was spawned with, which a `/clear` does not change.
+                    led.re_arm_box_ledgers(crate::tools::guide_ledger::RearmCause::PostCompact);
                     "cleared"
                 }
             };

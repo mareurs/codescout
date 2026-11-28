@@ -32,6 +32,12 @@ use std::path::{Path, PathBuf};
 // cap-class: NOT_A_CAP — garbage-collection retention window for idle ledger files; it deletes bookkeeping state and no tool result reads it
 const GC_MAX_IDLE_DAYS: i64 = 35;
 
+/// The topic of the core card in the box ledger `box-<session id>`, which the box CLI writes.
+pub const BOX_CARD_TOPIC: &str = "box-core";
+
+/// The topic prefix of a printed readme in the box ledger: `box-readme#<project>/<address>/<hash>`.
+pub const BOX_README_TOPIC: &str = "box-readme";
+
 /// Idle window after which an anonymous-tier topic re-arms. Two hours: measured
 /// over 258 sessions this fires spuriously on 34.5% of live conversations, but
 /// the alternative for a client with no conversation identity is permanent
@@ -132,6 +138,11 @@ pub struct GuideLedger {
     /// something the model was taught. Read by `engines::emitters::emit_session_opener`,
     /// which ships a subagent the short bootstrap body.
     caller_is_subagent: bool,
+    /// The session id under which `codescout box` runs for this conversation: the one the server was
+    /// spawned with, which a command run from the server reads in `CLAUDE_CODE_SESSION_ID` and which a
+    /// `/clear` does not change (it mints a new conversation id and keeps the process). The box CLI
+    /// keeps its own ledger `box-<id>` under it. `None` when the server has none.
+    cli_session: Option<String>,
     /// Set once, when a server starts against a ledger that a prior server already
     /// filled: the model holds the bootstrap guide from before the restart, so the
     /// session opener ships a short reminder instead of the whole guide. Taken by
@@ -212,6 +223,7 @@ impl GuideLedger {
             session_start_source: None,
             rearm_causes: Vec::new(),
             caller_is_subagent: false,
+            cli_session: None,
             reminder_pending: false,
         }
     }
@@ -224,6 +236,26 @@ impl GuideLedger {
         match self.path.as_deref().and_then(Path::parent) {
             Some(dir) => GuideLedger::load(name, Some(dir.to_path_buf())),
             None => GuideLedger::anonymous(None),
+        }
+    }
+
+    /// Record the session id under which `codescout box` runs for this conversation (see the
+    /// `cli_session` field). The server sets it once, at construction.
+    pub fn set_cli_session(&mut self, id: Option<String>) {
+        self.cli_session = id.filter(|id| !id.is_empty());
+    }
+
+    /// Re-arm the printed readmes and the core card in the box ledgers of this conversation:
+    /// `box-<key>` for the ledger's own key, and `box-<id>` for the `cli_session` that the box CLI
+    /// writes under. A compaction and a `/clear` summarize them out of the model's context.
+    pub fn re_arm_box_ledgers(&self, cause: RearmCause) {
+        let mut ids: Vec<&str> = self.key().into_iter().collect();
+        ids.extend(self.cli_session.as_deref());
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            self.sibling(&format!("box-{id}"))
+                .re_arm(&[BOX_README_TOPIC, BOX_CARD_TOPIC], cause);
         }
     }
 
@@ -241,6 +273,7 @@ impl GuideLedger {
             session_start_source: None,
             rearm_causes: Vec::new(),
             caller_is_subagent: false,
+            cli_session: None,
             reminder_pending: false,
         }
     }
@@ -1236,6 +1269,49 @@ mod tests {
         assert_eq!(sibling.key(), None);
         assert!(sibling.insert("x".to_string()));
         assert!(sibling.contains("x"), "it still works in memory");
+    }
+
+    #[test]
+    fn re_arm_box_ledgers_reaches_the_box_ledger_of_the_cli_session_and_of_the_key() {
+        let hints = tempfile::tempdir().unwrap();
+        let dir = Some(hints.path().to_path_buf());
+        for id in ["spawn-a", "conv-b"] {
+            let mut box_ledger = GuideLedger::load(&format!("box-{id}"), dir.clone());
+            box_ledger.insert("box-core".to_string());
+            box_ledger.insert("box-readme#aaaa1111/k/bbbb2222".to_string());
+            box_ledger.insert("another-topic".to_string());
+        }
+        // The server was spawned under `spawn-a`; a `/clear` gave the conversation the key `conv-b`.
+        let mut led = GuideLedger::load("spawn-a", dir.clone());
+        led.set_cli_session(Some("spawn-a".to_string()));
+        led.rekey("conv-b");
+        led.re_arm_box_ledgers(RearmCause::Rekey);
+        for id in ["spawn-a", "conv-b"] {
+            let after = GuideLedger::load(&format!("box-{id}"), dir.clone());
+            assert!(!after.contains("box-core"), "box-{id}");
+            assert!(
+                !after.contains("box-readme#aaaa1111/k/bbbb2222"),
+                "box-{id}"
+            );
+            assert!(
+                after.contains("another-topic"),
+                "box-{id}: other topics stay"
+            );
+        }
+    }
+
+    #[test]
+    fn re_arm_box_ledgers_with_no_cli_session_reaches_only_the_key() {
+        let hints = tempfile::tempdir().unwrap();
+        let dir = Some(hints.path().to_path_buf());
+        let mut only = GuideLedger::load("box-conv-b", dir.clone());
+        only.insert("box-core".to_string());
+        let mut other = GuideLedger::load("box-spawn-a", dir.clone());
+        other.insert("box-core".to_string());
+        let led = GuideLedger::load("conv-b", dir.clone());
+        led.re_arm_box_ledgers(RearmCause::PostCompact);
+        assert!(!GuideLedger::load("box-conv-b", dir.clone()).contains("box-core"));
+        assert!(GuideLedger::load("box-spawn-a", dir).contains("box-core"));
     }
 
     #[test]
