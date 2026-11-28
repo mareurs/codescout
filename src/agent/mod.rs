@@ -273,7 +273,7 @@ impl AgentInner {
         // TEMPORARY (operator decision 2026-11-28, review 2026-12-12): no activation is
         // read-only. A foreign root defaulted to read-only, and 127 writes were refused
         // for it in 20 days (docs/usage-reports/2026-11-28-usage-analysis.md, residual
-        // `measure-read-only-removal`). To restore the old rule, return
+        // `2026-11-28-review-the-removal-of-read-only-activation-on-2026-12-12`). To restore the old rule, return
         // `read_only.unwrap_or(!is_home)` here and revert this commit.
         false
     }
