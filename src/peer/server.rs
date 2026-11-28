@@ -27,6 +27,7 @@ const PEER_EXPOSED_TOOLS: &[&str] = &[
     "call_graph",
     "tree",
     "grep",
+    "search_by_description",
     "semantic_search",
     "read_file",
     "get_guide",

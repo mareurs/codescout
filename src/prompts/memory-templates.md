@@ -54,7 +54,7 @@ Required subsections:
 - `## Module Map` — directory tree with one-line purpose per file
 - `## Key Abstractions` — 3–7 core types/traits with role
 - `## Data Flow` — how a request/event moves through the system
-- `## Search Tips` — 3–5 good `semantic_search(query, project_id: "{id}")`
+- `## Search Tips` — 3–5 good `search_by_description(query, project_id: "{id}")`
   examples; 1–2 query terms too broad to use unscoped
 
 15–40 lines. Concrete file paths, function names, no hand-waving.

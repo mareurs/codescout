@@ -53,6 +53,7 @@ pub const TOOLS: &[&str] = &[
     "symbols",
     "grep",
     "semantic_search",
+    "search_by_description",
     "workspace",
     "doc",
     "memory",

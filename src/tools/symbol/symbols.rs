@@ -96,7 +96,7 @@ impl Tool for Symbols {
         // and never wired (BL-25), and this is the slot it costs nothing to occupy.
         //
         // `progressive-disclosure` keeps five other triggers (grep, tree, read_file,
-        // run_command, semantic_search), so a session still receives it.
+        // run_command, search_by_description), so a session still receives it.
         //
         // See `docs/issues/archive/2026-08-16-cap-evicted-guidance-lands-in-guides-nothing-triggers.md`.
         if result.get("overflow").is_some() || result.get("output_id").is_some() {
@@ -117,7 +117,7 @@ impl Tool for Symbols {
              - Browse a file/directory \u{2192} pass only `path` (overview mode, formerly `list_symbols`).\n\
              - Know the name \u{2192} pass `name`. The match mode comes from the VALUE: plain text is a substring search, a value containing `/` is an exact name-path lookup.\n\
              - Pinpoint an exactly-named top-level symbol \u{2192} pass `name` plus `exact=true`.\n\
-             - Know the concept \u{2192} use `semantic_search` first, then drill into symbols.\n\
+             - Know the concept \u{2192} use `search_by_description` first, then drill into symbols.\n\
              \n\
              ## Key parameters\n\
              \n\

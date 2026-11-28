@@ -36,7 +36,7 @@ These gates are non-negotiable. There are no exceptions.
 The `onboarding` tool has already written a recommended model to `.codescout/project.toml`
 based on your system hardware. This model is used by **memory storage / recall only** —
 code search uses the retrieval stack, configured through environment variables
-(`CODESCOUT_VECTOR_BACKEND`, `CODESCOUT_EMBEDDER_URL`). If `semantic_search` already
+(`CODESCOUT_VECTOR_BACKEND`, `CODESCOUT_EMBEDDER_URL`). If `search_by_description` already
 works, you can skip Phase 0/1 unless they want semantic memories.
 
 Use the `model_options` array from the Gathered Project Data below to build the menu.
@@ -81,7 +81,7 @@ Check the **Semantic index** line in the Gathered Project Data below.
 Announce to the user:
 
 > "Semantic index is built ({files} files, {chunks} chunks). I'll try
-> `semantic_search` for concept-level exploration in Phase 2, and fall back to
+> `search_by_description` for concept-level exploration in Phase 2, and fall back to
 > `grep` if a query fails because the embedder is unavailable."
 
 Proceed to Phase 2.
@@ -93,7 +93,7 @@ this to the user:
 
 > **Semantic search is not set up yet.**
 >
-> The embedding index powers concept-level code exploration (`semantic_search`),
+> The embedding index powers concept-level code exploration (`search_by_description`),
 > which finds code by meaning — not just by name or text pattern. Without it,
 > onboarding relies on symbol tools and regex search, which work but may miss
 > non-obvious connections.
@@ -105,7 +105,7 @@ this to the user:
 > 2. **Build from CLI** — Run `codescout index --project .` in another
 >    terminal, then restart onboarding with `onboarding(force: true)`.
 > 3. **Skip** — Proceed without semantic search. Exploration will use
->    `grep` (regex) instead of `semantic_search`. You can always
+>    `grep` (regex) instead of `search_by_description`. You can always
 >    build the index later.
 
 Wait for the user's choice before proceeding.
@@ -115,7 +115,7 @@ Wait for the user's choice before proceeding.
   the user of the error and fall back to option 3.
 - **Option 2:** Stop and wait for the user to return.
 - **Option 3:** Proceed to Phase 2. Concept searches will use `grep` instead
-  of `semantic_search`.
+  of `search_by_description`.
 
 ---
 
@@ -157,7 +157,7 @@ Before writing ANY memory, verify ALL of these are true. If any is unchecked, co
 - [ ] Read the FULL body (not just signature) of at least 5 core types/functions
 - [ ] Read ALL architecture docs found, completely (not skimmed)
 - [ ] Traced two distinct data flows from entry point to terminal output (use `call_graph(symbol, path, direction="callees")` for at least one)
-- [ ] Ran at least 5 concept-level queries (`semantic_search` or `grep` fallback)
+- [ ] Ran at least 5 concept-level queries (`search_by_description` or `grep` fallback)
 - [ ] Read 2–3 test files and understood the testing pattern
 - [ ] Verified build/dev commands against actual repo contents
 
@@ -195,7 +195,7 @@ If you notice any of these thoughts, STOP. Return to Phase 2 immediately.
 - You have read fewer than 5 code bodies with `include_body=true`
 - You have run `symbols` on fewer than 3 modules/directories
 - You have traced only one data flow
-- You have run fewer than 5 concept-level queries (semantic_search or grep)
+- You have run fewer than 5 concept-level queries (search_by_description or grep)
 
 **ALL of these mean: STOP. Return to Phase 2.**
 
@@ -307,7 +307,7 @@ After confirming all 6 memories and the system prompt with the user, deliver thi
 - **Quick start for new tasks:**
   1. `memory(action: "read", topic: "architecture")` — orient yourself
   2. `symbols("src/")` — see the module structure
-  3. `semantic_search("your concept")` — find relevant code
+  3. `search_by_description("your concept")` — find relevant code
   4. `symbols(name="Name", include_body=true)` — read the implementation
   5. `librarian(action=context, topic="...")` → `doc(action=find, semantic="...")` → `doc(action=create)` — track decisions, issues, or plans as artifacts (call `librarian(action=tracker_design)` first for structured multi-entry trackers)
 - **Library support:**
@@ -315,7 +315,7 @@ After confirming all 6 memories and the system prompt with the user, deliver thi
   - `workspace(action="libraries")` — view all registered libraries and their index/version status.
   - `index(action='build', scope="lib:<name>")` — index a specific library for semantic search.
   - Once registered, use `scope="lib:<name>"` with `symbols`, `references` and
-    `semantic_search` to navigate library code.
+    `search_by_description` to navigate library code.
 
 ---
 

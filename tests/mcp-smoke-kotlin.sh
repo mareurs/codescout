@@ -272,18 +272,18 @@ test_find_file_models() {
 # That is all this step can show: the tool answered with its envelope. It does not rank.
 # (The earlier form asserted on "search"/"index" text, which the empty envelope does not
 # contain, and which only an ERROR reply ("stack search failed") could satisfy.)
-test_semantic_search() {
-    call semantic_search '{"query": "search catalog items matching a query"}'
+test_search_by_description() {
+    call search_by_description '{"query": "search catalog items matching a query"}'
     if assert_contains '"results"' && assert_contains '"total"'; then
-        pass 1 "semantic_search answers with a results envelope"
+        pass 1 "search_by_description answers with a results envelope"
     else
-        fail 1 "semantic_search answers with a results envelope" "no results envelope"
+        fail 1 "search_by_description answers with a results envelope" "no results envelope"
     fi
 }
 
 test_search_pattern
 test_find_file_models
-test_semantic_search
+test_search_by_description
 
 # ── Category 4: Non-code file access ────────────────────────────────────────
 

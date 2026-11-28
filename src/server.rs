@@ -631,12 +631,25 @@ impl CodeScoutServer {
                 "Unknown MCP tool in startup selection: {name}"
             );
         }
-        self.tools
-            .retain(|tool| names.iter().any(|name| name == tool.name()) == keep);
+        self.tools.retain(|tool| {
+            names
+                .iter()
+                .any(|name| Self::canonical_tool_name(name) == tool.name())
+                == keep
+        });
         Ok(())
     }
 
+    fn canonical_tool_name(name: &str) -> &str {
+        if name == "semantic_search" {
+            "search_by_description"
+        } else {
+            name
+        }
+    }
+
     fn find_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        let name = Self::canonical_tool_name(name);
         self.tools.iter().find(|t| t.name() == name).cloned()
     }
 
@@ -970,7 +983,7 @@ impl CodeScoutServer {
                 let mut tool =
                     McpTool::new(t.name().to_owned(), t.description().to_owned(), schema_obj);
                 tool.annotations = t.annotations();
-                if t.name() == "semantic_search" {
+                if t.name() == "search_by_description" {
                     let mut meta = rmcp::model::Meta::new();
                     meta.0
                         .insert("anthropic/alwaysLoad".into(), Value::Bool(true));
@@ -2055,7 +2068,7 @@ impl CodeScoutServer {
         // `workspace_override` out.
         let gate = self
             .check_tool_access(
-                &req.name,
+                tool.name(),
                 gated_as_write,
                 workspace_override.as_deref(),
                 &input,
@@ -4031,7 +4044,7 @@ mod tests {
             "edit_code",
             "symbol_at",
             "memory",
-            "semantic_search",
+            "search_by_description",
             "index",
             "workspace",
             "get_guide",
@@ -7618,7 +7631,7 @@ mod tests {
             "read_file",
             "references",
             "run_command",
-            "semantic_search",
+            "search_by_description",
             "symbol_at",
             "symbols",
             "tree",
@@ -8197,7 +8210,10 @@ mod tests {
     ];
 
     /// Census tool names that were renamed, the action keeping its spelling: `old.x` is `new.x`.
-    const CENSUS_RENAMED_TOOLS: &[(&str, &str)] = &[("artifact", "doc")];
+    const CENSUS_RENAMED_TOOLS: &[(&str, &str)] = &[
+        ("artifact", "doc"),
+        ("semantic_search", "search_by_description"),
+    ];
 
     /// Census tool names the registry does not have and `RETIRED_TOOL_NAMES` does not cover:
     /// stray transcript rows with no successor, each with its reason. The 2026-09-02 collapse
@@ -9143,7 +9159,16 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
 
-        assert_eq!(startup_tools, ["semantic_search"]);
+        assert_eq!(startup_tools, ["search_by_description"]);
+        let search = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "search_by_description")
+            .unwrap();
+        let properties = &search["inputSchema"]["properties"];
+        assert_eq!(properties["include_docs"]["default"], true);
+        assert!(properties.get("mode").is_none());
     }
 
     #[tokio::test]
@@ -9158,7 +9183,8 @@ mod tests {
             .unwrap();
         let startup_tools = startup.advertised_mcp_tools(&caps);
         assert_eq!(startup_tools.len(), 1);
-        assert_eq!(startup_tools[0].name, "semantic_search");
+        assert_eq!(startup_tools[0].name, "search_by_description");
+        assert!(startup.find_tool("search_by_description").is_some());
         assert!(startup.find_tool("semantic_search").is_some());
         assert!(startup.find_tool("grep").is_none());
 
@@ -9166,14 +9192,17 @@ mod tests {
         assert!(regular
             .select_tools(&McpToolSelection::Exclude(vec!["typo".into()]))
             .is_err());
-        assert!(regular.find_tool("semantic_search").is_some());
+        assert!(regular.find_tool("search_by_description").is_some());
         regular
-            .select_tools(&McpToolSelection::Exclude(vec!["semantic_search".into()]))
+            .select_tools(&McpToolSelection::Exclude(vec![
+                "search_by_description".into()
+            ]))
             .unwrap();
         assert!(regular
             .advertised_mcp_tools(&caps)
             .iter()
-            .all(|tool| tool.name != "semantic_search"));
+            .all(|tool| tool.name != "search_by_description"));
+        assert!(regular.find_tool("search_by_description").is_none());
         assert!(regular.find_tool("semantic_search").is_none());
         assert!(regular.find_tool("grep").is_some());
     }
@@ -10095,7 +10124,7 @@ mod tests {
 
     #[test]
     fn other_tools_do_not_skip_server_timeout() {
-        for name in &["read_file", "edit_file", "symbols", "semantic_search"] {
+        for name in &["read_file", "edit_file", "symbols", "search_by_description"] {
             assert!(
                 !tool_skips_server_timeout(name, &Value::Null),
                 "tool '{}' should be subject to the server-level timeout",
@@ -17670,7 +17699,7 @@ mod guide_hint_tests {
                 "read_file",
                 "references",
                 "run_command",
-                "semantic_search",
+                "search_by_description",
                 "symbols",
                 "tree"
             ],

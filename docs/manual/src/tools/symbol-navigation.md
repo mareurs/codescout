@@ -33,7 +33,7 @@ server's active project, which `workspace(action="activate")` does process-wide:
 
 `scope` is a different axis and is not a project selector: it chooses project vs
 library code (`project` | `libraries` | `all` | `lib:<name>`). The tools that do
-take a project selector are `semantic_search` and `memory`, and the parameter
+take a project selector are `search_by_description` and `memory`, and the parameter
 there is `project_id`.
 
 > **See also:** [Tool Selection](../concepts/tool-selection.md) — when to reach
@@ -403,7 +403,7 @@ is added to `workspace(action: libraries)`.
   `identifier` to locate by name on the line; prefer `col` to avoid
   identifier-mismatch errors.
 - When the definition is in an external library, run
-  `index(action: build, scope: "lib:<name>")` to enable `semantic_search` across it.
+  `index(action: build, scope: "lib:<name>")` to enable `search_by_description` across it.
 - For hover, if `content` is null, the language server has no information at
   that position — try adjusting `line`/`col` or supplying `identifier`.
 

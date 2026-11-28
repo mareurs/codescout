@@ -46,7 +46,7 @@ within a specific library (see [Library Navigation](#library-navigation)).
 
 | Tool | Description |
 |------|-------------|
-| `semantic_search` | Search code by natural language description or code snippet |
+| `search_by_description` | Search code by natural language description or code snippet |
 | `index` | Build or incrementally update the embedding index (`action: build`) or show index stats (`action: status`) |
 
 ---
@@ -130,8 +130,8 @@ for.
 | Add a new function next to an existing one | `edit_code(action="insert")` |
 | Delete a symbol entirely | `edit_code(action="remove")` |
 | Rename a function everywhere | `edit_code(action="rename")` |
-| Find code that does something (concept, not name) | `semantic_search` |
-| Find code by concept inside a library | `semantic_search` with `scope: "lib:<name>"` (after `index(action: build)` on the library) |
+| Find code that does something (concept, not name) | `search_by_description` |
+| Find code by concept inside a library | `search_by_description` with `scope: "lib:<name>"` (after `index(action: build)` on the library) |
 | See what third-party libraries are registered | `workspace(action: libraries)` |
 | Check index health, file count, drift scores | `index(action: status)` |
 | Check project config and usage stats | `workspace(action: status)` |

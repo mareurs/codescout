@@ -646,7 +646,7 @@ pub struct SemanticSearch;
 #[async_trait::async_trait]
 impl Tool for SemanticSearch {
     fn name(&self) -> &str {
-        "semantic_search"
+        "search_by_description"
     }
 
     /// `openWorld` stays at its `true` default: `RequiresEmbeddings`, and the embedder
@@ -656,7 +656,7 @@ impl Tool for SemanticSearch {
     }
 
     fn description(&self) -> &str {
-        "Find code by natural language description or code snippet. \
+        "Find code, docs, and trackers by description or code snippet. \
              Returns ranked chunks with file path and line range."
     }
 
@@ -668,8 +668,8 @@ impl Tool for SemanticSearch {
         Some(
                     "## When to use\n\
                  \n\
-                 Use `semantic_search` when you know the *concept* but not the symbol name.\n\
-                 Examples: \"retry logic\", \"parse JWT token\", \"database connection pool\".\n\
+                 Use `search_by_description` when you are unsure where to look.\n\
+                 Examples: \"retry logic for timed-out commands\", \"tracker for flaky worktree tests\".\n\
                  For known symbol names, prefer `symbols` (faster, exact).\n\
                  \n\
                  ## Prerequisites\n\
@@ -684,15 +684,14 @@ impl Tool for SemanticSearch {
                  - `scope`: `\"project\"` (default), `\"libraries\"`, `\"all\"`, or `\"lib:<name>\"`.\n\
                  - `include_memories=true`: also search semantic memories.\n\
                  - `archived`: `exclude` (default), `only`, or `include` for Markdown under `archive/`.\n\
-                   `only` searches Markdown even in code mode. Use `mode=\"full\"` with `include` for live and archived documents.\n\
+                   `only` searches archived Markdown. With `include_docs=true`, `include` searches live and archived documents.\n\
                    `include_archived=true` is an alias for `include` when `archived` is omitted.\n\
                  - `project_id`: filter to a specific workspace sub-project. Result `file_path`s are\n\
                    relative to the root `read_file` resolves against, not the sub-project, so they feed\n\
                    `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...`\n\
                    from a sibling member, and member-relative when the call is pinned to the member itself\n\
                    with `workspace=<member root>` or the session is focused on it.\n\
-                 - `mode`: `\"code\"` (default) excludes markdown chunks — best for finding implementations.\n\
-                           `\"full\"` includes all indexed content.\n\
+                 - `include_docs`: include indexed Markdown, including docs and trackers (default true).\n\
                  \n\
                  ## Output\n\
                  \n\
@@ -748,9 +747,9 @@ impl Tool for SemanticSearch {
                     ]
                 },
                 "include_memories": { "type": "boolean", "default": false, "description": "Also search semantic memories." },
-                "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Filter Markdown under archive/. 'only' searches Markdown even in code mode. 'include' allows archives in full mode." },
+                "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Filter Markdown under archive/. 'only' searches archived Markdown. 'include' includes archives when docs are enabled." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
-                "mode": { "type": "string", "enum": ["code", "full"], "default": "code", "description": "'code' (default) excludes markdown chunks — best for finding implementations. 'full' includes all indexed content (code + docs)." }
+                "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers." }
             }
         })
     }
@@ -935,13 +934,15 @@ pub(super) async fn execute(
         backend,
     } = prepared;
     let query = query.as_str();
+    let include_docs = input["include_docs"]
+        .as_bool()
+        .or_else(|| input["mode"].as_str().map(|mode| mode == "full"))
+        .unwrap_or(true);
     let opts = crate::retrieval::search::SearchOpts {
         limit: limit + offset,
         overfetch: (limit + offset) * 2,
         rerank: true,
-        exclude_languages: if archived == ArchiveMode::Only
-            || input["mode"].as_str() == Some("full")
-        {
+        exclude_languages: if include_docs || archived == ArchiveMode::Only {
             Vec::new()
         } else {
             vec!["markdown".to_string()]

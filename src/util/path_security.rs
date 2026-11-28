@@ -1392,7 +1392,7 @@ pub fn check_tool_access(
         // project is read-only and sent to re-activate — a call that succeeds,
         // changes nothing, and leaves indexing still off. Same reasoning as
         // `WriteBlockCause` precedence: state the cause whose remedy works.
-        "semantic_search" | "index" if !config.indexing_enabled => {
+        "search_by_description" | "index" if !config.indexing_enabled => {
             bail!(
                 "Indexing tools are disabled by security.indexing_enabled = false in \
                  .codescout/project.toml. {}",
@@ -4492,7 +4492,7 @@ mod tests {
         };
         // `is_write=false` on purpose: the indexing gate is about indexing_enabled
         // and must fire for a READ too, independently of the write gate beside it.
-        for tool in &["semantic_search", "index"] {
+        for tool in &["search_by_description", "index"] {
             assert!(
                 check_tool_access(tool, false, &config).is_err(),
                 "{} should be blocked",
@@ -4516,7 +4516,7 @@ mod tests {
             indexing_enabled: false,
             ..PathSecurityConfig::default()
         };
-        let indexing_err = check_tool_access("semantic_search", false, &indexing_off)
+        let indexing_err = check_tool_access("search_by_description", false, &indexing_off)
             .expect_err("indexing is off, this must refuse")
             .to_string();
 

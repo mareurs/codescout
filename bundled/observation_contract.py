@@ -6,7 +6,7 @@ import re
 EVENTS = ["request-observed","dispatch-observed","result-observed","hook-pre","hook-post","lifecycle","observer-diagnostic"]
 OUTCOMES = ["requested","dispatched","returned-success","refused","error-possible-effects","missing-terminal","unknown"]
 DIAGNOSTICS = ["missing-root","invalid-context","context-conflict","unsupported-tool","unsupported-event","incomplete-input","opaque-effects","missing-terminal","unavailable","disabled","quota","torn-record","checksum","sequence-gap","conflicting-duplicate","ambiguous-pair","incompatible-schema","checkout-mismatch","reset","unsupported-fingerprint"]
-TOOLS = ["create_file","edit_file","edit_code","run_command","read_file","symbols","grep","semantic_search","workspace","doc","memory","find_file","references","call_graph","symbol_at","get_guide","onboarding","index","execute","exec_command","shell","code_mode"]
+TOOLS = ["create_file","edit_file","edit_code","run_command","read_file","symbols","grep","semantic_search","search_by_description","workspace","doc","memory","find_file","references","call_graph","symbol_at","get_guide","onboarding","index","execute","exec_command","shell","code_mode"]
 FIELDS = ["schema_version","observed_at_unix_ms","observation_id","producer_instance","sequence","store_epoch","event","producer_kind","workspace","caller","tool","local_invocation","native_call_id","turn_id","fingerprints","targets","outcome","diagnostics"]
 
 def _fail():

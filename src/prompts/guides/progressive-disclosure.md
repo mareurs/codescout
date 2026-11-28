@@ -8,14 +8,14 @@ A result over the inline budget is stored server-side. The response is an envelo
 re-run the tool.
 
 ## Output budgets
-<!-- serves: run_command, grep, read_file, tree, semantic_search, symbols, references, call_graph -->
+<!-- serves: run_command, grep, read_file, tree, search_by_description, symbols, references, call_graph -->
 
 Results over the inline budget (about 9 KB; tokens are estimated as bytes / 4) are stored in a
 server-side `@tool_*` buffer, and the response shrinks to `{output_id, summary, hint, …}`
 with a summary of about 2 KB.
 
 ## Reading a buffer
-<!-- serves: run_command, grep, read_file, tree, semantic_search, symbols, references, call_graph -->
+<!-- serves: run_command, grep, read_file, tree, search_by_description, symbols, references, call_graph -->
 
 When a tool returns an overflow envelope (typical fields: `output_id`,
 `summary`, `hint`, `complete`, `next`):

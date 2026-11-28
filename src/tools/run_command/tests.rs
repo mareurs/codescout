@@ -5101,9 +5101,9 @@ fn system_prompt_points_to_tool_guide_resource() {
     // Effect (not necessarily the original intent, which is unrecorded): this pins
     // ONBOARDING_VERSION so a bump cannot be silent — it must be paired with an edit here.
     // Bumping is required when the `onboarding_prompt` surface changes, because already-
-    // onboarded projects cache the rendered prompt; see src/prompts/README.md. Last moved
-    // to 37 when `library(action="list")` became `workspace(action="libraries")` in the text.
-    assert_eq!(ONBOARDING_VERSION, 37);
+    // onboarded projects cache the rendered prompt; see src/prompts/README.md.
+    // Version 38 advertises search_by_description and its document-inclusive default.
+    assert_eq!(ONBOARDING_VERSION, 38);
 }
 
 #[test]

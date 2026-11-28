@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 /// cannot be determined.
 pub(super) fn activation_index(has_index: bool, git_sync: Option<Value>) -> Value {
     if !has_index {
-        return json!({"status": "not_indexed", "hint": "Run index(action='build') to enable semantic_search."});
+        return json!({"status": "not_indexed", "hint": "Run index(action='build') to enable search_by_description."});
     }
 
     // No git_sync: currency is unknowable (non-git root, no sidecar), so the

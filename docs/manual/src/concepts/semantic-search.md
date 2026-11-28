@@ -10,7 +10,7 @@ search when you know the concept.
 
 ## How It Works
 
-Three steps happen when you call `semantic_search`:
+Three steps happen when you call `search_by_description`:
 
 **1. Chunking** — The first time `index(action: build)` runs, every source file is split
 into chunks whose size is derived from the configured model's context window
@@ -61,8 +61,8 @@ scores across different embedding models; they are not on the same scale.
 | The exact name                 | `symbols(name)`                           |
 | The file it's in               | `symbols(path)`                             |
 | A text fragment                | `grep(pattern)`                          |
-| The concept, not the name      | `semantic_search(query)`                         |
-| The concept, inside a library  | `semantic_search(query, scope: "lib:<name>")`    |
+| The concept, not the name      | `search_by_description(query)`                         |
+| The concept, inside a library  | `search_by_description(query, scope: "lib:<name>")`    |
 
 Semantic search is slowest of these options (it embeds your query at call time
 and scans all stored vectors). Prefer symbol tools when you know the name.
@@ -104,4 +104,4 @@ for model selection guidance.
 - [Embedding Backends](../configuration/embedding-backends.md) — all supported
   backends and model selection guidance
 - [Semantic Search Tools](../tools/semantic-search.md) — full reference for
-  `semantic_search`, `index(action: build)`, and `workspace(action: status)`
+  `search_by_description`, `index(action: build)`, and `workspace(action: status)`

@@ -105,7 +105,7 @@ Use: memory(action: "write", project_id: "{project_id}", topic: "<topic>", conte
 2. symbols on ALL source files in the project
 3. read_file on build config, README if present
 4. symbols(name=..., include_body=true) on 3-5 key functions/types
-5. semantic_search for 3+ concepts specific to this project
+5. search_by_description for 3+ concepts specific to this project
 6. Read test files to understand testing patterns
 
 ## Rules

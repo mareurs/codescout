@@ -13,7 +13,7 @@
 ## Navigation Strategy
 1. `memory(action="read", topic="architecture")` — orient yourself
 2. `symbols("src/")` — see main structure
-3. `semantic_search("your concept")` — find relevant code
+3. `search_by_description("your concept")` — find relevant code
 4. `symbols(name="Name", include_body=true)` — read implementation
    - regex-like patterns belong in `grep`, not `symbols`
 4b. `symbol_at(path, line)` — hover + type sig when you have an exact location from prior tool output; skip re-searching
@@ -24,7 +24,7 @@
 7. `read_file("path/to/file.md")` returns the heading map; `heading="## Section"` returns one section.
 
 ## Retrieval Stack
-`semantic_search` queries the index built by `index(action="build")`. If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.
+`search_by_description` queries the index built by `index(action="build")`. If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.
 
 ## MCP Resources
 Extended docs and project context are available via MCP resources (`resources/read <uri>`):

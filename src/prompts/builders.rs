@@ -195,7 +195,7 @@ pub(crate) fn build_system_prompt_draft(
     draft.push_str("- For call relationships and impact analysis: `call_graph(symbol, path)` — traces callers/callees\n");
     if projects_slice.len() > 1 {
         draft.push_str(
-            "- **Workspace mode:** always scope `semantic_search` with `project_id=\"<id>\"` — \
+            "- **Workspace mode:** always scope `search_by_description` with `project_id=\"<id>\"` — \
              broad terms match all projects and return mixed results\n",
         );
         for p in projects_slice {
@@ -213,7 +213,7 @@ pub(crate) fn build_system_prompt_draft(
                 "concept specific to this project"
             };
             draft.push_str(&format!(
-                "  - `{}`: `semantic_search(\"<{}>\", project_id=\"{}\")` \
+                "  - `{}`: `search_by_description(\"<{}>\", project_id=\"{}\")` \
                  — [fill in good query examples during onboarding]\n",
                 p.id, example_term, p.id
             ));
@@ -241,7 +241,7 @@ pub(crate) fn build_system_prompt_draft(
         draft.push_str("## Navigation Strategy\n\n");
         draft.push_str("1. `memory(action=\"read\", topic=\"architecture\")` — orient yourself to the workspace\n");
         draft.push_str(
-            "2. `semantic_search(\"your concept\")` — find relevant code across projects\n",
+            "2. `search_by_description(\"your concept\")` — find relevant code across projects\n",
         );
         draft.push_str(
             "3. `memory(action=\"read\", query=\"...\")` — search memories by meaning\n\n",
@@ -259,7 +259,7 @@ pub(crate) fn build_system_prompt_draft(
                 crate::util::fs::to_forward_slash(&p.relative_root)
             ));
             draft.push_str(&format!(
-                "2. `semantic_search(\"your concept\", project_id=\"{}\")` — search within this project\n",
+                "2. `search_by_description(\"your concept\", project_id=\"{}\")` — search within this project\n",
                 p.id
             ));
             draft.push_str(&format!(
@@ -298,7 +298,7 @@ pub(crate) fn build_system_prompt_draft(
         } else {
             draft.push_str("2. `symbols(\"src/\")` — see main structure\n");
         }
-        draft.push_str("3. `semantic_search(\"your concept\")` — find relevant code\n");
+        draft.push_str("3. `search_by_description(\"your concept\")` — find relevant code\n");
         draft.push_str("4. `symbols(name=\"Name\", include_body=true)` — read implementation\n");
         draft.push_str("   - regex-like patterns belong in `grep`, not `symbols`\n");
         draft.push_str("4b. `symbol_at(path, line)` — hover + type sig when you have an exact location from prior tool output; skip re-searching\n");
@@ -314,10 +314,10 @@ pub(crate) fn build_system_prompt_draft(
         );
     }
 
-    // Retrieval stack — semantic_search routes through Qdrant
+    // Retrieval stack — search_by_description routes through Qdrant
     draft.push_str("## Retrieval Stack\n");
     draft.push_str(
-        "`semantic_search` queries the index built by `index(action=\"build\")`. \
+        "`search_by_description` queries the index built by `index(action=\"build\")`. \
          If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.\n\n",
     );
 
@@ -407,7 +407,7 @@ pub(crate) fn build_system_prompt_draft(
         }
         draft.push_str(
             "\nUse `scope=\"lib:<name>\"` with `symbols`, `references` \
-             and `semantic_search` to navigate library code. \
+             and `search_by_description` to navigate library code. \
              Run `index(action=\"build\", scope=\"lib:<name>\")` to enable semantic search for a library.\n",
         );
     }
@@ -771,7 +771,7 @@ pub(crate) fn build_per_project_prompt(
     prompt.push_str(
         "### Step 6: Concept-Level Search (5+ queries)\n\n\
          - Error handling, data flow, testing, config, domain concept\n\
-         - Use `semantic_search` or `grep` as fallback\n\n",
+         - Use `search_by_description` or `grep` as fallback\n\n",
     );
     prompt.push_str(
         "### Step 7: Examine Tests\n\n\
@@ -814,7 +814,7 @@ pub(crate) fn build_per_project_prompt(
          Purpose, tech stack, key dependencies, runtime requirements. 15-30 lines.\n\n\
          ### 2. `architecture`\n\
          Module structure, key abstractions, data flow, design patterns. 20-40 lines.\n\
-         Include 3-5 good `semantic_search(query, project_id=\"{id}\")` examples.\n\n\
+         Include 3-5 good `search_by_description(query, project_id=\"{id}\")` examples.\n\n\
          ### 3. `conventions`\n\
          Language/framework patterns, naming, testing approach. 15-30 lines.\n\n",
         id = project.id

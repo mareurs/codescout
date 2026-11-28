@@ -426,12 +426,12 @@ mod tests {
                     .expect("tree has a compact form"),
             ),
             (
-                "semantic_search",
+                "search_by_description",
                 crate::tools::semantic::SemanticSearch
                     .format_compact(&serde_json::json!({
                         "results": results, "total": 4321, "overflow": overflow,
                     }))
-                    .expect("semantic_search has a compact form"),
+                    .expect("search_by_description has a compact form"),
             ),
             (
                 "read_file",

@@ -9,7 +9,7 @@
         "symbols",
         "symbol_at",
         "tree",
-        "semantic_search",
+        "search_by_description",
         "references",
         "read_file",
         "edit_code",

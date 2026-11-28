@@ -70,7 +70,7 @@ const SERVED_BY: &[(&str, &[&str])] = &[
     ("edit_code", &["tools/symbol/edit_code.rs"]),
     ("memory", &["tools/memory"]),
     (
-        "semantic_search",
+        "search_by_description",
         &[
             "tools/semantic/semantic_search.rs",
             "tools/semantic/limit.rs",

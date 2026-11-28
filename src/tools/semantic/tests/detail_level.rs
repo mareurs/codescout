@@ -42,7 +42,7 @@ async fn detail_level_is_refused_by_name_before_any_search() {
         );
         let said = err.to_string();
         assert!(said.contains("detail_level"), "got: {said}");
-        assert!(said.contains("semantic_search"), "got: {said}");
+        assert!(said.contains("search_by_description"), "got: {said}");
     }
 }
 

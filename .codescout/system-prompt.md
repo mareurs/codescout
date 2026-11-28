@@ -27,7 +27,7 @@
 ## Navigation Strategy
 
 1. Know the name → `symbols(name=X)`, then `symbols(name="Container/member", include_body=true)` for the body (the `/` makes it an exact name-path; `exact=true` forces one on a bare name)
-2. Know only the concept → `semantic_search(query)`; exact string → `grep(pattern, glob=...)`
+2. Unsure where to look or stuck → `search_by_description(query)` with a short description. Verify the best match. For exact text, use `grep(pattern, glob=...)`.
 3. Who calls it → `references(symbol, path)`, never `grep`
 4. Before any structural edit → `call_graph(symbol, path, direction="callers")` for blast radius; `direction="callees"` to trace flow
 5. Bug work → `codescout box bugs` (the open view and how to add one), then `codescout box bugs find "<words>"` before filing a new one. Bugs filed before 2026-11-22 are files in `docs/issues/`: `codescout call doc '{"action":"find","kind":"bug","filter":{"status":{"in":["open","taken","investigating","zombie"]}}}'` lists them and does not list the box

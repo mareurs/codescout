@@ -5,14 +5,14 @@
 > `[Unreleased]` in
 > [CHANGELOG.md](https://github.com/mareurs/codescout/blob/experiments/CHANGELOG.md).
 
-`semantic_search` works inside a linked git worktree. It serves the main
+`search_by_description` works inside a linked git worktree. It serves the main
 checkout's vectors for every file that is byte-identical between the two
 trees, and a small per-worktree delta index for the files that differ,
 ranking both together as a single result page.
 
 ## Can I use this today?
 
-Yes, on `experiments`. Without a delta index, `semantic_search` from the
+Yes, on `experiments`. Without a delta index, `search_by_description` from the
 worktree searches the main checkout's index and leaves out the files the
 worktree changed and the files main changed since its index commit. The response carries an `approximate_note` that names how
 many files it left out. To search those files as well, run
@@ -23,7 +23,7 @@ worktree and builds the delta on your behalf.
 ```
 workspace(action="activate", path="/repo/.worktrees/feat")
 index(action="build")
-semantic_search(query="...")
+search_by_description(query="...")
 ```
 
 Re-run `index(action="build")` after editing files in the worktree, the same
@@ -47,7 +47,7 @@ point-in-time ref.
 ## The delta index
 
 `index(action="build")` is the only thing that ever writes a worktree delta
-(`sync_worktree` in `src/retrieval/sync.rs`) — `semantic_search` only reads.
+(`sync_worktree` in `src/retrieval/sync.rs`) — `search_by_description` only reads.
 It reuses main's vectors for byte-identical files and embeds only the files
 `dirty_paths` marked dirty, storing them under a delta project id built as
 `{main_project_id}@{worktree_name}` (`delta_project_id`, `src/retrieval/sync.rs`).
@@ -66,7 +66,7 @@ fallback, when there is no linked-worktree pointer to read
 
 ## The merged query
 
-A `semantic_search` call from inside the worktree, with no explicit
+A `search_by_description` call from inside the worktree, with no explicit
 `project_id`, covers **both** projects:
 
 - **Main** contributes everything the worktree has not touched: the dirty
@@ -123,7 +123,7 @@ fields — none of them is an error, and the query still ran:
   queried at all in this state: it could only return an empty page, and
   asking would ship the whole exclusion list to the store to find that out.
 
-See the `semantic_search` tool's own extended description (its `long_docs`,
+See the `search_by_description` tool's own extended description (its `long_docs`,
 surfaced by MCP clients that expose per-tool detailed help) or
 [Semantic Search Tools](../tools/semantic-search.md) for the exact field
 list every result carries.
@@ -132,12 +132,12 @@ list every result carries.
 
 - **No automatic trigger.** Nothing runs `index(action="build")` for you on
   entering a worktree — see *Can I use this today?* above.
-- **Read-only from `semantic_search`.** Only `index` produces a delta —
-  calling `semantic_search` never writes one, even implicitly.
+- **Read-only from `search_by_description`.** Only `index` produces a delta —
+  calling `search_by_description` never writes one, even implicitly.
 - **The no-delta answer is approximate.** The changed set comes from git,
   compared with the commit main's index was built from. If main's index came
   from a dirty tree, the set can be wrong. If main holds no chunks, if git
-  cannot produce the set, or if more than 500 files changed, `semantic_search`
+  cannot produce the set, or if more than 500 files changed, `search_by_description`
   returns zero results and the no-index `hint` instead.
 
 ## Related

@@ -164,15 +164,15 @@ Describe what the code does in plain language. You do not need to know the
 function name or file location:
 
 ```json
-{ "name": "semantic_search", "arguments": { "query": "how errors are handled" } }
+{ "name": "search_by_description", "arguments": { "query": "how errors are handled" } }
 ```
 
 ```json
-{ "name": "semantic_search", "arguments": { "query": "database connection setup" } }
+{ "name": "search_by_description", "arguments": { "query": "database connection setup" } }
 ```
 
 ```json
-{ "name": "semantic_search", "arguments": { "query": "authentication token validation" } }
+{ "name": "search_by_description", "arguments": { "query": "authentication token validation" } }
 ```
 
 Concrete, specific queries outperform vague ones. Prefer "retry logic with
@@ -187,7 +187,7 @@ locating the canonical version of a pattern:
 
 ```json
 {
-  "name": "semantic_search",
+  "name": "search_by_description",
   "arguments": {
     "query": "fn connect(host: &str, port: u16) -> Result<Connection>"
   }
@@ -212,7 +212,7 @@ before drilling into any single chunk.
 Semantic search is the entry point for concept-first exploration. After finding
 relevant chunks, use the symbol tools to navigate the surrounding code:
 
-1. `semantic_search` — find the files and line ranges where a concept lives.
+1. `search_by_description` — find the files and line ranges where a concept lives.
 2. `symbols` on those files — see the surrounding structure.
 3. `symbols` with `include_body: true` — read the exact implementation.
 4. `references` — trace callers if needed.

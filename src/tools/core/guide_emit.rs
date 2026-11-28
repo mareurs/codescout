@@ -523,7 +523,7 @@ mod tests {
         "grep",
         "read_file",
         "tree",
-        "semantic_search",
+        "search_by_description",
         "symbols",
         "references",
         "call_graph",

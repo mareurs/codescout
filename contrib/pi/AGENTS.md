@@ -13,7 +13,7 @@ Native `read`, `write`, `edit`, and `bash` are hard-blocked for the cases codesc
 
 ## Searching
 
-- `semantic_search` — concept-level / natural-language search.
+- `search_by_description` — find code, docs, and trackers when unsure where to look.
 - `references` — who calls / uses a symbol (NOT bash grep).
 - exact-regex search: `codescout_grep` — direct tool.
 - Native `bash` is blocked for source search/dump (`rg`/`ag`, `grep -r`, `find -name`,

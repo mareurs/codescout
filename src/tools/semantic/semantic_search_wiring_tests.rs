@@ -197,7 +197,7 @@ async fn run(fx: &Fixture, root: &Path, extra: Value, index: Index) -> Value {
     }
     let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
     let ctx = ctx_for(root).await;
-    let mut input = json!({ "query": "anything", "mode": "full" });
+    let mut input = json!({ "query": "anything" });
     for (k, v) in extra.as_object().unwrap() {
         input[k] = v.clone();
     }
@@ -221,6 +221,28 @@ fn files(out: &Value) -> Vec<String> {
         .iter()
         .map(|r| r["file_path"].as_str().unwrap().to_string())
         .collect()
+}
+
+#[tokio::test]
+async fn includes_live_trackers_by_default_and_can_search_only_code() {
+    let fx = linked_worktree_with_main_index();
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    let tracker = "docs/trackers/live.md";
+    seed(&store, tracker, "markdown").await;
+
+    let default = run(&fx, &fx.main, json!({}), Index::Normal).await;
+    assert!(files(&default).contains(&tracker.to_string()), "{default}");
+    assert!(files(&default).contains(&LIVE.to_string()), "{default}");
+
+    let code = run(
+        &fx,
+        &fx.main,
+        json!({ "include_docs": false }),
+        Index::Normal,
+    )
+    .await;
+    assert!(files(&code).contains(&LIVE.to_string()), "{code}");
+    assert!(!files(&code).contains(&tracker.to_string()), "{code}");
 }
 
 #[tokio::test]

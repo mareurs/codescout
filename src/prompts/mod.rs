@@ -151,9 +151,9 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 
     segs.push(StatusSegment {
         text: if status.has_index {
-            "- **Semantic index:** Built — `semantic_search` also needs a working embedder\n".to_string()
+            "- **Semantic index:** Built — `search_by_description` also needs a working embedder\n".to_string()
         } else {
-            "- **Semantic index:** Not built — run `index(action='build')` to enable `semantic_search`\n"
+            "- **Semantic index:** Not built — run `index(action='build')` to enable `search_by_description`\n"
                 .to_string()
         },
         label: "index status",
@@ -183,7 +183,7 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
                 ));
             }
             table.push_str(
-                "\nUse `project_id: \"<id>\"` in `semantic_search` / `memory` to scope to a specific project, or pass an absolute workspace path on a single call to pin it. `symbols` has no project param — scope it with `path` (its `scope` is a different axis: project/libraries/all).\n",
+                "\nUse `project_id: \"<id>\"` in `search_by_description` / `memory` to scope to a specific project, or pass an absolute workspace path on a single call to pin it. `symbols` has no project param — scope it with `path` (its `scope` is a different axis: project/libraries/all).\n",
             );
             segs.push(StatusSegment {
                 text: table,
@@ -1059,7 +1059,7 @@ mod tests {
         assert!(block.contains("Semantic index:** Built"), "{block}");
     }
     /// A complete stored index does not establish that a query embedding can be produced
-    /// when the query runs, so the banner must not promise a working `semantic_search`.
+    /// when the query runs, so the banner must not promise a working `search_by_description`.
     /// (docs/issues/2026-11-10-semantic-ready-banner-unreachable-embedder.md)
     #[test]
     fn built_index_banner_does_not_promise_semantic_search_works() {

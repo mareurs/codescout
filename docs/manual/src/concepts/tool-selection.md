@@ -63,12 +63,12 @@ you do not know the file or function name.
 
 Start with semantic search, then drill down.
 
-**`semantic_search(query)`** — finds code relevant to a natural language
+**`search_by_description(query)`** — finds code relevant to a natural language
 description using embedding similarity. It crosses file boundaries and finds
 conceptually related code even when the literal words do not match.
 
 ```json
-{ "tool": "semantic_search", "arguments": { "query": "JWT token verification and expiry" } }
+{ "tool": "search_by_description", "arguments": { "query": "JWT token verification and expiry" } }
 ```
 
 The response gives you scored chunks with file paths and line ranges. From
@@ -77,7 +77,7 @@ read the full symbols.
 
 **Typical concept-first workflow:**
 
-1. `semantic_search("how are database errors handled")` — get a list of
+1. `search_by_description("how are database errors handled")` — get a list of
    relevant files and line ranges.
 2. `symbols(path=<found_file>)` — see the symbol structure around those
    lines.
@@ -112,7 +112,7 @@ bodies.
 **Step 3 — get a high-level picture with semantic search:**
 
 ```json
-{ "tool": "semantic_search", "arguments": { "query": "request lifecycle and routing" } }
+{ "tool": "search_by_description", "arguments": { "query": "request lifecycle and routing" } }
 ```
 
 Semantic search fills in context that structure cannot: which files handle
@@ -129,7 +129,7 @@ Once you have a target, use `symbols` in Focused mode to read actual code.
 context. If you know the function name, use `symbols(include_body=true)`
 instead — you get the function body without the surrounding boilerplate.
 
-**Using `grep` (grep) when `semantic_search` would serve better.**
+**Using `grep` (grep) when `search_by_description` would serve better.**
 `grep` matches literal text. It works well for finding exact
 strings, imports, or call sites where you know the exact text. When you want
 code that implements a concept ("retry logic", "cache invalidation"), semantic
@@ -153,8 +153,8 @@ tracing usages of a known symbol.
 | File path | `symbols(path)` |
 | Function/class name | `symbols(name)` |
 | Who calls a function | `references(symbol, path)` |
-| A concept or behaviour | `semantic_search(query)` |
-| Nothing (unfamiliar area) | `tree` → `symbols` → `semantic_search` |
+| A concept or behaviour | `search_by_description(query)` |
+| Nothing (unfamiliar area) | `tree` → `symbols` → `search_by_description` |
 | Exact string or import | `grep(pattern)` |
 
 ## Further Reading

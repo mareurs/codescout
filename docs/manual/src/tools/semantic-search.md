@@ -25,7 +25,7 @@ endpoint is only required when you point at a remote model.
 > `docs/trackers/2026-05-07-legacy-retrieval-removal.md`.
 
 You must build the index before searching. Use `index(action: build)` once, then
-`semantic_search` as many times as you like. Incremental re-indexing is cheap:
+`search_by_description` as many times as you like. Incremental re-indexing is cheap:
 only files that changed since the last run are re-embedded. **The build is
 asynchronous** — it returns immediately with `status: "started"`; poll
 `index(action: status)` for completion.
@@ -37,9 +37,9 @@ asynchronous** — it returns immediately with `status: "started"`; poll
 
 ---
 
-## `semantic_search`
+## `search_by_description`
 
-**Purpose:** Find code and documentation by natural language description or code snippet. Returns
+**Purpose:** Find code, docs, and trackers by description or code snippet. Returns
 ranked chunks with file path and line range.
 
 **Parameters** — mirrors `SemanticSearch::input_schema` in
@@ -49,25 +49,24 @@ ranked chunks with file path and line range.
 |------|------|----------|---------|-------------|
 | `query` | string | yes | — | Natural language description or code snippet to search for |
 | `limit` | integer | no | `10` | Maximum number of results to return |
-| `detail_level` | string | no | compact | `"full"` returns complete chunk content instead of a preview |
 | `offset` | integer | no | `0` | Skip this many results (for pagination) |
 | `scope` | string | no | `"project"` | `"project"`, `"libraries"` for all libraries, `"lib:<name>"` for one, `"all"` for everything |
 | `include_memories` | boolean | no | `false` | Also search semantic memories |
 | `archived` | string | no | `"exclude"` | Select `"exclude"`, `"only"`, or `"include"` for Markdown files under an `archive/` directory. |
-| `mode` | string | no | `"code"` | `"code"` searches source. `"full"` searches source and documentation. `archived="only"` searches Markdown in either mode. |
+| `include_docs` | boolean | no | `true` | Include indexed Markdown, including docs and trackers. |
 | `project_id` | string | no | — | Filter to a workspace sub-project id. Result `file_path`s are relative to the root `read_file` resolves against, not the sub-project, so they feed `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...` from a sibling member, and member-relative when the call is pinned to the member (`workspace=<member root>`) or the session is focused on it. |
 
-Use `archived="only"` to search just the archive. Use `archived="include"` with
-`mode="full"` to search live and archived documents together. Calls with
+Use `archived="only"` to search just archived Markdown. With `include_docs=true`,
+use `archived="include"` to search live and archived documents together. Calls with
 `include_archived=true` select `include` when `archived` is omitted.
 
 Two parameter details are easy to get wrong:
 
-- **`mode` defaults to `"code"`.** To search live Markdown, pass `mode="full"`.
+- **`include_docs` defaults to `true`.** Pass `include_docs=false` to focus on code.
 - **The project filter is `project_id`, not `project`.** There is no `project`
   parameter on this tool, and an unknown key is ignored rather than rejected, so
   passing `project` silently searches unfiltered. (`memory` *does* accept
-  `project` as an alias for `project_id`; `semantic_search` does not.)
+  `project` as an alias for `project_id`; `search_by_description` does not.)
 
 **Example:**
 
@@ -143,7 +142,7 @@ any response large enough to overflow.
 
 **Tips:**
 
-- Use `semantic_search` when you know the concept but not the exact name — "where
+- Use `search_by_description` when you know the concept but not the exact name — "where
   is the JWT decoded", "rate limiting logic", "connection pool initialization".
 - Paste a code snippet as the `query` to find similar code elsewhere. Useful for
   spotting duplication or locating the canonical version of a pattern.
@@ -157,7 +156,7 @@ any response large enough to overflow.
 ### Workspace project scoping
 
 ```json
-{ "tool": "semantic_search", "arguments": { "query": "auth flow", "project_id": "frontend" } }
+{ "tool": "search_by_description", "arguments": { "query": "auth flow", "project_id": "frontend" } }
 ```
 
 Omit `project_id` to search the active project. See
@@ -227,7 +226,7 @@ running.
 - Use `force: true` after changing the embedding model. A different model produces
   incompatible vectors, so a full reindex is required.
 - **Inside a linked git worktree, `index(action: build)` is what makes
-  `semantic_search` work there** — it builds that worktree's delta index. Nothing
+  `search_by_description` work there** — it builds that worktree's delta index. Nothing
   else does.
 ---
 ## `index_project`
@@ -342,7 +341,7 @@ on `index(action: build)`, gated by a `drift_detection_enabled` key in
 retired 2026-08-15 once it was confirmed that nothing in `src/` had ever read it.
 An existing `project.toml` that still sets it parses fine; the key is ignored.
 
-What exists today is narrower and lives on `semantic_search`: `drift_note`, which
+What exists today is narrower and lives on `search_by_description`: `drift_note`, which
 fires when a worktree's delta index is older than the main index it overlays. See
 the worktree state fields above.
 
