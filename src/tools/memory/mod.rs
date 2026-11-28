@@ -1072,6 +1072,13 @@ fn apply_sections_filter(
     }
 
     let total_lines = content.lines().count();
+    // The names `sections=[...]` accepts, for a view that is the whole topic: the way to one part
+    // when the handle is the only other thing the caller holds.
+    let names = if sections.is_empty() {
+        crate::memory::filter::section_names(&content)
+    } else {
+        Vec::new()
+    };
     // Use a `@`-prefixed synthetic path: store_file sets source_path=None for
     // paths starting with '@', preventing get_with_refresh_flag from stat-ing
     // a non-existent file and immediately evicting the entry. The entry is a
@@ -1100,6 +1107,20 @@ fn apply_sections_filter(
     // The `file_id` arm is WIDER than the inline candidate it replaces (file_id, total_lines and
     // hint), so it is measured the same way. Measured 2026-10-07 before this: a missing name of
     // 9,950 ASCII bytes made a 10,092 B arm, delivered with a `@file_*` and a `@tool_*` handle.
+    // The section list is measured with the arm and goes first when the arm does not fit.
+    if !names.is_empty() {
+        let mut listed = head.clone();
+        listed["sections"] = json!(names);
+        let hint = format!(
+            "{}; sections=[...] reads one part",
+            head["hint"].as_str().unwrap_or_default()
+        );
+        listed["hint"] = json!(hint);
+        let arm = with_keys(listed, true, extra);
+        if crate::tools::response_fits(&arm) {
+            return Ok(arm);
+        }
+    }
     let arm = with_keys(head.clone(), true, extra);
     if crate::tools::response_fits(&arm) {
         return Ok(arm);

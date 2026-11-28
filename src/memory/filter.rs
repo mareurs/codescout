@@ -58,6 +58,14 @@ fn boundary_level(lines: &[&str], code: &[bool]) -> Option<usize> {
         .min()
 }
 
+/// The section names of `content`, in file order: the names `sections=[...]` accepts.
+/// Empty when the topic has no heading below its title.
+pub fn section_names(content: &str) -> Vec<String> {
+    // `filter_sections` reports every section it found as `available`, whatever it matched.
+    // The name below is not a heading, so nothing matches and nothing is copied.
+    filter_sections(content, &["\u{0}"]).available
+}
+
 /// Filter markdown content to only the requested sections.
 ///
 /// The section level is whatever [`boundary_level`] finds — the shallowest

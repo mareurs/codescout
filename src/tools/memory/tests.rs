@@ -4881,6 +4881,66 @@ fn an_oversized_memory_view_is_cut_says_so_and_keeps_one_handle() {
     assert_eq!(again["file_id"], json!(id), "one view, one handle");
 }
 
+/// An over-budget read with no `sections` names the sections of the topic beside the handle, so
+/// the second call reads the one part the caller came for. The response still fits, and a topic
+/// with no headings carries no `sections` key.
+#[test]
+fn an_oversized_memory_read_lists_its_sections_beside_the_handle() {
+    let buf = Arc::new(crate::tools::output_buffer::OutputBuffer::new(20));
+    let content: String = (1..=40)
+        .map(|i| format!("## Part {i}\n{}\n", "body line\n".repeat(100)))
+        .collect();
+    let v = apply_sections_filter(content.clone(), "t", &[], &buf, &[]).unwrap();
+    assert!(v["file_id"].is_string(), "must be buffered: {v:.300}");
+    assert!(crate::tools::response_fits(&v), "{v:.300}");
+    let names: Vec<&str> = v["sections"]
+        .as_array()
+        .unwrap_or_else(|| panic!("sections missing: {v:.300}"))
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(names.len(), 40);
+    assert_eq!(names[0], "Part 1");
+    assert_eq!(names[39], "Part 40");
+    assert!(
+        v["hint"].as_str().unwrap().contains("sections="),
+        "the hint names the way to one part: {v:.300}"
+    );
+    // The names are the ones `sections=[...]` accepts.
+    let one = apply_sections_filter(content, "t", &["Part 7".to_string()], &buf, &[]).unwrap();
+    assert!(
+        one["content"].as_str().unwrap().contains("## Part 7"),
+        "{one:.200}"
+    );
+
+    let flat: String = "plain line\n".repeat(5_000);
+    let v = apply_sections_filter(flat, "t", &[], &buf, &[]).unwrap();
+    assert!(v["file_id"].is_string(), "must be buffered: {v:.300}");
+    assert!(v.get("sections").is_none(), "no headings, no key: {v:.300}");
+}
+
+/// The `sections` list is the first thing the `file_id` arm gives up when it does not fit.
+#[test]
+fn a_section_list_too_wide_for_the_response_is_dropped_first() {
+    let buf = Arc::new(crate::tools::output_buffer::OutputBuffer::new(20));
+    let content: String = (1..=60)
+        .map(|i| {
+            format!(
+                "## {i:03}-{}\n{}\n",
+                "h".repeat(400),
+                "body line\n".repeat(50)
+            )
+        })
+        .collect();
+    let v = apply_sections_filter(content, "t", &[], &buf, &[]).unwrap();
+    assert!(v["file_id"].is_string(), "must be buffered: {v:.300}");
+    assert!(crate::tools::response_fits(&v), "{v:.300}");
+    assert!(
+        v.get("sections").is_none(),
+        "too wide, so dropped: {v:.300}"
+    );
+}
+
 /// `memory` renders a read as TEXT, and `format_read_memory` rendered `content` alone, so the
 /// sections that matched nothing never reached the caller: a read naming one real and one absent
 /// section looked exactly like a read naming only the real one.
