@@ -29,6 +29,12 @@ Cost: 9 failed `call:box knowledge/laws/reaffirm` rows in one session.
 
 Idea: end the edit-time notice with the order, or let `reaffirm` hash a staged file.
 
+## Partly fixed, 2026-11-28 (7e7490737)
+
+`decisions` now ends with one line when an entry is suspect for a changed anchor: "next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>". It covers the 2026-11-27 recurrence (reaffirm refused eight times before the commit). A gone anchor gets no line.
+
+Still open: `reaffirm --anchor` clears the flag with no `## Amendments` paragraph; `edit` has no append mode; there is no `amend` verb. The anchored-entries block shown at an edit is unchanged, because it also fires on reads. The line was tested, not read in a live run of the installed binary.
+
 ## Evidence (auto)
 
 - row 424593 · call:box adr/edit · - · 2026-11-23 08:58:14.022 · exit code 2: in entry `<project>/docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md` of box `adr` (line 1 of its body is line 1
