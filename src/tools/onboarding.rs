@@ -1550,11 +1550,21 @@ async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Va
 }
 
 /// Walk the project tree and collect the set of detected languages.
+/// `tests/fixtures/**` is pruned: a fixture does not make its language a project language.
 fn detect_languages(root: &std::path::Path) -> std::collections::BTreeSet<String> {
     let mut languages = std::collections::BTreeSet::new();
     let walker = ignore::WalkBuilder::new(root)
         .hidden(true)
         .git_ignore(true)
+        .filter_entry({
+            let root = root.to_path_buf();
+            move |e| {
+                let Ok(rel) = e.path().strip_prefix(&root) else {
+                    return true;
+                };
+                !rel.ends_with("tests/fixtures")
+            }
+        })
         .build();
     for entry in walker.flatten() {
         if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
@@ -2090,6 +2100,26 @@ fn format_onboarding(result: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detect_languages_skips_tests_fixtures() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "fn a() {}\n").unwrap();
+        std::fs::create_dir_all(root.join("tests/fixtures/k")).unwrap();
+        std::fs::write(root.join("tests/fixtures/k/Foo.kt"), "class Foo\n").unwrap();
+        let langs = detect_languages(root);
+        assert_eq!(
+            langs.into_iter().collect::<Vec<_>>(),
+            vec!["rust".to_string()],
+            "a fixture must not make its language a project language"
+        );
+
+        // Control: a real top-level Kotlin file is still detected.
+        std::fs::write(root.join("Bar.kt"), "class Bar\n").unwrap();
+        assert!(detect_languages(root).contains("kotlin"));
+    }
 
     #[test]
     fn patch_project_table_errors_never_quote_the_file() {
