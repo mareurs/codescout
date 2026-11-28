@@ -13,6 +13,7 @@ pub(super) const HASH_FILE: &str = "hidden.sha256";
 #[allow(dead_code)]
 pub(super) fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
+    let mut seen: BTreeMap<String, (usize, ())> = BTreeMap::new();
     for (i, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
@@ -35,6 +36,11 @@ pub(super) fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
                     "{HASH_FILE} line {n}: the digest must be followed by two spaces and a name"
                 )
             })?;
+        if let Some((first, _)) = seen.insert(name.to_string(), (n, ())) {
+            return Err(format!(
+                "{HASH_FILE} lines {first} and {n}: the name `{name}` is listed twice"
+            ));
+        }
         out.insert(name.to_string(), hex.to_ascii_lowercase());
     }
     Ok(out)
@@ -60,13 +66,13 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
         })
 }
 
-/// Replace or append the line for `name`, keeping the others. Unparseable
-/// existing text is treated as empty.
+/// Replace or append the line for `name`, keeping the others. Refuses
+/// existing text that does not parse: rewriting it would drop hashes.
 #[allow(dead_code)]
-pub(super) fn with_line(text: &str, name: &str, hex: &str) -> String {
-    let mut m = parse(text).unwrap_or_default();
+pub(super) fn with_line(text: &str, name: &str, hex: &str) -> Result<String, String> {
+    let mut m = parse(text)?;
     m.insert(name.to_string(), hex.to_ascii_lowercase());
-    render(&m)
+    Ok(render(&m))
 }
 
 #[cfg(test)]
@@ -135,9 +141,23 @@ mod tests {
     fn with_line_replaces_an_existing_name_and_keeps_the_others() {
         let z = "0".repeat(64);
         let text = render(&map(&[("a.json", H), ("b.json", &z)]));
-        let out = with_line(&text, "a.json", &z);
+        let out = with_line(&text, "a.json", &z).unwrap();
         assert_eq!(parse(&out).unwrap(), map(&[("a.json", &z), ("b.json", &z)]));
-        let out = with_line(&text, "c.json", H);
+        let out = with_line(&text, "c.json", H).unwrap();
         assert_eq!(parse(&out).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn with_line_refuses_a_malformed_file_naming_the_line() {
+        let text = format!("{H}  a.json\nnot a line\n");
+        let e = with_line(&text, "b.json", H).unwrap_err();
+        assert!(e.contains("line 2"), "{e}");
+    }
+
+    #[test]
+    fn parse_refuses_a_repeated_name_naming_both_lines() {
+        let z = "0".repeat(64);
+        let e = parse(&format!("{H}  a.json\n{z}  a.json\n")).unwrap_err();
+        assert!(e.contains("lines 1 and 2") && e.contains("a.json"), "{e}");
     }
 }
