@@ -1328,7 +1328,7 @@ fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity) -> String {
     if m.orphan_count > 0 {
         parts.push(format!(
             "{} point(s) have no file on disk — recall can still return them. Drop with \
-             memory(action='forget'): {}.",
+             memory(action='delete', topic=<name>): {}.",
             m.orphan_count,
             m.orphan_sample.join(", ")
         ));
@@ -1553,8 +1553,12 @@ mod integrity_verdict_tests {
         let h = super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]));
         assert!(h.contains("lost") && h.contains("stale-point"), "{h}");
         assert!(
-            h.contains("migrate-memories --in-place") && h.contains("memory(action='forget')"),
+            h.contains("migrate-memories --in-place") && h.contains("memory(action='delete'"),
             "each kind needs its own command: {h}"
+        );
+        assert!(
+            !h.contains("forget"),
+            "forget needs a UUID, not a topic: {h}"
         );
     }
 
