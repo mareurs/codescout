@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde_json::{json, Map, Value};
 
 use super::super::batch;
+use super::super::contract::{gate_status, planned_files, StatusWrite};
 use super::super::door::LibrarianDoor;
 use super::super::files::{
     attach_step, check_destinations, check_sources, gitignore_dirty, hidden_in_worktree,
@@ -523,8 +524,10 @@ pub(in super::super) fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Optio
 /// `close` of an entry that is closed already is refused by [`box_close_with`], naming its status.
 /// A box that cannot be read whole is left to the box function, which refuses it in its own words.
 /// Nothing is committed: the answer is the key of the entry and the one `git add … && git commit …`
-/// line to run ([`commit_line`]). `--hidden` is settled ([`prepare_hidden`]) before anything is
-/// written. The files of `rw.attach` are copied after the change, into the folder of the box (an
+/// line to run ([`commit_line`]). A move into a status the `files:` contract of the readme binds is
+/// refused first when the entry breaks it ([`gate_status`]). `--hidden` is settled
+/// ([`prepare_hidden`]) before anything is written. The files of `rw.attach` are copied after the
+/// change, into the folder of the box (an
 /// archived entry is refused above, so the entry is a live one); with no change no door function
 /// runs and the entry file is not touched. The line names the committed files beside the entry, or
 /// alone when the box is batched or nothing else changed.
@@ -539,7 +542,7 @@ pub(super) async fn rewrite(
     let root = door.root();
     let entry = rw.entry.as_str();
     let change = rw.change.as_ref();
-    let (subject, located, plan) = match load_collection_lenient(root, key) {
+    let (subject, located, plan, held) = match load_collection_lenient(root, key) {
         Ok(loaded) if loaded.unread.is_empty() => {
             let all = rows(&loaded);
             let row = match resolve(&all, entry, key) {
@@ -565,10 +568,43 @@ pub(super) async fn rewrite(
                 row.node.meta.title.clone(),
                 Some((row.node.key.to_string(), row.node.rel_path.clone())),
                 plan,
+                Some((
+                    row.node.meta.entry_kind.clone(),
+                    row.node.meta.status.clone(),
+                )),
             )
         }
-        _ => (entry.to_string(), None, None),
+        _ => (entry.to_string(), None, None, None),
     };
+    // The file contract of the readme: a move into a status it binds is made only on an entry that
+    // keeps it, the files of `--attach` counted. A write that keeps the status is `check`'s to judge.
+    // Asked before `.gitignore` changes, so a refusal writes nothing.
+    let moved_to = match change {
+        Some(Change::Set {
+            status: Some(s), ..
+        }) => Some(("edit", s.as_str())),
+        Some(Change::Close { status, .. }) => Some(("close", status.as_str())),
+        _ => None,
+    };
+    if let (Some((verb, status)), Some((dir, schema, _)), Some((entry_key, _)), Some((kind, was))) =
+        (moved_to, &plan, &located, &held)
+    {
+        if status != was {
+            let write = StatusWrite {
+                box_key: key,
+                verb,
+                dir,
+                entry: entry_key,
+                entry_key: Some(entry_key),
+                kind,
+                status,
+            };
+            let planned = planned_files(&rw.attach, rw.hidden);
+            if let Err(r) = gate_status(root, schema, &write, &planned) {
+                return refused(json, &r);
+            }
+        }
+    }
     // `--hidden` needs git to ignore the box's `.hidden/`: settled before anything is written.
     let mut gitignore_added = false;
     if let (true, Some((dir, _, _))) = (rw.hidden, &plan) {
@@ -935,9 +971,10 @@ mod tests {
     use super::super::super::record::PENDING;
     use super::super::super::tests::Repo;
     use super::super::tests::{
-        batched_box_with_cache, blob, box_k, capped_box_k, committed, entry_with, file_text,
-        files_of_box_k, git, head_blob_of, k_file, no_global_excludes, outside_file, rec, records,
-        rewrite_as, rewrite_through, strings, FakeDoor, BATCHED_README, CACHE, GOAL_AND_NOW,
+        batched_box_with_cache, blob, box_k, capped_box_k, committed, contract_box_k, entry_with,
+        file_text, files_of_box_k, git, head_blob_of, k_file, no_global_excludes, outside_file,
+        rec, records, rewrite_as, rewrite_through, strings, FakeDoor, BATCHED_README, CACHE,
+        GOAL_AND_NOW,
     };
     use super::*;
     use serde_json::json;
@@ -2830,6 +2867,272 @@ mod tests {
             assert_eq!(door.calls().len(), calls, "no door call");
             assert_eq!(file_text(&r, &file), "first");
         }
+    }
+
+    // ---- the file contract gates a status write ----------------------------------------------
+
+    /// The key of the entry "Case one" of the contract box.
+    const CASE: &str = "2026-11-10-case-one";
+    /// Its file.
+    const CASE_FILE: &str = "docs/boxes/k/k/2026-11-10-case-one.md";
+
+    /// The text of the entry [`CASE`], a finding in `status`.
+    fn case_text(status: &str) -> String {
+        format!(
+            "---\nentry_kind: finding\ntitle: Case one\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nBody.\n"
+        )
+    }
+
+    /// The `hidden.sha256` of [`CASE`] with a line for each `(name, bytes)`.
+    fn hash_lines(files: &[(&str, &str)]) -> String {
+        let lines = files
+            .iter()
+            .map(|(n, b)| {
+                (
+                    n.to_string(),
+                    super::super::super::hashes::sha256_hex(b.as_bytes()),
+                )
+            })
+            .collect();
+        super::super::super::hashes::render(&lines)
+    }
+
+    /// The entry [`CASE`] in `status` in the contract box `r`: it holds the hidden files `held`
+    /// (`(name, bytes)`) and the hash lines of `held` and of `elsewhere`, files that are not on
+    /// this clone.
+    fn case_with(r: &Repo, status: &str, held: &[(&str, &str)], elsewhere: &[(&str, &str)]) {
+        r.write(CASE_FILE, &case_text(status));
+        for (name, bytes) in held {
+            r.write(&k_file(".hidden", CASE, name), bytes);
+        }
+        let all: Vec<(&str, &str)> = held.iter().chain(elsewhere).copied().collect();
+        if !all.is_empty() {
+            r.write(&k_file("files", CASE, "hidden.sha256"), &hash_lines(&all));
+        }
+    }
+
+    // mutation: give the gate of `rewrite` no planned files, or not the held ones.
+    #[tokio::test]
+    async fn edit_status_labelled_counts_the_files_the_entry_holds_plus_the_attach() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[("expected.json", "{}")], &[]);
+        r.write(".gitignore", ".hidden/\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        // The entry holds expected.json: without input.html the status does not move.
+        let out = rewrite_through(&door, "edit", &[CASE, "--status", "labelled"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("input.html"), "{}", out.stdout);
+        assert!(!out.stdout.contains("expected.json"), "{}", out.stdout);
+        assert_eq!(file_text(&r, CASE_FILE), case_text("open"));
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        let (_d, src) = outside_file("input.html", "<p>x</p>");
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[CASE, "--status", "labelled", "--attach", &src, "--hidden"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(file_text(&r, CASE_FILE).contains("status: labelled\n"));
+        assert_eq!(
+            file_text(&r, &k_file("files", CASE, "hidden.sha256")),
+            hash_lines(&[("expected.json", "{}"), ("input.html", "<p>x</p>")])
+        );
+    }
+
+    // mutation: leave `close` ungated, or gate a terminal status the contract does not list.
+    #[tokio::test]
+    async fn close_to_a_listed_terminal_status_is_gated() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[], &[]);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "close", &[CASE, "done"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        let first = out.stdout.lines().next().unwrap();
+        assert!(
+            first.contains(CASE) && first.contains("done"),
+            "the reason names the entry and the status: {}",
+            out.stdout
+        );
+        assert!(out.stdout.contains("input.html"), "{}", out.stdout);
+        assert_eq!(file_text(&r, CASE_FILE), case_text("open"));
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        // `gone` is terminal too, and the contract does not list it.
+        let out = rewrite_through(&door, "close", &[CASE, "gone"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+    }
+
+    const NOT_ON_THIS_CLONE: &str =
+        "is not on this clone: a status that claims the input is complete is set where the input is";
+
+    // mutation: let an absent hidden file pass the gate, as `check` lets it pass.
+    #[tokio::test]
+    async fn a_clone_without_the_hidden_file_is_refused_with_the_not_on_this_clone_line() {
+        let r = contract_box_k();
+        case_with(
+            &r,
+            "open",
+            &[],
+            &[("input.html", "<p>x</p>"), ("expected.json", "{}")],
+        );
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "edit", &[CASE, "--status", "labelled"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        for name in ["input.html", "expected.json"] {
+            assert!(
+                out.stdout
+                    .lines()
+                    .any(|l| l == format!("{name} {NOT_ON_THIS_CLONE}")),
+                "{}",
+                out.stdout
+            );
+        }
+        assert_eq!(file_text(&r, CASE_FILE), case_text("open"));
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+    }
+
+    // mutation: a gated refusal in a linked worktree does not name the main checkout.
+    #[tokio::test]
+    async fn a_gated_write_in_a_linked_worktree_names_the_main_checkout() {
+        use super::super::super::door::worktree_testkit::{session_with_readme, snapshot};
+        let readme = super::super::tests::contract_readme(super::super::tests::LABELLED_AND_DONE);
+        let hash = hash_lines(&[("input.html", "<p>x</p>"), ("expected.json", "{}")]);
+        let hash_rel = k_file("files", CASE, "hidden.sha256");
+        let s = session_with_readme(
+            &readme,
+            &[(CASE_FILE, &case_text("open")), (&hash_rel, &hash)],
+        );
+        let before = snapshot(&s.wt);
+        let mut reason = String::new();
+        let out = edit(
+            &s.wt,
+            "k",
+            &strings(&[CASE, "--status", "labelled"]),
+            false,
+            &mut "".as_bytes(),
+            &mut reason,
+            &Recorder::none(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains(&format!("input.html {NOT_ON_THIS_CLONE}")),
+            "{}",
+            out.stdout
+        );
+        let main = crate::util::fs::to_forward_slash(&s.main);
+        assert!(
+            out.stdout
+                .contains(&format!("codescout box --project {main} k edit")),
+            "the remedy names the main checkout: {}",
+            out.stdout
+        );
+        assert_eq!(snapshot(&s.wt), before, "nothing is written");
+    }
+
+    // mutation: run the gate of `rewrite` after `prepare_hidden`, or after the change.
+    #[tokio::test]
+    async fn a_refused_write_leaves_the_entry_the_hash_file_and_gitignore_as_they_were() {
+        let r = contract_box_k();
+        // input.html changed after its hash was written: the entry breaks the contract.
+        case_with(&r, "open", &[("input.html", "<p>x</p>")], &[]);
+        r.write(&k_file(".hidden", CASE, "input.html"), "<p>changed</p>");
+        committed(&r);
+        let hash_rel = k_file("files", CASE, "hidden.sha256");
+        let hash = file_text(&r, &hash_rel);
+        let (_d, src) = outside_file("expected.json", "{}");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[CASE, "--status", "labelled", "--attach", &src, "--hidden"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("input.html")
+                && out.stdout.contains("changed after it was attached"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(file_text(&r, CASE_FILE), case_text("open"), "the entry");
+        assert_eq!(file_text(&r, &hash_rel), hash, "the hash file");
+        assert!(!r.path().join(".gitignore").exists(), "no .gitignore line");
+        assert!(!r
+            .path()
+            .join(k_file(".hidden", CASE, "expected.json"))
+            .exists());
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+    }
+
+    // mutation: run `check_destinations` after the status change.
+    #[tokio::test]
+    async fn a_copy_that_would_fail_after_a_gated_write_is_stopped_before_the_status_moves() {
+        let r = contract_box_k();
+        case_with(
+            &r,
+            "open",
+            &[("input.html", "<p>old</p>"), ("expected.json", "{}")],
+            &[],
+        );
+        r.write(".gitignore", ".hidden/\n");
+        committed(&r);
+        // The gate counts the new bytes in place of the held ones; the copy would refuse them.
+        let (_d, src) = outside_file("input.html", "<p>new</p>");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[CASE, "--status", "labelled", "--attach", &src, "--hidden"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("holds other bytes"), "{}", out.stdout);
+        assert_eq!(file_text(&r, CASE_FILE), case_text("open"));
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+    }
+
+    // mutation: gate a write that keeps the status, or an archived entry.
+    #[tokio::test]
+    async fn a_write_that_keeps_the_status_of_a_labelled_entry_is_not_gated() {
+        let r = contract_box_k();
+        // Labelled before the readme gained its contract: `check` reports it, a write passes.
+        case_with(&r, "labelled", &[], &[]);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "edit", &[CASE, "--status", "labelled"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[CASE, "--old", "Body.", "--new", "Other."],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(file_text(&r, CASE_FILE).contains("status: labelled\n"));
+    }
+
+    // The scope ruling of the plan: the MCP route (`memory(box=...)`, which calls `box_set` and
+    // `box_close`) and `promote` are left to `check` in this part. When they are gated, this test
+    // fails and goes.
+    #[tokio::test]
+    async fn the_mcp_route_is_not_gated_in_this_part() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[], &[]);
+        let door = FakeDoor::new(&r);
+        let set = box_set(&door, "k", "Case one", None, &Map::new(), Some("labelled")).await;
+        assert!(set.is_ok(), "{set:?}");
+        assert!(file_text(&r, CASE_FILE).contains("status: labelled\n"));
     }
 
     // mutation: skip the ignore check of the hash file of a hidden attach in edit.

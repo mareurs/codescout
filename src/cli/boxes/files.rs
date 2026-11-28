@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::batch::git;
-use super::contract::evaluate;
+use super::contract::{binds, evaluate};
 use super::hashes;
 use super::record::commit_line;
 use super::write::Refusal;
@@ -1536,7 +1536,7 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
         let Some(contract) = schema.files.get(entry.meta.entry_kind.as_str()) else {
             continue;
         };
-        if !contract.statuses.is_empty() && !contract.statuses.contains(&entry.meta.status) {
+        if !binds(contract, &entry.meta.status) {
             continue;
         }
         let verdict = evaluate(root, dir, Some(&entry.key.to_string()), contract, &[]);

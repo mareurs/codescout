@@ -4,14 +4,16 @@
 //! files it is about to write.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::files::{hash_file_rel, read_hash_file};
 use super::hashes;
+use super::write::Refusal;
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
-use crate::librarian::lifecycle::schema::FileContract;
+use crate::librarian::lifecycle::schema::{CollectionSchema, FileContract};
+use crate::memory::intent::boxes::linked_worktree;
 
 /// What the contract says of one entry.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -24,8 +26,6 @@ pub(super) struct Verdict {
 }
 
 /// A file a write is about to put in the entry folder.
-// Task 5 (the write gate) is the caller; until then only tests build one.
-#[allow(dead_code)]
 pub(super) struct PlannedFile {
     pub name: String,
     pub hidden: bool,
@@ -104,6 +104,101 @@ pub(super) fn evaluate(
         }
     }
     v
+}
+
+/// Whether `contract` holds in `status`: a contract without `statuses` holds in every status.
+pub(super) fn binds(contract: &FileContract, status: &str) -> bool {
+    contract.statuses.is_empty() || contract.statuses.iter().any(|s| s == status)
+}
+
+/// A write that puts an entry of the collection folder `dir` (repo-relative) into `status`.
+pub(super) struct StatusWrite<'a> {
+    /// The box key and the verb, for the command a refusal in a linked worktree names.
+    pub box_key: &'a str,
+    pub verb: &'a str,
+    pub dir: &'a str,
+    /// The entry as the refusal names it: its key, or the quoted title of the entry `add` files.
+    pub entry: &'a str,
+    /// The key of an entry that exists; `None` for the entry `add` files, which holds nothing yet.
+    pub entry_key: Option<&'a str>,
+    pub kind: &'a str,
+    pub status: &'a str,
+}
+
+/// The files of `--attach` as the write will copy them: each source under its file name, hidden
+/// with `--hidden`. A source that cannot be read is left out, so the contract names it missing.
+pub(super) fn planned_files(sources: &[PathBuf], hidden: bool) -> Vec<PlannedFile> {
+    sources
+        .iter()
+        .filter_map(|src| {
+            Some(PlannedFile {
+                name: src.file_name()?.to_str()?.to_string(),
+                hidden,
+                bytes: std::fs::read(src).ok()?,
+            })
+        })
+        .collect()
+}
+
+/// The line of a hidden file that the hash file lists and this clone does not hold.
+const NOT_ON_THIS_CLONE: &str =
+    "is not on this clone: a status that claims the input is complete is set where the input is";
+
+/// The write gate, asked before anything is written: `Err` when `w` puts its entry into a status
+/// the contract of its kind binds ([`binds`]) and the entry, with the files `planned`, breaks it
+/// ([`evaluate`]). A hidden file absent here refuses too, unlike in `check`: a hash line names it
+/// when it was attached on another clone, and the refusal says so; in a linked worktree it names
+/// the main checkout, which holds the hidden files.
+pub(super) fn gate_status(
+    root: &Path,
+    schema: &CollectionSchema,
+    w: &StatusWrite<'_>,
+    planned: &[PlannedFile],
+) -> Result<(), Refusal> {
+    let Some(contract) = schema.files.get(w.kind) else {
+        return Ok(());
+    };
+    if !binds(contract, w.status) {
+        return Ok(());
+    }
+    let verdict = evaluate(root, w.dir, w.entry_key, contract, planned);
+    let mut lines = verdict.problems;
+    let hashed = w
+        .entry_key
+        .and_then(|key| read_hash_file(root, &hash_file_rel(w.dir, key)).ok())
+        .and_then(|text| hashes::parse(&text).ok())
+        .unwrap_or_default();
+    let mut elsewhere = false;
+    for absent in &verdict.absent_hidden {
+        let name = absent.rsplit_once('/').map_or(absent.as_str(), |(_, n)| n);
+        if hashed.contains_key(name) {
+            elsewhere = true;
+            lines.push(format!("{name} {NOT_ON_THIS_CLONE}"));
+        } else {
+            lines.push(format!(
+                "{name}: required by the readme and not attached; attach it with --attach {name} --hidden"
+            ));
+        }
+    }
+    if lines.is_empty() {
+        return Ok(());
+    }
+    if elsewhere {
+        if let Some(wt) = linked_worktree(root) {
+            let main = crate::util::fs::to_forward_slash(&wt.main);
+            lines.push(format!(
+                "this checkout is a linked worktree, and the hidden files live in the main checkout: codescout box --project {main} {} {} …",
+                w.box_key, w.verb
+            ));
+        }
+    }
+    Err(Refusal {
+        reason: format!(
+            "the entry {} cannot take the status {}: it breaks the files contract the readme gives the kind {}",
+            w.entry, w.status, w.kind
+        ),
+        hint: Some(lines.join("\n")),
+    })
 }
 
 /// Each hidden file present must match its line of `files/<key>/hidden.sha256`; a line must name a

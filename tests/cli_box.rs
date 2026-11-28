@@ -239,11 +239,16 @@ const LEDGER: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuse
 
 /// The ledger `l` with the verb `name`, in a real git repository with everything committed.
 fn box_with_verb(fx: &Fixture, name: &str, text: &str) {
+    box_with_verb_in(fx, LEDGER, name, text);
+}
+
+/// [`box_with_verb`] over the readme text `readme` of the ledger `l`.
+fn box_with_verb_in(fx: &Fixture, readme: &str, name: &str, text: &str) {
     std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
     git(&fx.root, &["init", "-q", "-b", "trunk"]);
     let dir = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    std::fs::write(dir.join("readme.md"), readme).unwrap();
     let scripts = fx.root.join("docs/boxes/l/l/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join(format!("{name}.py")), text).unwrap();
@@ -1126,6 +1131,49 @@ fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
         stderr.matches("git add -- ").count(),
         1,
         "the refusals and the pre-call error ran no write: {stderr}"
+    );
+}
+
+/// The ledger `l` whose readme binds an `f` in `labelled` to hold the hidden file `input.html`.
+const CONTRACT_LEDGER: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, labelled: open, fixed: terminal}\ninitial_status: open\nfiles:\n  f:\n    statuses: [labelled]\n    required: [input.html]\n    hidden: [input.html]\n---\nBody.\n";
+
+// mutation: the gate is skipped on the `edit` the Python helper runs.
+#[test]
+fn the_real_binary_refuses_a_labelled_edit_through_a_verb_script() {
+    let fx = fixture();
+    opt_in(&fx);
+    box_with_verb_in(
+        &fx,
+        CONTRACT_LEDGER,
+        "lab",
+        "import codescout\n\
+         box = codescout.box\n\
+         key = box.add(entry_kind='f', title='First', body='Alpha beta.')\n\
+         try:\n\
+         \x20   box.edit(key, status='labelled')\n\
+         except codescout.CodescoutError as e:\n\
+         \x20   print('refused', e.exit_code, key in e.error, 'labelled' in e.error)\n\
+         \x20   print(e.hint)\n",
+    );
+    let out = boxed(&fx, &["l", "lab"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines.first(),
+        Some(&"refused 2 True True"),
+        "the reason names the entry and the status: {stdout}"
+    );
+    assert!(
+        lines[1..]
+            .iter()
+            .any(|l| l.contains("input.html") && l.contains("--hidden")),
+        "the hint names the missing file: {stdout}"
     );
 }
 

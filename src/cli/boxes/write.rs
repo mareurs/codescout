@@ -1041,6 +1041,32 @@ async fn file(
             return refused(json, &r);
         }
     }
+    // The file contract of the readme: a status it binds is set only on an entry that keeps it,
+    // the files of `--attach` counted. Asked before `.gitignore` changes, so a refusal writes nothing.
+    if let Some((dir, schema, _)) = &plan {
+        let kind = match (entry.kind.as_deref(), schema.entry_kinds.as_slice()) {
+            (Some(kind), _) => Some(kind),
+            (None, [only]) => Some(only.as_str()),
+            // The door refuses an add that names no kind in a box of several.
+            (None, _) => None,
+        };
+        if let Some(kind) = kind {
+            let title = format!("{:?}", entry.title);
+            let write = super::contract::StatusWrite {
+                box_key: key,
+                verb: "add",
+                dir,
+                entry: &title,
+                entry_key: None,
+                kind,
+                status: entry.status.as_deref().unwrap_or(&schema.initial_status),
+            };
+            let planned = super::contract::planned_files(&entry.attach, entry.hidden);
+            if let Err(r) = super::contract::gate_status(root, schema, &write, &planned) {
+                return refused(json, &r);
+            }
+        }
+    }
     // `--hidden` needs git to ignore the box's `.hidden/`: settled before anything is filed.
     let mut gitignore_added = false;
     if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
@@ -3874,6 +3900,168 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?} {notes}");
         assert!(!out.stdout.contains(".gitignore"), "{}", out.stdout);
+    }
+
+    // ---- the file contract gates a status write ----------------------------------------------
+
+    /// The readme of the box `k` with the status `labelled` and a `files:` contract: a `finding` in
+    /// `labelled` or `done` holds `input.html` and `expected.json`, both hidden. `{statuses}` is the
+    /// `statuses:` line of the contract, or empty for every status.
+    pub(super) fn contract_readme(statuses: &str) -> String {
+        format!(
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {{open: open, labelled: open, done: terminal, gone: terminal}}\ninitial_status: open\nfiles:\n  finding:\n{statuses}    required: [input.html, expected.json]\n    hidden: [input.html, expected.json]\n---\nThe readme body.\n"
+        )
+    }
+
+    /// The contract binds `labelled` and `done`.
+    pub(super) const LABELLED_AND_DONE: &str = "    statuses: [labelled, done]\n";
+
+    /// The box `k` of [`contract_readme`] with [`LABELLED_AND_DONE`], in a git repository that reads
+    /// no excludes file of the machine.
+    pub(super) fn contract_box_k() -> Repo {
+        let r = box_k(&["finding"], false);
+        r.write(K_README, &contract_readme(LABELLED_AND_DONE));
+        no_global_excludes(&r);
+        r
+    }
+
+    // mutation: skip the gate in `file()`, or run it after `prepare_hidden`.
+    #[tokio::test]
+    async fn add_with_status_labelled_and_no_files_is_refused_and_writes_nothing() {
+        let r = contract_box_k();
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title", "Case one", "--text", "body", "-", "--status", "labelled",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        let first = out.stdout.lines().next().unwrap();
+        assert!(first.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(
+            first.contains("\"Case one\"") && first.contains("labelled"),
+            "the reason names the entry and the status: {}",
+            out.stdout
+        );
+        for name in ["input.html", "expected.json"] {
+            assert_eq!(
+                out.stdout
+                    .lines()
+                    .filter(|l| l.contains(name) && l.contains("--hidden"))
+                    .count(),
+                1,
+                "one line for {name}, with the remedy: {}",
+                out.stdout
+            );
+        }
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        assert_eq!(files_of_box_k(&r), before, "nothing is written");
+    }
+
+    // mutation: give the gate no planned files, or only the visible ones.
+    #[tokio::test]
+    async fn add_with_status_labelled_and_attach_of_all_required_files_lands() {
+        let r = contract_box_k();
+        committed(&r);
+        let d = tempfile::tempdir().unwrap();
+        let input = d.path().join("input.html");
+        let expected = d.path().join("expected.json");
+        std::fs::write(&input, "<p>x</p>").unwrap();
+        std::fs::write(&expected, "{}").unwrap();
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--status",
+                "labelled",
+                "--attach",
+                input.to_str().unwrap(),
+                "--attach",
+                expected.to_str().unwrap(),
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(create_call(&door)["status"], "labelled");
+        for name in ["input.html", "expected.json"] {
+            assert!(
+                r.path().join(k_file(".hidden", CACHE_KEY, name)).is_file(),
+                "{name}: {}",
+                out.stdout
+            );
+        }
+        let hash = file_text(&r, &k_file("files", CACHE_KEY, "hidden.sha256"));
+        assert_eq!(hash.lines().count(), 2, "{hash}");
+    }
+
+    // mutation: gate every status, or read the status from `initial_status` when one is given.
+    #[tokio::test]
+    async fn an_add_in_a_status_outside_the_contract_is_not_gated() {
+        let r = contract_box_k();
+        let door = FakeDoor::new(&r);
+        // No `--status`: the entry starts in `open`, which the contract does not bind.
+        let (out, notes) = add_through(
+            &door,
+            &["--title", "Case one", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        // A contract without `statuses` binds every status, `initial_status` among them.
+        r.write(K_README, &contract_readme(""));
+        let (out, notes) = add_through(
+            &door,
+            &["--title", "Case two", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.contains("open"), "{}", out.stdout);
+    }
+
+    // mutation: run the gate after `prepare_hidden`, so a refused add leaves the `.gitignore` line.
+    #[tokio::test]
+    async fn a_refused_add_leaves_gitignore_as_it_was() {
+        let r = contract_box_k();
+        committed(&r);
+        let (_d, src) = outside_file("input.html", "<p>x</p>");
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title", "Case one", "--text", "body", "-", "--status", "labelled", "--attach",
+                &src, "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.contains("expected.json"), "{}", out.stdout);
+        assert!(
+            !out.stdout.contains("input.html"),
+            "the planned file counts: {}",
+            out.stdout
+        );
+        assert!(!r.path().join(".gitignore").exists(), "no .gitignore line");
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        assert_eq!(files_of_box_k(&r), before, "nothing is written");
     }
 
     // mutation: check the sources after the entry is filed.
