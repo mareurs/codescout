@@ -309,7 +309,7 @@ fn configure_and_init(conn: Connection, path: Option<&Path>) -> rusqlite::Result
     conn.pragma_update(None, "foreign_keys", true)?;
     init_schema(&conn, path)?;
     if path.is_some() {
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        crate::librarian::catalog::switch_to_wal(&conn)?;
     }
     Ok(conn)
 }

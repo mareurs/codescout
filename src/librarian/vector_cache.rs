@@ -171,8 +171,7 @@ fn open_connection(path: Option<&Path>, busy: Duration) -> Result<Connection, St
         .map_err(|e| e.to_string())?;
     if version < FORMAT_VERSION {
         if path.is_some() {
-            conn.pragma_update(None, "journal_mode", "WAL")
-                .map_err(|e| e.to_string())?;
+            crate::librarian::catalog::switch_to_wal(&conn).map_err(|e| e.to_string())?;
         }
         initialise(&conn)?;
     }

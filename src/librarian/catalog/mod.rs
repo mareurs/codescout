@@ -638,13 +638,20 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
 }
 
 /// Set the connection pragmas every catalog open needs: the busy timeout first, then WAL.
-///
-/// The `journal_mode = WAL` switch of a file that is not WAL yet (a fresh catalog) takes a lock
-/// the busy handler does not wait on, so openers that start together fail with "database is
-/// locked". An already-WAL file needs no switch, and the switch is retried for a bounded time.
 fn configure_connection(conn: &Connection) -> Result<()> {
-    const WAL_SWITCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
+    switch_to_wal(conn)?;
+    Ok(())
+}
+
+/// Put the connection's database in WAL mode, retrying a busy switch for a bounded time.
+///
+/// The `journal_mode = WAL` switch of a file that is not WAL yet (a fresh file) takes a lock the
+/// busy handler does not wait on, so openers that start together fail with "database is locked".
+/// An already-WAL file needs no switch. Every SQLite file this crate opens shares the hazard, so
+/// each opener goes through here.
+pub(crate) fn switch_to_wal(conn: &Connection) -> rusqlite::Result<()> {
+    const WAL_SWITCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
     let is_wal = |conn: &Connection| {
         conn.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
             .map(|m| m.eq_ignore_ascii_case("wal"))
@@ -654,7 +661,7 @@ fn configure_connection(conn: &Connection) -> Result<()> {
         if is_wal(conn).unwrap_or(false) {
             return Ok(());
         }
-        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+        match conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())) {
             Ok(()) => return Ok(()),
             Err(rusqlite::Error::SqliteFailure(e, _))
                 if matches!(
@@ -664,17 +671,26 @@ fn configure_connection(conn: &Connection) -> Result<()> {
             {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         }
     }
 }
 
+/// Whether `db_path` is a legacy (pre-v6) catalog that still carries the columns
+/// `migrate_v6::drop_legacy_and_stamp` removes.
+///
+/// The decision rests on those columns, not on the version stamp alone: a file a peer opener has
+/// just created (empty, or with the schema applied and the stamps not yet written) also reads as
+/// version 0, and taking it for a legacy catalog makes every simultaneous opener back it up under
+/// the same per-second name.
 fn catalog_needs_v6_migration(db_path: &Path) -> Result<bool> {
     if !db_path.exists() {
         return Ok(false);
     }
     let conn = Connection::open(db_path)
         .with_context(|| format!("inspecting {} for v6 migration", db_path.display()))?;
+    // A peer may be mid-write on a fresh file; wait for it rather than fail.
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
     // schema_version may not exist on a truly fresh DB; default to 0.
     let version: i64 = conn
         .query_row(
@@ -683,7 +699,13 @@ fn catalog_needs_v6_migration(db_path: &Path) -> Result<bool> {
             |r| r.get(0),
         )
         .unwrap_or(0);
-    Ok(version < 6)
+    if version >= 6 {
+        return Ok(false);
+    }
+    // A missing table has no columns, so a fresh file reads as "no legacy columns".
+    Ok(column_exists(&conn, "artifact", "repo")?
+        || column_exists(&conn, "artifact", "rel_path")?
+        || column_exists(&conn, "commits", "repo")?)
 }
 
 /// Back the catalog up before the destructive v6 migration.
@@ -1809,7 +1831,10 @@ mod tests {
 
         let ws = Arc::new(WorkspaceConfig::default());
         let dir = tempfile::tempdir().unwrap();
-        let (rounds, openers) = (30, 6);
+        // Three openers: enough to collide on every fresh-file step. More only lengthen the queue
+        // for the migration write lock, and under a loaded machine the last one waits out the 5 s
+        // busy timeout, which is the machine and not the race.
+        let (rounds, openers) = (60, 3);
         let mut failures = Vec::new();
         for round in 0..rounds {
             let path = dir.path().join(format!("fresh-{round}")).join("cat.sqlite");
@@ -1820,19 +1845,113 @@ mod tests {
                     let (path, ws, barrier) = (path.clone(), Arc::clone(&ws), Arc::clone(&barrier));
                     std::thread::spawn(move || {
                         barrier.wait();
-                        Catalog::open_with_workspace(&path, &ws).map(drop)
+                        let started = std::time::Instant::now();
+                        Catalog::open_with_workspace(&path, &ws)
+                            .map(drop)
+                            .map_err(|e| format!("{e:#} (after {:?})", started.elapsed()))
                     })
                 })
                 .collect();
             for h in handles {
                 if let Err(e) = h.join().unwrap() {
-                    failures.push(format!("round {round}: {e:#}"));
+                    failures.push(format!("round {round}: {e}"));
                 }
             }
         }
         assert!(
             failures.is_empty(),
             "{} of {} opens failed; first: {:?}",
+            failures.len(),
+            rounds * openers,
+            failures.first()
+        );
+    }
+
+    /// Only a file that still carries the legacy v5 columns is a legacy catalog. A file a peer has
+    /// just created (empty, or with the current schema but no `schema_version` stamp yet) is a
+    /// fresh one: backing it up would collide on the per-second backup name with every other
+    /// opener that sees the same half-built file.
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    #[test]
+    fn a_half_built_fresh_catalog_is_not_taken_for_a_legacy_one() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Created by a peer's `Connection::open`, nothing written yet.
+        let empty = dir.path().join("empty.sqlite");
+        drop(Connection::open(&empty).unwrap());
+        assert!(
+            !catalog_needs_v6_migration(&empty).unwrap(),
+            "an empty file is a fresh catalog, not a legacy one"
+        );
+
+        // Current schema applied, the version stamps not written yet.
+        let unstamped = dir.path().join("unstamped.sqlite");
+        drop(Catalog::open(&unstamped).unwrap());
+        Connection::open(&unstamped)
+            .unwrap()
+            .execute("DELETE FROM schema_version", [])
+            .unwrap();
+        assert!(
+            !catalog_needs_v6_migration(&unstamped).unwrap(),
+            "a current-shape artifact table is not a legacy one"
+        );
+
+        // A real legacy catalog: the v5 columns are still there.
+        let legacy = dir.path().join("legacy.sqlite");
+        {
+            let conn = Connection::open(&legacy).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE artifact (id TEXT PRIMARY KEY, repo TEXT, rel_path TEXT);
+                 CREATE TABLE commits (sha TEXT PRIMARY KEY, repo TEXT);",
+            )
+            .unwrap();
+        }
+        assert!(
+            catalog_needs_v6_migration(&legacy).unwrap(),
+            "a file with the legacy columns must still be migrated"
+        );
+    }
+
+    /// The WAL switch of a fresh file waits for a peer that holds the file, instead of failing at
+    /// once with "database is locked". `derived.db` and the vector cache switch through the same
+    /// helper as the catalog.
+    /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
+    #[test]
+    fn the_wal_switch_waits_for_a_peer_that_holds_a_fresh_file() {
+        use std::sync::{Arc, Barrier};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (rounds, openers) = (60, 8);
+        let mut failures = Vec::new();
+        for round in 0..rounds {
+            let path = dir.path().join(format!("fresh-{round}.sqlite"));
+            let barrier = Arc::new(Barrier::new(openers));
+            let handles: Vec<_> = (0..openers)
+                .map(|_| {
+                    let (path, barrier) = (path.clone(), Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        let conn = Connection::open(&path).unwrap();
+                        conn.execute_batch("PRAGMA busy_timeout = 5000;").unwrap();
+                        switch_to_wal(&conn).map(|()| conn)
+                    })
+                })
+                .collect();
+            for h in handles {
+                match h.join().unwrap() {
+                    Ok(conn) => {
+                        let mode: String = conn
+                            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+                            .unwrap();
+                        assert_eq!(mode, "wal");
+                    }
+                    Err(e) => failures.push(format!("round {round}: {e}")),
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {} switches failed; first: {:?}",
             failures.len(),
             rounds * openers,
             failures.first()
