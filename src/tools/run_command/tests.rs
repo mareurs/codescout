@@ -12178,8 +12178,12 @@ async fn follow_pager_to_the_end(ctx: &ToolContext, query: &str) -> Vec<String> 
                 // seen only as "returned 700 lines, want 3000" (bug
                 // 2026-11-22-adversarial-query-shapes-test-failed-once-in-the-lean-lane).
                 eprintln!(
-                    "walk of `{query}` ended at `{q}` after {} lines; last page held {last_len} lines, hint: {hint}",
-                    all.len()
+                    "walk of `{query}` ended at `{q}` after {} lines; last page held {last_len} lines, \
+                     timed_out: {}, exit_code: {}, truncated: {}, hint: {hint}",
+                    all.len(),
+                    parsed["timed_out"],
+                    parsed["exit_code"],
+                    parsed["truncated"]
                 );
                 return all;
             }
