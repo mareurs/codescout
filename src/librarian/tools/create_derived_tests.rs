@@ -1355,3 +1355,20 @@ async fn a_repo_naming_the_git_root_of_a_subproject_session_is_refused_with_the_
     let out = create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
     assert_eq!(out["rel_path"], json!("sub/docs/x.md"), "{out}");
 }
+
+/// The protected-file refusal of a create at `.codescout/project.toml` names the file by its
+/// `rel_path`, and no absolute path.
+#[tokio::test]
+async fn a_create_at_a_protected_config_file_is_refused_without_an_absolute_path() {
+    let (_tmp, root, ctx) = mixed_umbrella(&[("docs/a.md", "# A\n")]);
+
+    let text = refusal(create(&ctx, plain_args(".codescout/project.toml", "P")).await);
+
+    assert!(text.contains("configuration file"), "the refusal: {text}");
+    assert!(
+        text.contains("'.codescout/project.toml'"),
+        "names the file by its rel_path: {text}"
+    );
+    assert_names_no_path(&[text], &[root.as_path()]);
+    assert!(!root.join(".codescout/project.toml").exists());
+}

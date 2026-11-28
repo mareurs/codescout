@@ -680,7 +680,7 @@ pub(super) async fn write_new(
     };
     // `write_new_utf8` below asks this guard too, but the answer is wanted before the catalog
     // row exists. Measured: `rel_path = ".codescout/project.toml"` was written.
-    crate::config::protected_files::check_write(&full, &content)
+    crate::config::protected_files::check_write_shown(&full, &content, &rel_path)
         .map_err(|msg| anyhow::anyhow!(msg))?;
     write_new_derived(
         ctx,
@@ -691,6 +691,26 @@ pub(super) async fn write_new(
         art.augment,
         key_is_unique,
     )
+}
+
+/// The deepest ancestor of `full` that exists now: what a create must leave standing when it takes
+/// back the directories it makes below it.
+fn deepest_existing_ancestor(full: &std::path::Path) -> Option<std::path::PathBuf> {
+    full.ancestors()
+        .skip(1)
+        .find(|a| std::fs::symlink_metadata(a).is_ok())
+        .map(std::path::Path::to_path_buf)
+}
+
+/// Removes the directories between `full` and `kept` (the ancestor that existed before the create),
+/// deepest first. `remove_dir` fails on a directory that is not empty, so one a racing writer filled
+/// stays, and so does everything above it.
+fn remove_made_dirs(full: &std::path::Path, kept: &std::path::Path) {
+    for dir in full.ancestors().skip(1) {
+        if dir == kept || std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+    }
 }
 
 /// The error of a create whose catalog write failed with `cause` after `write_new_utf8` published
@@ -740,6 +760,7 @@ fn write_new_derived(
     // publish, with no catalog lock held: the rule opens umbrella members with git.
     let writes_row =
         augment.is_some() || super::row_upkeep::old_rows_maintained(ctx, &project.git_root);
+    let kept_ancestor = deepest_existing_ancestor(full);
     if let Err(e) = crate::util::fs::write_new_utf8(full, content) {
         // `AlreadyExists` with the leaf present is a path another writer took first; any other
         // `AlreadyExists` is a file where a directory is needed.
@@ -781,7 +802,12 @@ fn write_new_derived(
                     "recording the new file {rel_path} in the catalog failed"
                 ))
             };
-            return Err(commit_failed(e, full, rel_path));
+            let e = commit_failed(e, full, rel_path);
+            // The directories this call made go with its file (an empty folder shows in no `git status`).
+            if let Some(kept) = &kept_ancestor {
+                remove_made_dirs(full, kept);
+            }
+            return Err(e);
         }
     };
 
@@ -989,6 +1015,14 @@ mod tests {
         assert!(
             !root.join("pending/new.md").exists(),
             "the call's own file is removed when its catalog write fails"
+        );
+        assert!(
+            !root.join("pending").exists(),
+            "the directory the call made is removed with its file"
+        );
+        assert!(
+            root.join("existing").is_dir(),
+            "a directory that was there before the call stays"
         );
         assert_eq!(std::fs::read(&keeper_path).unwrap(), keeper_bytes);
         assert!(

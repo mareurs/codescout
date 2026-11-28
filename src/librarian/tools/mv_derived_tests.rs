@@ -364,3 +364,24 @@ async fn a_move_in_a_linked_worktree_changes_only_the_worktrees_file() {
         read(&wt, CITER)
     );
 }
+
+/// The protected-file refusal of a move onto `.codescout/project.toml` names the destination as
+/// the caller spelled it, relative to the repository, and no absolute path.
+#[tokio::test]
+async fn a_move_onto_a_protected_config_file_is_refused_without_an_absolute_path() {
+    let (_tmp, root, ctx) = checkout();
+
+    let err = mv(&ctx, "plan", ".codescout/project.toml")
+        .await
+        .expect_err("the move must be refused");
+    let text = format!("{err:#}");
+
+    assert!(text.contains("configuration file"), "the refusal: {text}");
+    assert!(
+        text.contains("'.codescout/project.toml'"),
+        "names the destination relative to the repository: {text}"
+    );
+    assert_names_no_path(&[text], &[root.as_path()]);
+    assert!(root.join(PLAN).exists(), "the document stays");
+    assert!(!root.join(".codescout/project.toml").exists());
+}

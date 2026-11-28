@@ -482,7 +482,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `atomic_write`, so the guard on codescout's own config files has to be asked here
     // too: otherwise a markdown file holding `[security] profile = "root"` could be moved
     // onto `.codescout/project.toml` (measured: it landed).
-    crate::config::protected_files::check_write(&new_full, &content_before)
+    crate::config::protected_files::check_write_shown(&new_full, &content_before, &a.new_rel_path)
         .map_err(|msg| anyhow::anyhow!(msg))?;
 
     if let Some(parent) = new_full.parent() {

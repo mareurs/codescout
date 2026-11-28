@@ -94,6 +94,38 @@ pub(crate) fn check_write_with(
     global_config: Option<&Path>,
     project_roots: &[PathBuf],
 ) -> Result<(), String> {
+    check_write_shown_with(
+        path,
+        new_content,
+        global_config,
+        project_roots,
+        &path.display().to_string(),
+    )
+}
+
+/// [`check_write`] whose refusal names the file as `shown`, for a writer whose answers never carry
+/// an absolute path (the doc tools pass the repo-relative path).
+pub(crate) fn check_write_shown(path: &Path, new_content: &str, shown: &str) -> Result<(), String> {
+    let roots = PROJECT_ROOTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    check_write_shown_with(
+        path,
+        new_content,
+        crate::config::global::global_config_path().as_deref(),
+        &roots,
+        shown,
+    )
+}
+
+fn check_write_shown_with(
+    path: &Path,
+    new_content: &str,
+    global_config: Option<&Path>,
+    project_roots: &[PathBuf],
+    shown: &str,
+) -> Result<(), String> {
     if !is_project_toml(path)
         && !is_global_config(path, global_config)
         && !is_a_loaded_projects_config(path, project_roots)
@@ -106,7 +138,7 @@ pub(crate) fn check_write_with(
     let cap = crate::util::fs::MAX_CONFIG_FILE_BYTES;
     if new_content.len() as u64 > cap {
         return Err(unloadable_refusal(
-            path,
+            shown,
             &format!(
                 "the new content is {} bytes, over the {cap} byte limit the loader reads, so the \
                  server could no longer load the file and no write tool could repair it",
@@ -120,7 +152,7 @@ pub(crate) fn check_write_with(
     }
     let new: toml::Table = toml::from_str(new_content).map_err(|e| {
         refusal(
-            path,
+            shown,
             &format!(
                 "the new content is not valid TOML ({}), so it cannot be shown to leave \
                  [{PROTECTED_TABLE}] unchanged",
@@ -130,7 +162,7 @@ pub(crate) fn check_write_with(
     })?;
     let before = security_on_disk(path).map_err(|why| {
         unloadable_refusal(
-            path,
+            shown,
             &format!(
                 "the file on disk cannot be read as it is ({why}), so it cannot be shown to \
                  leave [{PROTECTED_TABLE}] unchanged"
@@ -147,7 +179,7 @@ pub(crate) fn check_write_with(
         return Ok(());
     }
     Err(refusal(
-        path,
+        shown,
         &format!("this write would change its [{PROTECTED_TABLE}] section"),
     ))
 }
@@ -301,14 +333,13 @@ fn deepest_existing_ancestor(path: &Path) -> (PathBuf, Vec<std::ffi::OsString>) 
     }
 }
 
-fn refusal(path: &Path, why: &str) -> String {
+fn refusal(shown: &str, why: &str) -> String {
     format!(
-        "write denied: '{}' is a codescout configuration file and {why}. [{PROTECTED_TABLE}] \
+        "write denied: '{shown}' is a codescout configuration file and {why}. [{PROTECTED_TABLE}] \
          decides what the tools may do (profile, write roots, file writes, shell mode), so the \
          write tools cannot change it: a session that could would be able to raise its own \
          privileges. Ask the user to make that edit in an editor; the server re-reads the file \
-         on its next call. Edits to the rest of the file are allowed.",
-        path.display()
+         on its next call. Edits to the rest of the file are allowed."
     )
 }
 
@@ -316,11 +347,8 @@ fn refusal(path: &Path, why: &str) -> String {
 /// is), not about `[security]`. It cannot end with the other refusal's sentence "Edits to the
 /// rest of the file are allowed.": for the unreadable-before case that is false (every write is
 /// refused), so each caller states its own action.
-fn unloadable_refusal(path: &Path, why: &str, action: &str) -> String {
-    format!(
-        "write denied: '{}' is a codescout configuration file and {why}. {action}",
-        path.display()
-    )
+fn unloadable_refusal(shown: &str, why: &str, action: &str) -> String {
+    format!("write denied: '{shown}' is a codescout configuration file and {why}. {action}")
 }
 
 #[cfg(test)]
