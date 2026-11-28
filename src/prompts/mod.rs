@@ -727,10 +727,10 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
     })
 }
 
-/// The note a refusal carries when it tells the agent to call `doc(action=…)` and `doc` is not an MCP
-/// tool in this project (`[librarian] doc_over_mcp = false`): the hint names a tool the agent cannot
-/// call, and the only route that works is the shell door. `None` when the refusal does not name `doc`
-/// as a call, or when `doc` is advertised.
+/// The note a refusal carries when it tells the agent to call `doc(action=…)` or `librarian(action=…)`
+/// and neither is an MCP tool in this project (`[librarian] doc_over_mcp = false`): the hint names a
+/// tool the agent cannot call, and the only route that works is the shell door. `None` when the
+/// refusal does not name either as a call, or when they are advertised.
 ///
 /// Appended at the one place refusals are assembled (`dispatch_tool_call`), so the guard's hints, the
 /// ledger and append-entry refusals and any other text that names `doc(action=` all get it. Not once
@@ -738,11 +738,14 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
 /// trains callers to route around the guard.
 /// docs/trackers/codescout-usage-frictions.md U-58
 pub fn door_note(refusal_text: &str, doc_over_mcp: bool) -> Option<&'static str> {
-    const DOOR_NOTE: &str = "`doc` is not an MCP tool in this project, so every `doc(action=...)` above is the \
-        same fields sent through the shell: `codescout call doc '{\"action\": ..., ...}'` (inline JSON, \
-        `@file`, or `-` with a heredoc; `codescout call doc help [<action>]` lists the actions or one \
-        action's fields, `codescout call doc --schema` prints the schema).";
-    (!doc_over_mcp && refusal_text.contains("doc(action=")).then_some(DOOR_NOTE)
+    const DOOR_NOTE: &str = "`doc` and `librarian` are not MCP tools in this project, so every `doc(action=...)` \
+        or `librarian(action=...)` above is the same fields sent through the shell: `codescout call doc '{\"action\": ..., ...}'` \
+        (or `codescout call librarian ...`; inline JSON, `@file`, or `-` with a heredoc; \
+        `codescout call doc help [<action>]` lists the actions or one action's fields, \
+        `codescout call doc --schema` prints the schema).";
+    (!doc_over_mcp
+        && (refusal_text.contains("doc(action=") || refusal_text.contains("librarian(action=")))
+    .then_some(DOOR_NOTE)
 }
 
 /// One row in the workspace project table injected into server instructions.
@@ -1425,7 +1428,7 @@ mod tests {
             note.contains("codescout call doc help"),
             "the note names the help form that lists the actions and an action's fields: {note}"
         );
-        assert!(note.contains("not an MCP tool"), "{note}");
+        assert!(note.contains("not MCP tools"), "{note}");
     }
 
     #[test]

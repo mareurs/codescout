@@ -1234,8 +1234,8 @@ pub enum Availability {
     /// needs both in one session wants the default project to be the permissive
     /// one.
     RequiresShell,
-    /// `[librarian] doc_over_mcp` is not `false` in the SESSION-DEFAULT project's config. Only the
-    /// `doc` tool declares it. As with `RequiresShell`, the list is computed per session, so a call
+    /// `[librarian] doc_over_mcp` is not `false` in the SESSION-DEFAULT project's config. The
+    /// `doc` and `librarian` tools declare it. As with `RequiresShell`, the list is computed per session, so a call
     /// pinned at another project does not change it, and nothing is refused: the tool stays callable.
     RequiresDocOverMcp,
 }

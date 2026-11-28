@@ -12639,12 +12639,12 @@ mod tests {
             "the advertised doc schema lost its `workspace` property: {advertised_schema}"
         );
     }
-    /// With `[librarian] doc_over_mcp = false` the `doc` tool is not advertised, `librarian` still is,
-    /// and `doc` stays registered, so a client that calls it by name, and the door, still reach it. The
+    /// With `[librarian] doc_over_mcp = false` neither `doc` nor `librarian` is advertised, and both
+    /// stay registered, so a client that calls one by name, and the door, still reach it. The
     /// capability is the one `current_capabilities` reads from the project config, so the test also
-    /// pins that read: a default project advertises `doc`.
+    /// pins that read: a default project advertises both.
     #[tokio::test]
-    async fn doc_over_mcp_false_hides_doc_from_the_list_and_nothing_else() {
+    async fn doc_over_mcp_false_hides_the_librarian_tools_from_the_list_and_nothing_else() {
         let (_dir, server) = make_server().await;
         let all_on = server.current_capabilities().await;
         assert!(
@@ -12669,21 +12669,34 @@ mod tests {
             "doc is hidden: {names:?}"
         );
         assert!(
-            names.iter().any(|n| n == "librarian"),
-            "the other librarian tool is still advertised: {names:?}"
+            !names.iter().any(|n| n == "librarian"),
+            "librarian is hidden with it: {names:?}"
         );
         assert!(
-            server.find_tool("doc").is_some(),
-            "doc stays registered, so a call by name is still served"
+            names.iter().any(|n| n == "read_file"),
+            "the rest of the surface stays: {names:?}"
         );
+        for tool in ["doc", "librarian"] {
+            assert!(
+                server.find_tool(tool).is_some(),
+                "{tool} stays registered, so a call by name is still served"
+            );
+        }
         let shown = crate::tools::ToolCapabilities {
             doc_over_mcp: true,
             ..hidden
         };
-        assert!(server
+        let shown_names: Vec<String> = server
             .advertised_mcp_tools(&shown)
             .iter()
-            .any(|t| t.name == "doc"));
+            .map(|t| t.name.to_string())
+            .collect();
+        for tool in ["doc", "librarian"] {
+            assert!(
+                shown_names.iter().any(|n| n == tool),
+                "{tool} is advertised by default: {shown_names:?}"
+            );
+        }
     }
 
     /// The budget gate counts what `list_tools` sends, so the subtraction must show in the

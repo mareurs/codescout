@@ -328,7 +328,7 @@ fn append_entry_through_the_door_allocates_an_id() {
 fn an_unknown_tool_is_refused_with_the_allow_list() {
     let fx = fixture(1);
     let dir = fx.project.path().to_str().unwrap().to_owned();
-    for tool in ["librarian", "nonesuch"] {
+    for tool in ["memory", "nonesuch"] {
         let out = codescout(&fx, &["call", tool, "{}", "--project", &dir])
             .output()
             .unwrap();
@@ -534,6 +534,30 @@ fn a_read_does_not_take_the_lock() {
     let out = door(&fx, &json!({"action": "find", "kind": "spec"}));
     assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
     drop(lock);
+}
+
+// The door runs `librarian` on the context `open_ctx` builds: the tool leaves the MCP list when
+// `doc_over_mcp = false`, and this call is then the only route to its admin actions.
+// mutation: drop `"librarian"` from `CALLABLE_TOOLS`; the call is then refused.
+#[test]
+fn the_door_runs_librarian() {
+    let fx = fixture(1);
+    opt_in(&fx);
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let out = codescout(
+        &fx,
+        &[
+            "call",
+            "librarian",
+            r#"{"action":"status"}"#,
+            "--project",
+            &dir,
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    assert_ne!(printed(&out)["ok"], false, "{}", printed(&out));
 }
 
 /// The newest `catalog_audit` row of table `artifact`: `(verb, actor)`.

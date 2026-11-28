@@ -58,12 +58,12 @@ use crate::tools::param_alias::normalize_params;
 
 /// The tools the door runs. Another tool joins by one more name, after someone has checked that it
 /// runs on the context [`open_ctx`] builds.
-pub const CALLABLE_TOOLS: &[&str] = &["doc"];
+pub const CALLABLE_TOOLS: &[&str] = &["doc", "librarian"];
 
 /// Arguments of `codescout call`.
 #[derive(Debug, Args)]
 pub struct CallArgs {
-    /// The tool to call. Callable: `doc`.
+    /// The tool to call. Callable: `doc`, `librarian`.
     pub tool: String,
     /// The tool's argument object, as the MCP tool takes it: a JSON object, `@<file>` to read it
     /// from a file, or `-` to read it from stdin. A markdown field goes after it, raw, with `--text`.

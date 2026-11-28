@@ -620,12 +620,13 @@ pub struct LspSection {
     #[serde(flatten)]
     pub langs: std::collections::HashMap<String, LspLangOverride>,
 }
-/// `[librarian]` in `project.toml`: how this project's `doc` tool reaches an agent.
+/// `[librarian]` in `project.toml`: how this project's `doc` and `librarian` tools reach an agent.
 ///
-/// `doc_over_mcp = false` takes `doc` out of the advertised MCP tool list, which frees about a third
-/// of the tool surface (`docs/boxes/knowledge/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md`).
-/// It stays callable by name, and `codescout call doc '<json>'` (the door) runs the same code, so
-/// this is a presentation switch and not a permission: a client that sends `doc` anyway is served.
+/// `doc_over_mcp = false` takes `doc` and `librarian` out of the advertised MCP tool list, which frees
+/// about half of the tool surface (`docs/boxes/knowledge/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md`).
+/// Both stay callable by name, and `codescout call doc|librarian '<json>'` (the door) runs the same
+/// code, so this is a presentation switch and not a permission: a client that sends either anyway is
+/// served.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibrarianSection {
     #[serde(default = "default_doc_over_mcp")]
