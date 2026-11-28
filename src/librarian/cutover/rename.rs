@@ -221,24 +221,42 @@ pub fn in_head_item(rename: &Rename) -> Item {
     }
 }
 
-/// A name for a file whose key another file holds: `<parent folder>-<stem>`, in its folder. `None`
-/// when the folder is the repository root or an index, the name gives nothing, the result is no
-/// valid key, or the key and the path are taken.
+/// An available name for a file whose key another file holds.
 fn suggestion_for(
     path: &str,
     taken_paths: &BTreeSet<&str>,
+    held: &BTreeSet<String>,
     taken_keys: &BTreeSet<Key>,
+    refs: &CodeRefs,
 ) -> Option<String> {
-    if is_folder_index(path) {
+    if is_folder_index(path)
+        || refs.read_block(path).is_some()
+        || !refs.mentions(file_name(path)).is_empty()
+    {
         return None;
     }
-    let folder = folder_of(path);
-    let parent = canonical_stem(folder.rsplit('/').next().filter(|f| !f.is_empty())?)?;
+
     let stem = canonical_stem(stem_of(path))?;
-    let suggested = format!("{parent}-{stem}");
-    let key = Key::parse(&suggested).ok()?;
-    let target = with_stem(path, &suggested);
-    (!taken_keys.contains(&key) && !taken_paths.contains(target.as_str())).then_some(target)
+    let parent = folder_of(path).rsplit('/').next().and_then(canonical_stem);
+    let base = parent.map_or(stem.clone(), |parent| format!("{parent}-{stem}"));
+    let first = if base == stem { 2 } else { 1 };
+    let last = taken_paths.len() + taken_keys.len() + held.len() + first;
+    for suffix in first..=last {
+        let candidate = if suffix == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{suffix}")
+        };
+        let key = Key::parse(&candidate).ok()?;
+        let target = with_stem(path, &candidate);
+        if !taken_keys.contains(&key)
+            && !taken_paths.contains(target.as_str())
+            && !held.contains(&target)
+        {
+            return Some(target);
+        }
+    }
+    None
 }
 
 /// Plan the renames of the files whose names give no valid key.
@@ -293,8 +311,11 @@ pub(crate) fn plan_renames_against(
                         .map(String::as_str)
                         .filter(|p| *p != path)
                         .collect();
-                    let detail = format!("the key {key} is also held by {}", others.join(", "));
-                    let suggestion = suggestion_for(path, &taken_paths, keys);
+                    let mut detail = format!("the key {key} is also held by {}", others.join(", "));
+                    if let Some(why) = refs.read_block(path) {
+                        detail.push_str(&format!("; keep this path because {why}"));
+                    }
+                    let suggestion = suggestion_for(path, &taken_paths, held, keys, refs);
                     items.push(blocked(path, REASON_COLLISION, Some(detail), suggestion));
                 }
             }
@@ -325,7 +346,7 @@ pub(crate) fn plan_renames_against(
             rename.new_key,
             others.join(", ")
         );
-        let suggestion = suggestion_for(&rename.from, &taken_paths, keys);
+        let suggestion = suggestion_for(&rename.from, &taken_paths, held, keys, refs);
         items.push(blocked(
             &rename.from,
             REASON_COLLISION,
@@ -359,7 +380,7 @@ fn blocker_of(
             "{} would give the key {}, which a document of HEAD holds",
             rename.to, rename.new_key
         ));
-        let suggestion = suggestion_for(&rename.from, taken_paths, keys);
+        let suggestion = suggestion_for(&rename.from, taken_paths, held, keys, refs);
         return Some(blocked(&rename.from, REASON_COLLISION, detail, suggestion));
     }
     if let Some(why) = refs.rename_block(&rename.from) {
@@ -743,19 +764,36 @@ mod tests {
     }
 
     #[test]
-    fn a_suggestion_is_withheld_when_it_would_collide_too() {
+    fn collision_suggests_renaming_the_file_other_tools_do_not_read() {
+        let (renames, items) = run(&[
+            (".codescout/render.md", "# Configuration\n"),
+            ("docs/render.md", "# Documentation\n"),
+            ("docs/docs-render.md", "# That key is already taken\n"),
+        ]);
+        assert!(renames.is_empty());
+        assert_eq!(items[0].path.as_deref(), Some(".codescout/render.md"));
+        assert_eq!(items[0].suggestion, None, "{items:?}");
+        assert!(items[0].detail.as_deref().unwrap().contains("read by name"));
+        assert_eq!(
+            items[1].suggestion.as_deref(),
+            Some("docs/docs-render-2.md")
+        );
+    }
+
+    #[test]
+    fn a_taken_suggestion_gets_an_available_suffix() {
         let (_, items) = run(&[
             ("src/a/render.md", "# A\n"),
             ("src/b/render.md", "# B\n"),
             ("docs/a-render.md", "# taken\n"),
         ]);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].suggestion, None, "a-render is a key HEAD holds");
+        assert_eq!(items[0].suggestion.as_deref(), Some("src/a/a-render-2.md"));
         assert_eq!(items[1].suggestion.as_deref(), Some("src/b/b-render.md"));
-        // A file at the repository root has no parent folder to name it after.
+        // A file at the repository root can use a numbered suffix.
         let (_, items) = run(&[("render.md", "# A\n"), ("src/render.md", "# B\n")]);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].suggestion, None);
+        assert_eq!(items[0].suggestion.as_deref(), Some("render-2.md"));
     }
 
     #[test]

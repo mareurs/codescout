@@ -79,19 +79,19 @@ A document in an excluded subtree has no key. The cutover leaves it alone.
 
 ## The migration window
 
-The tool needs the old catalog to stay unchanged while it runs. Stop every codescout
-process first: every MCP server, every hook, every other CLI run.
+For a WAL catalog with a `-wal` file, the planner uses a read-only SQLite connection to
+write a consistent snapshot beside the catalog. The snapshot includes committed rows in
+the WAL. SQLite can rebuild a missing `-shm` file. The snapshot needs enough free space
+for another copy of the database.
 
-The tool refuses when a `-wal` or `-shm` file lies beside the old catalog. It also
-refuses when a `-journal` file that is not empty lies there. One of these files
-means another process holds the catalog open, or one stopped without closing it.
-Run this command, then run the cutover again:
+A non-empty rollback journal, or a side file the planner cannot safely snapshot, makes
+the planner refuse. Stop the processes using that catalog, preserve the catalog and its
+side files together, and recover a copy with an SQLite client that can read the schema.
+A rollback journal needs a writable open for recovery. For WAL recovery, a compatible
+client can run `PRAGMA wal_checkpoint(TRUNCATE)` on the copy. Pass the recovered copy
+with `--old-db <file>`.
 
-```bash
-sqlite3 <old catalog file> 'PRAGMA wal_checkpoint(TRUNCATE)'
-```
-
-The tool checks four times:
+When the planner opens the original catalog immutable, it checks four times:
 
 1. when it opens the old catalog, for side files;
 2. after it reads the rows, for side files;
@@ -413,8 +413,8 @@ holds no build is built over too.
 `build` refuses with code 2 in these cases:
 
 - `HEAD` moved after the plan.
-- A `-wal`, `-shm` or non-empty `-journal` file lies beside the old catalog. Stop every
-  codescout process, then use the `sqlite3` command above.
+- Side files prevent the planner from reading the old catalog safely. Follow the
+  recovery instructions in [The migration window](#the-migration-window).
 - Git does not ignore `.codescout/derived.db` and its `-wal`, `-shm` and `-journal`
   files. `build` writes them in the working tree, and the next `git add -A` can then
   stage them. Add this line to `.gitignore`, or to the `info/exclude` file of the

@@ -108,6 +108,9 @@ pub enum TrackersAction {
         /// this machine has no old catalog.
         #[arg(long = "no-old-catalog")]
         no_old_catalog: bool,
+        /// Also read old catalog rows under this absolute checkout path. Repeat for other spellings.
+        #[arg(long, value_name = "PATH")]
+        old_root: Vec<PathBuf>,
         /// Print the result as one JSON object.
         #[arg(long)]
         json: bool,
@@ -171,12 +174,14 @@ pub async fn evaluate(args: &TrackersArgs, cwd: &Path) -> Outcome {
             mapping,
             project,
             no_old_catalog,
+            old_root,
             json,
         } => {
             let request = ApplyRequest {
                 mapping,
                 project: project.as_deref(),
                 no_old_catalog: *no_old_catalog,
+                old_root,
                 json: *json,
             };
             apply_outcome(&request, cwd, &ApplyEnv::from_machine()).await
@@ -667,6 +672,7 @@ struct ApplyRequest<'a> {
     mapping: &'a Path,
     project: Option<&'a Path>,
     no_old_catalog: bool,
+    old_root: &'a [PathBuf],
     json: bool,
 }
 
@@ -704,7 +710,8 @@ const NO_OLD_CATALOG: &str = "No old catalog is on this machine: LIBRARIAN_DB na
 /// The refusal when the old catalog holds rows only for other repositories and
 /// `--no-old-catalog` is not given.
 const NO_OLD_ROWS: &str = "The old catalog on this machine has no rows for this repository. So \
-     apply cannot make sure that the catalog facts of the sources are in files. If this \
+     apply cannot make sure that the catalog facts of the sources are in files. If they are \
+     stored under another spelling of the checkout, pass --old-root <absolute path>. If this \
      repository never had rows in the old catalog, run this again with --no-old-catalog.";
 
 /// The refusal for a shallow clone (spec § Dates).
@@ -804,7 +811,7 @@ async fn apply_run(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Result
     let mut reasons = mapping_problems(&mapping, &head.inventory);
 
     // 3. Preconditions (a) catalog facts, (b) readers, (d) not shallow.
-    let catalog = catalog_facts(&head, &start, cwd, env, req.no_old_catalog)?;
+    let catalog = catalog_facts(&head, &start, cwd, env, req)?;
     reasons.extend(catalog.refusals);
     reasons.extend(readers(&mapping, &head.inventory));
     if is_shallow(&repo) {
@@ -1226,10 +1233,10 @@ fn catalog_facts(
     start: &Path,
     cwd: &Path,
     env: &ApplyEnv,
-    no_old_catalog: bool,
+    req: &ApplyRequest<'_>,
 ) -> Result<CatalogCheck, Stop> {
     let none = |refusal: &str| CatalogCheck {
-        refusals: if no_old_catalog {
+        refusals: if req.no_old_catalog {
             Vec::new()
         } else {
             vec![refusal.to_string()]
@@ -1244,7 +1251,7 @@ fn catalog_facts(
     let args = CommonArgs {
         project: Some(start.to_path_buf()),
         old_db: None,
-        old_root: Vec::new(),
+        old_root: req.old_root.to_vec(),
         json: false,
     };
     let loaded = match load_and_plan(&args, cwd, env.librarian_db.clone(), env.data_dir.clone()) {

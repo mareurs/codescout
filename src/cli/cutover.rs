@@ -40,7 +40,9 @@ use crate::librarian::derived::diff::{
 use crate::librarian::derived::guard::{
     open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path, CATALOG_NAMES,
 };
-use crate::librarian::derived::old_catalog::{held_open, open_old_snapshot, resolve_old_catalog};
+use crate::librarian::derived::old_catalog::{
+    can_snapshot_wal, open_old_snapshot, resolve_old_catalog,
+};
 use crate::librarian::derived::scan::open_commit;
 use crate::librarian::derived::schema::{self, derived_catalog_in, DERIVED_CATALOG_REL};
 use crate::librarian::util::write_catalogued_file;
@@ -142,12 +144,12 @@ pub(crate) fn load_and_plan_between(
         .map_err(|_| anyhow!("the path of the old catalog cannot be resolved"))?;
     // SQLite keeps its side files beside the target of a symlink: look and stamp there.
     let old_db = std::fs::canonicalize(&absolute).unwrap_or(absolute);
-    // A catalog that a running server holds open is read through a snapshot, one consistent read
-    // that the server's writes do not disturb. Any other catalog is opened immutable, which
+    // SQLite reads a WAL catalog through a snapshot, including transactions present only in
+    // the WAL. Any other catalog is opened immutable, which
     // refuses side files, and the re-check below catches a writer that started after the open.
     let snapshot;
     let immutable;
-    let (old, stamp) = if held_open(&old_db) {
+    let (old, stamp) = if can_snapshot_wal(&old_db) {
         snapshot = open_old_snapshot(&old_db)?;
         (&snapshot.catalog, None)
     } else {
@@ -1018,6 +1020,36 @@ mod tests {
             "the catalog and its -wal are unchanged, and no snapshot is left beside them"
         );
         drop(holder);
+    }
+
+    #[test]
+    fn plan_reads_a_wal_catalog_whose_shared_memory_file_is_missing() {
+        let f = fixture();
+        let holder = held_by_a_server(&f);
+        let isolated = tempfile::tempdir().unwrap();
+        let db = isolated.path().join("catalog.db");
+        let side = |path: &Path| {
+            let mut wal = path.as_os_str().to_owned();
+            wal.push("-wal");
+            PathBuf::from(wal)
+        };
+        let main = std::fs::read(&f.db).unwrap();
+        let wal = std::fs::read(side(&f.db)).unwrap();
+        std::fs::write(&db, &main).unwrap();
+        std::fs::write(side(&db), &wal).unwrap();
+        drop(holder);
+
+        let mut options = args(&f);
+        options.old_db = Some(db.clone());
+        let out = evaluate_plan(&options, &f.root, None, None);
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("| event:field_patch | 2 |"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(std::fs::read(&db).unwrap(), main);
+        assert_eq!(std::fs::read(side(&db)).unwrap(), wal);
     }
 
     // mutation: keep the side-file and stamp re-check for a snapshot read (the server's write

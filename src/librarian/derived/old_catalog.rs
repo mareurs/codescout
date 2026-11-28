@@ -2,7 +2,7 @@
 //!
 //! The old catalog is the machine-global `catalog.db` of the librarian before the repo-relative
 //! key. Nothing here writes to it. [`open_old_immutable`], [`open_old_read_only`] and
-//! [`open_old_snapshot`] are the three opens ([`held_open`] says when a running server holds the
+//! [`open_old_snapshot`] are the three opens ([`can_snapshot_wal`] says when SQLite can read the
 //! catalog, the case the snapshot is for), [`RootMap`] judges where an old `abs_path` lies ([`scope_of`]), and
 //! [`resolve_old_catalog`] names the file. `derived::diff` re-exports the public items, so its
 //! callers do not change.
@@ -169,9 +169,10 @@ pub(crate) const SIDE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 /// What an operator reads when [`open_old_immutable`] refuses. It names no path: the caller
 /// knows which file it asked for.
 const SIDE_FILE_REFUSAL: &str = "a -wal or -shm file, or a -journal file that is not empty, lies \
-     beside the old catalog. Another process holds it open, or one stopped without closing it. \
-     Stop every codescout process, run sqlite3 <old catalog file> 'PRAGMA \
-     wal_checkpoint(TRUNCATE)', and run this again.";
+     beside the old catalog. Stop every codescout process using it and preserve the catalog \
+     together with its side files. Recover a copy with an SQLite client that can read the catalog \
+     schema. For a WAL catalog, run 'PRAGMA wal_checkpoint(TRUNCATE)' on the copy. A rollback \
+     journal requires a writable SQLite open to recover.";
 
 /// `<path>-wal`, `<path>-shm` or `<path>-journal` exists (`symlink_metadata`). A side file that
 /// cannot be inspected counts as present.
@@ -290,15 +291,18 @@ fn is_wal_database(path: &Path) -> Option<bool> {
     Some(header[18] == 2 || header[19] == 2)
 }
 
-/// Is the catalog at `path` a WAL database that a running process holds open? The header says
-/// WAL, `-wal` and `-shm` both lie beside it, and no `-journal` with bytes does. A process that
-/// stopped without closing it leaves the same files, and SQLite recovers them on the next open.
-/// `path` must be resolved (see [`side_files_present`]).
-pub fn held_open(path: &Path) -> bool {
+/// Whether the WAL catalog can be read through SQLite rather than opened immutable.
+/// SQLite can rebuild a missing shared-memory file in a writable directory.
+/// A rollback journal needs separate recovery. The caller passes a resolved path.
+pub fn can_snapshot_wal(path: &Path) -> bool {
     is_wal_database(path) == Some(true)
         && side_file_present(path, "-wal")
-        && side_file_present(path, "-shm")
         && !side_file_present(path, "-journal")
+}
+
+/// Whether the WAL catalog already has both files used by an active connection.
+pub fn held_open(path: &Path) -> bool {
+    can_snapshot_wal(path) && side_file_present(path, "-shm")
 }
 
 /// SQLite's reason for a failure, without the file name that some of its messages repeat.
@@ -317,7 +321,7 @@ pub struct OldSnapshot {
     _dir: tempfile::TempDir,
 }
 
-/// Read a catalog that a running process holds open ([`held_open`]) through a snapshot.
+/// Read a WAL catalog through a snapshot ([`can_snapshot_wal`]).
 ///
 /// A read-only connection to the live file writes the snapshot with `VACUUM INTO`
 /// ([`snapshot_catalog`](crate::librarian::catalog::snapshot_catalog)). That takes one read
@@ -327,8 +331,8 @@ pub struct OldSnapshot {
 /// answer. That is the same cut an immutable open of an idle catalog makes at its open.
 ///
 /// The snapshot is as large as the catalog, so it is written in the catalog's own directory, on
-/// the catalog's file system. Nothing is written to the catalog or its `-wal`; SQLite updates read
-/// marks in the `-shm`. The error text names no path.
+/// the catalog's file system. The catalog and its `-wal` stay unchanged. SQLite can create the
+/// `-shm` and update its read marks. The error text names no path.
 pub fn open_old_snapshot(path: &Path) -> anyhow::Result<OldSnapshot> {
     let parent = path
         .parent()

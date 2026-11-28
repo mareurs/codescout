@@ -946,6 +946,23 @@ async fn set_up_memory(
     Ok(setup)
 }
 
+/// Convert a path from a document write reply into a checkout-relative path.
+/// Windows replies can serialize a canonical verbatim path with forward slashes.
+fn created_repo_path(root: &Path, reported: &str) -> String {
+    #[cfg(windows)]
+    let native = reported.replace('/', "\\");
+    #[cfg(windows)]
+    let path = Path::new(&native);
+    #[cfg(not(windows))]
+    let path = Path::new(reported);
+
+    let path = crate::util::fs::strip_verbatim(path);
+    let root = crate::util::fs::strip_verbatim(root);
+    path.strip_prefix(&root)
+        .map(crate::util::fs::to_forward_slash)
+        .unwrap_or_else(|_| reported.to_string())
+}
+
 /// The collection of the box `box_key` that `add` files an entry of `kind` in: the one collection
 /// that declares `kind`; with no kind, the box's only collection. Any other case is a refusal that
 /// names `codescout box <address> add` for each collection it could be. A collection that cannot be
@@ -1195,11 +1212,7 @@ async fn file(
     // The old catalog names the file by `abs_path`, the derived path of an opted-in checkout by its
     // git-root-relative `rel_path` only (E4c-2): `created_path` reads either.
     let abs = crate::memory::intent::boxes::created_path(root, &created);
-    let abs = abs.as_str();
-    let rel = Path::new(abs)
-        .strip_prefix(root)
-        .map(crate::util::fs::to_forward_slash)
-        .unwrap_or_else(|_| abs.to_string());
+    let rel = created_repo_path(root, &abs);
     let entry_key = created["key"].as_str().map_or_else(
         || {
             let name = rel.rsplit('/').next().unwrap_or(&rel);
@@ -1209,12 +1222,6 @@ async fn file(
     );
     // A split `add` filed child entries beside the index entry: this run created them too, so the
     // commit takes them and the answer names them.
-    let rel_of = |path: &str| {
-        Path::new(path)
-            .strip_prefix(root)
-            .map(crate::util::fs::to_forward_slash)
-            .unwrap_or_else(|_| path.to_string())
-    };
     let children: Vec<(String, String)> = created["children"]
         .as_array()
         .map(|all| {
@@ -1222,7 +1229,7 @@ async fn file(
                 .map(|c| {
                     (
                         c["key"].as_str().unwrap_or_default().to_string(),
-                        rel_of(c["path"].as_str().unwrap_or_default()),
+                        created_repo_path(root, c["path"].as_str().unwrap_or_default()),
                     )
                 })
                 .collect()
@@ -3801,6 +3808,21 @@ mod tests {
         let files = git(r.path(), &["show", "--name-only", "--format=", "HEAD"]);
         assert_eq!(files, "docs/boxes/k/k/2026-11-21-cache-policy.md");
         assert!(notes.starts_with("committed "), "{notes}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn box_paths_strip_the_windows_verbatim_root_from_write_replies() {
+        let root = Path::new(r"\\?\C:\dev\repo");
+        let rel = "docs/boxes/k/k/entry.md";
+        assert_eq!(
+            created_repo_path(root, &format!("//?/C:/dev/repo/{rel}")),
+            rel
+        );
+        assert_eq!(created_repo_path(root, &format!("C:/dev/repo/{rel}")), rel);
+
+        let peer = format!("C:/dev/repo-other/{rel}");
+        assert_eq!(created_repo_path(root, &peer), peer);
     }
 
     // ---- add --attach copies files beside the new entry -----------------------------------------

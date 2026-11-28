@@ -52,6 +52,7 @@ A second run with the same mapping writes nothing and says `already applied`.
 |---|---|
 | `<mapping>` | The mapping file. A relative path starts at the working directory. It can contain `..`. |
 | `--project` | The project directory. Default: the working directory. |
+| `--old-root <path>` | Also read old catalog rows under this absolute checkout path. Repeat for multiple spellings. |
 | `--no-old-catalog` | This repository never had an old catalog. Skips the catalog-facts check when this machine has none. |
 | `--json` | Print the result as one JSON object. |
 
@@ -170,22 +171,21 @@ that could not run prints `{"ran": false, "reason": "..."}`. A `check` that ran 
 
 ## When `apply` refuses on the old catalog
 
-`apply` reads the old catalog for the catalog-only facts of its sources, and it opens the file
-without a lock. A writer that is live can leave rows only in the `-wal` file, and an open without
-a lock reads the older rows with no error. So `apply` exits 2 while a `-wal`, `-shm` or
-`-journal` file lies beside the catalog, and again when the catalog changes during the read. The
-refusal is the only guard. Do not bypass it with `--no-old-catalog`: that flag is for a machine
-that never had an old catalog.
+`apply` runs the cutover planner to find catalog facts that still need to be written into
+its sources. If the catalog spells the checkout root differently, pass the same repeatable
+`--old-root <absolute path>` values to `cutover` and `trackers apply`. Use `--no-old-catalog`
+only when the repository has no old catalog rows.
 
-Every codescout server of every session holds the catalog open, so the way through is:
+Run `cutover export` and commit its result while the flat tracker is still in `HEAD`.
+Once the tracker is deleted, cutover has no source document for its old params rows.
+For a tracker already deleted, recover the source in a checkout of a commit that still
+contains it and review the recovered rows against the migrated collection.
 
-1. Stop every codescout process of the machine. The sessions that use them lose their codescout tools until they reconnect.
-2. Run `sqlite3 <old catalog> 'PRAGMA wal_checkpoint(TRUNCATE)'`.
-3. Run `apply`, and `check` after it, in the same step. Do not reconnect a session (`/mcp`) until both end: a server that starts during the read fails it with `the old catalog changed while it was read`.
-
-A job that must outlive the server of your own session is a detached script (`setsid nohup`)
-that does steps 1 to 3 and writes its result to a file. Read the file after you reconnect.
-The old catalog goes away when the artifact-identity series ends; this step goes with it.
+The planner reads a WAL catalog with a WAL file through a consistent SQLite snapshot,
+including committed transactions still in the WAL. With no side files it uses a read-only
+immutable open and refuses if the catalog changes during the read. For side files the
+planner cannot safely snapshot, preserve the catalog and its side files together and follow
+the reported recovery step on a copy.
 
 `check` gives the refusal shape in three cases only:
 

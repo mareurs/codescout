@@ -113,7 +113,11 @@ fn rename_step(
         return Err("the file to rename is not a regular file".to_owned());
     }
     match door.text(&src) {
-        Ok(text) if Some(text.as_str()) == change.head_text.as_deref() => {}
+        Ok(text)
+            if change
+                .head_text
+                .as_deref()
+                .is_some_and(|head| matches_worktree_text(git_root, from, &text, head)) => {}
         Ok(_) => return Err(CHANGED_SINCE_HEAD.to_owned()),
         Err(e) => return Err(read_reason(&e)),
     }
@@ -144,11 +148,20 @@ fn text_step(
         Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(read_reason(&e)),
     };
-    if current.as_deref() == Some(change.new_text.as_str()) {
+    if current
+        .as_deref()
+        .is_some_and(|text| matches_worktree_text(git_root, &change.path, text, &change.new_text))
+    {
         return Ok(false);
     }
     // `HEAD`'s text, or nothing for a new file: anything else is the operator's edit.
-    if current.as_deref() != change.head_text.as_deref() {
+    let source = change.renamed_from.as_deref().unwrap_or(&change.path);
+    let unchanged = match (current.as_deref(), change.head_text.as_deref()) {
+        (Some(text), Some(head)) => matches_worktree_text(git_root, source, text, head),
+        (None, None) => true,
+        _ => false,
+    };
+    if !unchanged {
         return Err(CHANGED_SINCE_HEAD.to_owned());
     }
     make_parent_dirs(&path)?;
@@ -168,6 +181,42 @@ fn make_parent_dirs(path: &Path) -> Result<(), String> {
             .map_err(|e| format!("a directory cannot be created: {}", e.kind())),
         None => Ok(()),
     }
+}
+
+/// A clean CRLF checkout can differ from its LF blob. Confirm Git actually
+/// converts the file before treating an EOL-only difference as unchanged.
+fn matches_worktree_text(root: &Path, rel: &str, current: &str, expected: &str) -> bool {
+    if current == expected {
+        return true;
+    }
+    if !current.contains("\r\n") || current.replace("\r\n", "\n") != expected {
+        return false;
+    }
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let Ok(expected_id) = git2::Oid::hash_object(git2::ObjectType::Blob, expected.as_bytes())
+    else {
+        return false;
+    };
+    let Ok(mut git) = Command::new("git")
+        .current_dir(root)
+        .args(["hash-object", &format!("--path={rel}"), "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let fed = git
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(current.as_bytes()).is_ok());
+    git.wait_with_output().is_ok_and(|out| {
+        fed && out.status.success()
+            && out.stdout.trim_ascii_end() == expected_id.to_string().as_bytes()
+    })
 }
 
 /// A read that did not return text, as a reason that names no path.
@@ -281,6 +330,49 @@ mod tests {
             "# C\n",
             "a file outside the plan is untouched"
         );
+    }
+
+    #[test]
+    fn export_accepts_a_clean_crlf_checkout_for_writes_and_renames() {
+        let r = repo(&[
+            ("a file.md", "# A\n"),
+            ("old.md", "# B\n"),
+            ("dirty.md", "# D\n"),
+            ("binary.md", "# E\n"),
+            (".gitattributes", "binary.md -text\n"),
+        ]);
+        let git = git2::Repository::open(&r.root).unwrap();
+        git.config()
+            .unwrap()
+            .set_bool("core.autocrlf", true)
+            .unwrap();
+        for (path, text) in [
+            ("a file.md", "# A\r\n"),
+            ("old.md", "# B\r\n"),
+            ("dirty.md", "# changed\r\n"),
+            ("binary.md", "# E\r\n"),
+        ] {
+            std::fs::write(r.root.join(path), text).unwrap();
+        }
+        let p = plan(vec![
+            change("a file.md", Some("# A\n"), "# A\nmore\n"),
+            renamed("old.md", "new.md", "# B\n", "# B\nmore\n"),
+            change("dirty.md", Some("# D\n"), "# D\nmore\n"),
+            change("binary.md", Some("# E\n"), "# E\nmore\n"),
+        ]);
+        let out = apply(&p, &r.root);
+        assert_eq!(out.written, ["a file.md", "new.md"], "{out:?}");
+        assert_eq!(out.renamed, [("old.md".into(), "new.md".into())]);
+        assert_eq!(
+            out.refused,
+            [
+                ("binary.md".into(), CHANGED.into()),
+                ("dirty.md".into(), CHANGED.into())
+            ]
+        );
+        assert_eq!(read(&r, "dirty.md"), "# changed\r\n");
+        assert_eq!(read(&r, "binary.md"), "# E\r\n");
+        assert!(!r.root.join("old.md").exists());
     }
 
     // mutation: drop the `head_text` comparison (write whatever is there); stop at the first refusal.

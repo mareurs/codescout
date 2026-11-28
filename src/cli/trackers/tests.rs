@@ -629,6 +629,7 @@ async fn apply_with(
         mapping: &path,
         project: None,
         no_old_catalog,
+        old_root: &[],
         json,
     };
     apply_outcome(&req, &w.root, env).await
@@ -1017,8 +1018,8 @@ async fn apply_without_an_old_catalog_refuses_unless_the_flag_is_given() {
 }
 
 /// An old catalog whose rows all lie under another repository's root is "no old catalog" for
-/// this repository: a refusal that names `--no-old-catalog` (not the cutover's `--old-root`,
-/// which apply does not take), and with the flag apply runs. Breaks if `NoOldRowsUnderRoot`
+/// this repository: the refusal names both the root option and the no-catalog flag.
+/// With the latter flag apply runs. Breaks if `NoOldRowsUnderRoot`
 /// stops the run (exit 2), or if the flag is ignored because a catalog file exists.
 #[tokio::test]
 async fn an_old_catalog_with_rows_only_for_another_repository_counts_as_none() {
@@ -1039,10 +1040,41 @@ async fn an_old_catalog_with_rows_only_for_another_repository_counts_as_none() {
     let out = apply_with(&w, BASE, false, false, &env).await;
     assert_eq!(out.code, 1, "{}", out.stdout);
     assert_eq!(out.stdout, format!("{NO_OLD_ROWS}\n"));
+    assert!(out.stdout.contains("--old-root <absolute path>"));
     assert!(!exists(&w, F1_PATH) && exists(&w, X));
 
     let out = apply_with(&w, BASE, false, true, &env).await;
     assert_eq!(out.code, 0, "{}", out.stdout);
+}
+
+#[test]
+fn apply_accepts_multiple_old_catalog_roots() {
+    use clap::{Args, FromArgMatches};
+
+    let args = TrackersArgs::augment_args(clap::Command::new("trackers"));
+    let matches = args
+        .try_get_matches_from([
+            "trackers",
+            "apply",
+            "map.toml",
+            "--old-root",
+            "/old/checkout",
+            "--old-root",
+            "/alternate/checkout",
+        ])
+        .unwrap();
+    let TrackersAction::Apply { old_root, .. } =
+        TrackersArgs::from_arg_matches(&matches).unwrap().action
+    else {
+        panic!("expected the apply subcommand");
+    };
+    assert_eq!(
+        old_root,
+        [
+            PathBuf::from("/old/checkout"),
+            PathBuf::from("/alternate/checkout")
+        ]
+    );
 }
 
 /// An old catalog that still holds a fact of the source that the cutover writes into it (a
@@ -1096,6 +1128,40 @@ async fn apply_refuses_a_source_with_catalog_only_facts() {
     let out = apply_with(&w, BASE, false, false, &env).await;
     assert_eq!(out.code, 1, "{}", out.stdout);
     assert_eq!(out.stdout, line);
+}
+
+#[tokio::test]
+async fn apply_checks_catalog_only_facts_under_an_old_root() {
+    let tracker = X_TRACKER.replace("[F-2](x.md)", "F-2 again").replace(
+        "{title: X log, expects_augmentation: docs/augmentations/docs-trackers-x.yaml}",
+        "{single_writer: true}",
+    );
+    let w = work_repo(&[(X, &tracker)]);
+    let old = tempfile::tempdir().unwrap();
+    let old_root = std::fs::canonicalize(old.path()).unwrap();
+    let db = old_root.join("catalog.db");
+    old_catalog_file(&db, |cat| {
+        add_doc(cat, &old_root, "x1", X);
+        add_event(cat, "e1", "x1", "note", r#"{"text":"only in the catalog"}"#);
+    });
+    let env = ApplyEnv {
+        librarian_db: Some(db.into()),
+        ..test_env()
+    };
+    write_files(&w.root, &[(MAPPING, BASE)]);
+    let req = ApplyRequest {
+        mapping: Path::new(MAPPING),
+        project: None,
+        no_old_catalog: true,
+        old_root: &[old_root],
+        json: false,
+    };
+    let out = apply_outcome(&req, &w.root, &env).await;
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(out
+        .stdout
+        .contains("the identity cutover still has catalog facts"));
+    assert!(!exists(&w, F1_PATH) && exists(&w, X));
 }
 
 /// A fact the cutover cannot put in a file (a `field_patch` event: a `Skipped` item, "git
@@ -1626,6 +1692,7 @@ async fn apply_from_a_project_below_the_git_root_reads_repo_relative_paths() {
         mapping: &mapping,
         project: None,
         no_old_catalog: true,
+        old_root: &[],
         json: true,
     };
     let out = apply_outcome(&req, &sub, &test_env()).await;
