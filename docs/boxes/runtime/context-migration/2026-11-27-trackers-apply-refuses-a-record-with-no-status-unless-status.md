@@ -1,0 +1,18 @@
+---
+kind: entry
+status: open
+title: '`trackers apply` refuses a record with no status unless `status_none` is set, even when `overrides` gives it a status'
+created: 2026-11-27
+entry_kind: friction
+log:
+- '2026-11-27 open created codescout:dfa4dc75-9d90-4fe6-8335-ab8f20db6a07'
+status_since: 2026-11-27
+---
+
+**What happened:** `codescout trackers apply` exited 1 with `{"refused": ["records with no status in docs/trackers/sp-opened-questions-registry.md need status_none: Q-2, Q-3, Q-4, Q-5, Q-6, Q-7"]}` and wrote nothing. The mapping had `status_source = "body_label"` and an `overrides."Q-N".status` for each of those six records. Their statuses were only in `params-entry` blocks, not in a `**Status:**` line, so the override was the right place for them. I added `status_none = "asked"`, the value all six already had through their overrides, and `apply` passed. The override did not count for this check.
+
+**Where:** `src/librarian/tracker_migration/mapping.rs`, `source_problems`, lines 553-560. The test is `reads_status && !src.no_status.is_empty() && m.status_none.is_none()`. It does not look at `m.overrides`. The resolver does honour them: the comment of `status_of` in `plan.rs` (line 1265) gives the order as override, then the constant, then the raw value through `status_map`, then `status_none`. So the pre-check and the resolver disagree. The unit test `records_with_no_status_need_status_none` has no case with an override.
+
+**What I did:** I added `status_none` with the same value as the overrides and said so to the user. It changed no entry, because every record in `no_status` had an override.
+
+**Worth keeping:** A mapping can give every record its status through `overrides` and still must set `status_none`, which reads like a default for "the rest". Either remove the records that have an override status from `no_status` before the check, or let the refusal say that an override does not satisfy it. A test should cover a record with an override status and no `status_none`.
