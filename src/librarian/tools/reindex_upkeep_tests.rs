@@ -106,7 +106,6 @@ fn solo(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
             prompt: "committed prompt".into(),
             entry_collection: Some("rows".into()),
             params_schema: None,
-            render_template: None,
             append_mode: false,
             history_cap: None,
             owner: Some(TRACKER.into()),

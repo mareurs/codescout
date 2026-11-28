@@ -35,7 +35,6 @@ fn aug(id: &str) -> AugmentationRow {
         params: PARAMS.into(),
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
-        render_template: None,
         params_schema: None,
         append_mode: false,
         history_cap: None,

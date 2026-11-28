@@ -1290,7 +1290,6 @@ pub mod constitution_check;
 
 pub mod augment;
 mod params_refusal;
-pub mod render;
 pub mod schema_validate;
 pub mod tracker_design;
 

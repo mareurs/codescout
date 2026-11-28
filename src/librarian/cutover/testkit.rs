@@ -99,7 +99,6 @@ pub(crate) fn add_augmentation(
             params: params.to_owned(),
             created_at: "2026-01-01T00:00:00Z".to_owned(),
             updated_at: "2026-01-01T00:00:00Z".to_owned(),
-            render_template: None,
             params_schema: None,
             append_mode: false,
             history_cap: None,

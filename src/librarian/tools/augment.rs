@@ -18,8 +18,6 @@ struct Args {
     #[serde(default)]
     params_path: Option<String>,
     #[serde(default)]
-    render_template: Option<String>,
-    #[serde(default)]
     params_schema: Option<Value>,
     #[serde(default)]
     merge: bool,
@@ -121,7 +119,7 @@ fn sidecar_write_through(
 
 /// The refusal of a replace (`merge=false`) without a prompt.
 fn prompt_required() -> anyhow::Error {
-    LibrarianRecoverableError::new("prompt is required on a replace (merge=false); pass merge=true to patch the prompt, params_schema or render_template only")
+    LibrarianRecoverableError::new("prompt is required on a replace (merge=false); pass merge=true to patch the prompt or params_schema only")
 }
 
 /// The refusal of a replace whose `params_schema` the params the row carries (`{}` for a new row)
@@ -183,7 +181,6 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
                 .map_or_else(|| "{}".to_string(), |e| e.params.clone()),
             created_at: now.clone(),
             updated_at: now,
-            render_template: a.render_template,
             params_schema: params_schema_str,
             append_mode: a.append_mode.unwrap_or(false),
             history_cap: a.history_cap.map(|v| v as i64),
@@ -212,7 +209,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "augment",
             "doc(action=\"augment\") requires 'id'",
-            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. Pass merge=true to patch an existing augmentation — merge=false (the default) REPLACES the five shape fields (prompt, params_schema, render_template, append_mode, history_cap), silently resetting any you omit; the params and entry_collection the row holds are kept.",
+            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. Pass merge=true to patch an existing augmentation — merge=false (the default) REPLACES the four shape fields (prompt, params_schema, append_mode, history_cap), silently resetting any you omit; the params and entry_collection the row holds are kept.",
         )
     })
 }
@@ -231,7 +228,7 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // Above the `params_path` read and above the guard: a call that writes params is refused
     // before any file is read, any row ensured or any worktree forked, so a missing file gets this
-    // refusal and not an I/O error. The prompt, `params_schema` and `render_template` stay.
+    // refusal and not an I/O error. The prompt, and `params_schema` stay.
     if a.params.is_some() || a.params_path.is_some() || a.entry_collection.is_some() {
         return Err(super::params_refusal::params_write_refusal(&a.id).into());
     }
@@ -339,7 +336,6 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
         // pass (merge=true patches what you pass and keeps the rest).
         if a.prompt.is_some()
             || a.params_schema.is_some()
-            || a.render_template.is_some()
             || a.append_mode.is_some()
             || a.history_cap.is_some()
         {
@@ -358,10 +354,6 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
                     params: existing.params.clone(),
                     created_at: existing.created_at.clone(),
                     updated_at: now,
-                    render_template: a
-                        .render_template
-                        .clone()
-                        .or_else(|| existing.render_template.clone()),
                     params_schema: params_schema_str,
                     append_mode: a.append_mode.unwrap_or(existing.append_mode),
                     history_cap: a.history_cap.map(|v| v as i64).or(existing.history_cap),
@@ -377,9 +369,6 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
             }
             if a.params_schema.is_some() {
                 authored.push("params_schema");
-            }
-            if a.render_template.is_some() {
-                authored.push("render_template");
             }
             if a.append_mode.is_some() {
                 authored.push("append_mode");
@@ -555,7 +544,6 @@ mod tests {
                 params: "{}".into(),
                 created_at: "2026-08-01T00:00:00Z".into(),
                 updated_at: "2026-08-01T00:00:00Z".into(),
-                render_template: None,
                 params_schema: None,
                 append_mode: false,
                 history_cap: None,
@@ -647,7 +635,6 @@ mod tests {
                 params: params.into(),
                 created_at: "2026-01-01T00:00:00.000Z".into(),
                 updated_at: "2026-01-01T00:00:00.000Z".into(),
-                render_template: None,
                 params_schema: None,
                 append_mode: false,
                 history_cap: None,
@@ -661,7 +648,7 @@ mod tests {
         #[tokio::test]
         async fn a_merge_without_an_augmentation_is_refused() {
             let (_tmp, root, ctx) = derived(&[(TASKS, &tasks_text(false))]);
-            let err = refusal(merge(&ctx, "tasks", json!({"render_template": "x"})).await);
+            let err = refusal(merge(&ctx, "tasks", json!({"history_cap": 5})).await);
             assert!(
                 err.contains(&format!(
                     "doc(action=\"augment\") on `{TASKS}` needs an augmentation to merge into, and the document has none"
@@ -682,10 +669,10 @@ mod tests {
             ]);
             let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
             let id = id_at(&root, TASKS);
-            // The row's prompt differs from the sidecar's, and this call sets only the template.
+            // The row's prompt differs from the sidecar's, and this call sets only the history cap.
             augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, "Row prompt.", "{}")).unwrap();
 
-            let err = refusal(merge(&ctx, "tasks", json!({"render_template": "x"})).await);
+            let err = refusal(merge(&ctx, "tasks", json!({"history_cap": 5})).await);
 
             assert!(err.contains("was NOT republished"), "{err}");
             assert!(err.contains("prompt"), "names the field: {err}");
@@ -761,7 +748,7 @@ mod tests {
             let mut texts = vec![
                 refusal(augment(&ctx, "nothing-has-this-key", json!({"prompt": "p"})).await),
                 refusal(augment(&ctx, "dup", json!({"prompt": "p"})).await),
-                refusal(merge(&ctx, "plain", json!({"render_template": "x"})).await),
+                refusal(merge(&ctx, "plain", json!({"history_cap": 5})).await),
                 refusal(augment(&ctx, "tasks", json!({})).await),
                 refusal(
                     augment(

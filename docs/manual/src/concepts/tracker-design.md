@@ -15,15 +15,14 @@ whenever the user asks to create a tracker.
 }
 ```
 
-## The 7 steps
+## The 6 steps
 
 1. **Pick an archetype** — match intent to one of 6 archetypes.
 2. **Write the augmentation prompt** — imperative, names sources, states conflict resolution.
 3. **Design params** — live state only, flat, stable keys.
 4. **Decide schema discipline** — loose early, lock when mature.
-5. **Compose `render_template`** — MiniJinja projecting params to markdown.
-6. **Sketch body skeleton** — prose sections + History block.
-7. **Check for collisions** — `existing_trackers` prevents duplicate concerns.
+5. **Sketch body skeleton** — prose sections + History block.
+6. **Check for collisions** — `existing_trackers` prevents duplicate concerns.
 
 ## Archetypes
 
@@ -37,7 +36,7 @@ whenever the user asks to create a tracker.
 | `reflective` | Design brainstorm or decision log — prose-driven |
 
 Each archetype ships with `params_shape_example`, `params_schema_example`,
-`render_template_example`, `body_skeleton`, and `prompt_template`.
+`body_skeleton`, and `prompt_template`.
 
 ## Usage
 

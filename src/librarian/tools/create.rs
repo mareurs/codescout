@@ -49,7 +49,6 @@ pub(super) fn validate_rel_path(rel: &str) -> Result<()> {
 pub struct AugmentSpec {
     pub prompt: String,
     pub params: Option<Value>,
-    pub render_template: Option<String>,
     /// Accepted as a JSON object and stored as text, matching `AugmentationRow`.
     pub params_schema: Option<Value>,
     pub entry_collection: Option<String>,
@@ -405,7 +404,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
 
     // E7b-2: no write of params. The refusal sits above every arm, before any file or catalog work;
-    // `augment.prompt`, `params_schema` and `render_template` are unchanged. The new document is
+    // `augment.prompt` and `params_schema` are unchanged. The new document is
     // named by its `rel_path`, which the caller passed. `params_path` is on the shared `augment`
     // schema object and writes params, so it is refused with the same text as `params`.
     if let Some(aug) = &a.augment {
@@ -557,7 +556,6 @@ fn finalize_in_tx(
                 params: "{}".to_string(),
                 created_at: now_ts.clone(),
                 updated_at: now_ts,
-                render_template: aug_spec.render_template.clone(),
                 params_schema: aug_spec
                     .params_schema
                     .as_ref()
@@ -2140,8 +2138,7 @@ mod tests {
     /// augmentation fields were hardcoded to None/false at the insert, and serde
     /// silently dropped them on the way in. The call still returned success, so a
     /// tracker "created atomically with its augmentation" was half-configured with
-    /// nothing saying so — a missing `render_template` means it contributes no
-    /// `[LIVE]` block to `librarian(context)`, and a missing `entry_collection`
+    /// nothing saying so — a missing `entry_collection`
     /// makes `entry_filter` fail with a message about a different problem.
     ///
     /// Mutation caught: re-pinning any of these to a literal at the insert.
@@ -2161,7 +2158,6 @@ mod tests {
                 "status": "active",
                 "augment": {
                     "prompt": "p",
-                    "render_template": "| {{ rows|length }} |",
                     "params_schema": {"type": "object"},
                     "append_mode": true,
                     "history_cap": 12
@@ -2177,10 +2173,6 @@ mod tests {
             .unwrap()
             .expect("augmentation row");
 
-        assert_eq!(
-            aug.render_template.as_deref(),
-            Some("| {{ rows|length }} |")
-        );
         assert!(aug.params_schema.is_some(), "params_schema must persist");
         assert!(aug.append_mode, "append_mode must persist");
         assert_eq!(aug.history_cap, Some(12));

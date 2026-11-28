@@ -53,7 +53,7 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "augment.prompt",
-        "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only render_template/params_schema/etc. and leave the existing prompt untouched. ",
+        "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params_schema/etc. and leave the existing prompt untouched. ",
         "Required. ",
     ),
 ];

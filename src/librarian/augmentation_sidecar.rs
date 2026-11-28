@@ -2,7 +2,7 @@
 //!
 //! Augmentation was the one artifact state with no on-disk form: bodies, frontmatter and
 //! catalog rows all rebuild from disk on `reindex`, but `prompt`, `params_schema`,
-//! `render_template`, `entry_collection`, `append_mode` and `history_cap` lived only in
+//! `entry_collection`, `append_mode` and `history_cap` lived only in
 //! `catalog.db` — machine-local and gitignored. So they did not travel, and the absence was
 //! silent in every direction: `reindex` preserves augmentation keyed by id rather than
 //! regenerating it, so it reported healthy and repaired nothing.
@@ -55,8 +55,6 @@ pub struct AugmentationSidecar {
     pub entry_collection: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params_schema: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub render_template: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub append_mode: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,7 +169,6 @@ impl AugmentationSidecar {
                 .params_schema
                 .as_deref()
                 .and_then(|s| serde_json::from_str(s).ok()),
-            render_template: row.render_template.clone(),
             append_mode: row.append_mode,
             history_cap: row.history_cap,
             owner: None,
@@ -193,7 +190,6 @@ impl AugmentationSidecar {
             params: "{}".to_string(),
             created_at: now.clone(),
             updated_at: now,
-            render_template: self.render_template.clone(),
             params_schema: self
                 .params_schema
                 .as_ref()
@@ -436,7 +432,7 @@ pub struct WriteThrough {
 /// projection, and a partial file would match no catalog anywhere. But that made a
 /// single-field patch republish five other fields as a side effect, and when one of those was
 /// stale it overwrote a correct committed value: measured 2026-08-31, a `--merge
-/// --params-schema` call republished a loss-window `render_template` over the right one,
+/// --params-schema` call republished a loss-window value over the right one,
 /// recovered only because a pre-integration catalog backup happened to exist. That is exactly
 /// the move `sidecar_shape_drift` warns against — *"if the SIDECAR is right … do NOT export —
 /// that would overwrite their shape with your stale row"* — and that check's whole design
@@ -543,7 +539,6 @@ pub fn drifting_fields(
         prompt,
         entry_collection,
         params_schema,
-        render_template,
         append_mode,
         history_cap,
         owner: _,
@@ -559,9 +554,6 @@ pub fn drifting_fields(
     }
     if &live.params_schema != params_schema {
         out.push("params_schema");
-    }
-    if &live.render_template != render_template {
-        out.push("render_template");
     }
     if &live.append_mode != append_mode {
         out.push("append_mode");
@@ -641,7 +633,6 @@ mod tests {
             params: r#"{"observations":[{"id":"T-1"}]}"#.into(),
             created_at: "2026-08-01T00:00:00Z".into(),
             updated_at: "2026-08-30T00:00:00Z".into(),
-            render_template: Some("{{ observations | length }}".into()),
             params_schema: Some(r#"{"type":"object"}"#.into()),
             append_mode: true,
             history_cap: Some(20),
@@ -682,6 +673,25 @@ mod tests {
         // No block, or one that does not parse: an error, never a document with a second block.
         assert!(declaration_stamped("# no frontmatter\n", "x.yaml").is_err());
         assert!(declaration_stamped("---\nkind: [unclosed\n---\n\nbody\n", "x.yaml").is_err());
+    }
+
+    /// A sidecar written while `render_template` was a field still parses: the key is an unknown
+    /// key and is dropped, and the next write leaves it out. A parse failure reads as "no
+    /// sidecar", so a retired key must never invalidate a committed file.
+    #[test]
+    fn a_sidecar_with_a_render_template_key_parses() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("x.yaml");
+        std::fs::write(
+            &p,
+            "prompt: P\nrender_template: \"- {{a}}\"\nappend_mode: true\n",
+        )
+        .unwrap();
+        let s = read(&p).expect("an old sidecar with a render_template key parses");
+        assert_eq!(s.prompt, "P");
+        assert!(s.append_mode);
+        let rendered = render(&s).unwrap();
+        assert!(!rendered.contains("render_template"), "{rendered}");
     }
 
     #[test]

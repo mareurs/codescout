@@ -596,7 +596,6 @@ mod tests {
                 params: "{}".into(),
                 created_at: "0".into(),
                 updated_at: "0".into(),
-                render_template: None,
                 params_schema: None,
                 append_mode: false,
                 history_cap: None,

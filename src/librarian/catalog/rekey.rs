@@ -885,7 +885,6 @@ mod tests {
                     "properties": {"id": {"type": "string", "pattern": pattern}}
                 }}}
             })),
-            render_template: None,
             append_mode: false,
             history_cap: None,
             owner: None,

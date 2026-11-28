@@ -62,10 +62,3 @@ params_schema:
             - dropped
           notes:
             type: string
-render_template: |-
-  ## Tasks (FT-N)
-
-  | ID | Task | Priority | Surface | Eval gate | Status |
-  |---|---|---|---|---|---|
-  {% for t in tasks %}| {{ t.id }} | {{ t.task }} | {{ t.priority }} | {{ t.surface }} | {% if t.eval_gate %}yes{% else %}no{% endif %} | {{ t.status }}{% if t.notes is defined %} ({{ t.notes }}){% endif %} |
-  {% endfor %}

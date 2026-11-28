@@ -28,7 +28,7 @@ codescout splits its state across two stores with **opposite** durability:
 |---|---|---|
 | Markdown bodies, frontmatter, `entry_prefix`, `entry_high_water_*` | the repo | **yes** |
 | Semantic index (code chunks + memory vectors) | Qdrant / local store | **no** |
-| Artifact **augmentations** — `prompt`, `params_schema`, `render_template` | `catalog.db` | **no** |
+| Artifact **augmentations** — `prompt`, `params_schema` | `catalog.db` | **no** |
 | Event log, observations | `catalog.db` | **no** |
 | Audit trail (`catalog_audit`) | `catalog.db` | **partial** — see below |
 

@@ -2069,45 +2069,6 @@ mod taxonomy_recipes {
         found.into_iter().map(|(_, call)| call).collect()
     }
 
-    /// Spellings read in a sidecar's `render_template`: the two prompt spellings plus the bare
-    /// `append_entry(…)`. The librarian renders that template into the context agents read, and
-    /// the bare spelling is how its `Append:` line is written. It is not read in `prompt`
-    /// (`SIDECAR_OPENERS`), where a bare mention is a fragment of schema text.
-    const RENDER_OPENERS: [(&str, usize); 3] = [
-        ("doc(action=\"append_entry\"", 3),
-        ("doc(append_entry", 3),
-        ("append_entry(", 12),
-    ];
-
-    /// Findings for the calls in a sidecar's `render_template`: one that never closes its `(`, and
-    /// a params call (one that names `entry_collection`) without `title`, `body` and
-    /// `anchor_heading`. A prose call or a bare mention is not judged here.
-    fn render_template_findings(rel: &str, template: &str) -> Vec<String> {
-        let mut found = Vec::new();
-        for (opener, paren) in RENDER_OPENERS {
-            for (at, _) in template.match_indices(opener) {
-                found.push((at, call_args(template, at + paren)));
-            }
-        }
-        found.sort_by_key(|(at, _)| *at);
-        found
-            .into_iter()
-            .enumerate()
-            .filter_map(|(n, (_, args))| {
-                let here = format!("`{rel}` render_template, call {}", n + 1);
-                match args {
-                    None => Some(format!(
-                        "{here}: the append_entry call never closes its `(`"
-                    )),
-                    Some(args) if has_top_level_arg(args, "entry_collection") => {
-                        params_section_finding(&here, args)
-                    }
-                    Some(_) => None,
-                }
-            })
-            .collect()
-    }
-
     /// Sidecar (repo-relative) -> the artifacts under `docs/` whose `expects_augmentation` names it.
     /// A sidecar belongs to exactly one ledger; the prose check reads that ledger's prefixes.
     fn sidecar_owners(root: &Path) -> BTreeMap<String, Vec<String>> {
@@ -2166,10 +2127,6 @@ mod taxonomy_recipes {
                 }
             };
             scan.sidecars += 1;
-            if let Some(template) = &sidecar.render_template {
-                scan.failures
-                    .extend(render_template_findings(&rel, template));
-            }
             let calls = prompt_calls(&sidecar.prompt);
             if calls.is_empty() {
                 if sidecar.prompt.contains("append_entry") {
@@ -3355,49 +3312,6 @@ mod taxonomy_recipes {
         // The prose path has its own all-or-none rule; the new condition reads params calls only.
         let scan = scan_of("entry_prefix: [R, W]\n", SIDECAR_R_CALL, None);
         assert!(scan.failures.is_empty(), "{:?}", scan.failures);
-    }
-
-    #[test]
-    fn a_params_call_in_a_render_template_is_read_like_one_in_a_prompt() {
-        // The librarian renders `render_template` into the context agents read, and its
-        // `Append:` line is a recipe. Mutation: drop the `render_template_findings` call from
-        // `scan_sidecar_prompts` -> no finding.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let put_sidecar = |template: &str| {
-            sidecar_fixture(root, "", "A plain ledger with no recipe.", Some("audits"));
-            put(
-                root,
-                "docs/augmentations/l.yaml",
-                &format!(
-                    "prompt: p\nentry_collection: audits\nrender_template: {}\n",
-                    serde_json::to_string(template).unwrap()
-                ),
-            );
-        };
-        put_sidecar("Append: `append_entry(entry_collection=\"audits\", id_prefix=\"A\")`.");
-        let scan = scan_sidecar_prompts(root);
-        assert_eq!(scan.failures.len(), 1, "{:?}", scan.failures);
-        assert!(
-            scan.failures[0].contains("docs/augmentations/l.yaml` render_template, call 1")
-                && scan.failures[0].contains("passes no title, body, anchor_heading"),
-            "{:?}",
-            scan.failures
-        );
-        // A recipe that carries its section, a prose mention and a bare mention are clean.
-        for clean in [
-            "Append: `append_entry(entry_collection=\"audits\", id_prefix=\"A\", title=…, body=…, anchor_heading=\"## H\")`.",
-            "Append: `doc(action=\"append_entry\", id_prefix=\"A\", title=…, body=…, anchor_heading=\"## H\")`.",
-            "`append_entry` allocates the id.",
-            "append_entry() allocates the id.",
-        ] {
-            put_sidecar(clean);
-            let scan = scan_sidecar_prompts(root);
-            assert!(scan.failures.is_empty(), "{clean}: {:?}", scan.failures);
-        }
-        // The second prompt spelling is read in a template too.
-        put_sidecar("doc(append_entry, entry_collection=\"audits\", id_prefix=\"A\")");
-        assert_eq!(scan_sidecar_prompts(root).failures.len(), 1);
     }
 
     #[test]

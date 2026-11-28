@@ -38,7 +38,7 @@ const DESIGN_VERSION: &str = "1";
 /// Deliberately small, and tied to the inline budget rather than to usefulness:
 /// at 30 this list alone was ~7 KB of a response that must fit in 10 KB — and it
 /// was never the right collision check anyway, since a title scan cannot catch a
-/// duplicate worded differently. Step 7 now sends the caller to a semantic
+/// duplicate worded differently. Step 6 now sends the caller to a semantic
 /// `doc(find)` for that.
 // cap-class: RESULT_CAP tracker_design.existing_trackers — probed
 const EXISTING_TRACKERS_CAP: usize = 5;
@@ -47,7 +47,7 @@ const EXISTING_TRACKERS_CAP: usize = 5;
 ///
 /// This is what Step 1 of the system prompt selects on, and it is all Step 1
 /// needs. The bulky fields (`params_shape_example`, `params_schema_example`,
-/// `render_template_example`, `body_skeleton`, `prompt_template`) are the
+/// `body_skeleton`, `prompt_template`) are the
 /// overwhelming majority of the payload and are fetched one at a time, by name,
 /// once a choice has been made.
 fn archetype_menu() -> Value {
@@ -129,7 +129,6 @@ fn archetype_deployment_state() -> Value {
                 "last_changed_commit": { "type": ["string", "null"] }
             }
         },
-        "render_template_example": "**Flag:** `{{ flag_name }}`  \n\n| env | enabled | since |\n|-----|:-------:|-------|\n{% for env, s in envs|items %}| {{ env }} | {{ \"✅\" if s.enabled else \"❌\" }} | {{ s.since or \"—\" }} |\n{% endfor %}\n_Last changed: {{ last_changed_commit or \"—\" }}_",
         "body_skeleton": "## Why this flag exists\n\n_Brief: what the flag controls, who owns it._\n\n## Rollout plan\n\n_Steps and gates._\n\n## History\n\n_Append dated session blocks: ### YYYY-MM-DD — <event>_",
         "prompt_template": "This tracker is the source of truth for feature flag `<NAME>`'s rollout — read the env table above before relying on the flag. To act: if your target env shows `enabled: false`, the flag is not live there; `since` shows how long the current state has held. To maintain: when the env table disagrees with the deployed commit, prefer the most recent commit-derived value and note the divergence in body history; keep entries strictly mechanical — narrative belongs in body."
     })
@@ -167,8 +166,7 @@ fn archetype_failure_table() -> Value {
                 }
             }
         },
-        "render_template_example": "**Suite:** `{{ suite }}` — {{ failures|selectattr(\"status\",\"equalto\",\"fail\")|list|length }} failing / {{ failures|length }} total\n\n| id | status | owner | last seen | notes |\n|----|--------|-------|-----------|-------|\n{% for f in failures %}| {{ f.id }} | {{ f.status }} | {{ f.owner or \"—\" }} | {{ f.last_seen or \"—\" }} | {{ f.notes or \"\" }} |\n{% endfor %}",
-        "body_skeleton": "## Suite methodology\n\n_What the suite tests, how it runs, where results live._\n\n## F-N — <title>\n\n_One section per failure, and NOT optional: this heading is the only thing that makes `F-N` citable — a token binds only to `## <ID> — <title>` and a params row or a rendered table defines nothing. The render_template table is a reading surface in librarian(context), never a definition._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
+        "body_skeleton": "## Suite methodology\n\n_What the suite tests, how it runs, where results live._\n\n## F-N — <title>\n\n_One section per failure, and NOT optional: this heading is the only thing that makes `F-N` citable — a token binds only to `## <ID> — <title>` and a params row defines nothing._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "Maintain the F-N failure list. After each suite run (read the latest junit/json report), update each failure's status, last_seen, and notes. Add new F-N entries for new failures (next free integer). Never delete an entry — mark fixed entries as pass with a notes line citing the commit. Body holds methodology and per-failure deep dives."
     })
 }
@@ -205,7 +203,6 @@ fn archetype_metric_baseline() -> Value {
                 }
             }
         },
-        "render_template_example": "**Baseline** ({{ baseline.captured }}): {% for k, v in baseline|items %}{% if k != 'captured' %}{{ k }}={{ v }} {% endif %}{% endfor %}\n**Current**  ({{ current.captured }}):  {% for k, v in current|items %}{% if k != 'captured' %}{{ k }}={{ v }} {% endif %}{% endfor %}\n\n## Sessions\n{% for s in sessions %}- **{{ s.date }} — {{ s.label }}**: {% for k, v in s.deltas|items %}{{ k }}={{ v }} {% endfor %}\n{% endfor %}",
         "body_skeleton": "## What we're measuring\n\n_Metrics, dataset, harness._\n\n## Method log\n\n_Append per-session writeups: why we ran this trial, what we changed, what we learned._\n\n### YYYY-MM-DD — <session label>",
         "prompt_template": "Maintain baseline + current metrics + per-session deltas. After each benchmark run (read the metrics JSON), update `current` and append a session entry. Don't move `baseline` unless an explicit re-baselining is decided in body. Narrative (why we ran this, what we learned) lives in body, not params."
     })
@@ -254,8 +251,7 @@ fn archetype_audit_issues() -> Value {
                 }
             }
         },
-        "render_template_example": "| id | Issue | Severity | Status | Owner |\n|----|-------|:--------:|:------:|-------|\n{% for i in issues %}| {{ i.id }} | {{ i.title }} | {{ i.severity }} | {{ i.status }} | {{ i.owner or \"—\" }} |\n{% endfor %}",
-        "body_skeleton": "## Audit scope and methodology\n\n_What was audited, when, by whom._\n\n## AI-N — <title>\n\n_One section per issue, and NOT optional: this heading is the only thing that makes `AI-N` citable — a token binds only to `## <ID> — <title>` and neither a params row nor the render_template table defines one. For each issue: Symptom / Root cause / Fix / Predicted impact._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
+        "body_skeleton": "## Audit scope and methodology\n\n_What was audited, when, by whom._\n\n## AI-N — <title>\n\n_One section per issue, and NOT optional: this heading is the only thing that makes `AI-N` citable — a token binds only to `## <ID> — <title>` and a params row does not define one. For each issue: Symptom / Root cause / Fix / Predicted impact._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "Maintain the numbered issue table. Status flips drive updates: as issues are fixed, mark `fixed` with a body note. Never renumber — new issues get a fresh `AI-N` id, and each also needs its own `## AI-N — <title>` section, which is what makes it citable. Body has per-issue Symptom/RootCause/Fix sections — update those when status changes."
     })
 }
@@ -266,7 +262,7 @@ fn archetype_task_list() -> Value {
         "when_to_use": "Followup queue or phase-based task list with done/in-progress/open status. Examples: this very tracker (`artifact-augmentation-followups`), 'knowledge-injection-future-improvements'.",
         "params_shape_example": {
             "phases": [
-                { "n": 1, "title": "render_template + params_schema", "status": "code-complete" },
+                { "n": 1, "title": "params_schema + prompt",         "status": "code-complete" },
                 { "n": 2, "title": "export tool",              "status": "open" }
             ],
             "tasks": [
@@ -307,7 +303,6 @@ fn archetype_task_list() -> Value {
                 }
             }
         },
-        "render_template_example": "## Phase status\n\n| Phase | Title | Status |\n|------:|-------|--------|\n{% for p in phases %}| {{ p.n }} | {{ p.title }} | {{ p.status }} |\n{% endfor %}\n## Tasks\n\n| ID | Task | Status | Phase |\n|---:|------|--------|------:|\n{% for t in tasks %}| {{ t.id }} | {{ t.task }} | {{ t.status }} | {{ t.phase if t.phase is defined else \"—\" }} |\n{% endfor %}",
         "body_skeleton": "## Why this initiative exists\n\n_Brief context._\n\n## Phase descriptions\n\n_For each phase: Why / Shape / Open questions / Acceptance._\n\n## T-N — <title>\n\n_One section per task. This heading is the only thing that makes `T-N` citable — a token binds only to `## <ID> — <title>`, and neither a params row nor the rendered table above defines one. A task list whose entries live only in rows has entries nothing can ever reference._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "Maintain the phase + task tables. Mark tasks done as commits land (read the git log filtered by relevant paths). Add new tasks under the right phase as scope expands. Don't delete completed tasks — they're part of the record. Phase descriptions live in body, individual task one-liners stay in params — but every task also gets its own `## T-N — <title>` section, which is what makes it citable."
     })
@@ -328,7 +323,6 @@ fn archetype_reflective() -> Value {
                 "started": { "type": "string" }
             }
         },
-        "render_template_example": "_**Status:** {{ status or \"scoping\" }}{% if started %} — **Started:** {{ started }}{% endif %}_",
         "body_skeleton": "## Why this exists\n\n_The problem we're scoping._\n\n## Options being weighed\n\n- **Option A** — ...\n- **Option B** — ...\n\n## Anti-goals\n\n_What we're explicitly NOT trying to solve._\n\n## Decision deferred / made\n\n_If decided: when, by whom, why. If deferred: under what conditions we'd revisit._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "This is a reflective tracker — prose-driven, not state-driven. Do NOT rewrite body sections; only update the lightweight status line if the user explicitly changes status. New options or decisions go in body via append. Most updates here are human edits."
     })
@@ -375,7 +369,6 @@ fn archetype_constitution() -> Value {
                 }
             }
         },
-        "render_template_example": "**Active rules:** {{ rules|selectattr(\"status\",\"equalto\",\"active\")|list|length }} / {{ rules|length }}\n\n| id | scope | title |\n|----|-------|-------|\n{% for r in rules %}| {{ r.id }} | {{ \"path-scoped\" if r.paths else \"global\" }} | {{ r.title }} |\n{% endfor %}",
         "body_skeleton": "## Why this constitution exists\n\n_What domain these rules guard, and why prose alone wasn't enough._\n\n## Per-rule detail\n\n_One `## C-N — <title>` section per rule: why / how to apply / evidence. The dash-and-title is load-bearing — `## C-N` alone defines no citable token._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "This tracker holds rules the agent must follow no matter what — single-tier, mechanically enforced (path-scoped rules via a PreToolUse deny, global rules via a UserPromptSubmit injection), never prose-trust alone. To act: if a tool call was denied citing a C-N rule, read that rule's body section before retrying. To maintain: add new C-N entries via the `append_entry` primitive (never hand-pick the next integer — see docs/superpowers/specs/2026-07-06-librarian-atomic-index-allocation-design.md); never delete an entry — supersede a wrong one with status=superseded plus a pointer to its replacement."
     })
@@ -383,7 +376,7 @@ fn archetype_constitution() -> Value {
 
 const SYSTEM_PROMPT: &str = r#"# How to design a tracker
 
-A tracker is an artifact that mixes **live state** (repeating entries, changed often) with **prose** (body, edited rarely by humans). Codescout writes no augmentation params: repeating entries live in a box (`codescout box <key> add`) or as `## PREFIX-N — title` body sections, and the augmentation carries only a prompt, a `render_template` and a `params_schema`. The archetype examples' `params_*` and `entry_collection` fields show the fields an entry carries; they are not written through `augment`.
+A tracker is an artifact that mixes **live state** (repeating entries, changed often) with **prose** (body, edited rarely by humans). Codescout writes no augmentation params: repeating entries live in a box (`codescout box <key> add`) or as `## PREFIX-N — title` body sections, and the augmentation carries only a prompt and a `params_schema`. The archetype examples' `params_*` and `entry_collection` fields show the fields an entry carries; they are not written through `augment`.
 
 ## Step 1 — Pick an archetype
 
@@ -422,10 +415,10 @@ The archetype's `prompt_template` already leads reader-first — keep that order
 ## Step 3 — Design the entry fields
 
 - **Live state only.** No multi-paragraph strings, no rationale prose.
-- **Stable keys.** Renaming a key breaks the template. Pick well, don't churn.
-- **Flat-as-possible.** Templates iterate cleanly over flat arrays/dicts. Deep nesting hurts.
+- **Stable keys.** Renaming a key breaks every reader of it. Pick well, don't churn.
+- **Flat-as-possible.** Flat arrays/dicts read and filter cleanly. Deep nesting hurts.
 - **Use the archetype's `params_shape_example` as a literal starting point** for one entry's fields, then trim/extend.
-- **Don't store computed-from-other-fields data.** Compute in template.
+- **Don't store computed-from-other-fields data.** Compute it when you read.
 
 ## Step 4 — Decide the schema discipline
 
@@ -433,21 +426,14 @@ The archetype's `prompt_template` already leads reader-first — keep that order
 - **Mature:** add `required`, `enum`, `pattern` constraints.
 - **Skip schema entirely** for `reflective` trackers.
 
-## Step 5 — Compose the render_template
-
-- MiniJinja: `{% for x in items %}`, `{% for k, v in dict|items %}`, `{{ items|length }}`,
-  `{{ items|selectattr(\"status\",\"equalto\",\"fail\")|list|length }}`, `{{ value or \"—\" }}`.
-- **Render output** is injected between the `[LIVE]` header and the body excerpt in `librarian_context`. Keep it scannable — tables and short status lines.
-- **No template** is fine for `reflective` trackers — omit the field.
-
-## Step 6 — Sketch the body skeleton
+## Step 5 — Sketch the body skeleton
 
 - Each archetype has a `body_skeleton`. Use it.
-- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A box row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap.
+- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A box row and a `## T-4` missing the dash-and-title define nothing, so entries written that way can never be cited. `doctor` reports the gap.
 - Body sections are written by humans (or an agent maintaining the tracker), edited rarely.
 - Always include a **History** section for dated session blocks (`### YYYY-MM-DD — <event>`). This is the universal cross-project pattern.
 
-## Step 7 — Check for collisions
+## Step 6 — Check for collisions
 
 `existing_trackers` in this response is a **sample**, not the list. For a real check run
 `doc(find, kind="tracker", semantic="<your concern>")` — scanning titles will not catch a
@@ -461,15 +447,14 @@ duplicate that is worded differently, which is the collision that actually happe
 - ❌ **Narrative in an entry field.** Multi-sentence strings = use body.
 - ❌ **Premature schema lock-in.** The first entries will reveal shape changes.
 - ❌ **Manual tracker file AND `kind: tracker` artifact for one concern.** Pick one: manual for human-driven content, augmented artifact for state an agent maintains.
-- ❌ **Empty render_template.** If you set it, make it earn its place.
 
 ## Final step
 
 One call. `doc(action="create")` — `kind=tracker`, `status=active`, `rel_path`
-(`docs/trackers/<slug>.md`), `title`, `topic`, `body` (Step 6), and `augment={...}`.
+(`docs/trackers/<slug>.md`), `title`, `topic`, `body` (Step 5), and `augment={...}`.
 
 `augment` takes the **whole** augmentation, so there is no follow-up call to forget:
-`prompt` (required), `render_template` (Step 5), `params_schema` (Step 4), `append_mode`,
+`prompt` (required), `params_schema` (Step 4), `append_mode`,
 `history_cap`. `params`, `params_path` and `entry_collection` are refused. An unknown key is
 **rejected, not ignored**. Record repeating entries in a box (`codescout box <key> add`).
 
@@ -531,7 +516,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         if existing.len() >= EXISTING_TRACKERS_CAP {
             continue;
         }
-        // Only what Step 7 reads: the collision check needs the id, title and kind.
+        // Only what Step 6 reads: the collision check needs the id, title and kind.
         existing.push(json!({
             "id": id,
             "title": art.title,
@@ -545,11 +530,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // Menu only — name + when_to_use, which is what Step 1 selects on. The
         // examples are ~95% of the payload and are fetched one at a time.
         "archetypes": archetype_menu(),
-        "archetype_detail": "Once you have picked one, call librarian(action=\"tracker_design\", archetype=\"<name>\") for its params_shape_example, params_schema_example, render_template_example, body_skeleton and prompt_template.",
+        "archetype_detail": "Once you have picked one, call librarian(action=\"tracker_design\", archetype=\"<name>\") for its params_shape_example, params_schema_example, body_skeleton and prompt_template.",
         "existing_trackers": existing,
         "existing_trackers_total": total_trackers,
         "intent": a.intent,
-        "next_step": "Pick an archetype, then call librarian(tracker_design, archetype=\"<name>\") for its examples. Compose the spec and call doc(action=\"create\") with kind=tracker, status=active, body, and augment={prompt, render_template, params_schema} — augment takes the augmentation in one call, and rejects unknown keys. Codescout writes no augmentation params (`params` and `entry_collection` are refused): record repeating entries in a box (codescout box <key> add).",
+        "next_step": "Pick an archetype, then call librarian(tracker_design, archetype=\"<name>\") for its examples. Compose the spec and call doc(action=\"create\") with kind=tracker, status=active, body, and augment={prompt, params_schema} — augment takes the augmentation in one call, and rejects unknown keys. Codescout writes no augmentation params (`params` and `entry_collection` are refused): record repeating entries in a box (codescout box <key> add).",
     });
 
     if total_trackers > EXISTING_TRACKERS_CAP {
@@ -650,7 +635,6 @@ mod tests {
                         params: "{}".into(),
                         created_at: "2026-01-01T00:00:00.000Z".into(),
                         updated_at: "2026-01-01T00:00:00.000Z".into(),
-                        render_template: None,
                         params_schema: None,
                         append_mode: false,
                         history_cap: None,
@@ -780,7 +764,6 @@ mod tests {
                         params: "{}".into(),
                         created_at: "2026-01-01T00:00:00.000Z".into(),
                         updated_at: "2026-01-01T00:00:00.000Z".into(),
-                        render_template: None,
                         params_schema: None,
                         append_mode: false,
                         history_cap: None,
@@ -835,7 +818,6 @@ mod tests {
                         params: "{}".into(),
                         created_at: "2026-01-01T00:00:00.000Z".into(),
                         updated_at: "2026-01-01T00:00:00.000Z".into(),
-                        render_template: None,
                         params_schema: None,
                         append_mode: false,
                         history_cap: None,
@@ -877,23 +859,6 @@ mod tests {
                 "archetype '{name}' params_shape_example does not validate against params_schema_example: {:?}",
                 errors.iter().map(|e| e.to_string()).collect::<Vec<_>>()
             );
-        }
-    }
-
-    #[tokio::test]
-    async fn each_archetype_template_renders_against_example_params() {
-        // Every archetype that ships a render_template must render its
-        // own example params without error — catches template/schema drift.
-        let v = archetypes();
-        for arch in v.as_array().unwrap() {
-            let name = arch["name"].as_str().unwrap();
-            let Some(tmpl) = arch["render_template_example"].as_str() else {
-                continue;
-            };
-            let params = &arch["params_shape_example"];
-            crate::librarian::tools::render::render_params(tmpl, params).unwrap_or_else(|e| {
-                panic!("archetype '{name}' template fails on its example: {e}")
-            });
         }
     }
 

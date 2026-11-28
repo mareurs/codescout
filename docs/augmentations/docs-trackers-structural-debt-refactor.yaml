@@ -80,10 +80,3 @@ params_schema:
             type: string
           notes:
             type: string
-render_template: |-
-  _**Baseline:** `{{ baseline.commit }}` — {{ baseline.tests_passed }} passed / {{ baseline.tests_failed }} failed / {{ baseline.tests_ignored }} ignored ({{ baseline.feature_graph }})._
-
-  | ID | Finding | Kind | Sev | Status | Sites |
-  |---|---|---|---|---|---:|
-  {% for i in items %}| {{ i.id }} | {{ i.title }} | {{ i.kind }} | {{ i.severity }} | {{ i.status }}{% if i.closed_by %} ({{ i.closed_by }}){% endif %} | {{ i.sites | length if i.sites is defined else 0 }} |
-  {% endfor %}

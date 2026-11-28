@@ -204,7 +204,7 @@ async fn a_replace_call_publishes_the_whole_shape_including_fields_it_omitted() 
         .unwrap();
     let sidecar = export_sidecar(&ctx, &root);
     let mut committed = sc::read(&sidecar).unwrap();
-    committed.render_template = Some("about to be replaced, deliberately".into());
+    committed.history_cap = Some(99);
     sc::write(&sidecar, &committed).unwrap();
 
     augment::call(&ctx, json!({"id": "tasks", "prompt": "p2"}))
@@ -212,7 +212,7 @@ async fn a_replace_call_publishes_the_whole_shape_including_fields_it_omitted() 
         .expect("a replace call speaks for the whole shape and must not be refused");
 
     assert_eq!(
-        sc::read(&sidecar).unwrap().render_template,
+        sc::read(&sidecar).unwrap().history_cap,
         None,
         "replace semantics reset the omitted field, and the sidecar must follow the row rather \
          than keep a value the row no longer holds"
@@ -292,7 +292,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
             params: "{}".into(),
             created_at: "2026-01-01T00:00:00.000Z".into(),
             updated_at: "2026-01-01T00:00:00.000Z".into(),
-            render_template: None,
             params_schema: None,
             append_mode: false,
             history_cap: None,

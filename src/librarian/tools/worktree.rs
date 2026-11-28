@@ -207,7 +207,6 @@ pub(crate) mod test_support {
                 params: r#"{"items":[{"id":"F-1","t":"a"}],"note":"base"}"#.into(),
                 created_at: "2026-01-01T00:00:00.000Z".into(),
                 updated_at: "2026-01-01T00:00:00.000Z".into(),
-                render_template: None,
                 params_schema: None,
                 append_mode: false,
                 history_cap: None,

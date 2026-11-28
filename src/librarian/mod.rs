@@ -761,7 +761,7 @@ pub(crate) async fn reindex_cli(env: &LibrarianEnv, repo: Option<&str>) -> Resul
     // destroys more than artifact rows: `artifact_augmentation` is declared
     // `REFERENCES artifact(id) ON DELETE CASCADE` and `Catalog::open` sets
     // `PRAGMA foreign_keys = ON`, so the DELETE silently wipes every
-    // augmentation under the root — prompt, params_schema, render_template,
+    // augmentation under the root — prompt, params_schema,
     // entry_collection. The real MCP path removed exactly that block in
     // `d482ca8a` and records the reasoning at `tools/reindex.rs`; forced re-walk
     // now lives where it belongs, as `index_repo_sync`'s `force_rewalk` /
@@ -1174,7 +1174,6 @@ kind = "spec"
                     params: "{}".into(),
                     created_at: "0".into(),
                     updated_at: "0".into(),
-                    render_template: None,
                     params_schema: None,
                     append_mode: false,
                     history_cap: None,

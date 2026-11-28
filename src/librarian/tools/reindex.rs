@@ -3390,7 +3390,6 @@ mod tests {
                 params: "{}".into(),
                 created_at: "2026-08-01T00:00:00Z".into(),
                 updated_at: "2026-08-01T00:00:00Z".into(),
-                render_template: None,
                 params_schema: None,
                 append_mode: false,
                 history_cap: None,
@@ -3585,7 +3584,6 @@ mod tests {
                 prompt: "committed prompt".into(),
                 entry_collection: Some("rows".into()),
                 params_schema: None,
-                render_template: None,
                 append_mode: false,
                 history_cap: None,
                 owner: None,
@@ -3746,7 +3744,6 @@ mod tests {
                     prompt: "the only copy of this prompt".into(),
                     entry_collection: Some("rows".into()),
                     params_schema: None,
-                    render_template: Some("{{ rows | length }}".into()),
                     append_mode: true,
                     history_cap: Some(9),
                     owner: None,
@@ -3781,7 +3778,6 @@ mod tests {
             .expect("the augmentation must exist on the second catalog");
         assert_eq!(row.prompt, "the only copy of this prompt");
         assert_eq!(row.entry_collection.as_deref(), Some("rows"));
-        assert_eq!(row.render_template.as_deref(), Some("{{ rows | length }}"));
         assert!(row.append_mode);
         assert_eq!(row.history_cap, Some(9));
         assert_eq!(

@@ -17,10 +17,6 @@ pub struct AugmentationRow {
     pub params: String, // raw JSON text
     pub created_at: String,
     pub updated_at: String,
-    /// Optional MiniJinja template projecting `params` into a markdown snippet
-    /// rendered into `librarian_context` output. Decouples live state (params)
-    /// from prose (artifact body).
-    pub render_template: Option<String>,
     /// Optional JSON Schema (draft-07+) validating `params` on every merge.
     pub params_schema: Option<String>,
     /// When true, artifact_update prepends a new dated section instead of replacing the body.
@@ -35,13 +31,12 @@ pub struct AugmentationRow {
 pub fn upsert(cat: &Catalog, row: &AugmentationRow) -> Result<()> {
     cat.conn.execute(
         "INSERT INTO artifact_augmentation
-           (artifact_id, prompt, params, created_at, updated_at, render_template,
+           (artifact_id, prompt, params, created_at, updated_at,
             params_schema, append_mode, history_cap, entry_collection)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(artifact_id) DO UPDATE SET
            prompt = excluded.prompt,
            params = excluded.params,
-           render_template = excluded.render_template,
            params_schema = excluded.params_schema,
            append_mode = excluded.append_mode,
            history_cap = excluded.history_cap,
@@ -53,7 +48,6 @@ pub fn upsert(cat: &Catalog, row: &AugmentationRow) -> Result<()> {
             row.params,
             row.created_at,
             row.updated_at,
-            row.render_template,
             row.params_schema,
             row.append_mode as i64,
             row.history_cap,
@@ -70,7 +64,7 @@ pub fn get(cat: &Catalog, artifact_id: &str) -> Result<Option<AugmentationRow>> 
 /// The columns of `artifact_augmentation`, in the order [`row_from_sql`] reads them.
 pub(crate) const AUGMENTATION_COLUMNS: &str =
     "artifact_id, prompt, params, created_at, updated_at, \
-     render_template, params_schema, append_mode, history_cap, entry_collection";
+     params_schema, append_mode, history_cap, entry_collection";
 
 /// `get` against a bare connection, for callers that hold one rather than a `Catalog` —
 /// notably `doctor`'s scan family, whose functions all take `&rusqlite::Connection`.
@@ -92,11 +86,10 @@ pub(crate) fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Augmenta
         params: row.get(2)?,
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
-        render_template: row.get(5)?,
-        params_schema: row.get(6)?,
-        append_mode: row.get::<_, i64>(7).map(|v| v != 0)?,
-        history_cap: row.get(8)?,
-        entry_collection: row.get(9)?,
+        params_schema: row.get(5)?,
+        append_mode: row.get::<_, i64>(6).map(|v| v != 0)?,
+        history_cap: row.get(7)?,
+        entry_collection: row.get(8)?,
     })
 }
 
@@ -1627,7 +1620,6 @@ mod tests {
             params: "{}".to_string(),
             created_at: "2026-01-01T00:00:00.000Z".to_string(),
             updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-            render_template: None,
             params_schema: None,
             append_mode: false,
             history_cap: None,
@@ -2132,7 +2124,6 @@ mod tests {
                 params: "{}".into(),
                 created_at: "2026-05-28T00:00:00.000Z".into(),
                 updated_at: "2026-05-28T00:00:00.000Z".into(),
-                render_template: None,
                 params_schema: None,
                 append_mode: false,
                 history_cap: None,

@@ -27,8 +27,3 @@ params_schema:
             - dropped
         additionalProperties: false
   additionalProperties: false
-render_template: |-
-  | Phase | Title | Status |
-  |------:|-------|--------|
-  {% for p in phases %}| {{ p.id }} | {{ p.title }} | {{ p.status }} |
-  {% endfor %}

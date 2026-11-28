@@ -7,7 +7,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// The schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 /// The path of the derived catalog under the root of a checkout. A path relative to the root,
 /// so no text built from it names an absolute path.
 pub const DERIVED_CATALOG_REL: &str = ".codescout/derived.db";
@@ -54,7 +54,7 @@ pub(crate) fn with_busy_timeout<T>(ms: i64, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Every table of schema version 3. All rows are deterministic: no default is a clock or a random
+/// Every table of schema version 4. All rows are deterministic: no default is a clock or a random
 /// value. Every table except `checkout` (one row by the writer's convention), `history_meta` (at
 /// most one row: its `one` column is the primary key and must be 1) and `problem` (a rowid table)
 /// has a natural key naming its rows, not a generated id; `dump_all` sorts the rows of every table
@@ -202,7 +202,6 @@ CREATE TABLE augmentation (
     prompt           TEXT,
     entry_collection TEXT,
     params_schema    TEXT,
-    render_template  TEXT,
     append_mode      INTEGER,
     history_cap      INTEGER
 ) WITHOUT ROWID;
@@ -229,8 +228,9 @@ CREATE TABLE worktree_layer (
 ) WITHOUT ROWID;
 "#;
 
-/// The tables of schema version 2, sorted (version 3 has the same tables, with more columns): a
-/// file at `user_version` 2 with exactly these is a derived file this build can drop and rebuild.
+/// The tables of schema version 2, sorted (versions 3 and 4 have the same tables, with other
+/// columns): a file at `user_version` 2 or 3 with exactly these is a derived file this build can
+/// drop and rebuild.
 const V2_TABLES: [&str; 14] = [
     "augmentation",
     "checkout",
@@ -279,8 +279,8 @@ const DUMP_TREE_EXCLUDED_TABLES: [&str; 2] = ["history_meta", "doc_history"];
 /// Open (creating the file and its parent directories) the derived index at `path`, with WAL, a
 /// busy timeout and foreign keys on, its schema applied when the file is new, refused when the
 /// file carries a newer `user_version`, and refused when it is another program's database
-/// (`user_version` 0 with a table in it). A file at `user_version` 1 or 2 whose tables are exactly
-/// the eight of version 1, or the fourteen of version 2, is emptied and rebuilt with the current
+/// (`user_version` 0 with a table in it). A file at `user_version` 1, 2 or 3 whose tables are exactly
+/// the eight of version 1, or the fourteen of version 2 and 3, is emptied and rebuilt with the current
 /// schema (its rows are derived, and the next build fills them); any other older file is refused
 /// unchanged.
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
@@ -334,7 +334,7 @@ fn refuse_if_newer(found: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Apply the schema when `user_version` is 0; rebuild a version-1 or version-2 file made of
+/// Apply the schema when `user_version` is 0; rebuild a version-1, version-2 or version-3 file made of
 /// exactly that version's tables; refuse a newer one and any other older one (a negative version
 /// included); leave a current one alone.
 ///
@@ -359,7 +359,7 @@ fn init_schema(conn: &Connection, path: Option<&Path>) -> rusqlite::Result<()> {
         // "newer".
         let tables: &[&str] = match found {
             1 => &V1_TABLES,
-            2 => &V2_TABLES,
+            2 | 3 => &V2_TABLES,
             _ => return Err(refuse_older(found, path)),
         };
         if !holds_exactly(&tx, tables)? {
@@ -405,7 +405,7 @@ fn refuse_older(found: i64, path: Option<&Path>) -> rusqlite::Error {
         rusqlite::ffi::SQLITE_NOTADB,
         format!(
             "{name} is not a derived index this build can rebuild: it has user_version {found}, \
-             below schema {SCHEMA_VERSION}, and only a version-1 or version-2 file of exactly \
+             below schema {SCHEMA_VERSION}, and only a version-1, version-2 or version-3 file of exactly \
              that version's tables is rebuilt; refusing to change it"
         ),
     )
@@ -1149,7 +1149,11 @@ CREATE TABLE worktree_layer (
 
         let conn = open(&path).expect("a v2 file made of the v2 tables is rebuilt");
         assert_eq!(user_version(&conn), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 4);
+        assert!(
+            !column_names(&conn, "augmentation").contains(&"render_template".to_owned()),
+            "the augmentation table has no render_template column"
+        );
         assert_eq!(table_names(&conn), V2_TABLES);
         for table in V2_TABLES {
             let rows: i64 = conn
@@ -1178,6 +1182,30 @@ CREATE TABLE worktree_layer (
             after_first,
             "a second open changes nothing"
         );
+    }
+
+    // mutation: leave a version-3 file as it is, or refuse it as older.
+    #[test]
+    fn a_version_three_file_with_a_render_template_column_is_emptied_and_rebuilt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("derived.db");
+        {
+            let raw = Connection::open(&path).unwrap();
+            // Version 3 has the version-2 tables; its augmentation table carries render_template.
+            raw.execute_batch(V2_SCHEMA_SQL).unwrap();
+            raw.execute_batch(
+                "INSERT INTO augmentation (rel_path, prompt, render_template) \
+                 VALUES ('docs/a.md', 'p', 'tpl'); PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).expect("a version-3 derived index is rebuilt on open");
+        assert_eq!(user_version(&conn), SCHEMA_VERSION);
+        assert!(!column_names(&conn, "augmentation").contains(&"render_template".to_owned()));
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM augmentation", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "the old rows are dropped, not read");
     }
 
     // mutation: compare only the table count of a version-2 file, or rebuild any version 2.

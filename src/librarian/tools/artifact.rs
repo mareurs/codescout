@@ -311,7 +311,7 @@ impl Tool for Artifact {
                     "properties": {
                         "prompt": {
                             "type": "string",
-                            "description": "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only render_template/params_schema/etc. and leave the existing prompt untouched. Persistent instruction: what to maintain and how to format it."
+                            "description": "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params_schema/etc. and leave the existing prompt untouched. Persistent instruction: what to maintain and how to format it."
                         },
                         "params": {
                             "type": "object",
@@ -320,10 +320,6 @@ impl Tool for Artifact {
                         "params_path": {
                             "type": "string",
                             "description": "Refused: codescout writes no augmentation params."
-                        },
-                        "render_template": {
-                            "type": "string",
-                            "description": "Optional MiniJinja template projecting `params` into a markdown snippet rendered into librarian_context output. Decouples live state from prose body."
                         },
                         "params_schema": {
                             "type": "object",
@@ -1086,7 +1082,8 @@ pub(crate) mod tests {
             // Read 90 on 2026-11-28: `update_entry` keeps one labelled key, `id`, which its
             // refusal names, `graft`'s three (`from_id`, `into_id`, `force`) left with the
             // action, and `gather`, `list_stale` and `commit_refresh` took four more with them.
-            90,
+            // `augment.render_template` took one more on 2026-11-28, and the read is 89.
+            89,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],
@@ -1397,7 +1394,7 @@ pub(crate) mod tests {
 
     /// F3 (2026-09-02 fix round): folding the standalone `artifact_augment` tool's
     /// schema into `doc`'s shared `augment` object (Task 5, `5da2537d`) dropped the
-    /// descriptions on five of its properties — `render_template`, `params_schema`,
+    /// descriptions on four of its properties — `params_schema`,
     /// `entry_collection`, `append_mode` and `history_cap` — leaving bare `{"type": ...}`
     /// entries. `every_property_has_a_description` (server.rs) is documented as blind to
     /// this: it walks only the schema ROOT's `properties`, never a nested object's own
@@ -1411,7 +1408,6 @@ pub(crate) mod tests {
             "prompt",
             "params",
             "params_path",
-            "render_template",
             "params_schema",
             "entry_collection",
             "append_mode",
@@ -1428,7 +1424,7 @@ pub(crate) mod tests {
 
     /// F5 (2026-09-02 fix round): the `augment` object's schema declared
     /// `"required": ["prompt"]`, but `merge=true` calls legitimately omit `prompt` — a
-    /// merge call may patch only `params`/`render_template`/etc. and leave an existing
+    /// merge call may patch only `params`/`params_schema`/etc. and leave an existing
     /// prompt untouched (`augment::create_or_replace_augmentation` only requires it on
     /// the `merge=false` path). CLAUDE.md's own worked example
     /// (`doc(action="augment", id=…, merge=true, augment={params:{...}})`) violates this
@@ -1471,7 +1467,7 @@ pub(crate) mod tests {
         let err = Artifact
             .call(
                 &ctx,
-                json!({"action": "augment", "id": id, "augment": {"render_template": "x"}}),
+                json!({"action": "augment", "id": id, "augment": {"history_cap": 3}}),
             )
             .await
             .unwrap_err();
@@ -1489,7 +1485,7 @@ pub(crate) mod tests {
                     "action": "augment",
                     "id": id,
                     "merge": true,
-                    "augment": {"render_template": "x"}
+                    "augment": {"history_cap": 3}
                 }),
             )
             .await
@@ -1700,7 +1696,7 @@ pub(crate) mod tests {
             .call(
                 &ctx,
                 json!({"action": "augment", "id": id, "merge": true,
-                               "augment": {"render_template": "{{ n }}"}}),
+                               "augment": {"history_cap": 7}}),
             )
             .await
             .expect("merge");
@@ -1712,7 +1708,7 @@ pub(crate) mod tests {
             aug.prompt, "keep me",
             "merge=true must not touch the prompt"
         );
-        assert_eq!(aug.render_template.as_deref(), Some("{{ n }}"));
+        assert_eq!(aug.history_cap, Some(7));
     }
 
     /// Inverted guard: pins the ABSENCE of a refuted intervention.
@@ -1757,7 +1753,6 @@ pub(crate) mod tests {
             .unwrap();
 
         for field in [
-            "render_template",
             "params_schema",
             "append_mode",
             "history_cap",
@@ -1984,7 +1979,6 @@ pub(crate) mod tests {
                 &ctx,
                 json!({"action": "augment", "id": "t", "merge": false, "augment": {
                     "prompt": "p",
-                    "render_template": "{{ k }}",
                     "params_schema": {"type": "object"},
                     "append_mode": false,
                     "history_cap": 3

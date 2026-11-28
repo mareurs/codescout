@@ -517,12 +517,10 @@ pub(crate) fn document_keys(conn: &Connection) -> rusqlite::Result<Vec<(String, 
         .collect()
 }
 
-/// What a document's committed sidecar says of its augmentation: the standing instruction and the
-/// template that renders its live params.
+/// What a document's committed sidecar says of its augmentation: the standing instruction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AugmentationShape {
     pub prompt: String,
-    pub render_template: Option<String>,
 }
 
 /// The whole augmentation shape of the document at `rel_path`: the standing instruction and the
@@ -532,7 +530,6 @@ pub(crate) struct AugmentationRecord {
     pub prompt: String,
     pub entry_collection: Option<String>,
     pub params_schema: Option<String>,
-    pub render_template: Option<String>,
     pub append_mode: bool,
     pub history_cap: Option<i64>,
 }
@@ -544,7 +541,7 @@ pub(crate) fn augmentation_of(
 ) -> rusqlite::Result<Option<AugmentationRecord>> {
     use rusqlite::OptionalExtension;
     conn.prepare_cached(
-        "SELECT prompt, entry_collection, params_schema, render_template, append_mode, history_cap \
+        "SELECT prompt, entry_collection, params_schema, append_mode, history_cap \
          FROM augmentation WHERE rel_path = ?1 AND prompt IS NOT NULL",
     )?
     .query_row([rel_path], |r| {
@@ -552,9 +549,8 @@ pub(crate) fn augmentation_of(
             prompt: r.get(0)?,
             entry_collection: r.get(1)?,
             params_schema: r.get(2)?,
-            render_template: r.get(3)?,
-            append_mode: r.get::<_, Option<i64>>(4)?.unwrap_or(0) != 0,
-            history_cap: r.get(5)?,
+            append_mode: r.get::<_, Option<i64>>(3)?.unwrap_or(0) != 0,
+            history_cap: r.get(4)?,
         })
     })
     .optional()
@@ -565,19 +561,14 @@ pub(crate) fn augmentation_of(
 pub(crate) fn augmentation_shapes(
     conn: &Connection,
 ) -> rusqlite::Result<std::collections::HashMap<String, AugmentationShape>> {
-    conn.prepare_cached(
-        "SELECT rel_path, prompt, render_template FROM augmentation WHERE prompt IS NOT NULL",
-    )?
-    .query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            AugmentationShape {
-                prompt: r.get(1)?,
-                render_template: r.get(2)?,
-            },
-        ))
-    })?
-    .collect()
+    conn.prepare_cached("SELECT rel_path, prompt FROM augmentation WHERE prompt IS NOT NULL")?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                AugmentationShape { prompt: r.get(1)? },
+            ))
+        })?
+        .collect()
 }
 
 /// One commit of a document's first-parent history (`doc_history`), a cache of what git holds.
@@ -1419,18 +1410,15 @@ mod tests {
         ])
     }
 
-    // mutation: key the map by the sidecar's path; keep a row with no prompt; drop the template.
+    // mutation: key the map by the sidecar's path; keep a row with no prompt.
     #[test]
-    fn augmentation_shapes_give_the_prompt_and_template_of_each_declaring_document() {
+    fn augmentation_shapes_give_the_prompt_of_each_declaring_document() {
         let declaring = |decl: &str| {
             format!("---\nkind: tracker\nstatus: active\nexpects_augmentation: {decl}\n---\n# T\n")
         };
         let built = build_files(&[
             ("docs/t.md", &declaring("docs/aug/t.yaml")),
-            (
-                "docs/aug/t.yaml",
-                "prompt: P\nrender_template: \"- {{a}}\"\n",
-            ),
+            ("docs/aug/t.yaml", "prompt: P\n"),
             ("docs/u.md", &declaring("docs/aug/u.yaml")),
             ("docs/aug/u.yaml", "prompt: Q\n"),
             ("docs/missing.md", &declaring("docs/aug/none.yaml")),
@@ -1439,18 +1427,12 @@ mod tests {
 
         let shapes = augmentation_shapes(&built.conn).unwrap();
 
-        let mut got: Vec<(&str, &str, Option<&str>)> = shapes
+        let mut got: Vec<(&str, &str)> = shapes
             .iter()
-            .map(|(k, v)| (k.as_str(), v.prompt.as_str(), v.render_template.as_deref()))
+            .map(|(k, v)| (k.as_str(), v.prompt.as_str()))
             .collect();
         got.sort();
-        assert_eq!(
-            got,
-            [
-                ("docs/t.md", "P", Some("- {{a}}")),
-                ("docs/u.md", "Q", None)
-            ]
-        );
+        assert_eq!(got, [("docs/t.md", "P"), ("docs/u.md", "Q")]);
     }
 
     // mutation: give a NULL `rel` an empty string, or the kind; show a stored `rel` as `cites`.

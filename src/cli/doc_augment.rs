@@ -22,10 +22,7 @@ pub struct AugmentArgs {
     /// Params JSON Schema (`@<file>` / `-` / literal JSON).
     #[arg(long = "params-schema")]
     pub params_schema: Option<String>,
-    /// MiniJinja render template (or `@<file>` / `-`).
-    #[arg(long = "render-template")]
-    pub render_template: Option<String>,
-    /// Patch only the fields you pass (prompt, schema, template). Requires prior augmentation.
+    /// Patch only the fields you pass (prompt, schema). Requires prior augmentation.
     #[arg(long)]
     pub merge: bool,
     /// Append-mode: prepend dated section to body instead of replacing.
@@ -105,12 +102,6 @@ fn build_augment_tool_args(args: &AugmentArgs) -> Result<Value> {
             serde_json::from_str(&raw).context("--params-schema is not valid JSON")?;
         augment.insert("params_schema".into(), parsed);
     }
-    if let Some(t) = &args.render_template {
-        augment.insert(
-            "render_template".into(),
-            Value::String(crate::cli::read_at_or_stdin(t)?),
-        );
-    }
     if args.append_mode {
         augment.insert("append_mode".into(), Value::Bool(true));
     }
@@ -145,7 +136,6 @@ mod tests {
             prompt_file: None,
             params: None,
             params_schema: None,
-            render_template: None,
             merge,
             append_mode: false,
             history_cap: None,
@@ -187,7 +177,6 @@ mod tests {
         let mut a = args("0123456789abcdef", Some("prompt text"), true);
         a.params = Some(r#"{"k":1}"#.into());
         a.params_schema = Some(r#"{"type":"object"}"#.into());
-        a.render_template = Some("tpl".into());
         a.append_mode = true;
         a.history_cap = Some(3);
         let v = build_augment_tool_args(&a).unwrap();
@@ -200,7 +189,6 @@ mod tests {
                     "prompt": "prompt text",
                     "params": {"k": 1},
                     "params_schema": {"type": "object"},
-                    "render_template": "tpl",
                     "append_mode": true,
                     "history_cap": 3,
                 },

@@ -118,7 +118,7 @@ genuinely-dead case (`prune_missing`). Citations are derived rather than
 declared: write `F-3` in prose and `librarian(action="link_scan")` materializes
 the edge, ambiguous tokens reported instead of guessed.
 
-→ **Full artifact guide:** [librarian embedded](https://mareurs.github.io/codescout/concepts/librarian-embedded.html) · [trackers](https://mareurs.github.io/codescout/concepts/tracker-design.html) · [time-travel](https://mareurs.github.io/codescout/concepts/workspace-state-at.html) · [augmentation templates](https://mareurs.github.io/codescout/concepts/augmentation-render-template.html) · [catalog GC](https://mareurs.github.io/codescout/concepts/catalog-gc.html) · [entry citations](https://mareurs.github.io/codescout/concepts/entry-citations.html)
+→ **Full artifact guide:** [librarian embedded](https://mareurs.github.io/codescout/concepts/librarian-embedded.html) · [trackers](https://mareurs.github.io/codescout/concepts/tracker-design.html) · [time-travel](https://mareurs.github.io/codescout/concepts/workspace-state-at.html) · [augmentation schema](https://mareurs.github.io/codescout/concepts/augmentation-params-schema.html) · [catalog GC](https://mareurs.github.io/codescout/concepts/catalog-gc.html) · [entry citations](https://mareurs.github.io/codescout/concepts/entry-citations.html)
 
 ## Retrieval Stack
 

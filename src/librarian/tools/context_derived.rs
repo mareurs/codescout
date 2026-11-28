@@ -3,9 +3,8 @@
 //! topic substring or the goal trackers) or semantic page (a topic with an embedder and derived
 //! vectors); a file-grain anchor reads the index's edges; an entry anchor `<key>:<token>` reads its
 //! entry edges and `reviewed` events. The rows are the index's, the bodies are read from the
-//! checkout's own files through the read door, and the old catalog is read for two things only:
-//! the old ids that name the documents in the answer, and the live fields of an augmentation
-//! header.
+//! checkout's own files through the read door, and the old catalog is read for the old ids that
+//! name the documents in the answer only.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -17,7 +16,6 @@ use super::{
     assemble_entry_pack, node_of_section, scope_summary, Args, StatementNode, Tap,
     ATTESTATION_EXPOSURE_THRESHOLD, HIDDEN_STATUSES,
 };
-use crate::librarian::catalog::augmentation;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, AugmentationShape, DocumentRow};
 use crate::librarian::derived::reader::Fresh;
@@ -429,8 +427,7 @@ fn item_doc(id: String, item: &crate::librarian::tools::find::PageItem) -> PackD
 /// file the read door refuses or cannot read is left out, as it is on the old catalog.
 ///
 /// `anchor` is the old id of the anchor document, whose section is cut to half the budget when it
-/// has neighbours. The `params` a `render_template` projects are the old augmentation row's, by
-/// old id: `{}` for a document that has none.
+/// has neighbours.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pack_derived(
     ctx: &ToolContext,
@@ -447,11 +444,6 @@ pub(super) fn pack_derived(
         .iter()
         .flat_map(|s| s.documents.iter().map(move |d| (s, d)))
         .collect();
-    let ids: Vec<String> = documents.iter().map(|(_, d)| d.id.clone()).collect();
-    let live: HashMap<String, augmentation::AugmentationRow> = {
-        let cat = ctx.catalog.lock();
-        augmentation::get_batch(&cat, &ids)?
-    };
     let mut sorted = documents;
     sorted.sort_by_key(|(source, d)| {
         let class = match (d.kind == "tracker", source.shapes.contains_key(&d.rel_path)) {
@@ -492,23 +484,12 @@ pub(super) fn pack_derived(
         }
         let title = doc.title.as_deref().unwrap_or("(untitled)");
         let mut section = if let Some(shape) = source.shapes.get(&doc.rel_path) {
-            let old = live.get(&doc.id);
-            let params: Value = old
-                .and_then(|r| serde_json::from_str(&r.params).ok())
-                .unwrap_or(Value::Object(Default::default()));
-            let rendered = shape.render_template.as_deref().map(|tmpl| {
-                match crate::librarian::tools::render::render_params(tmpl, &params) {
-                    Ok(s) => format!("{s}\n\n"),
-                    Err(e) => format!("<!-- render_template error: {e} -->\n\n"),
-                }
-            });
             format!(
                 "<!-- [LIVE]: {} -->\n\
                  > Standing instruction: {}\n\n\
-                 {}## {}  — {}/{}  ({})\n{}\n\n",
+                 ## {}  — {}/{}  ({})\n{}\n\n",
                 title,
                 shape.prompt,
-                rendered.as_deref().unwrap_or(""),
                 title,
                 doc.kind,
                 doc.status,

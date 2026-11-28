@@ -136,7 +136,6 @@ mod tests {
             params: r#"{"observations":[{"id":"T-1"}]}"#.into(),
             created_at: "2026-08-01T00:00:00Z".into(),
             updated_at: "2026-08-30T00:00:00Z".into(),
-            render_template: Some("{{ observations | length }}".into()),
             params_schema: Some(r#"{"type":"object"}"#.into()),
             append_mode: true,
             history_cap: Some(20),
@@ -189,7 +188,7 @@ mod tests {
         // Equal by what it says, not by bytes: a hand-formatted file with a comment, an older
         // schema version and the keys in another order is the same shape.
         let hand = "# kept by hand\nhistory_cap: 20\nschema_version: 0\nappend_mode: true\n\
-                    render_template: '{{ observations | length }}'\nparams_schema:\n  type: object\n\
+                    params_schema:\n  type: object\n\
                     entry_collection: observations\nprompt: Maintain the T-N table.\n";
         assert_eq!(
             plan_shape(DOC_REL, &doc, &row, Some(hand)),

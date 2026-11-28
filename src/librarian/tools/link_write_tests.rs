@@ -331,7 +331,6 @@ async fn doctor_export_augmentations_does_not_stamp_the_file_behind_a_catalogued
             params: "{}".into(),
             created_at: "2026-08-01T00:00:00Z".into(),
             updated_at: "2026-08-01T00:00:00Z".into(),
-            render_template: None,
             params_schema: None,
             append_mode: false,
             history_cap: None,

@@ -728,7 +728,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         (Some(d), old) => {
             let mut obj = json!({
                 "prompt": d.prompt,
-                "render_template": d.render_template,
                 "params_schema": d.params_schema,
                 "append_mode": d.append_mode,
                 "history_cap": d.history_cap,
@@ -744,7 +743,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "prompt": a.prompt,
             "created_at": a.created_at,
             "updated_at": a.updated_at,
-            "render_template": a.render_template,
             "params_schema": a.params_schema,
             "append_mode": a.append_mode,
             "history_cap": a.history_cap,
@@ -2376,7 +2374,6 @@ mod tests {
                 params: r#"{"format":"table"}"#.to_string(),
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
                 updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                render_template: None,
                 params_schema: None,
                 append_mode: false,
                 history_cap: None,
@@ -2523,7 +2520,6 @@ mod tests {
                 params: "{\"rows\":[]}".into(),
                 created_at: "0".into(),
                 updated_at: "0".into(),
-                render_template: None,
                 params_schema: None,
                 append_mode: true,
                 history_cap: Some(10),

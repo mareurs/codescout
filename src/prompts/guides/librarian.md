@@ -82,7 +82,7 @@ give each entry a heading.
 
 Augmentation attaches a persistent prompt to any artifact. `merge=false` (the default)
 replaces the augmentation fields and resets those you omit. `merge=true` overlays the sibling
-fields you pass (prompt, `params_schema`, `render_template`). `params`, `params_path` and
+fields you pass (prompt, `params_schema`). `params`, `params_path` and
 `entry_collection` are refused: params are not written.
 
 When `expects_augmentation` names a sidecar, `augment` writes shape changes to it.

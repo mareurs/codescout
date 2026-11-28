@@ -5753,8 +5753,8 @@ pub(crate) use crate::librarian::augmentation_sidecar::{parse_declaration, Decla
 /// and this catalog holds no augmentation row for the artifact.
 ///
 /// **Augmentation is the one artifact state with no on-disk form.** Rows, frontmatter and
-/// body all rebuild from disk on `reindex`; `prompt`, `params`, `params_schema`,
-/// `render_template` and `entry_collection` live only in the catalog, which is
+/// body all rebuild from disk on `reindex`; `prompt`, `params`, `params_schema`
+/// and `entry_collection` live only in the catalog, which is
 /// machine-local and git-ignored. So the absence is invisible by construction: `reindex`
 /// preserves augmentation keyed by id rather than regenerating it, and therefore reports
 /// healthy after a loss and repairs nothing; `doc(get)` returns `augmentation: null`
@@ -5892,7 +5892,7 @@ fn scan_augmentation_declared_but_absent(
             };
             format!(
                 "frontmatter {named}, and this catalog holds no augmentation for it. Its \
-                 prompt, params, params_schema, render_template and entry_collection are \
+                 prompt, params, params_schema and entry_collection are \
                  all absent: every documented `append_entry` / `update_entry` / \
                  `entry_filter` call against this id fails at use, and it contributes no \
                  [LIVE] block to librarian(action=\"context\"). With no sidecar there is \
@@ -9561,7 +9561,6 @@ mod tests {
                     params: "{}".to_string(),
                     created_at: "2026-01-01T00:00:00.000Z".to_string(),
                     updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    render_template: None,
                     params_schema: None,
                     append_mode: false,
                     history_cap: None,
@@ -9695,7 +9694,6 @@ mod tests {
                 prompt: "recorded".into(),
                 entry_collection: Some("rows".into()),
                 params_schema: None,
-                render_template: None,
                 append_mode: false,
                 history_cap: None,
                 owner: None,
@@ -9788,7 +9786,6 @@ mod tests {
                 prompt: "a superseded shape".into(),
                 entry_collection: None,
                 params_schema: None,
-                render_template: None,
                 append_mode: false,
                 history_cap: None,
                 owner: None,
@@ -19715,7 +19712,6 @@ root = "work/elsewhere/ghost"
                 prompt: prompt.to_string(),
                 entry_collection: None,
                 params_schema: None,
-                render_template: None,
                 append_mode: false,
                 history_cap: None,
                 owner: None,

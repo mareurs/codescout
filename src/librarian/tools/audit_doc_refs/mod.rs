@@ -1156,18 +1156,6 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
             )
         })?;
 
-    // Attach render_template separately (AugmentSpec in create doesn't carry it)
-    let augment_args = json!({
-        "id": id,
-        "prompt": include_str!("./render_prompt.md"),
-        "params": { "issues": [], "scan_meta": {}, "parse_warnings": [] },
-        "render_template": include_str!("./render_template.j2")
-    });
-    // Ignore error — render_template is cosmetic; tracker is usable without it
-    if let Err(e) = crate::librarian::tools::augment::call(ctx, augment_args).await {
-        tracing::warn!("audit_doc_refs: failed to attach render_template: {e:#}");
-    }
-
     Ok((id, tracker_rel_path.to_string()))
 }
 

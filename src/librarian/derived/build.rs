@@ -1440,8 +1440,8 @@ fn store_augmentation(conn: &Connection, row: &AugmentationRow) -> anyhow::Resul
         .map(serde_json::Value::to_string);
     conn.prepare_cached(
         "INSERT INTO augmentation (rel_path, sidecar_rel_path, schema_version, prompt, \
-         entry_collection, params_schema, render_template, append_mode, history_cap) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+         entry_collection, params_schema, append_mode, history_cap) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?
     .execute(params![
         row.rel_path,
@@ -1450,7 +1450,6 @@ fn store_augmentation(conn: &Connection, row: &AugmentationRow) -> anyhow::Resul
         shape.map(|s| s.prompt.as_str()),
         shape.and_then(|s| s.entry_collection.as_deref()),
         params_schema,
-        shape.and_then(|s| s.render_template.as_deref()),
         shape.map(|s| i64::from(s.append_mode)),
         shape.and_then(|s| s.history_cap),
     ])?;
@@ -2929,12 +2928,11 @@ mod tests {
         assert_eq!(report.problems, 3);
     }
     /// `(rel_path, sidecar_rel_path, schema_version, prompt, entry_collection, params_schema,
-    /// render_template, append_mode, history_cap)` of every `augmentation` row, by path.
+    /// append_mode, history_cap)` of every `augmentation` row, by path.
     type AugmentationCells = (
         String,
         Option<String>,
         Option<i64>,
-        Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
@@ -2945,7 +2943,7 @@ mod tests {
     fn augmentation_rows(conn: &Connection) -> Vec<AugmentationCells> {
         conn.prepare(
             "SELECT rel_path, sidecar_rel_path, schema_version, prompt, entry_collection, \
-             params_schema, render_template, append_mode, history_cap FROM augmentation \
+             params_schema, append_mode, history_cap FROM augmentation \
              ORDER BY rel_path",
         )
         .unwrap()
@@ -2959,7 +2957,6 @@ mod tests {
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
-                r.get(8)?,
             ))
         })
         .unwrap()
@@ -2977,7 +2974,7 @@ mod tests {
     #[test]
     fn a_declared_sidecar_gives_the_shape_row() {
         let sidecar = "prompt: P\nentry_collection: rows\nappend_mode: true\nhistory_cap: 3\n\
-                       render_template: \"- {{a}}\"\nparams_schema:\n  type: object\n  required: [a]\n";
+                       params_schema:\n  type: object\n  required: [a]\n";
         let (_dir, repo) = fixture(&[
             ("docs/t.md", &declaring("docs/augmentations/t.yaml")),
             ("docs/augmentations/t.yaml", sidecar),
@@ -2994,7 +2991,6 @@ mod tests {
                 Some("P".to_owned()),
                 Some("rows".to_owned()),
                 Some(r#"{"type":"object","required":["a"]}"#.to_owned()),
-                Some("- {{a}}".to_owned()),
                 Some(1),
                 Some(3),
             )]
@@ -3022,7 +3018,6 @@ mod tests {
                 Some("only".to_owned()),
                 None,
                 None,
-                None,
                 Some(0),
                 None,
             )]
@@ -3044,7 +3039,6 @@ mod tests {
             augmentation_rows(&conn),
             [(
                 "docs/t.md".to_owned(),
-                None,
                 None,
                 None,
                 None,
