@@ -874,10 +874,15 @@ const PER_FILE_OUTPUT_MODES: [&str; 3] = ["files_with_matches", "files", "count"
 
 /// Whether this call is the per-file shape, and the one line saying what was understood.
 ///
-/// `mode` is grep's own spelling and wins when sent. Without it, a per-file `output_mode` means
-/// `mode="files"` — 64 calls since 2026-11-13 meant exactly that and were refused.
+/// `mode` is grep's own spelling and wins when it names a shape grep has (`lines`, `files`);
+/// any other value names no shape, so it does not outrank a per-file `output_mode`. Without
+/// a winning `mode`, a per-file `output_mode` means `mode="files"` — 64 calls since
+/// 2026-11-13 meant exactly that and were refused.
 fn resolve_output_mode(input: &Value) -> (bool, Option<String>) {
-    let mode = input.get("mode").and_then(|v| v.as_str());
+    let mode = input
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .filter(|m| matches!(*m, "lines" | "files"));
     let native = input
         .get("output_mode")
         .and_then(|v| v.as_str())
@@ -3178,6 +3183,71 @@ mod tests {
         assert!(
             text.contains("output_mode") && text.contains("mode"),
             "names the key and the working spelling: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_per_file_output_mode_is_still_refused_on_a_buffer_search() {
+        // `grep_in_buffer` has no per-file shape and ignores `output_mode`, so accepting
+        // it there would return matching lines under a count request, with no note.
+        let ctx = test_ctx().await;
+        let buf_id = ctx
+            .output_buffer
+            .store_tool("symbols", "NEEDLE one\nNEEDLE two\n".to_string());
+        let err = Grep
+            .call(
+                json!({ "pattern": "NEEDLE", "path": buf_id, "output_mode": "count" }),
+                &ctx,
+            )
+            .await
+            .expect_err("a buffer has no per-file shape, so the key must be refused");
+        let rec = err.downcast_ref::<RecoverableError>().expect("recoverable");
+        let text = format!("{rec:?}");
+        assert!(
+            text.contains("output_mode") && text.contains("files"),
+            "names the key and the working spelling: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_output_mode_note_survives_a_files_search_with_no_match() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "NEEDLE\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        let r = Grep
+            .call(
+                json!({ "pattern": "ABSENT_PATTERN", "path": dir.path().to_str().unwrap(), "output_mode": "count" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(r["total"].as_u64().unwrap_or(0), 0, "no match: {r}");
+        assert!(
+            format_grep(&r).contains("output_mode"),
+            "a zero-match result keeps the note: {}",
+            format_grep(&r)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_mode_value_does_not_win_over_a_per_file_output_mode() {
+        // `mode="count"` names no shape of grep, so it is not "the caller's own spelling":
+        // output_mode="files" is understood as mode="files", not ignored in favour of it.
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "NEEDLE\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        let r = Grep
+            .call(
+                json!({ "pattern": "NEEDLE", "path": dir.path().to_str().unwrap(), "mode": "count", "output_mode": "files" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(r["files_count"].as_u64(), Some(1), "files shape: {r}");
+        assert!(
+            !format_grep(&r).contains("ignored"),
+            "the note must not present mode=\"count\" as a valid choice: {}",
+            format_grep(&r)
         );
     }
 
