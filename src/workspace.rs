@@ -1022,6 +1022,10 @@ mod tests {
             "languages: {:?}",
             scan_languages_by_dominance(dir.path())
         );
+        // The field the activation response shows (the reported friction: "primary
+        // language python for this Rust repository").
+        let hints = crate::mcp_resources::project_hints::probe_project_hints(dir.path(), &[]);
+        assert_eq!(hints.primary_language.as_deref(), Some("rust"));
     }
 
     #[test]

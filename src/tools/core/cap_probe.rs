@@ -969,18 +969,22 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
     },
     ProbeRow {
         id: "workspace.scan_files",
-        coverage: Coverage::Untested(
-            "no test exceeds 1000 source files; existing workspace-discovery tests use \
-             small fixture trees, far under this scan's source-file cap, and the one \
-             that writes 1100 markdown files adds only 7 source files",
-        ),
+        coverage: Coverage::NoMarker {
+            reason: "the scan stops after 1000 source files in sorted path order and returns \
+                     the languages of that prefix with no flag: a tree with more source \
+                     files ranks by its first 1000, so the caller reads a partial count as \
+                     the answer (the wrong primary language of the reported friction)",
+            bug: "docs/issues/2026-11-28-language-scan-bounds-end-the-walk-silently-and-the-caller-reads-a-partial-count-as-the-answer.md",
+        },
     },
     ProbeRow {
         id: "workspace.scan_visits",
-        coverage: Coverage::Untested(
-            "the one test that drives the visit cap (language_scan_stops_after_the_visit_cap_on_a_tree_of_unrecognised_files) \
-             asserts an empty language list, not a truncation marker: the scan has none",
-        ),
+        coverage: Coverage::NoMarker {
+            reason: "the scan stops after 20_000 visited entries and returns what it has with \
+                     no flag: 20_001 unrecognised files ahead of a source file give an empty \
+                     language list for a tree that holds source",
+            bug: "docs/issues/2026-11-28-language-scan-bounds-end-the-walk-silently-and-the-caller-reads-a-partial-count-as-the-answer.md",
+        },
     },
     // -- src/librarian/catalog/find.rs --
     ProbeRow {
