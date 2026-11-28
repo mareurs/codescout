@@ -154,11 +154,21 @@ impl std::fmt::Display for FieldType {
     }
 }
 
+/// The time fields every entry carries, which `rank` may name beside declared fields.
+pub const RANK_TIME_FIELDS: [&str; 4] = ["created", "status_since", "revisit_by", "closed"];
+
+/// One `rank` term: a field name, newest or largest first when `descending` (written `-name`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RankTerm {
+    pub name: String,
+    pub descending: bool,
+}
+
 /// The readme keys `rank`, `sink` and `hints`: how a listing orders and annotates entries.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ranking {
-    /// Enum field names, in order of importance.
-    pub rank: Vec<String>,
+    /// Rank terms, in order of importance.
+    pub rank: Vec<RankTerm>,
     /// Declared statuses a listing sorts last.
     pub sink: Vec<String>,
     /// Declared status -> one short phrase.
@@ -402,7 +412,9 @@ pub const KEY_SHARED_ANCHOR_KINDS: &str = "shared_anchor_kinds";
 /// The readme key that lists the anchored entry kinds the box judges by their anchors; absent, only
 /// `decision` is judged.
 pub const KEY_JUDGED_KINDS: &str = "judged_kinds";
-/// The readme key that lists the enum fields a listing ranks by, most important first.
+/// The readme key that lists the fields a listing ranks by, most important first; a leading `-`
+/// ranks newest or largest first. An enum, number or date field, or `created`, `status_since`,
+/// `revisit_by`, `closed`.
 pub const KEY_RANK: &str = "rank";
 /// The readme key that lists the statuses a listing sorts last.
 pub const KEY_SINK: &str = "sink";
@@ -885,7 +897,8 @@ fn parse_files(
     out
 }
 
-/// `rank`, `sink` and `hints`: absent is empty. `rank` names declared enum fields, `sink` and the
+/// `rank`, `sink` and `hints`: absent is empty. `rank` names declared enum, number or date fields
+/// or time fields, each with an optional `-`; `sink` and the
 /// keys of `hints` name declared statuses (`declared` is `None` when `statuses` is itself
 /// malformed, which is reported on its own), and a hint is a non-empty one-line string.
 fn parse_ranking(
@@ -897,19 +910,34 @@ fn parse_ranking(
     let mut ranking = Ranking::default();
     if let Some(v) = present(fm, KEY_RANK) {
         if let Some(names) = string_list(v, KEY_RANK, "`rank`", errs) {
-            for name in &names {
+            let mut terms: Vec<RankTerm> = Vec::new();
+            for written in &names {
+                let (name, descending) = match written.strip_prefix('-') {
+                    Some(rest) => (rest, true),
+                    None => (written.as_str(), false),
+                };
+                if terms.iter().any(|t| t.name == name) {
+                    errs.push(malformed(KEY_RANK, format!("{name} is listed twice")));
+                    continue;
+                }
                 match fields.get(name) {
-                    Some(FieldType::Enum(_)) => {}
-                    Some(_) => {
-                        errs.push(malformed(KEY_RANK, format!("{name} is not an enum field")))
-                    }
+                    Some(FieldType::Enum(_) | FieldType::Number | FieldType::Date) => {}
+                    Some(_) => errs.push(malformed(
+                        KEY_RANK,
+                        format!("{name} is not an enum, number or date field"),
+                    )),
+                    None if RANK_TIME_FIELDS.contains(&name) => {}
                     None => errs.push(malformed(
                         KEY_RANK,
-                        format!("{name} is not a declared field"),
+                        format!("{written} is not a declared field or a time field"),
                     )),
                 }
+                terms.push(RankTerm {
+                    name: name.to_string(),
+                    descending,
+                });
             }
-            ranking.rank = names;
+            ranking.rank = terms;
         }
     }
     if let Some(v) = present(fm, KEY_SINK) {
@@ -1491,10 +1519,62 @@ mod tests {
     fn rank_sink_and_hints_parse() {
         let text = format!("{LEDGER}rank: [severity]\nsink: [parked]\nhints: {{open: look}}\n");
         let s = parse_schema(&fm(&text)).unwrap();
-        assert_eq!(s.ranking.rank, ["severity"]);
+        let names: Vec<&str> = s.ranking.rank.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["severity"]);
+        assert!(!s.ranking.rank[0].descending);
         assert_eq!(s.ranking.sink, ["parked"]);
         assert_eq!(s.ranking.hints["open"], "look");
         assert!(!s.ranking.is_empty());
+    }
+
+    const RANKED: &str = "title: Frictions\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\nkey_style: dated\nfields:\n  severity: {type: enum, values: [low, med, high]}\n  covers: {type: list}\n  note: {type: scalar}\n  size: {type: number}\n  due: {type: date}\n  link: {type: ref, to: other}\nreview_every: 30d\n";
+
+    #[test]
+    fn rank_accepts_enum_number_date_and_time_fields_with_an_optional_minus() {
+        let text = format!(
+            "{RANKED}rank: [-severity, size, -due, created, -status_since, revisit_by, -closed]\n"
+        );
+        let s = parse_schema(&fm(&text)).unwrap();
+        let got: Vec<(&str, bool)> = s
+            .ranking
+            .rank
+            .iter()
+            .map(|t| (t.name.as_str(), t.descending))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("severity", true),
+                ("size", false),
+                ("due", true),
+                ("created", false),
+                ("status_since", true),
+                ("revisit_by", false),
+                ("closed", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn rank_refuses_a_scalar_list_or_ref_field_an_undeclared_name_a_repeat_and_a_bare_minus() {
+        for (rank, name) in [
+            ("[note]", "note"),
+            ("[-covers]", "covers"),
+            ("[link]", "link"),
+            ("[nope]", "nope"),
+            ("[-nope]", "nope"),
+            ("[severity, severity]", "severity"),
+            ("[severity, -severity]", "severity"),
+            ("[-created, created]", "created"),
+            ("[-]", "-"),
+            ("[--created]", "--created"),
+        ] {
+            let text = format!("{RANKED}rank: {rank}\n");
+            let errs = parse_schema(&fm(&text)).expect_err(rank);
+            assert_eq!(errs.len(), 1, "{rank}: {errs:?}");
+            let t = errs[0].to_string();
+            assert!(t.contains("rank") && t.contains(name), "{rank}: {t}");
+        }
     }
 
     #[test]

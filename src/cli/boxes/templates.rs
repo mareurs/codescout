@@ -700,7 +700,13 @@ mod tests {
         };
         let schema = crate::librarian::lifecycle::schema::parse_schema(&fm)
             .expect("the issues schema parses");
-        assert_eq!(schema.ranking.rank, ["severity"]);
+        let names: Vec<&str> = schema
+            .ranking
+            .rank
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(names, ["severity"]);
         assert_eq!(schema.ranking.sink, ["zombie"]);
         assert_eq!(schema.ranking.hints["landed"], "verify");
         assert_eq!(schema.ranking.hints["zombie"], "reproduce first");

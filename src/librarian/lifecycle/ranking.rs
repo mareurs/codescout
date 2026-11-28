@@ -24,7 +24,8 @@ pub fn rank_key(
     let ranks = ranking
         .rank
         .iter()
-        .map(|name| {
+        .map(|term| {
+            let name = &term.name;
             let Some(declared) = enum_values(fields, name) else {
                 // parse_schema refuses a rank field that is not an enum field.
                 return 0;
@@ -51,7 +52,8 @@ pub fn rank_values(
     ranking
         .rank
         .iter()
-        .filter_map(|name| {
+        .filter_map(|term| {
+            let name = &term.name;
             let declared = enum_values(fields, name)?;
             let v = values.get(name)?.as_str()?;
             declared.iter().any(|d| d == v).then(|| v.to_string())
@@ -75,6 +77,7 @@ pub fn hint<'a>(ranking: &'a Ranking, status: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::librarian::lifecycle::schema::RankTerm;
     use serde_json::json;
 
     fn enum_of(vals: &[&str]) -> FieldType {
@@ -90,7 +93,13 @@ mod tests {
 
     fn ranking(rank: &[&str], sink: &[&str]) -> Ranking {
         Ranking {
-            rank: rank.iter().map(|s| s.to_string()).collect(),
+            rank: rank
+                .iter()
+                .map(|s| RankTerm {
+                    name: s.to_string(),
+                    descending: false,
+                })
+                .collect(),
             sink: sink.iter().map(|s| s.to_string()).collect(),
             hints: BTreeMap::new(),
         }
