@@ -41,7 +41,7 @@ files:
     required: [html_texts.json, expected.json]   # flat file names
     hidden: [expected.json]            # a subset of required: lives in .hidden/<key>/, sha256 committed in files/<key>/hidden.sha256
     schema:
-      expected.json: scripts/expected.schema.json   # JSON Schema 2020-12, path under the collection; a `$ref` to another file is not resolved
+      expected.json: scripts/expected.schema.json   # JSON Schema (its `$schema` picks the draft), a file under the collection's scripts/; a `$ref` to another file is a finding: inline it
 ```
 
 A `case` in `labelled` must have its files. `codescout box <box> check` reports an entry that breaks the contract; a hidden file absent from this clone is no finding, and `check` says how many hashes it could not verify. `add --status S`, `edit --status S` and `close S` into a contract status refuse while a file is missing, naming each. `--hidden` applies to every `--attach` of a call, so an entry that needs a hidden and a committed file takes two calls: file it outside the contract, then `edit <entry> --status S --attach ...`. `--hidden` is refused in a linked worktree. The gate covers `codescout box` and the Python verb helper; the MCP `memory(box=...)` route and `promote` are not gated, and `check` still reports them. By hand: `cd <collection>/.hidden/<key> && sha256sum -c ../../files/<key>/hidden.sha256` (the lines hold bare names).

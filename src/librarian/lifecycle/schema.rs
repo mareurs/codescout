@@ -674,6 +674,15 @@ fn relative_path(path: &str) -> bool {
         && !path.split(['/', '\\']).any(|p| p == "..")
 }
 
+/// A schema path: a file below the collection's `scripts/` ([`relative_path`]), where `check` reads
+/// a schema; any other non-markdown file of the collection folder is a finding of `check`.
+fn schema_path(path: &str) -> bool {
+    relative_path(path)
+        && path
+            .strip_prefix("scripts/")
+            .is_some_and(|rest| !rest.is_empty() && !rest.ends_with(['/', '\\']))
+}
+
 /// A list of file names under `what`; each name must be flat. Pushes an error and returns `None`
 /// when the value is no list or a name is not flat.
 fn file_names(v: &Value, what: &str, errs: &mut Vec<SchemaError>) -> Option<Vec<String>> {
@@ -793,14 +802,14 @@ fn parse_files(
                                 format!("{kind}: schema file {name} is not in `required`"),
                             ));
                         }
-                        match path.as_str().map(str::trim).filter(|p| relative_path(p)) {
+                        match path.as_str().map(str::trim).filter(|p| schema_path(p)) {
                             Some(p) => {
                                 contract.schema.insert(name.clone(), p.to_string());
                             }
                             None => errs.push(malformed(
                                 KEY_FILES,
                                 format!(
-                                    "{kind}: schema path of {name} must be relative to the collection folder (no leading `/`, no `..`)"
+                                    "{kind}: schema path of {name} must be a file under `scripts/` of the collection folder (relative, no `..`)"
                                 ),
                             )),
                         }
@@ -1268,19 +1277,27 @@ mod tests {
             "b.json",
         );
         files_error(
-            "files:\n  case:\n    required: [a.json]\n    schema:\n      b.json: s/b.json\n",
+            "files:\n  case:\n    required: [a.json]\n    schema:\n      b.json: scripts/b.json\n",
             "b.json",
         );
     }
 
     #[test]
-    fn files_refuses_a_schema_path_that_is_absolute_or_climbs() {
-        for path in ["/etc/s.json", "../s.json", "a/../s.json"] {
+    fn files_refuses_a_schema_path_that_is_absolute_or_climbs_or_not_under_scripts() {
+        for path in [
+            "/etc/s.json",
+            "../s.json",
+            "a/../s.json",
+            "scripts/../s.json",
+            "expected.schema.json",
+            "s/b.json",
+            "scripts/",
+        ] {
             files_error(
                 &format!(
                     "files:\n  case:\n    required: [a.json]\n    schema:\n      a.json: {path}\n"
                 ),
-                "schema path",
+                "must be a file under `scripts/`",
             );
         }
     }
