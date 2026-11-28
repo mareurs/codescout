@@ -14,7 +14,7 @@
 
 - Behaviour of the CLI does not change. Every test of part 2 (`boxes::`, `lifecycle::`, `tests/cli_box.rs`) stays green with no edit except the one named in Task 2.
 - `src/memory/` imports nothing from `crate::cli::` (the guard test stays and passes).
-- `librarian::lifecycle` imports nothing from `crate::memory::`, `crate::cli::` or `crate::tools::` (checked at `d97eef558`+: it imports none of them today). The one new edge is `crate::librarian::current_project::linked_checkout`, a sibling module inside `librarian`.
+- `librarian::lifecycle` imports nothing from `crate::memory::`, `crate::cli::` or `crate::tools::` (checked at `863c67fc7`: it imports none of them). The one new edge is `crate::librarian::current_project::linked_checkout`, a sibling module inside `librarian`.
 - A gate refusal is a `ContractRefusal { pub reason: String, pub hint: Option<String> }`, a plain type of `file_contract.rs`, as `lifecycle` keeps one error type per module (`AnchorError`, `EntryError`, `CollectionLoadError`). `RecoverableError` lives in `src/tools/core/` and `lifecycle` must not name it. `src/memory/intent/boxes.rs` maps it with `refuse(reason, hint)`; the CLI maps it to a `Refusal` with the same reason and hint.
 - The gate asks only when the status moves: a write that keeps the status is `check`'s to judge (as in part 2).
 - The MCP route cannot attach files. Its `planned` list is always empty.
