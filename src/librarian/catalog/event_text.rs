@@ -488,16 +488,42 @@ pub(crate) const TWIN_READ_BY_PROGRAM: &str =
 /// spec names tokens in its headings. The `single_writer` flag is not read: it is a writer's
 /// habit, and the rule does not depend on it.
 pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
-    twin_kind_refusal(kind).or_else(|| shared_document_refusal(doc))
+    twin_kind_refusal(kind).or_else(|| shared_document_refusal(doc).map(SharedReason::as_str))
+}
+
+/// Why a document is shared, not a home for one record or one subject. `refusal_on_shared` matches
+/// on it, so a new reason does not compile until it has its advice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SharedReason {
+    FrontmatterUnparsed,
+    Ledger,
+    CollectionIndex,
+}
+
+impl SharedReason {
+    /// The reason text a refusal and a cutover item carry.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::FrontmatterUnparsed => "not a single-writer document: frontmatter does not parse",
+            Self::Ledger => "not a single-writer document: a ledger",
+            Self::CollectionIndex => "not a single-writer document: a collection index",
+        }
+    }
+}
+
+impl std::fmt::Display for SharedReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// `None` when the document with text `doc` holds one record or one subject; else the reason it is a
 /// shared document: `"not a single-writer document: frontmatter does not parse"`, `"… a ledger"` or
 /// `"… a collection index"`, judged in that order. The one predicate behind `twin_home_refusal`, the
 /// refusals of `event_create` and `doc(link)` and the cutover's exports (E7b-1 R1).
-pub(crate) fn shared_document_refusal(doc: &str) -> Option<&'static str> {
+pub(crate) fn shared_document_refusal(doc: &str) -> Option<SharedReason> {
     let Ok((fm, _)) = frontmatter::parse(doc) else {
-        return Some("not a single-writer document: frontmatter does not parse");
+        return Some(SharedReason::FrontmatterUnparsed);
     };
     let declares_augmentation = fm
         .as_ref()
@@ -517,10 +543,10 @@ pub(crate) fn shared_document_refusal(doc: &str) -> Option<&'static str> {
         || declares_augmentation
         || holds_entries
     {
-        return Some("not a single-writer document: a ledger");
+        return Some(SharedReason::Ledger);
     }
     if fm.as_ref().and_then(|fm| fm.kind.as_deref()) == Some("collection") {
-        return Some("not a single-writer document: a collection index");
+        return Some(SharedReason::CollectionIndex);
     }
     None
 }
@@ -528,13 +554,14 @@ pub(crate) fn shared_document_refusal(doc: &str) -> Option<&'static str> {
 /// The one-line refusal of `verb` (`event_create`, `doc(link)`) for the shared document `shown`
 /// (E7b-1 R2): what is not written, why (`reason`, verbatim), and where the record goes instead.
 /// `shown` is the document's backticked path or label, never an absolute path.
-pub(crate) fn refusal_on_shared(verb: &str, shown: &str, reason: &str) -> String {
-    let instead = if reason.ends_with("a ledger") {
-        "record it in an entry document of its own (in a box: codescout box <key> add)".to_string()
-    } else if reason.ends_with("a collection index") {
-        "record it in the entry it is about".to_string()
-    } else {
-        format!("fix the frontmatter of {shown} first")
+pub(crate) fn refusal_on_shared(verb: &str, shown: &str, reason: SharedReason) -> String {
+    let instead = match reason {
+        SharedReason::Ledger => {
+            "record it in an entry document of its own (in a box: codescout box <key> add)"
+                .to_string()
+        }
+        SharedReason::CollectionIndex => "record it in the entry it is about".to_string(),
+        SharedReason::FrontmatterUnparsed => format!("fix the frontmatter of {shown} first"),
     };
     format!("{verb}: {shown} is not written: {reason}; {instead}")
 }
@@ -834,7 +861,11 @@ mod tests {
         ] {
             let reason = shared_document_refusal(doc);
             assert!(reason.is_some(), "{doc}");
-            assert_eq!(reason, twin_home_refusal(doc, "note"), "{doc}");
+            assert_eq!(
+                reason.map(|r| r.to_string()),
+                twin_home_refusal(doc, "note").map(str::to_owned),
+                "{doc}"
+            );
         }
         for doc in [
             "---\nkind: entry\nentry_kind: finding\nstatus: open\n---\n\n# E\n",
@@ -851,22 +882,23 @@ mod tests {
         let shown = "`docs/trackers/log.md`";
         for (reason, instead) in [
             (
-                "not a single-writer document: a ledger",
+                SharedReason::Ledger,
                 "record it in an entry document of its own",
             ),
             (
-                "not a single-writer document: a collection index",
+                SharedReason::CollectionIndex,
                 "record it in the entry it is about",
             ),
             (
-                "not a single-writer document: frontmatter does not parse",
+                SharedReason::FrontmatterUnparsed,
                 "fix the frontmatter of `docs/trackers/log.md` first",
             ),
         ] {
             let line = refusal_on_shared("event_create", shown, reason);
+            let reason = reason.to_string();
             assert!(line.starts_with("event_create: "), "{line}");
             assert!(line.contains(shown), "{line}");
-            assert!(line.contains(reason), "{line}");
+            assert!(line.contains(&reason), "{line}");
             assert!(line.contains(instead), "{line}");
             assert!(!line.contains("/home") && !line.starts_with('/'), "{line}");
             assert!(!line.contains('\n'), "{line}");

@@ -371,6 +371,37 @@ async fn a_link_from_a_collection_index_is_refused() {
     assert_eq!(count(&ctx, "artifact"), 0);
 }
 
+/// A source whose frontmatter does not parse cannot be judged a home, so the link is refused as a
+/// recoverable refusal that names the source and the fix, and nothing is written.
+#[tokio::test]
+async fn a_link_from_a_document_whose_frontmatter_does_not_parse_is_refused_recoverably() {
+    const BROKEN: &str = "docs/broken.md";
+    const BROKEN_TEXT: &str = "---\nsingle_writer: [true\n---\n\n# Broken\n";
+    let (_tmp, root, ctx) = derived(&[(BROKEN, BROKEN_TEXT), (OLD, OLD_TEXT)]);
+
+    let err = link(&ctx, "broken", "old-plan", "implements")
+        .await
+        .expect_err("refused");
+
+    assert!(
+        err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .is_some(),
+        "{err:#}"
+    );
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("doc(link)") && msg.contains(&format!("`{BROKEN}` is not written")),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("frontmatter does not parse") && msg.contains("fix the frontmatter of"),
+        "{msg}"
+    );
+    assert_eq!(read(&root.join(BROKEN)), BROKEN_TEXT);
+    assert!(links(&ctx).is_empty(), "no edge row");
+    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
+}
+
 /// E7b-1 R5: only the source is judged; a link to a ledger names the ledger by key in the line of
 /// a plain source.
 #[tokio::test]

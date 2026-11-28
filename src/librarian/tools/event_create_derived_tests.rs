@@ -487,6 +487,30 @@ async fn a_note_on_a_collection_index_is_refused_and_writes_nothing() {
     assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
 }
 
+/// A document whose frontmatter does not parse is not a home: the note is refused, as a recoverable
+/// refusal that names the document, the reason and the fix, and nothing is written.
+#[tokio::test]
+async fn a_note_on_a_document_whose_frontmatter_does_not_parse_is_refused_and_writes_nothing() {
+    const BROKEN: &str = "docs/broken.md";
+    const BROKEN_TEXT: &str = "---\nsingle_writer: [true\n---\n\n# Broken\n";
+    let (_tmp, root, ctx) = derived(&[(BROKEN, BROKEN_TEXT)]);
+
+    let err = event(&ctx, "broken", note("x")).await.expect_err("refused");
+
+    assert!(
+        err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .is_some(),
+        "{err:#}"
+    );
+    let msg = format!("{err:#}");
+    assert!(msg.contains(&format!("`{BROKEN}` is not written")), "{msg}");
+    assert!(msg.contains("frontmatter does not parse"), "{msg}");
+    assert!(msg.contains("fix the frontmatter of"), "{msg}");
+    assert_eq!(read(&root.join(BROKEN)), BROKEN_TEXT);
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
+}
+
 /// E7c-1 R2: an `also_mutates` id only the old catalog holds (a document outside the key space)
 /// is refused by the resolver, led by the field, before the twin is judged: nothing is written.
 #[tokio::test]
