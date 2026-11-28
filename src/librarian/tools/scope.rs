@@ -1459,7 +1459,8 @@ mod tests {
 
     /// One scope check for four callers: `Checkout` at `project`, `Members` at `umbrella`, `Absent`
     /// for a context that does not read derived; and `all` with no umbrella is a refusal for
-    /// `Require` (`find`) and every root of the workspace for `Literal` (`context`).
+    /// `Require` (`find`) and the own checkout, umbrella members and `[[roots]]` for `Literal`
+    /// (`context`).
     // mutation: give `Literal` the umbrella reading of `all`; return `Checkout` at `umbrella`; read
     // derived whatever the context; drop the empty-members refusal.
     #[test]

@@ -1033,4 +1033,123 @@ async fn a_literal_all_is_the_own_checkout_the_umbrella_members_and_the_roots_on
     assert!(markdown_of(&v).contains("Union Beta"), "{v}");
     assert_eq!(v["overflow"]["included"], json!(2), "{v}");
     assert_eq!(markdown_of(&v).matches("## Union Beta").count(), 1, "{v}");
+    assert!(
+        v["hints"].get("checkouts_pending").is_none(),
+        "one checkout per git root: a duplicate root would be left pending: {v}"
+    );
+}
+
+/// A member whose index cannot be opened is named in `checkouts_failed` and the answer is partial;
+/// the other member's documents are packed.
+// mutation: delete the `mark_partial` call of `call_members`.
+#[tokio::test]
+async fn a_member_that_fails_to_open_makes_the_pack_partial_and_is_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let doc = |t: &str| md("spec", "active", t, "");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a.md", &doc("Partial Alpha"))],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[("docs/b.md", &doc("Partial Beta"))],
+    );
+    crate::librarian::tools::testfixture::break_derived_index(&beta);
+    let ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
+
+    let v = call(
+        &ctx,
+        json!({"scope": "umbrella", "topic": "Partial", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+
+    assert!(markdown_of(&v).contains("Partial Alpha"), "{v}");
+    assert!(!markdown_of(&v).contains("Partial Beta"), "{v}");
+    assert_eq!(v["partial"], true, "{v}");
+    assert_eq!(v["hints"]["checkouts_failed"][0]["repo"], "beta", "{v}");
+    let hint = v["hints"]["partial_hint"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("1 of 2 member checkouts answered: the pack's documents cover those only."),
+        "{hint}"
+    );
+}
+
+/// An anchor at `umbrella` resolves in the session's own checkout, as at `project`: the scope
+/// widens discovery only, so the pack equals the project one and only `scope` differs.
+// mutation: discover the anchor's neighbours in the members (a member's document joins the pack).
+#[tokio::test]
+async fn an_anchor_at_umbrella_resolves_in_the_own_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[
+            (
+                "docs/l.md",
+                "# L\n\n## F-1 — x\n\nBODY-F1 cites [[m:F-2]].\n",
+            ),
+            ("docs/m.md", "# M\n\n## F-2 — y\n\nBODY-F2.\n"),
+        ],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[(
+            "docs/z.md",
+            "# Z\n\n## F-1 — z\n\nBODY-BETA cites [[l:F-1]].\n",
+        )],
+    );
+    let ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
+
+    let wide = call(
+        &ctx,
+        json!({"scope": "umbrella", "anchor_id": "l:F-1", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+    let narrow = call(
+        &ctx,
+        json!({"scope": "project", "anchor_id": "l:F-1", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(included(&wide), ["l:F-1", "m:F-2"], "{wide}");
+    assert!(!markdown_of(&wide).contains("BODY-BETA"), "{wide}");
+    assert_eq!(wide["scope"]["applied"], "umbrella", "{wide}");
+    assert_eq!(wide["markdown"], narrow["markdown"]);
+    assert_eq!(wide["overflow"], narrow["overflow"]);
+}
+
+/// An entry that cites a missing token counts it in `unresolved_edges`, within the entry's own
+/// lines only.
+// mutation: count no unresolved citation; count the whole document's.
+#[tokio::test]
+async fn an_entry_citing_a_missing_token_reports_it_unresolved() {
+    let (_tmp, _root, ctx) = plain_fx(
+        &[
+            (
+                "docs/u.md",
+                "# U\n\n## F-1 — x\n\nCites [[m:F-9]] and [[m:F-2]].\n\n## F-2 — w\n\nCites [[m:F-8]].\n",
+            ),
+            ("docs/m.md", "# M\n\n## F-2 — y\n\nBODY-F2.\n"),
+        ],
+        &[],
+    );
+
+    let v = call(&ctx, json!({"anchor_id": "u:F-1", "max_tokens": 5000}))
+        .await
+        .unwrap();
+
+    assert_eq!(included(&v), ["u:F-1", "m:F-2"], "{v}");
+    assert_eq!(v["overflow"]["unresolved_edges"], json!(1), "{v}");
 }

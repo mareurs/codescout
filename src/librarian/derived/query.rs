@@ -392,7 +392,7 @@ pub struct EdgeRecord {
 /// The `edge.kind`s that name a citation the index could not resolve. `local` (a token of the
 /// document's own entries) and `cross_repo` (a document of another repository) are neither
 /// resolved nor unresolved.
-const UNRESOLVED_KINDS: [&str; 5] = [
+pub(crate) const UNRESOLVED_KINDS: [&str; 5] = [
     "unknown_key",
     "key_collision",
     "undefined_token",

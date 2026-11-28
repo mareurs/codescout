@@ -767,8 +767,9 @@ pub(crate) enum DerivedScope<'a> {
 /// `umbrella` and `all` (refused with [`umbrella_refusal`] when no member has opted in),
 /// [`DerivedScope::Absent`] when the context does not read derived.
 ///
-/// `policy` says what `all` is: with [`scope::UmbrellaPolicy::Literal`] every root of the workspace
-/// (opt-in read as an umbrella's members are), with [`scope::UmbrellaPolicy::Require`] the umbrella
+/// `policy` says what `all` is: with [`scope::UmbrellaPolicy::Literal`] the session's own checkout,
+/// the members of its umbrella and every `[[roots]]` entry (opt-in read as an umbrella's members
+/// are), with [`scope::UmbrellaPolicy::Require`] the umbrella
 /// ([`scope::derived_members`]; `resolve_scope` has already turned an `all` that has one into
 /// `umbrella`).
 pub(crate) fn derived_scope_for_read<'a>(

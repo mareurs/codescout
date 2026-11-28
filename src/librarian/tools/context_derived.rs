@@ -1,5 +1,5 @@
-//! The derived arm of `context` (E7e-3): at scope `project` and `repo`, a checkout that has opted in
-//! builds the whole pack from its derived index. Candidate discovery is `find`'s derived page (a
+//! The derived arm of `context` (E7e-3): at scope `project`, `repo`, `umbrella` and `all`, the checkouts that have
+//! opted in build the whole pack from their derived indexes. Candidate discovery is `find`'s derived page (a
 //! topic substring or the goal trackers) or semantic page (a topic with an embedder and derived
 //! vectors); a file-grain anchor reads the index's edges; an entry anchor `<key>:<token>` reads its
 //! entry edges and `reviewed` events. The rows are the index's, the bodies are read from the
@@ -64,6 +64,37 @@ fn hidden_clause() -> FilterNode {
 
 fn leaf(field: &str, predicate: Value) -> FilterNode {
     FilterNode::Leaf([(field.to_string(), predicate)].into_iter().collect())
+}
+
+/// The active goal trackers (the archived are hidden unless `include_archived`).
+fn goal_filter(include_archived: bool) -> FilterNode {
+    let mut clauses = vec![
+        leaf("kind", json!({"eq": "tracker"})),
+        leaf("tags", json!({"contains": "goal"})),
+        leaf("status", json!({"eq": "active"})),
+    ];
+    if !include_archived {
+        clauses.push(hidden_clause());
+    }
+    FilterNode::And { and: clauses }
+}
+
+/// The documents whose title or topic holds `topic` (the archived are hidden unless
+/// `include_archived`).
+fn topic_filter(topic: &str, include_archived: bool) -> FilterNode {
+    let topic_clause = FilterNode::Or {
+        or: vec![
+            leaf("title", json!({"contains": topic})),
+            leaf("topic", json!({"contains": topic})),
+        ],
+    };
+    if include_archived {
+        topic_clause
+    } else {
+        FilterNode::And {
+            and: vec![hidden_clause(), topic_clause],
+        }
+    }
 }
 
 fn pack_doc(row: &DocumentRow, id: String) -> PackDoc {
@@ -221,7 +252,7 @@ pub(super) async fn call_members(
     if !members.not_opted_in.is_empty() {
         mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
     }
-    if let Some(partial) = notes.partial_hints_covering("the pack") {
+    if let Some(partial) = notes.partial_hints_covering("the pack's documents") {
         mark_partial(&mut response, partial);
     }
     Ok(response)
@@ -255,18 +286,10 @@ async fn discover_members(
 ) -> Result<(Vec<(usize, PackDoc)>, bool, FanoutNotes)> {
     let (items, capped, notes) = match a.topic.as_deref() {
         None => {
-            let mut clauses = vec![
-                leaf("kind", json!({"eq": "tracker"})),
-                leaf("tags", json!({"contains": "goal"})),
-                leaf("status", json!({"eq": "active"})),
-            ];
-            if !a.include_archived {
-                clauses.push(hidden_clause());
-            }
             let (page, notes) = derived_page_scoped(
                 ctx,
                 members,
-                Some(&FilterNode::And { and: clauses }),
+                Some(&goal_filter(a.include_archived)),
                 ArchivedCount::NotHidden,
                 11,
                 0,
@@ -288,22 +311,10 @@ async fn discover_members(
                 let capped = page.items.len() > 50 || page.candidates_capped;
                 (page.items.into_iter().take(50).collect(), capped, notes)
             } else {
-                let topic_clause = FilterNode::Or {
-                    or: vec![
-                        leaf("title", json!({"contains": topic})),
-                        leaf("topic", json!({"contains": topic})),
-                    ],
-                };
-                let filter = match archived {
-                    Some(hidden) => FilterNode::And {
-                        and: vec![hidden, topic_clause],
-                    },
-                    None => topic_clause,
-                };
                 let (page, notes) = derived_page_scoped(
                     ctx,
                     members,
-                    Some(&filter),
+                    Some(&topic_filter(topic, a.include_archived)),
                     ArchivedCount::NotHidden,
                     51,
                     0,
@@ -340,19 +351,11 @@ async fn discover(
 ) -> Result<(Vec<PackDoc>, bool)> {
     let Some(topic) = a.topic.as_deref() else {
         // No anchor, no topic: the active goal trackers, 10 and one more to see the cap.
-        let mut clauses = vec![
-            leaf("kind", json!({"eq": "tracker"})),
-            leaf("tags", json!({"contains": "goal"})),
-            leaf("status", json!({"eq": "active"})),
-        ];
-        if !a.include_archived {
-            clauses.push(hidden_clause());
-        }
         let page = derived_page(
             ctx,
             project,
             scope,
-            Some(&FilterNode::And { and: clauses }),
+            Some(&goal_filter(a.include_archived)),
             ArchivedCount::NotHidden,
             11,
             0,
@@ -384,23 +387,11 @@ async fn discover(
         return Ok((docs, capped));
     }
 
-    let topic_clause = FilterNode::Or {
-        or: vec![
-            leaf("title", json!({"contains": topic})),
-            leaf("topic", json!({"contains": topic})),
-        ],
-    };
-    let filter = match archived {
-        Some(hidden) => FilterNode::And {
-            and: vec![hidden, topic_clause],
-        },
-        None => topic_clause,
-    };
     let page = derived_page(
         ctx,
         project,
         scope,
-        Some(&filter),
+        Some(&topic_filter(topic, a.include_archived)),
         ArchivedCount::NotHidden,
         51,
         0,
@@ -685,6 +676,15 @@ fn entry_pack(
     // Outward: the citations written inside the entry's own lines. A citation of a whole document
     // names a file, not a Statement: counted, never packed.
     let (outgoing, _) = query::edges_from(&fresh.conn, rel_path)?;
+    // A citation in the entry's lines that did not resolve (a missing key or token) is counted too.
+    unresolved += query::citations_of_kinds(&fresh.conn, &query::UNRESOLVED_KINDS)?
+        .iter()
+        .filter(|e| {
+            e.src_rel_path == *rel_path
+                && section.heading_line <= e.line
+                && e.line <= section.end_line
+        })
+        .count();
     for edge in outgoing
         .iter()
         .filter(|e| section.heading_line <= e.line && e.line <= section.end_line)
