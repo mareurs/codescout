@@ -123,10 +123,10 @@ if ((${#unattributed_left[@]})); then
     done
     echo "  One of these can be YOUR OWN hunk: the recorder does not see \`git add -p\` or \`update-index\`" >&2
     echo "  as staging, and a directory, \`.\`, \`-A\` or \`git rm --cached -r\` names no file, so it stamps" >&2
-    echo "  what they stage \`-\`. Unstage and stage again by exact file name (git add <file> ...;" >&2
-    echo "  git rm --cached <file> ...); a repeat add of identical content does not re-record." >&2
-    echo "  This commit does NOT contain them, so if what" >&2
-    echo "  you are committing depends on one, it lands without it. Read \`git diff --cached -- <path>\`:" >&2
+    echo "  what they stage \`-\`. Unstage (git reset -q -- <file>) and stage again by exact file name" >&2
+    echo "  (git add -- <file>; git rm --cached -- <file>); a repeat add of identical content does not" >&2
+    echo "  re-record. This commit does NOT contain them, so if what you are committing depends on one," >&2
+    echo "  it lands without it. Read \`git diff --cached -- <path>\`:" >&2
     echo "  yours and needed -> stage it so the recorder attributes it (docs/conventions/" >&2
     echo "  shared-checkout-commit-sequence.md § The entangled single file, \"A hunk the recorder can" >&2
     echo "  attribute\"), then re-run; not yours -> leave it; cannot tell -> scripts/peer-sessions.sh." >&2

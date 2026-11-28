@@ -456,6 +456,7 @@ eq "F15 exit 0" "$rc" "0"
 has "F15 names the path it left" "$out" "sub/x.txt"
 has "F15 names the directory form as a cause" "$out" "git rm --cached -r"
 has "F15 says to stage by exact file name" "$out" "exact file name"
+has "F15 names the unstage command" "$out" "git reset -q -- <file>"
 
 echo
 echo "passed=$PASS failed=$FAIL"

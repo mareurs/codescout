@@ -650,6 +650,10 @@ has "ack of '-' does NOT clear an unattributed half" "$(guard_ack "$A" "-")" "EX
 # ALL-CAPS role token per tests/pre-push-foreign-session-guard.sh:156-157, so a rewrite of
 # the surrounding prose does not red and a deletion of the explanation does.
 has "refusal explains the UNATTRIBUTED half" "$(guard_ack "$A" "-")" "UNATTRIBUTED"
+# The `-` remedy must say to UNSTAGE first: a repeat `git add` of identical content records
+# nothing, so "stage again by exact file name" alone sends the caller back into the refusal.
+has "dash refusal says to unstage first" "$(guard_ack "$A" "-")" "git reset -q -- <file>"
+has "dash refusal says a repeat add records nothing" "$(guard_ack "$A" "-")" "repeat add of identical content records nothing"
 rm -rf "$T"
 
 # ---- the ALL-CONTESTED route: every path YOU NAMED is someone else's ----
