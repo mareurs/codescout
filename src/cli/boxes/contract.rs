@@ -32,11 +32,12 @@ pub(super) struct PlannedFile {
     pub bytes: Vec<u8>,
 }
 
-/// Judge the entry `entry_key` of the collection folder `collection_dir` (repo-relative) against
-/// `contract`. `None` is a new entry: nothing is held, only `planned` counts. A planned file counts
-/// as present, in place of the held one of the same name.
+/// Judge the entry `entry_key` of the collection folder `collection_dir` (repo-relative) of the box
+/// `box_key` against `contract`. `None` is a new entry: nothing is held, only `planned` counts. A
+/// planned file counts as present, in place of the held one of the same name.
 pub(super) fn evaluate(
     root: &Path,
+    box_key: &str,
     collection_dir: &str,
     entry_key: Option<&str>,
     contract: &FileContract,
@@ -63,8 +64,11 @@ pub(super) fn evaluate(
             None => held(top_of(name), name),
         }
     };
-    let path_of = |name: &str| at(dir, &format!("{}/{key}/{name}", top_of(name)));
-    let entry_arg = entry_key.unwrap_or("<entry>");
+    // A new entry's file is named by its name alone: it has no folder yet.
+    let path_of = |name: &str| match entry_key {
+        Some(key) => at(dir, &format!("{}/{key}/{name}", top_of(name))),
+        None => name.to_string(),
+    };
 
     for p in planned {
         if contract.required.contains(&p.name) && p.hidden != is_hidden(&p.name) {
@@ -82,16 +86,33 @@ pub(super) fn evaluate(
         }
     }
 
+    // A hidden file of the contract in the committed folder puts what the contract hides into git.
+    let committed_copy = |name: &str| {
+        entry_key.is_some()
+            && root
+                .join(at(dir, &format!("{FILES_DIR}/{key}/{name}")))
+                .exists()
+    };
+    for name in contract.hidden.iter().filter(|n| committed_copy(n)) {
+        v.problems.push(format!(
+            "{}: committed although the contract hides it; attach it with --hidden, then `git rm` it",
+            at(dir, &format!("{FILES_DIR}/{key}/{name}"))
+        ));
+    }
+
     let mut present: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     for name in &contract.required {
         match content(name) {
             Some(bytes) => {
                 present.insert(name, bytes);
             }
+            // Reported above as a committed copy, not as a file this clone lacks.
+            None if is_hidden(name) && committed_copy(name) => {}
             None if is_hidden(name) => v.absent_hidden.push(format!("{key}/{name}")),
             None => v.problems.push(format!(
-                "{}: required by the readme and not there; attach it with `codescout box <key> edit {entry_arg} --attach {name}`",
-                path_of(name)
+                "{}: required by the readme and not there; {}",
+                path_of(name),
+                attach_remedy(box_key, entry_key, name, false)
             )),
         }
     }
@@ -104,6 +125,18 @@ pub(super) fn evaluate(
         }
     }
     v
+}
+
+/// How to attach the missing `name`: to an entry that exists, with `edit`; to the entry `add` files,
+/// in the same call.
+fn attach_remedy(box_key: &str, entry_key: Option<&str>, name: &str, hidden: bool) -> String {
+    let flag = if hidden { " --hidden" } else { "" };
+    match entry_key {
+        Some(key) => {
+            format!("attach it with `codescout box {box_key} edit {key} --attach {name}{flag}`")
+        }
+        None => format!("add `--attach {name}{flag}` to this call"),
+    }
 }
 
 /// Whether `contract` holds in `status`: a contract without `statuses` holds in every status.
@@ -161,7 +194,7 @@ pub(super) fn gate_status(
     if !binds(contract, w.status) {
         return Ok(());
     }
-    let verdict = evaluate(root, w.dir, w.entry_key, contract, planned);
+    let verdict = evaluate(root, w.box_key, w.dir, w.entry_key, contract, planned);
     let mut lines = verdict.problems;
     let hashed = w
         .entry_key
@@ -174,7 +207,8 @@ pub(super) fn gate_status(
             lines.push(format!("{name} {NOT_ON_THIS_CLONE}"));
         } else {
             lines.push(format!(
-                "{name}: required by the readme and not attached; attach it with --attach {name} --hidden"
+                "{name}: required by the readme and not attached; {}",
+                attach_remedy(w.box_key, w.entry_key, name, true)
             ));
         }
     }
@@ -236,7 +270,10 @@ fn hash_problems(
             continue;
         };
         let actual = hashes::sha256_hex(bytes);
-        let file = at(dir, &format!("{HIDDEN_DIR}/{key}/{name}"));
+        let file = match entry_key {
+            Some(_) => at(dir, &format!("{HIDDEN_DIR}/{key}/{name}")),
+            None => name.clone(),
+        };
         match lines.get(name) {
             Some(want) if *want == actual => {}
             Some(want) => v.problems.push(format!(
@@ -308,12 +345,28 @@ fn schema_problems(
         v.problems.push(format!("{file_path}: not valid JSON"));
         return;
     };
-    for e in validator.iter_errors(&instance) {
-        let at = e.instance_path.to_string();
-        let at = if at.is_empty() { "/" } else { &at };
-        v.problems
-            .push(format!("{file_path}: at {at}: {e} (schema {schema_path})"));
+    let errors: Vec<_> = validator.iter_errors(&instance).collect();
+    if errors.is_empty() {
+        return;
     }
+    // The paths once and three violations at most: the masked message leaves the instance out.
+    let shown: Vec<String> = errors
+        .iter()
+        .take(3)
+        .map(|e| {
+            let at = e.instance_path.to_string();
+            let at = if at.is_empty() { "/" } else { &at };
+            format!("at {at}: {}", e.masked())
+        })
+        .collect();
+    let more = match errors.len().saturating_sub(shown.len()) {
+        0 => String::new(),
+        n => format!("; and {n} more"),
+    };
+    v.problems.push(format!(
+        "{file_path}: breaks the schema {schema_path}: {}{more}",
+        shown.join("; ")
+    ));
 }
 
 /// The first `$ref` of `schema` that is not a fragment of the same document (`#...`).
@@ -368,7 +421,7 @@ mod tests {
     }
 
     fn eval(root: &Path, c: &FileContract, planned: &[PlannedFile]) -> Verdict {
-        evaluate(root, DIR, Some("k"), c, planned)
+        evaluate(root, "c", DIR, Some("k"), c, planned)
     }
 
     #[test]
@@ -396,7 +449,13 @@ mod tests {
         put(d.path(), ".hidden/k/v.txt", "v");
         let c = contract(&["h.txt", "v.txt"], &["h.txt"], &[]);
         let v = eval(d.path(), &c, &[]);
-        assert_eq!(v.absent_hidden, ["k/h.txt"], "{v:?}");
+        assert!(v.absent_hidden.is_empty(), "{v:?}");
+        assert!(
+            v.problems
+                .iter()
+                .any(|p| p.contains("files/k/h.txt: committed although the contract hides it")),
+            "{v:?}"
+        );
         assert!(
             v.problems.iter().any(|p| p.contains("files/k/v.txt")),
             "{v:?}"
@@ -595,7 +654,7 @@ mod tests {
         // A new entry, no hash file: the plan alone is whole (the write adds the line).
         let d = tempfile::tempdir().unwrap();
         assert_eq!(
-            evaluate(d.path(), DIR, None, &c, &plan("new", true)),
+            evaluate(d.path(), "c", DIR, None, &c, &plan("new", true)),
             Verdict::default()
         );
         // An existing entry with an old line: new bytes replace it, as the write does.
@@ -609,7 +668,7 @@ mod tests {
         assert!(v.problems[0].contains("stray.json"), "{v:?}");
         // A new entry that plans only the visible file: h.json is hidden, so absent.
         let d = tempfile::tempdir().unwrap();
-        let v = evaluate(d.path(), DIR, None, &c, &plan("x", true)[1..]);
+        let v = evaluate(d.path(), "c", DIR, None, &c, &plan("x", true)[1..]);
         assert!(v.problems.is_empty(), "{v:?}");
         assert_eq!(v.absent_hidden, ["<new>/h.json"]);
     }
@@ -618,7 +677,7 @@ mod tests {
     fn a_planned_file_attached_on_the_wrong_side_of_hidden_is_a_problem() {
         let c = contract(&["h.json", "v.txt"], &["h.json"], &[]);
         let d = tempfile::tempdir().unwrap();
-        let v = evaluate(d.path(), DIR, None, &c, &plan("x", false));
+        let v = evaluate(d.path(), "c", DIR, None, &c, &plan("x", false));
         assert!(
             v.problems
                 .iter()
@@ -627,7 +686,7 @@ mod tests {
         );
         let mut wrong = plan("x", true);
         wrong[1].hidden = true;
-        let v = evaluate(d.path(), DIR, None, &c, &wrong);
+        let v = evaluate(d.path(), "c", DIR, None, &c, &wrong);
         assert!(
             v.problems
                 .iter()
@@ -641,9 +700,91 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let v = eval(d.path(), &contract(&["a.txt"], &[], &[]), &[]);
         assert!(
-            v.problems[0].contains("codescout box <key> edit k --attach a.txt"),
+            v.problems[0].contains("`codescout box c edit k --attach a.txt`"),
             "{v:?}"
         );
+    }
+
+    // mutation: a new entry's lines name the placeholder `<new>` or send the agent to `edit`.
+    #[test]
+    fn a_new_entry_names_the_file_alone_and_this_call() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "scripts/s.json", SCHEMA);
+        let c = contract(
+            &["a.txt", "h.json"],
+            &["h.json"],
+            &[("h.json", "scripts/s.json")],
+        );
+        let planned = [PlannedFile {
+            name: "h.json".into(),
+            hidden: true,
+            bytes: br#"[{"other":1}]"#.to_vec(),
+        }];
+        let v = evaluate(d.path(), "c", DIR, None, &c, &planned);
+        assert_eq!(v.problems.len(), 2, "{v:?}");
+        assert_eq!(
+            v.problems[0],
+            "a.txt: required by the readme and not there; add `--attach a.txt` to this call"
+        );
+        assert!(v.problems[1].starts_with("h.json: "), "{v:?}");
+        for p in &v.problems {
+            assert!(!p.contains("<new>") && !p.contains(" edit "), "{p}");
+        }
+    }
+
+    // mutation: a committed copy of a hidden file is left unseen, or reported as not attached.
+    #[test]
+    fn a_committed_copy_of_a_hidden_file_is_a_problem() {
+        let c = contract(&["h.json"], &["h.json"], &[]);
+        let want = format!(
+            "{DIR}/files/k/h.json: committed although the contract hides it; attach it with --hidden, then `git rm` it"
+        );
+        // Only the committed copy: a problem, and not an absent hidden file.
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "files/k/h.json", "[]");
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems, std::slice::from_ref(&want), "{v:?}");
+        assert!(v.absent_hidden.is_empty(), "{v:?}");
+        // Both copies: the hidden one is whole, the committed one is still a problem.
+        put(d.path(), ".hidden/k/h.json", "[]");
+        hash_file(d.path(), "k", &[("h.json", "[]")]);
+        assert_eq!(eval(d.path(), &c, &[]).problems, [want]);
+    }
+
+    // mutation: every violation is a line of its own that repeats the paths and the instance.
+    #[test]
+    fn a_hundred_violations_are_one_short_line() {
+        let items = vec![r#"{"other":"a long value that must not be repeated"}"#; 100].join(",");
+        let (d, c) = schema_case(&format!("[{items}]"));
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems.len(), 1, "{v:?}");
+        let p = &v.problems[0];
+        assert!(p.len() < 400, "{} bytes: {p}", p.len());
+        assert_eq!(
+            p.matches("files/k/expected.json").count(),
+            1,
+            "the file once: {p}"
+        );
+        assert_eq!(
+            p.matches("expected.schema.json").count(),
+            1,
+            "the schema once: {p}"
+        );
+        assert!(p.contains("at /0") && p.contains("at /2"), "{p}");
+        assert!(!p.contains("at /3"), "{p}");
+        assert!(p.ends_with("and 97 more"), "{p}");
+        assert!(!p.contains("long value"), "the instance is masked: {p}");
+    }
+
+    // mutation: the shared reason of an unparsable hash file says a copy was stopped.
+    #[test]
+    fn a_corrupt_hash_file_in_check_says_nothing_of_a_copy() {
+        let (d, c) = hidden_case("x", None);
+        put(d.path(), "files/k/hidden.sha256", "not a line\n");
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems.len(), 1, "{v:?}");
+        assert!(v.problems[0].contains("line 1"), "{v:?}");
+        assert!(!v.problems[0].contains("copied"), "{v:?}");
     }
 
     #[test]
@@ -662,11 +803,11 @@ mod tests {
         w("s.json", r#"{"type":"array"}"#);
         let c = contract(&["h.json"], &["h.json"], &[("h.json", "s.json")]);
         assert_eq!(
-            evaluate(d.path(), "", Some("k"), &c, &[]),
+            evaluate(d.path(), "c", "", Some("k"), &c, &[]),
             Verdict::default()
         );
         w(".hidden/k/h.json", "{}");
-        let v = evaluate(d.path(), "", Some("k"), &c, &[]);
+        let v = evaluate(d.path(), "c", "", Some("k"), &c, &[]);
         assert!(v.problems.iter().all(|p| !p.starts_with('/')), "{v:?}");
     }
 

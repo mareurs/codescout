@@ -3963,6 +3963,34 @@ mod tests {
         assert_eq!(files_of_box_k(&r), before, "nothing is written");
     }
 
+    // mutation: the refusal of `add` names the placeholder `<new>` or sends the agent to `edit`.
+    #[tokio::test]
+    async fn an_add_refusal_asks_for_the_attach_in_this_call() {
+        let r = contract_box_k();
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title", "Case one", "--text", "body", "-", "--status", "labelled",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        for name in ["input.html", "expected.json"] {
+            let want = format!(
+                "{name}: required by the readme and not attached; add `--attach {name} --hidden` to this call"
+            );
+            assert!(out.stdout.lines().any(|l| l == want), "{}", out.stdout);
+        }
+        assert!(
+            !out.stdout.contains("<new>") && !out.stdout.contains(" edit "),
+            "{}",
+            out.stdout
+        );
+    }
+
     // mutation: give the gate no planned files, or only the visible ones.
     #[tokio::test]
     async fn add_with_status_labelled_and_attach_of_all_required_files_lands() {

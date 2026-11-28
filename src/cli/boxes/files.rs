@@ -489,7 +489,10 @@ fn plan_attach<'a>(
         refuse_ignored_attach(root, collection_dir, entry_key, sources)?;
     } else {
         // A corrupt hash file refuses the call here, before any copy: rewriting it would drop lines.
-        read_hash_file(root, &hash_file_rel(collection_dir, entry_key))?;
+        read_hash_file(root, &hash_file_rel(collection_dir, entry_key)).map_err(|r| Refusal {
+            reason: format!("{}; nothing is copied", r.reason),
+            ..r
+        })?;
         refuse_ignored_hash(root, collection_dir, entry_key)?;
     }
     Ok(plan)
@@ -528,7 +531,7 @@ pub(super) fn read_hash_file(root: &Path, rel: &str) -> Result<String, Refusal> 
         Err(e) => return Err(Refusal::new(format!("cannot read {rel}: {e}"))),
     };
     hashes::parse(&text).map_err(|why| Refusal {
-        reason: format!("{rel} is not a list of hashes ({why}); nothing is copied"),
+        reason: format!("{rel} is not a list of hashes ({why})"),
         hint: Some(format!(
             "fix the line, or run rm -- {} and attach again",
             super::promote::quoted(rel)
@@ -1539,7 +1542,14 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
         if !binds(contract, &entry.meta.status) {
             continue;
         }
-        let verdict = evaluate(root, dir, Some(&entry.key.to_string()), contract, &[]);
+        let verdict = evaluate(
+            root,
+            &loaded.address.to_string(),
+            dir,
+            Some(&entry.key.to_string()),
+            contract,
+            &[],
+        );
         report.findings.extend(verdict.problems);
         if !verdict.absent_hidden.is_empty() {
             absent_files += verdict.absent_hidden.len();
@@ -1547,10 +1557,10 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
         }
     }
     if absent_files > 0 {
-        let (f, fs) = if absent_files == 1 {
-            ("file", "is")
+        let (f, fs, hashes) = if absent_files == 1 {
+            ("file", "is", "its hash was")
         } else {
-            ("files", "are")
+            ("files", "are", "their hashes were")
         };
         let e = if absent_entries == 1 {
             "entry"
@@ -1558,7 +1568,7 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
             "entries"
         };
         report.notes.push(format!(
-            "{absent_files} hidden {f} of {absent_entries} {e} {fs} not on this clone; their hashes were not verified"
+            "{absent_files} hidden {f} of {absent_entries} {e} {fs} not on this clone; {hashes} not verified"
         ));
     }
 
@@ -2542,6 +2552,7 @@ mod tests {
         let step = attach_step(root.path(), DIR, "e", &paths, true, false);
         let why = step.failed.as_ref().expect("refused");
         assert!(why.reason.contains("line 1"), "{why:?}");
+        assert!(why.reason.ends_with("; nothing is copied"), "{why:?}");
         assert!(!step.wrote);
         assert!(!root.path().join(format!("{DIR}/.hidden/e/a.json")).exists());
         assert_eq!(hash_text(root.path()), "not a line\n");
@@ -3113,8 +3124,22 @@ mod tests {
         );
         assert_eq!(
             report(&d).notes,
-            ["1 hidden file of 1 entry is not on this clone; their hashes were not verified"]
+            ["1 hidden file of 1 entry is not on this clone; its hash was not verified"]
         );
+    }
+
+    // mutation: `check` passes an entry whose contract-hidden file is committed in `files/<key>/`.
+    #[test]
+    fn check_reports_a_committed_copy_of_a_hidden_file() {
+        let d = contract_box(&contract_readme(LABELLED, "a.json", "a.json"));
+        case_entry(&d, "k", "labelled", "");
+        put(&d, "files/k/a.json", "[]");
+        let r = report(&d);
+        assert_eq!(
+            r.findings,
+            ["docs/boxes/c/c/files/k/a.json: committed although the contract hides it; attach it with --hidden, then `git rm` it"]
+        );
+        assert!(r.notes.is_empty(), "not counted as absent: {:?}", r.notes);
     }
 
     #[test]

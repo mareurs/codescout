@@ -2994,6 +2994,41 @@ mod tests {
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
     }
 
+    // mutation: the gate takes a committed copy of a hidden file for a file that is not attached,
+    // or names `<key>` in place of the box in the remedy.
+    #[tokio::test]
+    async fn a_committed_copy_of_a_hidden_file_refuses_the_status_with_its_own_line() {
+        let r = contract_box_k();
+        case_with(&r, "open", &[], &[]);
+        r.write(&k_file("files", CASE, "expected.json"), "{}");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "edit", &[CASE, "--status", "labelled"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        let copy = k_file("files", CASE, "expected.json");
+        assert!(
+            out.stdout.lines().any(|l| l
+                == format!(
+                    "{copy}: committed although the contract hides it; attach it with --hidden, then `git rm` it"
+                )),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("expected.json: required"),
+            "no false not-attached line: {}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.lines().any(|l| l
+                == format!(
+                    "input.html: required by the readme and not attached; attach it with `codescout box k edit {CASE} --attach input.html --hidden`"
+                )),
+            "the remedy names the box and the entry: {}",
+            out.stdout
+        );
+        assert_eq!(file_text(&r, CASE_FILE), case_text("open"));
+    }
+
     // mutation: a gated refusal in a linked worktree does not name the main checkout.
     #[tokio::test]
     async fn a_gated_write_in_a_linked_worktree_names_the_main_checkout() {
