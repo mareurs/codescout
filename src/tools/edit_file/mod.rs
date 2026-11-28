@@ -871,11 +871,18 @@ impl Tool for EditFile {
 fn read_edit_target(resolved: &std::path::Path, display_path: &str) -> anyhow::Result<String> {
     let content = std::fs::read_to_string(resolved).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            crate::tools::RecoverableError::with_hint(
-                format!("no file to edit at {}", resolved.display()),
+            let mut hint =
                 "Check the path, or use create_file if it should be created. If you got \
                  here by passing an `@ack_*` handle: the handle resolved correctly and \
-                 this is the target file, not the handle.",
+                 this is the target file, not the handle."
+                    .to_string();
+            if let Some(neighbours) = crate::fs::describe_neighbours_of_missing(resolved) {
+                hint.push(' ');
+                hint.push_str(&neighbours);
+            }
+            crate::tools::RecoverableError::with_hint(
+                format!("no file to edit at {}", resolved.display()),
+                hint,
             )
             .into()
         } else {

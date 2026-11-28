@@ -209,7 +209,6 @@ impl Tool for Grep {
         // above normalizes `query`/`regex` before this runs, but direct-`call()`
         // tests bypass that boundary — see the comment on `param_aliases()`.
         let pattern = super::require_str_param_or(&input, "pattern", &["query", "regex"])?;
-        refuse_native_keys_that_change_the_result(&input)?;
         // Lines are matched one at a time, so a pattern that holds a newline can never
         // match. It used to answer a bare "0 matches". Albert's finding A-015.
         if pattern.contains('\n') {
@@ -233,7 +232,8 @@ impl Tool for Grep {
         );
 
         // Buffer ref (@tool_*, @cmd_*, @file_*): search the cached content
-        // instead of treating the ref as a filesystem path.
+        // instead of treating the ref as a filesystem path. A buffer has no per-file shape.
+        refuse_native_keys_that_change_the_result(&input, !raw_path.starts_with('@'))?;
         if raw_path.starts_with('@') {
             let mut input = input.clone();
             input["path"] = serde_json::json!(raw_path);
@@ -269,7 +269,7 @@ impl Tool for Grep {
         let ignore_case = optional_bool_param(&input, "ignore_case").unwrap_or(false);
         let whole_word = optional_bool_param(&input, "whole_word").unwrap_or(false);
         let include_hidden = optional_bool_param(&input, "include_hidden").unwrap_or(false);
-        let files_mode = input.get("mode").and_then(|v| v.as_str()) == Some("files");
+        let (files_mode, output_mode_note) = resolve_output_mode(&input);
         let globs = parse_globs(&input);
         // An absolute glob outside the search root can never match a candidate this walk
         // yields, so without this the call returns a confident `0 matches` about a file it
@@ -395,6 +395,9 @@ impl Tool for Grep {
                 hidden_note::hidden_skip_note(&search_path, include_hidden, &globs)
             {
                 r["hidden_skipped"] = json!(note);
+            }
+            if let Some(n) = &output_mode_note {
+                r["output_mode_note"] = json!(n);
             }
             return Ok(r);
         }
@@ -782,6 +785,9 @@ impl Tool for Grep {
         {
             result["hidden_skipped"] = json!(note);
         }
+        if let Some(n) = &output_mode_note {
+            result["output_mode_note"] = json!(n);
+        }
         Ok(result)
     }
 
@@ -824,19 +830,20 @@ fn requested_limit(input: &Value) -> usize {
     }
 }
 
-/// Refuse the two native-Grep keys that `grep` cannot honour AND that change the answer.
+/// Refuse the native-Grep keys that `grep` cannot honour AND that change the answer.
 ///
 /// An undeclared key used to be dropped without a word. Most of those drops are
 /// harmless (`-n` and `-o` return a slightly longer list; `output_mode: "content"` IS the
 /// default shape; `head_limit` is honoured by `requested_limit`), so refusing every unknown
-/// key would break the common call. These two are different: the caller asked for a
+/// key would break the common call. These are different: the caller asked for a
 /// result `grep` does not produce, and got a confident answer about something else.
 ///
 /// - `multiline: true` — `grep` matches one line at a time, so a pattern that spans
 ///   lines returned `0 matches` for text that is in the file.
-/// - `output_mode` other than `content`/`lines` — `files_with_matches`, `files` and
-///   `count` ask for a per-file shape and received full lines instead.
-fn refuse_native_keys_that_change_the_result(input: &Value) -> Result<()> {
+/// - `output_mode` that names no shape `grep` has. `files_with_matches`, `files` and `count`
+///   are `mode="files"` ([`resolve_output_mode`]) wherever a walk can produce it
+///   (`per_file_shape`); a buffer search cannot.
+fn refuse_native_keys_that_change_the_result(input: &Value, per_file_shape: bool) -> Result<()> {
     if optional_bool_param(input, "multiline") == Some(true) {
         return Err(RecoverableError::with_hint(
             "'multiline' is not supported — grep matches one line at a time, so a pattern \
@@ -847,7 +854,9 @@ fn refuse_native_keys_that_change_the_result(input: &Value) -> Result<()> {
         .into());
     }
     if let Some(shape) = input.get("output_mode").and_then(|v| v.as_str()) {
-        if !matches!(shape, "content" | "lines") {
+        let known = matches!(shape, "content" | "lines")
+            || (per_file_shape && PER_FILE_OUTPUT_MODES.contains(&shape));
+        if !known {
             return Err(RecoverableError::with_hint(
                 format!("'output_mode' is not a parameter of grep — '{shape}' was not applied"),
                 "grep's own spelling is mode=\"files\" (ranked files + per-file counts, no \
@@ -858,6 +867,38 @@ fn refuse_native_keys_that_change_the_result(input: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The native `output_mode` values that ask for a per-file shape.
+const PER_FILE_OUTPUT_MODES: [&str; 3] = ["files_with_matches", "files", "count"];
+
+/// Whether this call is the per-file shape, and the one line saying what was understood.
+///
+/// `mode` is grep's own spelling and wins when sent. Without it, a per-file `output_mode` means
+/// `mode="files"` — 64 calls since 2026-11-13 meant exactly that and were refused.
+fn resolve_output_mode(input: &Value) -> (bool, Option<String>) {
+    let mode = input.get("mode").and_then(|v| v.as_str());
+    let native = input
+        .get("output_mode")
+        .and_then(|v| v.as_str())
+        .filter(|s| PER_FILE_OUTPUT_MODES.contains(s));
+    match (mode, native) {
+        (None, Some(native)) => (
+            true,
+            Some(format!(
+                "output_mode=\"{native}\" is not a parameter of grep — understood as \
+                 mode=\"files\" (ranked files + counts, no lines)."
+            )),
+        ),
+        (Some(mode), Some(native)) if mode != "files" => (
+            false,
+            Some(format!(
+                "output_mode=\"{native}\" is not a parameter of grep — ignored, mode=\"{mode}\" \
+                 was given."
+            )),
+        ),
+        (mode, _) => (mode == Some("files"), None),
+    }
 }
 
 pub(super) fn format_grep(val: &Value) -> String {
@@ -891,6 +932,10 @@ pub(super) fn format_grep(val: &Value) -> String {
             )
         });
     if let Some(note) = large_notice.as_deref() {
+        cut_notices.push(note);
+    }
+    // What was understood of a native `output_mode`: same placement, so a zero keeps it.
+    if let Some(note) = val.get("output_mode_note").and_then(|v| v.as_str()) {
         cut_notices.push(note);
     }
 
@@ -3069,13 +3114,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn grep_output_mode_content_is_the_default_and_any_other_value_is_refused() {
+    async fn grep_output_mode_content_is_the_default_and_the_per_file_shapes_mean_mode_files() {
         // 4,396 of 4,693 `output_mode` uses in the sweep were "content" — the default,
-        // so ignoring it is correct and refusing it would break the common call. The
-        // other values ask for a different shape (`files_with_matches`, `count`) that
-        // was silently ignored; they are refused with the spelling that works.
+        // so ignoring it is correct. `files_with_matches`, `files` and `count` ask for
+        // the per-file shape, which is `mode="files"`: grep does that and says so.
         let dir = tempdir().unwrap();
-        std::fs::write(dir.path().join("a.txt"), "NEEDLE\n").unwrap();
+        std::fs::write(dir.path().join("a.txt"), "NEEDLE\nNEEDLE\n").unwrap();
         let ctx = rooted_ctx(dir.path()).await;
         for ok in ["content", "lines"] {
             Grep.call(
@@ -3085,21 +3129,56 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("output_mode={ok} is the default shape: {e}"));
         }
-        for bad in ["files_with_matches", "files", "count"] {
-            let err = Grep
+        for files in ["files_with_matches", "files", "count"] {
+            let r = Grep
                 .call(
-                    json!({ "pattern": "NEEDLE", "path": dir.path().to_str().unwrap(), "output_mode": bad }),
+                    json!({ "pattern": "NEEDLE", "path": dir.path().to_str().unwrap(), "output_mode": files }),
                     &ctx,
                 )
                 .await
-                .expect_err("a different output shape cannot be silently ignored");
-            let rec = err.downcast_ref::<RecoverableError>().expect("recoverable");
-            let text = format!("{rec:?}");
+                .unwrap_or_else(|e| panic!("output_mode={files} means mode=\"files\": {e}"));
+            assert_eq!(
+                r["files_count"].as_u64(),
+                Some(1),
+                "{files}: the files shape: {r}"
+            );
             assert!(
-                text.contains("output_mode") && text.contains("mode"),
-                "names the key and the working spelling: {text}"
+                r.get("file_groups").is_none(),
+                "{files}: no line content: {r}"
+            );
+            let text = format_grep(&r);
+            assert!(
+                text.contains("output_mode") && text.contains("mode=\"files\""),
+                "{files}: says what it understood: {text}"
             );
         }
+        // An explicit `mode` is the caller's own spelling and wins; the note names the key.
+        let r = Grep
+            .call(
+                json!({ "pattern": "NEEDLE", "path": dir.path().to_str().unwrap(), "mode": "lines", "output_mode": "count" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(r.get("file_groups").is_some(), "explicit mode wins: {r}");
+        assert!(
+            format_grep(&r).contains("output_mode"),
+            "the ignored key is named"
+        );
+        // A value that names no known shape is still refused.
+        let err = Grep
+            .call(
+                json!({ "pattern": "NEEDLE", "path": dir.path().to_str().unwrap(), "output_mode": "json" }),
+                &ctx,
+            )
+            .await
+            .expect_err("an unknown output shape cannot be guessed");
+        let rec = err.downcast_ref::<RecoverableError>().expect("recoverable");
+        let text = format!("{rec:?}");
+        assert!(
+            text.contains("output_mode") && text.contains("mode"),
+            "names the key and the working spelling: {text}"
+        );
     }
 
     #[tokio::test]

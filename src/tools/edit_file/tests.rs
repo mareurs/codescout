@@ -7811,6 +7811,27 @@ fn a_missing_edit_target_names_the_path_and_absolves_the_ack_handle() {
     );
 }
 
+/// An edit target that is missing but has a neighbour (a file that became a directory) names the
+/// neighbour, as `read_file` does: one call corrects the path.
+#[test]
+fn a_missing_edit_target_names_the_neighbour_that_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("run_command")).unwrap();
+    let missing = dir.path().join("run_command.rs");
+
+    let err =
+        super::read_edit_target(&missing, "run_command.rs").expect_err("a missing file must error");
+    let rec = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .expect("recoverable");
+    let text = format!("{rec:?}");
+
+    assert!(
+        text.contains("run_command/"),
+        "the hint must name the directory that exists; got: {text}"
+    );
+}
+
 /// A read failure that is NOT a missing file keeps its own cause and still names the
 /// path. Guards against collapsing every io error into "no file here".
 #[test]
