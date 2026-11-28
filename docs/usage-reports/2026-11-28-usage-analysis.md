@@ -113,3 +113,9 @@ Daily slow-cargo hours: 5–15 h until 11-21, then 27.9 h (11-22), 28.0 h (11-24
 4. `grep` with `output_mode` grew from 21 to at least 76 rows: agents still guess the native name.
 5. `semantic_search` is nearly unused (107 calls); `call_graph` and `references` are slow (13 s and 6 s avg) and `call_graph` timed out 6 times.
 6. Improved: `run_command` shell-on-source refusals and the overall recoverable rate.
+
+## Update, same day (after the 12 h measurement)
+
+The 12 h report (`2026-11-28-usage-analysis-12h.md`) shows that findings 2 and 3 describe old code. Commits `f4d04ddac`, `8cd438132` and `99c43a10b` removed the guards behind them on 2026-11-26 and 2026-11-27, and no row follows those commits. Read the counts of findings 2 and 3 as history, not as a trend ("growing").
+
+The 25 `end_line` without `start_line` refusals (case I-6 of the 2026-05-27 report) are fixed on `experiments` by `e5ca4843d`. The repair is silent, as for `offset` and `limit`. The measure after one week is the residual `2026-11-28-measure-read-file-end-line-alone-refusals-one-week-after-the` (`revisit_by` 2026-12-05).
