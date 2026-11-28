@@ -91,7 +91,7 @@ pub fn served(root: &Path, dir: &str, template: Option<&str>) -> Option<Served> 
 /// The box's readme body with the `## ` sections of its template that the box lacks added after it,
 /// in the template's order. A heading matches trimmed and case-insensitive. A box section with a
 /// matching heading and an empty body drops the template's section: the open view prints neither.
-/// `## Entry template` is never inherited. The template's intro is not inherited. A box that
+/// `## Entry template` is never inherited, and the box's own one prints last. The template's intro is not inherited. A box that
 /// inherits and drops nothing comes back as written.
 pub fn compose(box_body: &str, template_body: &str) -> String {
     let own = split_sections(box_body);
@@ -123,13 +123,21 @@ pub fn compose(box_body: &str, template_body: &str) -> String {
     if !own.intro.is_empty() {
         parts.push(&own.intro);
     }
+    let is_skeleton = |s: &Section| key(&s.heading) == entry_template;
     parts.extend(
         own.sections
             .iter()
-            .filter(|s| !drops(s))
+            .filter(|s| !drops(s) && !is_skeleton(s))
             .map(|s| s.text.as_str()),
     );
     parts.extend(inherited.iter().map(|s| s.text.as_str()));
+    // The skeleton closes the view, as it closes the template: the rules come before it.
+    parts.extend(
+        own.sections
+            .iter()
+            .filter(|s| is_skeleton(s))
+            .map(|s| s.text.as_str()),
+    );
     format!("{}\n", parts.join("\n\n"))
 }
 
@@ -395,6 +403,16 @@ mod tests {
             out,
             "# B\nintro\n\n## Rules\nmine\n\n## Extra\n```\n## Not a section\n```\nend\n"
         );
+    }
+
+    #[test]
+    fn the_entry_template_prints_after_the_inherited_rules() {
+        let opened = compose("# B\n\n## Entry template\nMine.\n", TEMPLATE);
+        let rules = opened.find("## Rules").expect("the rules are inherited");
+        let skeleton = opened
+            .find("## Entry template")
+            .expect("the box keeps its own");
+        assert!(rules < skeleton, "the skeleton closes the view: {opened}");
     }
 
     #[test]

@@ -322,7 +322,7 @@ fn own_body(template_body: &str) -> String {
         sections
             .sections
             .into_iter()
-            .filter(|s| s.heading_line == "## Entry template")
+            .filter(|s| s.heading.trim().eq_ignore_ascii_case("Entry template"))
             .map(|s| s.text),
     );
     format!("{}\n", parts.join("\n\n"))
@@ -1724,6 +1724,13 @@ mod tests {
             body.contains("## Statuses"),
             "a name cannot find it later: {body}"
         );
+    }
+
+    #[test]
+    fn own_body_matches_the_entry_template_heading_as_compose_does() {
+        let body = own_body("# T\n\n## Rules\nr\n\n## entry template \nSkeleton.\n");
+        assert!(body.contains("Skeleton."), "{body}");
+        assert!(!body.contains("## Rules"), "{body}");
     }
 
     #[test]

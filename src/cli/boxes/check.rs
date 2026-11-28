@@ -463,12 +463,18 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .as_ref()
         .map(|(name, bytes)| format!(" ({bytes} from template {name})"))
         .unwrap_or_default();
+    // Cutting the box's own text may not be enough: an inheriting box can also drop a section.
+    let remedy = if f.readme_inherited.is_some() {
+        ", or drop a section of the template with an empty `## <heading>`"
+    } else {
+        ""
+    };
     let over_budget: Vec<String> = f
         .readme_over_budget
         .iter()
         .map(|bytes| {
             format!(
-                "{}: the body is {bytes} bytes{from}, above the limit of {README_BODY_BUDGET} bytes (the bytes after the frontmatter, untrimmed); cut the readme body to {README_BODY_BUDGET} bytes",
+                "{}: the body is {bytes} bytes{from}, above the limit of {README_BODY_BUDGET} bytes (the bytes after the frontmatter, untrimmed); cut the readme body to {README_BODY_BUDGET} bytes{remedy}",
                 f.readme_path
             )
         })
@@ -896,6 +902,10 @@ mod tests {
                 "bytes ({bytes} from template issues), above the limit of 3000 bytes"
             )),
             "{text}"
+        );
+        assert!(
+            text.contains("or drop a section of the template with an empty `## <heading>`"),
+            "an inheriting box needs the remedy that works for it: {text}"
         );
     }
 
