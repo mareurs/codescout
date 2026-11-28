@@ -3,7 +3,7 @@
 Population searched
 - .codescout/usage.db tool_calls: 94,686 rows, 2026-10-05 19:16 to 2026-11-04 19:16. 3,331 non-success rows.
 - Transcripts: top-level `*.jsonl` of ~/.claude*/projects/-home-marius-work-claude-codescout (213 files over the 4 profiles; mtimes 2026-08-27..2026-11-04 for ~/.claude). Subagent transcripts (subdirs) NOT scanned, so hook-delivery counts are undercounts.
-- Trackers read: friction-deep-dive-2026-10 (G2,G3,G4,G9, cross-cutting), codescout-usage-frictions [[codescout-usage-frictions:U-50]], [[codescout-usage-frictions:U-52]], codescout-usage-hookify headings/status, tool-usage-patterns [[2026-11-25-t-27-grep-n-on-a-tool-buffer-numbers-the-buffer-not-the:T-27]], [[2026-11-25-t-34-a-chained-run-command-reports-the-echo-s-exit-code-not:T-34]].
+- Trackers read: friction-deep-dive-2026-10 (G2,G3,G4,G9, cross-cutting), codescout-usage-frictions [[pika-pika:U-50]], [[pika-pika:U-52]], codescout-usage-hookify headings/status, tool-usage-patterns [[2026-11-25-t-27-grep-n-on-a-tool-buffer-numbers-the-buffer-not-the:T-27]], [[2026-11-25-t-34-a-chained-run-command-reports-the-echo-s-exit-code-not:T-34]].
 - NOT searched: skill-frictions.md, 2026-08-15-tool-usage-investigation.md, memories infra/friction-measurement and gotchas; native-tool calls (invisible to usage.db); wrong-edit / edit-then-test-failure chains; Codex/other-harness sessions.
 - Scripts written (scratchpad): mine_retry.py, mine_pnf*.py, mine_wt*.py, mine_poll*.py, mine_dup*.py, mine_il1.py, mine_zero.py, mine_sess.py, mine_grepn.py, hintcount.py, bashhint*.py.
 

@@ -104,7 +104,7 @@ The triplication is correctly layered; the failure mode I worried about (drift b
 
 **Note on observability:** the slip would have been invisible to the user without the BLOCKED error message in the tool result. There is no separate "Iron Law violation log" surface — the gate's deny path doubles as the observability mechanism. If the deny message were silent (e.g. swallowed by an auto-retry), this U-16 entry would not exist.
 
-**Archived:** 2026-05-24 (Q2 pilot pass). Category: substrate-caught (no code fix required, [[codescout-usage-frictions:U-18]] carries the unresolved reflex thread forward).
+**Archived:** 2026-05-24 (Q2 pilot pass). Category: substrate-caught (no code fix required, [[pika-pika:U-18]] carries the unresolved reflex thread forward).
 
 ---
 
@@ -1236,7 +1236,7 @@ Case 3 is the most instructive: the pipe sat on `git push`, whose output is two 
 regardless. The trimmer bought nothing at all; it was reflex, not intent.
 
 **Cost:** 3 more wasted round-trips (7 total this session). Each is a full
-re-transmission of a long compound command — see [[codescout-usage-frictions:U-29]] for that family.
+re-transmission of a long compound command — see [[pika-pika:U-29]] for that family.
 
 **Status:** fixed-verified 2026-11-02 for the reported shape — a foreground pipe that ends in a terminal filter now runs and keeps the left side's output as `unfiltered_output` (`2c3badfc6`; later refinements not traced). `echo hi | tail -1` and a `git log | tail -3` succeeded. A pipe followed by `;`, `&&`, `||` or a newline, and `run_in_background`, are still refused. Earlier status: open. Escalates U-30's priority rather than duplicating it: the recurrence
 now spans a within-session write-up, so "the operator will remember" is falsified as a
@@ -1600,7 +1600,7 @@ One flat alternation, no limiter check and no bounded set. It lists `ls`, `cat`,
 
 So the false-positive surface is not one command — it is every bounded-LHS pipe the Iron Law deliberately carves out. Measured this session: 3 warnings on 3 legal pipes, 0 true positives.
 
-**Why it matters more than noise.** It is the same failure [[codescout-usage-frictions:U-41]] names for `snapshot_stale`: an advisory that fires on correct behavior trains the reader to skip it, and IL3's true positives (a piped `cargo test`) are the ones worth catching. It is also the shape of U-22 — an IL3 detector false positive — recurring in the sibling implementation rather than the same one, which is the tell that the rule is duplicated rather than shared: the server has the predicate with its carve-outs, the hook has a hand-copied approximation, and only one of them was updated.
+**Why it matters more than noise.** It is the same failure [[pika-pika:U-41]] names for `snapshot_stale`: an advisory that fires on correct behavior trains the reader to skip it, and IL3's true positives (a piped `cargo test`) are the ones worth catching. It is also the shape of U-22 — an IL3 detector false positive — recurring in the sibling implementation rather than the same one, which is the tell that the rule is duplicated rather than shared: the server has the predicate with its carve-outs, the hook has a hand-copied approximation, and only one of them was updated.
 
 **Cost:** noise on every legal bounded pipe, plus the second-order cost of a self-contradicting message — a reader who trusts the warning over the adjacent text will rewrite working commands into two-call buffer round-trips for no reason.
 
