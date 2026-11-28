@@ -52,7 +52,7 @@ use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve as address_of};
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
-use crate::librarian::lifecycle::schema::{CollectionSchema, StatusClass};
+use crate::librarian::lifecycle::schema::{CollectionSchema, FileContract, StatusClass};
 use crate::memory::intent::boxes::{
     box_close_with, box_rewrite, file_entry, linked_worktree, DocDoor, LinkedWorktree,
     LiveDuplicate, NewBoxEntry,
@@ -574,12 +574,23 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
 /// The files of the entry as the contract counts them once they stand under the target: each by its
 /// name below `files/<key>/` or `.hidden/<key>/`, its bytes read where they are now. The hash file is
 /// not one of them: the lines of the hidden ones come from the files.
-fn moved_files_as_planned(root: &Path, from_dir: &str, files: &[EntryFile]) -> Vec<PlannedFile> {
+fn moved_files_as_planned(
+    root: &Path,
+    from_dir: &str,
+    files: &[EntryFile],
+    contract: Option<&FileContract>,
+) -> Vec<PlannedFile> {
     files
         .iter()
         .filter_map(|f| {
             let name = f.rel.split_once('/')?.1.split_once('/')?.1;
             if name == crate::librarian::lifecycle::hashes::HASH_FILE {
+                return None;
+            }
+            // Only the side the contract names counts, as in the pre-flight (`evaluate` reads that
+            // side alone): a copy of the name on the other side is a matter of `check`, and must not
+            // become a planned file of the wrong state.
+            if contract.is_some_and(|c| f.hidden != c.hidden.iter().any(|h| h == name)) {
                 return None;
             }
             Some(PlannedFile {
@@ -784,7 +795,12 @@ async fn deliver(
     let (mut moved, mut stale) = (Vec::new(), Vec::new());
     let mut stay = Vec::new();
     // The files that move with the entry still count for the contract at the close.
-    let planned = moved_files_as_planned(root, parent_of(&source.rel), &files);
+    let planned = moved_files_as_planned(
+        root,
+        parent_of(&source.rel),
+        &files,
+        source.schema.files.get(&source.kind),
+    );
     match &placed {
         Placed::Entry {
             box_key,
@@ -1809,6 +1825,28 @@ mod tests {
         assert_eq!(
             text_of(&r, &format!("{T_DIR}/.hidden/{NEW_KEY}/b.pdf")),
             "b.pdf"
+        );
+        assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+    }
+
+    /// `evaluate` reads the side of a file that the contract names. A stray copy of a committed name
+    /// below `.hidden/` is `check`'s matter: the pre-flight passes it, and so must the close.
+    // mutation: plan both copies of a name, whatever side the contract names.
+    #[tokio::test]
+    async fn promote_of_a_source_with_a_stray_hidden_copy_of_a_committed_file_is_not_refused_at_the_close(
+    ) {
+        let r = boxes();
+        contract_readme_s(&r, "a.py", "");
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &["a.py"], &["a.py"]);
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
         );
         assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
     }

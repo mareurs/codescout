@@ -854,8 +854,8 @@ pub(super) fn refuse(message: impl Into<String>, hint: impl Into<String>) -> any
 
 /// The file contract of the readme, asked where an entry is put in a status: a move into a status the
 /// contract of its kind binds is made only on an entry that holds the files it requires, the files
-/// `planned` counted (the command line's `--attach`; the memory route and `promote` plan none). The
-/// caller asks only when the status moves.
+/// `planned` counted (the command line's `--attach`; `promote`, the files it moved to the target; the
+/// memory route plans none). The caller asks only when the status moves.
 fn gate_move(
     door: &dyn DocDoor,
     bx: &BoxInfo,
