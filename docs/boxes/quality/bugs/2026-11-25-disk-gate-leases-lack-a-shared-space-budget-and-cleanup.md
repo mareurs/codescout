@@ -1,10 +1,11 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: Disk gate leases lack a shared space budget and cleanup under pressure
 anchors:
 - scripts/slot-pool.sh#lease_gate_target sha256:52fed62adbcdcc4498fb3a9dd7b07e223663b3a45a159cbb44dfa2c59c11fe40
 - scripts/slot-pool.sh#slot_tend sha256:64e1a079ed77bf66856fa2b0d410cb5886fa559283ea13295d34bac510cd920b
+closed: 2026-11-28
 created: 2026-11-25
 entry_kind: bug
 last_observed: 2026-11-25
@@ -12,13 +13,14 @@ log:
 - '2026-11-25 open created codescout:anonymous'
 - '2026-11-25 edited:unverified codescout:cfeaf372-e775-42c9-b3a4-8570ae02097f'
 - '2026-11-26 open -> landed codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
+- '2026-11-28 landed -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 related:
 - e7442516ad9fa057
 - '503fa887ab0ec144'
 - '1a6ad4aa9d098477'
 - db0811b084ccb409
 severity: high
-status_since: 2026-11-26
+status_since: 2026-11-28
 unverified: The rule has not run on a real disk under concurrent builds; the defaults (128 GiB budget, 32 GiB per cold build) come from a replay of gate-pool.log, with logical sizes.
 ---
 
@@ -119,3 +121,7 @@ Not done, each one still open:
 - No floor on `df` free space. The replay shows a floor would have acted only on 21 and 22 Nov (disk at 96%), never on 25 Nov.
 - Largest-first reclaim order is not pinned by a test: every AC case has one candidate.
 - Nothing was run on a real disk under pressure. Read `disk_refused` events in `gate-pool.log` and `df` during the next build wave, and tune the two defaults from them.
+
+## Closed
+
+b5a4df53b added disk_budget_admit (scripts/slot-pool.sh:727, called from lease_gate_target at :858): a shared pool budget with largest-first reclaim and refusal; tests/gate-slot.sh AC0-AC7 cover it. Residual gaps are filed as 2026-11-26-disk-gate-budget-leaves-four-gaps-no-burst-reclaim-at.

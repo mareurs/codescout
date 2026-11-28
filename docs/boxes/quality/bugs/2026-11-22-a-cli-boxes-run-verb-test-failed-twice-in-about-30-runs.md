@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: a cli::boxes::run_verb test failed twice in about 30 runs, probably Text file busy after a stub script is written and executed in a multi-threaded test process
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-status_since: 2026-11-22
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 ## Summary
@@ -53,3 +55,7 @@ Catch it: run the `cli::boxes::run_verb` tests in a loop after a forced recompil
 ## References
 - `src/cli/boxes/run_verb.rs` (`stub()`, the tests named above)
 - Bug `768aba4b6416840c` (archived), whose fix branch saw the failures
+
+## Closed
+
+Fixed in ea671d6c8 (patch-id cfc6d77fd409) on experiments, reviewed by an Opus reviewer and green in the gate: Verified the defect: launch() in src/cli/boxes/run_verb.rs spawned the stub once and failed on ETXTBSY, and the bug entry records the panic at run_verb.rs:995:77. Added spawn_when_not_busy(), which retries Command::spawn up to 50 times, 20 ms apart, while the error kind is ExecutableFileBusy. After 

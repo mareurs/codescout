@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: Agents pass a sibling tool's parameter name
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-11
 friction_kind: param-confusion
+log:
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: edit_code, edit_file, grep, doc
 ---
 
@@ -26,3 +29,7 @@ Agents pass the parameter name of a sibling tool, 143 rows in all. `edit_code`: 
 **Detail:** [agents-pass-a-sibling-tools-parameter-name.md](../../../trackers/frictions/agents-pass-a-sibling-tools-parameter-name.md)
 
 **Index row:** | FR-11 | 2026-11-11 | low | param-confusion | edit_code, edit_file, grep, doc | open | **Agents pass a sibling tool's parameter name** — 143 rows across four tools; recovery is quick |
+
+## Closed
+
+Fixed in ded710c7d (patch-id c6571573c3d2), 1604964f5 (patch-id 86bf1685e510) on experiments, reviewed by an Opus reviewer and green in the gate: Added the buffer-refusal test the reviewer asked for, added the zero-match note test, and made an out-of-enum mode value stop outranking a per-file output_mode. In resolve_output_mode, only mode "lines" or "files" now wins. So mode="count" with output_mode="files" is understood as mode="files", and 

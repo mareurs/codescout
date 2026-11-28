@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: provenance keeps the old status without a word when the box readme is not in the catalog
 anchors:
 - '.codescout/box/scripts/quality/bugs/provenance.py sha256:a8f3dd98dd1fab8ad55bed8ecb025c9e62b6a0314d6d6694623b42cc3fcd013f'
+closed: 2026-11-28
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 open -> landed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
-status_since: 2026-11-26
+- '2026-11-28 landed -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** `provenance` moves an `open` entry to `landed` only when `declared_statuses()` finds the collection readme in the catalog and the readme declares `landed: open`. When the readme is not in the catalog, `declared_statuses()` returns `{}`, the move is skipped, and the verb prints only the entry key. The agent sees no sign that the status stayed `open`.
@@ -30,3 +32,7 @@ status_since: 2026-11-26
 
 - **SHA:** `bd4cc5e74a6076958533fe20d7afda0535bd4ebb` (`experiments`)
 - **patch-id:** `9de295100d01218f118bcf41433e483348682853`
+
+## Closed
+
+Fixed in bd4cc5e74 (patch-id 9de295100d01): write_provenance names the unchecked case with NOT_CHECKED (provenance.py:40, :277-284), and test_provenance.py pins the exact output.

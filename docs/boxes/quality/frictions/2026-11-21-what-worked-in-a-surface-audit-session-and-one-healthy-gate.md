@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: wontfix
 title: What worked in a surface-audit session, and one healthy gate (keep these; do not rank them as frictions)
+closed: 2026-11-28
 created: 2026-11-21
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-21 inbox created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-28 inbox -> wontfix codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 150acfa9-7af0-461a-b307-7948c276939a
 severity: low
-status_since: 2026-11-21
+status_since: 2026-11-28
 tool: run_command
 ---
 
@@ -40,3 +42,7 @@ tool: run_command
 ## Evidence (auto)
 
 - row 388704 · run_command · il3_pipe_to_trimmer · 2026-11-21 09:22:55.471 · IL3 violation — piped `git ls-files --others --exclude-standard . | grep -v / | head -200 | xargs stat -c '%y' | cut -c1-13 | sort | uniq -c` to a log-trimmer, and the capture cannot be spliced into t
+
+## Closed
+
+The entry says itself that it is not a friction by the admission rules ('Close it not-a-friction after reading'). It records what worked, and the body names no failing call. Close as not-a-friction, not as already fixed.

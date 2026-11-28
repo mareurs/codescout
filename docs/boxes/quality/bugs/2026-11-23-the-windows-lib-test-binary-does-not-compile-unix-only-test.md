@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'the Windows lib test binary does not compile: unix-only test code without cfg(unix) in 5 files, plus a missing test_env and three unused-import or mut lints'
+closed: 2026-11-28
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-23
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** `cargo clippy --all-targets` for the Windows target fails, so the Windows `test` lane (`.github/workflows/ci.yml:399`) and the Windows clippy lane (`ci.yml:749`, `build-windows.sh clippy --all-targets`) cannot build the lib test binary. The Linux gate cannot see this. Every developer whose change is checked by those CI lanes is affected.
@@ -27,3 +29,7 @@ status_since: 2026-11-23
 **Tests added:** None.
 
 **Resume:** Check whether CI on experiments shows the Windows lanes red. Then gate the sites above and rerun `scripts/build-windows.sh clippy --all-targets -- -D warnings` until it exits 0.
+
+## Closed
+
+Fixed in b2a8abd12 (patch-id 46a2ab5d3aad) on experiments, reviewed by an Opus reviewer and green in the gate: Fixed the Windows lib test binary compile failure. The measured red was `scripts/build-windows.sh clippy --all-targets -- -D warnings` at exit 101 with 18 lib-test errors plus 1 lib error. The fix is cfg(unix) gating. I gated the symlink and permission tests in at_commit, batch, root, write, write_t

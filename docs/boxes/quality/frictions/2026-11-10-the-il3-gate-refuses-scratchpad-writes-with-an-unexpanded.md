@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: The `il3` gate refuses scratchpad writes with an unexpanded `$VAR` path
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-15
 friction_kind: gate-too-strict
+log:
+- '2026-11-28 open -> wontfix codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: run_command
 ---
 
@@ -26,3 +29,7 @@ The `il3_shell_on_source` gate refuses scratchpad writes whose path starts with 
 **Detail:** [il3-gate-refuses-scratchpad-writes-with-an-unexpanded-variable-path.md](../../../trackers/frictions/il3-gate-refuses-scratchpad-writes-with-an-unexpanded-variable-path.md)
 
 **Index row:** | FR-15 | 2026-11-11 | low | gate-too-strict | run_command | open | **The `il3` gate refuses scratchpad writes with an unexpanded `$VAR` path** — 96 rows; possible regression of a fixed bug |
+
+## Closed
+
+0e1073e13 gives a clause that only writes an unresolved path write advice (path_security.rs ~3306-3320, tests at ~5465-5510). The refusal itself is by design. Since 7ef24477e the default CODESCOUT_GUARDS mode is permissive (GuardMode::from_env_value(None) is Permissive; inner.rs:679 runs the source-file shell block only under Strict), so `cat > $S/f <<EOF` is not refused by default. Under strict the refusal stays, with the corrected advice.

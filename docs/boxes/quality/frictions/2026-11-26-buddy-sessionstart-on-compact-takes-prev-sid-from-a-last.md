@@ -1,19 +1,21 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: buddy SessionStart on compact takes prev_sid from a last-writer pointer, so it names a peer session although the session id does not change on compact
 tags:
 - buddy
 - compaction
 - session-id
+closed: 2026-11-28
 created: 2026-11-26
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-26 inbox created codescout:9e5f6732-9d0f-44f4-b520-802d438dc2c4'
+- '2026-11-28 inbox -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 9e5f6732-9d0f-44f4-b520-802d438dc2c4
 severity: med
-status_since: 2026-11-26
+status_since: 2026-11-28
 tool: SessionStart:compact hook
 ---
 
@@ -32,3 +34,7 @@ tool: SessionStart:compact hook
 **Worth keeping:** the recon skill already warns that `.current_session_id` is last-writer and can name a peer; the SessionStart handler does not follow that rule.
 
 **Fix landed:** claude-plugins:917a815 (patch-id 2cea81f63487) — on source=compact the previous session is the event's own session id. Tested by a new python test (peer in the pointer: notice names own specialist, parent_sid stays empty, peer state untouched) and by an end-to-end dispatcher run in a temp project. Not changed: resume and fork still read BUDDY_PREV_SID, where a peer can also be named when sessions resume concurrently (not measured). The shell test that covers the compact path does not run (see the bug filed in claude-plugins on 2026-11-26).
+
+## Closed
+
+claude-plugins:917a815 (on main) sets prev_sid = incoming_sid on source == compact (buddy/scripts/hook_helpers.py:338), so neither parent_sid, the dismissal notice nor the from= marker names a peer.

@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: '`edit_code` still uses the target-blind worktree guard'
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-6
 friction_kind: gate-too-strict
+log:
+- '2026-11-28 open -> wontfix codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: edit_code
 ---
 
@@ -26,3 +29,7 @@ tool: edit_code
 **Detail:** [edit-code-worktree-guard-ignores-the-write-target.md](../../../trackers/frictions/edit-code-worktree-guard-ignores-the-write-target.md)
 
 **Index row:** | FR-6 | 2026-11-11 | med | gate-too-strict | edit_code | open | **`edit_code` still uses the target-blind worktree guard** — edit_code.rs:239; the 2026-10-26 fix reached three of four write tools |
+
+## Closed
+
+The guard is gone. 99c43a10b (2026-11-27, ancestor of HEAD) removed guard_worktree_write, guard_worktree_write_for_target and the ack handle, and edit_code.rs no longer calls any worktree guard. 824ecf61c had made it target-aware earlier. No producer of worktree_activate_required remains in src except the usage/db.rs history classifier.

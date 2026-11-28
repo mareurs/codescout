@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The project-activation-bootstrap guide queries the catalog for bugs, which a repository with a bugs box no longer answers
+closed: 2026-11-28
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:ce0a6936-5650-4ce2-bd20-10d01f955692'
-status_since: 2026-11-24
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** `get_guide("project-activation-bootstrap")` tells an agent to find the known bugs with `doc(action="find", kind="bug", …)`. A repository that keeps its bugs in a `docs/boxes/quality/bugs` box has no catalog rows of kind `bug` that are live, so the query answers nothing. The agent concludes that no bug is open and files a known bug again.
@@ -27,3 +29,7 @@ status_since: 2026-11-24
 **Tests added:** None. A test should render the guide for a project with and without `docs/boxes/quality/bugs/readme.md` and pin which query it holds.
 
 **Resume:** Decide whether the guide may be generated per project. If it may not, put both queries in the text. Then check `scripting.md:13`.
+
+## Closed
+
+Commit a330b79e2: the project-activation-bootstrap guide sends bug and tracking work to `codescout box` and `codescout box find`. The test the_openers_send_tracking_work_to_boxes (src/prompts/mod.rs:~2045) bans `kind="bug"` in the guide.

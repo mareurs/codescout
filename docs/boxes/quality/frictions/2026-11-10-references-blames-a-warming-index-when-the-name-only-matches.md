@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: '`references` blames a warming index when the name only matches same-named locals'
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-1
 friction_kind: misleading-output
+log:
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: references
 ---
 
@@ -28,3 +31,7 @@ tool: references
 **Detail:** [references-zero-warning-blames-a-warming-index.md](../../../trackers/frictions/references-zero-warning-blames-a-warming-index.md)
 
 **Index row:** | FR-1 | 2026-11-11 | med | misleading-output | references | open | **`references` blames a warming index when the name only matches same-named locals** — warning text at references.rs:493 |
+
+## Closed
+
+5d0ee2421 (an ancestor of HEAD) rewrote the zero-with-scan-hits warning at src/tools/symbol/references.rs:497 so it names both explanations and no longer asserts a warming index. Test the_zero_with_scan_hits_warning_does_not_assert_a_warming_index pins it.

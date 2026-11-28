@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'tests/gate-slot.sh leaves its temp dir behind with only gate-pool.log in it, and cleanup prints ''rm: cannot remove ... Directory not empty'''
 anchors:
 - tests/gate-slot.sh sha256:0ba1e585fe54c8660a7ec34ca8b901deb53678278db1b3970c5a13cf53f4be62
+closed: 2026-11-28
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:cfeaf372-e775-42c9-b3a4-8570ae02097f'
-status_since: 2026-11-25
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 ## Summary
@@ -48,3 +50,7 @@ None.
 ## Resume
 
 Confirm the hypothesis: list the processes that hold `$WORK/gate-pool.log` open just before `cleanup` runs (`fuser` or `lsof`). Then choose a fix and add a check that no `gate-slot-*` directory remains after a suite run.
+
+## Closed
+
+Fixed in 2491e6295 (patch-id b290f7699731) on experiments, reviewed by an Opus reviewer and green in the gate: Root cause verified: the detached gate_pool_log.py lease watcher appends an `end` line up to ~1 s after its leader ends, and append() does mkdir(parents) plus O_CREAT. So when the suite's cleanup runs while a watcher is alive, the watcher recreates the removed $WORK (mode 755, only gate-pool.log ins

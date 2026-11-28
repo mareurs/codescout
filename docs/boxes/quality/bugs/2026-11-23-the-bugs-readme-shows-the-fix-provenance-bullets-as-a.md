@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: the bugs readme shows the fix provenance bullets as a template and the core parser reads only backticked values, so 13 of 31 entries with a SHA bullet hold a bare pair that the parser does not see
+closed: 2026-11-28
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
-status_since: 2026-11-23
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** an agent that writes the `## Fix provenance` bullets by hand from the bugs readme writes bare values, and the core parser `structured_fix_pointers` (src/librarian/tools/doctor.rs) reads only values in backticks. Affects every entry closed `fixed` or `mitigated` with a hand-written pair.
@@ -24,3 +26,7 @@ status_since: 2026-11-23
 **Tests added:** none.
 
 **Resume:** run the consumers once on an entry with a bare pair (close it as fixed with the core, try `box end` on a throwaway box) and read what each says; then pick option 1 or 2 with the operator. The 13 entries stay as written until then; `codescout box bugs provenance` keeps a bare pair as written and refuses to drop it.
+
+## Closed
+
+Fixed in e131e9c1c (patch-id f6db0aaf81a2), a8f05328d (patch-id b129e230b453) on experiments, reviewed by an Opus reviewer and green in the gate: Reworked structured_fix_pointers in src/librarian/tools/doctor.rs. pointer_value now reads a bare <repo>:<hex> cross-repo pointer, and a backticked value counts only when it leads the field. A prose-then-code line such as 'none (`experiments`)' no longer yields a bogus pointer. The hex-check gap is 

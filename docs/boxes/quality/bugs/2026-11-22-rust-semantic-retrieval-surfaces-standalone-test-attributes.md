@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: Rust semantic retrieval surfaces standalone test attributes as entire chunks
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-26 investigating -> landed codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
+- '2026-11-28 landed -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 related:
 - c157bac9ef052351
 severity: medium
-status_since: 2026-11-26
+status_since: 2026-11-28
 unverified: 'Minimal unrelated Rust repro now produces2standalone #[test] chunks among6stored chunks with source unchanged and owned cleanup. Current-main AST file is byte-identical to e6f07e9a6 by git diff, but current-main runtime and retrieval/repair effects remain untested.'
 ---
 
@@ -85,3 +87,7 @@ Source read after the repro: nodes_to_chunks emits any nonblank inter-declaratio
 Fix landed in `0f824f852` (2026-11-26): `trailing_attribute_run` (`src/embed/ast_chunker.rs:634`) keeps a Rust outer attribute in the chunk of the declaration it decorates. Tests `rust_attribute_stays_with_the_declaration_it_decorates` and `rust_multiline_attribute_stays_with_the_declaration` pass: `scripts/with-slot.sh cargo test --lib --no-default-features ast_chunker` on HEAD 39018094c gave 76 passed, 0 failed. Not verified: a reindex of a real project. A pre-fix index of this repository (`.codescout/embeddings/codescout.db`, built 2026-09-14) holds 103 of 71980 chunks whose content is only `#[test]`, `#[tokio::test]` or `#[cfg(test)]`. Count the same after a reindex to close this entry. The ranking question (why the broad query ranks such chunks first) is not tested.
 
 Original resume: locate the frozen e6f07e9a6 chunk-generation path; reproduce the attribute-only chunk creation on a minimal Rust file before changing a filter or policy. Keep complete probe evidence and distinguish stored chunk boundaries from ranking behavior and model outcomes.
+
+## Closed
+
+0f824f852 added trailing_attribute_run (src/embed/ast_chunker.rs:634, used at :719 for rust) so an outer attribute stays in the chunk of the declaration it decorates; cd383fe85 added gap_has_meaning (:668) to drop punctuation-only gap chunks. Tests pin both.

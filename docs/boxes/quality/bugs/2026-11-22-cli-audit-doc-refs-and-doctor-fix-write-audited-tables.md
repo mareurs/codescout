@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: CLI `audit-doc-refs` and `doctor --fix` write audited tables without an audit verb
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-28
 unverified: 'doctor --fix was read, not run: the DELETE paths of run_fix were not executed against a scratch catalog. audit-doc-refs was run (see Evidence).'
 ---
 
@@ -63,3 +65,7 @@ Reproduce `doctor --fix` first (scratch catalog with one artifact whose file is 
 ## References
 
 - `docs/issues/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
+
+## Closed
+
+Fixed in d1f014442 (patch-id fcb82bb57bcb), c9414d388 (patch-id a3f298d8af43) on experiments, reviewed by an Opus reviewer and green in the gate: New commit on top of 67500b6d2, not an amend. It addresses all three findings. (1) A new end-to-end test pins that the stamp lands before the audit writes. The test reads the tracker's artifact insert in catalog_audit and expects exactly one row with verb librarian.audit_doc_refs. I saw it fail with

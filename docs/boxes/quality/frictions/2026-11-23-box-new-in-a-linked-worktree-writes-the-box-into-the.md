@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: wontfix
 title: box new in a linked worktree writes the box into the worktree, where add refuses and names the main checkout
+closed: 2026-11-28
 created: 2026-11-23
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-23 inbox created codescout:005a8613-5cd2-4c5b-8841-ce5e30f918bb'
+- '2026-11-28 inbox -> wontfix codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 005a8613-5cd2-4c5b-8841-ce5e30f918bb
 severity: low
-status_since: 2026-11-23
+status_since: 2026-11-28
 tool: box new
 ---
 
@@ -18,3 +20,7 @@ tool: box new
 **Measured:** scratch repo with a linked worktree, 2026-11-23. `box new worklog recon2 --title x` from the worktree exited 0 and left an untracked docs/ in the worktree. `box new --project <main> worklog recon ...` from the same worktree wrote the readme in the main checkout and printed `git -C <main> add ...`.
 
 **Wanted:** the same refusal as `add`, naming `codescout box new --project <main> ...`.
+
+## Closed
+
+The premise that `add` refuses in a linked worktree is gone. Since E6a-R7 a linked worktree writes its own files (card text src/cli/boxes/core.rs:158; tests in src/cli/boxes/write.rs), so `box new` writing into the worktree is consistent.

@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: A rename of a Python method inside `replace` is reported as a dropped definition
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-13
 friction_kind: misleading-output
+log:
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: edit_code
 ---
 
@@ -26,3 +29,7 @@ A rename hidden inside a `replace` body on a Python method is reported as "dropp
 **Detail:** [replace-rename-of-a-python-method-is-reported-as-a-dropped-definition.md](../../../trackers/frictions/replace-rename-of-a-python-method-is-reported-as-a-dropped-definition.md)
 
 **Index row:** | FR-13 | 2026-11-11 | med | misleading-output | edit_code | open | **A rename of a Python method inside `replace` is reported as a dropped definition** — 2 rows confirmed of 30 |
+
+## Closed
+
+Fixed in ba299e6bf (patch-id 70afc992b3b2d4dc4c3bd177475fae5060fcf7f5): corruption_verdict in src/symbol/edit.rs now returns TargetReplacedBySeveral and the refusal names the symbols and routes them to insert/rename. Python regression test at src/tools/symbol/tests.rs:8028; usage.db shows 0 replace_dropped_sibling rows on .py inputs after the fix.

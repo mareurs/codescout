@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'E7b-1 minors: shared-reason matching by string, two doc clauses, test gaps and the duplicated landing judge'
 anchors:
 - src/librarian/catalog/event_text.rs sha256:86e6b2351f9c1e0c0c327336bc1b09f87dcbe1bd8a803b15fe3d5f35c0c0cafc
+closed: 2026-11-28
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-25
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** Minor findings of plan E7b-1 (an event or link with no text home is refused), parked at the end of the branch `feat/e7b1-shared-refusals-20261125`. None changes a result today. Found by the task, final and fix-wave reviews; the SDD ledger that held them is deleted. Line numbers are as the reviewers read them, not re-verified.
@@ -45,3 +47,7 @@ Left, not re-measured except where named:
 - Item 5: `preflight_twin` repeats the check order of `twin`.
 - Item 6: the `also_mutates` clause, the `TARGET_INSTEAD` wording (`link.rs:193`), the 150-character doc line at `src/librarian/cutover/links.rs:28`, and no page documents `gate_check`.
 - Item 7.
+
+## Closed
+
+Fixed in ed08c574a (patch-id bd40690fcf8a) on experiments, reviewed by an Opus reviewer and green in the gate: Fixed item 1 of E7b-1 minors and the call-level gaps from item 4. shared_document_refusal now returns a typed SharedReason enum with Display, and refusal_on_shared matches on it, so a fourth reason fails to compile until it has advice. The reason texts are unchanged. twin_home_refusal still returns 

@@ -1,18 +1,20 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A document write on an opted-in checkout leaves .codescout/checkout.lock and its holder untracked, because activation ignores only write.lock
 anchors:
 - src/memory/mod.rs#IGNORED_AT_ACTIVATION sha256:fc5698385ff7d4c816a314290a4a855682e09ab34f2f129e8c1614d33f8752ed
 - src/agent/write_guard.rs sha256:8fd83883e6903d8e16ddea5e88f4ab52f71236f24dccea8656bc733ee285c41d
+closed: 2026-11-28
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-11-26 edited:severity codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-11-26 edited:unverified codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-26
+status_since: 2026-11-28
 unverified: end-to-end git status in a fresh repository after a first doc(create) not run; the gap is read from the code only
 ---
 
@@ -39,3 +41,7 @@ None yet.
 
 ## Resume
 Reproduce in a scratch repository (init, activate, opt in, one `doc(create)`, `git status`), then apply the fix above.
+
+## Closed
+
+Fixed in 6159ca647 (patch-id 4b49bea506c2) on experiments, reviewed by an Opus reviewer and green in the gate: All three items fixed in one commit.  1. checkout.lock: IGNORED_AT_ACTIVATION is now [&str; 8] and adds .codescout/checkout.lock and .codescout/checkout.lock.holder. The three pinning tests in src/memory/mod.rs are updated, and the loop test is the proof (both names must appear exactly once). I did 

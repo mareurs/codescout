@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: '106 of 254 unrecovered failure windows in 3 days start with a native tool that the companion hook blocks, and 140 parallel siblings get only `BLOCKED (see previous message)`'
+closed: 2026-11-28
 created: 2026-11-21
 entry_kind: friction
 friction_kind: hint-ineffective
 log:
 - '2026-11-21 inbox created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-28 inbox -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 150acfa9-7af0-461a-b307-7948c276939a
 severity: med
-status_since: 2026-11-21
+status_since: 2026-11-28
 tool: pre-tool-guard hook
 ---
 
@@ -47,3 +49,7 @@ In the 254 windows, 140 calls got only `PreToolUse:… hook error: BLOCKED (see 
 **Wanted, in order:** (1) the dispatching side: a subagent brief, or the SubagentStart context the companion already injects, names the `ToolSearch` select line, so the first call of a subagent loads the tools; (2) the redirect text of the hook names that select line when it blocks; (3) a parallel batch of blocked calls gets one refusal that lists every path of the batch with its `read_file` form.
 
 **Limits:** one project, 3 days, a period of heavy subagent-driven work. The classifier of the first failed call is a list of substrings in `count.py`; 69 windows fell in the small families, which nobody read one by one. `usage.db` cannot show this family at all: a blocked native call never reaches the MCP server.
+
+## Closed
+
+Commit f440129 in claude-plugins: the SubagentStart text carries the ONE ToolSearch select line, and the pre-tool-guard deny and its repeat pointer name the tool and how to load it. This meets Wanted (1) and (2) and the ToolSearch part of (3); the batch does not list every path.

@@ -1,7 +1,8 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: Box commit refusal records can lose the failing hook and repair details
+closed: 2026-11-28
 created: 2026-11-26
 entry_kind: friction
 fr: FR-18
@@ -10,8 +11,9 @@ log:
 - '2026-11-26 inbox created codescout:anonymous'
 - '2026-11-26 inbox -> open codescout:anonymous'
 - '2026-11-26 edited:fr codescout:anonymous'
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-26
+status_since: 2026-11-28
 tool: usage.db call:box
 ---
 
@@ -50,3 +52,7 @@ For each sample row, inspected the next rows where `cc_session_id` was the same 
 - Row 463744 ends in the next hook label after earlier hooks passed. Rows 463747 and 463748 ran `run_command` successfully; this reason alone cannot identify a remedy.
 - Row 463784 names the dead-artifact hook and stops in a path. Rows 463785 and 463791 both ran `run_command` successfully.
 - Row 463932 again cuts the dead-artifact refusal. Rows 463937 and 463938 ran `run_command` successfully. The record gives the failing class but leaves out the offending IDs.
+
+## Closed
+
+Fixed in 16704e431: box_result (src/cli/boxes/mod.rs:1060-1090) drops passing hook lines before the 400-char cap, and regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks (tests/cli_box.rs) pins it.

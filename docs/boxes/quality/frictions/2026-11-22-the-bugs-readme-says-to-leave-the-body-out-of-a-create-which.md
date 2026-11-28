@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: wontfix
 title: The bugs readme says to leave the body out of a create, which sends a session into a three-call fill, although a create that carries the body keeps it in one call
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: friction
 friction_kind: wrong-guidance
 log:
 - '2026-11-22 inbox created codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
+- '2026-11-28 inbox -> wontfix codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: e15cfd75-25a3-45d1-a567-17b50775b833
 severity: med
-status_since: 2026-11-22
+status_since: 2026-11-28
 tool: doc
 ---
 
@@ -37,3 +39,7 @@ So the one-call path works, and the readme tells a session not to use it. The "l
 - row 407109 · call:doc · - · 2026-11-22 12:03:00.159 · `id`: no catalogued document of this repository has the key `conventions`; if the file exists, run librarian(action="reindex") and retry, or pass its 16-hex id
 - row 407106 · run_command · - · 2026-11-22 12:02:56.006 · the JSON argument is in double quotes, so the shell runs backticks and expands `$` in it before codescout reads it: {\"action\":\"$a\",\"artifact_id\":\"con — hint: Put the body after the command with
 - row 407058 · call:doc · missing_required_param · 2026-11-22 12:01:13.311 · doc(action="update") was given nothing to change — hint: Pass patch={...} naming at least one of status, title, owners, tags, topic, time_scope, extra, body, body_edits, params — e.g. patch={"status":
+
+## Closed
+
+Commit 0183b6177 rewrote the bugs readme. 'How to add' now says `codescout box bugs add --title ... --anchor <path>` and fill the template. The 'leave the body out' advice and the two-step create-then-fill flow are gone.

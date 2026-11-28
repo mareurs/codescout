@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: TwinWrite::undo backticks a document label that document_label already backticks, so a failed catalog write names a keyed document as ``[[key]]``
+closed: 2026-11-28
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-23
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** When a catalog write fails after a file write, `TwinWrite::undo` names the document with doubled backticks. Every caller of `TwinWrite::undo` (`event_create`, `link`, and the E6b derived `append_entry`) shows the label wrong when the document has a key.
@@ -24,3 +26,7 @@ status_since: 2026-11-23
 **Tests added:** None yet. A regression test should assert the exact `undo` text for a keyed and a keyless document.
 
 **Resume:** List the callers of `document_label`, choose where the backticks belong, and pin both label shapes in a `TwinWrite::undo` test.
+
+## Closed
+
+Fixed in 19fc7e9aa (patch-id ba2873468f64) on experiments, reviewed by an Opus reviewer and green in the gate: Fixed TwinWrite::undo in src/librarian/catalog/dual_write.rs. It wrapped document_label's output in backticks again, so a keyed document came out as ``[[ledger]]``. undo now adds backticks only when the label has none, so a keyed document shows once as `[[ledger]]` and a keyless file name still show

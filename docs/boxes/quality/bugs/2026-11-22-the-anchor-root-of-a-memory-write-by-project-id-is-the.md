@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The anchor root of a memory write by `project_id` is the focused project's root, not the root of the project the topic belongs to
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-28
 unverified: 'Not established: that anything goes wrong at runtime (nothing was run: the effect is inferred from the code, including what the anchor step does with a root of another project); whether a workspace session can have a focused project other than the member the call names in practice; that `Workspace::project_root_by_id` is the right root for a topic stored under `<workspace>/.codescout/projects/<id>/memories`; the Workarounds pin was not run. No fix exists, so there is no regression test.'
 ---
 
@@ -65,3 +67,7 @@ Write the reproduction under Reproduction as a test in `src/tools/memory/tests.r
 - `src/tools/memory/intent.rs`, `src/tools/memory/mod.rs`, `src/agent/mod.rs`, `src/memory/guarded.rs`
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+
+## Closed
+
+Fixed in f2c40ec21 (patch-id c0a55fffdf22), 03daefac5 (patch-id 76735b8a940b), 49d6fd7ef (patch-id 5775ef2bf4e2) on experiments, reviewed by an Opus reviewer and green in the gate: Fixed the IMPORTANT finding. The write, the read's anchor metadata and refresh_anchors/reviewed now take the anchor root from one resolver, a new MemoryReadDirs.root field filled by resolve_memory_dirs. anchor_root_for is now a thin wrapper over it, so the duplicate workspace lookup is gone (nit 4).

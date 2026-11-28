@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Vectors with no marker are never removed from the derived store
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-22
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** A derived vector that has no marker in the sidecar (`.codescout/derived.db.vectors`, table `marker`) is never removed from the checkout's derived store, because `reindex` builds the stale set from the markers alone. Such a vector counts as `unresolved` in every semantic `doc(find)` whose neighbourhood reaches it, forever, while the derived unresolved hint promises that a reindex removes it. Who is affected: any opted-in checkout (sqlite-vec or Qdrant) after a crash or a marker write failure in the derived embed phase.
@@ -24,3 +26,7 @@ status_since: 2026-11-22
 **Tests added:** none yet. The fix needs: an `InMemoryDerivedStore` that holds a vector for a chunk with no marker and no live row, and an assertion that one reindex removes it (`removed: 1`) and a semantic find then reports no `unresolved`.
 
 **Resume:** add the id listing to the trait and the three stores, then change the stale set in `reindex_derived::run`, test first.
+
+## Closed
+
+Fixed in 5550c885f (patch-id 3573e80799f3) on experiments, reviewed by an Opus reviewer and green in the gate: Fixed: reindex now removes derived vectors that have no marker. DerivedVectorStore gained `stored_ids()`, implemented for the sqlite-vec store (SELECT chunk_id FROM chunk_vec), Qdrant (paginated scroll of the chunk_id payload) and InMemory, and delegated or stubbed in the test doubles. `reindex_deri

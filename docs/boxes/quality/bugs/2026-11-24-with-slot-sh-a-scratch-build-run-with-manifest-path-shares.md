@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'with-slot.sh: a scratch build run with --manifest-path shares the slot with the real tree, and the next real run executes the scratch binary'
+closed: 2026-11-28
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:be5c3984-2bd4-45c8-897a-3b17ba6e951e'
-status_since: 2026-11-24
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** A scratch build started with `scripts/with-slot.sh cargo test --manifest-path <scratch>/Cargo.toml` from the repository directory records the real checkout as the slot's lessee. The slot is not evicted, and a later real run in the same slot can execute the scratch build.
@@ -24,3 +26,7 @@ status_since: 2026-11-24
 **Tests added:** none.
 
 **Resume:** Add the `--manifest-path` check in `scripts/with-slot.sh` and a case in the slot-pool tests.
+
+## Closed
+
+Fixed in 8a26850a5 (patch-id dc0ef7a26070) on experiments, reviewed by an Opus reviewer and green in the gate: Both items are fixed in one commit. The disk-gate entry is fixed only for its gap 4, the reclaim-order test. Gaps 1 to 3 (burst reclaim at release, wait instead of exit 2, df floor) need an operator decision and are untouched, so that entry should stay open. For the with-slot.sh entry, with-slot.sh 

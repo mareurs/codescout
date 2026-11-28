@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: '`path_not_found` never names an existing neighbour'
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-7
 friction_kind: discoverability
+log:
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: read_file, symbols, edit_file
 ---
 
@@ -26,3 +29,7 @@ tool: read_file, symbols, edit_file
 **Detail:** [path-not-found-errors-name-no-existing-neighbour.md](../../../trackers/frictions/path-not-found-errors-name-no-existing-neighbour.md)
 
 **Index row:** | FR-7 | 2026-11-11 | med | discoverability | read_file, symbols, edit_file | open | **`path_not_found` never names an existing neighbour** — 309 rows; agents route around the hint |
+
+## Closed
+
+Fixed in ded710c7d (patch-id c6571573c3d2), 1604964f5 (patch-id 86bf1685e510) on experiments, reviewed by an Opus reviewer and green in the gate: Added the buffer-refusal test the reviewer asked for, added the zero-match note test, and made an out-of-enum mode value stop outranking a per-file output_mode. In resolve_output_mode, only mode "lines" or "files" now wins. So mode="count" with output_mode="files" is understood as mode="files", and 

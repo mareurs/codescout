@@ -1,18 +1,20 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: A subagent could not Read a file four times in a row, then the fifth Read passed, and Write was disabled for it
 tags:
 - subagent
 - hooks
+closed: 2026-11-28
 created: 2026-11-23
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-23 inbox created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-28 inbox -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 0bed4486-6e89-40e4-a3bd-d29d9c5c4294
 severity: med
-status_since: 2026-11-23
+status_since: 2026-11-28
 tool: Read
 ---
 
@@ -27,3 +29,7 @@ Reported by the subagent (see Correction below for what the transcript shows): t
 5. The `SubagentStart` payload was 12.2 KB. Claude Code replaced it with a 2 KB preview that ended inside the memory-name list, so the routing rules never arrived. Over 10 days, 536 of 1,959 payloads (27%) were cut that way.
 
 **Status:** changed in the working tree of the claude-plugins repo on 2026-11-23, not released. The hook now sends a pointer of about 3.4 KB, the deny reasons name the `ToolSearch` call, and the dispatcher hint says to name codescout tools in every brief. The wider idea is in [[2026-11-23-a-prompting-surface-sorted-by-intent-serve-each-kind-of]].
+
+## Closed
+
+claude-plugins commits f440129 (bootstrap is a pointer and a deny names how to load the tools) and 892ecb4 (a subagent's first block gets its own full reason) are committed. The repeat deny in hooks/pre-tool-guard.mjs now names the codescout tool and the ToolSearch select call.

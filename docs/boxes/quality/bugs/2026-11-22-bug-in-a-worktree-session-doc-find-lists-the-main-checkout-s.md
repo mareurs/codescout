@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: in a worktree session, doc(find) lists the main checkout's ids and doc(update) with those ids writes to the worktree's copy under a new id
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-28 open -> superseded codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-11-28
 unverified: 'CLEARED 2026-11-19 for the root cause: the shadow-row write is the worktree overlay working as designed (see Root cause). Still unverified: the new `requested_id` and `abs_path` fields were checked by a unit test only, not live in a worktree session; `update_entry`, `append_entry`, `link` and `augment` were not checked.'
 ---
 
@@ -70,3 +72,7 @@ Decision 2026-11-23 (operator): no more work on the overlay for (1) to (4). Spec
 ## References
 
 - Found while updating the albert-feedback trackers on 2026-11-17 (ledger `albert-feedback`).
+
+## Closed
+
+The entry's own 2026-11-23 decision says close as superseded when E7 lands. E7 has landed: resolve_write_target and the shadow-fork write path are gone, and a worktree write keeps the id and answers {key, updated}.

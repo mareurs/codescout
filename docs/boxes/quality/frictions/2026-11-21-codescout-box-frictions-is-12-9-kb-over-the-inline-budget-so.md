@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: '`codescout box frictions` is 12.9 KB, over the inline budget, so its Statuses and Verbs sections stay in the buffer'
+closed: 2026-11-28
 created: 2026-11-21
 entry_kind: friction
 friction_kind: discoverability
 log:
 - '2026-11-21 inbox created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-28 inbox -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 150acfa9-7af0-461a-b307-7948c276939a
 severity: low
-status_since: 2026-11-21
+status_since: 2026-11-28
 tool: box
 ---
 
@@ -28,3 +30,7 @@ tool: box
 **Wanted, one of:** (a) the box prints the verbs and the hot view before the readme, so the head of the output is the part that acts; (b) the frictions readme moves the mining-pass record and the healthy table to a linked file; (c) `codescout box <key>` prints a heading map when the readme is over the budget, as `read_file` does for markdown.
 
 **Not measured:** the readme sizes of the other 5 collections. `work-streams` fits; the others were not opened in this session.
+
+## Closed
+
+The frictions readme shrank from the 12.9 KB the entry saw to 2,702 bytes (commit 42e8aa7b7). `codescout box frictions` now prints 5,673 bytes in full, with Statuses and Verbs visible inline.

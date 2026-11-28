@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: '`edit_code` was retried ten times on a null `documentSymbol`'
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-12
 friction_kind: hint-ineffective
+log:
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: edit_code
 ---
 
@@ -26,3 +29,7 @@ tool: edit_code
 **Detail:** [edit-code-retried-the-same-insert-ten-times-on-a-null-document-symbol.md](../../../trackers/frictions/edit-code-retried-the-same-insert-ten-times-on-a-null-document-symbol.md)
 
 **Index row:** | FR-12 | 2026-11-11 | med | hint-ineffective | edit_code | open | **`edit_code` was retried ten times on a null `documentSymbol` while the hint said "Retry shortly"** — 22 rows, 8 sessions |
+
+## Closed
+
+ae0672af7 (an ancestor of HEAD) adds NullRuns in src/lsp/client.rs. From the third null for one file the hint adds 'null answer N in a row' and points to symbols(path=...) on another file and to edit_file, keeping 'Retry shortly'.

@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: '`run_command` timeouts and failing commands are recorded as `success`'
+closed: 2026-11-28
 created: 2026-11-10
 entry_kind: friction
 fr: FR-2
 friction_kind: silent-failure
+log:
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: high
-status_since: 2026-11-10
+status_since: 2026-11-28
 tool: run_command
 ---
 
@@ -32,3 +35,7 @@ tool: run_command
 **Detail:** [run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md](../../../trackers/frictions/run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md)
 
 **Index row:** | FR-2 | 2026-11-11 | high | silent-failure | run_command | open | **`run_command` timeouts and failing commands are recorded as `success`** — the probe cannot see them |
+
+## Closed
+
+The instrument defect is fixed. usage.db has command_exit, command_timed_out and command_held columns (src/usage/db.rs:336-338, written at :650-652). src/usage/job_ends.rs writes background exits. scripts/friction-probe.py:487-551 reads them, and tests/test_friction_probe.py pins the counts. .claude/skills/analyze-usage/SKILL.md:142 points to the probe.

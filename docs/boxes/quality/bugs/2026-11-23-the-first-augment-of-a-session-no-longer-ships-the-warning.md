@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: The first augment of a session no longer ships the warning that merge=true replaces the whole params collection
+closed: 2026-11-28
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:005a8613-5cd2-4c5b-8841-ce5e30f918bb'
+- '2026-11-28 open -> superseded codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-23
+status_since: 2026-11-28
 ---
 
 ## Summary
@@ -41,3 +43,7 @@ None beyond the test that pins the delay.
 ## Resume
 
 Decide whether the post-write warning is enough once augmentation params are in use on a flat tracker; if a loss is ever reported, take the refuse-unless-confirmed option.
+
+## Closed
+
+The merge=true params replacement this warning guarded against can no longer happen: E7b-2 (1d7f14d37, 6a58f822f) refuses every params write (src/librarian/tools/augment.rs:235-240, params_refusal.rs).

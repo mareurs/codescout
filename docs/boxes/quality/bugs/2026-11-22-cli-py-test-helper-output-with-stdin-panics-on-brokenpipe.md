@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: zombie
+status: fixed
 title: cli_py test helper output_with_stdin panics on BrokenPipe when the child refuses and exits before its stdin is written
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-11-20
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-28 zombie -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-28
 unverified: Cause read from the helper's code, not demonstrated; one failure, 300 of 300 idle passes.
 ---
 
@@ -60,3 +62,7 @@ If it recurs, keep the whole `stderr` block of the failing test. Then run the st
 ## References
 
 - `tests/cli_py.rs`: `output_with_stdin`, `a_dangling_state_link_exits_70_naming_it`.
+
+## Closed
+
+Fixed in e905f5f3d (patch-id ac72e6a735d2) on experiments, reviewed by an Opus reviewer and green in the gate: Fixed output_with_stdin in tests/cli_py.rs. It now accepts an ErrorKind::BrokenPipe from the stdin write, because the child chose not to read. Any other write error still panics. The new test passed after the fix, and the full cli_py test binary passed (91 tests).

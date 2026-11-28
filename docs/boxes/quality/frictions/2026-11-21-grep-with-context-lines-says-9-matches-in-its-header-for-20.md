@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: '`grep` with `context_lines` says `9 matches` in its header for 20 matching lines'
+closed: 2026-11-28
 created: 2026-11-21
 entry_kind: friction
 friction_kind: misleading-output
 log:
 - '2026-11-21 inbox created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-28 inbox -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 150acfa9-7af0-461a-b307-7948c276939a
 severity: low
-status_since: 2026-11-21
+status_since: 2026-11-28
 tool: grep
 ---
 
@@ -28,3 +30,7 @@ tool: grep
 **Wanted:** the header says `20 matches in 9 blocks`, or it uses the same unit as the file line.
 
 **Not verified:** the code that prints the header. One call.
+
+## Closed
+
+Commit 5094ba58b (an ancestor of HEAD): the context-mode header counts matching lines and names the blocks, e.g. `4 matches in 2 blocks`. src/tools/grep.rs:949-965, tests at grep.rs:4057 and 4075.

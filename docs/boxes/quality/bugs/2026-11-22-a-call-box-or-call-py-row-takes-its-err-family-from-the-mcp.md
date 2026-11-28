@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: a call:box or call:py row takes its err_family from the MCP error classifier, which reads the text of a script failure
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-28
 unverified: The chain is read from code (src/usage/door.rs:149, src/usage/db.rs:1172), not run end to end with a Python FileNotFoundError.
 ---
 
@@ -46,3 +48,7 @@ Add a failing test in `src/usage/db.rs` (`normalize_err_family("box", "exit code
 
 ## References
 Plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md`; commits `8409a7be0`, `91b100a40`.
+
+## Closed
+
+Fixed in b1fafe8ed (patch-id c7a72dc1e85c) on experiments, reviewed by an Opus reviewer and green in the gate: All three items are fixed in one commit. (1) and (2): the three timing tests no longer use fixed wall-clock bounds. The two checkpoint tests set the door's busy timeout to 5 s and assert under 2 s. The door test asserts under 4 s. (3): normalize_err_family returns None for tool box and py, so a scri

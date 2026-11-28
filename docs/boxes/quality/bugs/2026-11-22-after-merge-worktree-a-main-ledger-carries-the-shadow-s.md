@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: After merge_worktree, a main ledger carries the shadow's worktree_fork event, so append_entry refuses it as a worktree copy
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-28 open -> superseded codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-11-28
 unverified: The 55-row count is of main rows with a self-named fork event; how many are prose ledgers that take append_entry, and whether is_worktree_shadow misreads them in a worktree session, was not checked.
 ---
 
@@ -79,3 +81,7 @@ Write the failing test in `src/librarian/tools/append_entry.rs` tests next to `p
 
 - `docs/issues/2026-11-08-is-worktree-shadow-guard-covers-worktree-sessions-only.md` (the fix that added `has_fork_record`)
 - `src/librarian/tools/merge_worktree.rs` (`merge_one`), `src/librarian/catalog/graft.rs` (`repoint_history`), `src/librarian/tools/worktree.rs` (`has_fork_record`), `src/librarian/tools/append_entry.rs`
+
+## Closed
+
+E7 deleted merge_worktree (c887aee9b) and the old append_entry arm that read worktree_fork events (f2d5d494b), so the refusal 'id allocation is not supported on a worktree's copy of a ledger' no longer exists.

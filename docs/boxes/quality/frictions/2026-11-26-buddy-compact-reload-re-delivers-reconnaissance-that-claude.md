@@ -1,19 +1,21 @@
 ---
 kind: entry
-status: inbox
+status: wontfix
 title: buddy compact reload re-delivers reconnaissance that Claude Code already re-attached in invoked_skills
 tags:
 - buddy
 - compaction
 - context-pollution
+closed: 2026-11-28
 created: 2026-11-26
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-26 inbox created codescout:9e5f6732-9d0f-44f4-b520-802d438dc2c4'
+- '2026-11-28 inbox -> wontfix codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 session: 9e5f6732-9d0f-44f4-b520-802d438dc2c4
 severity: low
-status_since: 2026-11-26
+status_since: 2026-11-28
 tool: SessionStart:compact hook
 ---
 
@@ -39,3 +41,7 @@ tool: SessionStart:compact hook
 **Worth keeping:** a plugin hook that copies a skill body duplicates Claude Code's own carry-forward; check the carrier before adding a reload.
 
 **Fix landed (not yet verified live):** claude-plugins:917a815 (patch-id 2cea81f63487) — the spilled pointer now orders the Read only when the skill instructions are not already in context. Verify on the first compaction after the buddy plugin is released: the model should skip the Read when invoked_skills holds reconnaissance, and make it when it does not. Not changed: the arrival-line instruction still treats reconnaissance as a persona (`The Debugging Yeti arrives`); and a payload under INLINE_CAP would still be inlined unconditionally.
+
+## Closed
+
+claude-plugins 917a815 on main: the compact-reload pointer in buddy/scripts/reload.py:330-332 orders the Read only if the skill is not already in context. 2a06a8b makes a reloaded skill get a plain line, not a persona arrival. Live effect not yet observed, and the pointer text is still paid on every compaction.
