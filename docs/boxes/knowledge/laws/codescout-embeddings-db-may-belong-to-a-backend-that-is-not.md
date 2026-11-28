@@ -4,15 +4,16 @@ status: in-force
 title: '`.codescout/embeddings/*.db` May Belong To A Backend That Is Not In Use'
 anchors:
 - src/retrieval/code_store.rs sha256:bff0255553cb2916a57f0c465e10ffddb00a8d8c83c58d1093492ff0ffea3985
-- docs/PROBES.md sha256:797f5e38049e7df4b16f782f1e293afb431fc09063212a80f14898dbb1155f3d
+- docs/PROBES.md sha256:62fe3032ece8fc467594c49533a2fbbb61f38e80ad69f91eadae7c3af68bf52a
 created: 2026-11-23
 entry_kind: gotcha
 log:
 - '2026-11-23 in-force created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 - '2026-11-26 in-force confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 - '2026-11-26 in-force confirmed codescout:7709ca50-4bd6-4cbc-8e55-c873bf6b95ba'
+- '2026-11-28 in-force confirmed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 revisit_by: 2027-02-21
-status_since: 2026-11-26
+status_since: 2026-11-28
 ---
 
 Read the resolved backend before quoting any number about "the index."
