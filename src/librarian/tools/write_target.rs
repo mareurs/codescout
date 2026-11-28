@@ -555,6 +555,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_file_on_disk_the_index_does_not_hold_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -745,6 +746,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn refusals_name_neither_reindex_nor_an_absolute_path() {
         let (tmp, root) = opted_in(&[
@@ -813,6 +815,7 @@ mod tests {
     }
     /// The check after the index's refresh: a file gone since, and a path that is not a regular
     /// file, are refused naming the relative path.
+    #[cfg(unix)]
     #[test]
     fn a_path_that_is_not_a_regular_file_is_refused() {
         let tmp = tempfile::tempdir().unwrap();

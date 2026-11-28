@@ -1228,8 +1228,10 @@ mod tests {
     }
 
     /// A vector store whose `delete` fails.
+    #[cfg(unix)]
     struct FailingDeleteStore;
 
+    #[cfg(unix)]
     #[async_trait::async_trait]
     impl crate::librarian::artifact_store::ArtifactVectorStore for FailingDeleteStore {
         async fn upsert(&self, _: &str, _: &str, _: &str, _: &[f32]) -> anyhow::Result<()> {

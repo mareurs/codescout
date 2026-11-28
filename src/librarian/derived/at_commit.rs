@@ -907,6 +907,7 @@ mod tests {
 
     // mutation: as above, for the one failure whose git2 message does name an absolute path (an
     // object file the process may not open).
+    #[cfg(unix)]
     #[test]
     fn an_unreadable_object_names_no_path_in_the_refusal() {
         use std::os::unix::fs::PermissionsExt;

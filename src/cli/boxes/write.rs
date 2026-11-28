@@ -6177,6 +6177,7 @@ mod tests {
 
     // mutation: a closed decision that cannot be read before the write is recorded anyway, or goes
     // unsaid on stderr, or is left off the commit line.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_batched_supersede_of_an_old_that_is_a_symbolic_link_says_so_and_keeps_it_on_the_line(
     ) {

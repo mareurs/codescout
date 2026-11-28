@@ -1999,8 +1999,10 @@ mod tests {
 
     /// Gives a directory its mode back when dropped, so the temp dir can be cleaned up after a failed
     /// assertion.
+    #[cfg(unix)]
     struct RestoreMode(std::path::PathBuf, u32);
 
+    #[cfg(unix)]
     impl Drop for RestoreMode {
         fn drop(&mut self) {
             use std::os::unix::fs::PermissionsExt;

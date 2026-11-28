@@ -1106,8 +1106,10 @@ mod derived_tests {
     /// What one path of a fixture commit holds.
     enum Blob<'a> {
         Text(&'a str),
+        #[cfg(unix)]
         Bytes(&'a [u8]),
         /// A symlink to this target.
+        #[cfg(unix)]
         Link(&'a str),
     }
 
@@ -1163,7 +1165,9 @@ mod derived_tests {
                 }
                 match blob {
                     Blob::Text(text) => std::fs::write(&path, text).unwrap(),
+                    #[cfg(unix)]
                     Blob::Bytes(bytes) => std::fs::write(&path, bytes).unwrap(),
+                    #[cfg(unix)]
                     Blob::Link(target) => std::os::unix::fs::symlink(target, &path).unwrap(),
                 }
                 index.add_path(Path::new(rel)).unwrap();
@@ -1612,6 +1616,7 @@ mod derived_tests {
     }
 
     // mutation: read the target of a symlink, decode bytes lossily, or name the path.
+    #[cfg(unix)]
     #[tokio::test]
     async fn state_at_refuses_a_symlink_blob_and_non_utf8() {
         let h = History::new();

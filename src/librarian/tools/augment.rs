@@ -409,7 +409,9 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::{artifact, augmentation, Catalog};
+    #[cfg(unix)]
+    use crate::librarian::catalog::augmentation;
+    use crate::librarian::catalog::{artifact, Catalog};
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_ctx() -> ToolContext {
@@ -505,6 +507,7 @@ mod tests {
     /// `/test/repo/...` path `seed_artifact` uses makes it a no-op — which is why none of the
     /// tests above changed behaviour when the write-through landed. Returns the sidecar path,
     /// deliberately NOT creating the file: creation is the export's job.
+    #[cfg(unix)]
     fn seed_declared_on_disk(
         ctx: &ToolContext,
         dir: &std::path::Path,

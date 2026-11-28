@@ -160,6 +160,7 @@ impl WriteTransaction {
         // A new topic gets the default `0666 & !umask` of a plain new file (the umask still
         // narrows it). `NamedTempFile::new_in` alone would leave the staging file `0600`, and
         // `persist` would carry that into place. An existing topic keeps its own mode below.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut staging = tempfile::Builder::new();
         #[cfg(unix)]
         {

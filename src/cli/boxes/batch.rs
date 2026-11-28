@@ -1097,6 +1097,7 @@ mod tests {
         assert_eq!(blob_read(root, "d/none.md").unwrap(), Blob::Absent);
     }
 
+    #[cfg(unix)]
     #[test]
     fn blob_of_a_missing_file_is_absent_and_a_link_or_a_folder_is_an_error() {
         let dir = repo();

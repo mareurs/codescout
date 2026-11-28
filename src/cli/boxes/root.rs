@@ -695,6 +695,7 @@ mod tests {
     }
 
     /// A link at an old path is removed with `rm`: `rm -rf` of it, with a slash, deletes its target.
+    #[cfg(unix)]
     #[test]
     fn a_link_at_an_old_path_is_removed_with_rm() {
         for (old, new) in [

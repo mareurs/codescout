@@ -209,7 +209,9 @@ pub fn read_progress(
 mod tests {
     use super::*;
     use crate::librarian::derived::guard::IGNORE_LINE;
-    use crate::librarian::derived::testkit::{committed_checkout, opted_in};
+    #[cfg(unix)]
+    use crate::librarian::derived::testkit::committed_checkout;
+    use crate::librarian::derived::testkit::opted_in;
 
     fn git(root: &Path, args: &[&str]) -> std::process::Output {
         std::process::Command::new("git")

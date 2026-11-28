@@ -225,6 +225,7 @@ pub(crate) mod test_support {
     /// (`base_frontmatter`) and its augmentation params (`base_params`) at fork time. Catalogs
     /// made before writers stopped forking hold such events, and their audit trigger and cascade
     /// are still live; the tests of those paths seed them here.
+    #[cfg(unix)]
     pub(crate) fn seed_fork_event(
         cat: &Catalog,
         shadow_id: &str,

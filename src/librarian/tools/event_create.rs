@@ -580,6 +580,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::librarian::catalog::dual_write::TwinWrite;
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
     use tempfile::TempDir;
