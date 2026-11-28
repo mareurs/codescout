@@ -2610,22 +2610,26 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?}");
         let file = k_file(".hidden", CACHE_KEY, "scan.pdf");
+        let hash = k_file("files", CACHE_KEY, "hidden.sha256");
         assert_eq!(file_text(&r, &file), "secret");
         assert_eq!(
             out.stdout,
             format!(
                 "{CACHE_KEY}\nattached: {file} (hidden)\n\
+                 attached: {hash} (committed)\n\
+                 git add -- {hash} && git commit -m 'docs(trackers): k: attach {CACHE_KEY}' -- {hash}\n\
                  added the line .hidden/ to .gitignore: the local files of a box are never committed\n\
                  git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore\n"
             )
         );
         assert_eq!(file_text(&r, ".gitignore"), ".hidden/\n");
+        let status = git(r.path(), &["status", "--porcelain", "-uall"]);
         assert_eq!(
-            git(r.path(), &["status", "--porcelain"]),
-            "?? .gitignore",
+            status,
+            format!("?? .gitignore\n?? {hash}"),
             "git does not see the hidden file, and the entry is unchanged"
         );
-        // With a change, the line names the entry alone.
+        // With a change, the line names the entry and the hash file the first attach wrote (untracked).
         let out = rewrite_through(
             &door,
             "edit",
@@ -2641,7 +2645,8 @@ mod tests {
             out.stdout,
             format!(
                 "{CACHE_KEY}\nattached: {file} (hidden) (unchanged)\n\
-                 git add -- {CACHE} && git commit -m 'docs(trackers): k: edit {CACHE_KEY}' -- {CACHE}\n"
+                 attached: {hash} (committed)\n\
+                 git add -- {CACHE} {hash} && git commit -m 'docs(trackers): k: edit {CACHE_KEY}' -- {CACHE} {hash}\n"
             )
         );
     }

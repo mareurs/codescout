@@ -4,13 +4,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-// Used by Task 3 (attach_step writes) and Task 4 (reads).
-#[allow(dead_code)]
 pub(super) const HASH_FILE: &str = "hidden.sha256";
 
 /// Parse `sha256sum` lines into name -> lowercase hex. Accepts the binary
 /// marker (`<hex> *<name>`); blank lines are skipped.
-#[allow(dead_code)]
 pub(super) fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
     let mut seen: BTreeMap<String, (usize, ())> = BTreeMap::new();
@@ -47,7 +44,6 @@ pub(super) fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// One `<hex>  <name>\n` line per entry, sorted by name.
-#[allow(dead_code)]
 pub(super) fn render(lines: &BTreeMap<String, String>) -> String {
     let mut out = String::new();
     for (name, hex) in lines {
@@ -56,7 +52,6 @@ pub(super) fn render(lines: &BTreeMap<String, String>) -> String {
     out
 }
 
-#[allow(dead_code)]
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -68,7 +63,6 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Replace or append the line for `name`, keeping the others. Refuses
 /// existing text that does not parse: rewriting it would drop hashes.
-#[allow(dead_code)]
 pub(super) fn with_line(text: &str, name: &str, hex: &str) -> Result<String, String> {
     let mut m = parse(text)?;
     m.insert(name.to_string(), hex.to_ascii_lowercase());

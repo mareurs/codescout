@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::batch::git;
+use super::hashes;
 use super::record::commit_line;
 use super::write::Refusal;
 use crate::librarian::lifecycle::collection::LoadedCollection;
@@ -235,6 +236,11 @@ pub(super) fn check_sources(root: &Path, sources: &[String]) -> Result<Vec<PathB
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| cannot("its file name is not UTF-8".to_string()))?;
+        if name == hashes::HASH_FILE {
+            return Err(cannot(format!(
+                "the name {name} is reserved for the hashes of the hidden files; rename it"
+            )));
+        }
         if let Some((first, earlier)) = taken
             .iter()
             .find(|(_, p)| p.file_name().and_then(|n| n.to_str()) == Some(name))
@@ -480,8 +486,76 @@ fn plan_attach<'a>(
     }
     if !hidden {
         refuse_ignored_attach(root, collection_dir, entry_key, sources)?;
+    } else {
+        // A corrupt hash file refuses the call here, before any copy: rewriting it would drop lines.
+        read_hash_file(root, &hash_file_rel(collection_dir, entry_key))?;
     }
     Ok(plan)
+}
+
+/// The hash file of the hidden files of `entry_key`, repo-relative.
+fn hash_file_rel(collection_dir: &str, entry_key: &str) -> String {
+    let dir = collection_dir.trim_matches('/');
+    format!(
+        "{dir}{}{FILES_DIR}/{entry_key}/{}",
+        if dir.is_empty() { "" } else { "/" },
+        hashes::HASH_FILE
+    )
+}
+
+/// The text of the hash file `rel`, empty when there is none. A file that cannot be read, or does
+/// not parse, is refused: a line written over it would drop the hashes it holds.
+fn read_hash_file(root: &Path, rel: &str) -> Result<String, Refusal> {
+    let text = match std::fs::read_to_string(root.join(rel)) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(Refusal::new(format!("cannot read {rel}: {e}"))),
+    };
+    hashes::parse(&text).map_err(|why| Refusal {
+        reason: format!("{rel} is not a list of hashes ({why}); nothing is copied"),
+        hint: Some(format!(
+            "fix the line, or run rm -- {} and attach again",
+            super::promote::quoted(rel)
+        )),
+    })?;
+    Ok(text)
+}
+
+/// Write the line of each hidden file of `attached` into the hash file of the entry, once the files
+/// are copied, and give the hash file back as a committed file. `None` when no file is hidden.
+fn write_hash_lines(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    attached: &[Attached],
+) -> Result<Option<Attached>, Refusal> {
+    if !attached.iter().any(|a| a.hidden) {
+        return Ok(None);
+    }
+    let rel = hash_file_rel(collection_dir, entry_key);
+    let before = read_hash_file(root, &rel)?;
+    let mut text = before.clone();
+    for a in attached.iter().filter(|a| a.hidden) {
+        let name = a.rel.rsplit('/').next().unwrap_or(&a.rel);
+        let bytes = std::fs::read(root.join(&a.rel))
+            .map_err(|e| Refusal::new(format!("cannot read {} for its hash: {e}", a.rel)))?;
+        text = hashes::with_line(&text, name, &hashes::sha256_hex(&bytes))
+            .map_err(|why| Refusal::new(format!("{rel}: {why}")))?;
+    }
+    let dest = root.join(&rel);
+    let same = dest.exists() && hashes::parse(&before) == hashes::parse(&text);
+    if !same {
+        dest.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&dest, &text))
+            .map_err(|e| Refusal::new(format!("cannot write {rel}: {e}")))?;
+    }
+    let unchanged = same && (!in_git_repo(root) || head_holds_unchanged(root, &rel));
+    Ok(Some(Attached {
+        rel,
+        hidden: false,
+        unchanged,
+    }))
 }
 
 /// The stand-in key of a destination checked before the entry has its key (`add`, `promote`): an
@@ -1156,6 +1230,16 @@ pub(super) fn attach_step(
         plan_attach(root, collection_dir, entry_key, sources, hidden)
             .map_err(|r| (r, false))
             .and_then(|plan| copy_planned(root, plan))
+            .and_then(|mut attached| {
+                // After the copies: the line of each hidden file, unchanged ones included.
+                match write_hash_lines(root, collection_dir, entry_key, &attached) {
+                    Ok(hash) => {
+                        attached.extend(hash);
+                        Ok(attached)
+                    }
+                    Err(r) => Err((r, true)),
+                }
+            })
     };
     let (attached, failed, wrote) = match copied {
         Ok(attached) => (attached, None, false),
@@ -2269,6 +2353,133 @@ mod tests {
         let paths = check_sources(root.path(), &raw).unwrap();
         let step = attach_step(root.path(), DIR, "e", &paths, false, false);
         assert!(step.failed.is_some() && !step.wrote);
+    }
+
+    /// A repository whose `.gitignore` holds `.hidden/`, so that a hidden attach runs.
+    fn hidden_repo() -> tempfile::TempDir {
+        let d = repo();
+        std::fs::write(d.path().join(".gitignore"), ".hidden/\n").unwrap();
+        d
+    }
+
+    fn hash_rel() -> String {
+        format!("{DIR}/files/e/{}", super::super::hashes::HASH_FILE)
+    }
+
+    fn hash_text(root: &Path) -> String {
+        std::fs::read_to_string(root.join(hash_rel())).unwrap()
+    }
+
+    // mutation: attach_step copies a hidden file and writes no line for it.
+    #[test]
+    fn a_hidden_attach_writes_its_hash_line_in_files_k() {
+        let (_s, src) = sources(&[("a.json", "A")]);
+        let root = hidden_repo();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        assert!(step.failed.is_none(), "{:?}", step.failed);
+        let hex = super::super::hashes::sha256_hex(b"A");
+        assert_eq!(hash_text(root.path()), format!("{hex}  a.json\n"));
+    }
+
+    // mutation: a second attach rewrites the file with its own line alone.
+    #[test]
+    fn a_second_hidden_attach_keeps_the_first_line() {
+        let (_s, src) = sources(&[("a.json", "A"), ("b.json", "B")]);
+        let root = hidden_repo();
+        let paths = check_sources(root.path(), &src).unwrap();
+        assert!(attach_step(root.path(), DIR, "e", &paths[..1], true, false)
+            .failed
+            .is_none());
+        assert!(attach_step(root.path(), DIR, "e", &paths[1..], true, false)
+            .failed
+            .is_none());
+        let h = super::super::hashes::sha256_hex;
+        assert_eq!(
+            hash_text(root.path()),
+            format!("{}  a.json\n{}  b.json\n", h(b"A"), h(b"B"))
+        );
+    }
+
+    // mutation: the line is written only for a file the call copied.
+    #[test]
+    fn reattaching_the_same_bytes_writes_a_missing_hash_line() {
+        let (_s, src) = sources(&[("a.json", "A")]);
+        let root = hidden_repo();
+        let paths = check_sources(root.path(), &src).unwrap();
+        attach_step(root.path(), DIR, "e", &paths, true, false);
+        std::fs::remove_file(root.path().join(hash_rel())).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        assert!(step.failed.is_none(), "{:?}", step.failed);
+        let hex = super::super::hashes::sha256_hex(b"A");
+        assert_eq!(hash_text(root.path()), format!("{hex}  a.json\n"));
+    }
+
+    // mutation: the line is written for a file that is not hidden.
+    #[test]
+    fn an_unhidden_attach_writes_no_hash_line() {
+        let (_s, src) = sources(&[("a.json", "A")]);
+        let root = hidden_repo();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        assert!(step.failed.is_none(), "{:?}", step.failed);
+        let seen: Vec<String> = files_below(root.path())
+            .into_iter()
+            .filter(|f| !f.starts_with(".git/"))
+            .collect();
+        assert_eq!(seen, [".gitignore", &format!("{DIR}/files/e/a.json")]);
+        assert!(step
+            .committed()
+            .iter()
+            .all(|f| !f.ends_with("hidden.sha256")));
+    }
+
+    // mutation: the name is attachable, and a later hidden attach overwrites the file.
+    #[test]
+    fn attaching_a_file_named_hidden_sha256_is_refused() {
+        let (_s, src) = sources(&[("hidden.sha256", "x")]);
+        let root = hidden_repo();
+        let why = check_sources(root.path(), &src).unwrap_err();
+        assert!(
+            why.reason.contains("hidden.sha256") && why.reason.contains("reserved"),
+            "{why:?}"
+        );
+        assert!(!why.reason.contains('\n'), "one line: {why:?}");
+    }
+
+    // mutation: the hash file is pushed as hidden, so the commit line leaves it out.
+    #[test]
+    fn the_commit_line_names_hidden_sha256() {
+        let (_s, src) = sources(&[("a.json", "A")]);
+        let root = hidden_repo();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        assert_eq!(step.committed(), [hash_rel()]);
+        let (lines, _) = step.answer("k", "e", true);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains(&hash_rel()) && l.contains("git add")),
+            "{lines:?}"
+        );
+    }
+
+    // mutation: the hash file is read after the copy, so a corrupt one refuses with files copied.
+    #[test]
+    fn a_corrupt_hash_file_refuses_the_attach_and_copies_nothing() {
+        let (_s, src) = sources(&[("a.json", "A")]);
+        let root = hidden_repo();
+        let corrupt = root.path().join(hash_rel());
+        std::fs::create_dir_all(corrupt.parent().unwrap()).unwrap();
+        std::fs::write(&corrupt, "not a line\n").unwrap();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        let why = step.failed.as_ref().expect("refused");
+        assert!(why.reason.contains("line 1"), "{why:?}");
+        assert!(!step.wrote);
+        assert!(!root.path().join(format!("{DIR}/.hidden/e/a.json")).exists());
+        assert_eq!(hash_text(root.path()), "not a line\n");
+        assert!(check_destinations(root.path(), DIR, "e", &paths, true).is_err());
     }
 
     // mutation: the attach answer names the state with a `hidden` bool, unlike `show`.

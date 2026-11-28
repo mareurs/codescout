@@ -3826,10 +3826,18 @@ mod tests {
             std::fs::read_to_string(r.path().join(&file)).unwrap(),
             "secret"
         );
+        let hash = k_file("files", CACHE_KEY, "hidden.sha256");
         assert_eq!(
             git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
-            NEW_ENTRY,
-            "the commit holds the entry alone"
+            format!("{NEW_ENTRY}\n{hash}"),
+            "the commit holds the entry and the hash of the hidden file, not the file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(&hash)).unwrap(),
+            format!(
+                "{}  scan.pdf\n",
+                super::super::hashes::sha256_hex(b"secret")
+            ),
         );
         assert_eq!(
             std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
@@ -3838,7 +3846,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             format!(
-                "{CACHE_KEY}\nattached: {file} (hidden)\n\
+                "{CACHE_KEY}\nattached: {file} (hidden)\nattached: {hash} (committed)\n\
              added the line .hidden/ to .gitignore: the local files of a box are never committed\n\
              git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore\n"
             )
