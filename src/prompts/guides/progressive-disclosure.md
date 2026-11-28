@@ -127,7 +127,6 @@ status calls.
    buffer with `grep`.
 
 ## Background jobs: when no wake arrives, and waiting on another process
-<!-- serves: run_command -->
 
 **No wake arrives** when the plugin or its hook is absent, when another harness runs the session,
 or when a subagent started the job. The record file is still written. Use your harness's timer

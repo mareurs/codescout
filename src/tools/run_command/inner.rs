@@ -234,14 +234,15 @@ async fn spawn_background_command(
         "Started; outcome not yet observed. If the codescout-companion hook is active, end your \
          turn: a wake message arrives when the job ends. If the job runs past 30 minutes, a \
          \"still running\" wake ends that watcher: then run one run_command that names {} \
-         (for example tail -1), or no end wake arrives. Otherwise read the job with \
-         run_command(\"tail -50 {}\") — that response carries this job's state.",
+         (for example tail -1), or no end wake arrives. Without a wake, use your harness's \
+         timer if available and read the job with run_command(\"tail -50 {}\") for its state.",
         ref_id, ref_id
     );
     let mut response = serde_json::json!({ "output_id": ref_id });
     match first_write {
         Ok(()) => {
             response["record"] = serde_json::json!(record_file.display().to_string());
+            hint.push_str(" You can also read `state` and `exit_code` in the `record` JSON.");
         }
         Err(e) => {
             tracing::warn!(

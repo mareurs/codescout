@@ -2340,6 +2340,11 @@ async fn run_in_background_returns_bg_handle() {
         hint.contains(output_id),
         "hint should reference the handle, got: {hint}"
     );
+    assert!(result["record"].as_str().is_some(), "{result}");
+    assert!(
+        hint.contains("record") && hint.contains("exit_code"),
+        "the spawn hint must name the no-wake record fallback, got: {hint}"
+    );
     // The end wake is not unconditional: the watcher ends at 30 minutes, and the
     // hint is the one text every caller reads at spawn, so it must say so.
     assert!(

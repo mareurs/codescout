@@ -544,6 +544,13 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
          `get_guide` returns the section on request.",
     ),
     (
+        "progressive-disclosure",
+        "Background jobs: when no wake arrives, and waiting on another process",
+        "Reference detail. The start hint names the completion record, the server-ended wake \
+         identifies the expired handle and provides the job PID when known, and the wait-loop \
+         refusal explains how to wait on a PID.",
+    ),
+    (
         "librarian",
         "Common Mistakes",
         "Troubleshooting prose spanning nearly every `doc`/`librarian` shape, not \

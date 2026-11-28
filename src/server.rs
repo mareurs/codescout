@@ -17700,7 +17700,6 @@ mod guide_hint_tests {
         for marker in [
             "auto-injected get_guide('progressive-disclosure') § Output budgets",
             "auto-injected get_guide('progressive-disclosure') § Reading a buffer",
-            "auto-injected get_guide('progressive-disclosure') § Background jobs: when no wake arrives",
         ] {
             assert!(
                 rendered.contains(marker),
@@ -17712,6 +17711,7 @@ mod guide_hint_tests {
             "## Buffer internals",
             "## Anti-patterns",
             "## Background jobs: start, end the turn",
+            "## Background jobs: when no wake arrives",
             "### Reading the stderr of a buffered command",
         ] {
             assert!(

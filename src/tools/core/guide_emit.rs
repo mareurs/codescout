@@ -517,10 +517,6 @@ mod tests {
 
     const PD: &str = "progressive-disclosure";
     const PD_CORE: [&str; 2] = ["Output budgets", "Reading a buffer"];
-    const PD_STDERR: &str = "Reading the stderr of a buffered command: the `.err` suffix";
-    const PD_BG_START: &str = "Background jobs: start, end the turn, read after the wake";
-    const PD_BG_WAKE: &str =
-        "Background jobs: when no wake arrives, and waiting on another process";
     /// The eight tools that route an overflow to `progressive-disclosure`.
     const PD_ROUTED_TOOLS: [&str; 8] = [
         "run_command",
@@ -559,37 +555,12 @@ mod tests {
         v.into_iter().map(str::to_string).collect()
     }
 
-    /// What an overflowing `run_command` is served: the two core sections and the section
-    /// no envelope repeats (waiting on another process). The `.err` section and the
-    /// background start section are pull-only, because the overflow response and the
-    /// start response already carry what they say.
-    fn pd_run_command_headings() -> Vec<String> {
-        let mut want = PD_CORE.to_vec();
-        want.push(PD_BG_WAKE);
-        sorted(want)
-    }
-
     #[test]
     fn an_overflow_from_grep_ships_the_two_core_sections_only() {
         let mut led = ledger();
         let (blocks, shape) = guide_blocks_for(PD, Some("grep"), &json!({}), &mut led);
         assert!(matches!(shape, Some(GuideDeliveryShape::Section)));
         assert_eq!(section_headings(&blocks), sorted(PD_CORE.to_vec()));
-    }
-
-    #[test]
-    fn an_overflow_from_run_command_ships_the_core_and_the_no_wake_sections_only() {
-        let mut led = ledger();
-        let (blocks, shape) = guide_blocks_for(PD, Some("run_command"), &json!({}), &mut led);
-        assert!(matches!(shape, Some(GuideDeliveryShape::Section)));
-        let shipped = section_headings(&blocks);
-        assert_eq!(shipped, pd_run_command_headings());
-        for pull_only in [PD_STDERR, PD_BG_START] {
-            assert!(
-                !shipped.iter().any(|h| h == pull_only),
-                "`{pull_only}` is pull-only; the overflow and start responses carry it"
-            );
-        }
     }
 
     #[test]
@@ -667,16 +638,10 @@ mod tests {
         assert_eq!(section_headings(&blocks), sorted(PD_CORE.to_vec()));
     }
 
-    /// The point of the split is bytes. Ceilings are the wrapped delivery measured on
-    /// 2026-11-10 plus 5%: grep 3,703 B; run_command 5,811 B (the two core sections and the
-    /// no-wake section) after the stderr and background-start sections became pull-only,
-    /// down from 8,730 B. Each section carries about 250 B of markers. A section that
-    /// grows, or a core tool list that widens what a `grep` overflow receives, fails here
-    /// and gets re-measured.
+    /// The two core sections share a budget for grep and run_command, including markers.
     #[test]
     fn the_overflow_deliveries_stay_within_their_byte_budgets() {
-        const GREP_CEILING: usize = 3_900;
-        const RUN_COMMAND_CEILING: usize = 6_100;
+        const CORE_CEILING: usize = 3_900;
         let total = |sel: &str| -> usize {
             let (blocks, _) = guide_blocks_for(PD, Some(sel), &json!({}), &mut ledger());
             blocks.iter().map(|c| text(c).len()).sum()
@@ -684,9 +649,9 @@ mod tests {
         let grep = total("grep");
         let run_command = total("run_command");
         let whole = text(&guide_block(PD).expect("the topic has a body")).len();
-        assert!(grep <= GREP_CEILING, "grep delivery is {grep} B");
+        assert!(grep <= CORE_CEILING, "grep delivery is {grep} B");
         assert!(
-            run_command <= RUN_COMMAND_CEILING,
+            run_command <= CORE_CEILING,
             "run_command delivery is {run_command} B"
         );
         assert!(grep * 3 < whole, "grep {grep} B vs whole {whole} B");
