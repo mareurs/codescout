@@ -139,6 +139,12 @@ fn attach_remedy(box_key: &str, entry_key: Option<&str>, name: &str, hidden: boo
     }
 }
 
+/// The hidden files of the contract of `kind`: the only files whose hash `--attach --hidden`
+/// commits. Empty for a kind without a contract.
+pub(super) fn hashed_names<'a>(schema: &'a CollectionSchema, kind: &str) -> &'a [String] {
+    schema.files.get(kind).map_or(&[], |c| c.hidden.as_slice())
+}
+
 /// Whether `contract` holds in `status`: a contract without `statuses` holds in every status.
 pub(super) fn binds(contract: &FileContract, status: &str) -> bool {
     contract.statuses.is_empty() || contract.statuses.iter().any(|s| s == status)

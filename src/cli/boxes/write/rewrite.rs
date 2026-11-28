@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde_json::{json, Map, Value};
 
 use super::super::batch;
-use super::super::contract::{gate_status, planned_files, StatusWrite};
+use super::super::contract::{gate_status, hashed_names, planned_files, StatusWrite};
 use super::super::door::LibrarianDoor;
 use super::super::files::{
     attach_step, check_destinations, check_sources, gitignore_dirty, hidden_in_worktree,
@@ -613,12 +613,18 @@ pub(super) async fn rewrite(
             Err(r) => return refused(json, &r),
         }
     }
+    // The hidden files of the contract of the entry's kind: the only ones whose hash a hidden attach
+    // commits.
+    let hashed: Vec<String> = match (&plan, &held) {
+        (Some((_, schema, _)), Some((kind, _))) => hashed_names(schema, kind).to_vec(),
+        _ => Vec::new(),
+    };
     // A name that holds other bytes depends on the folder and the sources alone: it is found
     // before the entry is changed, so a refusal writes nothing.
     if let (false, Some((dir, _, _)), Some((entry_key, _))) =
         (rw.attach.is_empty(), &plan, &located)
     {
-        if let Err(r) = check_destinations(root, dir, entry_key, &rw.attach, rw.hidden) {
+        if let Err(r) = check_destinations(root, dir, entry_key, &rw.attach, rw.hidden, &hashed) {
             return refused(
                 json,
                 &with_gitignore_note(
@@ -707,6 +713,7 @@ pub(super) async fn rewrite(
             &entry_key,
             &rw.attach,
             rw.hidden,
+            &hashed,
             gitignore_added,
         )
     });
@@ -973,8 +980,8 @@ mod tests {
     use super::super::tests::{
         batched_box_with_cache, blob, box_k, capped_box_k, committed, contract_box_k, entry_with,
         file_text, files_of_box_k, git, head_blob_of, k_file, no_global_excludes, outside_file,
-        rec, records, rewrite_as, rewrite_through, strings, FakeDoor, BATCHED_README, CACHE,
-        GOAL_AND_NOW,
+        rec, records, rewrite_as, rewrite_through, scan_contract, strings, FakeDoor,
+        BATCHED_README, CACHE, GOAL_AND_NOW,
     };
     use super::*;
     use serde_json::json;
@@ -2634,6 +2641,8 @@ mod tests {
     #[tokio::test]
     async fn edit_with_attach_hidden_names_no_file_in_the_line() {
         let r = box_with_cache(GOAL_AND_NOW);
+        scan_contract(&r, false);
+        committed(&r);
         no_global_excludes(&r);
         let (_d, src) = outside_file("scan.pdf", "secret");
         let door = FakeDoor::new(&r);
@@ -3206,6 +3215,8 @@ mod tests {
     #[tokio::test]
     async fn edit_attach_hidden_whose_hash_file_git_ignores_is_refused_and_copies_nothing() {
         let r = box_with_cache(GOAL_AND_NOW);
+        scan_contract(&r, false);
+        committed(&r);
         no_global_excludes(&r);
         std::fs::write(r.path().join(".gitignore"), "*.sha256\n").unwrap();
         let before = files_of_box_k(&r);

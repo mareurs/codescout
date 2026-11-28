@@ -281,7 +281,7 @@ pub(super) fn attach(
     sources: &[PathBuf],
     hidden: bool,
 ) -> Result<Vec<Attached>, Refusal> {
-    let plan = plan_attach(root, collection_dir, entry_key, sources, hidden)?;
+    let plan = plan_attach(root, collection_dir, entry_key, sources, hidden, &[])?;
     copy_planned(root, plan).map_err(|(r, _)| r)
 }
 
@@ -322,15 +322,26 @@ fn copy_planned(
 
 /// The read-only part of [`attach_step`]: the refusal it would give for a destination that holds other
 /// bytes, is no regular file or cannot be read, with nothing copied. It depends on the folder and the
-/// sources alone, so a verb that changes something else asks it first.
+/// sources alone, so a verb that changes something else asks it first. `hashed` as in [`attach_step`].
 pub(super) fn check_destinations(
     root: &Path,
     collection_dir: &str,
     entry_key: &str,
     sources: &[PathBuf],
     hidden: bool,
+    hashed: &[String],
 ) -> Result<(), Refusal> {
-    plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
+    plan_attach(root, collection_dir, entry_key, sources, hidden, hashed).map(|_| ())
+}
+
+/// Whether a hidden attach of `sources` writes a hash line: a source is named in `hashed`, the hidden
+/// files of the contract of the entry's kind ([`super::contract::hashed_names`]).
+pub(super) fn hashes_any(sources: &[PathBuf], hashed: &[String]) -> bool {
+    sources.iter().any(|s| {
+        s.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| hashed.iter().any(|h| h == n))
+    })
 }
 
 /// Whether `root` lies in a git repository. Where git cannot answer (no repository, no git) a file
@@ -417,13 +428,14 @@ fn working_mode(path: &Path, exec_bit: bool) -> &'static str {
 }
 
 /// Where each of `sources` goes, read-only: the destination of every file (one per name) and
-/// whether it holds the bytes already.
+/// whether it holds the bytes already. `hashed` as in [`attach_step`].
 fn plan_attach<'a>(
     root: &Path,
     collection_dir: &str,
     entry_key: &str,
     sources: &'a [PathBuf],
     hidden: bool,
+    hashed: &[String],
 ) -> Result<Vec<(&'a PathBuf, Attached)>, Refusal> {
     let dir = collection_dir.trim_matches('/');
     let folder = format!(
@@ -487,7 +499,7 @@ fn plan_attach<'a>(
     }
     if !hidden {
         refuse_ignored_attach(root, collection_dir, entry_key, sources)?;
-    } else {
+    } else if hashes_any(sources, hashed) {
         // A corrupt hash file refuses the call here, before any copy: rewriting it would drop lines.
         read_hash_file(root, &hash_file_rel(collection_dir, entry_key)).map_err(|r| Refusal {
             reason: format!("{}; nothing is copied", r.reason),
@@ -540,25 +552,32 @@ pub(super) fn read_hash_file(root: &Path, rel: &str) -> Result<String, Refusal> 
     Ok(text)
 }
 
-/// Write the line of each hidden file of `attached` into the hash file of the entry, once the files
-/// are copied, and give the hash file back as a committed file. `None` when no file is hidden.
+/// Write the line of each hidden file of `attached` that `hashed` names into the hash file of the
+/// entry, once the files are copied, and give the hash file back as a committed file. `None` when
+/// no such file is attached: no hash file is written.
 fn write_hash_lines(
     root: &Path,
     collection_dir: &str,
     entry_key: &str,
     attached: &[Attached],
+    hashed: &[String],
 ) -> Result<Option<Attached>, Refusal> {
-    if !attached.iter().any(|a| a.hidden) {
+    let name_of = |a: &Attached| a.rel.rsplit('/').next().unwrap_or(&a.rel).to_string();
+    let lines: Vec<&Attached> = attached
+        .iter()
+        .filter(|a| a.hidden && hashed.contains(&name_of(a)))
+        .collect();
+    if lines.is_empty() {
         return Ok(None);
     }
     let rel = hash_file_rel(collection_dir, entry_key);
     let before = read_hash_file(root, &rel)?;
     let mut text = before.clone();
-    for a in attached.iter().filter(|a| a.hidden) {
-        let name = a.rel.rsplit('/').next().unwrap_or(&a.rel);
+    for a in lines {
+        let name = name_of(a);
         let bytes = std::fs::read(root.join(&a.rel))
             .map_err(|e| Refusal::new(format!("cannot read {} for its hash: {e}", a.rel)))?;
-        text = hashes::with_line(&text, name, &hashes::sha256_hex(&bytes))
+        text = hashes::with_line(&text, &name, &hashes::sha256_hex(&bytes))
             .map_err(|why| Refusal::new(format!("{rel}: {why}")))?;
     }
     let dest = root.join(&rel);
@@ -1228,13 +1247,16 @@ pub(super) struct AttachStep {
 /// Attach `sources` to the entry `entry_key` of the box folder `collection_dir`: [`plan_attach`],
 /// then [`copy_planned`].
 /// `gitignore` says whether [`prepare_hidden`] added the `.gitignore` line for this call. A hidden
-/// copy runs only while git ignores the folder.
+/// copy runs only while git ignores the folder. `hashed` names the hidden files of the contract of the
+/// entry's kind ([`super::contract::hashed_names`]): a hidden file it names gets its line in the hash
+/// file, any other hidden file none, so an entry outside a contract gets no hash file.
 pub(super) fn attach_step(
     root: &Path,
     collection_dir: &str,
     entry_key: &str,
     sources: &[PathBuf],
     hidden: bool,
+    hashed: &[String],
     gitignore: bool,
 ) -> AttachStep {
     let copied = if hidden && !hidden_is_ignored(root, collection_dir) {
@@ -1246,12 +1268,12 @@ pub(super) fn attach_step(
             false,
         ))
     } else {
-        plan_attach(root, collection_dir, entry_key, sources, hidden)
+        plan_attach(root, collection_dir, entry_key, sources, hidden, hashed)
             .map_err(|r| (r, false))
             .and_then(|plan| copy_planned(root, plan))
             .and_then(|mut attached| {
-                // After the copies: the line of each hidden file, unchanged ones included.
-                match write_hash_lines(root, collection_dir, entry_key, &attached) {
+                // After the copies: the line of each hashed file, unchanged ones included.
+                match write_hash_lines(root, collection_dir, entry_key, &attached, hashed) {
                     Ok(hash) => {
                         attached.extend(hash);
                         Ok(attached)
@@ -2023,7 +2045,7 @@ mod tests {
         std::fs::write(d.path().join(".gitignore"), "target/\npeer/\n").unwrap();
         let added = prepare_hidden(d.path(), DIR).unwrap();
         assert!(added);
-        let step = attach_step(d.path(), DIR, "e", &[], true, added);
+        let step = attach_step(d.path(), DIR, "e", &[], true, &[], added);
         let (lines, fields) = step.answer("k", "e", false);
         let note = format!("{HIDDEN_ADDED}; {GITIGNORE_DIRTY}");
         assert!(lines.contains(&note), "{lines:?}");
@@ -2163,7 +2185,7 @@ mod tests {
         attach(root.path(), DIR, "e", &paths, false).unwrap();
         let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
         assert!(!again[0].unchanged, "untracked: {again:?}");
-        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, false, &[], false);
         assert!(step.failed.is_none(), "{:?}", step.failed);
         assert_eq!(step.committed(), [again[0].rel.clone()]);
     }
@@ -2401,7 +2423,7 @@ mod tests {
         // A regular file that opens and fails at its first read: the second copy fails.
         let raw = [src[0].clone(), "/proc/self/mem".to_string()];
         let paths = check_sources(root.path(), &raw).unwrap();
-        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, false, &[], false);
         let failed = step.failed.as_ref().expect("the second copy fails");
         assert!(failed.reason.contains("copied before it"), "{failed:?}");
         assert!(step.wrote);
@@ -2409,7 +2431,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let raw = ["/proc/self/mem".to_string()];
         let paths = check_sources(root.path(), &raw).unwrap();
-        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, false, &[], false);
         assert!(step.failed.is_some() && !step.wrote);
     }
 
@@ -2418,6 +2440,12 @@ mod tests {
         let d = repo();
         std::fs::write(d.path().join(".gitignore"), ".hidden/\n").unwrap();
         d
+    }
+
+    /// The hidden files of the contract of the entry's kind in these tests: a hidden attach of either
+    /// writes its hash line.
+    fn hides() -> Vec<String> {
+        vec!["a.json".into(), "b.json".into()]
     }
 
     fn hash_rel() -> String {
@@ -2434,7 +2462,7 @@ mod tests {
         let (_s, src) = sources(&[("a.json", "A")]);
         let root = hidden_repo();
         let paths = check_sources(root.path(), &src).unwrap();
-        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         assert!(step.failed.is_none(), "{:?}", step.failed);
         let hex = super::super::hashes::sha256_hex(b"A");
         assert_eq!(hash_text(root.path()), format!("{hex}  a.json\n"));
@@ -2446,12 +2474,16 @@ mod tests {
         let (_s, src) = sources(&[("a.json", "A"), ("b.json", "B")]);
         let root = hidden_repo();
         let paths = check_sources(root.path(), &src).unwrap();
-        assert!(attach_step(root.path(), DIR, "e", &paths[..1], true, false)
-            .failed
-            .is_none());
-        assert!(attach_step(root.path(), DIR, "e", &paths[1..], true, false)
-            .failed
-            .is_none());
+        assert!(
+            attach_step(root.path(), DIR, "e", &paths[..1], true, &hides(), false)
+                .failed
+                .is_none()
+        );
+        assert!(
+            attach_step(root.path(), DIR, "e", &paths[1..], true, &hides(), false)
+                .failed
+                .is_none()
+        );
         let h = super::super::hashes::sha256_hex;
         assert_eq!(
             hash_text(root.path()),
@@ -2465,9 +2497,9 @@ mod tests {
         let (_s, src) = sources(&[("a.json", "A")]);
         let root = hidden_repo();
         let paths = check_sources(root.path(), &src).unwrap();
-        attach_step(root.path(), DIR, "e", &paths, true, false);
+        attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         std::fs::remove_file(root.path().join(hash_rel())).unwrap();
-        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         assert!(step.failed.is_none(), "{:?}", step.failed);
         let hex = super::super::hashes::sha256_hex(b"A");
         assert_eq!(hash_text(root.path()), format!("{hex}  a.json\n"));
@@ -2479,7 +2511,7 @@ mod tests {
         let (_s, src) = sources(&[("a.json", "A")]);
         let root = hidden_repo();
         let paths = check_sources(root.path(), &src).unwrap();
-        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, false, &[], false);
         assert!(step.failed.is_none(), "{:?}", step.failed);
         let seen: Vec<String> = files_below(root.path())
             .into_iter()
@@ -2511,7 +2543,7 @@ mod tests {
         let (_s, src) = sources(&[("a.json", "A")]);
         let root = hidden_repo();
         let paths = check_sources(root.path(), &src).unwrap();
-        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         assert_eq!(step.committed(), [hash_rel()]);
         let (lines, _) = step.answer("k", "e", true);
         assert!(
@@ -2528,12 +2560,14 @@ mod tests {
         let (_s, src) = sources(&[("a.json", "A")]);
         let root = hidden_repo();
         let paths = check_sources(root.path(), &src).unwrap();
-        assert!(attach_step(root.path(), DIR, "e", &paths, true, false)
-            .failed
-            .is_none());
+        assert!(
+            attach_step(root.path(), DIR, "e", &paths, true, &hides(), false)
+                .failed
+                .is_none()
+        );
         git_in(root.path(), &["add", "--", &hash_rel()]);
         commit_in(root.path());
-        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         assert!(step.failed.is_none(), "{:?}", step.failed);
         assert!(step.committed().is_empty(), "{:?}", step.committed());
         let lines = attach_lines(&step.attached);
@@ -2549,14 +2583,14 @@ mod tests {
         std::fs::create_dir_all(corrupt.parent().unwrap()).unwrap();
         std::fs::write(&corrupt, "not a line\n").unwrap();
         let paths = check_sources(root.path(), &src).unwrap();
-        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         let why = step.failed.as_ref().expect("refused");
         assert!(why.reason.contains("line 1"), "{why:?}");
         assert!(why.reason.ends_with("; nothing is copied"), "{why:?}");
         assert!(!step.wrote);
         assert!(!root.path().join(format!("{DIR}/.hidden/e/a.json")).exists());
         assert_eq!(hash_text(root.path()), "not a line\n");
-        assert!(check_destinations(root.path(), DIR, "e", &paths, true).is_err());
+        assert!(check_destinations(root.path(), DIR, "e", &paths, true, &hides()).is_err());
     }
 
     // mutation: the attach answer names the state with a `hidden` bool, unlike `show`.

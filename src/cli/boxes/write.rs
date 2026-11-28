@@ -1035,36 +1035,46 @@ async fn file(
         }
         Err(_) => None,
     };
+    // The kind the entry is filed as: the one it names, or the box's only kind. The door refuses an
+    // add that names no kind in a box of several.
+    let kind: Option<String> = plan.as_ref().and_then(|(_, schema, _)| {
+        match (entry.kind.as_deref(), schema.entry_kinds.as_slice()) {
+            (Some(kind), _) => Some(kind.to_string()),
+            (None, [only]) => Some(only.clone()),
+            (None, _) => None,
+        }
+    });
+    // The hidden files of the contract of that kind: the only ones whose hash a hidden attach commits.
+    let hashed: Vec<String> = match (&plan, kind.as_deref()) {
+        (Some((_, schema, _)), Some(kind)) => super::contract::hashed_names(schema, kind).to_vec(),
+        _ => Vec::new(),
+    };
     // A hidden attach commits the hash file, so git must not ignore it: asked before `.gitignore` changes.
-    if let (true, false, Some((dir, _, _))) = (entry.hidden, entry.attach.is_empty(), &plan) {
+    if let (true, true, Some((dir, _, _))) = (
+        entry.hidden,
+        super::files::hashes_any(&entry.attach, &hashed),
+        &plan,
+    ) {
         if let Err(r) = super::files::refuse_ignored_hash(root, dir, super::files::ANY_KEY) {
             return refused(json, &r);
         }
     }
     // The file contract of the readme: a status it binds is set only on an entry that keeps it,
     // the files of `--attach` counted. Asked before `.gitignore` changes, so a refusal writes nothing.
-    if let Some((dir, schema, _)) = &plan {
-        let kind = match (entry.kind.as_deref(), schema.entry_kinds.as_slice()) {
-            (Some(kind), _) => Some(kind),
-            (None, [only]) => Some(only.as_str()),
-            // The door refuses an add that names no kind in a box of several.
-            (None, _) => None,
+    if let (Some((dir, schema, _)), Some(kind)) = (&plan, kind.as_deref()) {
+        let title = format!("{:?}", entry.title);
+        let write = super::contract::StatusWrite {
+            box_key: key,
+            verb: "add",
+            dir,
+            entry: &title,
+            entry_key: None,
+            kind,
+            status: entry.status.as_deref().unwrap_or(&schema.initial_status),
         };
-        if let Some(kind) = kind {
-            let title = format!("{:?}", entry.title);
-            let write = super::contract::StatusWrite {
-                box_key: key,
-                verb: "add",
-                dir,
-                entry: &title,
-                entry_key: None,
-                kind,
-                status: entry.status.as_deref().unwrap_or(&schema.initial_status),
-            };
-            let planned = super::contract::planned_files(&entry.attach, entry.hidden);
-            if let Err(r) = super::contract::gate_status(root, schema, &write, &planned) {
-                return refused(json, &r);
-            }
+        let planned = super::contract::planned_files(&entry.attach, entry.hidden);
+        if let Err(r) = super::contract::gate_status(root, schema, &write, &planned) {
+            return refused(json, &r);
         }
     }
     // `--hidden` needs git to ignore the box's `.hidden/`: settled before anything is filed.
@@ -1208,6 +1218,7 @@ async fn file(
             &entry_key,
             &entry.attach,
             entry.hidden,
+            &hashed,
             gitignore_added,
         )
     });
@@ -3832,6 +3843,7 @@ mod tests {
     #[tokio::test]
     async fn add_with_attach_hidden_copies_into_hidden_and_commits_only_the_entry() {
         let r = box_k(&["finding"], true);
+        scan_contract(&r, true);
         no_global_excludes(&r);
         committed(&r);
         let (_d, src) = outside_file("scan.pdf", "secret");
@@ -3923,6 +3935,110 @@ mod tests {
         r.write(K_README, &contract_readme(LABELLED_AND_DONE));
         no_global_excludes(&r);
         r
+    }
+
+    /// Give the box `k` of `r` a contract that hides `scan.pdf` in `done` alone, so that a hidden
+    /// attach of `scan.pdf` writes its hash line and an entry in `open` is never gated.
+    pub(super) fn scan_contract(r: &Repo, commit: bool) {
+        r.write(
+            K_README,
+            &format!(
+                "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}files:\n  finding:\n    statuses: [done]\n    required: [scan.pdf]\n    hidden: [scan.pdf]\n---\nThe readme body.\n",
+                if commit { "commit: new-entries\n" } else { "" }
+            ),
+        );
+    }
+
+    // mutation: hash every hidden file, so a file outside the contract gets a line `check` refuses.
+    #[tokio::test]
+    async fn an_extra_hidden_file_outside_the_contract_gets_no_hash_line() {
+        let r = contract_box_k();
+        committed(&r);
+        let d = tempfile::tempdir().unwrap();
+        let mut args: Vec<String> = [
+            "--title",
+            "Cache policy",
+            "--text",
+            "body",
+            "-",
+            "--status",
+            "labelled",
+        ]
+        .map(String::from)
+        .to_vec();
+        for (name, bytes) in [
+            ("input.html", "<p>x</p>"),
+            ("expected.json", "{}"),
+            ("notes.txt", "mine"),
+        ] {
+            let p = d.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            args.extend(["--attach".to_string(), p.to_string_lossy().into_owned()]);
+        }
+        args.push("--hidden".into());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(&door, &args, "b\n", false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert!(
+            r.path()
+                .join(k_file(".hidden", CACHE_KEY, "notes.txt"))
+                .is_file(),
+            "the extra file is attached: {}",
+            out.stdout
+        );
+        let hash = file_text(&r, &k_file("files", CACHE_KEY, "hidden.sha256"));
+        let h = super::super::hashes::sha256_hex;
+        assert_eq!(
+            hash,
+            format!(
+                "{}  expected.json\n{}  input.html\n",
+                h(b"{}"),
+                h(b"<p>x</p>")
+            )
+        );
+    }
+
+    // mutation: a box without `files:` still writes a hash file and its `attached:` line.
+    #[tokio::test]
+    async fn a_box_without_a_files_contract_writes_no_hash_file_and_prints_no_extra_line() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        r.write(".gitignore", ".hidden/\n");
+        committed(&r);
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file(".hidden", CACHE_KEY, "scan.pdf");
+        assert_eq!(file_text(&r, &file), "secret");
+        assert!(!r
+            .path()
+            .join(k_file("files", CACHE_KEY, "hidden.sha256"))
+            .exists());
+        assert_eq!(
+            out.stdout,
+            format!("{CACHE_KEY}\nattached: {file} (hidden)\n")
+        );
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            NEW_ENTRY
+        );
     }
 
     // mutation: skip the gate in `file()`, or run it after `prepare_hidden`.
@@ -4129,6 +4245,7 @@ mod tests {
     #[tokio::test]
     async fn add_with_attach_hidden_whose_hash_file_git_ignores_is_refused_and_leaves_no_trace() {
         let r = box_k(&["finding"], true);
+        scan_contract(&r, true);
         no_global_excludes(&r);
         r.write(".gitignore", "*.sha256\n");
         committed(&r);
