@@ -499,6 +499,20 @@ def parse_bare_n_claims(ledger: str, valid: set[str]) -> list[list]:
     return out
 
 
+def is_index_row(line: str) -> bool:
+    """Mirrors `is_index_row` in `tests/issue_clusters.rs`.
+
+    An Index row starts with its class id: `| IC-3 |`. After `cutover export` rewrites the citation
+    it starts with `| [[ic-3-<slug>:IC-3]] |`, the same id behind a link. Both are the same row.
+    """
+    if not line.startswith("| "):
+        return False
+    first = line[2:].split("|", 1)[0].strip()
+    if first.startswith("IC-"):
+        return True
+    return first.startswith("[[") and first.endswith("]]") and first[2:-2].rsplit(":", 1)[-1].startswith("IC-")
+
+
 def parse_index_counts(ledger: str, valid: set[str]) -> dict[str, int]:
     """Mirrors `parse_index_counts` -- the cell IMMEDIATELY AFTER the slug cell.
 
@@ -508,7 +522,7 @@ def parse_index_counts(ledger: str, valid: set[str]) -> dict[str, int]:
     """
     out: dict[str, int] = {}
     for line in ledger.splitlines():
-        if not line.startswith("| IC-"):
+        if not is_index_row(line):
             continue
         cells = [c.strip() for c in line.split("|")]
         for i, cell in enumerate(cells):
@@ -540,7 +554,7 @@ def parse_index_rows(ledger: str, valid: set[str]) -> set[str]:
     """
     out: set[str] = set()
     for line in ledger.splitlines():
-        if not line.startswith("| IC-"):
+        if not is_index_row(line):
             continue
         for cell in (c.strip() for c in line.split("|")):
             if not (cell.startswith("`") and cell.endswith("`") and len(cell) > 1):
@@ -579,7 +593,7 @@ def index_rows_with_extra_cells(ledger: str) -> list[tuple[str, str]]:
     """
     out: list[tuple[str, str]] = []
     for line in ledger.splitlines():
-        if not line.startswith("| IC-"):
+        if not is_index_row(line):
             continue
         cells = [c.strip() for c in line.split("|")]
         if len(cells) > 6:
@@ -1049,8 +1063,11 @@ def _stem(rel: str) -> str:
     Keying membership on the path makes every archive move -- which this repo mandates for every
     verified fix -- read as a brand-new member, so the gate refuses the archive flow. Measured
     2026-09-02 against a peer's live archive commit, minutes after shipping.
+
+    `_` reads as `-`: `cutover export` renames a file whose name does not give a valid key, and the
+    rename changes only that character (`name_path` to `name-path`). It is the same record.
     """
-    stem = pathlib.Path(rel).stem
+    stem = pathlib.Path(rel).stem.replace("_", "-")
     if len(stem) > 11 and stem[4] == "-" and stem[7] == "-" and stem[10] == "-":
         stem = stem[11:]
     return stem

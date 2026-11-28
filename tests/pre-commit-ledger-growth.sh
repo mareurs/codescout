@@ -314,6 +314,18 @@ run "$R"
 eq "20 the template with only the placeholder replaced is accepted" "$RC" "0"
 [ "$RC" -eq 0 ] || printf '  output: %s\n' "$OUT"
 
+# ------------------------------------------------------------ 21: a rename of `_` to `-` is not joining
+# Fails if the identity of a bug file keeps `_`. `cutover export` renames a file whose name does not
+# give a valid key, and only that character changes (`name_path` to `name-path`).
+R=$(newrepo legacy)
+write_bug "$R/docs/issues/archive/2026-09-02-the-name_path-bug.md" demo-a ""
+git -C "$R" add -A >/dev/null
+git -C "$R" commit -qm "an underscored bug"
+git -C "$R" mv docs/issues/archive/2026-09-02-the-name_path-bug.md docs/issues/archive/2026-09-02-the-name-path-bug.md
+run "$R"
+eq "21 renaming an old bug from _ to - with no Class fit is accepted" "$RC" "0"
+[ "$RC" -eq 0 ] || printf '  output: %s\n' "$OUT"
+
 echo
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

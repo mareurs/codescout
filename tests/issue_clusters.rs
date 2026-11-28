@@ -592,6 +592,35 @@ fn ls_files_index_stages_collapse_to_one_path_per_file() {
     );
 }
 
+/// Whether `line` is an Index row: its first cell is the class id, `| IC-3 |`, or the same id behind
+/// a link, `| [[ic-3-<slug>:IC-3]] |`, which is how `cutover export` leaves it. Both are one row.
+///
+/// Mirrored by `is_index_row` in `scripts/pre-commit-ledger-counts.py`.
+fn is_index_row(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("| ") else {
+        return false;
+    };
+    let first = rest.split('|').next().unwrap_or_default().trim();
+    if first.starts_with("IC-") {
+        return true;
+    }
+    first
+        .strip_prefix("[[")
+        .and_then(|l| l.strip_suffix("]]"))
+        .and_then(|l| l.rsplit(':').next())
+        .is_some_and(|label| label.starts_with("IC-"))
+}
+
+#[test]
+fn an_index_row_may_carry_its_class_id_behind_a_link() {
+    assert!(is_index_row("| IC-3 | a | `s` | x |"));
+    assert!(is_index_row("| [[ic-3-some-slug:IC-3]] | a | `s` | x |"));
+    assert!(!is_index_row("| `IC-3` | a |"));
+    assert!(!is_index_row("| [[ic-3-some-slug]] | a |"));
+    assert!(!is_index_row("| field | `IC-3` |"));
+    assert!(!is_index_row("IC-3 | a"));
+}
+
 /// `slug -> n`, parsed from the ledger's Index table.
 ///
 /// A row is ``| IC-N | <class> | `<slug>` | <n> | <promotes to> | <mechanism> |``. The count is
@@ -605,7 +634,7 @@ fn ls_files_index_stages_collapse_to_one_path_per_file() {
 fn parse_index_counts(text: &str, valid: &BTreeSet<String>) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for line in text.lines() {
-        if !line.starts_with("| IC-") {
+        if !is_index_row(line) {
             continue;
         }
         let cells: Vec<&str> = line.split('|').map(str::trim).collect();
@@ -639,7 +668,7 @@ fn parse_index_counts(text: &str, valid: &BTreeSet<String>) -> BTreeMap<String, 
 fn parse_index_rows(text: &str, valid: &BTreeSet<String>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in text.lines() {
-        if !line.starts_with("| IC-") {
+        if !is_index_row(line) {
             continue;
         }
         for cell in line.split('|').map(str::trim) {
@@ -2561,7 +2590,7 @@ fn no_index_row_stores_a_count() {
 fn index_rows_with_extra_cells(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for line in text.lines() {
-        if !line.starts_with("| IC-") {
+        if !is_index_row(line) {
             continue;
         }
         let cells: Vec<&str> = line.split('|').map(str::trim).collect();
@@ -3478,6 +3507,11 @@ const NOT_HOOK_OWED: &[(&str, &str)] = &[
         "vacuity guard for the column-count scan; also pins that a four-cell row whose prose \
          mentions the deleted column is NOT a finding, which is the direction a word-scan \
          rewrite would get wrong",
+    ),
+    (
+        "an_index_row_may_carry_its_class_id_behind_a_link",
+        "pins the Rust row anchor on a linked class id; the Python mirror is read through the \
+         parity tests and `tests/pre-commit-ledger-growth.sh`",
     ),
     (
         "the_index_count_parser_discriminates",
