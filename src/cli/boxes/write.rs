@@ -1035,6 +1035,12 @@ async fn file(
         }
         Err(_) => None,
     };
+    // A hidden attach commits the hash file, so git must not ignore it: asked before `.gitignore` changes.
+    if let (true, false, Some((dir, _, _))) = (entry.hidden, entry.attach.is_empty(), &plan) {
+        if let Err(r) = super::files::refuse_ignored_hash(root, dir, super::files::ANY_KEY) {
+            return refused(json, &r);
+        }
+    }
     // `--hidden` needs git to ignore the box's `.hidden/`: settled before anything is filed.
     let mut gitignore_added = false;
     if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
@@ -3900,6 +3906,49 @@ mod tests {
         assert!(out.stdout.contains(&missing), "{}", out.stdout);
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
         assert_eq!(files_of_box_k(&r), before);
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+    }
+
+    // mutation: skip the ignore check of the hash file of a hidden attach, or run it after `.gitignore` changed.
+    #[tokio::test]
+    async fn add_with_attach_hidden_whose_hash_file_git_ignores_is_refused_and_leaves_no_trace() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        r.write(".gitignore", "*.sha256\n");
+        committed(&r);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("hidden.sha256") && out.stdout.contains(".gitignore:1:*.sha256"),
+            "{}",
+            out.stdout
+        );
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        assert_eq!(files_of_box_k(&r), before);
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+            "*.sha256\n"
+        );
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
     }
 

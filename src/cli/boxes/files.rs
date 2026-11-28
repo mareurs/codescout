@@ -489,8 +489,23 @@ fn plan_attach<'a>(
     } else {
         // A corrupt hash file refuses the call here, before any copy: rewriting it would drop lines.
         read_hash_file(root, &hash_file_rel(collection_dir, entry_key))?;
+        refuse_ignored_hash(root, collection_dir, entry_key)?;
     }
     Ok(plan)
+}
+
+/// [`refuse_ignored`] for the hash file a hidden attach commits beside the entry.
+pub(super) fn refuse_ignored_hash(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+) -> Result<(), Refusal> {
+    refuse_ignored(
+        root,
+        &[hash_file_rel(collection_dir, entry_key)],
+        "a hidden attach commits the hashes of its files there",
+        "nothing is written",
+    )
 }
 
 /// The hash file of the hidden files of `entry_key`, repo-relative.
@@ -2462,6 +2477,24 @@ mod tests {
                 .any(|l| l.contains(&hash_rel()) && l.contains("git add")),
             "{lines:?}"
         );
+    }
+
+    // mutation: `unchanged` of the hash file is always false, so a no-op re-attach prints a git line.
+    #[test]
+    fn reattaching_after_head_holds_the_hash_file_leaves_it_unchanged() {
+        let (_s, src) = sources(&[("a.json", "A")]);
+        let root = hidden_repo();
+        let paths = check_sources(root.path(), &src).unwrap();
+        assert!(attach_step(root.path(), DIR, "e", &paths, true, false)
+            .failed
+            .is_none());
+        git_in(root.path(), &["add", "--", &hash_rel()]);
+        commit_in(root.path());
+        let step = attach_step(root.path(), DIR, "e", &paths, true, false);
+        assert!(step.failed.is_none(), "{:?}", step.failed);
+        assert!(step.committed().is_empty(), "{:?}", step.committed());
+        let lines = attach_lines(&step.attached);
+        assert!(lines.last().unwrap().ends_with("(unchanged)"), "{lines:?}");
     }
 
     // mutation: the hash file is read after the copy, so a corrupt one refuses with files copied.

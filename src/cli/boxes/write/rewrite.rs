@@ -2832,6 +2832,41 @@ mod tests {
         }
     }
 
+    // mutation: skip the ignore check of the hash file of a hidden attach in edit.
+    #[tokio::test]
+    async fn edit_attach_hidden_whose_hash_file_git_ignores_is_refused_and_copies_nothing() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        no_global_excludes(&r);
+        std::fs::write(r.path().join(".gitignore"), "*.sha256\n").unwrap();
+        let before = files_of_box_k(&r);
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--attach", &src, "--hidden"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("hidden.sha256") && out.stdout.contains(".gitignore:1:*.sha256"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(files_of_box_k(&r), before, "no copy");
+        // The refusal names the `.hidden/` line this call added, as for any refusal after it.
+        assert_eq!(file_text(&r, ".gitignore"), "*.sha256\n.hidden/\n");
+        assert!(
+            out.stdout.contains("added the line .hidden/"),
+            "{}",
+            out.stdout
+        );
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+    }
+
     // mutation: skip the ignore check of the committed destination in edit.
     #[tokio::test]
     async fn edit_with_an_attach_that_git_ignores_is_refused_and_writes_nothing() {
