@@ -14,8 +14,8 @@
 
 - Behaviour of the CLI does not change. Every test of part 2 (`boxes::`, `lifecycle::`, `tests/cli_box.rs`) stays green with no edit except the one named in Task 2.
 - `src/memory/` imports nothing from `crate::cli::` (the guard test stays and passes).
-- `librarian::lifecycle` imports nothing from `crate::memory::` or `crate::cli::`.
-- A gate refusal is a `RecoverableError::with_hint(reason, hint)`. `refusal_of` (`src/cli/boxes/write.rs`) turns it into a `Refusal` with the same reason and hint.
+- `librarian::lifecycle` imports nothing from `crate::memory::`, `crate::cli::` or `crate::tools::` (checked at `d97eef558`+: it imports none of them today). The one new edge is `crate::librarian::current_project::linked_checkout`, a sibling module inside `librarian`.
+- A gate refusal is a `ContractRefusal { pub reason: String, pub hint: Option<String> }`, a plain type of `file_contract.rs`, as `lifecycle` keeps one error type per module (`AnchorError`, `EntryError`, `CollectionLoadError`). `RecoverableError` lives in `src/tools/core/` and `lifecycle` must not name it. `src/memory/intent/boxes.rs` maps it with `refuse(reason, hint)`; the CLI maps it to a `Refusal` with the same reason and hint.
 - The gate asks only when the status moves: a write that keeps the status is `check`'s to judge (as in part 2).
 - The MCP route cannot attach files. Its `planned` list is always empty.
 - Out of scope, filed in the residual: `supersede` (`src/memory/intent/decisions.rs`, closes `decision` entries as `superseded`), a raw `codescout call doc update`, and a hand edit. `check` reports them.
@@ -47,15 +47,16 @@
   - `fn hashed_names<'a>(schema: &'a CollectionSchema, kind: &str) -> &'a [String]`
   - `fn hash_file_rel(collection_dir: &str, entry_key: &str) -> String`
   - `fn read_hash_file(root: &Path, rel: &str) -> Result<String, String>` (the error is the reason; the hint of the CLI wrapper stays in `cli::boxes::files`)
-  - `struct StatusWrite<'a> { pub box_key: &'a str, pub verb: &'a str, pub dir: &'a str, pub entry: &'a str, pub entry_key: Option<&'a str>, pub kind: &'a str, pub status: &'a str, pub main_checkout: Option<&'a Path> }`
-  - `fn gate_status(root: &Path, schema: &CollectionSchema, w: &StatusWrite<'_>, planned: &[PlannedFile]) -> Result<(), RecoverableError>`
-- `src/cli/boxes/contract.rs` keeps `planned_files(sources: &[PathBuf], hidden: bool) -> Vec<PlannedFile>` and a `gate(...)` wrapper that fills `main_checkout` from `linked_worktree(root)` and maps the error with `refusal_of`.
+  - `struct ContractRefusal { pub reason: String, pub hint: Option<String> }`
+  - `struct StatusWrite<'a> { pub box_key: &'a str, pub verb: &'a str, pub dir: &'a str, pub entry: &'a str, pub entry_key: Option<&'a str>, pub kind: &'a str, pub status: &'a str }`
+  - `fn gate_status(root: &Path, schema: &CollectionSchema, w: &StatusWrite<'_>, planned: &[PlannedFile]) -> Result<(), ContractRefusal>`
+- `src/cli/boxes/contract.rs` keeps `planned_files(sources: &[PathBuf], hidden: bool) -> Vec<PlannedFile>` and a `gate(...)` wrapper that maps `ContractRefusal` to `Refusal`.
 
 - [ ] **Step 1: Move `hashes.rs` unchanged** to `lifecycle/hashes.rs` (visibility `pub`). Repoint the `use super::hashes` lines. Run `scripts/with-slot.sh cargo test --lib hashes::` and expect the same count as before.
 - [ ] **Step 2: Move `evaluate`, `Verdict`, `PlannedFile`, `binds`, `hashed_names`, `attach_remedy`, `hash_problems`, `schema_problems`, `file_ref`, `at` and their tests** to `file_contract.rs`. `read_hash_file` and `hash_file_rel` move with them; the `Refusal` of `read_hash_file` becomes a `String` reason, and `cli::boxes::files::read_hash_file` wraps it back into the `Refusal` with its `rm --` hint.
-- [ ] **Step 3: Move `gate_status` and `StatusWrite`.** The `linked_worktree` call becomes the field `main_checkout: Option<&Path>`, so the module imports nothing from `memory`. The `Refusal` return becomes `RecoverableError::with_hint(reason, hint)`; the code that appended the main-checkout line reads `w.main_checkout`.
-- [ ] **Step 4: Repoint the two CLI call sites** (`write.rs` `file()`, `rewrite.rs` `rewrite`) to `cli::boxes::contract::gate`, which builds `main_checkout` and returns `Result<(), Refusal>`.
-- [ ] **Step 5: Verify.** Run `scripts/with-slot.sh cargo test --lib boxes:: lifecycle::` and `scripts/with-slot.sh cargo test --test cli_box`. Expected: same pass counts as at `14b04e19a` (1775 and 332), including `memory_intent_imports_nothing_from_the_cli`. Run `grep -rn "crate::memory\|crate::cli" src/librarian/lifecycle/file_contract.rs src/librarian/lifecycle/hashes.rs`; expected: no output.
+- [ ] **Step 3: Move `gate_status` and `StatusWrite`.** The `linked_worktree(root)` call becomes `crate::librarian::current_project::linked_checkout(root)`, which returns `(checkout, main)`; the line that names the main checkout reads that `main`. The `Refusal` return becomes `ContractRefusal`.
+- [ ] **Step 4: Repoint the two CLI call sites** (`write.rs` `file()`, `rewrite.rs` `rewrite`) to `cli::boxes::contract::gate`, which returns `Result<(), Refusal>`.
+- [ ] **Step 5: Verify.** Run `scripts/with-slot.sh cargo test --lib boxes:: lifecycle::` and `scripts/with-slot.sh cargo test --test cli_box`. Expected: same pass counts as at `14b04e19a` (1775 and 332), including `memory_intent_imports_nothing_from_the_cli`. Run `grep -rn "crate::memory\|crate::cli\|crate::tools" src/librarian/lifecycle/file_contract.rs src/librarian/lifecycle/hashes.rs`; expected: no output.
 - [ ] **Step 6: Commit** `refactor(box): the file contract evaluation moves below the CLI`.
 
 ### Task 2: Gate `box_set` and `box_close_with`
@@ -76,7 +77,7 @@
   - `a_hash_line_whose_hidden_file_is_not_on_this_clone_refuses_with_the_clone_line`.
   - `box_set_in_a_linked_worktree_names_the_main_checkout` (use the existing linked-worktree fixture of `rewrite.rs` tests).
 - [ ] **Step 2: Run them** (`scripts/with-slot.sh cargo test --lib box_set_into box_close_into`). Expected: FAIL (no gate).
-- [ ] **Step 3: Implement.** In `box_set`, after `find_entry` and the existing status checks, when `status` is `Some(s)` and `s != entry.status`, call `gate_status(door.root(), &bx.schema, &StatusWrite { box_key, verb: "edit", dir: &bx.collection_dir, entry: &key, entry_key: Some(&key), kind: &entry.kind, status: s, main_checkout: linked_worktree(door.root()).map(|w| w.main).as_deref() }, planned)` and return its error. Do the same in `box_close_with` with `verb: "close"`, after the `already_closed` check and before `rewrite`. `key` is the file stem of `entry.path`, as `box_set` already computes it.
+- [ ] **Step 3: Implement.** In `box_set`, after `find_entry` and the existing status checks, when `status` is `Some(s)` and `s != entry.status`, call `gate_status(door.root(), &bx.schema, &StatusWrite { box_key, verb: "edit", dir: &bx.collection_dir, entry: &key, entry_key: Some(&key), kind: &entry.kind, status: s }, planned)` and return its error as `refuse(r.reason, r.hint.unwrap_or_default())`. Do the same in `box_close_with` with `verb: "close"`, after the `already_closed` check and before `rewrite`. `key` is the file stem of `entry.path`, as `box_set` already computes it.
 - [ ] **Step 4: Thread `planned`.** The CLI `rewrite` passes `planned_files(&rw.attach, rw.hidden)` to both; `intent.rs`, `promote.rs` and `box_close` pass `&[]`. Keep the early `gate` call in `rewrite.rs` unchanged.
 - [ ] **Step 5: Flip the pinned gap.** `the_mcp_route_is_not_gated_in_this_part` (`rewrite.rs`) becomes `the_mcp_route_is_gated_like_the_cli`: the same `box_set` call now returns an error, and the file keeps `status: open`. Delete its scope comment.
 - [ ] **Step 6: Add the CLI and `promote` tests.** `edit_status_with_the_attach_that_supplies_the_file_passes_at_the_seam` (in `rewrite.rs`). In `promote.rs`: `promote_into_a_status_the_contract_binds_is_refused_and_leaves_the_source_byte_identical`.
