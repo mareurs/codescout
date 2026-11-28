@@ -49,16 +49,20 @@ pub use crate::util::shrink_guard::{ShrinkReport, SHRINK_GUARD_MIN_BYTES};
 /// `2026-11-19-a-door-call-leaves-usage-db-wal-and-usage-db-shm-beside-the`), and the write lock
 /// with its holder record (the server and every CLI command that writes create them; seen
 /// untracked after a `codescout box new` in a scratch repository on 2026-11-21, residual
-/// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`). Spelled like
+/// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`), and the checkout lock
+/// with its holder record (every document write on an opted-in checkout creates them; residual
+/// `2026-11-26-a-document-write-on-an-opted-in-checkout-leaves-codescout`). Spelled like
 /// `private-memories/` (no leading slash): each entry holds a slash, so git anchors it to the
 /// project root either way.
-const IGNORED_AT_ACTIVATION: [&str; 6] = [
+const IGNORED_AT_ACTIVATION: [&str; 8] = [
     ".codescout/private-memories/",
     ".codescout/usage.db",
     ".codescout/usage.db-wal",
     ".codescout/usage.db-shm",
     ".codescout/write.lock",
     ".codescout/write.lock.holder",
+    ".codescout/checkout.lock",
+    ".codescout/checkout.lock.holder",
 ];
 
 /// Per-project memory store.
@@ -625,7 +629,12 @@ mod tests {
         let dir = tempdir().unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
         let content = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
-        for name in [".codescout/write.lock", ".codescout/write.lock.holder"] {
+        for name in [
+            ".codescout/write.lock",
+            ".codescout/write.lock.holder",
+            ".codescout/checkout.lock",
+            ".codescout/checkout.lock.holder",
+        ] {
             assert_eq!(
                 content.lines().filter(|l| l.trim() == name).count(),
                 1,
@@ -651,7 +660,7 @@ mod tests {
     #[test]
     fn usage_db_ignore_accepts_a_line_spelled_with_a_leading_slash() {
         let dir = tempdir().unwrap();
-        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n";
+        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n/.codescout/checkout.lock\n/.codescout/checkout.lock.holder\n";
         std::fs::write(dir.path().join(".gitignore"), own).unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(
@@ -700,7 +709,7 @@ mod tests {
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
-            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n"
+            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n.codescout/checkout.lock\n.codescout/checkout.lock.holder\n"
         );
     }
 

@@ -257,11 +257,10 @@ const DERIVED_DELETED: &str = "deleted .codescout/derived.db: a cache that the b
 /// The last line of an `export` report: what the operator does next.
 const NEXT_STEP: &str = "Commit the changed files, then run: codescout cutover build";
 
-/// How long `export` tries for the project write lock before it refuses. D-R30 names timeout 0,
-/// but `write_guard::acquire` treats a zero budget as already spent and refuses even a free lock
-/// (measured: "timed out before checking cross-process write lock"), so this is the smallest
-/// budget that tries the lock. `acquire` retries every 50 ms until the budget is spent (six
-/// tries), so a held lock is a refusal after a quarter of a second, not a wait.
+/// How long `export` tries for the project write lock before it refuses. D-R30 names timeout 0;
+/// `write_guard::acquire` tries the lock once even with a zero budget, and retries every 50 ms
+/// until the budget is spent, so a held lock is a refusal after a quarter of a second, not a wait.
+/// The 250 ms keeps a few retries for a holder that is about to release.
 const LOCK_ATTEMPT: Duration = Duration::from_millis(250);
 
 /// Why `take_at` did not give the lock, on one line that names no path. Two failures differ: the

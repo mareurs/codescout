@@ -314,19 +314,9 @@ async fn acquire_named(
         }
     };
 
-    // Phase 2: cross-process flock, bounded by whatever remains of the budget.
+    // Phase 2: cross-process flock, bounded by whatever remains of the budget. An empty budget
+    // still tries the flock once: a free lock is taken, a held one is refused with its holder.
     let remaining = timeout.saturating_sub(start.elapsed());
-    if remaining.is_zero() {
-        return Err(match which {
-            LockFile::Write => RecoverableError::with_hint(
-                "timed out before checking cross-process write lock",
-                "In-process queue exhausted the write-lock budget. Retry shortly.",
-            ),
-            LockFile::Checkout => {
-                RecoverableError::with_hint(CHECKOUT_LOCK_TIMEOUT, CHECKOUT_LOCK_HINT)
-            }
-        });
-    }
 
     let file_clone = file.clone();
     let acquired = tokio::task::spawn_blocking(move || {
@@ -349,6 +339,19 @@ async fn acquire_named(
 
     if !acquired {
         return Err(match (which, read_holder_record(&holder_path)) {
+            (LockFile::Write, Some((since_ms, held_by)))
+                if held_by.starts_with("codescout-cli ") =>
+            {
+                RecoverableError::with_hint(
+                    format!("write lock held by {held_by}"),
+                    format!(
+                        "Held for {}. A short codescout CLI command holds this and has no \
+                         inbox; retry in a few seconds. If it is still held after a minute, \
+                         message the holder.",
+                        human_elapsed(since_ms)
+                    ),
+                )
+            }
             (LockFile::Write, Some((since_ms, held_by))) => RecoverableError::with_hint(
                 format!("write lock held by {held_by}"),
                 format!(
@@ -709,6 +712,106 @@ mod tests {
             !rendered.contains("shortly"),
             "must not promise a deadline it cannot know — the superseded text was \
              wrong by two orders of magnitude against a 12m10s reindex: {rendered}"
+        );
+    }
+
+    /// Holder `held_by` takes the write lock of `dir`; a second open-file-description then asks with
+    /// a 200 ms budget. Returns the refusal as `message guidance`.
+    async fn refusal_against_holder(dir: &std::path::Path, held_by: &str) -> String {
+        let fd_a = open_lock_file(dir).unwrap();
+        let fd_b = open_lock_file(dir).unwrap();
+        let _held = acquire(
+            Arc::new(AsyncMutex::new(())),
+            fd_a,
+            holder_record_path(dir),
+            Duration::from_secs(1),
+            held_by,
+        )
+        .await
+        .unwrap();
+        let err = match acquire(
+            Arc::new(AsyncMutex::new(())),
+            fd_b,
+            holder_record_path(dir),
+            Duration::from_millis(200),
+            "codescout:sid-asker edit_file",
+        )
+        .await
+        {
+            Ok(_) => panic!("a second open-file-description must contend"),
+            Err(e) => e,
+        };
+        format!("{} {:?}", err.message, err.guidance)
+    }
+
+    /// A CLI holder is a short call with no inbox: the refusal says retry, not message the holder.
+    /// A session holder keeps the message-the-holder advice. Both halves discriminate the branch.
+    #[tokio::test]
+    async fn a_cli_holder_is_told_to_retry_and_a_session_holder_to_be_messaged() {
+        let dir = tempdir().unwrap();
+        let cli = refusal_against_holder(dir.path(), "codescout-cli box bugs edit").await;
+        assert!(cli.contains("codescout-cli box bugs edit"), "{cli}");
+        assert!(cli.contains("Held for"), "{cli}");
+        assert!(cli.contains("retry"), "a CLI holder is short: {cli}");
+        assert!(
+            !cli.contains("Message the holder"),
+            "a short CLI call has no inbox to message: {cli}"
+        );
+        assert!(!cli.contains("shortly"), "{cli}");
+
+        let dir = tempdir().unwrap();
+        let session = refusal_against_holder(dir.path(), "codescout:sid-zeta reindex").await;
+        assert!(session.contains("Message the holder"), "{session}");
+    }
+
+    /// A zero budget still tries the lock once: a free lock is taken, and a held lock is refused
+    /// with its holder, not with a refusal that never looked.
+    #[tokio::test]
+    async fn a_zero_budget_still_tries_the_flock_once() {
+        let dir = tempdir().unwrap();
+        let fd = open_lock_file(dir.path()).unwrap();
+        let free = acquire(
+            Arc::new(AsyncMutex::new(())),
+            fd,
+            holder_record_path(dir.path()),
+            Duration::ZERO,
+            "codescout:t zero",
+        )
+        .await;
+        assert!(
+            free.is_ok(),
+            "a free lock must be taken even with no budget: {:?}",
+            free.err().map(|e| e.message)
+        );
+        drop(free);
+
+        let fd_a = open_lock_file(dir.path()).unwrap();
+        let fd_b = open_lock_file(dir.path()).unwrap();
+        let _held = acquire(
+            Arc::new(AsyncMutex::new(())),
+            fd_a,
+            holder_record_path(dir.path()),
+            Duration::from_secs(1),
+            "codescout:sid-eta reindex",
+        )
+        .await
+        .unwrap();
+        let err = match acquire(
+            Arc::new(AsyncMutex::new(())),
+            fd_b,
+            holder_record_path(dir.path()),
+            Duration::ZERO,
+            "codescout:sid-theta edit_file",
+        )
+        .await
+        {
+            Ok(_) => panic!("a held lock must refuse"),
+            Err(e) => e,
+        };
+        assert!(
+            err.message.contains("write lock held by codescout:sid-eta"),
+            "the refusal must name the holder: {}",
+            err.message
         );
     }
 
