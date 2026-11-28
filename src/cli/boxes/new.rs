@@ -22,6 +22,7 @@ use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::schema::{
     Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
 };
+use crate::librarian::lifecycle::write::split_sections;
 
 /// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
 /// `codescout box migrate`, `codescout box new`, `codescout box decisions` and `codescout box
@@ -311,6 +312,22 @@ pub fn parse_args(args: &[String]) -> Result<(NewArgs, Vec<String>), String> {
     ))
 }
 
+/// What a new box writes of the readme body of a template that opens by name: the intro and the
+/// `## Entry template` section, which `add` reads from the box's own file. The other sections stay
+/// in the template, and the box inherits them when it opens ([`super::readme::compose`]).
+fn own_body(template_body: &str) -> String {
+    let sections = split_sections(template_body);
+    let mut parts = vec![sections.intro];
+    parts.extend(
+        sections
+            .sections
+            .into_iter()
+            .filter(|s| s.heading_line == "## Entry template")
+            .map(|s| s.text),
+    );
+    format!("{}\n", parts.join("\n\n"))
+}
+
 /// The argument object of `doc(action="create", kind="collection")` for this template and these
 /// arguments, with the address of the new collection: `<box>/<collection>`, or a bare name that is
 /// both.
@@ -360,7 +377,12 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String>
     // `str::replace` reads the template body once: a `{title}` inside the title stays as typed.
     // The title is trimmed once, so `title:` and the heading of the body read the same.
     let title = a.title.trim();
-    let body = t.body.replace("{title}", title);
+    let body = match t.origin {
+        templates::Origin::Builtin | templates::Origin::Repo => own_body(&t.body),
+        // A template given by path is not found by name when the box opens: the box keeps a copy.
+        templates::Origin::Path => t.body.clone(),
+    }
+    .replace("{title}", title);
     let input = json!({
         "action": "create",
         "kind": "collection",
@@ -1653,6 +1675,52 @@ mod tests {
         let (_, v) = door_input(&t, &args_of(Some("k"), "T")).unwrap();
         assert_eq!(v["extra"]["template_version"], 3);
         assert!(v["extra"].get("version").is_none());
+    }
+
+    fn issues() -> Template {
+        templates::builtin()
+            .into_iter()
+            .find(|t| t.name == "issues")
+            .expect("the built-in issues template")
+    }
+
+    #[test]
+    fn door_input_of_issues_writes_the_intro_and_the_entry_template_only() {
+        let (_, v) = door_input(&issues(), &args_of(Some("bugs"), "Bugs")).unwrap();
+        let body = v["body"].as_str().unwrap();
+        assert!(body.starts_with("# Bugs\n"), "{body}");
+        assert!(body.contains("## Entry template"), "{body}");
+        for inherited in ["## Statuses", "## How an entry ends", "## How to add"] {
+            assert!(
+                !body.contains(inherited),
+                "{inherited} is inherited: {body}"
+            );
+        }
+        // The box reads as the whole template once it opens.
+        let opened = super::super::readme::compose(body, &issues().body);
+        assert!(opened.contains("## Statuses"), "{opened}");
+    }
+
+    #[test]
+    fn door_input_of_a_path_template_writes_the_full_body() {
+        let mut t = issues();
+        t.origin = templates::Origin::Path;
+        let (_, v) = door_input(&t, &args_of(Some("bugs"), "Bugs")).unwrap();
+        let body = v["body"].as_str().unwrap();
+        assert!(
+            body.contains("## Statuses"),
+            "a name cannot find it later: {body}"
+        );
+    }
+
+    #[test]
+    fn door_input_of_a_repository_template_writes_the_intro_and_the_entry_template_only() {
+        let mut t = issues();
+        t.origin = templates::Origin::Repo;
+        let (_, v) = door_input(&t, &args_of(Some("bugs"), "Bugs")).unwrap();
+        let body = v["body"].as_str().unwrap();
+        assert!(!body.contains("## Statuses"), "{body}");
+        assert!(body.contains("## Entry template"), "{body}");
     }
 
     #[test]
