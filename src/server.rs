@@ -3534,6 +3534,53 @@ where
     }
 }
 
+/// JSON-RPC 2.0 "Method not found" (section 5.1).
+const JSONRPC_METHOD_NOT_FOUND: i32 = -32601;
+
+/// Answer every `server/discover` request that arrives before `initialize`.
+///
+/// Some clients (Copilot CLI, the pinned Claude client) probe with `server/discover` before the
+/// MCP handshake. rmcp cannot parse that method, and its transport turns a parse error into
+/// "stream closed", so the handshake ends and the process exits. A JSON-RPC error with code
+/// `-32601` is the answer the spec gives for an unknown method, and it lets the client go on
+/// with `initialize` on the same connection.
+///
+/// Reads lines from `reader`. Writes one error reply to `writer` for each `server/discover`
+/// request. A `server/discover` notification (no `id`) gets no reply. Returns the first line
+/// that is anything else, newline included, so the caller can hand it to rmcp unchanged.
+/// Returns an empty `Vec` at end of input.
+async fn reject_pre_init_discovery<R, W>(reader: &mut R, writer: &mut W) -> std::io::Result<Vec<u8>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    loop {
+        let mut line = Vec::new();
+        if reader.read_until(b'\n', &mut line).await? == 0 {
+            return Ok(line);
+        }
+        let Ok(message) = serde_json::from_slice::<serde_json::Value>(&line) else {
+            return Ok(line);
+        };
+        if message.get("method").and_then(serde_json::Value::as_str) != Some("server/discover") {
+            return Ok(line);
+        }
+        let Some(id) = message.get("id") else {
+            continue;
+        };
+        tracing::info!("answering pre-initialize server/discover with method not found");
+        let mut reply = serde_json::to_vec(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": JSONRPC_METHOD_NOT_FOUND, "message": "Method not found" },
+        }))?;
+        reply.push(b'\n');
+        writer.write_all(&reply).await?;
+        writer.flush().await?;
+    }
+}
+
 /// Shut down every LSP server, giving up after 20 s.
 ///
 /// Bounded: a wedged LSP client must never keep this process alive past a signal that asked it
@@ -3837,11 +3884,21 @@ pub async fn run_with_tool_selection(
                 );
             }
 
-            let (stdin, stdout) = rmcp::transport::stdio();
+            let (stdin, mut stdout) = rmcp::transport::stdio();
             // A signal during the handshake ends the server the way one after it does.
             let service = tokio::select! {
-                served = server.serve((ResilientStdin::new(stdin), stdout)) => {
-                    served.map_err(|e| anyhow::anyhow!("MCP server error: {}", e))?
+                served = async {
+                    let mut reader = tokio::io::BufReader::new(ResilientStdin::new(stdin));
+                    let first = reject_pre_init_discovery(&mut reader, &mut stdout)
+                        .await
+                        .context("failed to answer a pre-initialize server/discover request")?;
+                    let input = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(first), reader);
+                    server
+                        .serve((input, stdout))
+                        .await
+                        .map_err(|e| anyhow::anyhow!("MCP server error: {}", e))
+                } => {
+                    served?
                 }
                 reason = signals.recv() => {
                     tracing::info!(instance = %instance_tag, reason, "service_exit");
@@ -19518,5 +19575,91 @@ mod resilient_stdin_tests {
         // reactor fires, the task resumes, and the second poll returns data.
         let n = reader.read(&mut buf).await.expect("should not error");
         assert_eq!(&buf[..n], b"hello");
+    }
+}
+
+#[cfg(test)]
+mod pre_init_discovery_tests {
+    use super::*;
+
+    const DISCOVER: &str =
+        r#"{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover"}"#;
+    const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+
+    async fn run(input: &str) -> (Vec<u8>, Vec<u8>) {
+        let mut reader = input.as_bytes();
+        let mut written = Vec::new();
+        let first = reject_pre_init_discovery(&mut reader, &mut written)
+            .await
+            .unwrap();
+        (first, written)
+    }
+
+    /// The probe gets a JSON-RPC `-32601` reply that echoes its id, and the line after it
+    /// (`initialize`) reaches the caller byte for byte.
+    #[tokio::test]
+    async fn discover_is_answered_and_initialize_is_passed_on() {
+        let (first, written) = run(&format!("{DISCOVER}\n{INITIALIZE}\n")).await;
+        assert_eq!(first, format!("{INITIALIZE}\n").into_bytes());
+        let reply: serde_json::Value = serde_json::from_slice(&written).unwrap();
+        assert_eq!(reply["jsonrpc"], "2.0");
+        assert_eq!(reply["id"], "server-discover-probe-1");
+        assert_eq!(reply["error"]["code"], -32601);
+        assert!(reply.get("result").is_none());
+        assert_eq!(written.iter().filter(|b| **b == b'\n').count(), 1);
+    }
+
+    /// A numeric id keeps its type in the reply.
+    #[tokio::test]
+    async fn a_numeric_id_is_echoed_as_a_number() {
+        let (_, written) = run(&format!(
+            "{}\n{INITIALIZE}\n",
+            DISCOVER.replace("\"server-discover-probe-1\"", "7")
+        ))
+        .await;
+        let reply: serde_json::Value = serde_json::from_slice(&written).unwrap();
+        assert_eq!(reply["id"], 7);
+    }
+
+    /// Two probes in a row get two replies.
+    #[tokio::test]
+    async fn every_discover_request_gets_one_reply() {
+        let (first, written) = run(&format!("{DISCOVER}\n{DISCOVER}\n{INITIALIZE}\n")).await;
+        assert_eq!(first, format!("{INITIALIZE}\n").into_bytes());
+        assert_eq!(written.iter().filter(|b| **b == b'\n').count(), 2);
+    }
+
+    /// A `server/discover` notification has no id, so nothing can answer it.
+    #[tokio::test]
+    async fn a_discover_notification_gets_no_reply() {
+        let (first, written) = run(&format!(
+            "{}\n{INITIALIZE}\n",
+            r#"{"jsonrpc":"2.0","method":"server/discover"}"#
+        ))
+        .await;
+        assert_eq!(first, format!("{INITIALIZE}\n").into_bytes());
+        assert!(written.is_empty());
+    }
+
+    /// Any other first line, valid or not, goes to rmcp untouched and nothing is written.
+    #[tokio::test]
+    async fn another_first_line_is_passed_on_untouched() {
+        for line in [
+            INITIALIZE,
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+            "not json",
+        ] {
+            let (first, written) = run(&format!("{line}\n{DISCOVER}\n")).await;
+            assert_eq!(first, format!("{line}\n").into_bytes(), "line: {line}");
+            assert!(written.is_empty(), "line: {line}");
+        }
+    }
+
+    /// End of input after the probe returns an empty line, which rmcp reads as a closed stream.
+    #[tokio::test]
+    async fn end_of_input_returns_an_empty_line() {
+        let (first, written) = run(&format!("{DISCOVER}\n")).await;
+        assert!(first.is_empty());
+        assert!(!written.is_empty());
     }
 }
