@@ -12,13 +12,13 @@ status_since: 2026-11-26
 **Old id:** BL-56
 **Task:** SDD ledger directory and its catalog rows both vanished between sessions — gitignored catalog means unrecoverable, not stale
 **Status:** zombie
-**Status note:** **zombie 2026-08-30** — the disposition its own Resume prescribed. Hypotheses 4 and 6 acquitted from code + live measurement, plus a newly-found 9 (→ BL-64) acquitted twice. Survivor is 8 (a foreign `codex` writer), and it is **unfalsifiable, not untested**: the catalog keeps no write audit trail, so "who deleted these rows" has no answer once the window closes. Re-open trigger in frontmatter
+**Status note:** **zombie 2026-08-30** — the disposition its own Resume prescribed. Hypotheses 4 and 6 acquitted from code + live measurement, plus a newly-found 9 (→ [[2026-11-26-bl-64-reindex-cli-carries-a-broken-copy-of-a-deliberately:BL-64]]) acquitted twice. Survivor is 8 (a foreign `codex` writer), and it is **unfalsifiable, not untested**: the catalog keeps no write audit trail, so "who deleted these rows" has no answer once the window closes. Re-open trigger in frontmatter
 **Bug:** 73158c500ff6b293
 **Phase:** 1
 
 ### BL-56 — SDD ledger directory and its catalog rows both vanished between sessions
 
-**Status:** zombie 2026-08-30 — the disposition its own Resume prescribed. Hypotheses 4 and 6 acquitted from code plus live measurement, and a newly-found 9 (→ BL-64) acquitted twice. The survivor is 8 (a foreign `codex` writer), and it is **unfalsifiable, not untested**: the catalog keeps no write audit trail, so "who deleted these rows" has no answer once the window closes. Re-open trigger is in the bug file's frontmatter.
+**Status:** zombie 2026-08-30 — the disposition its own Resume prescribed. Hypotheses 4 and 6 acquitted from code plus live measurement, and a newly-found 9 (→ [[2026-11-26-bl-64-reindex-cli-carries-a-broken-copy-of-a-deliberately:BL-64]]) acquitted twice. The survivor is 8 (a foreign `codex` writer), and it is **unfalsifiable, not untested**: the catalog keeps no write audit trail, so "who deleted these rows" has no answer once the window closes. Re-open trigger is in the bug file's frontmatter.
 
 **Valid:** dated 2026-08-29
 
@@ -41,7 +41,7 @@ hypotheses. Three of four are now closed:
   any path that exists, and the record's own Symptom says both files were still on disk.
   The guard fires before the dead-root climb starts.
 - **9 (a `force` reindex DELETE) — new, and rejected twice.** Found while chasing 4;
-  filed as **BL-64**.
+  filed as **[[2026-11-26-bl-64-reindex-cli-carries-a-broken-copy-of-a-deliberately:BL-64]]**.
 
 **The Resume's own step 2 was broken, and that is worth more than the acquittal.** It
 prescribed reading `PRAGMA busy_timeout` from `sqlite3`. That pragma is per-connection,

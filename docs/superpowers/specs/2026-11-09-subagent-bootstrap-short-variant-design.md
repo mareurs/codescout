@@ -1,7 +1,7 @@
 # Subagent bootstrap — short variant (design)
 
 **Status:** approved by the operator 2026-11-09 (design A).
-**Revised 2026-11-09 (operator, "Doar un pointer"):** "what the short body keeps" below is superseded. The `SubagentStart` hook delivered the same Phase 0/1/2 protocol to 1,296 of 1,296 census subagents before the guide (bug 7579b32b1cd2362f, § Correction 2026-11-09), so the 5 "used" cases do not isolate the guide. The stamped subagent's body is now a pointer of 292 B (578 B wrapped): the name of the hook's EXPLORATION PROTOCOL, the pointer to `get_guide("project-activation-bootstrap")`, and the `ALWAYS VERIFY` line. Selection, marker, shape and tests are unchanged.
+**Revised 2026-11-09 (operator, "Doar un pointer"):** "what the short body keeps" below is superseded. The `SubagentStart` hook delivered the same Phase 0/1/2 protocol to 1,296 of 1,296 census subagents before the guide (bug [[2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63]], § Correction 2026-11-09), so the 5 "used" cases do not isolate the guide. The stamped subagent's body is now a pointer of 292 B (578 B wrapped): the name of the hook's EXPLORATION PROTOCOL, the pointer to `get_guide("project-activation-bootstrap")`, and the `ALWAYS VERIFY` line. Selection, marker, shape and tests are unchanged.
 **Bug:** `614836bd53aac4c7` (`docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`), § "Layer 2 result, second reader".
 
 ## Intent
@@ -60,7 +60,7 @@ at the full guide.
   2. bug work: the exact open-bug query, with the one-line reason `status="open"` alone is not enough;
   3. contract guides: the `get_guide` topic list that the full guide names;
   4. lookup routing: the four Phase 1 lines;
-  5. one "verify at the bytes" line (kept deliberately: operator rule OP-1, although no reader saw it used);
+  5. one "verify at the bytes" line (kept deliberately: operator rule [[operator-rules:OP-1]], although no reader saw it used);
   6. a pointer: full orientation is `get_guide("project-activation-bootstrap")`.
 - Marker: mirror the existing `preamble` form — open
   `<!-- auto-injected get_guide('project-activation-bootstrap') subagent — … -->`, close

@@ -12,7 +12,7 @@
 
 - **Tool-description budget:** every non-librarian tool's `description()` must be `<= 300` chars — gate `tool_descriptions_stay_under_budget` (`src/server.rs:1651`). The `get_guide` description is currently **297/300**; it MUST be rewritten (verbatim text in Task 1) to fit the new topic.
 - **4-point registration is drift-guarded:** `guide_topics_have_bodies` (`src/prompts/mod.rs`), the summary-coverage + `schema_enum_matches_registered_topics` tests (`src/tools/guide.rs`) fail the build if `GUIDE_TOPICS`, `topic_body()`, the summaries map, and the `.md` file drift apart.
-- **No hardcoded topic counts to touch:** `src/tools/guide.rs:161,182` already derive from `crate::prompts::GUIDE_TOPICS.len()` (R-37 already satisfied) — do not introduce a magic number.
+- **No hardcoded topic counts to touch:** `src/tools/guide.rs:161,182` already derive from `crate::prompts::GUIDE_TOPICS.len()` ([[reconnaissance-patterns-archived-entries:R-37]] already satisfied) — do not introduce a magic number.
 - **Slug is final:** `project-activation-bootstrap` (fits every surface; the 281-char rewritten description in Task 1 includes it).
 - **Pre-commit gate** (run before each task's commit): `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`.
 - **Branch:** work on `experiments` (master is protected).
@@ -328,7 +328,7 @@ Expected: the response carries a second content block wrapped in `<!-- auto-inje
 - Content (Phases 0–2 + reconnaissance trigger + dispatch framing, main-agent-adapted) → Task 1 Step 3. ✓
 - 4-point registration → Task 1 Steps 3–6. ✓
 - Prompt-surface budget gate (300-char) → Global Constraints + Task 1 Step 7 (measured 281). ✓
-- R-37 hardcoded-count check → Global Constraints (already derived; nothing to change). ✓
+- [[reconnaissance-patterns-archived-entries:R-37]] hardcoded-count check → Global Constraints (already derived; nothing to change). ✓
 - Tests (mirror of `first_artifact_call_appends_librarian_guide_body_v2`) → Task 2 Step 1; content regression → Task 1 Step 1. ✓
 - "Do not dedup with subagent hook" → carried in the spec; no code touches the hook (Out of scope). ✓
 - Full gate + live verify → Task 3. ✓

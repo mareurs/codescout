@@ -148,7 +148,7 @@ Codified so the Index column means the same thing across sessions.
 
 **When:** Scouting the "push-based maintenance" seam before drafting plan tasks.
 
-**Expected (plan sketch):** TMR-3 requires building SessionStart push triggers for
+**Expected (plan sketch):** [[tracker-management-redesign-2026-11-24:TMR-3]] requires building SessionStart push triggers for
 hygiene/doctor/refresh from scratch.
 
 **Got (scouted reality):** `claude-plugins:codescout-companion/hooks/session-start.mjs:115-128`
@@ -172,7 +172,7 @@ source of truth for sweep cadence).
 
 **Status:** fixed-verified — plan not yet written; reframe landed before any task was drafted.
 
-**Fix idea / Pointer:** Also a design datapoint for TMR-3 itself: push triggers must not
+**Fix idea / Pointer:** Also a design datapoint for [[tracker-management-redesign-2026-11-24:TMR-3]] itself: push triggers must not
 depend on artifacts their own action creates. Cite in the plan's design notes.
 
 ## W-1 — Pre-plan recon of all four Stage-1 seams prevented duplicate-machinery design

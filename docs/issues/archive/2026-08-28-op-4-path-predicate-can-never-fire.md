@@ -251,7 +251,7 @@ to write-tool responses (a no-echo-convention change, decided independently of t
 bug), then re-run
 `cargo test --lib operator_rules::route::tests::op_4 -- --nocapture`: expect
 `op_4s_path_predicate_cannot_fire_against_a_write_response_today` to fail with the
-message "OP-4 fired — the write-response shape gained a path field... This is the GOOD
+message "[[operator-rules:OP-4]] fired — the write-response shape gained a path field... This is the GOOD
 failure". At that point: delete that test, add a delivery assertion in its place
 (mirroring `op_4s_predicate_is_itself_sound_given_a_path_bearing_response` but against
 the real write-response shape), and close this bug file (`status: fixed`, `closed:`
@@ -263,7 +263,7 @@ selector-key blocker above stops it earlier and needs its own, separate fix — 
 its scope and the smallest-fix candidate discussed there.
 
 ## References
-- `docs/trackers/operator-rules.md` § OP-4
+- `docs/trackers/operator-rules.md` § [[operator-rules:OP-4]]
 - `src/operator_rules/route.rs` (both pinning tests)
 - `src/prompts/guide_index.rs:194` (`Selector::matches` → `path~` delegation)
 - `src/util/librarian_response.rs:36-65` (`names_path_containing`)

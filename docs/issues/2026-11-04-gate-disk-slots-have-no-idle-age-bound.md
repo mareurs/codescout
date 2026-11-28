@@ -73,5 +73,5 @@ Done. If the operator wants a different default, change `SLOT_IDLE_DAYS_DEFAULT`
 ## References
 - `scripts/slot-pool.sh` (`slot_tend`, header comment)
 - `docs/conventions/gate-ram-tier.md`
-- `docs/issues/archive/2026-09-24-gate-per-session-target-dirs-are-never-reclaimed.md` (1da62c896d649aa6)
-- `docs/issues/archive/2026-09-24-the-gate-pool-bounds-how-many-trees-not-how-big-each-grows.md` (503fa887ab0ec144)
+- `docs/issues/archive/2026-09-24-gate-per-session-target-dirs-are-never-reclaimed.md` ([[2026-09-24-gate-per-session-target-dirs-are-never-reclaimed]])
+- `docs/issues/archive/2026-09-24-the-gate-pool-bounds-how-many-trees-not-how-big-each-grows.md` ([[2026-09-24-the-gate-pool-bounds-how-many-trees-not-how-big-each-grows]])

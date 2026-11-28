@@ -138,5 +138,5 @@ Add the guard in `scripts/probe_guide_section_use.py` at the point `--topic` is 
 - `scripts/probe_guide_section_use.py:86-95` (`TOPICS`), `:205-257` (`SECTION_SIGNATURES`), `:262` (`current_section_bytes`), `:501`/`:507` (the join)
 - `docs/PROBES.md` — the row for this probe documents several traps but not this one
 - `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
-- `docs/trackers/issue-clusters.md` — IC-18, whose remedy column reads *"partial — nothing reaches an author-written selector"*
+- `docs/trackers/issue-clusters.md` — [[ic-18-selector-narrower-than-its-population:IC-18]], whose remedy column reads *"partial — nothing reaches an author-written selector"*
 - Sibling filed the same day: `docs/issues/2026-09-03-probe-mechanism-filter-omits-the-renamed-doc-tool.md`

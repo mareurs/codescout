@@ -65,4 +65,4 @@ N/A — fixed.
 ## References
 
 - Originally tracked as **BUG-030** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Related: BUG-032 (`remove_symbol` orphaned impl block code), BUG-037 (adjacent impl-block over-capture).
+- Related: BUG-032 (`remove_symbol` orphaned impl block code), [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] (adjacent impl-block over-capture).

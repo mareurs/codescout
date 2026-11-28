@@ -144,7 +144,7 @@ The seventeenth is instructive: a server spawned by *another* `codescout start -
   `Error: MCP server error: connection closed: initialize request`, not the 25 s timeout it was
   given. `ResilientStdin::poll_read` (`src/server.rs`) absorbs **only**
   `ErrorKind::WouldBlock` — the Node.js `O_NONBLOCK` EAGAIN case, with a 1 ms armed sleep to avoid
-  the BUG-047 spin — and passes every other outcome through untouched, including `Ok(0)`. rmcp
+  the [[todo-tool-misbehaviors:BUG-047]] spin — and passes every other outcome through untouched, including `Ok(0)`. rmcp
   then ends the stream and `service.waiting()` returns, after which `run()` calls
   `lsp.shutdown_all()`.
 - *Signals are handled* — `shutdown_signal()` covers SIGINT, SIGTERM **and SIGHUP**, the last

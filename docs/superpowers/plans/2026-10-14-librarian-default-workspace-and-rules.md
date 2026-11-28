@@ -110,7 +110,7 @@ tags:
   - in `tests`: `a_missing_explicit_workspace_is_an_error_that_names_a_real_remedy` — `#[tokio::test]`; call `build_tool_context_with(crate::lsp::LspManager::new_arc(), &LibrarianEnv { workspace: Some(<tempdir>/missing.toml), init_default_workspace: true, ..Default::default() })`. Take the error with `.err()` (the success type is not `Debug`). Assert the message contains the path, does not contain `import-codescout`, and the file was not created.
 - [ ] **Step 6: Run them and see them fail** (field and function undefined): `scripts/with-slot.sh cargo test --lib librarian::`.
 - [ ] **Step 7: Implement the field, `should_init_default_workspace`, the `from_env()` line (`init_default_workspace: true`), and the call.** In `build_tool_context_with` replace `workspace::load(&cfg_path).with_context(..)` with `workspace::load_or_init(&cfg_path, should_init_default_workspace(env)).with_context(..)`. The new context text: `Load workspace config from {path} (the global librarian file, not .codescout/workspace.toml). Set LIBRARIAN_WORKSPACE to another path, or create an empty file there.` Leave `reindex_cli` (`#[cfg(test)]`, line 473) as it is.
-- [ ] **Step 8: Run `scripts/with-slot.sh cargo test --lib librarian::` and `scripts/with-slot.sh cargo test --lib guide_hint_tests`** (the six `db`-only server tests from W-151) → all PASS. If a struct literal elsewhere fails to compile for the new field, add `..Default::default()` there.
+- [ ] **Step 8: Run `scripts/with-slot.sh cargo test --lib librarian::` and `scripts/with-slot.sh cargo test --lib guide_hint_tests`** (the six `db`-only server tests from [[bug-fix-session-log:W-151]]) → all PASS. If a struct literal elsewhere fails to compile for the new field, add `..Default::default()` there.
 - [ ] **Step 9: Measure end to end** with the isolated environment used in the issue's Evidence section (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `HOME` pointed at a scratch directory; clean git repo). Build first: `cargo build --release` through `./scripts/rb.sh` if the release binary is stale. Run `target/release/codescout doc find`. Expected: exit 0, the file `<XDG_CONFIG_HOME>/librarian/workspace.toml` exists and equals `DEFAULT_WORKSPACE_TOML`. Then run an MCP `tools/list` against `codescout start` there. Expected: `doc` and `librarian` are listed. Record both results in the issue.
 - [ ] **Step 10: Commit.** `git add src/librarian/workspace.rs src/librarian/mod.rs && git commit -m "feat(librarian): create the default workspace.toml on first start"`
 
@@ -131,12 +131,12 @@ tags:
 
 **Files:**
 - Modify: `docs/issues/archive/2026-10-14-new-project-setup-does-not-configure-the-librarian.md` (through `doc`, not by hand)
-- Modify: `docs/trackers/archive/bug-fix-session-log.md` (through `doc`): F-195 status
+- Modify: `docs/trackers/archive/bug-fix-session-log.md` (through `doc`): [[bug-fix-session-log:F-195]] status
 
 **Interfaces:** consumes the three commits above.
 
 - [ ] **Step 1: Run `./scripts/gate.sh`.** Expected: green. Report any red with its output; do not claim green otherwise.
 - [ ] **Step 2: Run the mutation probe on the new decisions** (`./scripts/mutation-probe.sh`, `docs/PROBES.md`): flipping `should_init_default_workspace` to always true, and making a non-`AlreadyExists` creation error return `Err` instead of the in-memory default, must each fail a test from Task 2. Record what the probe reports.
 - [ ] **Step 3: Update the issue** with `doc(action="update", id="ae511945b43ba0c8", ...)`: `Fix` (what changed, with `path:line`), `Tests added` (the test names above), the Step 9 measurements, status `fixed`, `closed: <date>`. Record the fix SHA labelled `experiments` and its patch-id (`git show <sha> | git patch-id --stable`) for each of the three commits.
-- [ ] **Step 4: Set F-195 to `fixed-verified`** in the tracker's Index row through `doc(action="update", id="5390b8f9d812d613", patch={body_edits: [...]})`.
+- [ ] **Step 4: Set [[bug-fix-session-log:F-195]] to `fixed-verified`** in the tracker's Index row through `doc(action="update", id="5390b8f9d812d613", patch={body_edits: [...]})`.
 - [ ] **Step 5: Archive the issue** with `doc(action="move", id=..., new_rel_path="docs/issues/archive/2026-10-14-new-project-setup-does-not-configure-the-librarian.md")`. Stage both halves, old and new path. Then commit the record.

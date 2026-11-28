@@ -15,8 +15,8 @@ status_since: 2026-11-25
 **Status:** settled
 **Priority:** med
 **Title:** REFUTED AS STATED — 'structured retrieval is ~3x more efficient' was a composition artifact
-**Detail:** The programme's supposedly most robust result does not survive PV-57. The pooled comparison (symbol_lookup 72.3% vs file_read 35.0%) compared unlike populations: file_read's pool is **81.6% non-source or non-repo content** (lockfiles, generated code, fixtures, logs, external files). Like-for-like, file_read of actual repo SOURCE runs at **77.0%** — at or above symbol_lookup's 72.3% and search's 71.6%. codescout's file reads are not inefficient; its file_read METRIC was diluted. The correct statement is that retrieval of repo source is uniformly well-utilised (72-77%) regardless of tool, and everything else is not.
-**Evidence:** round13.json; PV-57
+**Detail:** The programme's supposedly most robust result does not survive [[provenance-subsystem-recovered-entries:PV-57]]. The pooled comparison (symbol_lookup 72.3% vs file_read 35.0%) compared unlike populations: file_read's pool is **81.6% non-source or non-repo content** (lockfiles, generated code, fixtures, logs, external files). Like-for-like, file_read of actual repo SOURCE runs at **77.0%** — at or above symbol_lookup's 72.3% and search's 71.6%. codescout's file reads are not inefficient; its file_read METRIC was diluted. The correct statement is that retrieval of repo source is uniformly well-utilised (72-77%) regardless of tool, and everything else is not.
+**Evidence:** round13.json; [[provenance-subsystem-recovered-entries:PV-57]]
 **Gated on:** -
 
 ### PV-7 — The one robust result is about retrieval shape, not provenance

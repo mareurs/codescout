@@ -46,11 +46,11 @@ statuses:
   duplicate: terminal
 ---
 
-Measured places where an agent loses calls, work or trust to a codescout tool. Client-specific findings go to [Codex](../codex/readme.md), [OpenCode](../../opencode/opencode/readme.md), or [Copilot](../../copilot-frictions/copilot/readme.md).
+Measured places where an agent loses calls, work or trust to a codescout tool. Client-specific findings go to [[quality-codex|Codex]], [[opencode-opencode|OpenCode]], or [[copilot-frictions-copilot|Copilot]].
 
 ## What counts as a friction
 
-Count is not friction: a gate that is obeyed on the next call is healthy teaching ([the gates judged healthy](../../../trackers/frictions/healthy-gates.md)). Admit an entry when one holds; say which:
+Count is not friction: a gate that is obeyed on the next call is healthy teaching ([[healthy-gates|the gates judged healthy]]). Admit an entry when one holds; say which:
 
 - the agent repeats the same call after an error, needs three or more calls to recover, or never recovers;
 - it routes around the tool (`run_command` sed, cat, grep);
@@ -68,7 +68,7 @@ Count is not friction: a gate that is obeyed on the next call is healthy teachin
 
 ## Statuses and severity
 
-`inbox`: one unmeasured observation, filed by `note`. `open`: admitted, has an `FR-N`, meets the rules. `fixing`: names the branch. `not-a-friction`: measured, and recovery is healthy. `wontfix` and `duplicate` (names the other key) say why. Severity is recovery cost, anchored in [the template](../../../trackers/frictions/entry-template.md).
+`inbox`: one unmeasured observation, filed by `note`. `open`: admitted, has an `FR-N`, meets the rules. `fixing`: names the branch. `not-a-friction`: measured, and recovery is healthy. `wontfix` and `duplicate` (names the other key) say why. Severity is recovery cost, anchored in [[entry-template|the template]].
 
 ## Verbs
 

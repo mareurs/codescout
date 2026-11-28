@@ -148,7 +148,7 @@ returns the row, `status: fixed`). The zero was the filter, not the backlog.
 ## Hypotheses tried
 
 1. **Hypothesis** — the catalog rows are stale; peers archived the files and the catalog
-   never re-indexed (BL-48 territory).
+   never re-indexed ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] territory).
    **Test** — `find` by `rel_path` `contains` on one of the seven filenames.
    **Verdict** — rejected. The row is present, current, and `status: fixed`.
 2. **Hypothesis** — `rel_path` is stored with a repo-name prefix, per the `create`
@@ -174,7 +174,7 @@ code first killed that: `compile` takes only a node, its one production caller
 spans several repos, so there is no single root to normalise against even in principle.
 
 What shipped instead is **root-agnostic boundary anchoring**, gated on the column exactly
-as BL-47 gated `tags`/`owners` twelve lines above:
+as [[2026-11-26-bl-47-tags-in-returns-zero-while-tags-contains-finds-the:BL-47]] gated `tags`/`owners` twelve lines above:
 
 | op | before | after |
 |---|---|---|
@@ -295,7 +295,7 @@ sign. Filed as `docs/issues/2026-09-04-contains-binds-percent-and-underscore-as-
 - Cluster: `IC-18` `selector-narrower-than-its-population`. Adjudication: the claim
   fits — a well-formed answer over a population the selector could never reach, where
   *"a zero reads as 'not present' rather than 'not looked at'"*. One difference worth
-  recording rather than smoothing: IC-18's members narrow by **enumeration** (a glob, an
+  recording rather than smoothing: [[ic-18-selector-narrower-than-its-population:IC-18]]'s members narrow by **enumeration** (a glob, an
   `--include` list, a heading level) and examine a genuine subset. This one narrows by
   **representation mismatch** — the row set examined is complete and the comparison value
   is in the wrong coordinate system — so `prefix` reaches the empty set rather than a

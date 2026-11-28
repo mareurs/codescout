@@ -97,7 +97,7 @@ keeps answering — and keeps *writing* — from a world that no longer exists.
 `write_index_state_with_dirty` is a whole-file overwrite of shared per-project
 state, so the last writer wins regardless of which era it is from.
 
-This is R-89's process axis with a write side. R-89 and `W-55` both concern a
+This is [[reconnaissance-patterns:R-89]]'s process axis with a write side. [[reconnaissance-patterns:R-89]] and `W-55` both concern a
 stale process producing a wrong *answer*; here it produces a wrong *record*, in a
 file other processes then read.
 

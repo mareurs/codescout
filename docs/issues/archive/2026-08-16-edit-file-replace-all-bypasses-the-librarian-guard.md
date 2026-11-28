@@ -29,7 +29,7 @@ body-shrink guard, no `replaced_subsections` report, and the catalog's
 `updated_at` never advances.
 
 Found by using it, not by reading it — while re-pointing citations during the
-BL-1 archive, an `edit_file(replace_all=true)` on `docs/trackers/tool-usage-patterns.md`
+[[2026-11-26-bl-1-json-path-add-a-segment-wildcard-arm-so-the-overflow:BL-1]] archive, an `edit_file(replace_all=true)` on `docs/trackers/tool-usage-patterns.md`
 (augmented, `entry_collection: observations`) returned `"ok"` where it should
 have been refused.
 
@@ -282,7 +282,7 @@ the denominator is the capped count, not the total. Every one of the 12 happened
 to be quoted or `null`, so the conclusion looked clean and was drawn from a
 truncated sample that never reached `docs/trackers/`.
 
-That is precisely the defect filed as **BL-2** (`8e665c2d041ebb04`, *"grep prints a
+That is precisely the defect filed as **[[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]]** (`8e665c2d041ebb04`, *"grep prints a
 self-refuting 'Showing N of N' when collection hit the cap"*), observed here
 producing a **false claim in a committed artifact** rather than merely a confusing
 response. **Fixed 2026-08-16 in `4b77dff5`** — the same call now renders
@@ -344,7 +344,7 @@ on its own evidence rather than being folded in here.
 - `docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md` — the same
   four-protection asymmetry on the params surface
 - `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` — the twin-tool defect class
-- `docs/trackers/open-issue-work-queue.md` — BL-21
+- `docs/trackers/open-issue-work-queue.md` — [[2026-11-26-bl-21-edit-file-s-replace-all-and-batch-paths-write-managed:BL-21]]
 
 ## Fix provenance
 

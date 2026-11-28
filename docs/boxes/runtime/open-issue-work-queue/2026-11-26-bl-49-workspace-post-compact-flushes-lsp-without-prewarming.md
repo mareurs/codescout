@@ -14,9 +14,9 @@ status_since: 2026-11-26
 **Task:** `workspace(post_compact)` flushes LSP without prewarming — next nav call pays cold start and can blow the 60s timeout, while its hint promises no disruption
 **Status:** done-archived
 **Status note:** **done-archived** 2026-09-13 — bug is `mitigated` + archived. Prior detail retained: **partial** — hint + manual fixed; diagnosis corrected in 3 places. Its prescribed fix (a) was a NO-OP for its own Rust repro (`PREWARM_LANGUAGES` is JVM-only), and a mux keyed by workspace keeps the server warm across sessions, so the cold window is far narrower than filed. The actually-false sentence is cross-repo (`session-start.mjs:339`) and still emitting — stays open for that. Hint fix `ff90ce41`, patch-id `9da21228d4392923`; **observed live** in the running release binary on 2026-08-30 when `workspace(post_compact=true)` returned the new text after a compaction — first sighting in the wild, so this row reports it rather than inferring it from source
-**Bug:** d7072ed21959aca1
+**Bug:** [[2026-08-28-post-compact-flush-leaves-first-nav-call-to-pay-cold-start]]
 **Phase:** 2
-**Next:** CLOSED — bug d7072ed21959aca1 is `mitigated` and archived (2026-08-28-post-compact-flush-leaves-first-nav-call-to-pay-cold-start.md). Row said `partial`.
+**Next:** CLOSED — bug [[2026-08-28-post-compact-flush-leaves-first-nav-call-to-pay-cold-start]] is `mitigated` and archived (2026-08-28-post-compact-flush-leaves-first-nav-call-to-pay-cold-start.md). Row said `partial`.
 
 ### BL-49 — `workspace(post_compact)` flushes LSP without prewarming
 

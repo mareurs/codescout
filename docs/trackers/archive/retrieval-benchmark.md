@@ -11,7 +11,7 @@ tags:
 - qdrant
 - embedding
 archived_on: 2026-11-24
-expects_augmentation: docs/augmentations/docs-trackers-retrieval-benchmark.yaml
+expects_augmentation: docs/augmentations/docs-trackers-archive-retrieval-benchmark.yaml
 external_prefix:
   TC: scripts/tc-suites/legacy-natural.json
   AE: scripts/tc-suites/artifact-entries.json
@@ -226,7 +226,7 @@ relative — known gap.
 | `--limit 50` MRR | 0.3264 | **0.4078** | **+24.9%** |
 | `--limit 50` classes | hit=9 preamble=1 wrong_file=2 | hit=9 preamble=1 wrong_file=2 | **identical** |
 
-**The `--limit 50` row is the whole argument, and it is a signature rather than a score.** Class counts came back *byte-identical* while MRR rose a quarter. That is a pure **ranking** improvement: retrieval returned the same set of correct answers and ordered them better, and two of them crossed the depth-5 cutoff — which is the entire `--limit 5` gain. Corpus drift cannot produce this shape. Drift changes *which* documents return, so it moves `file-hits` and shuffles class membership; here membership is frozen and only position moved. Same discipline that made BL-72 legible (`preamble` 3→1 with `wrong_file` exactly constant).
+**The `--limit 50` row is the whole argument, and it is a signature rather than a score.** Class counts came back *byte-identical* while MRR rose a quarter. That is a pure **ranking** improvement: retrieval returned the same set of correct answers and ordered them better, and two of them crossed the depth-5 cutoff — which is the entire `--limit 5` gain. Corpus drift cannot produce this shape. Drift changes *which* documents return, so it moves `file-hits` and shuffles class membership; here membership is frozen and only position moved. Same discipline that made [[2026-11-26-bl-72-raise-max-per-artifact-to-2-and-the-page-limit-to-10:BL-72]] legible (`preamble` 3→1 with `wrong_file` exactly constant).
 
 **What (a) actually is, and why the terminator fix is not a co-treatment to be isolated from it.** `embed_queue_items` now prepends `TOKEN — title` to a chunk that carries an entry token and does not already open with its own heading. Before `919da0cb` it prepended a bare `W-81` — an opaque identifier with no semantic content for a query to match, so the mechanism was wired and carrying a payload that could not do its job. The scope terminator shipped in the same commit because it is a **precondition**: without it, thousands of trailing-section chunks inherit an earlier entry's token and would have been prefixed with the *wrong* title. "(a) with broken scoping" is a configuration nobody would ship, so measuring it would answer no question.
 

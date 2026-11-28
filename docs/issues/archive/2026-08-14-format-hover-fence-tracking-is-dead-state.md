@@ -180,7 +180,7 @@ Callers wanting the raw docstring can read the symbol body directly.
 
 Closed. No follow-up.
 
-The transferable lesson is R-82's, earned again here: **a bug file's own
+The transferable lesson is [[reconnaissance-patterns-archived-entries:R-82]]'s, earned again here: **a bug file's own
 reasoning is a hypothesis, not a reading of the code.** This one asserted an
 absence ("no test discriminates") that a single `symbols(name=...)` call
 refuted. Absence claims in bug files are the cheapest to write and the most

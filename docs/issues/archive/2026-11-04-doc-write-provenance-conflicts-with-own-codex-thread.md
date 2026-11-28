@@ -48,7 +48,7 @@ Added 2026-11-07 after the fix; the sections above record the 2026-11-04 inciden
 
 ## Fix
 
-Same change as ce484db75532c7f0 (docs/issues/archive/2026-11-07-hook-diagnostic-root-misattributed-effort-steering-writes.md, formerly 4b4fac5682a4303b before it was archived): one fix closes both bug files.
+Same change as [[2026-11-07-hook-diagnostic-root-misattributed-effort-steering-writes]] (docs/issues/archive/2026-11-07-hook-diagnostic-root-misattributed-effort-steering-writes.md, formerly 4b4fac5682a4303b before it was archived): one fix closes both bug files.
 
 Where it lives: src/server.rs (call_tool_inner and refuse_pin); src/usage/mod.rs (doc comment on UsageRecorder.cc_session_id).
 
@@ -85,4 +85,4 @@ All in src/server/native_context_tests.rs (line numbers: Unknown, not given):
 
 ## Resume
 
-The fix landed on experiments (tip 143c1941f, reached by fast-forward from fix/open-issues-batch-20261107-r2) and ./scripts/gate.sh --check on that tree was green: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0, PYTHON_LIGHT=0 (it does not cover the heavy Python suites, server-stack, librarian code in the lean lane, the ONNX weight tests). This file was archived with doc(action="move"), carrying the fix SHA labelled experiments in ## Fix provenance and the patch-ids in ## Fix, together with the sibling bug ce484db75532c7f0 (formerly 4b4fac5682a4303b). The 2026-11-04 incident predates the fix; the blocked commit it describes is not re-tried here. Open follow-ups, not part of this fix: historical usage.db rows stay misattributed (no ledger surgery); re-keying the 'caller' value is a separate undecided behaviour change; ClientIdentity is now built inline in call_tool_inner as a near copy of ToolContext::client_identity (a shared ClientIdentity::from_peer helper would stop drift).
+The fix landed on experiments (tip 143c1941f, reached by fast-forward from fix/open-issues-batch-20261107-r2) and ./scripts/gate.sh --check on that tree was green: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0, PYTHON_LIGHT=0 (it does not cover the heavy Python suites, server-stack, librarian code in the lean lane, the ONNX weight tests). This file was archived with doc(action="move"), carrying the fix SHA labelled experiments in ## Fix provenance and the patch-ids in ## Fix, together with the sibling bug [[2026-11-07-hook-diagnostic-root-misattributed-effort-steering-writes]] (formerly 4b4fac5682a4303b). The 2026-11-04 incident predates the fix; the blocked commit it describes is not re-tried here. Open follow-ups, not part of this fix: historical usage.db rows stay misattributed (no ledger surgery); re-keying the 'caller' value is a separate undecided behaviour change; ClientIdentity is now built inline in call_tool_inner as a near copy of ToolContext::client_identity (a shared ClientIdentity::from_peer helper would stop drift).

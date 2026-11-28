@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** the 2200-byte cap evicts rules into `get_guide` topics nothing triggers — 7 of 10 guides (~46 KB) have no trigger at all
 **Status:** done
 **Phase:** 1
-**Bug:** 38e45994a0919313
+**Bug:** [[2026-08-16-cap-evicted-guidance-lands-in-guides-nothing-triggers]]
 **Next:** DONE 2026-08-16, all three parts. Gate in 72f39849 (build fails if a topic is neither triggered nor declared pull-only with a reason; both directions checked; placeholder reasons rejected) + README rule 8 and the byte-cap section now name the second step. Wiring in 73ccb495: relevant_guide_topic() gained the call's RESULT (not input — input is moved into call() before the hint is computed). workspace-state <- workspace; tracker-conventions <- artifact/librarian on a docs/issues|docs/trackers path; symbol-navigation <- symbols/references/call_graph on a result that fits (that slot previously delivered nothing, since progressive-disclosure is gated on actual overflow). Undelivered corpus 47,343 -> 26,488 bytes. All three verified live. Four remain pull-only by decision with reasons in prompts::PULL_ONLY_GUIDE_TOPICS.
 
 ### BL-25 — the byte cap evicts rules into get_guide topics nothing triggers

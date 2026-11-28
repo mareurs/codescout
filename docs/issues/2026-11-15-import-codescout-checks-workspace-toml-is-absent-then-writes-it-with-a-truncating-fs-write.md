@@ -49,4 +49,4 @@ Closed as `wontfix` on 2026-11-16. The function is `#[cfg(test)]` only. Reopen i
 ## References
 - `src/librarian/mod.rs:499`, `src/librarian/mod.rs:597`
 - `src/util/fs.rs` (`write_new_utf8`, `set_before_publish`)
-- a2baa3ad8e32cff9 (the `create_file` sibling), 4b345c816297115b (the `doc(move)` sibling), 5f7254ff59295050 (the `doc(create)` sibling)
+- a2baa3ad8e32cff9 (the `create_file` sibling), [[2026-11-14-doc-move-renames-over-a-destination-that-appears-after-the-exists-check]] (the `doc(move)` sibling), [[2026-11-14-doc-create-plain-fs-write-after-exists-check-overwrites-a-document-that-appears-between]] (the `doc(create)` sibling)

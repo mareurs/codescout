@@ -114,8 +114,8 @@ Their failure direction is ours: a shared id means chat B inherits chat A's "alr
 
 - **Parent PID (+ start time) as the key.** Survives reconnect, breaks on `claude --resume`
   (the client process restarts), explicitly discouraged by the 2026-07-28 spec, and
-  redundant once the process-per-window clients are handled by the TTL. Recorded as F-53 /
-  R-105.
+  redundant once the process-per-window clients are handled by the TTL. Recorded as [[bug-fix-session-log:F-53]] /
+  [[reconnaissance-patterns:R-105]].
 - **A per-harness table selected by `clientInfo.name`.** The table has exactly one row, and
   the 2026-07-28 spec says `clientInfo` *"SHOULD NOT be used to change the behavior of the
   client or server."* Probe an ordered list unconditionally instead.
@@ -515,7 +515,7 @@ Observed maxima: 28.9 d lifespan, 27.0 d idle gap. 30 d is the first zero but le
 ~60 bytes each (61 files = 244 KB on this host today).
 
 Mark the `read_dir` as cleanup, not discovery — `src/lsp/mux/mod.rs:68-72` records why
-(R-45).
+([[reconnaissance-patterns:R-45]]).
 ## Sequencing constraint
 
 §4 removes the accidental mitigation for D3, so it must not take effect before the
@@ -561,7 +561,7 @@ means each phase can be measured against `usage.db` before the next begins.
 It activates `dir.path()` — the same root `make_server()` (`src/server.rs:3822`) built the
 agent with — and asserts *"activate should reset emitted set"*. Under the new policy that is
 a same-project re-activation and the test inverts. It encodes the policy being replaced
-(W-45).
+([[bug-fix-session-log:W-45]]).
 
 ## Documentation
 

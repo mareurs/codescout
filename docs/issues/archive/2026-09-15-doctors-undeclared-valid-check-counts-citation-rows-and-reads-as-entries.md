@@ -80,7 +80,7 @@ on this list at all** (the check is priced at `exposure ≥ 5`):
 
 - `docs/plans/2026-09-09-tool-collapse-post-merge-queue.md:101` reads ``` `A-1`…`A-38`; **next id is
   A-39.** ``` — a **range boundary**, naming the id space rather than citing the entry. This is
-  `IC-6`'s mention-vs-citation trap: the grammar has no way to write "the token A-38" without
+  `IC-6`'s mention-vs-citation trap: the grammar has no way to write "the token [[2026-11-25-a-38-the-surface-budget-baseline-s-owed-pre-registration-and:A-38]]" without
   citing it.
 - `docs/trackers/prompt-surface-compaction-session-log.md:2056` reads
   ``` `docs/trackers/prompt-hamsa-audit-log.md:A-38` ``` — **file-path-qualified**, which

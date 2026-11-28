@@ -42,7 +42,7 @@ If used as model input, the context would put the answer, the correction, next t
 - **147 positives not inside their `context_before`: closed** by `98dbd016`, which centres the window on the sentence. Re-measured on the committed rows: positive inside `context_before` in 944 of 944.
 - **The twin already on the old side: still open, now 10 rows, and split out** as `docs/issues/2026-10-01-residual-mined-rows-with-the-twin-already-in-context-before.md` (`eb9014f896a48715`). Measured there: none of the 10 reached a frozen set as a positive.
 
-**Class `cluster/value-correct-in-a-frame-its-name-does-not-state` (IC-24).** The paragraph was exactly right for the corrected sentence, the twin. It was stored under a name, beside the positive, that states the positive's frame.
+**Class `cluster/value-correct-in-a-frame-its-name-does-not-state` ([[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]]).** The paragraph was exactly right for the corrected sentence, the twin. It was stored under a name, beside the positive, that states the positive's frame.
 
 **Regression tests added 2026-10-01** in `b3f08301`: `tests/test_stage2_mine_pairs.py::ChangeBlocks`, `Window`, `MineKeepsEachSidesContext` and `MineKeepsNoteContext`. A mutation that builds the old-side context from the new side, which is this bug, fails between one and four tests at each of the seven sites that could reintroduce it (both side-selecting list comprehensions in `change_blocks`, and the four context assignments and the old-side paragraph in `mine()`).
 

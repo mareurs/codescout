@@ -14,7 +14,7 @@
 
 - `force=true` stays in the `read_file` input schema and does not fail a call that sends it. On a markdown path it keeps its meaning: raw lines, skip the heading route.
 - No marker, key or note is added to a range answer.
-- Do not re-add an overlap clause to Iron Law 1 text (hamsa A-25 refuted it).
+- Do not re-add an overlap clause to Iron Law 1 text (hamsa [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] refuted it).
 - Agent-facing text states the current behavior only, with no history ("was removed", "formerly").
 - Keep the arm `"il1_read_overlaps_symbol"` in `src/usage/db.rs` (line 1095 and the family list near line 1376), so old rows stay classified.
 - Gate: `./scripts/gate.sh` before completing. In a linked worktree, run targeted tests per commit with `scripts/with-slot.sh cargo test`, and the gate once at integration.

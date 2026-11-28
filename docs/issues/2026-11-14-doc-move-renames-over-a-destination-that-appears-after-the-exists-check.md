@@ -39,7 +39,7 @@ Publish the destination with a call that fails when the target exists. For examp
 
 ## Fix provenance
 
-Branch `fix/no-clobber-publish-20261115` on `experiments` (tip `1c6ec18e3`), plan `docs/superpowers/plans/2026-11-15-no-clobber-publish.md` (db78f37db84ba413). The fix is `std::fs::rename` replaced by `rename_no_clobber` at the publish step of `src/librarian/tools/mv.rs`.
+Branch `fix/no-clobber-publish-20261115` on `experiments` (tip `1c6ec18e3`), plan `docs/superpowers/plans/2026-11-15-no-clobber-publish.md` ([[2026-11-15-no-clobber-publish]]). The fix is `std::fs::rename` replaced by `rename_no_clobber` at the publish step of `src/librarian/tools/mv.rs`.
 
 - **SHA:** `f9ce46574` (`rename_no_clobber` and `write_new_utf8` in `src/util/fs.rs`)
 - **patch-id:** `ab73efcee0fd1549ffaec7440948f47e85e81c00`
@@ -77,4 +77,4 @@ N/A: fixed.
 ## References
 - `src/librarian/tools/mv.rs:287`, `src/librarian/tools/mv.rs:372`
 - 07ebee9fd570c738 (the `doc(create)` sibling)
-- a806db1ec4ea162b (the door itself)
+- [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]] (the door itself)

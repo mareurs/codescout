@@ -103,7 +103,7 @@ Re-run dry-run with a new unused backup filename and reconcile the record count 
 
 Check list/read and meaningful memory recall for known topics, including old anchored memories and multiple buckets. Restart that process and repeat recall. Compare the original and trial `memory_item` values (including IDs, raw JSON and extra columns) and the separately retained topic files. Keep the checks' real results; a healthy count alone is not relevance or whole-corpus acceptance.
 
-Use [the native client acceptance guide](albert-client-copy-acceptance.md) for the separately verified Codex/Claude/Pi recipes. Repeat the inventory and procedure for every active SQLite memory index. Test Qdrant, code/catalog stores, Claude Code plugin loading and Codex integration separately. The command itself does not change profiles or install plugins.
+Use [[albert-client-copy-acceptance|the native client acceptance guide]] for the separately verified Codex/Claude/Pi recipes. Repeat the inventory and procedure for every active SQLite memory index. Test Qdrant, code/catalog stores, Claude Code plugin loading and Codex integration separately. The command itself does not change profiles or install plugins.
 
 ## Roll back on a separate closed copy
 

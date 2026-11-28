@@ -174,7 +174,7 @@ it would quietly falsify that reading.
 ### Surface 3 is the one this bug nearly missed
 
 It surfaced from a mutation's own failure output. Reverting the hint (mutation C) showed the
-**inner** error already enumerating — *"Available headings: # Ledger, ## R-7 — an entry, ## Template
+**inner** error already enumerating — *"Available headings: # Ledger, ## [[reconnaissance-patterns-archived-entries:R-7]] — an entry, ## Template
 for new entries"* — which meant the anchor was already discoverable on a **short** ledger and the
 hint fix looked redundant. Reading that enumeration found `take(15)`: head-only, same direction,
 same defect. On the real 92-heading ledger it lists `## H0 … ## H14` and drops the anchor.

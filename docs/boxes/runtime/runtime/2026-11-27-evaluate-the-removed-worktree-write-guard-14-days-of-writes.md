@@ -21,6 +21,6 @@ topics:
 - `worktree_activate_required` rows on binaries that include the change: expected 0.
 - Writes with `workspace=` right after a write to the main root: baseline 64 of 103 pins went to the root the refusal named; expected to disappear. `wt_target.py` prints the split.
 - `activate` calls per day that follow a write refusal: baseline 31 in the window; expected to fall.
-- Blind spots: `usage.db` cannot show a write that parses and lands in the wrong checkout when the agent meant a worktree (BUG-050 class); `wrote_to` names the active root even for an absolute path inside a linked worktree (review finding, minor); `input_json` is empty for rows of a server without `--debug`.
+- Blind spots: `usage.db` cannot show a write that parses and lands in the wrong checkout when the agent meant a worktree ([[todo-tool-misbehaviors:BUG-050]] class); `wrote_to` names the active root even for an absolute path inside a linked worktree (review finding, minor); `input_json` is empty for rows of a server without `--debug`.
 
 **Done when:** the figures are written in T-42, T-42 is closed `recorded` with the verdict, and this entry is closed `done`. If a wrong-checkout write is reported, file a decision here and reopen the guard question.

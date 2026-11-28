@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `references` blames a warming index when the name only matches same-named locals
 
-Ledger entry: FR-1 in [2026-11-10-references-blames-a-warming-index-when-the-name-only-matches.md](../../boxes/quality/frictions/2026-11-10-references-blames-a-warming-index-when-the-name-only-matches.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
+Ledger entry: [[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches:FR-1]] in [[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches]]. Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
 
 ## What the agent sees
 

@@ -89,7 +89,7 @@ at the time:
 2. Correcting me, that peer named a fourth session (`bcc98c22`) on the basis that it owned other
    commits under `src/librarian/tools/`. Also wrong — and, as they filed against themselves,
    *"elimination by directory adjacency, structurally the same error I had just corrected you
-   for, committed inside the message doing the correcting, while citing F-80 as the reason not
+   for, committed inside the message doing the correcting, while citing [[bug-fix-session-log:F-80]] as the reason not
    to."*
 3. The actual owner was **`codescout-68` (`c2a08c22`)**, settled by the `Session-Id` trailer on
    commit `800f1dec` (*"fix(doctor): structured_fix_pointers used a hand-rolled fence toggle;
@@ -149,7 +149,7 @@ checking took one `git log`.
 
 All three misattributions were made by parties who had just read `IC-10`, in messages *about*
 attribution failure. The second was made **inside the message correcting the first**, citing
-F-80 by name as the reason not to do it. That is `OB-1`'s signature — *the author,
+[[bug-fix-session-log:F-80]] by name as the reason not to do it. That is `OB-1`'s signature — *the author,
 specifically* — and it is the standing argument for answering this class with a mechanism
 rather than with care.
 
@@ -397,7 +397,7 @@ query.
 > conclusion is unaffected and strengthened (`Edit` still 0, now 9 of 9 native writes to `/tmp`) —
 > which is exactly why nothing would have prompted a re-check. Stamp counts taken over a live file,
 > or state the property (`all native writes are scratch`) rather than its cardinality. Found by
-> auditing this session's other published corroborations after F-92; see F-93.
+> auditing this session's other published corroborations after [[bug-fix-session-log:F-92]]; see [[bug-fix-session-log:F-93]].
 
 ### 2. What it does not see — and it is bigger than "native Edit"
 
@@ -468,7 +468,7 @@ the bug does not fire.
 
 One file per session, append-only, full untruncated tool inputs, read across **all three**
 profiles (`~/.claude`, `~/.claude-sdd`, `~/.claude-kat` — one alone is a subset that reports
-as complete, BL-58 one layer down).
+as complete, [[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]] one layer down).
 
 This also **closes most of the blind spot the calibration measured**. Those 27 `sed -i` and
 107 `cat >` repo writes were counted *from the transcripts*, so they were never invisible —
@@ -606,7 +606,7 @@ the write-side twin.
 - `docs/trackers/issue-clusters.md` — `IC-10` (this class), `IC-12` (the read-side class this is
   *not*, and why).
 - `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` — the write-side twin.
-- `reconnaissance-patterns` F-80 — elimination over an incompletely-reported population, sent as a
+- `reconnaissance-patterns` [[bug-fix-session-log:F-80]] — elimination over an incompletely-reported population, sent as a
   positive ID. This bug is another instance, committed while reading about the class.
 
 ## Fix provenance

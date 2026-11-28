@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `edit_code` still uses the target-blind worktree guard
 
-Ledger entry: FR-6 in [2026-11-10-edit-code-still-uses-the-target-blind-worktree-guard.md](../../boxes/quality/frictions/2026-11-10-edit-code-still-uses-the-target-blind-worktree-guard.md). Window: 2026-10-15 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `editcode_other` and `docmem` miners; the guard call sites were re-read by the lead on 2026-11-11.
+Ledger entry: [[2026-11-10-edit-code-still-uses-the-target-blind-worktree-guard:FR-6]] in [[2026-11-10-edit-code-still-uses-the-target-blind-worktree-guard]]. Window: 2026-10-15 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `editcode_other` and `docmem` miners; the guard call sites were re-read by the lead on 2026-11-11.
 
 ## The mismatch (verified)
 

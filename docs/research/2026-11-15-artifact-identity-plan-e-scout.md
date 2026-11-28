@@ -293,7 +293,7 @@ step either way; activation is a release question, not a test question.
 ### E2 — Derived schema v2: the missing facts
 
 - Scope: relation edges with their label (needs a canonical rel rule: bug `84e6e61e03beace6`; and
-  the link format decision I-2, sorted insertion, which also fixes `133504302d03e590`); event and
+  the link format decision [[test-escape-hardening:I-2]], sorted insertion, which also fixes `133504302d03e590`); event and
   note sections through `parse_event_sections`, filtering the `**Mutates:**` line that
   `lifecycle::relations` reads as a relation (C2 precondition); augmentation shapes from sidecars;
   ledger entry fields (reuse the lifecycle reader, not a second parser); a git-history cache
@@ -303,7 +303,7 @@ step either way; activation is a release question, not a test question.
   `lifecycle/relations.rs` (reuse), `augmentation_sidecar.rs` (reuse).
 - Gate risks: `PARSER_VERSION` and the pinned corpus digest; the read-door gate for working-tree
   and sidecar reads; the cap-name gate for any bound on the git walk (needs `// cap-class:`).
-- Before it: Q1 answered; the rel rule and I-2 settled.
+- Before it: Q1 answered; the rel rule and [[test-escape-hardening:I-2]] settled.
 - Deletes: nothing.
 - Green because: still no production reader; the B2 tests (a rebuild equals the incremental
   update, two clones dump equal) extend to the new tables.
@@ -423,7 +423,7 @@ step either way; activation is a release question, not a test question.
 | Q5 | Who builds the key rename: identity E7, or codescout-37's move workflow (spec § Moves; lifecycle memory: "`doc(move)` as a key rename waits for identity Plan E")? | Identity E7, from the cutover's `rename.rs` and `rewrite.rs`; codescout-37 builds collection-aware moves on top. | Identity owns one more tool. |
 | Q6 | When is `catalog.db` retired, and how does `file-provenance.py` resolve hex ids in past transcripts after that? | Retire after E8; `file-provenance` derives candidate ids from git history (`sha256(<root>/<old path>)[:16]`, the cutover's own method in `cutover/history.rs`) instead of reading the catalog. | One script change; ids of paths outside git history stay unknown. |
 | Q7 | Between E3 and E8, is a hex id still accepted as input? | Yes, with a lint note naming the key; refused from E8. | Two input forms for a while. |
-| Q8 | Link format I-2: sorted insertion of relation lines, and the canonical rel rule. | Sorted insertion; the label is the rel in snake_case. | Existing lines may reorder once. |
+| Q8 | Link format [[test-escape-hardening:I-2]]: sorted insertion of relation lines, and the canonical rel rule. | Sorted insertion; the label is the rel in snake_case. | Existing lines may reorder once. |
 
 Top three: Q1, Q3, Q2.
 
@@ -461,4 +461,4 @@ The operator said "continue with the plan" and earlier "you choose". I adopt the
 - **Q7** A hex id is accepted as input between E3 and E8, with a lint note naming the key; refused from E8.
 - **Q8** Sorted insertion of relation lines; the label is the rel in snake_case.
 
-First sub-plan: E1. E2 and E3 are written after E1 lands, because E2's schema depends on the Q8 and I-2 decisions and on E1's builder input.
+First sub-plan: E1. E2 and E3 are written after E1 lands, because E2's schema depends on the Q8 and [[test-escape-hardening:I-2]] decisions and on E1's builder input.

@@ -216,7 +216,7 @@ number from a selector I wrote myself.
 
 And it needed the control: the **first** pass returned 22.5%, because the selector counted `2>&1`
 — a file-descriptor redirect — as a file write. A plausible figure from a sloppy selector, which
-is IC-18 appearing inside the measurement *of* IC-18. Top residual forms are `python3 -c` and
+is [[ic-18-selector-narrower-than-its-population:IC-18]] appearing inside the measurement *of* [[ic-18-selector-narrower-than-its-population:IC-18]]. Top residual forms are `python3 -c` and
 `python3 - <<`, targets inside a script body, unchanged here.
 ## Tests added
 

@@ -18,7 +18,7 @@ process-global env vars MUST isolate that state from concurrent tests.
 `LIBRARIAN_EMBED_*`), but the convention applies to any future builder
 with the same shape.
 
-Promoted from U-20 in `docs/trackers/codescout-usage-frictions.md`
+Promoted from [[codescout-usage-frictions-2026-q2:U-20]] in `docs/trackers/codescout-usage-frictions.md`
 after the #68 stability work surfaced a months-long latent SQLite race:
 `make_server()` in `src/server.rs::guide_hint_tests` returned
 `(TempDir, CodeScoutServer)` — looked self-contained — but built an

@@ -31,7 +31,7 @@ Not run. Proposed: insert 20 rows with an identical `updated_at`, page with `lim
 
 ## Environment
 
-`experiments` at `93416e385` (worktree `feat/script-runner-20261117`), read on 2026-11-17. Raised as an unverified risk by the re-review of the Python `find_iter` helper (plan 96b2221d75b930a4, Task 2).
+`experiments` at `93416e385` (worktree `feat/script-runner-20261117`), read on 2026-11-17. Raised as an unverified risk by the re-review of the Python `find_iter` helper (plan [[2026-11-17-python-script-runner]], Task 2).
 
 ## Root cause
 
@@ -68,5 +68,5 @@ Run the reproduction first. If ties keep a stable order across limits on this SQ
 
 ## References
 
-- Bug 1e665fdadfd8bf4d (the `more_in_scope` frame bug found in the same review).
+- Bug [[2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session]] (the `more_in_scope` frame bug found in the same review).
 - `docs/superpowers/specs/2026-11-17-python-script-runner-design.md` (§ 5, `find_iter`).

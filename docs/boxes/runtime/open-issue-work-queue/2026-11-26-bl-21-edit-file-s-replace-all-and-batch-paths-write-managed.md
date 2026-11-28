@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** edit_file's replace_all + batch paths write librarian-managed artifacts with no guard — and the markdown refusal hint routes you there
 **Status:** done-archived
 **Phase:** 1
-**Bug:** e52abced30ff1dbc
+**Bug:** [[2026-08-16-edit-file-replace-all-bypasses-the-librarian-guard]]
 **Next:** Fixed in 47abcb6d — guard hoisted into read_edit_target, the one thing all three write paths do. Verified live: replace_all and batch on a managed artifact both refused (replace_all returned "ok" before)
 
 ### BL-21 — edit_file's replace_all and batch paths write managed artifacts unguarded

@@ -25,6 +25,6 @@ tool: usage.db
 
 **Re-measured 2026-11-21** (`usage.db`, `tool_calls`, `called_at` 2026-11-13 to 2026-11-21 UTC, all clients, read-only SQL, 57,973 rows; `scripts/friction-probe.py` was not run). `output_bytes` is filled on 57,237 rows (98.7%) and `client_name` on 57,186 (98.6%); per day the share runs from 94.2% (2026-11-21) to 100%. The 736 rows without `output_bytes` all have a NULL `client_name`: 787 rows carry no client name and 51 of them have bytes; the entry above attributes NULL to servers older than the column build, which this check did not confirm. `claude-code` has 56,694 calls, all with `output_bytes` and none with an empty `output_json`. `input_json` is empty on 0 rows. `output_json` is empty on 1,149 rows: 669 with a NULL client, and every row of `Visual Studio Code` (294), `codex-mcp-client` (74), `probe` (62) and `mcptools` (50), which agrees with the operator decision that `output_json` stays debug-only. This confirms the scoped fix for `claude-code` and shows its limit: the columns reach only servers that run the build. Hook advisories, `lsp_events` identity and a harness column were not re-measured, and `status` stays `open`.
 
-**Detail:** [usage-db-recording-gaps-limit-every-friction-rate.md](../../../trackers/frictions/usage-db-recording-gaps-limit-every-friction-rate.md)
+**Detail:** [[usage-db-recording-gaps-limit-every-friction-rate]]
 
 **Index row:** | FR-3 | 2026-11-11 | high | silent-failure | usage.db | open | **`usage.db` cannot show what the agent saw** — 19% empty inputs, 37% empty outputs, hook advisories unrecorded |

@@ -725,8 +725,8 @@ The method, in three steps:
 **Counterfactual:** 1,264 lines recovered, including all 24 `R-N` rulings and the
 `## CURRENT STATE` resume block. Without it, Tasks 3–6 would have started from the
 compaction summary alone, which names 7 of the 24 rulings. The other 17 would have been
-re-litigated or — worse — silently re-decided the other way, and R-24 in particular
-(`LIFT_BAR[3] = 9.5` overriding R-21's fitted 7.0) is exactly the kind of ruling whose
+re-litigated or — worse — silently re-decided the other way, and [[reconnaissance-patterns:R-24]] in particular
+(`LIFT_BAR[3] = 9.5` overriding [[reconnaissance-patterns:R-21]]'s fitted 7.0) is exactly the kind of ruling whose
 reversal produces a confident wrong number rather than an error.
 
 **Two caveats, both found by doing it:**
@@ -800,7 +800,7 @@ form. Two surfaces, one of them stale — the classic shape.
 
 **Workaround:** implement per-arm identity the way R-5/R-6 specifies — a thin per-arm
 checker shim that hard-codes its own arm and delegates to a shared scorer, writing the arm
-into `facts` so `score_arm.py`'s re-scoring path cannot mispair it. This composes with R-8
+into `facts` so `score_arm.py`'s re-scoring path cannot mispair it. This composes with [[reconnaissance-patterns:R-8]]
 (one config dir per checker), which the same scout re-confirmed at
 `scripts/run_arms.py:87-94`: the runner picks the **first** arm's checker for the whole
 directory and warns only on stderr.
@@ -812,7 +812,7 @@ passes for the wrong reason) promoted from an assertion to the instrument itself
 **Status:** fixed-verified — caught pre-dispatch; the implementer's brief carries the
 corrected design and the `path:line` evidence for it.
 
-**Rests on:** R-5 / R-6 / R-8 in the SDD ledger
+**Rests on:** [[reconnaissance-patterns-archived-entries:R-5]] / [[reconnaissance-patterns:R-6]] / [[reconnaissance-patterns:R-8]] in the SDD ledger
 `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md`; verified this session
 against `scripts/run_arms.py:87-105` and `scripts/score_arm.py:69-83`.
 
@@ -994,7 +994,7 @@ any eval, run it small and check whether the results can vary at all.*
 **Status:** validated — single datapoint, fixture defect confirmed at the bytes, repaired,
 and re-piloted with band C at 1.00.
 
-**Rests on:** R-31 / R-32 in
+**Rests on:** [[reconnaissance-patterns-archived-entries:R-31]] / [[reconnaissance-patterns-archived-entries:R-32]] in
 `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md`; [[W-10]], whose incident 3
 is the same pilot's other finding.
 
@@ -1053,7 +1053,7 @@ and the guard prevents recurrence in this harness. Not `fixed`, because nothing 
 next person from symlinking a credential into a new profile; the structural fix is a
 separate credential per profile, or an API key.
 
-**Rests on:** R-30 in `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md`.
+**Rests on:** [[reconnaissance-patterns-archived-entries:R-30]] in `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md`.
 
 ## W-12 — An anchored retrieval eval ceilings by construction — naming the target supplies the doubt that real failures lack
 
@@ -2849,7 +2849,7 @@ corpus delivered per session"* as its motivating number. Concretely:
    `tracker-conventions` went **10,377 → 34,333 B in ten days** (`git show
    'experiments@{2026-08-17}:…'`, corroborated independently by
    `src/librarian/adapter.rs:197`'s contemporaneous *"10.4 KB + 19.9 KB"*
-   comment); corpus-wide 75,441 → 104,827 B, **+39%** since the BL-25 measurement
+   comment); corpus-wide 75,441 → 104,827 B, **+39%** since the [[2026-11-26-bl-25-the-byte-cap-evicts-rules-into-get-guide-topics:BL-25]] measurement
    of 2026-08-16. The census makes this sharper rather than softer: the file that
    tripled is 46.5% of all bytes ever delivered.
 

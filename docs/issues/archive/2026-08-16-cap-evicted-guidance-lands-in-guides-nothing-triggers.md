@@ -27,7 +27,7 @@ only if the agent spontaneously calls `get_guide` for them. So the standard
 response to cap pressure moves a rule from *always visible* to *effectively
 unreachable*, and nothing reports that it happened.
 
-This is a delivery defect, not an adherence one. Audit-log A-10 measured that a
+This is a delivery defect, not an adherence one. Audit-log [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] measured that a
 directive fetched once is obeyed as reliably as one kept always-visible — the
 failure mode of on-demand guidance is "never fetched", not "fetched then
 forgotten". Eviction into an untriggered guide maximises exactly that failure.
@@ -209,4 +209,4 @@ trigger adds bytes to a session that may not need them.
 - `src/prompts/mod.rs` — `topic_body()`, `SESSION_OPENING_GUIDE`
 - commit `a926fdf5` — the measured eviction
 - commit `26ce904b` — the session-opener trigger widening, same delivery class
-- `docs/trackers/prompt-hamsa-audit-log.md` A-10 (fetched-once is enough; discoverability is the lever), A-22 (this work stream)
+- `docs/trackers/prompt-hamsa-audit-log.md` [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] (fetched-once is enough; discoverability is the lever), [[2026-11-25-a-22-p1-held-on-a-cold-session-probe-against-the-shipped:A-22]] (this work stream)

@@ -138,7 +138,7 @@ per-site as an admission; the unlabelled population is not counted anywhere.
 ## Tests added
 
 Two, in `src/tools/param_probe.rs`'s own `tests` module — which did not exist before this
-fix, and that absence is why a one-token selector bug survived in the shared IC-15
+fix, and that absence is why a one-token selector bug survived in the shared [[ic-15-accepted-parameter-silently-dropped:IC-15]]
 detector for four tools.
 
 **Acceptance was NOT taken via this file's § Reproduction step 2.** That step prescribes

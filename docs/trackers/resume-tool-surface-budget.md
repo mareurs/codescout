@@ -95,7 +95,7 @@ the gate and instructed *"do not raise the budget"*. It did breach, and it was p
 
 `inject_workspace_param` (`src/server.rs:626-638`) carries a **132-character**
 description, down from the 259 the spec measured. The spec's target was ~95; the resting
-point is 132, which is the right call — see `resume-workspace-pinning-phase-4b-5.md` WP-3,
+point is 132, which is the right call — see `resume-workspace-pinning-phase-4b-5.md` [[resume-workspace-pinning-phase-4b-5:WP-3]],
 which argues this param is currently **under**-documented on the prose surfaces, not over.
 
 `pinnable_tools_advertise_workspace_param` asserts presence only, so the trim did not

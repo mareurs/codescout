@@ -38,7 +38,7 @@ the silence test and the positive test were both blind, and pairing them bought 
 
 **Superseded formulation, kept because it is falsified above:** an earlier version of this law
 prescribed *"pair an absence test with a positive one."* That is exactly the configuration the
-`e6414362` run killed six-for-zero. Full history in `reconnaissance-patterns` R-132 and R-133.
+`e6414362` run killed six-for-zero. Full history in `reconnaissance-patterns` [[reconnaissance-patterns:R-132]] and [[reconnaissance-patterns:R-133]].
 
 ## Recording filters — the harder twin, and why "widen the sample" is a no-op
 
@@ -713,8 +713,8 @@ author's own re-reading of the line they had written minutes earlier.
 ## Related
 
 - The laws themselves: [`CLAUDE.md`](../../CLAUDE.md) § *Testing Discipline*.
-- Superseded formulations and the route that got here: `reconnaissance-patterns` R-132, R-133,
-  R-161.
+- Superseded formulations and the route that got here: `reconnaissance-patterns` [[reconnaissance-patterns:R-132]], [[reconnaissance-patterns:R-133]],
+  [[reconnaissance-patterns:R-161]].
 - § *SDD Rulings*' "vacuous assertions cluster" and "demand a deliberate break" are instances of
   these laws, found before the general form was — `docs/trackers/archive/sdd-ruling-log-2026-11-24.md`.
 - The epistemics of why care is the wrong instrument for these classes:

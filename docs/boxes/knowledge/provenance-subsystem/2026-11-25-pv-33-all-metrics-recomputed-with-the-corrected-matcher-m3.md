@@ -10,7 +10,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**Old id:** PV-33
+**Old id:** [[provenance-subsystem-recovered-entries:PV-33]]
 **Type:** finding
 **Status:** settled
 **Priority:** high

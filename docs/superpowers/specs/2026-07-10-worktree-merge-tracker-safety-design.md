@@ -28,7 +28,7 @@ This design adds:
    `artifact(action="graft")` verb.
 2. One **codescout-companion skill** (in the `claude-plugins` repo) that
    orchestrates the end-to-end safe merge, delegating the git-visible half to
-   the existing R-3 methodology and owning the git-blind (catalog) half.
+   the existing [[reconnaissance-patterns:R-3]] methodology and owning the git-blind (catalog) half.
 
 The whole reconciliation is **intra-database** — there is no cross-DB import
 (see Verified Facts). The merge is row re-pointing (`reseat`) and row folding
@@ -73,7 +73,7 @@ halves differently.
 
 | Surface | Entries live in | Git sees it? | Handling |
 |---|---|---|---|
-| **Prose body** (F-N written into the markdown body via `edit_markdown`, e.g. session-logs) | `.md` file body | **Yes** — merge conflicts or interleaves | **Delegate** to the R-3 two-dot-diff disposition (`reconnaissance-patterns.md` R-3). Not reinvented here. |
+| **Prose body** (F-N written into the markdown body via `edit_markdown`, e.g. session-logs) | `.md` file body | **Yes** — merge conflicts or interleaves | **Delegate** to the [[reconnaissance-patterns:R-3]] two-dot-diff disposition (`reconnaissance-patterns.md` [[reconnaissance-patterns:R-3]]). Not reinvented here. |
 | **Params table** (F-N/T-N in `params`, e.g. `tool-usage-patterns.md`) | catalog DB (`artifact_augmentation.params`) | **No** — git merges the body while params silently fork | **Owned** here: detect → graft → renumber + citation rewrite. |
 
 The params surface is the novel value: it is the only place where *nothing but
@@ -91,8 +91,8 @@ fails silently.
 
 **Non-goals:**
 - The git content merge itself (branch finishing, test-gating, the merge/rebase
-  mechanics). Owned by `finishing-a-development-branch` + R-3.
-- Prose-body F-N reconciliation (R-3 owns it).
+  mechanics). Owned by `finishing-a-development-branch` + [[reconnaissance-patterns:R-3]].
+- Prose-body F-N reconciliation ([[reconnaissance-patterns:R-3]] owns it).
 - Rewriting historical commit messages (immutable; see Citation rewrite scope).
 - Cross-database import. Not needed — the catalog is machine-global (Verified
   Facts). A per-worktree `$LIBRARIAN_DB` override is explicitly **unsupported**
@@ -180,7 +180,7 @@ cookbook archetype 3), and counts (`events_repointed`, `observations_repointed`,
 `entries_merged`/`entries_renumbered`).
 
 **Does not** touch `into_id`'s body, title, status, tags, or non-colliding
-params. Content disposition is settled upstream (R-3) before `graft` runs.
+params. Content disposition is settled upstream ([[reconnaissance-patterns:R-3]]) before `graft` runs.
 ### Citation rewrite — lives in the skill, not a tool
 
 Using the remap `graft` returns, the skill greps the merged tree and rewrites
@@ -214,7 +214,7 @@ game; a safety net that misfires the moment is worse than none.
      **disabled**; route every collision to cookbook judgment.
 3. **Auto-reseat** — `doctor fix=reseat_worktree` for no-collision rows; report
    what relocated.
-4. **Content disposition (delegate)** — for collisions, apply **R-3** two-dot
+4. **Content disposition (delegate)** — for collisions, apply **[[reconnaissance-patterns:R-3]]** two-dot
    diff to settle which *file* survives. Link out; do not reinvent.
 5. **Graft** — `artifact(graft, from=<worktree_id>, into=<survivor_id>)` per
    collision; capture remap + `suspicious`.
@@ -244,7 +244,7 @@ the "guide + growing list of examples"). Seeded with real cases:
 | 1 | Worktree-born, no collision | `reseat` (auto) |
 | 2 | Independent same-id, **distinct** findings | `graft` auto-renumber + rewrite + breadcrumb (deterministic path) |
 | 3 | Same finding discovered **twice** (near-dup across sides) | **merge into one entry**, do not renumber |
-| 4 | Prose-body collision (F-N in body) | delegate to R-3 |
+| 4 | Prose-body collision (F-N in body) | delegate to [[reconnaissance-patterns:R-3]] |
 | 5 | Citation in historical commit message | breadcrumb only (immutable) |
 
 Archetype 3 is not hypothetical: this session found
@@ -270,7 +270,7 @@ sync flow.
   assumes. The rebase-invariant gate enforces the precondition; divergent merges
   fall back to cookbook judgment rather than silently mis-ordering.
 - **Content settled before catalog.** `graft`/`reseat` run *after* the file
-  content is merged (git + R-3). They never substitute for content disposition.
+  content is merged (git + [[reconnaissance-patterns:R-3]]). They never substitute for content disposition.
 - **Reconcile BEFORE `git worktree remove`.** `scan_worktree_scoped` detects rows
   via `is_linked_worktree`, which reads the worktree's `.git` pointer file. Once
   the worktree is removed, that pointer is gone, the row is no longer recognized
@@ -287,7 +287,7 @@ The original design proposed a `worktree-tracker-merge` orchestration skill
 
 1. **In-repo, full docs available** — a Sonnet agent found the shipped spec/plan +
    tool schemas and produced a near-perfect reconciliation walkthrough (correct
-   sequence, rebase gate, R-3, citation breadcrumb, stale-binary caveat). GREEN.
+   sequence, rebase gate, [[reconnaissance-patterns:R-3]], citation breadcrumb, stale-binary caveat). GREEN.
 2. **Spec-free, handed only the terse tool-schema descriptions** — derived the
    whole flow from first principles + schema text, zero tool calls; caught the
    duplicate-F-N graft risk and the reseat-before-remove ordering unprompted. GREEN.

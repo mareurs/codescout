@@ -265,7 +265,7 @@ That sweep is the only `read_dir` over the runtime directory in the tree — the
 pattern a blast-radius scout greps for. It carries a comment saying so: the hit is
 *cleanup, not discovery* (it resolves nothing, no caller depends on what it finds),
 so a future relocation stays safe. See `docs/trackers/reconnaissance-patterns.md`
-R-45.
+[[reconnaissance-patterns:R-45]].
 
 **Measured, against a recorded baseline:**
 

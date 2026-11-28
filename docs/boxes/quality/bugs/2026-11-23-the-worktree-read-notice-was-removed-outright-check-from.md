@@ -17,6 +17,6 @@ unverified: Whether any session still works in a linked worktree without activat
 
 **Reproduction:** Linked worktrees exist; do not activate a project; run `run_command("git log -1")` from a worktree cwd. The answer describes the main checkout.
 
-**Root cause:** The notice answered bug 3650e74d5331221e (2026-08-17: after EnterWorktree, git reconnaissance silently described the main checkout, 1091 commits off). The notice fired on the presence of worktrees, not on a real mismatch, so its noise grew with the worktree count.
+**Root cause:** The notice answered bug [[2026-08-17-worktree-reads-resolve-against-the-old-project]] (2026-08-17: after EnterWorktree, git reconnaissance silently described the main checkout, 1091 commits off). The notice fired on the presence of worktrees, not on a real mismatch, so its noise grew with the worktree count.
 
 **To verify (about 2026-11-27):** search session transcripts for reads or run_command git calls made from a linked-worktree cwd with no activate call, and check whether any answered about the wrong tree. If none, close as wontfix. If some, restore the notice conditioned on cwd inside a listed worktree that differs from the resolved root.

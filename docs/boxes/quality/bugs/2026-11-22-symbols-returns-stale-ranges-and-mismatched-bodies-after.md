@@ -39,7 +39,7 @@ Still unknown. Checked 2026-11-10 (session a3eb869d), HEAD ba103456c:
 
 ## Evidence
 
-The retained JSON contains both tool responses, explicit workspace, source manifest reference and post-compaction flush observation. The earlier similar observation is bug-fix-session-log:F-220; its cache-flush workaround was not sufficient for this current case.
+The retained JSON contains both tool responses, explicit workspace, source manifest reference and post-compaction flush observation. The earlier similar observation is [[bug-fix-session-log:F-220]]; its cache-flush workaround was not sufficient for this current case.
 
 ## Measured 2026-11-11: `symbols` resyncs; the stale path is `symbol_at`
 

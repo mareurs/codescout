@@ -20,7 +20,7 @@ A Rust entry function calls both a::helper() and b::helper(), and those helpers 
 
 ## Class fit
 
-IC-6 applies: the internal traversal addressing scheme has no declaration disambiguator. AST call targets discard qualifiers, frontier/visited keys contain only the short name, and position lookup chooses one definition. Unlike a delimiter collision, this is a namespace collision between valid declarations in different modules. The source namespace is meaningful but has no representation in the next-hop key. No class Members line is modified.
+[[ic-6-addressing-without-an-escape-hatch:IC-6]] applies: the internal traversal addressing scheme has no declaration disambiguator. AST call targets discard qualifiers, frontier/visited keys contain only the short name, and position lookup chooses one definition. Unlike a delimiter collision, this is a namespace collision between valid declarations in different modules. The source namespace is meaningful but has no representation in the next-hop key. No class Members line is modified.
 
 ## Reproduction
 

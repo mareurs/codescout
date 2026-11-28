@@ -82,7 +82,7 @@ git rebase master
   - Commits: `be345cd` (fix) + `e391913` (regression tests)
   - Cmd: `git cherry-pick be345cd e391913`
 
-- [ ] **BUG-036 — stale start_line validation tightening**
+- [ ] **[[2026-03-to-2026-04-tool-misbehaviors:BUG-036]] — stale start_line validation tightening**
   - Commit: `6de19d9`
   - Cmd: `git cherry-pick 6de19d9`
 

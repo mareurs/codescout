@@ -42,7 +42,7 @@ wants three questions answered from `usage.db`:
 - A nested row is marked and left out by default (`--include-nested` keeps it); the report says how many.
 - `--adoption` lists each unit with its calls, distinct conversations, class counts and first and last use;
   `--exclude-session <cc id>` (repeatable) and `--since` answer question 2.
-- The default mode (`--rows mcp`) prints what it prints today, so the TU-7 calibration still holds.
+- The default mode (`--rows mcp`) prints what it prints today, so the [[2026-08-15-tool-usage-investigation:TU-7]] calibration still holds.
 - `docs/PROBES.md` names the door view and its blind spots.
 
 ## Non-goals

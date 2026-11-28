@@ -24,7 +24,7 @@ Iron Law. The librarian guide and other deep content move into a new
 `get_guide(...)` exactly once per topic per session, so the model
 discovers the guide channel without needing to be told twice.
 
-Evidence base: [docs/architecture/mcp-channel-caps.md](../../architecture/mcp-channel-caps.md).
+Evidence base: [[mcp-channel-caps|docs/architecture/mcp-channel-caps.md]].
 
 ## Goals
 

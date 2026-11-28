@@ -19,7 +19,7 @@ A background job started with `run_command(run_in_background=true)` is ended by 
 
 ## Class fit
 
-The old spawn hint named a next step, "Read output with run_command(tail -50 @bg_N)", from the shape of the response. It did not consult the state it describes, which is whether a wake hook is armed. The route returned real data, so an early read looked like progress. That is the trait of IC-22. It differs from the class's other members in that the hint was true on every harness, and only its omission of the wake misled.
+The old spawn hint named a next step, "Read output with run_command(tail -50 @bg_N)", from the shape of the response. It did not consult the state it describes, which is whether a wake hook is armed. The route returned real data, so an early read looked like progress. That is the trait of [[ic-22-hint-composed-without-the-request:IC-22]]. It differs from the class's other members in that the hint was true on every harness, and only its omission of the wake misled.
 
 ## Symptom (Effect)
 

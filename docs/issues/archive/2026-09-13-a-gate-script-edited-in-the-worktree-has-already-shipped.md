@@ -109,7 +109,7 @@ sites already route through — so a check added later inherits it without its a
 the hazard exists. A head position would read better and would be one more thing to remember;
 `CLAUDE.md` § *Observer Blindness* position 3 prefers the placement that cannot be omitted.
 
-**The question it puts to the other party is answerable, which is the OB-20 ceiling.** It asks
+**The question it puts to the other party is answerable, which is the [[observer-blindness:OB-20]] ceiling.** It asks
 whether the edit is ready to **stage** — three answers they can actually give (yes, not yet,
 I will revert it), each determining the reader's next move — rather than *"is it yours"*,
 whose true state is often neither branch. It also says plainly that waiting clears nothing:

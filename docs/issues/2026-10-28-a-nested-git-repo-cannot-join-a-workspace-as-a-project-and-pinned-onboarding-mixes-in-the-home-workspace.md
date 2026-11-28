@@ -56,7 +56,7 @@ Two causes, both verified by reading the code and by a test that failed first.
 1. **Declared members were never loaded.** `discover_projects` builds the list by walking for manifests (Cargo.toml, CMakeLists.txt, build.gradle(.kts), go.mod, pom.xml, mix.exs, Gemfile; and package.json with scripts, pyproject.toml, setup.py, requirements.txt) using `ignore::WalkBuilder` with `.hidden(true)` and `.git_ignore(true)`. `read_discover_settings` read only `discovery_max_depth` and `exclude_projects`. `WorkspaceConfig.projects` was parsed and no loader consumed it.
 2. **The mixed onboarding.** `perform_full_onboarding` in src/tools/onboarding.rs took its project list from `ctx.agent.discovered_projects()`, which describes the default (home) workspace. Its `root` came from the workspace pin. So the home project list was written into the nested repo's `.codescout/workspace.toml`.
 
-A third defect surfaced during the fix (friction F-200 in docs/trackers/archive/bug-fix-session-log.md): `Workspace::memory_dir_for_project` built a member's memory path from the parent workspace root, so a member that is its own git repo kept its memory in the parent.
+A third defect surfaced during the fix (friction [[bug-fix-session-log:F-200]] in docs/trackers/archive/bug-fix-session-log.md): `Workspace::memory_dir_for_project` built a member's memory path from the parent workspace root, so a member that is its own git repo kept its memory in the parent.
 
 ## Evidence
 ### 1. `[[project]]` entries ignored

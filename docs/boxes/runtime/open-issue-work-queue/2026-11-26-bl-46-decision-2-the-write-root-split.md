@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** Decision 2: the write-root split — RULED: refuse an unpinned write under a read-only activation; do NOT resolve to a last-writable root
 **Status:** done
 **Status note:** **DONE 2026-09-14 — ruled and shipped.** Ruling: refuse an unpinned write under a read-only activation (name the project, offer the pin), which keeps lock target == write target; `last_writable_root` proved unnecessary and `with_project_at` was untouched (52 refs / ~10 twins / ~4,600 tests all out of scope). The remaining gap shipped as archived bug `04eb9e09fdfa0703` — `check_tool_access` now gates on `Tool::is_write` instead of a five-name allowlist — at `a13b31c6`, patch-id `16e5289ce733a192d7faae30803863f65febab88`. Three tests at three grains, each mutation-checked against production; 23 leaking write calls measured. Detail in the body section.
-**Bug:** 04eb9e09fdfa0703
+**Bug:** [[2026-09-14-read-only-blocks-five-tool-names-not-the-writes-it-promises]]
 **Phase:** 2
 
 ### BL-46 — Decision 2: the write-root split

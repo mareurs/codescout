@@ -19,7 +19,7 @@ opened: 2026-11-10
 
 ## Class fit
 
-No existing class fits. IC-5 (reproduction environment differs from the gating environment) does not apply, because the failure reproduces in the gate and in a local run alike. The test assumes an unbounded wait while the store promises a bounded one, so `cluster/unclassified` is the honest tag.
+No existing class fits. [[ic-5-repro-env-diverges-from-gate-env:IC-5]] (reproduction environment differs from the gating environment) does not apply, because the failure reproduces in the gate and in a local run alike. The test assumes an unbounded wait while the store promises a bounded one, so `cluster/unclassified` is the honest tag.
 
 ## Symptom (Effect)
 

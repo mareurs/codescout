@@ -101,8 +101,8 @@ per § 7, and only that one.
 **Valid:** dated 2026-08-31
 
 **Observed.** `e12cd7e0060ed9b8` recovered **30 of 68**. The 38 lost are
-enumerated by id in its augmentation prompt (PV-1, PV-3, PV-6, PV-10, PV-12..PV-24,
-PV-28, PV-32..PV-37, PV-39, PV-41..PV-43, PV-45, PV-47..PV-52, PV-54, PV-57, PV-59).
+enumerated by id in its augmentation prompt ([[provenance-subsystem-recovered-entries:PV-1]], [[provenance-subsystem-recovered-entries:PV-3]], [[provenance-subsystem-recovered-entries:PV-6]], [[provenance-subsystem-recovered-entries:PV-10]], PV-12..PV-24,
+[[provenance-subsystem-recovered-entries:PV-28]], PV-32..PV-37, [[provenance-subsystem-recovered-entries:PV-39]], PV-41..PV-43, [[provenance-subsystem-recovered-entries:PV-45]], PV-47..PV-52, [[provenance-subsystem-recovered-entries:PV-54]], [[provenance-subsystem-recovered-entries:PV-57]], [[provenance-subsystem-recovered-entries:PV-59]]).
 Several are cited from the tracker's own STATE block, so those references resolve to
 no row.
 
@@ -124,10 +124,10 @@ path. Otherwise this is closed as permanent loss.
 `provenance-subsystem` now returns zero findings.
 **Valid:** dated 2026-08-31
 
-**Update 2026-08-31.** The AUTHORED titles this entry describes were replaceable after all — PV-9's and PV-11's canonical titles were in the desktop catalog. Both were replaced with the canonical text byte-for-byte: PV-9's authored text asserted a materially different claim, and PV-11's authored text merely *approximated* the canonical (missing the `RESOLVED — ` prefix, `NOT` lowercased) — a substance match discovered in fix round 1 not to license a `RECOVERED-VERBATIM` label, so it too was replaced rather than kept and re-labelled. The VERBATIM/AUTHORED/DERIVED distinction this entry introduced is what made both divergences findable, and it stays.
+**Update 2026-08-31.** The AUTHORED titles this entry describes were replaceable after all — [[2026-11-25-pv-9-done-m6-measured-spec-churn-is-same-session-not-long:PV-9]]'s and [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]]'s canonical titles were in the desktop catalog. Both were replaced with the canonical text byte-for-byte: [[2026-11-25-pv-9-done-m6-measured-spec-churn-is-same-session-not-long:PV-9]]'s authored text asserted a materially different claim, and [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]]'s authored text merely *approximated* the canonical (missing the `RESOLVED — ` prefix, `NOT` lowercased) — a substance match discovered in fix round 1 not to license a `RECOVERED-VERBATIM` label, so it too was replaced rather than kept and re-labelled. The VERBATIM/AUTHORED/DERIVED distinction this entry introduced is what made both divergences findable, and it stays.
 
 **Observed.** `doctor` reports `entry_without_definition: 1` against
-`e12cd7e0060ed9b8`: PV-9, PV-11, PV-40, PV-46 exist as params rows and as a table's
+`e12cd7e0060ed9b8`: [[2026-11-25-pv-9-done-m6-measured-spec-churn-is-same-session-not-long:PV-9]], [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]], [[2026-11-25-pv-40-when-every-result-is-a-ceiling-build-the-population:PV-40]], [[2026-11-25-pv-46-a-per-event-budget-in-a-system-with-an-unbounded-event:PV-46]] exist as params rows and as a table's
 first cell, but no `## PV-N — <title>` heading defines them, so their citations
 resolve to nothing.
 
@@ -141,8 +141,8 @@ cited entries*, in the block's existing ascending order (… 8, **9**, **11**, 2
 
 **The provenance distinction is carried into the body, deliberately.** Each row's
 `note` field records how its fields were recovered, and they are not equal:
-PV-40 and PV-46 have titles **VERBATIM** from § *The four transferable rules*, while
-PV-9 and PV-11 have titles **AUTHORED** on 2026-08-28 from the round-2 table's
+[[2026-11-25-pv-40-when-every-result-is-a-ceiling-build-the-population:PV-40]] and [[2026-11-25-pv-46-a-per-event-budget-in-a-system-with-an-unbounded-event:PV-46]] have titles **VERBATIM** from § *The four transferable rules*, while
+[[2026-11-25-pv-9-done-m6-measured-spec-churn-is-same-session-not-long:PV-9]] and [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]] have titles **AUTHORED** on 2026-08-28 from the round-2 table's
 question/answer cells because no canonical title survived the catalog loss. Every
 `type`/`status` on all four is **DERIVED** by parallel with a sibling in the same
 table. A reader who takes an authored title as recovered would be citing an
@@ -205,7 +205,7 @@ and 34 `## A-N` headings; `doctor`'s `snapshot_drift` now 0 repo-wide.
 **Observed.** `prompt-hamsa-audit-log.md` had 30 `| A-N |` index rows against 34
 `## A-N` headings; A-31..A-34 had no row. Its own body calls that table "its
 **git-durable snapshot**", so four entries lived only in a machine-local catalog.
-A blank line orphaning A-30's row was repaired on 2026-08-28; the missing rows were
+A blank line orphaning [[2026-11-25-a-30-an-obligation-delivered-inside-tool-output-is:A-30]]'s row was repaired on 2026-08-28; the missing rows were
 not.
 
 **The "author's voice" concern was misplaced, and the section's own prose
@@ -217,7 +217,7 @@ digest. So the work was mechanical, and the right tool was a generator rather
 than transcription: `jq` over `params.audits`, spliced server-side.
 
 **Verify the generator before trusting it.** The template was checked by
-projecting **A-30** — a row already on disk — and diffing the two: byte-identical
+projecting **[[2026-11-25-a-30-an-obligation-delivered-inside-tool-output-is:A-30]]** — a row already on disk — and diffing the two: byte-identical
 at 3320 bytes. That positive control is what licenses the other four; without it,
 "full projection" is an inference from prose about a convention, and the prose
 was already wrong about one column. Also checked the four payloads carry no `|`
@@ -501,7 +501,7 @@ Before that compile, all three profiles here were byte-identical to the baseline
 spec's § *Problem* records as *"Measured 2026-08-27, this machine"* — 4639/`b583ffaa`,
 4640/`d52fc86c` twice. That identity is the proof this host had never been onboarded:
 it still sat at the pre-engine baseline. They are now uniform at 3845/`9b554ef6`, the
-retired OP-5 prose is gone from all three, and `operator-rules check` reports all three
+retired [[operator-rules:OP-5]] prose is gone from all three, and `operator-rules check` reports all three
 current.
 
 **The gap this exposes is asymmetric and silent.** The ledger

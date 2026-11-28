@@ -21,7 +21,7 @@ severity: medium
 
 ## Summary
 
-BL-34 fixed the round-trip in `mv::repair_frontmatter_id`. The **same round-trip is still
+[[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] fixed the round-trip in `mv::repair_frontmatter_id`. The **same round-trip is still
 live** in `librarian/tools/update.rs`, which is the path
 `artifact(action="update", patch={"status": "archived"})` takes — the archive step
 `get_guide("tracker-conventions")` and `CLAUDE.md` both mandate.
@@ -31,7 +31,7 @@ dropped, flow sequences exploded to block style, null keys deleted, nested maps 
 key order replaced by the struct's field order, and `{Placeholder}` values — valid YAML for a
 *flow mapping* — expanded into nested keys and destroyed.
 
-This is not a new mechanism. It is BL-34's mechanism at a second call site, and BL-34's own
+This is not a new mechanism. It is [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]]'s mechanism at a second call site, and [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]]'s own
 Fix section waved it through in one sentence: *"Keep `update_in_place` for callers that want
 normalization (`artifact(update)`); it is the right primitive there."* That was asserted from
 the code, never measured. The doctor sweep supplied the evidence, so the fix went where the
@@ -66,7 +66,7 @@ Seven lines changed. Six of them unrequested:
   owner: marius                                                # REORDERED below `nested`
 ```
 
-The `created:` line is the same destruction BL-34 documented in
+The `created:` line is the same destruction [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] documented in
 `eduplanner-ui`'s `docs/adr/templates/adr-template.md`.
 
 ## Reproduction
@@ -90,7 +90,7 @@ bytes alone — so the reformat is attributable to `update` and to nothing else 
 
 ## Environment
 
-`experiments` at `374f71f5`. Live MCP server built 2026-08-16T20:35 — i.e. **with** BL-34's
+`experiments` at `374f71f5`. Live MCP server built 2026-08-16T20:35 — i.e. **with** [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]]'s
 fix (`858f22ec`, 19:42) already in it. This path was never covered by that fix.
 
 ## Root cause
@@ -120,7 +120,7 @@ bytes survive; frontmatter bytes do not.
 "change one field without disturbing the file" reaches for it by name.
 
 A second, smaller divergence between the two writers is already observable in this repo. The
-BL-34 bug file's own archive shows it:
+[[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] bug file's own archive shows it:
 
 ```diff
 -id: '60b5323f5e11be66'      # written by frontmatter::write   (quoted)
@@ -131,17 +131,17 @@ Same field, same value class, two renderings, no shared contract.
 
 ## Evidence
 
-Blast radius, stated honestly — this is **smaller** than BL-34's and should be weighed that
+Blast radius, stated honestly — this is **smaller** than [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]]'s and should be weighed that
 way:
 
-- BL-34: one call rewrote 26 files across a repo the user did not have open.
+- [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]]: one call rewrote 26 files across a repo the user did not have open.
 - This: one deliberate call rewrites one named artifact.
 
 What makes it worth fixing anyway is *which* call. `artifact(action="update",
 patch={"status": "archived"})` is not an unusual invocation — it is the documented terminal
 step of every tracker's life, it is reachable across repos via umbrella scope, and it is
 issued by agents following this project's own guide. The files most likely to be on the
-receiving end are sibling repos' hand-authored ADRs, which is exactly the corpus BL-34 proved
+receiving end are sibling repos' hand-authored ADRs, which is exactly the corpus [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] proved
 is vulnerable.
 
 ## Hypotheses tried
@@ -240,13 +240,13 @@ restore any `{Placeholder}` lines by hand.
 None — all three frontmatter-touching branches fixed and covered.
 
 One thing worth carrying forward rather than closing: this bug was *caused* by a sentence in
-BL-34 excusing an unmeasured sibling, and during its own fix the same shape appeared again —
+[[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] excusing an unmeasured sibling, and during its own fix the same shape appeared again —
 a third branch the proposal had not counted. It cost one test to find. **The probe is the
 cheap move; the sentence is the expensive one.** Recorded in the Snow Lion's
 `platform-law-leaks-at-call-sites` memory as datapoint (5) with a fourth standing note.
 ## References
 
-- `docs/issues/archive/2026-08-16-frontmatter-id-repair-reserializes-the-whole-block.md` — BL-34, the same mechanism at `mv`
+- `docs/issues/archive/2026-08-16-frontmatter-id-repair-reserializes-the-whole-block.md` — [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]], the same mechanism at `mv`
 - `src/librarian/tools/update.rs:111-134` — `apply_frontmatter_patch` and its three branches
 - `src/librarian/frontmatter.rs:180-185` — `update_in_place`, the normalizing writer
 - `src/librarian/frontmatter.rs:203-244` — `replace_id_line`, the preserving writer

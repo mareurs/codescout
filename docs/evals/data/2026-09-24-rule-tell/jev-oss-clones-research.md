@@ -7,7 +7,7 @@ It builds on `jev-research.md` in this directory (Jev's API, its limits, the sen
 In-repo context I read:
 - the phase-1 handoff (`docs/evals/rule-tell-scoring-2026-09-23.md` § Next — phase 1);
 - the Phase-1 amendment (`docs/evals/rule-injection-timing-preregistration.md:286ff`);
-- the design tracker `d16552e9981f521e` (§ The ladder, § Learning material and evaluation);
+- the design tracker [[2026-09-18-local-semantic-evaluator-design]] (§ The ladder, § Learning material and evaluation);
 - the evidence review `docs/research/2026-09-18-local-semantic-evaluator-review.md`;
 - `scripts/phase1-rule-selection.py` (`OPTIONS` :46, `GOLD` :78);
 - `scripts/phase1-span-selector.py` (outline);
@@ -99,7 +99,7 @@ Current ranks are v1.4.1 ([leaderboard](https://benchmarkheaven.com/jev-models))
 
 | system (rank v1.4.1) | architecture / base | licence | weights | API | probabilities | context | hardware / latency | training recipe published? |
 |---|---|---|---|---|---|---|---|---|
-| **Jev 1.13.0** (#1, 63.3; public 86.6% / sealed 36.7%) | closed | proprietary | none | `/v1/systemone` choice/score/noul | "native", RLCD-trained (previous report) | 32k state + question | p50 0.65 s | no ([previous report](jev-research.md)) |
+| **Jev 1.13.0** (#1, 63.3; public 86.6% / sealed 36.7%) | closed | proprietary | none | `/v1/systemone` choice/score/noul | "native", RLCD-trained (previous report) | 32k state + question | p50 0.65 s | no ([[jev-research\|previous report]]) |
 | **JevK5 v0.2.0** (#2, 62.0; 85.3% / 33.1%) | Qwen3.5-4B + LoRA r16 on attention, merged bf16; distilled from Qwen3.6-27B-thinking | Apache-2.0 (code + weights); prompt/readout adapted from SemIf (MIT) | [HF alibiserikbay/JevK5](https://huggingface.co/alibiserikbay/JevK5), plus `-GGUF` and a `-2B` variant | TypeSafe `/v1/systemone` shape | softmax over option-letter logits at the last position, one temperature T=1.532 | **refuses >16,384 tokens**; ≤16 options | ~9 GB VRAM bf16; ~13 ms/decision on H100 with CUDA graphs | **yes**: `training/teacher.py`, `training/lora.py`; 2 epochs, lr 3e-5; data 3,272 teacher + 3,272 human-labelled items ([repo](https://github.com/allebee/jevk5); [issue #31](https://github.com/fstandhartinger/jevbench/issues/31)) |
 | **Hopper** (#3, 59.4; 82.3% / 34.1%) | Qwen3.5-4B + LoRA r16 (PEFT) | Apache-2.0 | [HF HopitAI/hopper](https://huggingface.co/HopitAI/hopper) | `/v1/systemone` | letter-logit softmax plus per-type temperature map (choice 0.790, noul 0.753, score 0.900) | not stated; "weak on long, multi-hop documents" | needs `flash-linear-attention` or ">10x slower"; VRAM not stated | serving code only; data sources listed, sizes and hyperparameters not stated ([card](https://huggingface.co/HopitAI/hopper)) |
 | **Winnow-12B Q8** (#4, 55.6; 85.7% / 33.1%) | 12B GGUF (Gemma-3-12B reference for pricing) | not found | not found (model card not found) | `/v1/systemone` server; run at 8,192 context | native | 8,192 in the benchmark run | ~13 GB Q8 file `[INFERRED]`; p50 0.23 s | no: "private training corpus was not released" ([leaderboard](https://benchmarkheaven.com/jev-models); [search summary of issue](https://github.com/EldanRing/winnow-inference/issues/1)) |
@@ -278,7 +278,7 @@ From the [leaderboard](https://benchmarkheaven.com/jev-models) unless noted. Lic
   - Local model at a **high-recall threshold** per rule, then send only the flagged (rule, top-k sentences) pairs to the existing Haiku per-rule judge with the quote constrained to the candidates. This cuts Haiku calls from 22 per draft to the handful flagged.
   - Directly attacks the preregistered failure prediction (22 independent calls → ~49% of clean texts fire at a 3% per-rule rate; amendment at `rule-injection-timing-preregistration.md:286ff`).
   - Rules with too little data bypass stage 1 and always go to Haiku.
-  - This matches rung 2's rule that "every judgement site must declare its behaviour when the judge is unavailable, slow, or low-confidence" (tracker `d16552e9981f521e` § The ladder).
+  - This matches rung 2's rule that "every judgement site must declare its behaviour when the judge is unavailable, slow, or low-confidence" (tracker [[2026-09-18-local-semantic-evaluator-design]] § The ladder).
 - **Ensembling.** Averaging two option orders "roughly halves external ECE" for letter readout ([reflex](https://github.com/kshetrajna12/reflex)). With sentence heads there is no option order. `[INFERRED]` The cheap ensemble is ModernBERT + Qwen head agreement as a precision filter.
 - **Active learning from phase-2 outcomes** `[INFERRED]`:
   - Every Score-B-style fork yields (draft, injected (rule, claim), did the violation stop).

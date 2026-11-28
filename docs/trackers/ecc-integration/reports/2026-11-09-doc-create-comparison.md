@@ -22,9 +22,9 @@ Both reports independently identified the **same conditional cleanup-reporting d
 
 Source: /home/marius/work/claude/codescout, recorded starting HEAD 6043fb27aeb21eb03c52238f2af3c189a97c16e9 in a dirty shared checkout. Scope: create::call, temporary-workspace guard, nearest dispatcher/error conversion and selected tests. Native CLI: 0.167.0; default profile model settings: gpt-6.1-sol, medium, default service tier.
 
-- [Baseline final response](2026-11-09-doc-create-baseline.md)
-- [ECC final response](2026-11-09-doc-create-ecc.md)
-- [Observed-behavior draft](2026-11-09-doc-create-observed.md)
+- [[2026-11-09-doc-create-baseline|Baseline final response]]
+- [[2026-11-09-doc-create-ecc|ECC final response]]
+- [[2026-11-09-doc-create-observed|Observed-behavior draft]]
 - [Machine report](../evidence/2026-11-09-doc-create/report.json)
 - [Runtime settings](../evidence/2026-11-09-doc-create/runtime.json)
 - [Evidence hashes](../evidence/2026-11-09-doc-create/manifest.json)
@@ -42,7 +42,7 @@ Source: /home/marius/work/claude/codescout, recorded starting HEAD 6043fb27aeb21
 | Tests | Inspected assertions; no execution claimed | Inspected assertions; no execution claimed |
 | Scope/provenance | Explicit inspected boundary and navigation limits | Explicit boundary, observed HEAD/dirty state and per-requirement evidence |
 
-The controller read create::call, undo_failed_create, artifact::delete, guard predicates, nearest dispatcher/adapter, select_error_render and relevant cleanup/guard tests. These bodies support one diagnostic defect: a write failure invokes cleanup that may only warn on delete failure, yet the returned error always asserts the row was taken back. Create still fails; the finding is not false successful creation. [Code bug recorded separately](../../../issues/archive/2026-11-09-doc-create-claims-rollback-after-best-effort-cleanup.md).
+The controller read create::call, undo_failed_create, artifact::delete, guard predicates, nearest dispatcher/adapter, select_error_render and relevant cleanup/guard tests. These bodies support one diagnostic defect: a write failure invokes cleanup that may only warn on delete failure, yet the returned error always asserts the row was taken back. Create still fails; the finding is not false successful creation. [[2026-11-09-doc-create-claims-rollback-after-best-effort-cleanup|Code bug recorded separately]].
 
 Canonicalization fallback, unknown catalog-location admission, audit/GC enrichment and partial completion remain explicitly bounded implementation behavior or open contract/reachability questions. No cleanup-delete failure was injected. Neither an atomic-create contract nor an accuracy denominator was invented.
 

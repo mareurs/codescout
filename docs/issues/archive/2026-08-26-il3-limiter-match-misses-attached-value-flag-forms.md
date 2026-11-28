@@ -124,10 +124,10 @@ known for one flag and not generalised to its siblings.
 ### The message contradicts itself on `-n5`
 
 The refusal offers `git log -3`. `-n5` and `-3` request the same bound; git
-documents both. This is the U-44 failure recurring in the surviving
-implementation: U-44 was the *companion hook* asserting a rule its own message
+documents both. This is the [[codescout-usage-frictions-2026-q2:U-44]] failure recurring in the surviving
+implementation: [[codescout-usage-frictions-2026-q2:U-44]] was the *companion hook* asserting a rule its own message
 denied, and its resolution deleted the hook so that `path_security.rs` would be
-the sole implementation. U-44's own "Fix idea" enumerated the carve-out as
+the sole implementation. [[codescout-usage-frictions-2026-q2:U-44]]'s own "Fix idea" enumerated the carve-out as
 ``-N``, ``--max-count``, ``--porcelain``, ``--short``, ``--stat``, ``-n`` —
 bare flags only — so the gap was carried into the specification, not introduced
 after it.
@@ -148,7 +148,7 @@ after it.
    grepped for `porcelain|max-count|starts_with|stat=`.
    **Verdict:** rejected — the only hit is a bug-file citation in a comment. That
    branch's changes are the heredoc/newline split work, not the limiter table.
-4. **Hypothesis:** already filed as U-44.
+4. **Hypothesis:** already filed as [[codescout-usage-frictions-2026-q2:U-44]].
    **Test:** read `codescout-usage-frictions-2026-q2:U-44` in full.
    **Verdict:** rejected — different component (companion `il3-warn-hook.mjs`,
    since deleted) and different mechanism (flat alternation with no limiter check
@@ -192,7 +192,7 @@ that one commit measured from the merge-base. It was the *inference* from it tha
 was wrong: a large diff against the fork point reads as unmerged work, and says
 nothing about whether the work already arrived by another route.
 
-Recorded because it is a clean instance of R-95 (`reconnaissance-patterns`): a
+Recorded because it is a clean instance of [[reconnaissance-patterns:R-95]] (`reconnaissance-patterns`): a
 deferral rationale is a claim, and the least-audited kind — a wrong root cause is
 corrected the moment you fix the bug, while a wrong deferral is never revisited,
 because its whole function is to stop anyone looking. The bias has a direction:
@@ -236,7 +236,7 @@ One caveat that is about the observer, not the fix: the unit tests prove the
 predicate, but the **live** MCP gate still runs the binary this session's server
 started from (pid 3691039, 23:35:01), which predates this commit. `include_str!`
 and process-start freezing mean a running server cannot pick the change up — see
-R-89. Confirming the refusals are gone at the tool surface needs `cargo rb` then
+[[reconnaissance-patterns:R-89]]. Confirming the refusals are gone at the tool surface needs `cargo rb` then
 `/mcp`, and until then the honest claim is "committed and unit-verified", not
 "live".
 ## References
@@ -249,5 +249,5 @@ R-89. Confirming the refusals are gone at the tool surface needs `cargo rb` then
   companion hook, fixed by deleting the hook.
 - `docs/issues/archive/2026-05-18-il3-overtriggers-bounded-lhs.md` — the original
   bounded/unbounded LHS split that put `git` wholesale on the wrong side.
-- `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` — GF-1 / GF-2, the
+- `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` — [[2026-08-16-iron-law-gate-firing-audit:GF-1]] / [[2026-08-16-iron-law-gate-firing-audit:GF-2]], the
   94-refusal measurement that motivated `git_output_is_bounded`.

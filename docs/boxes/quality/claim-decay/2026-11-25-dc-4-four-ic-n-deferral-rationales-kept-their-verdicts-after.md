@@ -12,7 +12,7 @@ status_since: 2026-11-25
 **Old id:** DC-4
 **Date:** 2026-09-01
 **Title:** Four IC-N deferral rationales kept their verdicts after the counts beneath them moved — in the file whose own subject is unrepaired judgement
-**Site:** docs/trackers/issue-clusters.md — the `**Promotes to:**` fields of IC-4, IC-5, IC-6 and IC-7; and `## Candidate remedies` in docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md, superseded by `### Re-ranking, third time` in its own file
+**Site:** docs/trackers/issue-clusters.md — the `**Promotes to:**` fields of [[ic-4-config-propagation-is-additive:IC-4]], [[ic-5-repro-env-diverges-from-gate-env:IC-5]], [[ic-6-addressing-without-an-escape-hatch:IC-6]] and [[ic-7-lazy-warmup-bills-the-first-caller:IC-7]]; and `## Candidate remedies` in docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md, superseded by `### Re-ranking, third time` in its own file
 **Decay kind:** deferral-rationale
 **Surface:** tracker-entry
 **Repair trigger:** none
@@ -20,7 +20,7 @@ status_since: 2026-11-25
 **Found by:** measurement
 **Cost:** med
 **Status:** check-proposed
-**Asserted:** IC-6 `not yet — n=2, below threshold`; IC-5 `clears the count but not the subsystem spread; all three sit in the Windows/wine lane`; IC-4 `three instances across three subsystems`; IC-7 `two of three members are zombie`. Plus a remedy ranking placing path-scoping first as `cheapest, degrades safely`.
+**Asserted:** [[ic-6-addressing-without-an-escape-hatch:IC-6]] `not yet — n=2, below threshold`; [[ic-5-repro-env-diverges-from-gate-env:IC-5]] `clears the count but not the subsystem spread; all three sit in the Windows/wine lane`; [[ic-4-config-propagation-is-additive:IC-4]] `three instances across three subsystems`; [[ic-7-lazy-warmup-bills-the-first-caller:IC-7]] `two of three members are zombie`. Plus a remedy ranking placing path-scoping first as `cheapest, degrades safely`.
 **Actual:** 27; 11 across six subsystems with seven outside the wine lane; 8; four. The ranking's first place had already been withdrawn in a later section of the same file.
 **Magnitude:** Five judgements invalidated inside ~90 minutes by one archive backfill. Every one survived at least one subsequent edit to its own entry — the `n` column and the `**Members:**` line were both updated while the sentence reasoning from them was left alone.
 **Detectable by:** PROPOSED: a doctor check over ledger entries that parses `n=(\d+)` (and `(three|four|…) instances`) out of a `**Promotes to:**` / `**Mechanism status:**` field and compares it against the live membership query for that entry's slug. Cheap and needs no threshold — a field naming a count that disagrees with its own tracker is wrong in every world. Narrower and more reliable than trying to detect stale prose in general: it only fires where the claim states a number a query can re-derive.

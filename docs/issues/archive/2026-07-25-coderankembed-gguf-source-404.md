@@ -204,7 +204,7 @@ after cherry-pick — an `experiments` SHA orphans on rebase. That is the only
 outstanding item.
 ## References
 
-- [reindex reembed no-op without force](2026-07-25-reindex-reembed-noop-without-force.md)
+- [[2026-07-25-reindex-reembed-noop-without-force|reindex reembed no-op without force]]
   (`fc5dfce843caa841`) — the sibling bug found while restoring embeddings after
   this one was worked around
 - `docs/manual/src/concepts/retrieval-stack.md` § Dense embedder — the benchmark

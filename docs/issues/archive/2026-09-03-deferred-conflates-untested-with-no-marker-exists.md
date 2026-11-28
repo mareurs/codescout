@@ -21,7 +21,7 @@ grew.** `Coverage::Deferred(&'static str)` is still one free-text variant (`src/
 confirmed by the coordinator). By grep, 48 `Deferred(` against 23 `Probed {` rows. Reading all 48 reasons,
 **8** now state that no marker exists, not 5: the five named here plus `preview.plan_task_text` (:438, "appends
 no ellipsis or other marker"), `doctor.exposure_threshold` (:459, "no field reports how many were dropped"), and
-`doctor.recently_touched_walk` (:1071, added by `8fe822af`). `## Resume` step 2 (one IC-13 bug per no-marker row)
+`doctor.recently_touched_walk` (:1071, added by `8fe822af`). `## Resume` step 2 (one [[ic-13-capped-result-presented-as-complete:IC-13]] bug per no-marker row)
 has not been done — no such files exist.
 
 ## Symptom (Effect)

@@ -12,7 +12,7 @@ Date: 2026-11-26. Size: a small change. Status: approach chosen by the user in c
 - Next three calls: `edit_code` 46.2%, `edit_file` on the same path 46.0%, a write through the shell 5.0%, other 2.8%.
 - After a refused single edit the `edit_file` retry succeeded in 180 of 197 cases (91%); 124 of the 191 single retries still have a multi-line `old_string`. The agent reshapes the edit and `edit_file` applies it: the gate costs a turn and does not change the tool. After a refused batch the retry succeeded in 154 of 159.
 - Without the gate the only protection is the syntax check, and today it warns after writing: 115 of 13,422 successful `edit_file` calls carried the warning (0.86%); among the retries after an IL-2 refusal, 7 of 334 (about 2%, small numbers). `edit_code` refuses and restores instead (12 refusals for 5,532 successful calls).
-- Not measured: an edit that parses and lands in the wrong place (BUG-050, named in the gate's doc comment). `usage.db` cannot show it, and it is the same risk in every variant that drops the gate.
+- Not measured: an edit that parses and lands in the wrong place ([[todo-tool-misbehaviors:BUG-050]], named in the gate's doc comment). `usage.db` cannot show it, and it is the same risk in every variant that drops the gate.
 
 ## Goals
 

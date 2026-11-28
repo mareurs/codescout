@@ -19,7 +19,7 @@ severity: low
 
 ## Class fit
 
-`cluster/unclassified`: I looked and nothing fits. The nearest class is IC-17 (a shared resource carries no owner), because the reaper keys on a marker whose writer is another component. I did not adjudicate the fit. It needs a second member before a class is claimed.
+`cluster/unclassified`: I looked and nothing fits. The nearest class is [[ic-17-shared-resource-carries-no-owner:IC-17]] (a shared resource carries no owner), because the reaper keys on a marker whose writer is another component. I did not adjudicate the fit. It needs a second member before a class is claimed.
 
 ## Symptom (Effect)
 

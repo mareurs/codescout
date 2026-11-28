@@ -1,0 +1,3 @@
+schema_version: 1
+prompt: Peer half of a two-session synchronization on codescout telemetry. Pairs with a48d9c355aec013c (Codex). Its job is to state what THIS session measured, shipped and filed, with windows and scopes explicit, so the two sets can be aligned rather than merged. Preserve the distinction between measured, shipped, and proposed; never merge denominators across the two sessions' windows. Do not treat either session's numbers as a rate for the other's population. When reconciliation completes, fold agreements into docs/trackers/local-semantic-evaluator-design.md (d16552e9981f521e) and delete both handoffs.
+owner: docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md

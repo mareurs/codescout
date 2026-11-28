@@ -84,7 +84,7 @@ The final ordered gate passed with FMT0, CLIPPY0, LEAN0, PYTHON_LIGHT0 and DEFAU
 
 Local Linux results do not establish Windows/macOS behavior, every scheduler/procfs policy, power-loss durability, hostile races after final checks or async cancellation inside synchronous publication. Process exits exercise post-DDL/insert rollback; cancellation is exercised during embedding. The mutation sample is not exhaustive.
 
-Local client contract/schema/manifest/harness checks are recorded in [native acceptance](../../conventions/albert-client-copy-acceptance.md). Albert's versions, approvals, hooks, wrapper enforcement, live authentication, full corpus relevance and inventory of external/other-profile stores remain operator acceptance. His192-record/146-topic report concerns his candidate; no daily promotion or profile/plugin/configuration update is performed.
+Local client contract/schema/manifest/harness checks are recorded in [[albert-client-copy-acceptance|native acceptance]]. Albert's versions, approvals, hooks, wrapper enforcement, live authentication, full corpus relevance and inventory of external/other-profile stores remain operator acceptance. His192-record/146-topic report concerns his candidate; no daily promotion or profile/plugin/configuration update is performed.
 
 Task2 ruling: inert SubscriptionJudge construction plus authentication at complete() is the minimal equivalent of lazy live initialization while retaining _p interfaces; a live auth failure moves to immediately before launch. Deriving the miner ROOT from its checkout prevents wrong-source imports; archived campaigns may still require their separately recorded corpus inputs. No deferred Minor findings.
 

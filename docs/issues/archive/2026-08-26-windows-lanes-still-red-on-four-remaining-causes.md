@@ -262,7 +262,7 @@ was a fixture that spelled paths the way the author's platform does.
 That ratio is the finding worth carrying: a red cross-platform lane is overwhelmingly
 fixture noise, and the one real defect is cheapest to lose inside it. Group A is the
 same lesson in the other direction — 8 environmental failures were *hiding* the ninth,
-which was the production defect (W-59).
+which was the production defect ([[bug-fix-session-log:W-59]]).
 
 ### Three filed guesses were wrong, and are left standing
 

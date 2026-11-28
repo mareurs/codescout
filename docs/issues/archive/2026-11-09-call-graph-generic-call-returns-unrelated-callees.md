@@ -22,7 +22,7 @@ During ECC create-finalization dogfood, a call_graph request pinned to src/libra
 
 ## Class fit
 
-The confirmed mechanism is missing definition/direction ownership and completion provenance in a graph cache, rather than a missing path validator or capped traversal. The IC-1..IC-24 roster was read. IC-15 is not a precise fit: the requested path is parsed and used to resolve the seed, then the independently keyed cache supplies another declaration's result. IC-13 concerns an actual cap, absent here. Keep the sanctioned unclassified tag rather than stretching either class.
+The confirmed mechanism is missing definition/direction ownership and completion provenance in a graph cache, rather than a missing path validator or capped traversal. The IC-1..IC-24 roster was read. [[ic-15-accepted-parameter-silently-dropped:IC-15]] is not a precise fit: the requested path is parsed and used to resolve the seed, then the independently keyed cache supplies another declaration's result. [[ic-13-capped-result-presented-as-complete:IC-13]] concerns an actual cap, absent here. Keep the sanctioned unclassified tag rather than stretching either class.
 
 ## Symptom (Effect)
 
@@ -46,7 +46,7 @@ Confirmed on fresh current source69ffdd12e: CachedResolver::one_hop reads persis
 
 ## Evidence
 
-The earlier shared-runtime response remains historical evidence with its original runtime/source caveat. The [dogfood report](../../trackers/ecc-integration/reports/2026-11-09-callgraph-identity-dogfood.md) adds current-source cold/warm/restart responses, behavioral RED77pass/2fail, final84-test GREEN, qualified native6/6, scorer controls5/5 and exact source/binary identities. Independent initial ten-mutation population:8killed/2survived/0inconclusive. Observed coordinate survivors were closed with one consumer test and exact killed rechecks (F-226); production prefixes stayed unchanged. No whole-graph correctness claim follows.
+The earlier shared-runtime response remains historical evidence with its original runtime/source caveat. The [dogfood report](../../trackers/ecc-integration/reports/2026-11-09-callgraph-identity-dogfood.md) adds current-source cold/warm/restart responses, behavioral RED77pass/2fail, final84-test GREEN, qualified native6/6, scorer controls5/5 and exact source/binary identities. Independent initial ten-mutation population:8killed/2survived/0inconclusive. Observed coordinate survivors were closed with one consumer test and exact killed rechecks ([[bug-fix-session-log:F-226]]); production prefixes stayed unchanged. No whole-graph correctness claim follows.
 
 ## Hypotheses tried
 

@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** reindex re-keys moved artifacts and cascade-deletes their events — `move` breaks the `id == hash(abs_path)` invariant, so the next reindex destroyed 11 events of history while reporting removed: 0
 **Status:** done-archived
 **Phase:** 1
-**Bug:** 18a637f59289192c
+**Bug:** [[2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events]]
 **Next:** Fixed in 2d8c7f39, verified live by archiving its own bug file: move reported id_changed with 4 events grafted, and the following reindex reported added:0 with the catalog event count unchanged at 1843
 
 ### BL-22 — reindex re-keys moved artifacts and cascade-deletes their events

@@ -134,8 +134,8 @@ Fixed. Remaining: (1) live verify after `/mcp` reconnect — activate two kotlin
 - Related: `docs/issues/2026-05-30-shared-server-global-active-project-race.md`
 - `src/lsp/mux/mod.rs:14,20` (per-path mux keying)
 - `src/lsp/servers/mod.rs:62-63` (fixed shared system-path + GRADLE_USER_HOME)
-- `docs/manual/src/concepts/kotlin-lsp-multiplexer.md` (§ Gradle Isolation — see R-11 gap)
-- Recon: `docs/trackers/reconnaissance-patterns.md` R-11
+- `docs/manual/src/concepts/kotlin-lsp-multiplexer.md` (§ Gradle Isolation — see [[reconnaissance-patterns:R-11]] gap)
+- Recon: `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-11]]
 
 ## Fix provenance
 

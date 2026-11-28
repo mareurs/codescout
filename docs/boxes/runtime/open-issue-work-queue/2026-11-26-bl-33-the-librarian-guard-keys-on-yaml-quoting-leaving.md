@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** the librarian guard keys on YAML quoting, so 15 of 27 trackers (incl. this queue) are unprotected
 **Status:** done-archived
 **Phase:** 1
-**Bug:** e7353641aafe0098
+**Bug:** [[2026-08-16-librarian-guard-misses-quoted-frontmatter-ids]]
 **Next:** Archived 2026-08-16. Fixed in 29f0c015, verified live on all four cases. Predicate is now (stamped id, quoting-insensitive) OR (augmented, via catalog oracle) — NOT catalog membership, which would have refused docs/RELEASE.md and all of docs/.
 
 ### BL-33 — the librarian guard keys on YAML quoting, leaving trackers unprotected

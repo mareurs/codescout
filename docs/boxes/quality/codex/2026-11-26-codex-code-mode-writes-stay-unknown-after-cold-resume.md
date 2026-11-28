@@ -20,7 +20,7 @@ In stock Codex 0.172.0 on 2026-11-26, a real `functions.exec` turn called `codes
 
 `codex exec resume` reopened the original thread in a new CLI process. An MCP read in the resumed turn reported the original native `CODEX_SESSION_ID`. Provenance still named the original writer and returned `UNKNOWN`; resume did not lose the recorded write or make the enclosing execution inventory complete. The normal ownership gate treats that verdict conservatively.
 
-A direct MCP comparison hit a separate gap for namespace `mcp__codescout`. Replaying copies of both transcripts with the relevant function call/result representations omitted, while retaining the native successful MCP completions, yielded `MINE` for both. The real transcripts were unchanged. The opaque wrapper limitation is described in [the provenance conventions](../../../conventions/harness-neutral-session-context.md); the direct-call failure is tracked in [[2026-11-26-codex-provenance-marks-direct-namespaced-codescout-mcp]].
+A direct MCP comparison hit a separate gap for namespace `mcp__codescout`. Replaying copies of both transcripts with the relevant function call/result representations omitted, while retaining the native successful MCP completions, yielded `MINE` for both. The real transcripts were unchanged. The opaque wrapper limitation is described in [[harness-neutral-session-context|the provenance conventions]]; the direct-call failure is tracked in [[2026-11-26-codex-provenance-marks-direct-namespaced-codescout-mcp]].
 
 ## Mixed-tool follow-up
 

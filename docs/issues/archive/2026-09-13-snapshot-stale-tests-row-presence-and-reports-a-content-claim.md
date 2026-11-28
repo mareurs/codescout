@@ -181,4 +181,8 @@ repointing 50 such citations (`63d2b86f`), which is the cost of treating it as a
   assert on the name, not on a proxy for it".
 - `docs/issues/archive/2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal.md`
   — the bug that introduced this note.
-- `docs/trackers/open-issue-work-queue.md` § BL-29.
+- `docs/trackers/open-issue-work-queue.md` § [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]].
+
+## Relations
+
+**Supersedes:** [[2026-09-12-snapshot-stale-note-asserts-the-file-did-not-change-without-checking]]

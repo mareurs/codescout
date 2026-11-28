@@ -94,4 +94,4 @@ Count refusals from the harness transcript, not from `usage.db`.
 Start from `refuse_pin` and its test in `src/server.rs`. A regression test: refuse one write under a read-only activation, then assert one `tool_calls` row with `outcome != 'success'`.
 
 ## References
-`src/server.rs` (`call_tool_inner`, `refuse_pin`, `check_tool_access`); `src/usage/db.rs` (`normalize_err_family`); `docs/issues/archive/2026-11-08-read-only-refusal-makes-the-agent-resend-the-whole-write.md`; F-219 in `docs/trackers/bug-fix-session-log.md`.
+`src/server.rs` (`call_tool_inner`, `refuse_pin`, `check_tool_access`); `src/usage/db.rs` (`normalize_err_family`); `docs/issues/archive/2026-11-08-read-only-refusal-makes-the-agent-resend-the-whole-write.md`; [[bug-fix-session-log:F-219]] in `docs/trackers/bug-fix-session-log.md`.

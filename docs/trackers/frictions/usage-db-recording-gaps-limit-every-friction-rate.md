@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `usage.db` recording gaps limit every friction rate
 
-Ledger entry: FR-3 in [2026-11-10-usage-db-cannot-show-what-the-agent-saw.md](../../boxes/quality/frictions/2026-11-10-usage-db-cannot-show-what-the-agent-saw.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 117,422 rows at the time of the `lsp` miner's count.
+Ledger entry: [[2026-11-10-usage-db-cannot-show-what-the-agent-saw:FR-3]] in [[2026-11-10-usage-db-cannot-show-what-the-agent-saw]]. Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 117,422 rows at the time of the `lsp` miner's count.
 
 ## The gaps
 
@@ -53,4 +53,4 @@ Known bugs: `docs/boxes/quality/bugs/2026-11-22-an-expired-kotlin-lsp-build-is-r
 ## Not verified
 
 - Which processes run the recorder in debug mode. That setting explains why parent rows lose `output_json` (`src/usage/mod.rs:335`), but the data does not say why subagent rows always carry it.
-- Whether the empty-input gap closed on 2026-11-05 because of a fix or because of a client change. A source comment (`src/usage/mod.rs:330`) records the decision of 2026-11-02 (bug 20d94ebc7deec094) to record `input_json` with or without debug. The last empty-input row is 2026-11-04 16:17. That is consistent with a build rollout, but it was not traced per build.
+- Whether the empty-input gap closed on 2026-11-05 because of a fix or because of a client change. A source comment (`src/usage/mod.rs:330`) records the decision of 2026-11-02 (bug [[2026-11-02-usage-db-stores-a-calls-input-only-for-a-debug-server-so-over-a-third-of-recent-rows-have-none]]) to record `input_json` with or without debug. The last empty-input row is 2026-11-04 16:17. That is consistent with a build rollout, but it was not traced per build.

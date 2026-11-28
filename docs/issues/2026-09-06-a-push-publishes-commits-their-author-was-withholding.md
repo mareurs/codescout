@@ -929,7 +929,7 @@ The ref lookup uses `git show-ref --exists`: missing is exit 2; lookup failure r
 This enforces an explicit hold; it cannot infer an unrecorded operator conversation. The corrupted-ref regression test directly exercises that distinction. Manual commits without `CLAUDE_CODE_SESSION_ID`, bypassed hooks and the existing push-side limits remain outside this check. Validation is recorded under Tests added.
 
 
-**Publish hold, written 2026-10-06 (OB-20): the push side now has a mechanism. The commit side does not, so
+**Publish hold, written 2026-10-06 ([[observer-blindness:OB-20]]): the push side now has a mechanism. The commit side does not, so
 this bug stays `open`.** The work is merged to `experiments` (merge `4766c07f`, and the later
 minors merge `7efef32d`). As of 2026-10-07 `4766c07f` is on `origin/experiments` (checked with
 `git branch -r --contains 4766c07f`) and `7efef32d` is local only. The branch `feat/publish-hold` is deleted. Spec: `docs/superpowers/specs/2026-10-06-publish-hold-design.md`. Plan:

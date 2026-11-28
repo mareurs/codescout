@@ -171,7 +171,7 @@ for the vectors that do resolve; the discarded ones only cost recall.
 The root architectural question — whether to build a vector-store prune path
 (the actual repair) — is still open; this fix only stops the hint from sending
 readers to a nine-minute no-op that holds the shared write lock. See
-`docs/trackers/observer-blindness.md`'s IC-11 "FIFTH SHAPE" entry for the
+`docs/trackers/observer-blindness.md`'s [[ic-11-doc-contradicted-by-code:IC-11]] "FIFTH SHAPE" entry for the
 fuller analysis this bug is cross-referenced from.
 ## References
 - `docs/issues/archive/2026-09-07-vectorless-note-prescribes-a-reembed-that-cannot-reach-it.md`

@@ -39,15 +39,15 @@ A private native Rust topology calls both `a::helper()` and `b::helper()` from d
 
 The source-inspected mechanism is loss of declaration identity between hops: AST targets keep the final name segment, BFS visited/frontiers key strings, and lookup_pos chooses one position by name. Completed-cache definition scoping from the prior cycle remains useful but cannot reconstruct the missing traversal identity. This is separate from the corrected one-hop cache boundary.
 
-[Separate confirmed BFS bug](../../../issues/archive/2026-11-10-call-graph-multihop-collapses-same-name-definitions.md), artifact382466d3e15a3d1d. It was outside this candidate's resolver documentation and test-fixture changes; the later BFS identity cycle fixed it in integrationdc769e430.
+[[2026-11-10-call-graph-multihop-collapses-same-name-definitions|Separate confirmed BFS bug]], artifact382466d3e15a3d1d. It was outside this candidate's resolver documentation and test-fixture changes; the later BFS identity cycle fixed it in integrationdc769e430.
 
 ## Review and verification limits
 
 The [initial independent review](../evidence/2026-11-10-resolver-followup/review/review-result.json) approves the comment against the actual implementation and independently confirms the seven native responses. Three actual scorer mutations were killed,0 survived,0 inconclusive; restored calibration5/5. The file+line omission mutant was caught by wrong-file, so it does not prove independent line-only discrimination. This review predates the fixture extension; no executable product logic was mutated.
 
-Initial full gate was red: lean6383passed/1failed/49skipped; default9287passed/63skipped. Unchanged-source retry was red in both lanes: lean6383passed/1failed/49skipped; default9286passed/1failed/63skipped. The [incident](../../../issues/archive/2026-11-10-observation-store-subprocess-writer-lean-gate-failure.md), artifact255f71914a9174e4, retains child exit101 vs9. Focused cargo test and focused nextest each passed1/0. A diagnostic full lean run with child stdout visible passed6384/6384. None observes the individual original child panic's cause.
+Initial full gate was red: lean6383passed/1failed/49skipped; default9287passed/63skipped. Unchanged-source retry was red in both lanes: lean6383passed/1failed/49skipped; default9286passed/1failed/63skipped. The [[2026-11-10-observation-store-subprocess-writer-lean-gate-failure|incident]], artifact255f71914a9174e4, retains child exit101 vs9. Focused cargo test and focused nextest each passed1/0. A diagnostic full lean run with child stdout visible passed6384/6384. None observes the individual original child panic's cause.
 
-The original verification wrapper asserted on its red gate before native.wait(), so native child exit status was not observed. [Native observation status](../evidence/2026-11-10-resolver-followup/native-observation-result.json) records qualified terminal response data without inventing an exit code (F-228).
+The original verification wrapper asserted on its red gate before native.wait(), so native child exit status was not observed. [Native observation status](../evidence/2026-11-10-resolver-followup/native-observation-result.json) records qualified terminal response data without inventing an exit code ([[bug-fix-session-log:F-228]]).
 
 The store's inspected secure::lock intentionally returns unavailable after100ms; a sibling threaded fixture already accommodates it. Before changing subprocess_producer, the new held-lock child control actually failed with unavailable => unwrap panic => exit101 ([RED](../evidence/2026-11-10-resolver-followup/fixture-red.log):1passed/1failed). The fixture now retries only unavailable within5s per append, leaving other errors fatal. Positive control requires an observed retry before lock release and then8 contiguous records; negative disabled-store control requires failure with no retry marker. The original two-process16-record/sequence/abrupt-exit assertions are unchanged. [First fixture GREEN](../evidence/2026-11-10-resolver-followup/fixture-green.log):19passed/1ignored.
 
@@ -61,11 +61,11 @@ The [final two-file source](../evidence/2026-11-10-resolver-followup/final-sourc
 
 ## Evidence provenance correction
 
-A parent raw-byte hash check found the first fixture log digest differed from the review record. Review had hashed read_text(), which normalized24 carriage returns. The [correction](../evidence/2026-11-10-resolver-followup/review/fixture-log-hash-correction.json) preserves the normalized digest and records actual retained raw-byte hashes for all three logs. No log, source, outcome or verdict changed; no mutation reran. Captured as bug-fix-session-log:F-230. Final manifest hashes raw bytes.
+A parent raw-byte hash check found the first fixture log digest differed from the review record. Review had hashed read_text(), which normalized24 carriage returns. The [correction](../evidence/2026-11-10-resolver-followup/review/fixture-log-hash-correction.json) preserves the normalized digest and records actual retained raw-byte hashes for all three logs. No log, source, outcome or verdict changed; no mutation reran. Captured as [[bug-fix-session-log:F-230]]. Final manifest hashes raw bytes.
 
 ## Instrument count boundary
 
-The reviewer reported final top-level cargo summaries and actual failed assertions. In the first mutation log, mutation-probe instead prints21 test(s) ran by summing parent and captured child running N tests lines, including an ignored selection. [Separate instrument bug](../../../issues/2026-11-10-mutation-probe-counts-nested-and-ignored-tests-as-executed.md), artifacte4b663a4f2145663. This is a count-population defect; no false mutation verdict is established here. Its source correction is deferred.
+The reviewer reported final top-level cargo summaries and actual failed assertions. In the first mutation log, mutation-probe instead prints21 test(s) ran by summing parent and captured child running N tests lines, including an ignored selection. [[2026-11-10-mutation-probe-counts-nested-and-ignored-tests-as-executed|Separate instrument bug]], artifacte4b663a4f2145663. This is a count-population defect; no false mutation verdict is established here. Its source correction is deferred.
 
 ## Evidence finalization
 

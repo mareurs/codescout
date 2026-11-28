@@ -65,5 +65,5 @@ Pin `path=` to a non-Kotlin file to skip kotlin-lsp entirely. Or close the other
 If the 8 s budget proves too generous in practice (i.e. routine warm calls bump up against it), profile typical kotlin-lsp first-call latency on a small fixture and tighten. Concrete next action: open `src/tools/symbol/symbols.rs` (around line 312, `PER_LANG_BUDGET` constant), instrument with `tracing::debug!` for per-language latency over a representative session. If a second fatal kotlin-lsp pattern shows up, add it to `detect_fatal_stderr` in `src/lsp/client.rs` rather than building a streaming watcher.
 ## References
 
-- Originally tracked as **BUG-049** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Related: BUG-048 (60 s cold-start hang); broader kotlin-lsp issues tracked in `docs/issues/2026-03-24-kotlin-lsp-concurrent-instances.md`.
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-049]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Related: [[todo-tool-misbehaviors:BUG-048]] (60 s cold-start hang); broader kotlin-lsp issues tracked in `docs/issues/2026-03-24-kotlin-lsp-concurrent-instances.md`.

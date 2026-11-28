@@ -94,7 +94,7 @@ but never wired into `doc(get)` until now). This fixes exactly the composed-call
 § Evidence: a `link_scan` finding's line now lines up with `doc(get)`'s heading map.
 
 **Deliberately NOT fixed:** `start_line`/`end_line` stay body-relative, both incoming and in
-the `body_meta` echo. Reconnaissance before editing (bug-fix-session-log:F-128) found two
+the `body_meta` echo. Reconnaissance before editing ([[bug-fix-session-log:F-128]]) found two
 existing regression tests — `line_slice_returns_requested_range` and
 `line_slice_start_line_1_returns_first_visible_content_line` — that pin the current
 body-relative contract as correct for every existing caller of `doc(get, start_line=…)`.

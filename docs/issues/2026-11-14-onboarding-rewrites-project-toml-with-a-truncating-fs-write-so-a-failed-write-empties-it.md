@@ -20,7 +20,7 @@ unverified: 'Read from the code, not reproduced. Not established: that any write
 `patch_project_table` rewrites an existing, user-authored `.codescout/project.toml` with `std::fs::write` (`src/tools/onboarding.rs:140`). That call truncates the file and then writes. A failure after the truncate (disk full, process kill) leaves a short or empty file. The same file holds the project's `[security]` table and its embedding settings. Two more writes in the same file create a file after an `exists` check, and they have the check-then-write race.
 
 ## Class fit
-cluster/unclassified: the writers sit outside the atomic write door that `write_catalogued_file` uses (`atomic_write` in `src/util/fs.rs`). No existing class names a file writer that truncates in place or that checks and then writes. This bug differs from a806db1ec4ea162b: that writer used the door and the door was weak. These writers never used the door. It also differs from the `create_file` sibling bug, which already goes through `atomic_write`.
+cluster/unclassified: the writers sit outside the atomic write door that `write_catalogued_file` uses (`atomic_write` in `src/util/fs.rs`). No existing class names a file writer that truncates in place or that checks and then writes. This bug differs from [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]]: that writer used the door and the door was weak. These writers never used the door. It also differs from the `create_file` sibling bug, which already goes through `atomic_write`.
 
 ## Symptom (Effect)
 A write fails after the truncate. `project.toml` is empty or cut short. The next project load reads a file with no `[project]` table or a parse error. The user's settings are gone unless git or a backup holds them.
@@ -70,7 +70,7 @@ Two parts of one bug. Both are on `experiments`.
 - **SHA:** `fb482d04f` (the doc names the staging leftover `project.toml.<hex>.tmp`)
 - **patch-id:** `f37a2f0e1ab35c3b4bb549ad62675943e9f0f6d0`
 
-**The two create-if-absent writes** (`workspace.toml`, `project.toml`), branch `fix/no-clobber-publish-20261115`, plan `docs/superpowers/plans/2026-11-15-no-clobber-publish.md` (db78f37db84ba413). The SHAs are the ones after the rebase onto `experiments` (tip `1c6ec18e3`):
+**The two create-if-absent writes** (`workspace.toml`, `project.toml`), branch `fix/no-clobber-publish-20261115`, plan `docs/superpowers/plans/2026-11-15-no-clobber-publish.md` ([[2026-11-15-no-clobber-publish]]). The SHAs are the ones after the rebase onto `experiments` (tip `1c6ec18e3`):
 
 - **SHA:** `f9ce46574` (`rename_no_clobber` and `write_new_utf8` in `src/util/fs.rs`)
 - **patch-id:** `ab73efcee0fd1549ffaec7440948f47e85e81c00`
@@ -122,5 +122,5 @@ N/A: fixed.
 ## References
 - `src/tools/onboarding.rs:140`, `:161`, `:205`, `:1045`, `:1058`, `:1600`, `:1813`
 - `src/util/fs.rs` (`atomic_write`, `refuse_unwritable_existing`)
-- a806db1ec4ea162b (the door itself)
+- [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]] (the door itself)
 - 2026-10-20 reads-of-repository-files bug (names `patch_project_table` as a writer outside the protected-files guard; a different defect)

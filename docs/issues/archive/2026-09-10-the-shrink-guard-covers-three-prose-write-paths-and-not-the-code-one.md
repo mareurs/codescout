@@ -125,7 +125,7 @@ to escape.
 ## Fix
 ### Residual discharged 2026-10-08
 
-The residual [a7b44ebae482645a](2026-09-24-residual-edit-code-and-create-file-shrink-refusal.md) is now fixed: both paths refuse large reductions without force, overwrite intent remains separate, and the class gate exercises each registered content writer on its actual operands. The full gate and a fresh stdio MCP probe passed; applied mutation review killed the guard/operand bypasses. Earlier implementation history below remains dated to its original verification.
+The residual [[2026-09-24-residual-edit-code-and-create-file-shrink-refusal|a7b44ebae482645a]] is now fixed: both paths refuse large reductions without force, overwrite intent remains separate, and the class gate exercises each registered content writer on its actual operands. The full gate and a fresh stdio MCP probe passed; applied mutation review killed the guard/operand bypasses. Earlier implementation history below remains dated to its original verification.
 
 **SHA (experiments):** `4487a34c2e7a4a919b2d0bd9e92be7f3856f9d34`.
 
@@ -252,7 +252,7 @@ For the surfaces still unguarded — notably `create_file(overwrite: true)` — 
 Read the file first.
 ## Resume
 
-N/A — the residual guard and runtime-class obligations were discharged by a7b44ebae482645a on experiments on 2026-10-08.
+N/A — the residual guard and runtime-class obligations were discharged by [[2026-09-24-residual-edit-code-and-create-file-shrink-refusal]] on experiments on 2026-10-08.
 ## Fix provenance
 
 - **SHA:** `4487a34c2e7a4a919b2d0bd9e92be7f3856f9d34` (`experiments`)

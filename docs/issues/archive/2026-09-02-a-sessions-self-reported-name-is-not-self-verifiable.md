@@ -95,7 +95,7 @@ evening and corrected afterwards.
 
 ### It is a refinement of IC-10 rather than a new class
 
-IC-10's claim is that on a shared checkout there is no attribution channel, so authorship is
+[[ic-10-authorship-unrecoverable-after-the-fact:IC-10]]'s claim is that on a shared checkout there is no attribution channel, so authorship is
 inferred from proximity. This file sharpens it: the **positive** channel the corpus recommends
 as the escape from proximity-inference is itself partially decayable. The remedy is not "ask"
 versus "infer" — it is *ask for the sessionId, not the name*.

@@ -211,7 +211,7 @@ because they change what a green result means:
   stated in `catalog_health.declared_roots.note`; so are unreadable and unparseable
   configs. A silent zero would be indistinguishable from a clean bill of health.
 
-**Still open:** the check REPORTS, it does not prevent — deliberately, per CAP-7 open
+**Still open:** the check REPORTS, it does not prevent — deliberately, per [[capability-proposals:CAP-7]] open
 decision 1 (the measured cause of codescout's unarchived-bug pile is an unsatisfiable
 gate). And this file's own second Resume item stands: **the other machine has not been
 re-checked.** The config is per-machine and gitignored, so the Windows VDI's copy is

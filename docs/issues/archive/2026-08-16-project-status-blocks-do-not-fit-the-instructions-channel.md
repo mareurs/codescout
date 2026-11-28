@@ -20,7 +20,7 @@ severity: medium
 
 ## Summary
 
-The MCP `initialize.instructions` channel is **2048 characters** (measured, BL-9). The
+The MCP `initialize.instructions` channel is **2048 characters** (measured, [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]). The
 static `server_instructions` slice occupies ~1880 of them, leaving ~120 for the dynamic
 `## Project Status` block. Three blocks that block can contain each exceed that budget on
 their own:
@@ -29,18 +29,18 @@ their own:
 - the `## Workspace Projects` table — grows with project count
 - `## Custom Instructions` — arbitrary user-authored text, unbounded by construction
 
-Since BL-9 they are **trimmed with an explicit note** rather than cut silently mid-token,
+Since [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]] they are **trimmed with an explicit note** rather than cut silently mid-token,
 which is a strict improvement — the agent now learns content was dropped. But it is still
 dropped. The user-authored Custom Instructions case is the sharpest: a user writes project
 rules, the server renders them, and the channel discards them.
 
-This is not a regression introduced by BL-9. It is a pre-existing loss that BL-9's
+This is not a regression introduced by [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]. It is a pre-existing loss that [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]'s
 measurement made visible: before, these blocks were cut by the *client*, mid-token, with no
 signal at all.
 
 ## Symptom (Effect)
 
-With BL-9's fitting in place, a Kotlin project's rendered instructions end:
+With [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]'s fitting in place, a Kotlin project's rendered instructions end:
 
 ```
 ## Project Status
@@ -96,15 +96,15 @@ minimal status fits inside it. Measured 2026-08-17.
 
 The *unqualified* claim "there is no ordering that fixes this" is therefore false. It holds
 only for the two genuinely oversized blocks: `KOTLIN_KNOWN_ISSUES` and an unbounded custom
-prompt cannot fit at any position, and that is still what separates this from BL-8 and
-BL-19. For everything else, ordering fixes it — measured directly in `30f3df81`'s red run:
+prompt cannot fit at any position, and that is still what separates this from [[2026-11-26-bl-8-truncate-compact-cuts-from-the-tail-destroying-the:BL-8]] and
+[[2026-11-26-bl-19-overflow-envelopes-with-no-compact-summary-waste-a:BL-19]]. For everything else, ordering fixes it — measured directly in `30f3df81`'s red run:
 the memories line (~137 chars) did not fit the ~225 of remaining room, while the
 custom-instructions line (~70) would have. Ordering was not choosing the loss better; it
 was recovering content that was being dropped.
 
 ## Evidence
 
-Measured by cutting the static slice as far as it reasonably goes. BL-9 removed the
+Measured by cutting the static slice as far as it reasonably goes. [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]] removed the
 `## Workspace gate` section (fully covered by `get_guide("workspace-state")`), de-aligned the
 guide pointer list, and compressed Iron Laws 1 and 6 — 2081 → ~1880 chars, about 200
 recovered. That was enough to restore five of the eight tests the fitting had broken. The
@@ -142,7 +142,7 @@ The note names what went, capped at three plus a count. An agent told *which* se
 dropped can take that segment's own route; "something was trimmed" only tells it to
 distrust the whole block.
 
-**BL-9's hard guarantee is preserved deliberately.** Anchors are never dropped, so anchors
+**[[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]'s hard guarantee is preserved deliberately.** Anchors are never dropped, so anchors
 alone could in principle overflow (a pathological project path, or a static slice grown to
 its cap). `fit_dynamic_block` falls back to the pre-BL-37 line cut in exactly that branch,
 because *the total never exceeds the channel* outranks segment integrity.
@@ -233,6 +233,6 @@ N/A — fixed. See § RESOLVED under Fix for the carrier, the two deliberate div
 what this section previously prescribed, and the live verification.
 ## References
 
-- `docs/issues/archive/2026-08-15-server-instructions-truncated-before-reaching-the-model.md` — BL-9, where the 2048-char limit was measured
+- `docs/issues/archive/2026-08-15-server-instructions-truncated-before-reaching-the-model.md` — [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]], where the 2048-char limit was measured
 - `docs/architecture/mcp-channel-caps.md` § *Exact limit* — the measurement
 - `src/prompts/mod.rs` — `build_project_status_block`, `fit_dynamic_block`

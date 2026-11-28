@@ -200,5 +200,5 @@ already is the master SHA.
 - `src/librarian/catalog/augmentation.rs:836-1088`
 - `5d5ed457` — feat(librarian): the server writes the prose entry
 - `docs/trackers/prompt-surface-compaction-session-log.md` — F-1 (this bug's evidence), W-1
-- `docs/trackers/reconnaissance-patterns.md` — R-106
+- `docs/trackers/reconnaissance-patterns.md` — [[reconnaissance-patterns:R-106]]
 - `docs/issues/2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand.md` — parent bug, stale Resume

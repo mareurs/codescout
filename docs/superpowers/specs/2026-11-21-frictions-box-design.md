@@ -71,7 +71,7 @@ Why: decisions such as "which `doc` action comes back to the MCP list" need evid
 These make the work a failure even if it runs.
 
 - A second write path. Verbs write only through `codescout.doc.*` (`.codescout/harness.md`, "Add a verb").
-- An inbox that fills with notes that carry no evidence, or a report that ranks frictions by count (TU-7).
+- An inbox that fills with notes that carry no evidence, or a report that ranks frictions by count ([[2026-08-15-tool-usage-investigation:TU-7]]).
 - A row write that slows a verb or changes its exit code. As with the door, a failed row write is reported and dropped.
 - Two rows for one box verb run (the box row and the `py` row of the same process).
 - A path or a secret copied into an entry: `note` scrubs its text and the error text it attaches, as `albert-feedback file` does (the checkout root becomes `<project>`; a path under `/home/`, `/Users/` or `/tmp/` is refused).

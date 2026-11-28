@@ -99,7 +99,7 @@ Re-derive with `git rev-list --left-right --count master...experiments` and
   `.skip_compatibility_check()` at both construction sites. **CI green, all 18
   jobs** (run `31272317541`), including the `server-stack` lane that reported it.
   Mutation-verified. Bug archived.
-- **`bc89c779`** — F-32, W-24, R-71; repaired R-69/R-70's malformed table rows;
+- **`bc89c779`** — F-32, W-24, [[reconnaissance-patterns-archived-entries:R-71]]; repaired R-69/R-70's malformed table rows;
   added the ambient-dependency corollary to the `test-design-discipline` memory.
 - **`c5f434df`** — archived the stdout bug **and repaired four CHANGELOG
   citations** pointing at already-archived bug files (three predating this round).
@@ -401,7 +401,7 @@ gh run view <id> --json jobs --jq '.jobs[] | "\(if .status=="completed" then .co
 - **Opt-in idle shutdown shipped** (`5432f5c7`) — `CODESCOUT_IDLE_SHUTDOWN_SECS`, disabled by
   default, mechanism only, threshold left to the operator.
 
-Tracker entries added: **F-11, F-12, F-13, W-11, W-12, W-13, R-62, U-39**, U-33 refined to 16
+Tracker entries added: **F-11, F-12, F-13, W-11, W-12, W-13, [[reconnaissance-patterns-archived-entries:R-62]], [[codescout-usage-frictions-2026-q2:U-39]]**, [[codescout-usage-frictions-2026-q2:U-33]] refined to 16
 instances, WIN-30 row → `mitigated`. Memories: `test-design-discipline` gained the cap/truncation
 corollary; `conventions` gained Environment-Agnostic Tuning.
 
@@ -555,11 +555,11 @@ callouts **stay** (they come off at release, not at promotion), and archived bug
 4. **Do not reopen WIN-29** on its literal trigger; WIN-30 refined it to require surviving a
    re-run.
 5. **Do not re-investigate the worktree `GRADLE_USER_HOME` asymmetry** — asserted behaviour,
-   R-61.
+   [[reconnaissance-patterns-archived-entries:R-61]].
 6. **Do not trust `cargo test` green as evidence about the live MCP surface.** The binary is a
    separate artifact; a source fix is inert until `cargo rb` + reconnect.
 7. **Do not assume a surviving mutation means a weak test** — verify the mutation landed first
-   (F-10, U-38).
+   (F-10, [[codescout-usage-frictions:U-38]]).
 8. **Do not re-run the doc-drift sweep**; `audit_doc_refs` is 0 high on 883 files, fresh-clone
    verified.
 
@@ -703,7 +703,7 @@ Everything in round 4's list still holds, plus:
 
 - **Do not trust `find(kind="bug", status="open")`** — it hides `investigating`.
 - **Do not build the symbols-flake harness around LSP readiness** — refuted, W-8.
-- **Do not `replace_all` a line right after inserting a helper containing it** — U-37: it
+- **Do not `replace_all` a line right after inserting a helper containing it** — [[codescout-usage-frictions:U-37]]: it
   rewrote the helper's own body into a self-call, compiled clean, and surfaced only as a
   stack-overflow SIGABRT in one test.
 - **Do not gate on `scan_meta.degraded` without checking what it contains** — that mistake
@@ -1027,8 +1027,8 @@ would trade the gate's whole value for a green check.
 | `docs/issues/archive/2026-08-06-windows-*.md` | WIN-28 (nine panics, three causes) + WIN-29 duplicate proof |
 | `docs/trackers/windows-platform-support.md` | WIN-28/29 index rows + a History entry |
 | this file, F-4 / F-5 / W-2 / W-3 / W-4 | the session's transferable lessons |
-| `docs/trackers/reconnaissance-patterns.md` R-55, R-56 | recon-skill proposals |
-| `docs/trackers/codescout-usage-frictions.md` U-30, U-33/34/35 | tool frictions; IL3 now ×7 in one session |
+| `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns-archived-entries:R-55]], [[reconnaissance-patterns-archived-entries:R-56]] | recon-skill proposals |
+| `docs/trackers/codescout-usage-frictions.md` [[codescout-usage-frictions-2026-q2:U-30]], U-33/34/35 | tool frictions; IL3 now ×7 in one session |
 
 ## Resume — round 2, written 2026-08-06 for session compaction
 
@@ -1143,7 +1143,7 @@ cargo test --features local-embed --no-default-features
 ```
 
 The last three are the ones that matter and the ones CLAUDE.md's three-command line
-omits — they are where this session found five defects. See F-3, T-16.
+omits — they are where this session found five defects. See F-3, [[2026-11-25-t-16-reporting-a-three-command-local-subset-as-the-gate:T-16]].
 
 ### What still blocks a green merge (the "remaining issues")
 
@@ -1209,10 +1209,10 @@ Ranked by what to do first.
 | `CHANGELOG.md` `[Unreleased]` | All ten feature clusters + notable fixes; the canonical cohort list |
 | `docs/RELEASE.md` | Large-Cohort Promotion procedure; Release Cycle step 1b |
 | `docs/ROADMAP.md` standing backlog | The local five-step gate alias proposal |
-| `docs/trackers/reconnaissance-patterns.md` | R-55 (`miss → proposal`): query the ledger by file identity, not task category |
-| `docs/trackers/codescout-usage-frictions.md` | U-30 (IL3 ×4 + the orphaned deny hook), U-31 (shell-on-source blocks CI-gate repro), U-32 (`.buddy` write asymmetry) |
-| `docs/trackers/codescout-usage-hookify.md` | H-1 stale flag **resolved** — deny hook orphaned by the `.sh` → `.mjs` port |
-| `docs/trackers/tool-usage-patterns.md` | T-14/15/16, plus T-013 params row backfilled |
+| `docs/trackers/reconnaissance-patterns.md` | [[reconnaissance-patterns-archived-entries:R-55]] (`miss → proposal`): query the ledger by file identity, not task category |
+| `docs/trackers/codescout-usage-frictions.md` | [[codescout-usage-frictions-2026-q2:U-30]] (IL3 ×4 + the orphaned deny hook), [[codescout-usage-frictions-2026-q2:U-31]] (shell-on-source blocks CI-gate repro), [[codescout-usage-frictions:U-32]] (`.buddy` write asymmetry) |
+| `docs/trackers/codescout-usage-hookify.md` | [[codescout-usage-hookify:H-1]] stale flag **resolved** — deny hook orphaned by the `.sh` → `.mjs` port |
+| `docs/trackers/tool-usage-patterns.md` | T-14/15/16, plus [[2026-11-25-t-013-cargo-test-2-1-tail-25-then-grepping-that-25-line:T-013]] params row backfilled |
 | `docs/trackers/windows-platform-support.md` | WIN-28, WIN-29 |
 | `docs/RELEASE-TODO.md` | CI-gate record corrected (`audit-doc-refs` is a hard gate, and it is red) |
 
@@ -1254,16 +1254,16 @@ Ranked by what to do first.
 | F-24 | 2026-08-08 | high | process | fixed-verified | A bug file measured its symptom correctly and mis-attributed its cause: 8 `??` dirs blamed on foreign-workspace registration, when `memory_dir_for_project` derives the path from `self.root` so a foreign workspace cannot write under another repo's root. Sweep of all 15 registered roots — 9 repos with the tree, 0 untracked entries. All three proposed fixes encoded the mis-attribution; Option B reintroduced what `6f261da9` removed. The premise convention asks "is the claim measured?" and there are two questions |
 | F-25 | 2026-08-08 | med | process | fixed-verified | Recommended the `~/personal` structural `.gitignore` pattern as "strictly better than A/B/C" and had it approved as a task; `git check-ignore` in a throwaway repo then reported the phantom's `memories/` file NOT ignored — identically to a real one's. Also proposed VDI workspace-root misresolution as the mechanism before two `memory()` calls falsified it (recorded as hypothesis 4, withdrawn) |
 | F-26 | 2026-08-08 | med | test-design | fixed-verified | `memory_write_accepts_project_alias_for_project_id` wrote `mcp-server/package.json` as `{}` — too empty for discovery — so the sub-project its own comment claimed to create never existed, and its path assertion was satisfied entirely by the defect under test. Third instance of F-21's shape in two rounds |
-| F-28 | 2026-08-08 | med | process | fixed-verified | Three bug files worked back to back, three wrong Root causes, each changing the fix: a grep count that cannot distinguish a corrupted frontmatter block from a fenced example; a rename file whose BOTH proposed fixes were unsafe once read (`kind` classifies the file not the occurrence; the writes are already committed); and a remove file assuming `CorruptionVerdict` ran and declined when `do_remove` had no verification at all. Two of the three flagged their own uncertainty in the text and it still did not stop a fix being planned around it. Promoted as R-59 |
+| F-28 | 2026-08-08 | med | process | fixed-verified | Three bug files worked back to back, three wrong Root causes, each changing the fix: a grep count that cannot distinguish a corrupted frontmatter block from a fenced example; a rename file whose BOTH proposed fixes were unsafe once read (`kind` classifies the file not the occurrence; the writes are already committed); and a remove file assuming `CorruptionVerdict` ran and declined when `do_remove` had no verification at all. Two of the three flagged their own uncertainty in the text and it still did not stop a fix being planned around it. Promoted as [[reconnaissance-patterns-archived-entries:R-59]] |
 | F-29 | 2026-08-08 | med | process | fixed-verified | PR #12 deleted `CLAUDE.md`'s umbrella section as fictional; measured here, the umbrella exists with exactly the four members named and resolves live. `~/.config/librarian/workspace.toml` is per-machine — the same per-machine-ness that PR is about — so a per-machine observation was committed as a repo-wide doc correction, one layer up from the error it documents. Host values moved to a gitignored private memory; `contrib/pi/README.md`, which ships to crates.io, was telling strangers to use someone else's home directory |
-| F-30 | 2026-08-08 | med | process | fixed-verified | A bug file's *state* rots silently even when its numbers are maintained. The AST-chunker file was corrected twice — the "~2h" re-embed to 8.06 min, the 12% single-line claim corroborated from a second direction — by sessions that never opened `src/embed/ast_chunker.rs`. Every correction was right. The fix had shipped two days earlier in `ca442498` and the file still read "Not yet implemented — needs a decision". Distinct from F-28, which is a wrong *root cause*: here the analysis was sound and the world moved underneath it. Countermeasure is R-69 |
+| F-30 | 2026-08-08 | med | process | fixed-verified | A bug file's *state* rots silently even when its numbers are maintained. The AST-chunker file was corrected twice — the "~2h" re-embed to 8.06 min, the 12% single-line claim corroborated from a second direction — by sessions that never opened `src/embed/ast_chunker.rs`. Every correction was right. The fix had shipped two days earlier in `ca442498` and the file still read "Not yet implemented — needs a decision". Distinct from F-28, which is a wrong *root cause*: here the analysis was sound and the world moved underneath it. Countermeasure is [[reconnaissance-patterns-archived-entries:R-69]] |
 | F-31 | 2026-08-08 | high | tooling | fixed-verified | The build that ships was the one build CI never compiled. `.cargo/config.toml` aliases `cargo rb` to `--features server-stack` and CLAUDE.md mandates `cargo rb` for the live MCP binary, but no lane named that feature — so every `#[cfg(feature = "server-stack")]` test was skipped silently, indistinguishable from a test that does not exist. `payload_roundtrip_preserves_fields` had never run, and also asserted 4 of 11 fields under a name claiming all of them. First execution of the lane failed immediately on a real defect. Fixed by a `test-server-stack` job, a `feature-check` job for the two other unlaned features, and `tests/feature_lanes.rs` |
-| F-32 | 2026-08-08 | high | testing | fixed-verified | A test can assert exactly the right thing and still be unable to fail, because its discriminating power comes from the environment rather than from the code. The three `cli_artifact` round-trip tests parse the CLI's `--json` stdout — the correct assertion, and the one that eventually caught the bug. But they could only ever fail on a host with **no** Qdrant listening on 6334, because `qdrant-client`'s compatibility probe prints only when it cannot reach a server. Every developer machine running the stack passed them; CI, which runs no Qdrant, is the only place they fail. This is a **fourth** mechanism for a test that cannot fail, alongside the three named in R-70 (deleted with its consumer, subset assertion under a name claiming all, never compiled): **ambient dependency** — the environment supplies the condition that would trip the assertion, and the author's machine always satisfies it. Note it is not detectable by reading the test, which is what makes it distinct: the assertion is correct in isolation. Fixed by pinning `CODESCOUT_QDRANT_URL` to an unreachable port in the test helper, which is also what makes the guard mutation-verifiable at all |
+| F-32 | 2026-08-08 | high | testing | fixed-verified | A test can assert exactly the right thing and still be unable to fail, because its discriminating power comes from the environment rather than from the code. The three `cli_artifact` round-trip tests parse the CLI's `--json` stdout — the correct assertion, and the one that eventually caught the bug. But they could only ever fail on a host with **no** Qdrant listening on 6334, because `qdrant-client`'s compatibility probe prints only when it cannot reach a server. Every developer machine running the stack passed them; CI, which runs no Qdrant, is the only place they fail. This is a **fourth** mechanism for a test that cannot fail, alongside the three named in [[reconnaissance-patterns-archived-entries:R-70]] (deleted with its consumer, subset assertion under a name claiming all, never compiled): **ambient dependency** — the environment supplies the condition that would trip the assertion, and the author's machine always satisfies it. Note it is not detectable by reading the test, which is what makes it distinct: the assertion is correct in isolation. Fixed by pinning `CODESCOUT_QDRANT_URL` to an unreachable port in the test helper, which is also what makes the guard mutation-verifiable at all |
 | F-27 | 2026-08-08 | med | process | fixed-verified | `posix_tokenize`'s doc comment — written the day before under task #37, whose purpose was correcting a false safety claim — asserted that `is_dangerous_command` splits with `split_whitespace`. It does not tokenize at all; it regexes the raw string. The six `split_whitespace` readers are elsewhere. Real shape: FOUR models of the same string, and the only one matching the executing shell had zero callers, so no single call site could have fixed it. `audit_doc_refs` does not scan `src/**`, so nothing would have flagged the prose |
 | F-33 | 2026-08-13 | high | process | fixed-verified | The checkout's branch moved between turns **twice**, and both times I learned it from `git commit`'s own output rather than from a check. The session resumed after a five-day gap onto `feat/local-onnx-query-path` (switched by another session on 08-11) while I believed `experiments`; then, after I had planned the relocation, a concurrent session *merged* that branch into `experiments` and switched back, so the next commit landed on `experiments` while I believed the feature branch. Neither was destructive. The second is the tell: I had just filed a bug about a stateful surface changing under an actor holding a cached belief, and I was the actor. Escalation of F-15 — same root, second sighting. Countermeasure is now a Global Constraint in the implementation plan: `git branch --show-current` immediately before **every** commit, not once per session |
-| F-34 | 2026-08-13 | high | dispatch | fixed-verified | Briefed a subagent with `experiments @ c5f434df` — five days stale. The checkout was on a feature branch carrying **+2,592 insertions across the retrieval query path**, the exact subsystem under investigation, so every `path:line` in the returned report silently described a different branch than the one I asked about. The agent caught it from inside the repo; the correction came from the substrate, not from me. The damage was not a wrong report but a re-pointed one — behavioural findings held (observed against a running server), mechanism citations moved. It also retro-explained the one thing the agent measured and could not diagnose (`index: not_indexed` against a live 34,635-chunk index): `tools/config/mod.rs` is +77 on that branch, so branch state beats the archived probe-cache bug it suspected. Promoted as R-72 |
-| F-35 | 2026-08-13 | high | process | fixed-verified | Inferred a mechanism's **absence** from architecture, twice in one session, and was wrong both times. (1) Filed "there is likely no signal to miss — the gap is architectural" as a bug-file lead, reasoning from MCP's protocol shape; `codescout-companion/hooks/hooks.json:141` registers a `PostToolUse` matcher on `EnterWorktree` that instructs the agent to activate and hard-denies codescout's write tools until it does. The mechanism had shipped. (2) Framed "how do we express an exclusion across two backends with different `project_id` semantics" as new design; `exclude_languages` was already that mechanism, contract-tested in both stores, with the backend divergence documented in-code. Architecture tells you what *can* exist, not what *does*. Both inferences were structurally sound and cost more than the grep that would have refuted them. Promoted as R-73 |
-| F-36 | 2026-08-13 | med | architecture | fixed-verified | Recommended a design after reading **one** implementation of a two-implementation trait. `qdrant.rs:317` builds a `must_not`, so "exclude at the filter level" looked free; `sqlite_code_store.rs:70` opens a database **file** per `project_id`, so `project_id IN (a, b)` is two files and the recommendation was inexpressible there. The trait signature `query(collection, project_id, …)` is what hides it — one parameter name, two meanings, and contract-tested for parity, so the tests would have stayed green while the backends diverged in behaviour. Caught only by applying architecture-snow-lion Self-Trap 2 (recommend against the code, not one module's shape). Countermeasure R-74 |
+| F-34 | 2026-08-13 | high | dispatch | fixed-verified | Briefed a subagent with `experiments @ c5f434df` — five days stale. The checkout was on a feature branch carrying **+2,592 insertions across the retrieval query path**, the exact subsystem under investigation, so every `path:line` in the returned report silently described a different branch than the one I asked about. The agent caught it from inside the repo; the correction came from the substrate, not from me. The damage was not a wrong report but a re-pointed one — behavioural findings held (observed against a running server), mechanism citations moved. It also retro-explained the one thing the agent measured and could not diagnose (`index: not_indexed` against a live 34,635-chunk index): `tools/config/mod.rs` is +77 on that branch, so branch state beats the archived probe-cache bug it suspected. Promoted as [[reconnaissance-patterns-archived-entries:R-72]] |
+| F-35 | 2026-08-13 | high | process | fixed-verified | Inferred a mechanism's **absence** from architecture, twice in one session, and was wrong both times. (1) Filed "there is likely no signal to miss — the gap is architectural" as a bug-file lead, reasoning from MCP's protocol shape; `codescout-companion/hooks/hooks.json:141` registers a `PostToolUse` matcher on `EnterWorktree` that instructs the agent to activate and hard-denies codescout's write tools until it does. The mechanism had shipped. (2) Framed "how do we express an exclusion across two backends with different `project_id` semantics" as new design; `exclude_languages` was already that mechanism, contract-tested in both stores, with the backend divergence documented in-code. Architecture tells you what *can* exist, not what *does*. Both inferences were structurally sound and cost more than the grep that would have refuted them. Promoted as [[reconnaissance-patterns-archived-entries:R-73]] |
+| F-36 | 2026-08-13 | med | architecture | fixed-verified | Recommended a design after reading **one** implementation of a two-implementation trait. `qdrant.rs:317` builds a `must_not`, so "exclude at the filter level" looked free; `sqlite_code_store.rs:70` opens a database **file** per `project_id`, so `project_id IN (a, b)` is two files and the recommendation was inexpressible there. The trait signature `query(collection, project_id, …)` is what hides it — one parameter name, two meanings, and contract-tested for parity, so the tests would have stayed green while the backends diverged in behaviour. Caught only by applying architecture-snow-lion Self-Trap 2 (recommend against the code, not one module's shape). Countermeasure [[reconnaissance-patterns-archived-entries:R-74]] |
 
 ## Wins Index
 
@@ -1278,7 +1278,7 @@ Ranked by what to do first.
 | W-16 | 2026-08-08 | med | Cross-compile `#[cfg(windows)]` tests before pushing them — `cargo check --target x86_64-pc-windows-gnu --tests` | `cargo test` on Linux never compiles them, so a type error first appears as a red CI leg ~6 min out; the cross-check costs ~6 s with deps warm because `rust-toolchain.toml` already pins the target. Returned green — a verification step is not paid for only by the times it fires | promoted-to-permanent-docs |
 | W-17 | 2026-08-08 | high | Run the thing rather than reason about it, whenever the behaviour is cheap to invoke | Four in one session: PR #9's 12/12-green guard gave 9-of-9 divergence under a nine-case probe; two `memory()` calls inverted a diagnosis; a second probe found a worse symptom on the read path; `git check-ignore` falsified a fix already recommended and approved. Joins W-5, W-12, W-13 — at promotion threshold | promoted-to-permanent-docs |
 | W-18 | 2026-08-08 | high | When a side effect lives in a CONSTRUCTOR, every caller is a distinct seam — `references()` it and probe a caller the report did not name | `MemoryStore::from_dir` calls `create_dir_all` in its constructor; 5 call sites. The report named `write`; probing `read` found `available_topics: []` for a non-existent project — the worse symptom, and the thing that explained why one host showed 8 `??` entries and another 2 invisible ones | validated |
-| W-19 | 2026-08-08 | high | Read the named symbols before implementing a bug file's prescribed fix — including, especially, when you wrote the bug file | The prescription said "wire `posix_tokenize` into `is_dangerous_command`, which uses `split_whitespace`". It does not. Implementing it literally means forcing a tokenizer into a regex matcher and REPLACING raw matching, which silently loses catches. Recon turned it into a deliberate union. Third datapoint for R-49, first where the stale prescription was self-authored and one day old | validated |
+| W-19 | 2026-08-08 | high | Read the named symbols before implementing a bug file's prescribed fix — including, especially, when you wrote the bug file | The prescription said "wire `posix_tokenize` into `is_dangerous_command`, which uses `split_whitespace`". It does not. Implementing it literally means forcing a tokenizer into a regex matcher and REPLACING raw matching, which silently loses catches. Recon turned it into a deliberate union. Third datapoint for [[reconnaissance-patterns:R-49]], first where the stale prescription was self-authored and one day old | validated |
 | W-20 | 2026-08-08 | high | Put the negative control at the BOUNDARY of the rule being added — if it passes first run, suspect it is too far away to be evidence | Both controls failed first and neither was a test bug. One exposed that the raw pass had always flagged `grep 'rm -rf' x`, so the test asserted a behaviour that never existed; the other rejected `contains('$')` because `awk '{print $0}' @cmd_x` is single-quoted and never expanded — which would have shipped a usability regression on the documented `@ref` workflow, training the operator to reach for `acknowledge_risk` habitually. `echo hello` would have caught neither | promoted-to-permanent-docs |
 | W-21 | 2026-08-08 | med | Run the WHOLE suite before believing a new branch in a shared decision function is right, and read the failure text | Unit tests for the new `SyntaxBroken` verdict were green; an integration test I had not looked at failed, and its message was the argument — ranking it first answered a body-only `replace` with "the range overshot into adjacent code" instead of "body must be the complete declaration". The edit was refused either way, so this was never a correctness bug, which is exactly why no other gate could see it: a diagnosis-quality regression is invisible except to a test that asserts on the message | validated |
 | W-22 | 2026-08-08 | high | When a null result comes with a convenient explanation, check whether the explanation actually applies before using it | The AST-header A/B returned 26/75 → 25/75. Two exculpatory readings were sitting there: "markdown is 60% of the corpus and gets no header, so the suite cannot see the change", and "coverage must be patchy". Both were checked and both were false — the suite is code-weighted (15 code-only TCs, 9 mixed) and **all five movers were code-targeted**, and 13,087 of 13,326 rust chunks carried headers post-rebuild. Using either would have produced "inconclusive, needs a better instrument" and kept a change with no evidence behind it. The limit that DID survive checking (file-level scoring is structurally blind to a chunk-level effect) went into the benchmark doc as a stated limit rather than an excuse | validated |
@@ -1353,7 +1353,7 @@ Second consequence, same root cause: I filed `docs/issues/archive/2026-08-06-aud
 
 **Status:** mitigated — nothing archived falsely, both preconditions documented, close criteria written down. The benchmark run is still owed and is the only thing that turns this `fixed-verified`.
 
-**Fix idea / Pointer:** Recon needs a **file-identity** ledger trigger, not a category one: before editing a file, `artifact(action="find", kind="bug")` constrained to that file or subsystem. Filed as R-55 `miss` + `proposal` in `docs/trackers/reconnaissance-patterns.md`.
+**Fix idea / Pointer:** Recon needs a **file-identity** ledger trigger, not a category one: before editing a file, `artifact(action="find", kind="bug")` constrained to that file or subsystem. Filed as [[reconnaissance-patterns-archived-entries:R-55]] `miss` + `proposal` in `docs/trackers/reconnaissance-patterns.md`.
 
 ---
 
@@ -1429,7 +1429,7 @@ The existing guidance covers the *external* case: this skill's Phase 1 says *"Fo
 
 **Status:** fixed-verified — all three corrected in their bug files, with the correction stated as a correction rather than silently applied.
 
-**Fix idea / Pointer:** Worth a line in `get_guide("tracker-conventions")`: when a bug file gains a dated retraction, re-read its Fix section in the same edit. See also R-56.
+**Fix idea / Pointer:** Worth a line in `get_guide("tracker-conventions")`: when a bug file gains a dated retraction, re-read its Fix section in the same edit. See also [[reconnaissance-patterns-archived-entries:R-56]].
 
 ## F-5 — The local gate structurally cannot predict CI: three independent skews, one of them silent
 
@@ -1580,7 +1580,7 @@ alongside the capped array — three integers, no truncation risk. This is the s
 class as `2026-08-06-audit-doc-refs-gate-hides-its-own-cause` (already fixed by ranking):
 the gate's own summary does not carry the number the gate acts on. Third instance overall
 — the first corrupted "18 findings" in a bug file, the second hid the gating cause, this
-one mis-sized the plan. Kin R-50 ("the view is not the set").
+one mis-sized the plan. Kin [[reconnaissance-patterns:R-50]] ("the view is not the set").
 
 ## W-5 — Invoking the tool under test, instead of reading it, produced five defects that reading had missed
 
@@ -1619,7 +1619,7 @@ have produced duplicate machinery.
 
 **Promote-when:** already at threshold with W-1 ("dumping an internal pure function's real
 output beat reasoning from its source") — same lesson, one level up: W-1 was a function,
-this is a whole tool. Captured as **R-57** in `docs/trackers/reconnaissance-patterns.md`
+this is a whole tool. Captured as **[[reconnaissance-patterns-archived-entries:R-57]]** in `docs/trackers/reconnaissance-patterns.md`
 with a proposed Phase 1 addition. Promote to the reconnaissance SKILL.md if a third
 tool-behaviour seam repeats it, since the lesson is craft-shaped, not project-shaped.
 
@@ -1716,7 +1716,7 @@ gate.
 **Promote-when:** immediately for the project-shaped half — the fresh-clone check belongs
 in `docs/RELEASE.md` beside the `Audit Doc Refs` step, since it is this repo's gate. The
 craft-shaped half (`cover foo and foo/`; verify environment-dependent gates against a
-clean checkout) is **R-58** in `docs/trackers/reconnaissance-patterns.md`.
+clean checkout) is **[[reconnaissance-patterns-archived-entries:R-58]]** in `docs/trackers/reconnaissance-patterns.md`.
 
 **Status:** promoted-to-permanent-docs — the project-shaped half is in `docs/RELEASE.md` (checked 2026-11-24).
 
@@ -1772,7 +1772,7 @@ mirror once it is confirmed (`references.rs`'s `completeness_warning`, `list_ove
 `"lsp": "warming"`) — so the next session inherits the answer and the pattern, not a guess.
 
 **Promote-when:** a second bug where reading a guard refutes the filed hypothesis. Captured
-as **R-59**; craft-shaped, so it graduates to the reconnaissance SKILL.md rather than to
+as **[[reconnaissance-patterns-archived-entries:R-59]]**; craft-shaped, so it graduates to the reconnaissance SKILL.md rather than to
 project memory.
 
 **Status:** validated — hypothesis refuted from code, replacement hypothesis named with its
@@ -1796,7 +1796,7 @@ carries no information about whether jobs ran.
 
 **Probable cause:** The claim was taken from the cheapest field that looked authoritative
 instead of from the per-job tally, and the field's *name* invites exactly that reading. Same
-shape as W-5 (reading the tool instead of invoking it) and R-19 (asserting a checkable fact
+shape as W-5 (reading the tool instead of invoking it) and [[reconnaissance-patterns:R-19]] (asserting a checkable fact
 without reading it this session): the real answer was one `gh run view --json jobs` away.
 
 **Severity:** med — no code was wrong, but the false claim was committed in `8f5b72fb` to a
@@ -2011,7 +2011,7 @@ occurrences, because the two `Err` arms sit at different indentation depths (the
 is nested inside `if matches.is_empty()`), and my `old_string` carried one indentation. The
 surviving counter kept the warning present and the test green.
 
-**Probable cause:** two compounding things. `replace_all` reports no match count (see U-38), so
+**Probable cause:** two compounding things. `replace_all` reports no match count (see [[codescout-usage-frictions:U-38]]), so
 a partial application is silent; and "mutation survived" has two explanations — weak test, or
 incomplete mutation — of which only the first is the one people reach for.
 
@@ -2067,7 +2067,7 @@ fix that never existed. No wrong code, but a wrong ledger, which is harder to de
 landed, and it proved itself under wine on its first run.
 
 **Fix idea / Pointer:** treat a bug file's `## Fix` as plan text, subject to the same
-reconnaissance as any other plan (R-62). Cheap tell: a Fix section that names no `path:line` for
+reconnaissance as any other plan ([[reconnaissance-patterns-archived-entries:R-62]]). Cheap tell: a Fix section that names no `path:line` for
 the code it changes has probably not opened it.
 
 ## W-11 — Scouting the prescribed fix turned an inert commit into a diagnostic that paid off within the hour
@@ -2105,9 +2105,9 @@ five-week-old unknown root cause.
 
 **Promote-when:** criterion already met at two datapoints. Promote to the reconnaissance skill as
 an explicit Phase 1 bullet — *a bug file's or plan's prescribed fix is scouted like plan code:
-read the code it names before implementing it.* Recorded as R-62 carrying that proposal.
+read the code it names before implementing it.* Recorded as [[reconnaissance-patterns-archived-entries:R-62]] carrying that proposal.
 
-**Status:** promoted-to-permanent-docs — the rule is recorded as `R-62` (checked 2026-11-24); the reconnaissance skill carries no R-62 bullet.
+**Status:** promoted-to-permanent-docs — the rule is recorded as `R-62` (checked 2026-11-24); the reconnaissance skill carries no [[reconnaissance-patterns-archived-entries:R-62]] bullet.
 
 **Promoted-to:** `R-62` in `docs/trackers/archive/reconnaissance-patterns-archived-entries.md` ("A bug file's ## Fix section is a plan, and plans get scouted like any other plan").
 
@@ -2182,7 +2182,7 @@ would have agreed. The warning would then have fired on real zero-matches showin
 .cargo/, .claude/, .env, .env.amd` — never `.github/` — so the next reader hits the identical
 false-negative the bug was filed for, now with a warning present and pointing elsewhere, which is
 worse than silence because it looks like the question was already answered. Discovery would have
-required someone re-walking U-39 from scratch.
+required someone re-walking [[codescout-usage-frictions-2026-q2:U-39]] from scratch.
 
 **Confirming data points:**
 
@@ -2533,7 +2533,7 @@ severity policy keys on the **citing** document (`severity.rs:145`), dropping on
 `archive_drop` exists precisely so a retired record citing a moved path does not gate.
 Rewriting an archived snapshot to satisfy a linter that already ignores it would falsify the
 record. Reading the policy instead of only the verdict is what produced the right scope: 12
-live surfaces fixed, 13 historical ones left. (Recorded as **R-66** in
+live surfaces fixed, 13 historical ones left. (Recorded as **[[reconnaissance-patterns-archived-entries:R-66]]** in
 `docs/trackers/reconnaissance-patterns.md`.)
 
 **Workaround → fix:** `e20b3a04` re-points the manual page, `CHANGELOG.md` (2),
@@ -2594,7 +2594,7 @@ reject, plus `resolve_git_bash_still_accepts_a_non_system32_path_entry` as the p
 control — without it, "never selects the wrong shell" and "never selects a shell" are the same
 assertion. Shipped `6f261da9`, merged `9be2ede4`.
 
-**Fix idea / Pointer:** Generalised as R-67. Placement mattered as much as the fix:
+**Fix idea / Pointer:** Generalised as [[reconnaissance-patterns-archived-entries:R-67]]. Placement mattered as much as the fix:
 `windows_dir_eq` lives in `platform/mod.rs`, not `windows.rs`, because that module is
 `#[cfg(windows)]` and anything asserted there is verified on one CI leg of four — which is how
 the original passed. Clippy then rejected `pub(crate)` as dead on Linux; `pub` matches the
@@ -2820,7 +2820,7 @@ pre-commit gate as a conditional step — *if the diff touches `#[cfg(windows)]`
 
 **Counterfactual:** probing only `write` would have shipped a fix that closed the litter and left the misleading read in place — arguably the worse half, since litter is noise you eventually notice while a confident empty answer is acted on immediately, and the read leaves no `??` behind to hint anything went wrong. It also would have left the read/write asymmetry unexplained, and that asymmetry is the entire reason this host showed 2 phantoms and the VDI showed 8. Two hosts would have looked like two configurations instead of two traffic patterns.
 
-**Confirming data points:** R-17 (spot-check sibling callers of a just-fixed shared helper), R-47 (enumerate the delegate's callers too — the report walked one call path). This is the same lesson arriving through a constructor side effect rather than a delegate.
+**Confirming data points:** [[reconnaissance-patterns:R-17]] (spot-check sibling callers of a just-fixed shared helper), [[reconnaissance-patterns:R-47]] (enumerate the delegate's callers too — the report walked one call path). This is the same lesson arriving through a constructor side effect rather than a delegate.
 
 **Impact:** high — changed both the symptom ranking and the causal account.
 
@@ -2854,11 +2854,11 @@ The real shape is worse than the claim: **four** models of the same string, and 
 
 **Counterfactual:** the prescription was "wire `posix_tokenize` into `is_dangerous_command`, which currently uses `split_whitespace`". Implementing that literally means opening the function, finding no `split_whitespace`, and either (a) forcing a tokenizer into a regex matcher that does not tokenize — replacing raw matching and *losing catches* — or (b) discovering mid-edit that the plan does not describe the code, with an edit half-applied to a security gate. The reconnaissance turned it into a design decision made deliberately: union rather than replacement, which is safe by construction.
 
-**Confirming data points:** R-49 ("your own bug file is a hypothesis; re-scout it before implementing its fix") — this is that rule firing, and paying, on a file written 24 hours earlier by the same author. F-11 and W-11 are the earlier pair.
+**Confirming data points:** [[reconnaissance-patterns:R-49]] ("your own bug file is a hypothesis; re-scout it before implementing its fix") — this is that rule firing, and paying, on a file written 24 hours earlier by the same author. F-11 and W-11 are the earlier pair.
 
 **Impact:** high — the difference between a union that cannot lose catches and a replacement that silently could, on the dangerous-command gate.
 
-**Status:** validated — R-49 already carries the rule; this is its third datapoint and the first where the stale prescription was self-authored and one day old.
+**Status:** validated — [[reconnaissance-patterns:R-49]] already carries the rule; this is its third datapoint and the first where the stale prescription was self-authored and one day old.
 
 ## W-20 — Both control tests failed first, and each caught a defect in the design under test
 
@@ -2918,12 +2918,12 @@ things worse: renaming the union rewrites comments, and gating on any source mat
 a rename because a docstring says the word.
 
 **Status:** fixed-verified — all three fixed correctly after reading, `c551f19b` and
-earlier. Promoted as R-59.
+earlier. Promoted as [[reconnaissance-patterns-archived-entries:R-59]].
 
 **Fix idea / Pointer:** already in the reconnaissance skill's *When to Use* — "before
 editing code whose shape you have not verified". What is missing is the trigger phrasing:
 a bug file's Root cause is **someone else's unverified reading**, so implementing from one
-is exactly the case the skill exists for. R-59.
+is exactly the case the skill exists for. [[reconnaissance-patterns-archived-entries:R-59]].
 
 ## F-29 — Machine-specific config in a committed file reads as false from another host, and got deleted
 
@@ -3039,7 +3039,7 @@ weaken W-27 — the win here is about the gate's default threshold, which stands
 **Confirming data points:**
 
 1. This session — `fail_on` defaults to a value that cannot fail.
-2. Same shape as R-86 (name every mode the component has, then ask which one the test
+2. Same shape as [[reconnaissance-patterns-archived-entries:R-86]] (name every mode the component has, then ask which one the test
    constructed) — asked of a *parameter* rather than a transport.
 
 **Impact:** high — a green that would read identically in a broken world is worse than no

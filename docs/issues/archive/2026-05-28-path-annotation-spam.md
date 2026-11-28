@@ -17,7 +17,7 @@ kind: bug
 # BUG: `[codescout] paths are relative to …` annotation spams every tool call; activation + worktree state invisible
 
 ## Summary
-The U-23 fix (2026-05-25) made the path-disambiguation annotation fire on
+The [[codescout-usage-frictions-2026-q2:U-23]] fix (2026-05-25) made the path-disambiguation annotation fire on
 every stripped tool response — ~50 bytes per call, multiplied by every
 non-`run_command` tool. In real sessions inside a git worktree
 (`/home/marius/work/mirela/backend-kotlin/.worktrees/weekly-pattern`) the
@@ -26,7 +26,7 @@ activated" and "you are in a worktree" — were nowhere in the visible
 session state. This file documents the brainstormed redesign that
 replaces per-call emission with novelty-gated emission, plus two new
 banners in `build_server_instructions` that carry the cold-reader signal
-that U-23 was protecting.
+that [[codescout-usage-frictions-2026-q2:U-23]] was protecting.
 
 ## Symptom (Effect)
 After every non-`run_command` tool call whose output contained the
@@ -62,7 +62,7 @@ relative to …")`.
 Three independent gaps surfaced together:
 
 1. **`src/server.rs:341-393` (`post_process`)** emitted the annotation on
-   every stripped response. Per-session cap was removed by U-23 because
+   every stripped response. Per-session cap was removed by [[codescout-usage-frictions-2026-q2:U-23]] because
    capped-then-silent left cold readers (post-compaction) with no path
    context for late tool calls. The fix solved correctness at the cost of
    spam.
@@ -77,15 +77,15 @@ Three independent gaps surfaced together:
    diverges from the main repo at launch time, the state is silent.
 
 ## Evidence
-The U-23 docstring (`src/server.rs:359-369` pre-fix) explicitly cited the
+The [[codescout-usage-frictions-2026-q2:U-23]] docstring (`src/server.rs:359-369` pre-fix) explicitly cited the
 correctness rationale ("a fresh reader cold-reads later context misread
-stripped paths as raw catalog data"). U-24 (2026-05-25) added a related
+stripped paths as raw catalog data"). [[codescout-usage-frictions-2026-q2:U-24]] (2026-05-25) added a related
 docstring-vs-runtime note. Both are referenced in the new gate's doc
 comment.
 
 ## Hypotheses tried
 1. **Suppress the annotation entirely once per session.** Rejected —
-   regresses U-23.
+   regresses [[codescout-usage-frictions-2026-q2:U-23]].
 2. **Shorten the annotation to a sigil (`[~codescout~]`).** Rejected —
    trades correctness-by-redundancy for terse-by-convention, requires
    prompt surface change to teach the convention.
@@ -166,8 +166,8 @@ N/A — fixed. Follow-up watchpoints:
   on `main_repo` if it bites in practice.
 
 ## References
-- U-23 entry: `docs/trackers/codescout-usage-frictions.md` § U-23
-- U-24 entry: same file § U-24 (the docstring-vs-runtime follow-up)
+- [[codescout-usage-frictions-2026-q2:U-23]] entry: `docs/trackers/codescout-usage-frictions.md` § [[codescout-usage-frictions-2026-q2:U-23]]
+- [[codescout-usage-frictions-2026-q2:U-24]] entry: same file § [[codescout-usage-frictions-2026-q2:U-24]] (the docstring-vs-runtime follow-up)
 - `src/server.rs:71-88` — gate field + doc comment
 - `src/server.rs:341-393` — `post_process` body
 - `src/server.rs:781-791` — activation reset

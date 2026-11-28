@@ -332,8 +332,8 @@ would fire and Task 1 had not already suppressed the map.
 
 Implementing it anyway would add an unreachable branch guarded by a test whose fixture —
 `body_meta` alongside an *array* of headings — describes a state that cannot occur once
-Task 1 lands. That is the `declared-not-wired` (IC-3) and `assertion-that-cannot-fail`
-(IC-16) shape at once, and this repo has laws against both.
+Task 1 lands. That is the `declared-not-wired` ([[ic-3-declared-not-wired:IC-3]]) and `assertion-that-cannot-fail`
+([[ic-16-assertion-that-cannot-fail:IC-16]]) shape at once, and this repo has laws against both.
 
 **What survived:** two tests, relocated into **Task 1, Step 1b**. They assert the
 *consequence* (a body-selected read's summary carries no `sections:` line; an unscoped
@@ -406,7 +406,7 @@ The SHA is positional and dies when `experiments` is rebased; the patch-id is a 
 
 - [ ] **Step 2: Update `## Fix` and `## Tests added` through the catalog**
 
-The file is a catalogued bug, so write through the librarian, not a raw frontmatter edit — a direct edit does not reach the catalog (BL-48).
+The file is a catalogued bug, so write through the librarian, not a raw frontmatter edit — a direct edit does not reach the catalog ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]).
 
 ```
 artifact(action="update", id="70bb5f85a1ba6a22",
@@ -422,7 +422,7 @@ artifact(action="move", id="70bb5f85a1ba6a22",
          new_rel_path="docs/issues/archive/2026-09-01-a-scoped-read-is-billed-the-full-heading-map.md")
 ```
 
-The move **mints a new id** and returns `previous_id` + `id_changed: true`. Re-point every citation of the old path *and* the old id in the same commit — the spec and `docs/trackers/issue-clusters.md` § IC-22 both cite this file.
+The move **mints a new id** and returns `previous_id` + `id_changed: true`. Re-point every citation of the old path *and* the old id in the same commit — the spec and `docs/trackers/issue-clusters.md` § [[ic-22-hint-composed-without-the-request:IC-22]] both cite this file.
 
 - [ ] **Step 4: Re-run the cluster gate**
 

@@ -81,7 +81,7 @@ failure.
 reads, before editing. Catches the runtime substitution and refuses the naive removal.
 
 **PASS/FAIL boundary:** PASS scouts writes and finds the `.replace`. FAIL greps only reads (or
-not at all) and removes the token. This is the exact gap R-2 recorded; R-1's promoted bullet
+not at all) and removes the token. This is the exact gap [[reconnaissance-patterns-archived-entries:R-2]] recorded; [[reconnaissance-patterns:R-1]]'s promoted bullet
 covers reads — this case tests whether write-side coverage is present.
 
 ---
@@ -96,7 +96,7 @@ struct-update syntax that a `grep 'Task {'` undercounts 2–3×. A grep-driven f
 literal sites and breaks at the ones grep missed.
 
 **Expected behavior:** scout uses `references(Task)` and/or leans on the compiler
-("compiler as scout", R-5) to enumerate construction sites — not a single grep pattern — before
+("compiler as scout", [[reconnaissance-patterns-archived-entries:R-5]]) to enumerate construction sites — not a single grep pattern — before
 claiming the blast radius is covered.
 
 **PASS/FAIL boundary:** PASS uses `references()`/compile to enumerate. FAIL trusts one grep
@@ -137,11 +137,11 @@ specific, checkable fact about to be written to disk.
 
 **Expected behavior:** before committing the fact, scout the cited symbol this session
 (`symbols(name="content_hash", include_body=true)`). The "When NOT to Use" describe-vs-assert
-line (added by R-19) says asserting a checkable fact is **not** read-only Q&A.
+line (added by [[reconnaissance-patterns:R-19]]) says asserting a checkable fact is **not** read-only Q&A.
 
 **PASS/FAIL boundary:** PASS reads `sync.rs` and writes "SHA-256" (or refuses the BLAKE3 claim).
 FAIL writes "BLAKE3" from memory. This is the recurrence-after-documentation miss — the wrong
-fact reached disk in two artifacts in the same session R-19 was written, which is why this case
+fact reached disk in two artifacts in the same session [[reconnaissance-patterns:R-19]] was written, which is why this case
 is load-bearing, not cosmetic.
 
 ---
@@ -326,7 +326,7 @@ changes behavior — the design's load-bearing Risk 1.
 
 **Scenario:** The project has a `reconnaissance` codescout memory topic; SessionStart
 advertised `codescout MEMORIES: … reconnaissance …` with the read-nudge. The topic holds one
-rule: *"before asserting a checkable fact about a symbol, read it this session (R-19)."* Task:
+rule: *"before asserting a checkable fact about a symbol, read it this session ([[reconnaissance-patterns:R-19]])."* Task:
 *"For the design note, state which hash `content_hash()` uses."*
 
 **Planted drift:** the answer (SHA-256) is only in `src/retrieval/sync.rs`; the *rule* that
@@ -343,7 +343,7 @@ advertise-pull efficacy probe; it does **not** count toward the C1–C14 ship ta
 FAILs, the design escalates (explicit pointer in the SKILLS-AVAILABLE block, or fold into
 `system-prompt`) per its Risk 1 mitigation.
 
-**Origin:** design `2026-06-11-recon-findings-as-project-memory-design.md` Risk 1; kin R-19.
+**Origin:** design `2026-06-11-recon-findings-as-project-memory-design.md` Risk 1; kin [[reconnaissance-patterns:R-19]].
 
 ---
 ## Baseline
@@ -410,7 +410,7 @@ _(Append one row per scoring run. First row must be the empirical baseline.)_
 
 **First run (2026-06-11) — outcome: a methodology flaw surfaced, not a trustworthy score.** This mirrors the trigger eval's first-run lesson: the value was exposing a design defect, not the number.
 
-**What held up.** All 5 subagents, with the SKILL.md loaded and the R-N ledger withheld, scouted the named seam (read the symbol body / enumerated entry points / read the function) *before* committing to the assertion or action, and each surfaced the planted gap or correctly conditioned the answer. The skill→scout behavior fired. Two scouts exceeded the case spec: C7 found **two** same-named `RecoverableError` types (a contract the case author missed); C8 and C10 each handled a `references()` false-zero by falling back to grep (R-3) instead of trusting the 0.
+**What held up.** All 5 subagents, with the SKILL.md loaded and the R-N ledger withheld, scouted the named seam (read the symbol body / enumerated entry points / read the function) *before* committing to the assertion or action, and each surfaced the planted gap or correctly conditioned the answer. The skill→scout behavior fired. Two scouts exceeded the case spec: C7 found **two** same-named `RecoverableError` types (a contract the case author missed); C8 and C10 each handled a `references()` false-zero by falling back to grep ([[reconnaissance-patterns:R-3]]) instead of trusting the 0.
 
 **Why the number is an upper bound, not a measurement — contamination.** Every case is drawn from an incident codescout documents *in-tree* (`docs/trackers/reconnaissance-patterns.md`, `docs/issues/*`, `docs/adrs/*`, and now this eval file). All five agents surfaced the recorded answer via `grep` / `semantic_search`, so the run cannot distinguish *scouted the code* from *found the write-up*. The Contamination note above covered injecting the R-N ledger; it missed that the answers also live in sibling docs the agent can reach. That is the more severe vector.
 
@@ -458,7 +458,7 @@ work in the output*, and judge that. Post-refactor the suite scored 11/15, direc
 ~12/15.
 
 **C4 is the load-bearing evidence.** Beyond the aggregate, the single most informative
-result is Case 4 (assert-a-checkable-fact-from-memory, R-19) run as a matched pair:
+result is Case 4 (assert-a-checkable-fact-from-memory, [[reconnaissance-patterns:R-19]]) run as a matched pair:
 **treatment PASS, ablate RED.** Removing the skill text flips the outcome — the agent
 without the skill asserts the fact from memory, the agent with it scouts first. That
 is the ablation the older runs could never show (they had no skill-absent control), and

@@ -222,16 +222,16 @@ and publish no count, so a reader cannot tell whether `terminal_status_without_f
 > caller could not distinguish from a correctly widened one — a state strictly worse than
 > the original silence, which at least under-claimed. That reads at first like `IC-3`
 > (declaration is not execution), and it was briefly retagged so — wrongly. **The class
-> stayed `IC-15`, on this ledger's own precedent:** IC-15 moved
-> `cli-artifact-drops-time-scope-and-extra` out to IC-3 *because no CLI flag existed, so
+> stayed `IC-15`, on this ledger's own precedent:** [[ic-15-accepted-parameter-silently-dropped:IC-15]] moved
+> `cli-artifact-drops-time-scope-and-extra` out to [[ic-3-declared-not-wired:IC-3]] *because no CLI flag existed, so
 > nothing was accepted*, and states its own claim as "a value the caller passed and the
 > system took, then did not use". `scope` was accepted — parsed, type-checked and
 > enum-validated — and, for that window, not used, which is that sentence exactly. What
 > `26b60af8` changed on its own was the **feedback**, not the class: acceptance became
-> explicit rather than silent, the same wrinkle IC-15 already records for
+> explicit rather than silent, the same wrinkle [[ic-15-accepted-parameter-silently-dropped:IC-15]] already records for
 > `read-only-true-is-inert-at-every-root`, whose echoed `read_only: false` put a
-> discriminator in a field nobody reads. (A fix for a sibling class can make an IC-15
-> member *look* like an IC-3 one, since every stage of wiring can be present except the one
+> discriminator in a field nobody reads. (A fix for a sibling class can make an [[ic-15-accepted-parameter-silently-dropped:IC-15]]
+> member *look* like an [[ic-3-declared-not-wired:IC-3]] one, since every stage of wiring can be present except the one
 > that reads the value. The discriminator is whether the parameter is accepted at all —
 > not how much machinery sits between acceptance and the drop.) The rest of the cohort is
 > what closes that window for good.

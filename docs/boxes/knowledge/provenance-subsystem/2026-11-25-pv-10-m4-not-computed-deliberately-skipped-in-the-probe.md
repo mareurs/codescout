@@ -9,7 +9,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**Old id:** PV-10
+**Old id:** [[provenance-subsystem-recovered-entries:PV-10]]
 **Type:** gap
 **Status:** open
 **Priority:** low

@@ -104,7 +104,7 @@ run_command     7238   714   9.9%     183,259      44,600
 ```
 
 `grep` is fourth by overflow *count* and first by overflow *tokens* by a factor of 5.7×. Ranking
-overflow by call count — as TU-10 did — hides this completely.
+overflow by call count — as [[2026-08-15-tool-usage-investigation:TU-10]] did — hides this completely.
 
 ## Hypotheses tried
 

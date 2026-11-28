@@ -59,7 +59,7 @@ The refusal keeps the input under an `@ack_*` handle when the cause is `Activate
 - **SHA:** `198b6278a` (`experiments`)
 - **patch-id:** `fb681034bc93`
 
-The commit also carries the two sibling bug files and F-219; the patch-id covers the whole commit.
+The commit also carries the two sibling bug files and [[bug-fix-session-log:F-219]]; the patch-id covers the whole commit.
 
 ## Tests added
 

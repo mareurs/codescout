@@ -14,8 +14,8 @@ status_since: 2026-11-26
 **Task:** read_file: give the buffered full-read summary an incompleteness signal
 **Status:** done
 **Phase:** 1
-**Bug:** 07529c63f88bd713
-**Next:** DONE 2026-08-16 in 16a6b561. Two halves, not one: populate (complete:false + OverflowInfo with shown:0 literal and a hint naming the buffer handle) AND place (the renderer already rendered `hint`, but tail-appended it with the `Buffer:` line after an unbounded outline, so both were cut on exactly the files that needed them). Sequenced behind BL-8 as the bug's own fix note required; uses its helpers.
+**Bug:** [[2026-08-15-read-file-buffered-summary-has-no-incompleteness-signal]]
+**Next:** DONE 2026-08-16 in 16a6b561. Two halves, not one: populate (complete:false + OverflowInfo with shown:0 literal and a hint naming the buffer handle) AND place (the renderer already rendered `hint`, but tail-appended it with the `Buffer:` line after an unbounded outline, so both were cut on exactly the files that needed them). Sequenced behind [[2026-11-26-bl-8-truncate-compact-cuts-from-the-tail-destroying-the:BL-8]] as the bug's own fix note required; uses its helpers.
 
 ### BL-6 — read_file: give the buffered full-read summary an incompleteness signal
 **done**

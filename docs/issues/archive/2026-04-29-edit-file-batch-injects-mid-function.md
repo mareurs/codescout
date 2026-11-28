@@ -65,5 +65,5 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-050** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-050]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
 - Related: structural-edit gate philosophy in `docs/PROGRESSIVE_DISCOVERABILITY.md`.

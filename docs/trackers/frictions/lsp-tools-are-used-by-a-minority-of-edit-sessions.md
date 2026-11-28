@@ -11,7 +11,7 @@ tags:
 
 # Evidence — the LSP-backed tools are used in a minority of edit sessions
 
-Ledger entry: FR-4 in [2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions.md](../../boxes/quality/frictions/2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 462 sessions. Method: the `usage.db` analyst (scripts `q1.py` to `q7.py` in the session scratchpad), using rows with `id <= 298319` so its own queries are excluded.
+Ledger entry: [[2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions:FR-4]] in [[2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions]]. Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 462 sessions. Method: the `usage.db` analyst (scripts `q1.py` to `q7.py` in the session scratchpad), using rows with `id <= 298319` so its own queries are excluded.
 
 ## Adoption
 
@@ -45,7 +45,7 @@ An edit is `edit_file` or `edit_code` replace, insert, remove or rename. Blast r
 ## Trust
 
 - 5 of 7 `symbol_at` successes say "no definition resolvable". Small n; 5 of the 7 calls came from one file and line.
-- 18 `references` rows carry a misleading "index may still be warming" warning: see FR-1.
+- 18 `references` rows carry a misleading "index may still be warming" warning: see [[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches:FR-1]].
 - TypeScript `call_graph` is always tree-sitter today. `typescript-language-server` advertises `callHierarchy` only when the client declares it, and the codescout client does not. Verified by the code-audit agent with an `initialize` probe and by reading `src/lsp/client.rs:1839-1842`.
 
 ## Discoverability (partly verified)
@@ -59,7 +59,7 @@ An edit is `edit_file` or `edit_code` replace, insert, remove or rename. Blast r
 
 ## Not verified / limits
 
-- 19% of rows lack `input_json` and 37% lack `output_json` (FR-3). Native Bash work is invisible.
+- 19% of rows lack `input_json` and 37% lack `output_json` ([[2026-11-10-usage-db-cannot-show-what-the-agent-saw:FR-3]]). Native Bash work is invisible.
 - The "sessions with an edit" denominator includes markdown edits.
 - Short eval or dispatch sessions may explain some of the low use. Session intent was not classified.
 - `symbol_at` has seven calls, so it supports no conclusion.
@@ -67,4 +67,4 @@ An edit is `edit_file` or `edit_code` replace, insert, remove or rename. Blast r
 
 ## Idea (hypothesis, not tested)
 
-Lower the cost of the first call (prewarm the index at activation, or answer from `call_edges` when it is fresh). Fix the misleading warning first (FR-1).
+Lower the cost of the first call (prewarm the index at activation, or answer from `call_edges` when it is fresh). Fix the misleading warning first ([[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches:FR-1]]).

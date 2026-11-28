@@ -20,7 +20,7 @@ Final15 actual mutations killed15/0survived/0inconclusive; every run restored al
 
 ## Contract and choices
 
-[Bounded contract](2026-11-10-bfs-identity-contract.md), [plan](../plans/2026-11-10-bfs-identity-dogfood.md). Explicitly used installed ecc-spec-miner and ecc-silent-failure-review bodies. Chosen correction preserves declaration file/line/column through traversal and LSP completed cache, and uses call-site context for AST resolution. Unsupported or ambiguous bindings disclose incomplete analysis; no short-name first-match repair. A warning-only correction and a full cross-language semantic resolver were considered; this choice targets the demonstrated module-qualified case without inventing type/alias inference.
+[[2026-11-10-bfs-identity-contract|Bounded contract]], [plan](../plans/2026-11-10-bfs-identity-dogfood.md). Explicitly used installed ecc-spec-miner and ecc-silent-failure-review bodies. Chosen correction preserves declaration file/line/column through traversal and LSP completed cache, and uses call-site context for AST resolution. Unsupported or ambiguous bindings disclose incomplete analysis; no short-name first-match repair. A warning-only correction and a full cross-language semantic resolver were considered; this choice targets the demonstrated module-qualified case without inventing type/alias inference.
 
 ## Frozen evidence and replay
 
@@ -64,7 +64,7 @@ R1/R2: declaration file/line/column survives queue, operational queries, incomin
 
 ## Controller frictions
 
-The first baseline snapshot helper built successfully but assumed worktree/target/debug rather than the leased target, so capture failed. The replacement built/copied/hashed under one source-bound lease; original failed helper/log retained (bug-fix-session-log:F-231). First two new-regression launches were refused by busy named slot0 and executed no tests; a separately retained named-slot2 attempt is the actual TDD run. No kill/failing-test verdict follows from either busy refusal.
+The first baseline snapshot helper built successfully but assumed worktree/target/debug rather than the leased target, so capture failed. The replacement built/copied/hashed under one source-bound lease; original failed helper/log retained ([[bug-fix-session-log:F-231]]). First two new-regression launches were refused by busy named slot0 and executed no tests; a separately retained named-slot2 attempt is the actual TDD run. No kill/failing-test verdict follows from either busy refusal.
 
 ## Evidence validation notes
 

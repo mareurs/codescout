@@ -43,7 +43,7 @@ artifact(action="get", id="9a892c2a5976e296", entry_filter={…})
 → "entry_total": 1
 ```
 
-BL-2 … BL-19 were gone. Eighteen rows deleted by a call whose only feedback was `updated: true`.
+[[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] … [[2026-11-26-bl-19-overflow-envelopes-with-no-compact-summary-waste-a:BL-19]] were gone. Eighteen rows deleted by a call whose only feedback was `updated: true`.
 
 Recovery was luck: a rendered snapshot of the table had been written into the body minutes earlier
 for an unrelated reason. Without it the rows existed in no other location.

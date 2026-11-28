@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `get_guide("librarian-runtime")` says `doc(action="move")` preserves the id; a move mints a new one — one fact in 4 files, 2d8c7f39 repaired 3 and missed this one
 **Status:** done-archived
 **Phase:** 2
-**Bug:** 5d8584d109d876ea
+**Bug:** [[2026-08-16-librarian-runtime-guide-claims-move-preserves-id]]
 **Next:** Fixed and archived: sentence corrected in librarian-runtime.md, and no_guide_claims_a_move_preserves_the_id now scans every GUIDE_TOPICS body. Guard confirmed to discriminate by temporarily reintroducing the claim and watching it fail
 
 ### BL-26 — get_guide("librarian-runtime") said a move preserves the id

@@ -33,8 +33,8 @@ A new integration-test binary, `tests/server_installs_librarian_hooks.rs`, regis
 
 Both in `tests/server_installs_librarian_hooks.rs`:
 
-- `the_server_wires_a_frontmatter_write_through_to_the_catalog_row` (BL-48 write-through): `edit_file` sets `status: fixed` in an id-less artifact's frontmatter, and the catalog row, read straight from the SQLite file over a second connection, must follow. A baseline read of `open` first proves the row exists and the observer reads.
-- `the_server_wires_the_augmentation_oracle_into_the_markdown_guard` (BL-33): a direct `edit_file` on an id-less augmented tracker must be refused with a reply containing "augmented" and leave the file unchanged; the same edit on a plain id-less catalogued spec succeeds, as the positive twin.
+- `the_server_wires_a_frontmatter_write_through_to_the_catalog_row` ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] write-through): `edit_file` sets `status: fixed` in an id-less artifact's frontmatter, and the catalog row, read straight from the SQLite file over a second connection, must follow. A baseline read of `open` first proves the row exists and the observer reads.
+- `the_server_wires_the_augmentation_oracle_into_the_markdown_guard` ([[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]]): a direct `edit_file` on an id-less augmented tracker must be refused with a reply containing "augmented" and leave the file unchanged; the same edit on a plain id-less catalogued spec succeeds, as the positive twin.
 
 Mutation check, recorded in the commit message: deleting both install lines in `src/server.rs` turns both tests red at the intended assertions, and restoring them turns both green. Both lines were removed in one build, not one at a time, so which single install each test discriminates was not separately measured.
 

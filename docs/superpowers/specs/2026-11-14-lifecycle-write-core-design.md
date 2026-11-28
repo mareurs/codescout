@@ -76,9 +76,9 @@ A new module `src/librarian/lifecycle/write.rs` (tests in `write/tests.rs`), reg
 
 The final whole-branch review raised these. None is code in this branch, because nothing calls the functions yet.
 
-- **I-1:** `change_status` followed by `change_fields` can deadlock a repair when one document has two defect classes (a stray key and a bad status). L-B2 should add one combined update function.
-- **I-2:** a `revisit_by` in the past is accepted, and the doctor then reports `revisit_due` the same day. This needs the operator's ruling.
-- **I-3:** nothing can change `valid`, `tags`, `title` or `entry_kind`.
+- **[[test-escape-hardening:I-1]]:** `change_status` followed by `change_fields` can deadlock a repair when one document has two defect classes (a stray key and a bad status). L-B2 should add one combined update function.
+- **[[test-escape-hardening:I-2]]:** a `revisit_by` in the past is accepted, and the doctor then reports `revisit_due` the same day. This needs the operator's ruling.
+- **[[test-escape-hardening:I-3]]:** nothing can change `valid`, `tags`, `title` or `entry_kind`.
 - **M-4:** `Display` texts should name the remedy. **M-5:** a blank body should become `None`. **M-6:** tags normalisation. **M-7:** an archived entry that is reopened gives `NonTerminalArchived`.
 - Cosmetic, not fixed: missing blank lines in `write.rs`, `NewEntry` has no `Debug`, `set_date` should be private, the `mod.rs` doc does not mention writing, and `write/tests.rs` is 778 lines.
 

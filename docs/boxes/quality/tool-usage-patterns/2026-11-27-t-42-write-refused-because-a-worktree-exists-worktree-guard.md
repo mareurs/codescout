@@ -18,7 +18,7 @@ status_since: 2026-11-27
 - Refused paths: 155 relative, 16 absolute inside the active root, 30 inside a linked worktree.
 - The guard fires in every session of this checkout: it lists about 30 worktrees.
 
-**Not measured:** how many of the 39 worktree pins corrected a real mistake; writes that now land in the main checkout when the agent meant a worktree and the path parses either way (BUG-050 class); the price of one turn.
+**Not measured:** how many of the 39 worktree pins corrected a real mistake; writes that now land in the main checkout when the agent meant a worktree and the path parses either way ([[todo-tool-misbehaviors:BUG-050]] class); the price of one turn.
 
 **Lenient design taken:** a write without `workspace=` lands in the active project and the answer carries `wrote_to`; `workspace=` (in every tool schema) and `activate` stay.
 

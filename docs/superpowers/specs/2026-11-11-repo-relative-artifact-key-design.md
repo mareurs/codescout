@@ -458,3 +458,7 @@ Designer's calls, open to correction:
 
 Superseded by v4: the internal ULID, `.codescout/aliases.tsv`, the normalization layer, the
 collision tolerance, the rebind-by-key rules, and the legacy-id alias map (all v3).
+
+## Relations
+
+**Supersedes:** [[artifact-identity-refactor]]

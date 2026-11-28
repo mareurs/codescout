@@ -76,10 +76,10 @@ These cover the pure function. The wiring in `SemanticSearch::call` has no unit 
 2. Done 2026-10-29: an auto-discovered member is keyed by its directory name, equal to its id, so it is not affected.
 3. Done 2026-10-29: the replica script on the rebuilt binary (see Evidence, after the fix).
 4. Done 2026-10-29: the empty-result hint (see Fix and Tests added). Not covered by a test: the async wiring.
-5. Gate run 2026-10-29 on b358e9aab: only the two OP-2 failures, not mine (see the `unverified:` line). Close or archive after 3 and a clean-tree gate, with the fix SHA and its patch-id.
+5. Gate run 2026-10-29 on b358e9aab: only the two [[operator-rules:OP-2]] failures, not mine (see the `unverified:` line). Close or archive after 3 and a clean-tree gate, with the fix SHA and its patch-id.
 
 
-**Re-verified and closed 2026-10-30 on a clean worktree** (branch worktree-agent-a3aee1a8919a0949f, fast-forwarded to experiments 573825fb7, which contains b358e9aab). `ActiveProject.member_id` (src/agent/mod.rs:488), its set in `activate_within_workspace` (:1903-1948) and its reapply in `reload_config_from_disk` (:533) are present, and the `declared_member_tests` / `empty_result_scope_hint` tests ran green (targeted run, 112 passed together with `tools::memory`), and the full gate was green on this tree, so the two OP-2 failures were the peer's uncommitted files. Fix b358e9aab, patch-id `5baf23783161b647444ee3326be8d59e00d12377`. Not archived: no `doc(move)` run from the worktree.
+**Re-verified and closed 2026-10-30 on a clean worktree** (branch worktree-agent-a3aee1a8919a0949f, fast-forwarded to experiments 573825fb7, which contains b358e9aab). `ActiveProject.member_id` (src/agent/mod.rs:488), its set in `activate_within_workspace` (:1903-1948) and its reapply in `reload_config_from_disk` (:533) are present, and the `declared_member_tests` / `empty_result_scope_hint` tests ran green (targeted run, 112 passed together with `tools::memory`), and the full gate was green on this tree, so the two [[operator-rules:OP-2]] failures were the peer's uncommitted files. Fix b358e9aab, patch-id `5baf23783161b647444ee3326be8d59e00d12377`. Not archived: no `doc(move)` run from the worktree.
 
 ## References
 - docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md (Evidence 7)

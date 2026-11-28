@@ -22,7 +22,7 @@ Written 2026-11-13 for a session compaction. The SDD ledger (`progress.md`) live
 - Plan: `docs/superpowers/plans/2026-11-12-artifact-identity-plan-c1-dual-write-entries-and-sidecars.md` (10 tasks, two independent Opus reviews before execution, 30 plan rulings C1-R1..R30). It is now on `experiments`.
 - Execution method: subagent-driven development. Implementer Sonnet at higher effort, reviewer Opus per task, scoped Opus re-review per fix round, one whole-branch Opus review with one fix wave. The controller never fixed code.
 - Final gate (tree untouched, merged HEAD `7db510676`): nextest 9919/9919 lean, 10013/10013 default, python 1836 passed, FMT, CLIPPY, LEAN and DEFAULT all exit 0.
-- Whole-branch review: "Yes after fixes". The one Important finding I-1 (a digit-leading key segment in `rekey_prefix`) was fixed in `b146e18a3`. A scoped re-review confirmed each new test catches its own mutation.
+- Whole-branch review: "Yes after fixes". The one Important finding [[test-escape-hardening:I-1]] (a digit-leading key segment in `rekey_prefix`) was fixed in `b146e18a3`. A scoped re-review confirmed each new test catches its own mutation.
 - User decision on record: "go" was read as approval of the plan and of C1-R9 (refuse params `append_entry` from a worktree). Tasks 4 and 5 assume the refusal.
 
 ## Task status
@@ -41,7 +41,7 @@ All 10 tasks are complete and reviewed. Fix rounds: T1 2, T2 1, T3 3, T4 2, T5 1
 | 8 prose path writes cites | 370117699 |
 | 9 `rekey_prefix` moves own citations, refuses while others cite | 540cafe09, 921ccf134 (guard on preceding `/`) |
 | 10 CLI write lock for 8 commands | 3ea7a1dc4 |
-| final fix wave (I-1) | b146e18a3 |
+| final fix wave ([[test-escape-hardening:I-1]]) | b146e18a3 |
 
 Budget that binds every later plan: `TOOL_SURFACE_CHAR_BUDGET` is exactly 57_664 (headroom 0). Guide ceilings: `WRITE_CEILING_APPEND_ENTRY` 5,394+128, UPDATE_ENTRY 4,104+128, LINK 1,315+128, `MAX_DECLARED_SECTION_BYTES` 2,500.
 

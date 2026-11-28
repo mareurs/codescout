@@ -70,9 +70,9 @@ Mutation probe: restoring the old focused-name lookup in the delete arm turned t
 ## Resume
 
 Closed 2026-10-31.
-1. Clean-tree gate: done. `./scripts/gate.sh` in a throwaway worktree at `dd4737085` (experiments): PYTHON_LIGHT=0, FMT=0, CLIPPY=0, LEAN=0, DEFAULT=0, FMT_STATE=passed. The two OP-2 failures seen on the combined tree are gone once the peer's retirement of OP-2 is committed. The gate does not cover the heavy Python suites, server-stack, librarian code under LEAN, or the two ONNX weight tests; CI covers those.
+1. Clean-tree gate: done. `./scripts/gate.sh` in a throwaway worktree at `dd4737085` (experiments): PYTHON_LIGHT=0, FMT=0, CLIPPY=0, LEAN=0, DEFAULT=0, FMT_STATE=passed. The two [[operator-rules:OP-2]] failures seen on the combined tree are gone once the peer's retirement of [[operator-rules:OP-2]] is committed. The gate does not cover the heavy Python suites, server-stack, librarian code under LEAN, or the two ONNX weight tests; CI covers those.
 2. Live check: done 2026-10-30 on a live server, on the shared store, not an isolated one: write, named recall, unscoped recall and delete with `project_id="codescout-embed"` behaved as fixed.
-3. Remaining cases: `docs/issues/2026-10-31-memory-project-id-residuals-forget-ignores-it-and-two-key-cases-are-unobserved.md` (id c351f4a6969588c7).
+3. Remaining cases: `docs/issues/2026-10-31-memory-project-id-residuals-forget-ignores-it-and-two-key-cases-are-unobserved.md` (id [[2026-10-31-memory-project-id-residuals-forget-ignores-it-and-two-key-cases-are-unobserved]]).
 
 ## References
 - docs/issues/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md (the same id-versus-key theme; its fix made a member's `config.project.name` equal its workspace id, which hides this mismatch only when the member is focused)

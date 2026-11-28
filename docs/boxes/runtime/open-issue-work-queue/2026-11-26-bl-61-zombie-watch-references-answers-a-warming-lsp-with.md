@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** ZOMBIE WATCH: `references` answers a warming LSP with `symbol not found`
 **Status:** done-archived
 **Status note:** **done-archived** 2026-09-24 — bug is `fixed` + archived. The trigger fired twice on 09-24; the cause was measured as rust-analyzer's successful `null` during a crate-graph swap, read as no symbols. Fixed in `e26da0b2`, patch-id `65ab673b…`.
-**Bug:** 7bdeb054a5ab2f46
+**Bug:** [[2026-08-27-references-symbol-not-found-while-lsp-warms]]
 **Phase:** 3
 
 ### BL-61 — ZOMBIE WATCH: `references` answers a warming LSP with `symbol not found`

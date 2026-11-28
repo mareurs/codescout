@@ -17,7 +17,7 @@ entry_high_water_W: 9
 > **Work stream:** reorganize `docs/trackers/` into lifecycle folders (layer 1) and topic or
 > unit folders (layer 2); every ledger becomes one file per entry with issues-style identity
 > (date+slug stem is the key, no sequential number). Brainstorm started 2026-11-11.
-> Measurements: `tracker-hygiene-log` HY-34 (temp/ policy, parked) and HY-35 (why trackers go
+> Measurements: `tracker-hygiene-log` [[tracker-hygiene-log:HY-34]] (temp/ policy, parked) and [[tracker-hygiene-log:HY-35]] (why trackers go
 > stale). Identity layer: `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`
 > (owned by a parallel session).
 >
@@ -133,7 +133,7 @@ entry_high_water_W: 9
 | W-2 | 2026-11-11 | med | measure the repo under the new model with an ignored census test before building tools on it | a migration sized from the estimate of about 76 trackers would have missed 81 flat files plus 261 in subfolders, and the loose temp tracker would surface only at migration time | validated |
 | W-3 | 2026-11-11 | med | measure the ledger before ruling on two spec ambiguities | a 14-day default grace would have made doctor report 69 stale terminal entries on day one against a ledger swept about monthly | validated |
 | W-4 | 2026-11-12 | med | an Opus plan review with the code open, before the first dispatch | a correct implementation would have failed the plan's own first check test, and a behaviour change of an existing check would have shipped unannounced | validated |
-| W-5 | 2026-11-14 | med | a whole-branch Opus review after ten task reviews, with the deferred Minors and the Review Focus in the brief | I-1 would have shipped as a silent skip of the lifecycle route for nested-worktree rows, and I-2 as a lost body edit on `extra:{}` | validated |
+| W-5 | 2026-11-14 | med | a whole-branch Opus review after ten task reviews, with the deferred Minors and the Review Focus in the brief | [[test-escape-hardening:I-1]] would have shipped as a silent skip of the lifecycle route for nested-worktree rows, and [[test-escape-hardening:I-2]] as a lost body edit on `extra:{}` | validated |
 | W-6 | 2026-11-15 | high | an Opus plan review with the code open before the first dispatch, and ranking fixtures whose two dates are set independently | the cap would have hidden the stale entries, three tests would have passed against a sort by `created`, and a huge `stale_after` would have panicked the hook's command | validated |
 | W-7 | 2026-11-17 | med | read the write path, its two callers and its tests before writing a plan against an approved spec | a red pre-existing test with no ruling, and duplicate log items on a same-day re-confirmation | validated |
 | W-8 | 2026-11-17 | high | a per-task Opus review that must name, for each test, the production mutation that turns it red, plus the controller checking each Important claim at the bytes | five defects (non-injective grammar, null log ignored, an unpinned production path, a test that did not pin what it claimed, two tools that bypassed the write path) would have merged behind green suites | validated |
@@ -184,7 +184,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"(codescout:R-1 + codescout:R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 
@@ -325,7 +325,7 @@ Codified so the Index column means the same thing across sessions.
 each `IC-N-<slug>.md` defines its own `## IC-N — <title>` heading (for example
 `IC-3-declared-not-wired.md` line 14). `frictions/index.md` defines all 16 `FR-N` entries as
 headings inside the index (`grep -cE '^#{2,3} FR-[0-9]+ [—–-] '` → 16), and the files beside it
-are evidence files ("Ledger entry: FR-5 in index.md"). Their names carry no `FR-N`, although
+are evidence files ("Ledger entry: [[2026-11-10-symbols-answers-0-matches-as-success-when-the-language:FR-5]] in index.md"). Their names carry no `FR-N`, although
 the index says they live at `FR-N-<slug>.md`.
 
 **Cost:** The identity spec (280e77b90, § Key rule) uses `frictions/FR-3-<slug>.md` as its
@@ -471,10 +471,10 @@ be reshaped after the plan was written.
 
 **Pattern:** After the last task review, one Opus reviewer read the whole branch (21 commits) with the ledger's deferred Minors and the plan's Review Focus. It found two Important issues. Each one lives across tasks, so no task-scoped review could see it.
 
-- I-1: a main-checkout session that updates an entry (or reads a collection table) whose catalog row sits in a nested worktree (`<main>/.worktrees/x/docs/trackers/...`) made the relative path from the first containing root, `place()` returned None, and the update took the generic path silently. It combined Task 9's route with Task 10's route and the write door's `door_root`.
-- I-2: `patch={extra:{}, body_edits:[…]}` on an entry was refused as an empty update. The same patch worked before Task 9. The reviewer also triaged the 30 deferred Minors into fix and park, and ruled on the one the controller flagged.
+- [[test-escape-hardening:I-1]]: a main-checkout session that updates an entry (or reads a collection table) whose catalog row sits in a nested worktree (`<main>/.worktrees/x/docs/trackers/...`) made the relative path from the first containing root, `place()` returned None, and the update took the generic path silently. It combined Task 9's route with Task 10's route and the write door's `door_root`.
+- [[test-escape-hardening:I-2]]: `patch={extra:{}, body_edits:[…]}` on an entry was refused as an empty update. The same patch worked before Task 9. The reviewer also triaged the 30 deferred Minors into fix and park, and ruled on the one the controller flagged.
 
-**Counterfactual:** without the whole-branch pass, I-1 would have shipped as a silent skip of the lifecycle route. It becomes live as soon as Plan D creates entries in worktrees. I-2 would have shipped as a regression for entries: an agent sending an empty `extra` would lose its body edit and read a false message. The fix wave (6 commits, one scoped re-review) cost about 40 minutes.
+**Counterfactual:** without the whole-branch pass, [[test-escape-hardening:I-1]] would have shipped as a silent skip of the lifecycle route. It becomes live as soon as Plan D creates entries in worktrees. [[test-escape-hardening:I-2]] would have shipped as a regression for entries: an agent sending an empty `extra` would lose its body edit and read a false message. The fix wave (6 commits, one scoped re-review) cost about 40 minutes.
 
 **Rests on:** the final review report and the re-review report, both read on 2026-11-14; the fix wave commits `d37c2756b`..`fedc27ccc`.
 
@@ -488,7 +488,7 @@ be reshaped after the plan was written.
 
 **Cost:** no data lost, and no worse than before the branch. It would have become live when Plan D creates entries in worktrees. The fix (`5bfeeee11`) narrows the root with `util::door_root` when the first root does not place but a nearer repository does. Two limits remain: a lifecycle-looking path with no `.git` between the root and the file still takes the generic path, and on Windows the narrowing probably does not apply (same spelling problem; unverified, no test).
 
-**Rests on:** the final review report (I-1), the re-review report (F2 verdict and Minor 3), `src/librarian/tools/mod.rs` `root_and_rel_path` and `util.rs` `door_root`, read on 2026-11-14.
+**Rests on:** the final review report ([[test-escape-hardening:I-1]]), the re-review report (F2 verdict and Minor 3), `src/librarian/tools/mod.rs` `root_and_rel_path` and `util.rs` `door_root`, read on 2026-11-14.
 
 **Fix:** done for the Unix case. The Windows case is parked in the parked-items memory `tracker-lifecycle-parked-items` (§ Parked from tools part 1).
 
@@ -607,7 +607,7 @@ be reshaped after the plan was written.
 
 **Cost:** none that reached the branch, because the task reviewers and the re-reviewers checked the claims. A claim like that, taken at its word, tells the controller a test is load-bearing when it is not.
 
-**Cause (read, not tested):** the brief said "name the mutation"; it did not say "run it and paste the failing line, or write `reasoned, not run`". In the wave-1 brief, where it did say "run REAL mutations for I-1 and I-2", both ran and both were caught.
+**Cause (read, not tested):** the brief said "name the mutation"; it did not say "run it and paste the failing line, or write `reasoned, not run`". In the wave-1 brief, where it did say "run REAL mutations for [[test-escape-hardening:I-1]] and [[test-escape-hardening:I-2]]", both ran and both were caught.
 
 **Rests on:** the reports `task-5-report.md`, `task-6-report.md` and `fix-wave-report.md` of the plan's workspace (removed with the worktree); the re-review of Task 5 (`a71907b87073fb541`) that found the false claim.
 

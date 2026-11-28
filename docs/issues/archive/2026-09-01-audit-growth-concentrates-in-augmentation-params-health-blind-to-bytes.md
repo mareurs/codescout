@@ -18,7 +18,7 @@ Every `append_entry`/`update_entry` rewrites the whole `artifact_augmentation.pa
 sites), and the audit UPDATE trigger stores `json_array(OLD.params, NEW.params)` — both
 copies. With ~25KB params (the spec's own figure), one tracker append writes a ~50KB audit
 row, in a repo that appends constantly. `audit::health` reports `rows` but no bytes, so the
-growth is invisible until the catalog file is large. Found by the T-1 final whole-branch
+growth is invisible until the catalog file is large. Found by the [[codex-pilot-checks-2026-10-13:T-1]] final whole-branch
 review (Opus), Important 3.
 
 ## Symptom (Effect)
@@ -31,18 +31,18 @@ BY seq DESC LIMIT 1` on `~/.local/share/librarian/catalog.db` (note: `length()` 
 CHARACTERS; use `length(CAST(payload AS BLOB))` for bytes — memory `catalog-sql-hazards`).
 
 ## Environment
-codescout experiments @ `10972335` (T-1 audit trail).
+codescout experiments @ `10972335` ([[codex-pilot-checks-2026-10-13:T-1]] audit trail).
 
 ## Root cause
 
 Design-level, not a defect in a single line: whole-blob params rewrites (pre-existing) ×
-full old/new capture on update for changed columns (T-1, by design — `update_diff_expr`
+full old/new capture on update for changed columns ([[codex-pilot-checks-2026-10-13:T-1]], by design — `update_diff_expr`
 emits `[old, new]` pairs, and for `params` the changed column IS the whole blob).
 Inferred from `src/librarian/catalog/audit.rs` `update_diff_expr` + augmentation.rs UPDATE
 sites — **now confirmed by measurement, see Evidence.**
 ## Evidence
 ### Final-review finding
-T-1 whole-branch review (Opus, 2026-09-01), Important 3: "the spec's volume analysis covers
+[[codex-pilot-checks-2026-10-13:T-1]] whole-branch review (Opus, 2026-09-01), Important 3: "the spec's volume analysis covers
 reindex and never reaches this path; retention is manual-only by design, and audit::health
 reports rows but no bytes."
 
@@ -111,4 +111,4 @@ the resulting audit row and the audit table's total via `dbstat` or
 ## References
 - `src/librarian/catalog/audit.rs` (`update_diff_expr`), `src/librarian/tools/audit_log.rs`
 - `docs/trackers/system-retrospective-improvements.md` T-1/T-7
-- T-1 final review, Important 3 (SDD run 2026-09-01)
+- [[codex-pilot-checks-2026-10-13:T-1]] final review, Important 3 (SDD run 2026-09-01)

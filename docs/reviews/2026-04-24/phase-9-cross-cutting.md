@@ -144,4 +144,4 @@ Reviewed all `conn.execute`/`conn.prepare`/`query_map` in `src/usage/db.rs`. All
 
 **Accumulated workarounds:**
 - `src/util/path_security.rs` — **1,500+ lines and growing.** Deny-lists, allow-lists, command parsers, regex source-file detection, `split_outside_quotes`, `check_source_file_access` with HEREDOC handling. The file where threat model accumulates as patches rather than primitives. Mixing path validation + shell command inspection in one module is the smell. **Split into `path_security` (paths) + `shell_security` (commands) before another 500 lines.**
-- `SizeRotatingFile` (BUG-047) in `logging.rs` — clean retrofit forced by an outage, well-tested now. Existence is workaround for upstream `rmcp` bug + original `ResilientStdin` spinning-pending mistake. Wouldn't exist in clean architecture.
+- `SizeRotatingFile` ([[todo-tool-misbehaviors:BUG-047]]) in `logging.rs` — clean retrofit forced by an outage, well-tested now. Existence is workaround for upstream `rmcp` bug + original `ResilientStdin` spinning-pending mistake. Wouldn't exist in clean architecture.

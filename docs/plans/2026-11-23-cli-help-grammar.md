@@ -15,7 +15,7 @@ title: CLI help grammar implementation plan
 
 **Tech Stack:** Rust, clap 4.6 builder API (`find_subcommand`, `is_disable_help_flag_set`, `get_arguments`, `Arg::get_long/get_short/get_action().takes_values()`), serde_json.
 
-**Spec:** `docs/specs/2026-11-23-cli-help-grammar-design.md` (c60eb46a0dad14a6). Session log: `docs/trackers/cli-help-grammar-session-log.md` (F-1, F-2).
+**Spec:** `docs/specs/2026-11-23-cli-help-grammar-design.md` ([[2026-11-23-cli-help-grammar-design]]). Session log: `docs/trackers/cli-help-grammar-session-log.md` (F-1, F-2).
 
 ## Global Constraints
 

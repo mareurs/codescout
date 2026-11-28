@@ -2,7 +2,7 @@
 
 **Date:** 2026-04-20
 **Status:** Design
-**Related bugs:** BUG-030, BUG-031, BUG-034, BUG-037, BUG-044 (open)
+**Related bugs:** BUG-030, [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]], [[2026-03-to-2026-04-tool-misbehaviors:BUG-034]], [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]], BUG-044 (open)
 **Related tool:** `replace_symbol`, `remove_symbol`, `insert_code`
 
 ## Problem
@@ -12,9 +12,9 @@ Five bugs (and counting) trace to the same root: `replace_symbol` / `remove_symb
 | Bug     | Failure mode                                                                                      | Status         |
 |---------|---------------------------------------------------------------------------------------------------|----------------|
 | BUG-030 | `replace_symbol("tests")` on `mod tests` eats preceding `write_message` function body             | Mitigated      |
-| BUG-031 | `replace_symbol` on standalone fn leaves old doc-comment+signature, appends new → duplicate       | Fixed (walk-back) |
-| BUG-034 | Stale LSP data points child `range_start_line` at parent's attribute line → eats module header    | Fixed (parent-start clamp) |
-| BUG-037 | `replace_symbol` on `impl Trait for Type` drops outer `#[async_trait]` attribute                  | Fixed (attr-aware walk-back) |
+| [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]] | `replace_symbol` on standalone fn leaves old doc-comment+signature, appends new → duplicate       | Fixed (walk-back) |
+| [[2026-03-to-2026-04-tool-misbehaviors:BUG-034]] | Stale LSP data points child `range_start_line` at parent's attribute line → eats module header    | Fixed (parent-start clamp) |
+| [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] | `replace_symbol` on `impl Trait for Type` drops outer `#[async_trait]` attribute                  | Fixed (attr-aware walk-back) |
 | BUG-044 | `replace_symbol("impl LeafOp/parse")` replaces entire outer `impl LeafOp` block, dropping `sql`   | Open           |
 
 Each fix so far patched `editing_start_line`. No fix yet clamps `editing_end_line`. BUG-044 indicates the `end` side is now the weakest boundary.
@@ -109,13 +109,13 @@ Replace the current ad-hoc string matches in `editing_start_line` with a small t
 | ruby       | `#`                                            | —                                   |
 | bash       | `#`                                            | —                                   |
 
-(*) Rust's "stop" rule is already implemented correctly in BUG-037's fix. We codify it.
+(*) Rust's "stop" rule is already implemented correctly in [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]]'s fix. We codify it.
 
 Implementation: a `WalkbackPolicy` struct with two `&[&str]` slices, selected by `ast::detect_language(path)` in `editing_start_line`. Tests verify the policy; the core walk-back loop is language-agnostic.
 
 ### 4. `insert_code` parent clamp (BUG-029 / BUG-036 neighborhood)
 
-`insert_code(position="after", symbol="Parent/child")` must land at `min(child.end_line + 1, parent.end_line)`, clamped like `replace_symbol`. `position="before"` at `max(child.start_line, parent.start_line + 1)`. Currently unguarded; the cluster's sibling bugs (BUG-029, BUG-036) suggest the same asymmetric-range problem.
+`insert_code(position="after", symbol="Parent/child")` must land at `min(child.end_line + 1, parent.end_line)`, clamped like `replace_symbol`. `position="before"` at `max(child.start_line, parent.start_line + 1)`. Currently unguarded; the cluster's sibling bugs ([[2026-03-to-2026-04-tool-misbehaviors:BUG-029]], [[2026-03-to-2026-04-tool-misbehaviors:BUG-036]]) suggest the same asymmetric-range problem.
 
 ## Test Matrix
 
@@ -131,11 +131,11 @@ One fixture per cell. Fixtures live under `tests/fixtures/symbol_cluster/<lang>/
 | Case ID | Container             | Target                | Mutation            | Asserts                           | Bug ref |
 |---------|-----------------------|-----------------------|---------------------|-----------------------------------|---------|
 | RS-01   | `impl Type`           | `Type/method_a`       | replace body        | sibling `method_b` intact         | BUG-044 |
-| RS-02   | `impl Trait for Type` | outer                 | replace whole impl  | outer `#[async_trait]` preserved  | BUG-037 |
+| RS-02   | `impl Trait for Type` | outer                 | replace whole impl  | outer `#[async_trait]` preserved  | [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] |
 | RS-03   | `mod tests`           | module                | replace whole mod   | preceding fn body intact          | BUG-030 |
-| RS-04   | `mod tests`           | first child fn        | replace             | `#[cfg(test)] mod tests {` header intact | BUG-034 |
-| RS-05   | `impl Type` + doc     | `Type/m` w/ `///` doc | replace             | no duplicated doc + signature     | BUG-031 |
-| RS-06   | adjacent inherent + trait impls on same Type | trait impl | replace      | inherent impl braces intact       | BUG-037 remaining limitation |
+| RS-04   | `mod tests`           | first child fn        | replace             | `#[cfg(test)] mod tests {` header intact | [[2026-03-to-2026-04-tool-misbehaviors:BUG-034]] |
+| RS-05   | `impl Type` + doc     | `Type/m` w/ `///` doc | replace             | no duplicated doc + signature     | [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]] |
+| RS-06   | adjacent inherent + trait impls on same Type | trait impl | replace      | inherent impl braces intact       | [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] remaining limitation |
 | RS-07   | `trait T { fn default(); }` | `T/default`      | replace             | siblings intact                   | new     |
 | RS-08   | nested mod            | `outer/inner/f`       | replace             | `outer` and `inner` headers intact | new     |
 
@@ -174,7 +174,7 @@ One fixture per cell. Fixtures live under `tests/fixtures/symbol_cluster/<lang>/
 | KT-01   | `class C {`            | `C/m`      | replace        | siblings intact                        | new     |
 | KT-02   | `companion object {`   | `C/Companion/m` | replace   | surrounding `companion object` braces intact | new |
 | KT-03   | `object O {`           | `O/m`      | replace        | siblings intact                        | new     |
-| KT-04   | `class C { /** doc */ fun m …}` | `C/m` | replace | unclosed `/**` regression check (BUG-027 clone) | BUG-027 |
+| KT-04   | `class C { /** doc */ fun m …}` | `C/m` | replace | unclosed `/**` regression check ([[2026-03-to-2026-04-tool-misbehaviors:BUG-027]] clone) | [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]] |
 
 ### Go (gopls)
 
@@ -233,7 +233,7 @@ For languages without a running LSP on CI, add an AST-level test using tree-sitt
 | T4. Sibling-drop post-write guard + rollback + unit tests. | — | 0.5 d |
 | T5. Language-by-language integration tests (RS → TS → PY → JV → KT → GO → CP → CS → RB). Skip cleanly if LSP absent. | — | 2 d |
 | T6. `insert_code` parent clamp (Goal §4). | — | 0.5 d |
-| T7. Update `docs/TODO-tool-misbehaviors.md`: mark BUG-030, BUG-044, BUG-037 remaining limitation as Fixed with link to this spec. Bump `ONBOARDING_VERSION`. | — | 0.25 d |
+| T7. Update `docs/TODO-tool-misbehaviors.md`: mark BUG-030, BUG-044, [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] remaining limitation as Fixed with link to this spec. Bump `ONBOARDING_VERSION`. | — | 0.25 d |
 
 ## Risks
 

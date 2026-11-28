@@ -153,7 +153,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Got (scouted reality):** `LinkRow` at `src/librarian/catalog/links.rs:8-13` is `{src_id, dst_id, rel, created_at}` — no payload column. Nothing in the link surface stores per-edge data.
 
-**Probable cause:** Asserted the field from design convenience without reading the struct this session — the R-19 pattern (checkable fact presented as recommendation without a same-session read).
+**Probable cause:** Asserted the field from design convenience without reading the struct this session — the [[reconnaissance-patterns:R-19]] pattern (checkable fact presented as recommendation without a same-session read).
 
 **Workaround:** Amend the design: keep the bare `worktree_of` link for graph traversal; store the base cursor as a `worktree_fork` **event** on the shadow row (events carry JSON payloads and are already re-pointed atomically by `graft_rows`), or as columns on the new `worktree_registration` table. Recommended: fork event — no schema change to existing tables, survives graft, queryable via `state_at`.
 

@@ -89,7 +89,7 @@ files**; `references(symbol="impl EdgeCache<'a>/new", path=…)` → **12 refere
 which 4 are production and 8 are in `cache.rs` tests. No call site anywhere pairs a
 `usage::db::open_db` connection with the `call_edges` table.
 
-**History — and it falsifies the obvious reading of it.** The natural hypothesis is *"the L-01 split
+**History — and it falsifies the obvious reading of it.** The natural hypothesis is *"the [[2026-05-13-memory-port-to-qdrant-design:L-01]] split
 created the new file and never dropped the old table"*. That is not what happened, and the
 difference is worth recording because the "old" store was never `usage.db`.
 
@@ -101,7 +101,7 @@ difference is worth recording because the "old" store was never `usage.db`.
   DB instead: `src/embed/index.rs::open_db` gained an `apply_schema()` call, and the new
   `Agent::invalidate_call_edges` opened `crate::embed::index::open_db`, i.e.
   `.codescout/embeddings/project.db`.
-- `6ccab48f` (2026-05-13, "L-01 step 7.5") moved the cache out of the embed DB into
+- `6ccab48f` (2026-05-13, "[[2026-05-13-memory-port-to-qdrant-design:L-01]] step 7.5") moved the cache out of the embed DB into
   `.codescout/call_edges.db`. Its message names `embeddings/project.db` as the thing being left
   behind, and so does the surviving doc comment at `cache.rs:34-37`. Neither mentions `usage.db`.
 
@@ -169,7 +169,7 @@ inert in one direction and silently incomplete in the other.
 
 ## Hypotheses tried
 
-1. **Hypothesis:** the L-01 split (`6ccab48f`) moved the cache out of `usage.db` and forgot to drop
+1. **Hypothesis:** the [[2026-05-13-memory-port-to-qdrant-design:L-01]] split (`6ccab48f`) moved the cache out of `usage.db` and forgot to drop
    the table. **Test:** `git log -S 'call_edges.db'`, then read `cache.rs` and `agent/mod.rs` at
    `9053f2ea` and `db4ec198`. **Verdict:** **rejected.** The production store went from *nothing* to
    `embeddings/project.db` (ten minutes after the DDL landed) to `call_edges.db`. `usage.db` was never

@@ -15,7 +15,7 @@ status_since: 2026-11-25
 
 **Valid:** dated 2026-11-21
 
-**Symptom:** none observed. Move 4 of A-52 asked who `.codescout/system-prompt.md` reaches; the audit read the hook that injects it.
+**Symptom:** none observed. Move 4 of [[2026-11-25-a-52-server-instructions-the-line-subagents-inherit-these:A-52]] asked who `.codescout/system-prompt.md` reaches; the audit read the hook that injects it.
 
 **Verified at the bytes:**
 

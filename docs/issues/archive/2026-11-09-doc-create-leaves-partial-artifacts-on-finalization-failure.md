@@ -64,7 +64,7 @@ Reviewed source commit `6377002c1111fc05c7fb708f68341c0f1293e271` has the same s
 
 ## Tests added
 
-failed_slug_finalization_leaves_no_partial_create; failed_augmentation_finalization_leaves_no_partial_create; failed_registration_finalization_leaves_no_partial_create. All three first failed on actual residual rows after the intended SQLite cause. Final fixtures check no residual row/augmentation/registration/directory, preserve an unrelated artifact and retry successfully after removing only the fault trigger. Slug and augmentation each exercise regular/worktree contexts, closing observed M7 survivor (bug-fix-session-log:F-223).
+failed_slug_finalization_leaves_no_partial_create; failed_augmentation_finalization_leaves_no_partial_create; failed_registration_finalization_leaves_no_partial_create. All three first failed on actual residual rows after the intended SQLite cause. Final fixtures check no residual row/augmentation/registration/directory, preserve an unrelated artifact and retry successfully after removing only the fault trigger. Slug and augmentation each exercise regular/worktree contexts, closing observed M7 survivor ([[bug-fix-session-log:F-223]]).
 
 ## Workarounds
 

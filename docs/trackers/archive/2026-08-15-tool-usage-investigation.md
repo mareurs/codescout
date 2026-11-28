@@ -1,5 +1,5 @@
 ---
-id: 58efc17a21d5a651
+id: '58efc17a21d5a651'
 kind: tracker
 status: archived
 title: Tool-Usage Investigation — 2026-08-15 (TU-N)
@@ -13,7 +13,7 @@ tags:
 - baselines
 topic: tool-usage-investigation
 archived_on: 2026-11-24
-expects_augmentation: docs/augmentations/docs-trackers-2026-08-15-tool-usage-investigation.yaml
+expects_augmentation: docs/augmentations/docs-trackers-archive-2026-08-15-tool-usage-investigation.yaml
 ---
 
 > **Prefix:** `TU-N` — a finding from this investigation. Work-stream-scoped, defined here, not a
@@ -53,7 +53,7 @@ Overall error rate by month — improving:
 | ID | Finding | Disposition |
 |---|---|---|
 | TU-1 | The overflow hint's own recommended recovery needs `[*]`, which `json_path` rejects | **filed** — `docs/issues/archive/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md` (`a7da09c6`) |
-| TU-2 | IL1's always-loaded text grants line-range reads without the overlap condition | **fixed** 2026-08-18 (`32b34efa`) — `docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overlap-condition.md` (filed `32984694`, corrected `9746a5f0`). Closed on the **code** half: head-read exemption + extent-ordered hint, which exempt 102 of 103 `start == 1` refusals. The **wording** half was measured as prompt-hamsa A-25 and REFUTED (base 10/10 vs clause 8/10 against a ≤ 1/10 ship bar) and is reverted behind an inverted guard test — so the deficit this row reports is confirmed, but stating the condition does not repair it |
+| TU-2 | IL1's always-loaded text grants line-range reads without the overlap condition | **fixed** 2026-08-18 (`32b34efa`) — `docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overlap-condition.md` (filed `32984694`, corrected `9746a5f0`). Closed on the **code** half: head-read exemption + extent-ordered hint, which exempt 102 of 103 `start == 1` refusals. The **wording** half was measured as prompt-hamsa [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] and REFUTED (base 10/10 vs clause 8/10 against a ≤ 1/10 ship bar) and is reverted behind an inverted guard test — so the deficit this row reports is confirmed, but stating the condition does not repair it |
 | TU-3 | A write-scope denial does not name `approve_write` | **fixed** 2026-08-16 (`fe7732e2`) — `docs/issues/archive/2026-08-15-write-scope-denial-does-not-name-approve-write.md`. Title was wrong: it *did* name `approve_write`, as `approve_write('<dir>')` — a placeholder, in a positional form the tool does not accept |
 | TU-4 | Conditionally-required params are advertised as optional | **fixed** 2026-08-16 (`1a54b5a6`, extended by `6ba720bc`) — `docs/issues/archive/2026-08-15-conditionally-required-params-advertised-optional.md`. Class A only; B and C deliberately deferred |
 | TU-5 | 31% of errors carry no `err_family` — the ranking's own blind spot | **fixed** — taxonomy extended + `BACKFILL_VERSION` bumped. **Headline corrected: 31% was a lifetime figure; live-DB rate was 19.8%, now 2.9%.** See § History |
@@ -182,7 +182,7 @@ the reusable part of this document.
    `_meta` matches there are `body_meta` inside response bodies.
 7. **`input_json` is `--debug`-gated** (`src/usage/mod.rs:85-89`), so the *arguments* of a call are
    not recorded in normal sessions. Every question of the form "what did the agent actually ask
-   for?" is unanswerable from this corpus. That gap is CAP-1 in
+   for?" is unanswerable from this corpus. That gap is [[capability-proposals:CAP-1]] in
    `docs/trackers/capability-proposals.md`.
 
 ## Tool sweep — all tools, 2026-07 onward
@@ -268,7 +268,7 @@ recommendation vindicated by a pass that did not look for it". That is exactly r
 the reason generalises — **these errors carry no `err_family`**, so the family-based
 analysis that found `edit_code.body` and `artifact.patch` was structurally incapable of
 seeing them. A ranking by error family cannot surface a defect whose errors are
-unclassified; it took a per-tool sweep. Kin to R-91 in
+unclassified; it took a per-tool sweep. Kin to [[reconnaissance-patterns:R-91]] in
 `docs/trackers/reconnaissance-patterns.md` — a probe that cannot observe the thing the
 claim is about.
 
@@ -374,7 +374,7 @@ aggregation.
 
 - **TU-5's unclassified head** — extend `normalize_err_family`, then re-rank. Highest value next step.
 - **Latency / timeout profile** — never examined; `latency_ms` and the 2-minute client backgrounding
-  threshold (CAP-3) interact and neither was measured here.
+  threshold ([[capability-proposals:CAP-3]]) interact and neither was measured here.
 - **Overflow pressure** — `overflow_tokens` and per-tool overflow rates were only glanced at
   (`run_command` 706, `symbols` 233, `grep` 179).
 - **`friction_target`** — populated only on friction rows; never aggregated.
@@ -502,7 +502,7 @@ DBs** (`user_version >= 2`). All figures below are live-only, per the rule estab
 120s are. Every other tool is effectively fast (`symbols` p-max 45s across 2,933 calls, one call
 over 30s; nothing else reaches 30s). Overall avg 2.5s, max **25 minutes**.
 
-So CAP-3 is not a general async problem — it is a `run_command` problem, and `run_command`
+So [[capability-proposals:CAP-3]] is not a general async problem — it is a `run_command` problem, and `run_command`
 **already has `run_in_background`**. The interesting question is therefore not adoption but what
 the blocking calls are actually doing:
 
@@ -527,7 +527,7 @@ absence of blocking there is the feature working.
 
 The gap is the other half of the pair: **backgrounding a job creates a need to wait for it, and
 there is no await primitive** — so the wait becomes a *second*, foreground, polling call. That, not
-"background execution," is what CAP-3 should specify. Evidence appended to CAP-3.
+"background execution," is what [[capability-proposals:CAP-3]] should specify. Evidence appended to [[capability-proposals:CAP-3]].
 
 #### Overflow — concentrated on two different axes, which do not agree
 
@@ -567,7 +567,7 @@ ranking surface and should not be turned into one.
 The § *Correction* entry above ended by naming the sound fix and admitting the project did not
 have it: *"gate the backfill on a **fingerprint of the emittable family set** rather than an
 integer … Until then the bump is a convention held by the comment on `BACKFILL_VERSION`, not
-by the suite."* That is now built (BL-4,
+by the suite."* That is now built ([[2026-11-26-bl-4-usage-db-derive-the-backfill-gate-from-the-taxonomy-not:BL-4]],
 `docs/issues/archive/2026-08-16-backfill-gate-not-derived-from-the-taxonomy.md`).
 
 `const BACKFILL_VERSION` is deleted. `PRAGMA user_version` now stores an FNV-1a fingerprint

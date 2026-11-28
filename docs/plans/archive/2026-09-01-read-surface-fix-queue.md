@@ -182,7 +182,7 @@ fixture law.
 
 `heading_miss_meta`'s absent arm drops `err.hint()` while its ambiguous sibling forwards it, so a
 heading typo returns a bare `not found` when the resolver has *already built* the "Available
-headings" list. `cluster/declared-not-wired` (IC-3). Continues this session's read-surface work
+headings" list. `cluster/declared-not-wired` ([[ic-3-declared-not-wired:IC-3]]). Continues this session's read-surface work
 stream directly.
 
 

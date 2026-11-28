@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-7
 **Author:** 571eb3d6
-**Bug:** e5d326668615bbf7
+**Bug:** [[2026-09-24-codex-local-selector-test-set-selection]]
 **Date:** 2026-09-24
 **Fix:** c061be8b (patch-id aeb4cc2d4b059afd53ade49b8c13a18553cba66a)
 **Lesson home:** buddy:data-leakage-snow-pheasant

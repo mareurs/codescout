@@ -24,7 +24,7 @@ Remaining work split out of `docs/issues/archive/2026-09-02-ledger-mining-greps-
 
 `docs/issues/archive/2026-09-02-ledger-mining-greps-under-report-on-a-drifted-field-label.md` (status `mitigated`):
 
-> No regression test — nothing gates the field-label form, so the corpus can drift back the same way tomorrow. Four fields remain genuinely ABSENT (OB-12 Status; OB-13 Plausible-answer property, Vigilance, Status) and were deliberately not authored. The 6 repaired labels were verified by re-running the documented grep; the absent four were not repaired at all.
+> No regression test — nothing gates the field-label form, so the corpus can drift back the same way tomorrow. Four fields remain genuinely ABSENT ([[observer-blindness:OB-12]] Status; [[observer-blindness:OB-13]] Plausible-answer property, Vigilance, Status) and were deliberately not authored. The 6 repaired labels were verified by re-running the documented grep; the absent four were not repaired at all.
 
 ## Fix
 

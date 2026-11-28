@@ -26,7 +26,7 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): session_k
 - **Tests must never call `std::env::set_var`.** Mutating `environ` while other test threads call `getenv` is UB. Inject through `ServerEnv` (`src/server.rs:55-67`) instead. Hard gate, not a style note.
 - **No test may read, write, or GC the developer's real per-user state directory.** Inject `guide_hints_dir` and `servers_dir`; for spawned-binary tests override `XDG_STATE_HOME` on the child.
 - **`cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` must all pass before any task is reported complete.**
-- **Commit with a pathspec** (`git commit -m "..." -- <paths>`). A concurrent session shares this checkout; a bare `git commit -a` sweeps its work. See F-54 in `docs/trackers/archive/bug-fix-session-log.md`.
+- **Commit with a pathspec** (`git commit -m "..." -- <paths>`). A concurrent session shares this checkout; a bare `git commit -a` sweeps its work. See [[bug-fix-session-log:F-54]] in `docs/trackers/archive/bug-fix-session-log.md`.
 - **Two repos.** Tasks 1–5 and 7 land in `codescout`. Task 6 lands in `/home/marius/work/claude/claude-plugins/codescout-companion` — a *separate git repo* with its own commit. Never commit one repo's changes from the other.
 
 ## Rulings made before execution
@@ -595,7 +595,7 @@ look like reasonable refactors, so it needs a guard rather than a comment." -- s
 
 MCP `initialize` runs **before** `SessionStart`, so a hook cannot mint an id the server reads at startup. The server publishes a slot first; the hook writes into it. Keyed by **server pid**, deliberately: a per-project file is what caused the 2026-08-16 attribution bug, and two concurrent windows on one repo would collide again. A pid is a valid rendezvous *within one process lifetime* even though it is useless as durable identity — that distinction is the whole reason this is safe where a PPID-derived key was not.
 
-**Publish ONLY from the MCP server construction path.** Measured on the development host 2026-08-18: 25 codescout processes were alive, two of which (`codescout mux --socket …`) are LSP multiplexers whose parent is another codescout, not the harness. They never serve `get_guide`. If publishing happens in any shared init that `mux` also runs, every mux process mints a `<pid>.json` no hook can ever match — permanent stale entries, indistinguishable from dead servers. `from_parts_with_env` is the correct and only site. Recorded as W-47 in `docs/trackers/archive/bug-fix-session-log.md`.
+**Publish ONLY from the MCP server construction path.** Measured on the development host 2026-08-18: 25 codescout processes were alive, two of which (`codescout mux --socket …`) are LSP multiplexers whose parent is another codescout, not the harness. They never serve `get_guide`. If publishing happens in any shared init that `mux` also runs, every mux process mints a `<pid>.json` no hook can ever match — permanent stale entries, indistinguishable from dead servers. `from_parts_with_env` is the correct and only site. Recorded as [[bug-fix-session-log:W-47]] in `docs/trackers/archive/bug-fix-session-log.md`.
 
 Ancestry, verified live on the same host: server `pid=1844342` had `ppid=2417823`, the `claude` process that also spawns the hook. So `ppid` is the field the hook matches on.
 

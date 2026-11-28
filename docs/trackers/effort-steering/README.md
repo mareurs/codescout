@@ -7,6 +7,7 @@ tags:
 - effort-steering
 - research-index
 topic: effort-steering
+expects_augmentation: docs/augmentations/docs-trackers-effort-steering-README.yaml
 ---
 
 # Effort-steering — archived

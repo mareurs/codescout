@@ -32,7 +32,7 @@ Reproduced on 2026-11-20 by a test that was red before the fix: `worktree_hints_
 
 ## Environment
 
-`experiments` at `93416e385` (worktree `feat/script-runner-20261117`), read on 2026-11-17. Observed by the re-review of the fix for bug 1e665fdadfd8bf4d; it predates that fix.
+`experiments` at `93416e385` (worktree `feat/script-runner-20261117`), read on 2026-11-17. Observed by the re-review of the fix for bug [[2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session]]; it predates that fix.
 
 ## Root cause
 
@@ -61,7 +61,7 @@ N/A.
 
 ## Workarounds
 
-Read these three hints with the twin count in mind in a worktree session. `more_in_scope` is exact after the fix for bug 1e665fdadfd8bf4d.
+Read these three hints with the twin count in mind in a worktree session. `more_in_scope` is exact after the fix for bug [[2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session]].
 
 ## Resume
 
@@ -69,4 +69,4 @@ Write the failing hint test first, beside `worktree_paging_is_exact_when_main_tw
 
 ## References
 
-- Bug 1e665fdadfd8bf4d.
+- Bug [[2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session]].

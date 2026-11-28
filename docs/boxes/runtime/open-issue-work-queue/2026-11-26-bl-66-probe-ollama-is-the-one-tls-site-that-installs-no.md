@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `probe_ollama` is the one TLS construction site in either tree that installs no crypto provider, and its failure is reported as "Ollama is not reachable"
 **Status:** done-archived
 **Status note:** **done, archived** — `1909e5f0`, patch-id `90c1612bcd948c09e0fd373be2e754134bf9a463`. Fourth instance of the root/crate asymmetry, found by enumerating call sites of `install_default_crypto_provider` rather than by pairwise diff — `probe_ollama` has no root twin. **The reproduction falsified three premises of this row.** It **panics** inside `ClientBuilder::build()` rather than returning `Err`, so the "Ollama is not reachable" misreport described here is unreachable code and never prints; the URL scheme is irrelevant, so plain `http://localhost:11434` panics identically; and severity was `low` on an operator-with-TLS theory when in fact **every external consumer aborts at zero configuration**. (a) shipped; (b) dropped, its premise being the false one
-**Bug:** a7af9964a16e8056
+**Bug:** [[2026-08-30-probe-ollama-is-the-one-tls-site-that-installs-no-crypto-provider]]
 **Phase:** 3
 
 ### BL-66 — `probe_ollama` is the one TLS site that installs no crypto provider
@@ -29,7 +29,7 @@ status-error classifier hijack. The audit's other pairs came back clean, and are
 recording as such: the dense transport is now delegated so the pair no longer exists;
 the sparse leg is root-only; `is_https_or_loopback` is duplicated but byte-identical in
 logic, with root's coverage gap closed by `28bb6e8a`; the chunker is delegated; and the
-`read_timeout` port that ET-4 predicted T6 would regress **did** happen, landing both
+`read_timeout` port that [[resume-embedding-transport-stages-1-3:ET-4]] predicted T6 would regress **did** happen, landing both
 bounds in the crate with a comment explaining that neither subsumes the other and a test
 that fails if `.read_timeout()` is removed.
 
@@ -48,10 +48,10 @@ process-globally. That immunity is the *mechanism*, not a mitigation: root's beh
 what hides the gap, so the crate ships it to every external consumer while the one caller
 that would notice is shielded — the same structure as the other two instances.
 
-**It also contradicts ET-4's stated direction.** That entry reads *"root's copy is the one
+**It also contradicts [[resume-embedding-transport-stages-1-3:ET-4]]'s stated direction.** That entry reads *"root's copy is the one
 missing the guard, both times"*, and treats deleting root's duplicate as the remedy. All
 three instances found on 2026-08-30 have the crate as the deficient side, so the drift is
-bidirectional and ET-4's "audit each pair before deleting" caveat is the load-bearing part
+bidirectional and [[resume-embedding-transport-stages-1-3:ET-4]]'s "audit each pair before deleting" caveat is the load-bearing part
 of it rather than a footnote.
 
 **Next (historical — done, see Status; this was the plan before the fix):** run the reproduction (a consumer binary depending only on the crate, no provider

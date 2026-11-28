@@ -235,7 +235,7 @@ How it was found is the part worth keeping: not by a test, but by trying to *wri
 end-to-end verification. Proving the fix live meant writing a multi-line literal the
 natural way, and tracing the scanner over that fixture showed it resetting at the first
 line end. A fix built from a report's reproduction inherits that reproduction's blind
-spots. Logged as F-36 / W-28 / R-48.
+spots. Logged as F-36 / W-28 / [[reconnaissance-patterns:R-48]].
 ## Tests added
 
 Seven, in `src/util/text.rs`'s `tests` module — six with the fix, one with the follow-up. All value-shaped, as the original entry

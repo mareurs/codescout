@@ -102,9 +102,9 @@ Filing only. Add isolated regression cases to `tests/gate-slot.sh` for low headr
 
 ## Related reports
 
-- [Disk-slot idle retention](../../../issues/2026-11-04-gate-disk-slots-have-no-idle-age-bound.md) (`e7442516ad9fa057`, fixed). Commit `d0fac1310` later reduced the default to six hours.
-- [Per-slot size ceiling](../../../issues/archive/2026-09-24-the-gate-pool-bounds-how-many-trees-not-how-big-each-grows.md) (`503fa887ab0ec144`, fixed).
-- [RAM pool overflow](../../../issues/2026-11-19-a-kept-ram-gate-lease-skips-slot-tend-so-no-size-ceiling-bounds-the-slot-and-the-pool-filled-mid-run.md) (`1a6ad4aa9d098477`, mitigated).
+- [[2026-11-04-gate-disk-slots-have-no-idle-age-bound|Disk-slot idle retention]] (`e7442516ad9fa057`, fixed). Commit `d0fac1310` later reduced the default to six hours.
+- [[2026-09-24-the-gate-pool-bounds-how-many-trees-not-how-big-each-grows|Per-slot size ceiling]] (`503fa887ab0ec144`, fixed).
+- [[2026-11-19-a-kept-ram-gate-lease-skips-slot-tend-so-no-size-ceiling-bounds-the-slot-and-the-pool-filled-mid-run|RAM pool overflow]] (`1a6ad4aa9d098477`, mitigated).
 - Related host-level report `db0811b084ccb409` covers reclaim ownership across several classes of experiment artifacts.
 
 ## Resume

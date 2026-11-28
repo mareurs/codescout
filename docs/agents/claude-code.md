@@ -57,10 +57,10 @@ After onboarding, build the semantic search index:
 
 > Run `index_project`.
 
-See [Your First Project](../manual/src/getting-started/first-project.md) for the full walkthrough.
+See [[first-project|Your First Project]] for the full walkthrough.
 ## Workflow Skills
 
-Claude Code handles workflow skills differently from Copilot/Cursor — skills are loaded via the Superpowers plugin system, not manually installed files. No manual skill file installation is needed; skills activate automatically once the companion plugin is set up. See [Superpowers workflow](../manual/src/concepts/superpowers.md) for details.
+Claude Code handles workflow skills differently from Copilot/Cursor — skills are loaded via the Superpowers plugin system, not manually installed files. No manual skill file installation is needed; skills activate automatically once the companion plugin is set up. See [[superpowers|Superpowers workflow]] for details.
 
 ## Routing Plugin (codescout-companion)
 
@@ -122,12 +122,12 @@ The `workspace(activate)` call switches the codescout server's view; subsequent
 tool calls operate against the activated project. Remember to switch back when
 done — leaving a foreign project active leaks state into the next turn.
 
-See [Multi-Project Workspaces](../manual/src/concepts/multi-project-workspace.md).
+See [[multi-project-workspace|Multi-Project Workspaces]].
 ## Day-to-Day Workflow
 
 codescout injects tool guidance automatically into every session via the MCP system prompt. For the full disciplined development workflow, see:
 
-- [Superpowers workflow](../manual/src/concepts/superpowers.md)
+- [[superpowers|Superpowers workflow]]
 - [Tool Reference](../manual/src/tools/overview.md)
 - [Progressive Disclosure](../manual/src/concepts/progressive-disclosure.md)
 

@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-5
 **Author:** 571eb3d6
-**Bug:** c7221fe9ece40e50
+**Bug:** [[2026-09-24-codex-miner-shingle-pair-undercount]]
 **Cluster:** cluster/value-correct-in-a-frame-its-name-does-not-state
 **Date:** 2026-09-24
 **Fix:** a63adc78 (patch-id 2c568203f402597d7f6958b8dd616225a1646772)

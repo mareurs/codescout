@@ -879,7 +879,7 @@ fn flatten_augment_args(args: &Value) -> Result<Value> {
 - [ ] **Step 6: Run green**
 
 Run: `cargo test --lib librarian 2>&1 ; cargo test --test tool_reachability 2>&1`
-Expected: PASS, including the moved A-27 test.
+Expected: PASS, including the moved [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] test.
 
 Mutation: in `flatten_augment_args` drop the `merge` copy — Expected: the round-trip test FAILS (second call is treated as replace and refuses for missing prompt). Restore.
 

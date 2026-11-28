@@ -155,7 +155,7 @@ rather than manual per-round exercises was dispatched 2026-08-25 and is recorded
 ledger's `## CURRENT STATE` under **IN FLIGHT**.
 ## References
 
-- `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md` — R-30 records the
+- `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md` — [[reconnaissance-patterns-archived-entries:R-30]] records the
   auth blocker that surfaced this.
 - `docs/superpowers/plans/2026-08-23-hidden-information-eval.md` § Task 5 — the four gates
   this defect would have corrupted.

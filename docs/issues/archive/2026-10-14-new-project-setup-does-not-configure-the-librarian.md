@@ -109,7 +109,7 @@ Mechanisms 2 and 3 mean a new project can reach a librarian that starts but cann
 ## Evidence
 
 - `docs/manual/src/getting-started/first-project.md` — no librarian step (read in full 2026-10-14).
-- `docs/manual/src/concepts/librarian-embedded.md` — the knobs are documented in a concept page, not in the getting-started flow. The same page still describes the librarian as "opt-in" in its first paragraph and "enabled by default" later, so it contradicts itself (IC-11 candidate; check before fixing).
+- `docs/manual/src/concepts/librarian-embedded.md` — the knobs are documented in a concept page, not in the getting-started flow. The same page still describes the librarian as "opt-in" in its first paragraph and "enabled by default" later, so it contradicts itself ([[ic-11-doc-contradicted-by-code:IC-11]] candidate; check before fixing).
 - This repository's own librarian layout (`docs/issues/_TEMPLATE.md`, `docs/trackers/`, `docs/TAXONOMY.md`, cluster files) was built by hand over time. A new project has no equivalent starting point.
 
 
@@ -181,8 +181,8 @@ Opus whole-branch review of `86dba52d..f61ac4b6`: no Critical, two Important (bo
 Plan only. Nothing is implemented. Options to evaluate, cheapest first:
 
 0. **Smallest first fix:** when `workspace.toml` is absent, create it instead of failing. Replace the `import-codescout` hint at `src/librarian/mod.rs:178` with a command that exists. If the librarian stays disabled, say so where the agent looks (the server `instructions`, or a `doc`/`librarian` stub that returns the reason), not only in an INFO log line.
-    - Creation must be an explicit field on `LibrarianEnv`, true only from `from_env()`. Six tests in `src/server.rs` leave `workspace` unset and would otherwise write into the real home directory (W-151 in `docs/trackers/bug-fix-session-log.md`).
-    - Content: an empty file loads, but classifies no spec, plan, ADR, audit, handoff, runbook, ROADMAP or manual page (measured in Evidence; F-195). Decision needed: write the nine rules into the created file, or move them into `DEFAULT_RULES_TOML` (`src/librarian/classify.rs:66-130`) so every project gets them with no file.
+    - Creation must be an explicit field on `LibrarianEnv`, true only from `from_env()`. Six tests in `src/server.rs` leave `workspace` unset and would otherwise write into the real home directory ([[bug-fix-session-log:W-151]] in `docs/trackers/bug-fix-session-log.md`).
+    - Content: an empty file loads, but classifies no spec, plan, ADR, audit, handoff, runbook, ROADMAP or manual page (measured in Evidence; [[bug-fix-session-log:F-195]]). Decision needed: write the nine rules into the created file, or move them into `DEFAULT_RULES_TOML` (`src/librarian/classify.rs:66-130`) so every project gets them with no file.
     - Two files are called `workspace.toml`: the global `~/.config/librarian/workspace.toml` and the project-local `.codescout/workspace.toml` that `doctor` reads (`src/librarian/tools/doctor.rs:2801`). The created file's header comment and the error text must name which one.
 1. Add a librarian step to `first-project.md` and to the onboarding output. It lists the knobs above with the defaults, and says which ones a new project must set.
 2. Make `onboarding` detect and write the librarian settings. It writes `[librarian]` defaults to `project.toml`, checks the embedder, and runs the first `librarian(action="reindex")`.

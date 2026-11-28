@@ -140,7 +140,7 @@ is the fully silent case. Row 1 needs no repair and a fix must not add noise the
 which is a fifth axis alongside coordinate space, unit, citation form and scope word. `UNKNOWN`
 is exactly right in the since-last-commit frame and exactly recoverable (`--all`, or running
 before you commit); the word means *epistemic uncertainty* and the computation means *an empty
-window*. IC-24's blind party holds here without adjustment: the producer is the party for whom
+window*. [[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]]'s blind party holds here without adjustment: the producer is the party for whom
 "no writes in window" and "unknown owner" coincide, and re-running the tool returns the same
 correct value.
 
@@ -149,7 +149,7 @@ correct value.
 population is right; only the report of them is short. **And stated because the fit should be
 contestable rather than asserted:** a reader who thinks the naming half is incidental and the
 branch asymmetry is the whole defect would file this under a class about a fix applied at one
-of N sites, and that reading is defensible. It is IC-24 here because the asymmetry is only
+of N sites, and that reading is defensible. It is [[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]] here because the asymmetry is only
 expensive *through* the word — a reader who knew the window would not be misled by the missing
 line.
 

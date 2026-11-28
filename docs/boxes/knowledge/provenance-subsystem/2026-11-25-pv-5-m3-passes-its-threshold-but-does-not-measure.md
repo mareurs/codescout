@@ -16,7 +16,7 @@ status_since: 2026-11-25
 **Title:** M3 passes its threshold but does not measure confabulation — premise void
 **Detail:** Structural: a token only counts as a reference if it RESOLVES in the repo symbol index, so invented symbols never enter the numerator. M3 measures references to real repo entities absent from context — a recall metric, not a hallucination metric. Round 4 sharpens the recall reading: with composition-aware matching the corpus-wide median falls from 18.7% to 6.2% (IDF-weighted 6.5%), and the residual is almost entirely SYMBOL-shaped — path-unsourced median is 0.0%, symbol-unsourced 8.6%. So the metric now cleanly measures one thing: symbol references the agent produced without a matching source in context. That is a coherent quantity; it is simply not confabulation.
 **Evidence:** round4.json; RESULTS.md 3
-**Gated on:** PV-12
+**Gated on:** [[provenance-subsystem-recovered-entries:PV-12]]
 
 ### PV-5 — M3 passes its threshold but does not measure confabulation
 
@@ -36,4 +36,4 @@ not by invented symbols.
 **Consequence for the kill condition:** *"M3 > 40% → confabulation detection is
 noise"* was neither confirmed nor refuted. **It was not tested.** Measuring
 confabulation needs a different instrument and a ground-truth labelling pass
-(PV-12).
+([[provenance-subsystem-recovered-entries:PV-12]]).

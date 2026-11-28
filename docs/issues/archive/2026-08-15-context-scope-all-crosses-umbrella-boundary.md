@@ -33,7 +33,7 @@ explicitly asked for `all` is the point of it.
 
 What this investigation leaves behind is not this behaviour but two things it
 uncovered on the way: the `find` / `workspace_state_at` prologue duplication
-(SD-10 in `docs/trackers/archive/structural-debt-refactor.md`) and an un-deduplicated
+([[structural-debt-refactor:SD-10]] in `docs/trackers/archive/structural-debt-refactor.md`) and an un-deduplicated
 worktree overlay, which has its own file —
 `docs/issues/archive/2026-08-15-context-and-state-at-never-dedup-the-worktree-overlay.md`.
 
@@ -179,7 +179,7 @@ cross-project hit is noise. `context` taking `all` literally is appropriate to a
 usual. Both are correct for what they are; what was missing was any statement
 that this was a choice.
 
-So two pieces of work survive the decision — tracked on SD-10, not here:
+So two pieces of work survive the decision — tracked on [[structural-debt-refactor:SD-10]], not here:
 
 1. **Make the divergence explicit at the call site.** When the prologue is
    extracted, give it a policy parameter (e.g. `UmbrellaPolicy::Require` for
@@ -202,13 +202,13 @@ N/A — nothing to work around. A caller who wants the narrower pool can pass
 `artifact(action="find", scope="all")` would have given.
 ## Resume
 
-N/A — closed. Follow-up lives in two places: SD-10 in
+N/A — closed. Follow-up lives in two places: [[structural-debt-refactor:SD-10]] in
 `docs/trackers/archive/structural-debt-refactor.md` (extract the prologue with an
 explicit umbrella policy; add the `context`-literal-`all` test), and
 `docs/issues/archive/2026-08-15-context-and-state-at-never-dedup-the-worktree-overlay.md`
 for the one finding this decision does not settle.
 ## References
 
-- `docs/trackers/archive/structural-debt-refactor.md` — SD-3, whose "read the other three
+- `docs/trackers/archive/structural-debt-refactor.md` — [[structural-debt-refactor:SD-3]], whose "read the other three
   before proposing any extraction" instruction surfaced this.
 - `src/librarian/tools/scope.rs` — `apply_scope` and the `Scope` enum.

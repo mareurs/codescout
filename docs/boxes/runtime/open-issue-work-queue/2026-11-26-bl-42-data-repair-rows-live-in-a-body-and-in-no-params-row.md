@@ -14,11 +14,11 @@ status_since: 2026-11-26
 **Task:** DATA REPAIR: entry rows exist in a tracker body and in no params row, so entry_filter and every params-based query miss them — codescout half is the 6 WIN rows
 **Status:** done
 **Phase:** 2
-**Bug:** 0808a5251625e6db
-**Next:** DONE 2026-08-18. Repaired via artifact_augment(merge=true, params_path=...) built programmatically from the existing 29 rows + the 6 body table rows, verified doctor params_behind_body 2 -> 1 (remaining hit is mirela's SI-59..68, handed off). While diffing body vs params to build the repair, found a SECOND defect on the same tracker: 7 rows (WIN-1, WIN-4, WIN-5, WIN-20, WIN-27, WIN-28, WIN-29) existed in both sides with DIFFERENT content -- WIN-28/WIN-29 held an earlier open/wrong-root-cause snapshot while the body had the later fixed/correct one. Repaired via 7 update_entry calls; re-diffed all 35 rows field-by-field afterward, zero mismatches remain. Filed as its own bug (2a4d51f2e0521468, mitigated) since no doctor check -- params_behind_body included -- detects this class: existing-row content drift, not row absence.
+**Bug:** [[2026-08-18-no-check-detects-a-body-that-has-run-ahead-of-params]]
+**Next:** DONE 2026-08-18. Repaired via artifact_augment(merge=true, params_path=...) built programmatically from the existing 29 rows + the 6 body table rows, verified doctor params_behind_body 2 -> 1 (remaining hit is mirela's SI-59..68, handed off). While diffing body vs params to build the repair, found a SECOND defect on the same tracker: 7 rows (WIN-1, WIN-4, WIN-5, WIN-20, WIN-27, WIN-28, WIN-29) existed in both sides with DIFFERENT content -- WIN-28/WIN-29 held an earlier open/wrong-root-cause snapshot while the body had the later fixed/correct one. Repaired via 7 update_entry calls; re-diffed all 35 rows field-by-field afterward, zero mismatches remain. Filed as its own bug ([[2026-08-18-no-check-detects-a-params-row-stale-relative-to-its-body]], mitigated) since no doctor check -- params_behind_body included -- detects this class: existing-row content drift, not row absence.
 
 ### BL-42 — DATA REPAIR: rows live in a body and in no params row, so params-based queries miss them
-**open, scoped to codescout 2026-08-18.** Surfaced by BL-40's `params_behind_body` on its first live run, so this is the fix proving itself rather than fresh breakage.
+**open, scoped to codescout 2026-08-18.** Surfaced by [[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]]'s `params_behind_body` on its first live run, so this is the fix proving itself rather than fresh breakage.
 
 **Ours:** `windows-platform-support.md` WIN-30, WIN-32..WIN-36 (6 of 35). Left stale on purpose at an earlier session close so the new check had something true to find; that duty is discharged.
 
@@ -29,7 +29,7 @@ status_since: 2026-11-26
 
 Verify: `doctor` `params_behind_body` 2 → 1.
 
-**Handed off:** `mirela/backend-kotlin/docs/trackers/solver-invariants.md` SI-59..SI-68 (10 of 68) — never reported by any surface before BL-40. Same two corrections apply to it. Recorded here only so the finding is not lost with this queue's scope change; it will be solved in that repo.
+**Handed off:** `mirela/backend-kotlin/docs/trackers/solver-invariants.md` SI-59..SI-68 (10 of 68) — never reported by any surface before [[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]]. Same two corrections apply to it. Recorded here only so the finding is not lost with this queue's scope change; it will be solved in that repo.
 
 **Codescout half DONE 2026-08-18.** Built the full 35-row array programmatically — the existing 29 read back from `params`, the 6 missing rows parsed mechanically from the body's own `## Issue index` table (never hand-retyped) — and wrote it via `artifact_augment(merge=true, params_path=...)`. Verified `doctor` `params_behind_body` 2 → 1; the remaining hit is mirela's, per the handoff above.
 

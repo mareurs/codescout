@@ -1031,7 +1031,7 @@ If condition 1 fails, the agent labels are not admitted and Stage 2's mined rout
 
 **The review:** `docs/research/2026-09-25-codex-stage2-freeze-review.md`, at `d643c001`. It confirmed the hashes, the row targets and labels against their sources, the quarantine, and the top-up and re-audit selections. It found no source-group or 8-token overlap between train and the other sets.
 
-**One defect, verified by reproduction:** `docs/issues/archive/2026-09-25-codex-freeze-positive-count-guard.md`, class IC-24.
+**One defect, verified by reproduction:** `docs/issues/archive/2026-09-25-codex-freeze-positive-count-guard.md`, class [[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]].
 
 - **What was wrong:** the freeze's assertion compared train-fold positive **items**, counted before rows are built, with `trainable.json`. This section described it as verifying frozen positive **rows**.
 - **The reproduction:** a probe that removed every positive train row in memory still exited 0, with **0** train positives written.
@@ -1202,7 +1202,7 @@ Run from commit `2a600b5d` on the RTX A5000. Transcripts and every row's probabi
 
 **What it confirmed offline:** the saved losses and thresholds reproduce; L1's gate is 1/8 and L2's is 3/8; and even at a flat 0.5 threshold both arms fire on all five clean texts. It also confirmed that the freeze correction fixes the reported defect. **Stopping the route stands.**
 
-**One defect, fixed:** `docs/issues/archive/2026-09-25-codex-freeze-tests-after-main.md`, class IC-3.
+**One defect, fixed:** `docs/issues/archive/2026-09-25-codex-freeze-tests-after-main.md`, class [[ic-3-declared-not-wired:IC-3]].
 - `tests/test_stage2_synthetic.py` defined the five `FreezeMenuGuard` regressions below its `unittest.main()` guard. So `python3 tests/test_stage2_synthetic.py` ran 16 tests and exited 0.
 - The 21 passes and mutation kills recorded earlier came from pytest discovery, which reaches all 21, and they stand.
 - The guard now comes last. A direct run reports 21 tests, and pytest reports 21 passed.

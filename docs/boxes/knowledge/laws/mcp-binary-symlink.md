@@ -33,4 +33,4 @@ Stale processes after a rebuild:
 - A stale server's refusal text (e.g. "do not read or edit it directly") reads as the guard working and hides the staleness.
 - Probe a code path the fix CHANGED, with a fixture that can fail: a file with `id: <16-hex>` and no `entry_prefix` (pre-fix refuses, post-fix reads). A file with no `id:` succeeds in both worlds.
 - Self-check exists only for indexing: `exe_is_deleted()` (`src/retrieval/index_state.rs`) feeds `guard_stale_binary` (`src/retrieval/sync.rs`), which refuses re-indexing. No envelope advisory exists.
-- F-84 in `bug-fix-session-log`.
+- [[bug-fix-session-log:F-84]] in `bug-fix-session-log`.

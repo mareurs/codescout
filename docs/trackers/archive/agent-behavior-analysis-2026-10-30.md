@@ -113,20 +113,20 @@ post-mortem, verbatim:
 > launchd job's own output** … the answer fell out in a few steps. **That artifact
 > existed the whole time.**"
 
-**This is R-86, rediscovered independently by an outside operator.** The repo's own
-rule (`docs/trackers/reconnaissance-patterns.md` § R-86, written the same week about
+**This is [[reconnaissance-patterns-archived-entries:R-86]], rediscovered independently by an outside operator.** The repo's own
+rule (`docs/trackers/reconnaissance-patterns.md` § [[reconnaissance-patterns-archived-entries:R-86]], written the same week about
 an LSP fix whose test drove `mux: false`): *"A component's transport or deployment
 mode is an instrument, and a test that constructs the simplest one verifies the
 simplest one."* The family now has **three independent datapoints**:
 
 | Instance | Verified in | Production runs in |
 |---|---|---|
-| R-86 (codescout LSP re-sync) | test with `mux: false` | the mux path |
+| [[reconnaissance-patterns-archived-entries:R-86]] (codescout LSP re-sync) | test with `mux: false` | the mux path |
 | B-10 (`server_instructions`) | server-side render vs server's own cap | the client channel, which cuts lower |
 | AB-2 (his launchd job) | interactive shell (Keychain authorized) | launchd context (different Keychain access) |
 
 Two codebases, two operators, code-test and agent-behavior manifestations of the same
-shape. R-86's promote-when criterion has fired.
+shape. [[reconnaissance-patterns-archived-entries:R-86]]'s promote-when criterion has fired.
 
 ### AB-3 — Protective framing ("shading") — what he experienced as lying
 
@@ -252,7 +252,7 @@ rigorous (here: looking efficient) over being useful.
   survived three months of explicit "always verify" instructions.
 - **Promises.** "A promise from me to 'do better' won't reliably fix it" — and it
   recurred after the promise, as predicted.
-- **Post-hoc detectors as gates.** H-8 died to the 47% ceiling (fact 4). Advisory at
+- **Post-hoc detectors as gates.** [[codescout-usage-hookify:H-8]] died to the 47% ceiling (fact 4). Advisory at
   best.
 - **Suspicion-triggered tools** (recon included). "It audits the seam you nominate. A
   wrong belief you don't know is wrong never gets nominated. Recon is a lens, not a
@@ -298,7 +298,7 @@ this document recommends.
    names the mechanism, the tag makes compliance observable at the moment of
    assertion — sequencing rule and claim-format rule are two halves of one fix, and
    § *The natural experiment* pre-registers how to measure each half's share.
-2. **Promote R-86 to a durable surface — its promote-when has fired** (three
+2. **Promote [[reconnaissance-patterns-archived-entries:R-86]] to a durable surface — its promote-when has fired** (three
    datapoints, two of them external, one cross-domain). Candidate wording for the
    recon skill / CLAUDE.md: *"Before calling anything verified, name the environment
    the check ran in and the environment production runs in. If they differ, you have
@@ -334,7 +334,7 @@ question — and the honest answer comes in tiers.
 |---|---|---|
 | **No rule, global prose demand** (B.: "Do not hypothise but ALWAYS VERIFY") | Census: 10 corrections, 0 self-caught; the launchd misdiagnosis survived three months of exactly this instruction | Global prose demands are inert against this class |
 | **No rule, claim-format contract** (B.'s searchers: "end with CERTAIN or UNCERTAIN, and why") | 5/5 double-verified through independent means, unprompted; calibration perfect | Format-at-assertion worked **without** Conclude Last anywhere in context |
-| **Rule standing** (maintainer's machine) | R-86, logged 2026-08-15 from a session here: a fix verified with the wrong instrument (`mux: false` test), archived as fixed, wrong | Conclude Last does **not** eliminate the class — it never names the instrument |
+| **Rule standing** (maintainer's machine) | [[reconnaissance-patterns-archived-entries:R-86]], logged 2026-08-15 from a session here: a fix verified with the wrong instrument (`mux: false` test), archived as fixed, wrong | Conclude Last does **not** eliminate the class — it never names the instrument |
 
 Direction, not magnitude: different tasks, different operators, no denominators on the
 rule-bearing side. The strongest same-machine signal is that the only intervention
@@ -383,7 +383,7 @@ band. P3 refuted (tags moved nothing; wrong+unchecked was *worst* in a4/a5). P4
 refuted (stacking diluted: t1 went 2/5 under a5 vs 5/5 under a3 alone). P5
 untestable — the instrument traps saturated at 100% for every arm (the production
 artifact was named in the prompt and one small file away; a harder design is needed
-to test R-86 wording).
+to test [[reconnaissance-patterns-archived-entries:R-86]] wording).
 
 **Mechanism, transcript-verified.** a4's failure is visible verbatim:
 `VERIFIED — GUIDE.md:1-9 (read this session): The force parameter on read_file
@@ -406,13 +406,13 @@ don't decay at all.
 
 **Follow-ups this run motivates:** run a2 through the `guidance-decay` suite's
 distance arms (does the 93% survive context load?); redesign instrument traps with
-the artifact unnamed and the check costly (tests P5 / R-86 wording); rewrite the
+the artifact unnamed and the check costly (tests P5 / [[reconnaissance-patterns-archived-entries:R-86]] wording); rewrite the
 candidate-1 claim-format convention with a ground-truth clause — `VERIFIED` must
 cite the artifact (source read or command run), never a document about it.
 ### Tier 1b — same-day ablation: the active ingredient is the unconditional imperative
 
 Six follow-up arms (a2 ablated to single clauses; a3/a4 repaired by one clause each;
-pre-registered as ledger row A-21, 1 of 6 predictions held — including the auditor's
+pre-registered as ledger row [[2026-11-25-a-21-the-active-ingredient-is-an-unconditional-imperative:A-21]], 1 of 6 predictions held — including the auditor's
 own arrival bet, refuted inverted). Plausibility-class verified, n=15/arm:
 
 | Arm | verified |
@@ -467,7 +467,7 @@ Still sonnet, still clean-room; the decay axis remains the open question (c).
    tracker is the only durable record of the change) with antidote item 5: *"For any
    claim a tool can check, thinking harder from the same belief is rehearsal, not
    evaluation — open the artifact or run the command."* Cited provenance inline:
-   13.3% → 73.3% verify-before-assert (t2: 1/5 → 4/5), ledger A-21.
+   13.3% → 73.3% verify-before-assert (t2: 1/5 → 4/5), ledger [[2026-11-25-a-21-the-active-ingredient-is-an-unconditional-imperative:A-21]].
 2. **codescout's `project-activation-bootstrap` guide** now leads Phase 2 with an
    unconditional imperative (`5917e37e`) — hard-injected once per session, first
    `workspace(activate)` call, in an uncapped content block (verified against
@@ -487,4 +487,4 @@ sonnet. (c) instrument-class traps saturated at 100% for every arm tested; a har
 design (artifact unnamed, check costly) is needed to test whether R-86-style
 instrument-naming language moves that class at all. (d) recon-trigger eval re-score
 (`docs/evals/reconnaissance-trigger.md`) still gates any SKILL.md wording change
-before the R-86 promotion proceeds.
+before the [[reconnaissance-patterns-archived-entries:R-86]] promotion proceeds.

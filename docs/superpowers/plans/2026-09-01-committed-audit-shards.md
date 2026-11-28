@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, rusqlite (bundled SQLite), `fs4` file locking, `serde_json`, existing `librarian` tool dispatch.
 
-**Spec:** `docs/superpowers/specs/2026-09-01-catalog-audit-trail-design.md` — read § *Phase 2*, including its `### Revised 2026-09-01` and `### Settled design` subsections. Phase 1 shipped at `10972335`; the volume prerequisites (SRI-13) shipped at `40ab56f6`.
+**Spec:** `docs/superpowers/specs/2026-09-01-catalog-audit-trail-design.md` — read § *Phase 2*, including its `### Revised 2026-09-01` and `### Settled design` subsections. Phase 1 shipped at `10972335`; the volume prerequisites ([[2026-11-25-sri-13-audit-volume-prerequisites-for-sri-7:SRI-13]]) shipped at `40ab56f6`.
 
 ## Global Constraints
 
@@ -18,7 +18,7 @@
 - **Reindex-churn updates are never exported:** an `update` row whose changed-key set is a subset of `{file_mtime, file_sha256, updated_at, missing_since}`.
 - **Shard files contain data lines only — no header, no stamp line.** A header would be duplicated by `merge=union` on every same-host branch merge. Coverage is *derived* from the rows present (`min`/`max` `seq` per host).
 - **A malformed shard line is counted and reported, never silently skipped.** Report it as `malformed_lines` in the response.
-- **`filtered_total` and `truncated` must account for shard rows, or state that they do not.** A merged query whose total silently reflects only the local table is an IC-13 committed inside the feature that exists to prevent IC-13.
+- **`filtered_total` and `truncated` must account for shard rows, or state that they do not.** A merged query whose total silently reflects only the local table is an [[ic-13-capped-result-presented-as-complete:IC-13]] committed inside the feature that exists to prevent [[ic-13-capped-result-presented-as-complete:IC-13]].
 - **Export never fails a caller.** Folded into `reindex`, it is best-effort: log a warning, return the error in the envelope, never abort the reindex.
 - **Host id is resolved once and persisted** in `catalog_meta['audit_host_id']`. Never re-derive it per call.
 - **Epoch-ms UTC** for every timestamp; label the unit in every response carrying one.
@@ -1331,6 +1331,6 @@ git commit -m "test(librarian): cross-machine shard read, end to end" -- tests/a
 
 **Deliberately deferred.** `merge_worktree` fold-in — the spec names it beside `reindex`, but a worktree session already refuses ledger-id allocation on the same grounds, and folding an export into it needs a decision about which catalog's watermark advances. Out of scope; note it in the tracker when Task 5 lands rather than guessing here.
 
-**The riskiest task is 3, not 2.** Export is a straight-line append; the read path has the dedup, the window pruning, and the totals arithmetic that the spec itself flags as this feature's own IC-13 trap. Review it with that lens.
+**The riskiest task is 3, not 2.** Export is a straight-line append; the read path has the dedup, the window pruning, and the totals arithmetic that the spec itself flags as this feature's own [[ic-13-capped-result-presented-as-complete:IC-13]] trap. Review it with that lens.
 
 **Known monotonicity traps in these tests.** `a_foreign_hosts_rows_are_read_back` is satisfied by a reader that returns *too much*, so it is paired with `our_own_hosts_shard_is_not_read_back` and `duplicate_host_seq_pairs_collapse_to_one_row`. `a_since_window_skips_whole_files_by_name` asserts `files_read == 1` rather than only checking the row count, because a reader that opens every file and filters per-line would satisfy a row-count assertion while losing the property that makes this affordable.

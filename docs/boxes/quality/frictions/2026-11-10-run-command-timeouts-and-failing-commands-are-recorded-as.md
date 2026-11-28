@@ -32,7 +32,7 @@ tool: run_command
 
 **Readers.** `command_exit` and `command_timed_out` appear only in `src/usage/`, `scripts/friction-probe.py` and one test of `run_command`; a search of `../claude-plugins` found none, so the codescout pika does not read them. The `analyze-usage` skill (`.claude/skills/analyze-usage/SKILL.md`, in this repo) does not read them; the first search skipped `.claude/` as a hidden path. The skill points to `scripts/friction-probe.py` for failing commands. The probe's `command_failures` section reads the columns and, since 2026-11-21, names the cause of each success row that has no exit (`no_exit_by_cause`: background start, `pending_ack` refusal, older build, input or output not recorded); a test in `tests/test_friction_probe.py` pins it. `status` stays `open`: rule 4 asks for a `scripts/friction-probe.py` re-measurement with the commit SHA before `fixed-verified`.
 
-**Detail:** [run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md](../../../trackers/frictions/run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md)
+**Detail:** [[run-command-timeouts-and-nonzero-exits-are-recorded-as-success]]
 
 **Index row:** | FR-2 | 2026-11-11 | high | silent-failure | run_command | open | **`run_command` timeouts and failing commands are recorded as `success`** — the probe cannot see them |
 

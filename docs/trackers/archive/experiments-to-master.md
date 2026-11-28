@@ -237,7 +237,7 @@ See promotion plan: `docs/superpowers/plans/2026-04-21-experiments-to-master.md`
 - Filter AST + SQL compiler (and/or/not, all field ops)
 - Frontmatter parser + `update_in_place` round-trip
 - Classification rules (TOML → globset)
-- Indexer: repo walker + classify + upsert + SHA shortcut (BUG-046 fixed)
+- Indexer: repo walker + classify + upsert + SHA shortcut ([[2026-03-to-2026-04-tool-misbehaviors:BUG-046]] fixed)
 - sqlite-vec embedding + KNN search with cascade delete trigger
 - Read tools: `artifact_get`, `artifact_find`, `artifact_list_by_kind`, `artifact_links`, `artifact_graph`, `librarian_context`
 - Write tools: `artifact_create`, `artifact_update`, `artifact_link`, `artifact_observe`
@@ -246,8 +246,8 @@ See promotion plan: `docs/superpowers/plans/2026-04-21-experiments-to-master.md`
 - POSIX path normalisation + orphan repo cleanup
 - Path-traversal guard on `artifact_create`
 - `artifact_get` kind-aware previews: spec (headings+summary), plan (checklist progress), memory (observations), default (first paragraph)
-- BUG-045: vec0 upsert via DELETE+INSERT
-- BUG-046: classify-before-SHA-check fix
+- [[2026-03-to-2026-04-tool-misbehaviors:BUG-045]]: vec0 upsert via DELETE+INSERT
+- [[2026-03-to-2026-04-tool-misbehaviors:BUG-046]]: classify-before-SHA-check fix
 - MCP subprocess integration test
 - Server instructions (`server_instructions.md`)
 

@@ -84,7 +84,7 @@ Called `edit_markdown(path, heading="## File Map", action="replace", content=<ne
 
 **Related:** BUG-035 (`compute_section_end` ignores fenced code blocks) — same `compute_section_end` function responsible for both.
 
-**Fix (2026-04-18):** `EditMarkdown::call` now runs a pre-flight guard on `action="replace"`. If the target section contains any deeper-level sub-headings, the call is rejected with a `RecoverableError` naming every would-be-wiped heading and the `include_subsections: true` opt-in. `perform_section_edit` semantics unchanged — the guard lives at the tool layer, so the underlying CommonMark behaviour (level-3 is child of level-2) is preserved for explicit opt-in. New schema field: `include_subsections`. Regression tests: `find_consumed_subsections_*` + `bug043_edit_markdown_replace_*`.### BUG-021 — `edit_file`: parallel calls cause partial state + MCP server "crash"
+**Fix (2026-04-18):** `EditMarkdown::call` now runs a pre-flight guard on `action="replace"`. If the target section contains any deeper-level sub-headings, the call is rejected with a `RecoverableError` naming every would-be-wiped heading and the `include_subsections: true` opt-in. `perform_section_edit` semantics unchanged — the guard lives at the tool layer, so the underlying CommonMark behaviour (level-3 is child of level-2) is preserved for explicit opt-in. New schema field: `include_subsections`. Regression tests: `find_consumed_subsections_*` + `bug043_edit_markdown_replace_*`.### [[todo-tool-misbehaviors:BUG-021]] — `edit_file`: parallel calls cause partial state + MCP server "crash"
 
 **Date:** 2026-03-03
 **Severity:** High — leaves files in inconsistent partial state; server exit requires `/mcp` restart

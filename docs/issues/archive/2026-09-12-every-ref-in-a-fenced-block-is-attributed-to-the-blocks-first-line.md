@@ -217,15 +217,15 @@ severity. An untested hypothesis that would dissolve the symptom was recorded *b
 symptom without gating it.
 
 **Cluster: the `IC-6` tag is a MISFIT and is retained only pending adjudication.** It was
-assigned on the falsified backtick diagnosis. IC-6's claim is *"an addressing scheme
+assigned on the falsified backtick diagnosis. [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s claim is *"an addressing scheme
 interprets every token in its namespace and provides no way to write one literally, or to
 disambiguate two that collide — the defect is the input it makes unrepresentable."* Nothing
 here is unrepresentable: line numbers are an adequate address space, and the fix added
-neither an escape nor a disambiguator, which is IC-6's remedy test in practice. `IC-21`
+neither an escape nor a disambiguator, which is [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s remedy test in practice. `IC-21`
 (instrument reports a count where magnitude decides) and `IC-13` (a capped result presented
 as complete) were checked against their claims and fail too. The tag is left in place
 because "exactly one reserved tag" is a documented invariant and withdrawing without a
-destination breaks it; the argument is recorded here and on IC-6's `**Members:**` line so a
+destination breaks it; the argument is recorded here and on [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s `**Members:**` line so a
 reader arriving by query meets it immediately rather than counting this as a member.
 ## References
 

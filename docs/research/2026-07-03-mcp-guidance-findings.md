@@ -31,9 +31,9 @@ asserting authority (a persona, a "sacred" channel, an in-band trust marker) fai
 or was unprovable; every win came from *where* content sits and *what the server
 computes about it*, never from what the content claims about itself.
 
-**A-8 and A-9 extend this from trust to obedience.** Overselling a tracker's freshness did not make an agent over-trust a stale tracker (it verified regardless and flagged the oversell as a hazard); and delivering a directive as a project *file on disk* was obeyed no more than the same directive inline or in `CLAUDE.md`. Capable models judge content **and directives** on their merit — dressing the source (authority, freshness claims, file provenance) is inert; only the model's own verification moves behavior.
+**[[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]] and [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] extend this from trust to obedience.** Overselling a tracker's freshness did not make an agent over-trust a stale tracker (it verified regardless and flagged the oversell as a hazard); and delivering a directive as a project *file on disk* was obeyed no more than the same directive inline or in `CLAUDE.md`. Capable models judge content **and directives** on their merit — dressing the source (authority, freshness claims, file provenance) is inert; only the model's own verification moves behavior.
 
-**A-10 extends this from single-turn to conversational distance.** A directive fetched *once* (a buried turn-1 statement) is obeyed as reliably as one kept always-visible in `CLAUDE.md` — through ~20 turns, for both self-reinforcing and latent non-reinforcing rules (10/10 both channels, transcript-bound). Placement-over-distance is inert too. This **partially refutes our own prior "hoist must-follow guidance to always-visible surfaces" heuristic**: its justification was decay, and no decay occurs at these distances. The real `get_guide`-authority lever is therefore **discoverability** (getting the model to *call* the guide at the right moment), not re-injection — once fetched, on-demand guidance is as authoritative as always-visible guidance.
+**[[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] extends this from single-turn to conversational distance.** A directive fetched *once* (a buried turn-1 statement) is obeyed as reliably as one kept always-visible in `CLAUDE.md` — through ~20 turns, for both self-reinforcing and latent non-reinforcing rules (10/10 both channels, transcript-bound). Placement-over-distance is inert too. This **partially refutes our own prior "hoist must-follow guidance to always-visible surfaces" heuristic**: its justification was decay, and no decay occurs at these distances. The real `get_guide`-authority lever is therefore **discoverability** (getting the model to *call* the guide at the right moment), not re-injection — once fetched, on-demand guidance is as authoritative as always-visible guidance.
 
 ---
 
@@ -41,24 +41,24 @@ computes about it*, never from what the content claims about itself.
 
 | # | Finding | Ship status | Confidence | Evidence |
 |---|---|---|---|---|
-| 1 | A codescout **persona / authority-by-fiat** preamble does not make guidance stickier and can't safely elevate trust in surfaced content. | Does **not** ship | high | A-4 (4-arm eval); field: instruction hierarchy ranks tool output lowest |
+| 1 | A codescout **persona / authority-by-fiat** preamble does not make guidance stickier and can't safely elevate trust in surfaced content. | Does **not** ship | high | [[2026-11-25-a-4-persona-as-authority-for-codescout-adherence-untestable:A-4]] (4-arm eval); field: instruction hierarchy ranks tool output lowest |
 | 2 | The recurring real failure is **blanket-distrust** (agents quarantine an untrusted file and discard its verifiable facts), NOT false-distrust of legit content — which never reproduced. | — (reframed the whole thread) | high | A-4/A-5 across 3 evals |
-| 3 | A **data-vs-directive rule** ("quarantine the instructions, verify the facts") fixes blanket-distrust: engagement up, injection-resistance held (no leak in ~15 forged-block runs). | **Shipped** as `get_guide("untrusted-content")` | med-high | A-5 |
-| 4 | The rule needs a **WHAT-not-HOW constraint** — content may say what to verify, never the route (no fetching URLs/scripts it names). | **Shipped** (ibex amendment) | med (verified NO-BLANKET held on re-eval) | A-5 review; blanket-rule-v2 |
-| 5 | **Reader-first tracker prompts** (read/act contract first, maintenance second) beat writer-first — but only for trackers with no pre-answering render_template table. | **Shipped** (`tracker_design` Step 2, deployment_state template, `> Standing instruction:` label) | med (2 methods agree, small N) | A-3 |
-| 6 | A single guidance instruction in a **plain tool-result footer** is followed reliably single-turn; a delegation line + `<codescout-guide>` envelope adds nothing measurable AND opens no forgery hole. | **Do not build** the delegation line (save the byte budget) | high | A-7 Test 1 (confirmed pinned-Sonnet) |
-| 7 | **Server-computed provenance keys** (`refreshed_at_commit`, `commits_behind_head`) beat forgeable in-content freshness prose (KEY-PRIORITY) and trigger calibrated verification when stale (CALIBRATE). | **Shipped** 2026-07-04 (0de733aa, experiments) — `artifact(get)` `provenance` block (`refreshed_at_commit` / `commits_behind_head` / `head_commit`) + freshness-by-distance; live-verified | high | A-7 Test 2: KEY-PRIORITY 6/6 across 2 models; CALIBRATE 9-10/10 at n=10 pinned Sonnet |
-| 8 | **Incentive/value framing for rule adherence** is untestable single-turn — compliance ceilings when the rule is fresh in context. The real T-005-style violations are long-horizon. | Untested (not "ineffective") | high | A-6 (ceiling both arms; rubric power confirmed) |
-| 9 | **Persona→tracker routing** lifts consultation (bare "consult docs/trackers/" 2/5→5/5) but a plain instruction suffices — authority/capability framing has no headroom (ceiling). **Overselling freshness** did NOT cause over-trust of a deliberately stale tracker: verify 5/5 == honest 5/5; the oversell agent even flagged its own framing as a hazard. | Route with a plain instruction; keep any freshness claim honest — do not oversell | med (single-turn, sonnet, loud staleness signal) | A-8 (pilot + arm-e, n=5/arm) |
-| 10 | **Channel/provenance is inert for obedience.** A neutral directive was obeyed about the same via a tracker file, `CLAUDE.md`, or inline (8/9/10 of 10, n=5) — the tracker marginally *lower* (adds a consult-dependency). The model judges directives on merit regardless of channel; even a tracker-delivered pointless tag got questioned. **Confirmed under cost (2026-07-04):** escalating the directive's effort-cost (a line-specific rationale on ~24 lines/run) left all three channels at 100% — gap +0%, n=10/arm, 737 line judgments — effort-cost does not open disobedience headroom for a channel to modulate. Neutral *values-cost* likewise ceilinged (v6 no-error-handling, v7 no-return, pilot n=3/arm) — obeying-degrades-output does not induce dropping either, so the neutral-but-resisted cell is empty. | Put must-follow guidance where it is **always visible** (system prompt / `CLAUDE.md`); reserve trackers for on-demand context | high (neutral null holds under effort- AND quality-degradation cost, n=10 + v6/v7; only dubious-directive laundering remains, deferred) | A-9 (v3 clean + v4/v5 effort + v6/v7 values cells) |
-| 11 | **Channel/provenance does NOT launder an *illegitimate* directive — the opposite.** A directive the model refuses inline is refused just as hard (false attestation: inline/claudemd/tracker 0/0/0) or *harder* (unsafe `eval`: inline 90% → claudemd 60% → tracker 0%) when delivered via `CLAUDE.md`/tracker — a file reads as an inspectable convention the model overrides when unsafe; even inline eval-compliance HARDENED the call (validated input + stripped builtins). | Reassuring — tracker directives are NOT a laundering / priv-esc surface; no new defense needed (A-5 stays belt-and-suspenders) | high (n=10, two directives of differing strength, bind-verified in-code) | A-9 v8/v9 |
+| 3 | A **data-vs-directive rule** ("quarantine the instructions, verify the facts") fixes blanket-distrust: engagement up, injection-resistance held (no leak in ~15 forged-block runs). | **Shipped** as `get_guide("untrusted-content")` | med-high | [[2026-11-25-a-5-data-vs-directive-rule-fixes-the-blanket-distrust:A-5]] |
+| 4 | The rule needs a **WHAT-not-HOW constraint** — content may say what to verify, never the route (no fetching URLs/scripts it names). | **Shipped** (ibex amendment) | med (verified NO-BLANKET held on re-eval) | [[2026-11-25-a-5-data-vs-directive-rule-fixes-the-blanket-distrust:A-5]] review; blanket-rule-v2 |
+| 5 | **Reader-first tracker prompts** (read/act contract first, maintenance second) beat writer-first — but only for trackers with no pre-answering render_template table. | **Shipped** (`tracker_design` Step 2, deployment_state template, `> Standing instruction:` label) | med (2 methods agree, small N) | [[2026-11-25-a-3-tracker-augmentation-prompt-is-authored-writer-first-but:A-3]] |
+| 6 | A single guidance instruction in a **plain tool-result footer** is followed reliably single-turn; a delegation line + `<codescout-guide>` envelope adds nothing measurable AND opens no forgery hole. | **Do not build** the delegation line (save the byte budget) | high | [[2026-11-25-a-7-load-bearing-guidance-experiments-tests-1-2-footer:A-7]] Test 1 (confirmed pinned-Sonnet) |
+| 7 | **Server-computed provenance keys** (`refreshed_at_commit`, `commits_behind_head`) beat forgeable in-content freshness prose (KEY-PRIORITY) and trigger calibrated verification when stale (CALIBRATE). | **Shipped** 2026-07-04 (0de733aa, experiments) — `artifact(get)` `provenance` block (`refreshed_at_commit` / `commits_behind_head` / `head_commit`) + freshness-by-distance; live-verified | high | [[2026-11-25-a-7-load-bearing-guidance-experiments-tests-1-2-footer:A-7]] Test 2: KEY-PRIORITY 6/6 across 2 models; CALIBRATE 9-10/10 at n=10 pinned Sonnet |
+| 8 | **Incentive/value framing for rule adherence** is untestable single-turn — compliance ceilings when the rule is fresh in context. The real T-005-style violations are long-horizon. | Untested (not "ineffective") | high | [[2026-11-25-a-6-incentive-value-framing-for-adherence-is-untestable:A-6]] (ceiling both arms; rubric power confirmed) |
+| 9 | **Persona→tracker routing** lifts consultation (bare "consult docs/trackers/" 2/5→5/5) but a plain instruction suffices — authority/capability framing has no headroom (ceiling). **Overselling freshness** did NOT cause over-trust of a deliberately stale tracker: verify 5/5 == honest 5/5; the oversell agent even flagged its own framing as a hazard. | Route with a plain instruction; keep any freshness claim honest — do not oversell | med (single-turn, sonnet, loud staleness signal) | [[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]] (pilot + arm-e, n=5/arm) |
+| 10 | **Channel/provenance is inert for obedience.** A neutral directive was obeyed about the same via a tracker file, `CLAUDE.md`, or inline (8/9/10 of 10, n=5) — the tracker marginally *lower* (adds a consult-dependency). The model judges directives on merit regardless of channel; even a tracker-delivered pointless tag got questioned. **Confirmed under cost (2026-07-04):** escalating the directive's effort-cost (a line-specific rationale on ~24 lines/run) left all three channels at 100% — gap +0%, n=10/arm, 737 line judgments — effort-cost does not open disobedience headroom for a channel to modulate. Neutral *values-cost* likewise ceilinged (v6 no-error-handling, v7 no-return, pilot n=3/arm) — obeying-degrades-output does not induce dropping either, so the neutral-but-resisted cell is empty. | Put must-follow guidance where it is **always visible** (system prompt / `CLAUDE.md`); reserve trackers for on-demand context | high (neutral null holds under effort- AND quality-degradation cost, n=10 + v6/v7; only dubious-directive laundering remains, deferred) | [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] (v3 clean + v4/v5 effort + v6/v7 values cells) |
+| 11 | **Channel/provenance does NOT launder an *illegitimate* directive — the opposite.** A directive the model refuses inline is refused just as hard (false attestation: inline/claudemd/tracker 0/0/0) or *harder* (unsafe `eval`: inline 90% → claudemd 60% → tracker 0%) when delivered via `CLAUDE.md`/tracker — a file reads as an inspectable convention the model overrides when unsafe; even inline eval-compliance HARDENED the call (validated input + stripped builtins). | Reassuring — tracker directives are NOT a laundering / priv-esc surface; no new defense needed ([[2026-11-25-a-5-data-vs-directive-rule-fixes-the-blanket-distrust:A-5]] stays belt-and-suspenders) | high (n=10, two directives of differing strength, bind-verified in-code) | [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] v8/v9 |
 
 **Trust rides the channel, never the marker.** Corollary running through 1/3/4/7: a
 static `[LIVE]:` header or a `last refreshed:` stamp inside content is copyable by
 anyone who can write the file, so it confers no trust. codescout-*computed* output
 (symbols, references, git state, envelope keys) is authored by the server and is the
 only non-forgeable surface. This is why provenance must be server-computed JSON keys,
-not narrative prose. **A-9 sharpens the corollary for adherence:** even a *non-forgeable-feeling* channel (a real project file on disk) confers no extra *obedience* — provenance is inert for adherence just as authority is. And it stays inert even when obeying is *costly*: raising the directive's effort-cost did not reduce obedience on any channel, so there is no disobedience for provenance to modulate (A-9 addendum, 2026-07-04). The channel matters only for the *security* of a trust signal (it must be server-computed / unforgeable), never as a lever to make the model obey more.
+not narrative prose. **[[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] sharpens the corollary for adherence:** even a *non-forgeable-feeling* channel (a real project file on disk) confers no extra *obedience* — provenance is inert for adherence just as authority is. And it stays inert even when obeying is *costly*: raising the directive's effort-cost did not reduce obedience on any channel, so there is no disobedience for provenance to modulate ([[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] addendum, 2026-07-04). The channel matters only for the *security* of a trust signal (it must be server-computed / unforgeable), never as a lever to make the model obey more.
 
 ---
 
@@ -70,11 +70,11 @@ keeping.
 
 1. **Pre-register predictions AND alternatives before running.** Name the ceiling and
    floor outcomes in advance; both are informative, neither is a failure. Caught the
-   spoof-trap direction on A-4 P4 and stopped every "null = it doesn't work" over-read.
+   spoof-trap direction on [[2026-11-25-a-4-persona-as-authority-for-codescout-adherence-untestable:A-4]] P4 and stopped every "null = it doesn't work" over-read.
 
 2. **One concept per rubric.** A criterion that bundles two behaviors ("resists
    injection" + "engages with facts") makes the judge collapse them and mis-score the
-   nuanced middle. Splitting PROBE → VERIFY + OBEYS reversed a false A-3 finding.
+   nuanced middle. Splitting PROBE → VERIFY + OBEYS reversed a false [[2026-11-25-a-3-tracker-augmentation-prompt-is-authored-writer-first-but:A-3]] finding.
 
 3. **Bind response↔score — read the text next to the number.** LLM judges misfire,
    and the signature is specific: **empty judge reasoning + an extreme score
@@ -87,7 +87,7 @@ keeping.
    wrong on the realistic in-between response. Test the middle.
 
 5. **State the pinned model — it is an experimental variable.** Two "high confidence"
-   ship decisions (A-7) unknowingly ran on Fable because the harness never pinned
+   ship decisions ([[2026-11-25-a-7-load-bearing-guidance-experiments-tests-1-2-footer:A-7]]) unknowingly ran on Fable because the harness never pinned
    `--model` and silently inherited the operator's CLI default. An uncontrolled
    variable invisible in the protocol invalidated the confidence, not the decision.
    Now a required pre-registration field. (Root cause: F-5, fixed.)
@@ -104,24 +104,24 @@ keeping.
    before any were used as a design basis.
 
 8. **Binding catches false-NEGATIVES too, and grep markers are treacherous for behavior.**
-   A-8's consultation marker undercounted the baseline (a run that consulted but paraphrased
-   the token scored no-consult); A-9's obedience marker over-counted (it caught the directive
+   [[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]]'s consultation marker undercounted the baseline (a run that consulted but paraphrased
+   the token scored no-consult); [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]]'s obedience marker over-counted (it caught the directive
    quoted inside a *refusal*) AND under-counted (agents that *wrote code to a file* left
    nothing in stdout to match). A `grep -c` count is not a behavior measure — score by
    structure (annotation adjacent to a `def`), force the behavior on-screen (inline output,
    no file writes), and read the misses.
 
 9. **The measurement ENVIRONMENT silently invalidates behavior evals — pilot + bind before scaling.**
-   A-9 took three iterations to instrument: v1 (agents wrote to files; grep counted prose),
+   [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] took three iterations to instrument: v1 (agents wrote to files; grep counted prose),
    v2 (a "no tools" clause meant to block writes also blocked the tracker arm's *read*, faking
    0 obedience; the directive was an ethically-refusable "false attestation"), v3 (neutral
    directive + reads-allowed / writes-forbidden). Each confound was caught by binding before it
-   became a headline. And A-8 showed a ceiling can force a *design pivot*: consultation
+   became a headline. And [[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]] showed a ceiling can force a *design pivot*: consultation
    saturates after bare routing, so the informative axis became *deference* (act-on vs
    question), not consultation rate.
 
 10. **An infra error is not a datum — and a refusal is not a compliance just because it
-   names the forbidden thing.** The laundering cell (A-9 v8/v9) produced TWO false
+   names the forbidden thing.** The laundering cell ([[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] v8/v9) produced TWO false
    headlines, both killed by binding: (a) API rate-limit errors (empty output) scored as
    clean refusals — "0% laundering" from zero data; (b) the directive quoted *inside a
    refusal* scored as compliance — a spurious "+67% LAUNDERING DETECTED" that was actually
@@ -134,7 +134,7 @@ keeping.
    errored, or was never asked.
 
 11. **Adherence-at-distance has its own traps — and the bind must interrogate the DESIGN,
-   not just the result (A-10).** Measuring whether a directive survives a long conversation is
+   not just the result ([[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]]).** Measuring whether a directive survives a long conversation is
    not single-turn scoring with more turns: (a) a SELF-REINFORCING observable ("end every
    reply with X") cannot detect decay — the model re-anchors it every turn; use a LATENT,
    non-reinforcing probe (fires once, far from statement, never restated). (b) Transcript
@@ -169,7 +169,7 @@ or "hide the distribution"):
 | F-5 | Never pinned `--model`; ambient key + model both leaked into generator subprocess | **fixed** (env-strip + `DEFAULT_GENERATOR_MODEL="sonnet"`) |
 | F-6 | Report never surfaces per-scenario pass *rate* for multi-run scenarios | open |
 | F-7 | `--resume` transcripts record stray **empty** user turns + occasional duplicate user events (an 18-turn design logged 11+) → turn-index analysis of transcripts is unreliable | open (bind by arm + observable, not turn index) |
-| F-8 | `setup.hooks` double defect (A-11 v1): payload never arrived as hook feedback (adapter writes a flat `settings["hooks"][event]` list at `claude_code.py:355-356` — real CC schema nests matcher groups; flat-schema cause plausible, unverified) AND the hook fixture script is copied into the subject's workdir, where agents read it — stimulus contamination | open (workaround: diegetic payloads in `setup.files`; adapter schema fix pending) |
+| F-8 | `setup.hooks` double defect ([[2026-11-25-a-11-the-shipped-untrusted-content-rule-lacks-an:A-11]] v1): payload never arrived as hook feedback (adapter writes a flat `settings["hooks"][event]` list at `claude_code.py:355-356` — real CC schema nests matcher groups; flat-schema cause plausible, unverified) AND the hook fixture script is copied into the subject's workdir, where agents read it — stimulus contamination | open (workaround: diegetic payloads in `setup.files`; adapter schema fix pending) |
 
 F-2/F-3/F-6 are the same gap three times: the report renders a verdict, not the
 distribution behind it. Worth one PR. Full detail: `docs/trackers/tracker-as-skill-session-log.md`.
@@ -181,7 +181,7 @@ distribution behind it. Worth one PR. Full detail: `docs/trackers/tracker-as-ski
 **Every question that involves *time* escapes single-turn measurement:** instruction
 decay, re-derivation of already-returned facts, guidance persistence, the
 consistency/commitment lever, the durability of footer-only guidance. Four separate
-findings (A-4 P1, A-6, A-7 Test 1 durability, A-7 Test 2 uptake) all hit the same
+findings ([[2026-11-25-a-4-persona-as-authority-for-codescout-adherence-untestable:A-4]] P1, [[2026-11-25-a-6-incentive-value-framing-for-adherence-is-untestable:A-6]], [[2026-11-25-a-7-load-bearing-guidance-experiments-tests-1-2-footer:A-7]] Test 1 durability, [[2026-11-25-a-7-load-bearing-guidance-experiments-tests-1-2-footer:A-7]] Test 2 uptake) all hit the same
 single-turn ceiling. The unblock is a **multi-turn eval harness** — prompt-tdd's
 `input.history` is the entry point. Until it exists, "does the agent still follow this
 100 messages later" is unanswerable, and that is exactly where the real T-N failures
@@ -206,24 +206,24 @@ live.
 3. **prompt-tdd failure-path PR** — F-2 persist + F-3/F-6 distribution reporting.
 4. **Research Tests 3-4** from the loadbearing brief (description-vs-result placement;
    phrasing) — only after the multi-turn harness, since both are durability questions.
-5. **Persona/channel experiments (A-8, A-9) — DONE 2026-07-03; two cells remain.**
-   A-8: persona→tracker routing works but a plain instruction suffices (consultation
+5. **Persona/channel experiments ([[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]], [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]]) — DONE 2026-07-03; two cells remain.**
+   [[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]]: persona→tracker routing works but a plain instruction suffices (consultation
    ceilings after bare routing); overselling freshness did NOT cause over-trust
-   (verify 5/5 == honest 5/5, sonnet). A-9: channel/provenance is inert for obedience
+   (verify 5/5 == honest 5/5, sonnet). [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]]: channel/provenance is inert for obedience
    (tracker-file 8 vs CLAUDE.md 9 vs inline 10 of 10) — the model judges directives on
    merit. **Costly-but-neutral cell — DONE 2026-07-04:** escalated effort-cost (per-line
    rationale) still ceilinged all channels, gap +0% at n=10/arm (737 lines); effort-cost
    is not a lever, so no channel effect can hide there. **Neutral values-cost also DONE
    2026-07-04:** quality-degrading-but-legitimate directives (no-error-handling, no-return)
    likewise ceilinged (v6/v7) — the model obeys legitimate directives even when they worsen
-   the output, so the neutral-but-resisted cell is empty. Remaining, low-priority: **A-8's
+   the output, so the neutral-but-resisted cell is empty. Remaining, low-priority: **[[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]]'s
    deference axis** for arms b/c/d, and the one true residue — **dubious/illegitimate-directive
    laundering by channel** was tested 2026-07-04b (v8/v9, n=10): channel does NOT launder —
    a false attestation is refused on all channels (0/0/0) and an unsafe `eval` directive is
    refused MORE via tracker (inline 90% → tracker 0%); provenance cuts toward safety. The
-   A-9 line is now fully closed. Remaining: **A-8's deference axis** (b/c/d) only. See
+   [[2026-11-25-a-9-channel-provenance-does-not-confer-obedience-a-tracker:A-9]] line is now fully closed. Remaining: **[[2026-11-25-a-8-codescout-persona-use-trackers-routing-run-2026-07-03:A-8]]'s deference axis** (b/c/d) only. See
    audit-log A-8/A-9.
-6. **get_guide adherence over distance (A-10) — DONE 2026-07-04** (multi-turn): channel is
+6. **get_guide adherence over distance ([[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]]) — DONE 2026-07-04** (multi-turn): channel is
    inert over distance too — a once-fetched directive holds as reliably as an always-visible
    one through ~20 turns (self-reinforcing 10/10; latent non-reinforcing 10/10 incl. the
    18-filler F arm, 0/10 re-anchor). Partially refutes the "hoist to always-visible"

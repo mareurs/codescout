@@ -37,7 +37,7 @@ Tests: a file placed at the path between the check and the write stays unchanged
 
 ## Fix provenance
 
-The no-clobber half only (`overwrite` absent or false). Branch `fix/no-clobber-publish-20261115` on `experiments` (tip `1c6ec18e3`), plan `docs/superpowers/plans/2026-11-15-no-clobber-publish.md` (db78f37db84ba413).
+The no-clobber half only (`overwrite` absent or false). Branch `fix/no-clobber-publish-20261115` on `experiments` (tip `1c6ec18e3`), plan `docs/superpowers/plans/2026-11-15-no-clobber-publish.md` ([[2026-11-15-no-clobber-publish]]).
 
 - **SHA:** `f9ce46574` (`rename_no_clobber` and `write_new_utf8` in `src/util/fs.rs`)
 - **patch-id:** `ab73efcee0fd1549ffaec7440948f47e85e81c00`
@@ -80,7 +80,7 @@ Deferred by the operator on 2026-11-22; the entry stays open on purpose. The nar
 - `src/tools/create_file.rs:78`, `src/tools/create_file.rs:110`, `src/tools/create_file.rs:139`
 - `src/util/fs.rs` (`write_utf8`, `atomic_write`, `refuse_unwritable_existing`)
 - 07ebee9fd570c738 (the `doc(create)` sibling)
-- a806db1ec4ea162b (the door itself)
+- [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]] (the door itself)
 
 ## Closed
 

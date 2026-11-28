@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** worktree divergence guard covers writes but not reads
 **Status:** done
 **Phase:** 2
-**Bug:** c611a3dce4f05d45
+**Bug:** [[2026-08-15-worktree-guard-covers-writes-but-not-reads]]
 **Next:** Fixed + archived 2026-08-16 as a notice, not a refusal. Both blocking dilemmas in the file were artefacts of not reading the consumer: the 38-site cost is really 133, and the 'cheap' sentinel would have suppressed SESSION_OPENING_GUIDE. Spun off a new bug — guard_worktree_write is dead code in production (1523556488a95de2).
 
 ### BL-12 — worktree divergence guard covers writes but not reads

@@ -25,6 +25,6 @@ tool: semantic_search
 
 **Checked 2026-11-26, the hypothesis "concept queries go to `grep`" is weak.** Corpus: `.codescout/usage.db`, table `tool_calls`. Window: 2026-11-05 to 2026-11-26 UTC (21 days). `semantic_search`: 42 calls, 1 of them by a subagent. `grep`: 26,396 calls, 6,639 by subagents. `grep` patterns with a space and no regex metacharacter (`json_extract(input_json,'$.pattern') like '% %' and not glob '*[|()\[*+?^$]*' and not glob '*\\*'`): 2,725 (10%), 556 by subagents. A random sample of 14 of them: 9 declarations (`fn dump_all`, `pub enum Reference`, `const MIS_ESCAPED`) and 5 literal phrases from documents (`Accepted keys`, `How to decide`). Concept-shaped misroutes are below about 3% of `grep` calls; the sample is small and the filter is crude. The SubagentStart hook names `semantic_search` for concepts since 2026-11-23 (claude-plugins `f440129`), so its effect is not measurable yet. **Next:** re-measure on 2026-12-07 with the same queries. The grep-chain recipe: [[2026-11-25-after-a-grep-which-call-comes-next-and-does-it-read-the-same]]. A reminder on that date needs the idea in [[2026-11-25-a-notification-at-a-set-time-an-entry-says-when-to-tell-us]].
 
-**Detail:** [semantic-search-is-almost-unused.md](../../../trackers/frictions/semantic-search-is-almost-unused.md)
+**Detail:** [[semantic-search-is-almost-unused]]
 
 **Index row:** | FR-16 | 2026-11-11 | med | discoverability | semantic_search | open | **`semantic_search` is almost unused** — 14 calls against 9,189 `grep`; 4 of 14 hit a missing worktree index |

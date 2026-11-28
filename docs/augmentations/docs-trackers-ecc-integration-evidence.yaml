@@ -1,0 +1,3 @@
+schema_version: 1
+prompt: Maintain this prose-driven ECC evaluation index or evidence tracker. Read linked primary evidence before changing a conclusion. Keep dated status, limits and next decisions explicit; preserve failed controls and historical results. Do not infer effectiveness from loading tests or a single pair. New runs, installations, source fixes, deletion, merge and push require their own authorized scope.
+owner: docs/trackers/ecc-integration/evidence.md

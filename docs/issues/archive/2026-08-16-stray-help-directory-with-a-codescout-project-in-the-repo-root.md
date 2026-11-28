@@ -115,7 +115,7 @@ later session does not re-walk them.
    **Verdict** — unnecessary; hypothesis 1 was right all along.
 
 **The lesson is the scoping, not the arg parsing.** Four clean results read as "the
-hypothesis is refuted" when they only meant "not through these four doors". That is R-86
+hypothesis is refuted" when they only meant "not through these four doors". That is [[reconnaissance-patterns-archived-entries:R-86]]
 again — *name every entry point the behaviour has, then ask which one the probe actually
 ran* — and it is the same shape as `cross-cutting-side-effects-at-the-chokepoint`, where
 `sync_project` had **five** entry points and a feature shipped dead in its primary one. This

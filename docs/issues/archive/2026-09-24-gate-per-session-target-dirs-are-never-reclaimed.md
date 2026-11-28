@@ -109,7 +109,7 @@ one run, not one session. That is why keying on session id grows without bound, 
 grows only with peak concurrency. Nothing is ever deleted and no liveness inference is needed,
 so the `c23d86eb` hazard cannot arise.
 
-- **Without `-o`, deliberately** (measured in F-173). `-o` frees the slot when the wrapper is
+- **Without `-o`, deliberately** (measured in [[bug-fix-session-log:F-173]]). `-o` frees the slot when the wrapper is
   SIGKILLed while its cargo is still writing into it: that is the race, back on the crash path.
   Without `-o`, a daemon started mid-run keeps the lock. This was measured with a real
   `sccache` on a private port, 1 fd held. That costs one slot of disk, never correctness.
@@ -152,7 +152,7 @@ capturing it. Unprivileged `btrfs subvolume create` has not been verified here.
 | site | mutation | result |
 |---|---|---|
 | M1 lease check | `flock -n "$SLOT_FD"; rc=$?` → `true; rc=$?` | KILLED, 10/4 |
-| M2 lanes inherit the lock (the F-173 property) | clippy lane gets `{SLOT_FD}>&-` | KILLED, 13/1 (case D) |
+| M2 lanes inherit the lock (the [[bug-fix-session-log:F-173]] property) | clippy lane gets `{SLOT_FD}>&-` | KILLED, 13/1 (case D) |
 | M3 reuse | `SLOT=0` → count of existing lock files | KILLED, 8/6 |
 | M4 flock-failure guard | guard → `:` | KILLED, 13/1 (case F spins, killed at 10s) |
 | M5 preset honoured | `if [ -z "${CARGO_TARGET_DIR:-}" ]` → `if true` | KILLED, 13/1 |

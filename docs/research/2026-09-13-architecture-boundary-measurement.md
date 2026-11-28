@@ -361,7 +361,7 @@ The tracker listed *"a crash-injection or shared-edit parity experiment"* as nev
 | Is it **recoverable**? | **Yes** | `reindex` reconciles the row against a freshly computed hash of the bytes |
 | Is it **observable**? | **NO** | `doctor` never names the artifact |
 
-**The sibling asymmetry the slice was reaching for is real, and it is deliberate on both sides.** `create.rs` orders catalog-first / disk-last so a catalog failure leaves no orphan file (BUG-058, with a `RAISE(ABORT)` trigger test). `update.rs` orders disk-first / catalog-last. Opposite, and each is right for its own case: `create` has nothing to lose if the file never lands, while `update` has a caller holding a patch that must not be blindly re-applied — which is precisely what `file_written_but_catalog_failed` exists to say. **Consolidating them onto one ordering would break one of the two.**
+**The sibling asymmetry the slice was reaching for is real, and it is deliberate on both sides.** `create.rs` orders catalog-first / disk-last so a catalog failure leaves no orphan file ([[todo-tool-misbehaviors:BUG-058]], with a `RAISE(ABORT)` trigger test). `update.rs` orders disk-first / catalog-last. Opposite, and each is right for its own case: `create` has nothing to lose if the file never lands, while `update` has a caller holding a patch that must not be blindly re-applied — which is precisely what `file_written_but_catalog_failed` exists to say. **Consolidating them onto one ordering would break one of the two.**
 
 **The finding that changes the slice.** Recovery exists and nothing triggers it. The caller who receives the error is told exactly what happened; the party the recovery actually depends on — a later session reading the catalog — gets no signal, because `doctor`'s catalog-health family has no predicate over stored-hash versus on-disk bytes. `missing_file` is adjacent and does not cover it: a changed file is present. So the window is not *"until the next reindex"* but *"until somebody reindexes for an unrelated reason"*, which is not a bound. Filed as `794db556f3cfdf93`, `cluster/selector-narrower-than-its-population`, and **closed the same day**: `6fab2977` added `doctor`'s `row_behind_file`, so the trigger this paragraph says is missing now exists.
 
@@ -493,7 +493,7 @@ Slice 3 is blocked on *"audit the unresolved helper paths before selecting the i
 
 **Status:** review evidence collected; recommendations below are proposals, not approved runtime changes.
 **Valid:** dated 2026-09-13
-**Rests on:** the frozen-source reports and live workflow record below; production-function reproductions and regression tests; architecture-boundary-session-log:F-1 and architecture-boundary-session-log:W-1.
+**Rests on:** the frozen-source reports and live workflow record below; production-function reproductions and regression tests; [[architecture-boundary-session-log:F-1]] and [[architecture-boundary-session-log:W-1]].
 
 ### Evidence identity and acceptance bounds
 
@@ -503,7 +503,7 @@ This is a **bounded frozen snapshot, not a clean current-tree certification**. T
 
 A second corrected run, `baseline-final.json`, also exited 2 when HEAD moved: source `02e61230b6708d8879185f6469ec02202bfdaacb`, ending HEAD `96574bfacee39c6e45168df3fd2eefb6d6847db6`, 09:24:51–09:27:03 +03:00. It independently recorded the same static edge total; its different history window is **not mixed into** this section. SHA-256: `9b6edf653fc70510dc109ab5007a1151cf73f2a7b0474149de61ba7da1d63797`.
 
-Reject the static totals in `baseline-initial.json` and `baseline-actions.json`: external imports were falsely made local and identifiers containing “as” were mangled. Both production defects were reproduced, given failing regressions, corrected, and rerun. The change from 379 to 315 edge rows is an **instrument correction**, not an architectural improvement. See [invented imports](../issues/archive/2026-09-13-architecture-probe-invents-internal-imports.md) and [mangled identifiers](../issues/archive/2026-09-13-architecture-probe-mangles-as-identifiers.md).
+Reject the static totals in `baseline-initial.json` and `baseline-actions.json`: external imports were falsely made local and identifiers containing “as” were mangled. Both production defects were reproduced, given failing regressions, corrected, and rerun. The change from 379 to 315 edge rows is an **instrument correction**, not an architectural improvement. See [[2026-09-13-architecture-probe-invents-internal-imports|invented imports]] and [[2026-09-13-architecture-probe-mangles-as-identifiers|mangled identifiers]].
 
 The registry in the report came from a newly started installed release executable at `target/release/codescout`; its recorded size/mtime are not proof of source identity. The separate workflow checks used the attached MCP, whose status reported `git_sha=408709ea`, dirty build, deleted executable, PID 2178312. Neither runtime is silently equated to the frozen source.
 
@@ -516,16 +516,16 @@ else found it — not because it is an instrument problem.
 
 Architecture-probe defects:
 
-- [Longer cycles omitted](../issues/archive/2026-09-13-architecture-probe-omits-longer-cycles.md) — `089e063d1419449f`.
-- [Multiline context omitted](../issues/archive/2026-09-13-architecture-probe-misses-multiline-context.md) — `360ba099bdb3c1e5`.
-- [Registration control accepts non-tools](../issues/archive/2026-09-13-architecture-probe-registration-control-accepts-nontools.md) — `a323e32a49c229a0`.
-- [Test-field masking consumes production structure](../issues/archive/2026-09-13-architecture-probe-test-field-masking.md) — `be92a232bf40c27f`.
-- [Invented internal imports](../issues/archive/2026-09-13-architecture-probe-invents-internal-imports.md) — `576276c90babb155`.
-- [Mangled alias-like identifiers](../issues/archive/2026-09-13-architecture-probe-mangles-as-identifiers.md) — `5b4a43dea0277aa5`.
+- [[2026-09-13-architecture-probe-omits-longer-cycles|Longer cycles omitted]] — `089e063d1419449f`.
+- [[2026-09-13-architecture-probe-misses-multiline-context|Multiline context omitted]] — `360ba099bdb3c1e5`.
+- [[2026-09-13-architecture-probe-registration-control-accepts-nontools|Registration control accepts non-tools]] — `a323e32a49c229a0`.
+- [[2026-09-13-architecture-probe-test-field-masking|Test-field masking consumes production structure]] — `be92a232bf40c27f`.
+- [[2026-09-13-architecture-probe-invents-internal-imports|Invented internal imports]] — `576276c90babb155`.
+- [[2026-09-13-architecture-probe-mangles-as-identifiers|Mangled alias-like identifiers]] — `5b4a43dea0277aa5`.
 
 Not an instrument defect:
 
-- [Background command loses terminal status](../issues/archive/2026-09-13-background-command-loses-terminal-status.md) — `b9935bb5470a799c`. A `run_command` defect, surfaced by the live workflow checks below. **Fixed and archived 2026-09-15** in `f098069a`.
+- [[2026-09-13-background-command-loses-terminal-status|Background command loses terminal status]] — `b9935bb5470a799c`. A `run_command` defect, surfaced by the live workflow checks below. **Fixed and archived 2026-09-15** in `f098069a`.
 
 The last two probe defects are the pair that invalidated the earlier static
 totals, and both carry `cluster/addressing-without-an-escape-hatch` (`IC-6`) —
@@ -631,7 +631,7 @@ Raw calls, returned content and timings: `.codescout/measurements/architecture-b
 
 - In a disposable Rust fixture, symbols returned answer() = 41 and cargo test failed with actual 41 / expected 42. Missing-target edit returned a recovery hint; valid replacement returned success; cargo test then passed its one test. No project source was edited for this demonstration.
 - The missing-target call took **134,088 ms**; the following successful edit took **156 ms**. This is an observed outlier, **not** a measured steady-state latency or proven cold-LSP cause. Repetition with separated startup/miss costs is still owed before diagnosing it.
-- Background `exit 7` returned “Process running” after **5,183 ms**, without a terminal code. Reading its empty log returned the **reader's** exit code 0. An explicit-marker control exposed FIXTURE_EXIT=7 after **5,166 ms**, but the response still said running. Source inspection of `spawn_background_command` confirms Child is dropped and the message is unconditional. Filed as [background terminal status](../issues/archive/2026-09-13-background-command-loses-terminal-status.md).
+- Background `exit 7` returned “Process running” after **5,183 ms**, without a terminal code. Reading its empty log returned the **reader's** exit code 0. An explicit-marker control exposed FIXTURE_EXIT=7 after **5,166 ms**, but the response still said running. Source inspection of `spawn_background_command` confirms Child is dropped and the message is unconditional. Filed as [[2026-09-13-background-command-loses-terminal-status|background terminal status]].
 - A 300-line command stayed inline; a 3,000-line command produced a buffer handle. A targeted follow-up returned exactly lines 1500, 1501, 1502. The initial buffered text-content blocks measured **246 UTF-8 bytes**, the follow-up **54 bytes**. This characterizes successful disclosure, not a token-cost saving against a counterfactual model run.
 - Pinned Cargo.toml reads returned harness-contract-fixture for the temporary root and codescout for home. This verifies those pinned calls. No process-wide activation race was deliberately induced in the shared MCP.
 

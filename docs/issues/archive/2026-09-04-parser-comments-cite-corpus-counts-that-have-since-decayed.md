@@ -105,7 +105,7 @@ exactly this — a dated claim that has passed its validity — but their popula
 entries carrying a `Valid:` line**. The identical claim inside a Rust doc comment or a Python
 comment is outside that population, so the check returns a well-formed answer that says nothing
 about it. That is `cluster/selector-narrower-than-its-population` as the *mechanism* diagnosis; the
-instance itself is filed under IC-11 (see *Hypotheses tried* 3).
+instance itself is filed under [[ic-11-doc-contradicted-by-code:IC-11]] (see *Hypotheses tried* 3).
 
 ## Evidence
 
@@ -139,18 +139,18 @@ the code is correct; only re-deriving the numbers surfaces them.
    was ever accurate.
    **Verdict:** deferred, and recorded so it is not re-walked.
 
-3. **Hypothesis:** this belongs in `cluster/selector-narrower-than-its-population` (IC-18), because
+3. **Hypothesis:** this belongs in `cluster/selector-narrower-than-its-population` ([[ic-18-selector-narrower-than-its-population:IC-18]]), because
    the decay-checker's population excludes code comments.
-   **Test:** compared against IC-11's *Blind party* field — *"the reader, routed to the document by
+   **Test:** compared against [[ic-11-doc-contradicted-by-code:IC-11]]'s *Blind party* field — *"the reader, routed to the document by
    its own scope claim and given no signal to cross-check; the author of the prose is not blind —
    they wrote something true"*, which describes both instances exactly.
-   **Verdict:** rejected as the *instance* class, kept as the *mechanism* diagnosis. IC-18 names
-   what a future gate would have to widen; IC-11 names what these two comments are.
-   **Flagged for adjudication:** this is the first IC-11 member whose falsifier is a **mutable data
-   corpus** rather than a code change. IC-11's claim sentence says *"the code later gained or lost
+   **Verdict:** rejected as the *instance* class, kept as the *mechanism* diagnosis. [[ic-18-selector-narrower-than-its-population:IC-18]] names
+   what a future gate would have to widen; [[ic-11-doc-contradicted-by-code:IC-11]] names what these two comments are.
+   **Flagged for adjudication:** this is the first [[ic-11-doc-contradicted-by-code:IC-11]] member whose falsifier is a **mutable data
+   corpus** rather than a code change. [[ic-11-doc-contradicted-by-code:IC-11]]'s claim sentence says *"the code later gained or lost
    the capability"*; here the code never moved and the corpus did. The rest of the class — prose
    true when written, no systematic check, reader given no signal — fits without strain. Whoever
-   re-adjudicates IC-11's spread should decide whether the claim sentence widens or this member
+   re-adjudicates [[ic-11-doc-contradicted-by-code:IC-11]]'s spread should decide whether the claim sentence widens or this member
    moves.
 
 ## Fix

@@ -9,7 +9,7 @@ tags:
 
 # Frictions — entry template and vocabularies
 
-This tracker holds the template of a friction entry and the vocabularies of its fields. The rules for entries and the verbs are in [the frictions ledger](../../boxes/quality/frictions/readme.md). This file has no entry prefix, so you can edit it directly.
+This tracker holds the template of a friction entry and the vocabularies of its fields. The rules for entries and the verbs are in [[quality-frictions|the frictions ledger]]. This file has no entry prefix, so you can edit it directly.
 
 ## Vocabularies
 
@@ -17,7 +17,7 @@ This tracker holds the template of a friction entry and the vocabularies of its 
 `param-confusion` · `missing-capability` · `silent-failure` · `discoverability` ·
 `hint-ineffective` · `latency` · `other`.
 
-**Status:** the statuses are declared in the frontmatter of [the frictions ledger](../../boxes/quality/frictions/readme.md),
+**Status:** the statuses are declared in the frontmatter of [[quality-frictions|the frictions ledger]],
 and its "Statuses and severity" section says what most of them mean. `fixed-verified` is a terminal
 status declared only in the frontmatter: a fix shipped and a re-measurement by
 `scripts/friction-probe.py` shows it, with the commit SHA (rule 4 of "Rules for entries" in the

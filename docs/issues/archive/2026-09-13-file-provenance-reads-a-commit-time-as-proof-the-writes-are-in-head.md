@@ -180,7 +180,7 @@ answers "who wrote this since the last commit", which is not the question a comm
 
 ## Resume
 
-Found while starting BL-29 step 1. `edit_file`'s hook warned that `augmentation.rs` held
+Found while starting [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]] step 1. `edit_file`'s hook warned that `augmentation.rs` held
 foreign uncommitted changes; the tool the hook names then said `MINE`; only `--all`
 revealed a live peer mid-refactor across 34 files. **The hook was right and the tool it
 routes to contradicted it, on the same file in the same minute** — which is the pairing

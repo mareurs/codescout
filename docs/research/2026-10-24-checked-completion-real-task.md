@@ -4,7 +4,7 @@ The first real-project trial fixed the friction probe's missing recoverable-erro
 
 ## Result and independent calibration
 
-Issue: 70f4cad102afb762, scripts/friction-probe.py, repository base 32d0c713de272738ae7ccba9e1e4fccb004600fe.
+Issue: [[2026-10-24-friction-probe-counts-only-hard-errors-and-misses-every-recoverable-error]], scripts/friction-probe.py, repository base 32d0c713de272738ae7ccba9e1e4fccb004600fe.
 
 The candidate counts exactly error and recoverable_error throughout Python and SQL reports, updates help text, and preserves full-row sequences and call denominators. It changes only the requested script. There is no automatic effort escalation, new command-line flag or warning threshold.
 

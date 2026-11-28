@@ -210,7 +210,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"(codescout:R-1 + codescout:R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 
@@ -399,7 +399,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Got:** the slug's unique index covers the WHOLE machine catalog (7681 rows, about 12 repo roots, 47 git roots in `commits`). A codescout slug's suffix therefore depends on which OTHER repos were indexed first: `tracker-hygiene-log` exists in 7 repos with slugs `-2`..`-7`, and codescout holds the bare slug only by index order. The real divergence is wider than the estimate.
 
-**Probable cause:** my brief named the population of interest (codescout) instead of the population the mechanism ranges over (the catalog's unique index). Class: a selector narrower than its population (IC-18).
+**Probable cause:** my brief named the population of interest (codescout) instead of the population the mechanism ranges over (the catalog's unique index). Class: a selector narrower than its population ([[ic-18-selector-narrower-than-its-population:IC-18]]).
 
 **Workaround:** measured the cross-repo collisions directly in the main thread (`slugfocus2.py`).
 
@@ -935,7 +935,7 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 
 **Valid:** dated 2026-11-14
 
-**Observed:** 2026-11-14, independent review of plan `docs/superpowers/plans/2026-11-14-atomic-catalogued-write-door.md` (bug a806db1ec4ea162b) before execution.
+**Observed:** 2026-11-14, independent review of plan `docs/superpowers/plans/2026-11-14-atomic-catalogued-write-door.md` (bug [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]]) before execution.
 
 **When:** checking ruling A-R2 (probe writability with `OpenOptions::new().write(true).open(path)` inside `write_catalogued_file`, `src/librarian/util.rs:85`).
 

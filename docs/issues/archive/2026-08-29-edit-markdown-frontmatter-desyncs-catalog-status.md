@@ -142,7 +142,7 @@ That self-contradiction is the reader's **only** tell — and it is an accident 
 this file happening to carry `extra` keys. A bug with none returns a stale
 `status` that looks perfectly self-consistent, which is precisely the shape of the
 two instances above.
-**And this state is BL-45's own condition, which makes the recursion exact.** A
+**And this state is [[2026-11-26-bl-45-decision-1-may-a-process-on-an-unlinked-binary-re:BL-45]]'s own condition, which makes the recursion exact.** A
 server running a deleted binary is precisely what `guard_stale_binary`
 (`22f8b8d5`, patch-id `fd2c453b…`) refuses to let re-index. It would fire here —
 except it is not in the running image either, for exactly the reason the hook is

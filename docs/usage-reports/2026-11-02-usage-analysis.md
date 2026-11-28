@@ -46,7 +46,7 @@ Other LSP failures in the window: java, 21 "LSP server disconnected" (last 2026-
 
 ### 4. `edit_file(replace_all=true)` reports no count
 
-Reproduced on a scratch file: three occurrences replaced, response carries no count. Reproduced on a scratch file: three occurrences replaced, response carries no count. Filed as `docs/issues/archive/2026-11-02-edit-file-replace-all-answers-a-bare-ok-with-no-count-of-the-sites-it-replaced.md` (friction log U-37, U-38). Fixed afterwards on `experiments` at `f77ac83c9`: with `replace_all` the answer now carries `replaced`.
+Reproduced on a scratch file: three occurrences replaced, response carries no count. Reproduced on a scratch file: three occurrences replaced, response carries no count. Filed as `docs/issues/archive/2026-11-02-edit-file-replace-all-answers-a-bare-ok-with-no-count-of-the-sites-it-replaced.md` (friction log [[codescout-usage-frictions:U-37]], [[codescout-usage-frictions:U-38]]). Fixed afterwards on `experiments` at `f77ac83c9`: with `replace_all` the answer now carries `replaced`.
 
 ### 5. Writes to the shared catalog from under `/tmp` are refused (11)
 
@@ -58,7 +58,7 @@ The 12 longest `run_command` rows (all over 1,780 s, up to 1,890 s) are `sleep` 
 
 ### 7. The friction log held five fixed entries marked open
 
-See `docs/trackers/bug-fix-session-log.md` F-212. 31 entries were archived on 2026-11-02 (commit `26f1b10ff`); 17 stay live: 6 fixed in part, each with its remaining half in the Status line (U-29, U-34, U-40, U-41, U-46, U-47); U-28 flipped to fixed-verified and left live for the next quarterly pass; the other 10 are unchanged (U-12, U-13, U-18, U-32, U-37, U-38, U-48, U-49, U-50, U-51).
+See `docs/trackers/bug-fix-session-log.md` [[bug-fix-session-log:F-212]]. 31 entries were archived on 2026-11-02 (commit `26f1b10ff`); 17 stay live: 6 fixed in part, each with its remaining half in the Status line ([[codescout-usage-frictions:U-29]], [[codescout-usage-frictions:U-34]], [[codescout-usage-frictions:U-40]], [[codescout-usage-frictions:U-41]], [[codescout-usage-frictions:U-46]], [[codescout-usage-frictions:U-47]]); [[codescout-usage-frictions:U-28]] flipped to fixed-verified and left live for the next quarterly pass; the other 10 are unchanged ([[codescout-usage-frictions:U-12]], [[codescout-usage-frictions:U-13]], [[codescout-usage-frictions:U-18]], [[codescout-usage-frictions:U-32]], [[codescout-usage-frictions:U-37]], [[codescout-usage-frictions:U-38]], [[codescout-usage-frictions:U-48]], [[codescout-usage-frictions:U-49]], [[codescout-usage-frictions:U-50]], [[codescout-usage-frictions:U-51]]).
 
 ### 8. The other databases show the same shape
 
@@ -153,4 +153,4 @@ Both are in the database only; no transcript was read. Both are dominated by the
 
 ## Not done
 
-Cost and stop-reason analysis from the proxy (`claude-traces`, Langfuse; needs the proxy keys, which I did not read), the native-tool side of every drilled session (no transcript was found for the two sessions of finding 13, and none was read for those of finding 14), the 26 unreadable eval-copy databases, the transcripts of worktree-started sessions, user corrections and git-history measures (wrong implementations, fix-on-fix rate) from the 10-24 report, and the cause of U-52.
+Cost and stop-reason analysis from the proxy (`claude-traces`, Langfuse; needs the proxy keys, which I did not read), the native-tool side of every drilled session (no transcript was found for the two sessions of finding 13, and none was read for those of finding 14), the 26 unreadable eval-copy databases, the transcripts of worktree-started sessions, user corrections and git-history measures (wrong implementations, fix-on-fix rate) from the 10-24 report, and the cause of [[codescout-usage-frictions:U-52]].

@@ -25,7 +25,7 @@ unverified: 'CLEARED 2026-10-26. Was: the corrected value had not been observed 
 
 ## Class fit
 
-The value is correct in its own frame (the worktree had porcelain output at build time) but it is published under a name that states another frame ("the binary was built from modified source"). It differs from other IC-24 members because the producer's own runtime writes are what keep the frame permanently true.
+The value is correct in its own frame (the worktree had porcelain output at build time) but it is published under a name that states another frame ("the binary was built from modified source"). It differs from other [[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]] members because the producer's own runtime writes are what keep the frame permanently true.
 
 ## Symptom (Effect)
 

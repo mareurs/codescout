@@ -21,7 +21,7 @@ The companion plugin's wake engine v1 writes a sidecar named `<record>.wake-owne
 
 ## Class fit
 
-IC-17 (a shared resource carries no owner). The sidecar is created by the plugin, in the record directory, and no sweep in the server knows its name. So nothing ever removes it, and the doc that lists the sidecars omits it.
+[[ic-17-shared-resource-carries-no-owner:IC-17]] (a shared resource carries no owner). The sidecar is created by the plugin, in the record directory, and no sweep in the server knows its name. So nothing ever removes it, and the doc that lists the sidecars omits it.
 
 ## Symptom (Effect)
 

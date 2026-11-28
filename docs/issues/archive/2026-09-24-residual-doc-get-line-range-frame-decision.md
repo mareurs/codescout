@@ -24,7 +24,7 @@ Remaining work split out of `docs/issues/archive/2026-08-31-artifact-get-line-nu
 
 `docs/issues/archive/2026-08-31-artifact-get-line-numbers-are-body-relative-not-file-relative.md` (status `fixed`):
 
-> start_line/end_line composability with grep/link_scan remains unfixed (deliberately, per F-128) — only headings/occurrences are file-relative now
+> start_line/end_line composability with grep/link_scan remains unfixed (deliberately, per [[bug-fix-session-log:F-128]]) — only headings/occurrences are file-relative now
 
 ## Fix
 

@@ -443,7 +443,7 @@ itself after the line was committed and pushed.**
 
 What was actually sent: apply the sweep, then re-run *the same script's* dry run and read
 `legacy: 0`. Described as independent because it re-ran rather than trusting the apply's own
-report. **It is not independent — it is W-106's case 4.** Same script, same code path, same
+report. **It is not independent — it is [[bug-fix-session-log:W-106]]'s case 4.** Same script, same code path, same
 credentials, same bucket argument. A sweep pointed at the wrong bucket, or one whose list call
 returned empty on a transient fault, prints:
 
@@ -456,7 +456,7 @@ from *I cannot see the cache*. At the moment that contract was published, 97 pro
 had been deleted and verified by an instrument that would have said the same thing had it been
 broken.
 
-**The real control, added an hour later and only because a third peer relayed W-106:** list the
+**The real control, added an hour later and only because a third peer relayed [[bug-fix-session-log:W-106]]:** list the
 bucket with a **different tool** (`gcloud storage ls`) and check two things at once — the OTHER
 prefixes must still enumerate, and `_ocr_cache/**` must be empty. **12 workspace prefixes
 returned; `_ocr_cache/**` matched no objects.** A broken lister returns nothing for both, so that
@@ -470,7 +470,7 @@ row that must stay green.* The re-run had neither half.
 applying it, and shipped the weaker check first — then, in the very command written to test this
 roster's own point 1, ended with an unconditional `echo "(no STALE lines above ...)"` that printed
 directly beneath the STALE line it had just found. Two instances in one session, both after
-reading the warning. Which is the W-106 result restated rather than contradicted: **knowing the
+reading the warning. Which is the [[bug-fix-session-log:W-106]] result restated rather than contradicted: **knowing the
 class prevents none of them; a cheap artifact in the output catches all of them.**
 
 The reason this retraction is in the file rather than a quiet edit: the line was **load-bearing**.

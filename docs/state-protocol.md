@@ -23,7 +23,7 @@ in production, with no diagnostic. This document names every shared path, its wr
 its readers, its schema, and its compatibility expectations.
 
 It is also the prerequisite for safely retiring the `.code-explorer` / `.codescout`
-backwards-compat fallbacks (tracker item I-10): we cannot delete a path until every
+backwards-compat fallbacks (tracker item [[test-escape-hardening:I-10]]): we cannot delete a path until every
 reader is documented and migrated.
 
 ## Compatibility rules
@@ -74,7 +74,7 @@ The companion reads two read-only surfaces of this database:
 - `drift_report` view, columns: `file_path`, `max_drift`. Filtered by `max_drift > 0.1`
   to surface session-start drift warnings.
 
-Both surfaces are **stable until L-01 ships and the legacy index is removed.** The
+Both surfaces are **stable until [[2026-05-13-memory-port-to-qdrant-design:L-01]] ships and the legacy index is removed.** The
 **reindex trigger** has now been ported to `.codescout/index-state.json` (see the next
 section); the **drift-report** surface is still pending (port to per-chunk drift, or
 remove from the companion).
@@ -216,8 +216,8 @@ Tests catch contract drift at CI time rather than at user-visible runtime.
 
 ## Backwards-compat fossils — explicit cleanup target
 
-These exist today and **must be retired** as part of tracker item I-10. They are listed
-here so I-10 has an authoritative checklist:
+These exist today and **must be retired** as part of tracker item [[test-escape-hardening:I-10]]. They are listed
+here so [[test-escape-hardening:I-10]] has an authoritative checklist:
 
 - `.code-explorer/` directory (legacy of `.codescout/` rename)
 - `~/.claude/buddy/state.json` (legacy global state — `run.mjs session-start` deletes on first run)
@@ -226,7 +226,7 @@ here so I-10 has an authoritative checklist:
 - Hard-coded `embeddings.db` schema reads (companion drift detection) — moves to new
   stack as legacy retrieval is removed.
 
-When I-10 lands, each of these is removed in `codescout-companion` v2.0; this document
+When [[test-escape-hardening:I-10]] lands, each of these is removed in `codescout-companion` v2.0; this document
 is updated to drop the fossil entries; and a one-time migration warning is printed if
 the legacy path is detected.
 

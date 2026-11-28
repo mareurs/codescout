@@ -27,10 +27,10 @@ Format (`../claude-plugins/buddy/skills/codescout-pika/SKILL.md`). Each H-N is g
 MCP `run_command` output instead of using the `@cmd_*` buffer system.
 
 **Confirming data:**
-- **U-1** — 45 slips in one session (`753e9a4a`), single-shape predicate.
+- **[[codescout-usage-frictions-2026-q2:U-1]]** — 45 slips in one session (`753e9a4a`), single-shape predicate.
   Backing rows: `pika_observations.cc_session_id='753e9a4a-a81f-4cf2-aeaa-a3877d35d1ce'`
   AND `subkind='iron_law_3'` (45 rows; originally 50, 5 self-matches
-  retroactively deleted 2026-05-17 — see U-1 *Post-cleanup note*).
+  retroactively deleted 2026-05-17 — see [[codescout-usage-frictions-2026-q2:U-1]] *Post-cleanup note*).
 - **Smoke-scan observational** — 3090 historical pipe-shaped `run_command`
   calls in `.codescout/usage.db` across the whole project, recorded in
   `docs/trackers/archive/pika-phase-1-validation.md`. This is observational
@@ -63,7 +63,7 @@ MCP `run_command` output instead of using the `@cmd_*` buffer system.
 - `hooks/il3-warn-hook.mjs:2` — *"Port of il3-warn-hook.sh. Advisory only: allows the call, injects a context"*.
 - `hooks/il3-deny-hook.sh` is present on disk, absent from `hooks.json`, and is still `.sh` while every registered hook in that directory has migrated to `.mjs`.
 
-So the answer to the audit's open question is **neither reverted nor never-registered**: the migration ported the *warn* variant forward and left the *deny* variant behind in the old language. Nothing chose warn-only — it is migration residue. The hard deny observed in practice is codescout's **server-side `run_command` gate**, confirmed live ×4 in the 2026-08-06 session (U-30): each rejection arrived as a companion `additionalContext` warning followed by a server `IL3 violation — … BLOCKED`.
+So the answer to the audit's open question is **neither reverted nor never-registered**: the migration ported the *warn* variant forward and left the *deny* variant behind in the old language. Nothing chose warn-only — it is migration residue. The hard deny observed in practice is codescout's **server-side `run_command` gate**, confirmed live ×4 in the 2026-08-06 session ([[codescout-usage-frictions-2026-q2:U-30]]): each rejection arrived as a companion `additionalContext` warning followed by a server `IL3 violation — … BLOCKED`.
 
 **Why warn-only is worse than it looks.** Because the companion allows the call, its warning is delivered as context *on an already-committed call* — the model reads the rule after choosing the shape, which is the position where a warning changes least. The server then rejects, so the user pays two round-trips for one mistake. Deny at the hook layer with the corrected command pre-composed would cost one.
 
@@ -71,11 +71,11 @@ So the answer to the audit's open question is **neither reverted nor never-regis
 1. Port `il3-deny-hook.sh` → `il3-deny-hook.mjs` and register it in `hooks.json`, keeping the bounded-LHS carve-out (`ls`/`cat`/`awk`/`sed`/`find -maxdepth N`) and the script-internal-pipe exemption that motivated `warn` originally; or
 2. Delete `il3-deny-hook.sh`, accept server-side denial as the only gate, and stop describing companion IL3 as a deny rule anywhere.
 
-Option 1 is the better trade only if the hook can also *rewrite* — a deny that merely repeats the server's verdict earlier saves nothing but a little latency. U-30's cases 2 and 3 (compound commands whose first clause is bounded, unbounded pipe hiding in a later clause) are the shapes any new predicate must catch.
+Option 1 is the better trade only if the hook can also *rewrite* — a deny that merely repeats the server's verdict earlier saves nothing but a little latency. [[codescout-usage-frictions-2026-q2:U-30]]'s cases 2 and 3 (compound commands whose first clause is bounded, unbounded pipe hiding in a later clause) are the shapes any new predicate must catch.
 
 **Promotion evidence:**
-- U-1: 45 strikes in one session (session `753e9a4a`), warn-mode caught all.
-- U-3: 9 strikes across this session (2026-05-18) despite explicit Pika
+- [[codescout-usage-frictions-2026-q2:U-1]]: 45 strikes in one session (session `753e9a4a`), warn-mode caught all.
+- [[codescout-usage-frictions-2026-q2:U-3]]: 9 strikes across this session (2026-05-18) despite explicit Pika
   warnings on each. Warn-mode failed to change behavior within a single
   long session — the buffer-query habit did not stick.
 - Cumulative ≥50 slip rows across 3 sessions matches the strict
@@ -115,7 +115,7 @@ markdown files"`), but the rejection costs a tool round-trip + leaves
 a row in `tool_calls`. Hookify catches it pre-call.
 
 **Confirming data:**
-- **U-2** — 3 same-turn slips in session `42874b1a`, all blocked by
+- **[[codescout-usage-frictions-2026-q2:U-2]]** — 3 same-turn slips in session `42874b1a`, all blocked by
   the in-server gate. Backing rows:
   `pika_observations.subkind='read_file_markdown'` (3 rows).
 - **Cross-session shape confirmation (deferred):** no second-session
@@ -143,7 +143,7 @@ a row in `tool_calls`. Hookify catches it pre-call.
 **Status:** **shipped (deny) — 2026-05-24 (claude-plugins:4587283d).**
 
 **Promotion evidence:**
-- U-2: 3 same-turn slips in session `42874b1a`, all blocked by the in-server gate's "Use read_markdown for markdown files" rejection. Same-turn recurrence (3 slips before the in-server rejection changed behavior) was the decisive signal — substrate-route required.
+- [[codescout-usage-frictions-2026-q2:U-2]]: 3 same-turn slips in session `42874b1a`, all blocked by the in-server gate's "Use read_markdown for markdown files" rejection. Same-turn recurrence (3 slips before the in-server rejection changed behavior) was the decisive signal — substrate-route required.
 - The original Promote-when bar required "a second user-asked scan (different cc_session_id) writes ≥1 more read_file_markdown slip row". That bar was inherited from H-1's shape but doesn't actually apply here: the in-server gate already certifies the predicate is universally invalid, so the "session-local quirk" concern is N/A. Shipping ahead of the literal bar with this rationale; revising the H-2 Promote-when to "in-server gate confirms predicate universally invalid + ≥1 same-turn recurrence" would have been the methodologically clean alternative but yields the same outcome.
 
 **Hook details:**
@@ -188,8 +188,8 @@ label-vs-content table — which is `R-3` twice in one sweep.
 **Pattern:** any token in `claude-plugins/codescout-companion/hooks/*.sh` (or other companion text surfaces) that *looks like* a codescout tool name must resolve to a real tool in the current binary. The project's existing `prompt_surfaces_reference_only_real_tools` lint covers `source.md` + `builders.rs` but **not** the companion-plugin surfaces — companion lives in a sibling repo and is rendered into context via hook output at session start.
 
 **Confirming data:**
-- **U-6** — companion `hooks/session-start.sh` cites `replace_symbol` / `insert_code` / `remove_symbol`, none of which are registered tool handles. Real handle is `edit_code` (consolidated). Direct drift caused by the gap in lint coverage. **Fixed in claude-plugins:bd20a8a (2026-05-23)** for the text-drift surface only; the lint extension that would have prevented this remains unbuilt.
-- **U-14** — same root cause, second surface: `hooks/hooks.json:25` matcher + `hooks/worktree-write-guard.sh:19` case statement alternate over four nonexistent tool handles. Runtime safety failure (modern write tools slip past the worktree-write-guard silently). **Open** — pending matcher-fix commit + worktree test coverage.
+- **[[codescout-usage-frictions-2026-q2:U-6]]** — companion `hooks/session-start.sh` cites `replace_symbol` / `insert_code` / `remove_symbol`, none of which are registered tool handles. Real handle is `edit_code` (consolidated). Direct drift caused by the gap in lint coverage. **Fixed in claude-plugins:bd20a8a (2026-05-23)** for the text-drift surface only; the lint extension that would have prevented this remains unbuilt.
+- **[[codescout-usage-frictions-2026-q2:U-14]]** — same root cause, second surface: `hooks/hooks.json:25` matcher + `hooks/worktree-write-guard.sh:19` case statement alternate over four nonexistent tool handles. Runtime safety failure (modern write tools slip past the worktree-write-guard silently). **Open** — pending matcher-fix commit + worktree test coverage.
 - **Cross-reference:** project CLAUDE.md § "Prompt Surface Consistency" already documents the "distance-from-change" problem this lint exists to prevent. The lint just hasn't followed the surface to the companion repo yet.
 
 **Promote-when criterion now satisfied (2026-05-23):** two confirmed instances of companion-side stale-tool-name drift in two different surface types (text + matcher). The lint extension should be drafted and landed.
@@ -205,14 +205,14 @@ label-vs-content table — which is `R-3` twice in one sweep.
 
   Both are valid; (2) is more decoupled (companion owns its own lint) but requires companion CI to build codescout. (1) is more centralized but couples the two repos.
 
-**Promote-when:** lint extension is drafted and ready to land; OR a second instance of companion-side stale-tool-name drift surfaces (whichever comes first). Current threshold: 1 confirmed (U-6); a second instance would force the issue.
+**Promote-when:** lint extension is drafted and ready to land; OR a second instance of companion-side stale-tool-name drift surfaces (whichever comes first). Current threshold: 1 confirmed ([[codescout-usage-frictions-2026-q2:U-6]]); a second instance would force the issue.
 
 **Status:** **shipped (deny) — 2026-05-23.** Test landed at `src/server.rs::tests::companion_surfaces_reference_only_real_tools` (codescout:257d1236) with three layers: positive `mcp__codescout__<name>` matcher check, `*__<name>` case-statement filter check, and known-stale-name sentinel. Walks `../claude-plugins/codescout-companion/hooks/*.sh` + `hooks.json`; skips gracefully when the sibling repo is missing.
 
 **Architectural decision (Snow Lion):** lint lives in codescout, reads companion via stable `../claude-plugins/` relative path. Chosen over alternatives (lint-in-companion, shared tool-list artifact) because the read is opt-in with graceful skip, the runtime dependency direction stays clean (companion → codescout), and a single CI run catches both surfaces.
 
 **Caught latent drift on first run** (validates the design):
-- `hooks.json:70` — pre-edit-hint matcher still cited `replace_symbol` (missed by U-14 fix)
+- `hooks.json:70` — pre-edit-hint matcher still cited `replace_symbol` (missed by [[codescout-usage-frictions-2026-q2:U-14]] fix)
 - `pre-edit-hint.sh` — header comment + hint text still cited `replace_symbol`
 
 Both fixed in claude-plugins:c95adee. The companion side is now caught up; future drift surfaces immediately in CI.
@@ -228,12 +228,12 @@ Both fixed in claude-plugins:c95adee. The companion side is now caught up; futur
 
 ### H-4 — Drop companion compression-reminder once server-instructions survive compaction
 
-**Pattern (original framing):** the companion `SessionStart` hook duplicates Iron Laws content already canonical in `src/prompts/source.md::server_instructions`. Multiple copies in context — three by U-4's count — looked like drift (U-5, U-6), token bloat, and an inversion of "canonical is the source of truth."
+**Pattern (original framing):** the companion `SessionStart` hook duplicates Iron Laws content already canonical in `src/prompts/source.md::server_instructions`. Multiple copies in context — three by [[codescout-usage-frictions-2026-q2:U-4]]'s count — looked like drift ([[codescout-usage-frictions-2026-q2:U-5]], [[codescout-usage-frictions-2026-q2:U-6]]), token bloat, and an inversion of "canonical is the source of truth."
 
 **Confirming data (preserved for history):**
-- **U-4** (triplication: canonical + companion + buddy).
-- **U-5** (compression-reminder dropped the bounded-LHS carve-out for Law 3 — derived surface lost precision).
-- **U-6** (compression-reminder cited stale tool names — derived surface drifted faster than canonical).
+- **[[codescout-usage-frictions-2026-q2:U-4]]** (triplication: canonical + companion + buddy).
+- **[[codescout-usage-frictions-2026-q2:U-5]]** (compression-reminder dropped the bounded-LHS carve-out for Law 3 — derived surface lost precision).
+- **[[codescout-usage-frictions-2026-q2:U-6]]** (compression-reminder cited stale tool names — derived surface drifted faster than canonical).
 
 **Status:** **wontfix — measurement disproved the original predicate (2026-05-23).**
 
@@ -241,13 +241,13 @@ Per `docs/architecture/mcp-channel-caps.md`, the canonical `server_instructions`
 
 That makes the companion compression-reminder load-bearing as the **post-compact safety net** — the SessionStart hook re-fires on resume, restoring the Iron Laws in a compact-friendly bullet form. Dropping it would leave the post-compact model without a tool-rules anchor.
 
-**Revised verdict:** keep the companion compression-reminder. The triplication identified in U-4 is correctly layered defense, not redundancy. To prevent drift between the three copies, **H-3 now provides the lint** (companion-surface tool-name check, shipped codescout:257d1236) — drift in the companion copy surfaces as a CI failure rather than silent inconsistency.
+**Revised verdict:** keep the companion compression-reminder. The triplication identified in [[codescout-usage-frictions-2026-q2:U-4]] is correctly layered defense, not redundancy. To prevent drift between the three copies, **H-3 now provides the lint** (companion-surface tool-name check, shipped codescout:257d1236) — drift in the companion copy surfaces as a CI failure rather than silent inconsistency.
 ### H-5 — Wire `audit_doc_refs` into CI for CLAUDE.md and docs/**/*.md
 
 **Pattern:** doc surfaces (CLAUDE.md, trackers, READMEs) cite code paths that have since been renamed, moved, or removed. The project already has a tool — `librarian(action="audit_doc_refs")` — built specifically to detect this; it's just not wired into automated enforcement.
 
 **Confirming data:**
-- **U-7** — CLAUDE.md cites `src/prompts/server_instructions.md` and `src/prompts/onboarding_prompt.md`, both renamed into `src/prompts/source.md`. The project's own self-referential surface ("Prompt Surface Consistency") drifted; nothing automatic caught it.
+- **[[codescout-usage-frictions-2026-q2:U-7]]** — CLAUDE.md cites `src/prompts/server_instructions.md` and `src/prompts/onboarding_prompt.md`, both renamed into `src/prompts/source.md`. The project's own self-referential surface ("Prompt Surface Consistency") drifted; nothing automatic caught it.
 - **Cross-reference:** the project's `## Standard Ship Sequence` in CLAUDE.md (step 5) already documents running `audit_doc_refs` *post-cherry-pick*. CI promotion just makes that automatic per-PR rather than per-release.
 
 **Proposed hookify rule:**
@@ -257,7 +257,7 @@ That makes the companion compression-reminder load-bearing as the **post-compact
 - **Reason text:** *"doc references a path / symbol / link target that no longer exists in the codebase. Either fix the doc or update the reference. See `librarian audit_doc_refs` output for the finding details and severity."*
 - **Implementation note:** the audit tool already supports `--fail-on` thresholds and emits a tracker artifact when `emit_tracker=true`. For CI, run with `--fail-on med` and skip the tracker emit (tracker mode is for manual investigation sessions, not CI).
 
-**Promote-when:** one more doc-vs-code drift incident lands on `master` (current count: 1 confirmed via U-7; possibly 2+ if prior unfixed instances exist in the audit history). Concrete threshold for promotion from `proposed` to `active`:
+**Promote-when:** one more doc-vs-code drift incident lands on `master` (current count: 1 confirmed via [[codescout-usage-frictions-2026-q2:U-7]]; possibly 2+ if prior unfixed instances exist in the audit history). Concrete threshold for promotion from `proposed` to `active`:
 - **warn ship:** 3 documented `audit_doc_refs` findings of severity≥med in repo doc surfaces across two months.
 - **warn → deny promotion:** zero warn-stage CI false positives across one month.
 
@@ -265,7 +265,7 @@ That makes the companion compression-reminder load-bearing as the **post-compact
 
 **Notes:**
 - The audit tool already classifies findings as `verdict ∈ {missing, ambiguous_basename, resolved_basename}`. CI should only fail on `verdict=missing severity≥med`; `ambiguous_basename` is informational (could be a basename collision; not necessarily wrong); `resolved_basename` is OK.
-- Once active, this hook closes the loop on U-7 by making the failure mode loud at PR time instead of session time. The companion to H-3 (which catches tool-name drift in companion surfaces): H-5 catches path/link/symbol drift in doc surfaces.
+- Once active, this hook closes the loop on [[codescout-usage-frictions-2026-q2:U-7]] by making the failure mode loud at PR time instead of session time. The companion to H-3 (which catches tool-name drift in companion surfaces): H-5 catches path/link/symbol drift in doc surfaces.
 
 **Valid:** dated 2026-09-02
 
@@ -343,8 +343,8 @@ undercut them; it would matter for symbol refs.
 2. **Reader-side repo paths** — agent-onboarding docs cite `.github/skills/`, `.github/agents/`, `.github/hooks/`, `.vscode/mcp.json` as paths to create in the *reader's* repo, not codescout's. Same structural shape as a real local path; resolver reports missing.
 
 **Confirming data:**
-- **U-17** — Post-fix (faa77dd7) measurement: hi-sev concentrated in `docs/agents/copilot.md` (20), `docs/agents/claude-code.md` (14), `docs/agents/cursor.md` (3). The `path/to/` filter dropped 5 placeholder FPs in copilot.md; the residual ~37 are reader-side paths (`.github/...`, `.vscode/mcp.json`, `.cursor/mcp.json`, `.cursor/rules/`) across all three agent-onboarding docs. Bug is in the audit, not in the docs.
-- **U-15** — prior FP class of the same family (`origin/master` git refs misclassified as paths). Established the pattern: `looks_like_path` accumulates reject-prefix rules.
+- **[[codescout-usage-frictions-2026-q2:U-17]]** — Post-fix (faa77dd7) measurement: hi-sev concentrated in `docs/agents/copilot.md` (20), `docs/agents/claude-code.md` (14), `docs/agents/cursor.md` (3). The `path/to/` filter dropped 5 placeholder FPs in copilot.md; the residual ~37 are reader-side paths (`.github/...`, `.vscode/mcp.json`, `.cursor/mcp.json`, `.cursor/rules/`) across all three agent-onboarding docs. Bug is in the audit, not in the docs.
+- **[[codescout-usage-frictions-2026-q2:U-15]]** — prior FP class of the same family (`origin/master` git refs misclassified as paths). Established the pattern: `looks_like_path` accumulates reject-prefix rules.
 
 **Proposed hookify rule:** layered fix, ship cheapest first.
 
@@ -352,7 +352,7 @@ undercut them; it would matter for symbol refs.
 - **(B) Per-doc opt-out via frontmatter** — recognize `audit_file_paths: false` in markdown frontmatter to skip path resolution for that file. Cleanest long-term: lets each doc owner declare reader-side intent. Requires parser to read frontmatter, schema docs, and a per-finding suppression mechanism.
 - **(C) Default scope exclusion** — exclude `docs/agents/**` from `DEFAULT_AUDIT_GLOBS` (currently `["docs/**/*.md", "CLAUDE.md", "**/CLAUDE.md", "**/README.md"]`). Cheapest catch-the-rest fix but loses coverage for any *real* drift inside agent docs.
 
-**Recommendation:** ship (A) now (small, same shape as U-15 fixes, low risk). Defer (B) vs (C) to a design call — (B) is more principled but more code; (C) is one-line but lossy. Empirical input needed: are there any *real* drift findings in `docs/agents/*.md` that (C) would silence? If no, (C) is safe; if yes, (B) is required.
+**Recommendation:** ship (A) now (small, same shape as [[codescout-usage-frictions-2026-q2:U-15]] fixes, low risk). Defer (B) vs (C) to a design call — (B) is more principled but more code; (C) is one-line but lossy. Empirical input needed: are there any *real* drift findings in `docs/agents/*.md` that (C) would silence? If no, (C) is safe; if yes, (B) is required.
 
 **Promote-when:**
 - **(A) → shipped** when the parser test `parser_rejects_path_to_placeholder` lands on `master`.
@@ -366,12 +366,12 @@ undercut them; it would matter for symbol refs.
 - **(C) Default scope exclusion** — **shipped** codescout:9fa04f0b. New constant `DEFAULT_AUDIT_EXCLUDES = ["docs/agents/**"]` applied only when `args.paths` is None. Explicit `paths` argument bypasses the exclusion so callers can audit the subtree on demand. Tests: `default_scan_excludes_docs_agents` + `explicit_paths_override_default_exclude`. Dropped ~29 hi-sev refs.
 - **(B) Per-doc frontmatter opt-out** — **not shipped, deferred indefinitely.** Cleaner per-doc design but (C) was sufficient: with `docs/agents/**` excluded by default, the only place the reader-side FP class would resurface is a new sibling directory of agent docs (e.g. `docs/integrations/`). At that point either extend the exclude constant or reconsider (B).
 
-**Adjacent discoveries during the U-17 triage that landed in their own commits:**
+**Adjacent discoveries during the [[codescout-usage-frictions-2026-q2:U-17]] triage that landed in their own commits:**
 - **Class B resolver fix** (codescout:68840b4b) — was NOT in the original H-6 scope. Surfaced during the docs/agents FP categorization: 8 of the 40 hi-sev refs were `../manual/...` cross-doc links that the resolver was joining to repo_root instead of `md_file.parent()`. Real audit bug; benefits the whole project. Tests: `resolver_link_with_dot_dot_resolves_relative_to_md_file_parent` + 2 siblings.
 - **docs/agents/*.md content refresh** (codescout:01ec2890) — stale tool-name references (`list_symbols` × 5, `find_symbol` × 3, `search_pattern`, `find_file`) and an incorrect multi-project workspace.toml example. These would have been silent drift if the audit FPs had stayed in the way.
 
 **Notes:**
-- This is the third FP class identified in the audit. First two (U-15: Rust `::` separator + git refs) shipped 61bc678b. Pattern is clear: classifier needs an extensible reject mechanism. Could justify a refactor into a single `REJECT_PREFIXES: &[&str]` constant + iter check; not done now to minimize blast radius.
+- This is the third FP class identified in the audit. First two ([[codescout-usage-frictions-2026-q2:U-15]]: Rust `::` separator + git refs) shipped 61bc678b. Pattern is clear: classifier needs an extensible reject mechanism. Could justify a refactor into a single `REJECT_PREFIXES: &[&str]` constant + iter check; not done now to minimize blast radius.
 - The classifier-can't-model-intent diagnosis is the **persistent** root cause. Each FP class is a symptom; the deeper question is whether `audit_doc_refs` should ever resolve paths it didn't explicitly recognize as local-intent. An "allowlist" approach (only resolve paths matching `^(src|docs|tests|scripts|target|Cargo)/`) would invert the current default — would need its own design call.
 
 
@@ -380,7 +380,7 @@ undercut them; it would matter for symbol refs.
 **Pattern:** A transient proposal this session was to deny `read_file` on source extensions (`.rs/.kt/.ts/.go/…`), mirroring H-2's `.md` deny. Investigation **rejects** it.
 
 **Confirming data:**
-- **U-27** — `usage.db` across 4 projects: source `read_file` is 82–94% sliced line-range reads; imports / glue / macros / lossy-language reads have **no `symbols` equivalent**. A blanket deny would block the legitimate majority.
+- **[[codescout-usage-frictions-2026-q2:U-27]]** — `usage.db` across 4 projects: source `read_file` is 82–94% sliced line-range reads; imports / glue / macros / lossy-language reads have **no `symbols` equivalent**. A blanket deny would block the legitimate majority.
 - Mechanism: `read_full_file` already redirects large full-reads to a symbol outline and emits a "prefer symbols" hint on small ones — the only waste case is *already* self-governed. A deny is redundant where it would be safe and harmful where it would bite.
 
 **Proposed hookify rule:** **none (rejected).** If anything, a *warn* (never deny), scoped to the narrow predicate below — and even that is low-value given the tool's self-governance:
@@ -429,7 +429,7 @@ Session evidence, **corrected downward by `H-7` and stated with its unit**: this
 
 **Valid:** dated 2026-09-01
 
-**Rests on:** the `sqlite3` count above, run in this repo this session; `H-7`'s U-27 sweep for the adjudication that cut 5 → 3; and `CLAUDE.md` § *Companion Plugin* for `shell_command_mode` being an open arm rather than a setting.
+**Rests on:** the `sqlite3` count above, run in this repo this session; `H-7`'s [[codescout-usage-frictions-2026-q2:U-27]] sweep for the adjudication that cut 5 → 3; and `CLAUDE.md` § *Companion Plugin* for `shell_command_mode` being an open arm rather than a setting.
 
 ### H-9 — When a token leaves the tree, grep the negative assertions that name it
 
@@ -589,7 +589,7 @@ untouched and needs no amendment.
 
 **Measured, 2026-09-09, twice in one evening in two sessions** — a `grep` for a phrase that
 wrapped in the file, diagnosed *"wrong tree"* when the tree was right; and an `awk` range over an
-**index** file whose entries live in 22 per-class files, diagnosed *"IC-18 is a table row"* when
+**index** file whose entries live in 22 per-class files, diagnosed *"[[ic-18-selector-narrower-than-its-population:IC-18]] is a table row"* when
 that file has no entry sections at all. Neither was resolved by a better selector; both by
 opening the artifact, after a second party intervened. Both wrong diagnoses were plausible enough
 to **stop the search**, which is what makes this worth a mechanism rather than a resolution to
@@ -836,7 +836,7 @@ it.
 
 **Deliberately NOT built yet.** One evening of two filers is one evening, and the `**Valid:**`
 condition above states what would promote it. The not-an-OB classification is this author's and was
-the easy half. The corrections that make the entry worth keeping are not: the SKF-22 citation and
+the easy half. The corrections that make the entry worth keeping are not: the [[skill-frictions:SKF-22]] citation and
 the grep retraction are `f0b1a4c7-e991-4478-bf22-b088483b6821`'s; the `doc(action="create")` trigger,
 the semantic-search instrument, the OB/unpaid-cost scope separation and the table correction are
 `aa272bed-7d33-4e5e-bcbf-2ccf3b4c4c66`'s. **The two prior-art neighbours in `bdc13887` are this
@@ -850,7 +850,7 @@ should have been present at filing time.
 
 **Valid:** dated 2026-11-08
 
-**Evidence:** U-53 (`il3_pipe_to_trimmer`: 310 refusals in 2026-10-25..2026-11-08, 718 lifetime) and U-54 (`il3_shell_on_source`: 220, 480 lifetime). `pika_observations` ids 11 and 12. Substrate already refuses both; the model repeats them.
+**Evidence:** [[codescout-usage-frictions:U-53]] (`il3_pipe_to_trimmer`: 310 refusals in 2026-10-25..2026-11-08, 718 lifetime) and [[codescout-usage-frictions:U-54]] (`il3_shell_on_source`: 220, 480 lifetime). `pika_observations` ids 11 and 12. Substrate already refuses both; the model repeats them.
 
 **Predicate (hint, pre-call):** a `run_command` input that (a) contains a bounded trimmer pipe (`| head`, `| tail`) AND a later `&&`, `;` or newline, or (b) starts with `sed -n`, `awk` or `cat` over a path ending in a source extension (`.rs`, `.py`, `.ts`, `.sh`, `.kt`, `.java`).
 
@@ -858,7 +858,7 @@ should have been present at filing time.
 
 **Reason text (draft):** "Chained after a trim: `X | head -3 && Y` is refused as one command. Run `X` and `Y` as separate calls, or run bare and `grep` the `@cmd_*` buffer." For (b): "Source ranges: `read_file(path, start_line, end_line)`; bodies: `symbols(name, include_body=true)`."
 
-**Why a hint and not a block:** the refusal text today teaches the call, not the predicate (see A-24, U-48: 47% per-session repeat for `il3_pipe`). The point of this rule is to name the predicate ("pipe followed by a chain") on the refusal itself.
+**Why a hint and not a block:** the refusal text today teaches the call, not the predicate (see [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]], [[codescout-usage-frictions:U-48]]: 47% per-session repeat for `il3_pipe`). The point of this rule is to name the predicate ("pipe followed by a chain") on the refusal itself.
 
 **Not a violation:** 3206 piped `run_command` successes in the window are spliced captures. Any measure must key on `err_family`, not on the presence of a pipe.
 
@@ -870,7 +870,7 @@ should have been present at filing time.
 
 **Valid:** dated 2026-11-08
 
-**Evidence:** U-55 (`il1_read_overlaps_symbol`: 181 in 2026-10-25..2026-11-08, 316 lifetime), U-56 (`il2_structural_edit`: 131, 236 lifetime), U-57 (`librarian_managed_artifact`: 97, 178 lifetime). `pika_observations` ids 9, 10, 13. All three are already refused by the substrate.
+**Evidence:** [[codescout-usage-frictions:U-55]] (`il1_read_overlaps_symbol`: 181 in 2026-10-25..2026-11-08, 316 lifetime), [[codescout-usage-frictions:U-56]] (`il2_structural_edit`: 131, 236 lifetime), [[codescout-usage-frictions:U-57]] (`librarian_managed_artifact`: 97, 178 lifetime). `pika_observations` ids 9, 10, 13. All three are already refused by the substrate.
 
 **Predicate (hint at refusal):** the refusal text for each family states the predicate that tripped it: IL1 "range L-M overlaps symbol `name` (L1-L2)", IL2 "new text defines `fn`/`def`", librarian "path is a managed tracker (id ...)", each with the exact replacement call pre-filled (for the librarian case the `doc(action=get, id=...)` call with the real id).
 

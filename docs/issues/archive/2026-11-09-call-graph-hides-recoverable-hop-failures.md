@@ -81,7 +81,7 @@ Fixed and integrated locally on experiments at `3fe613bddca6ddd344164f6ece3278be
 
 ## References
 
-- [Negative-result contract](../../boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md)
+- [[2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays|Negative-result contract]]
 - [Navigation dogfood plan](../../trackers/ecc-integration/plans/2026-11-09-navigation-dogfood.md)
 - [Resolver](../../../src/tools/symbol/call_edges/resolver.rs)
 - [Outer tool](../../../src/tools/symbol/call_graph/mod.rs)

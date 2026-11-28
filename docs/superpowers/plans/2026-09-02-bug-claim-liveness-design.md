@@ -150,7 +150,7 @@ artifact(action="update", id=…,
                 "extra": {"claimed_by": "<sessionId>", "claimed_at": "2026-09-02"}})
 ```
 
-A direct frontmatter edit does **not** reach the catalog (BL-48) — the claim would sit on
+A direct frontmatter edit does **not** reach the catalog ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]) — the claim would sit on
 disk while every `find` reported the bug unclaimed. Releasing is the same call with
 `status: "investigating"` and `extra: {"claimed_by": null, "claimed_at": null}` (a null
 value deletes the key).
@@ -311,7 +311,7 @@ Per `CLAUDE.md` § *Testing Discipline*:
 - Positive test that `"taken"` is accepted by `BUG_STATUSES`, alongside the existing
   `an_out_of_vocabulary_bug_status_is_refused` (`create.rs:577`).
 - A wiring test that the triage query returns a `taken` bug — this is the guard against
-  the IC-3 failure in § *Wiring*, and it must fail if any of surfaces 1-3 is missed.
+  the [[ic-3-declared-not-wired:IC-3]] failure in § *Wiring*, and it must fail if any of surfaces 1-3 is missed.
 
 ## Risks
 

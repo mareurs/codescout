@@ -22,7 +22,7 @@ Claude-family models call codescout `grep` with the parameter names of Claude Co
 
 ## Class fit
 
-A parameter is accepted at the MCP boundary (no schema refusal, no `corrections` note) and silently dropped before the search runs, so the caller reasons from a result its own arguments did not produce. It differs from other IC-15 members because the dropped names are not codescout typos but a neighbouring tool's vocabulary that the calling model carries over by habit.
+A parameter is accepted at the MCP boundary (no schema refusal, no `corrections` note) and silently dropped before the search runs, so the caller reasons from a result its own arguments did not produce. It differs from other [[ic-15-accepted-parameter-silently-dropped:IC-15]] members because the dropped names are not codescout typos but a neighbouring tool's vocabulary that the calling model carries over by habit.
 
 ## Symptom (Effect)
 

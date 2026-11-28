@@ -595,3 +595,10 @@ Open the next session with:
 2. The implementer's seam is `run_command_inner` (`src/tools/run_command/inner.rs`) and `inject_tee`; the IL-3 gate is `detect_il3_violation` (`src/util/path_security.rs`, called from `src/tools/run_command/mod.rs`). Prefer symbol names to line numbers.
 3. Residual from R7: `is_dangerous_command` still matches the whole string.
 4. Tests (§ *Tests needed*), then the prompt update (§ *Prompt rewrites*).
+
+## Events
+
+### note — 2026-09-01T17:44:38Z — unknown
+<!-- event {"id":"01M1F15C82H4PR7S8V7ECTKT1E","kind":"note","created_at_ms":1788284678402,"author":null,"parent":"01M1F1433X3XVFFGFJZSMHM4HW"} -->
+
+> Substrate scout + repair 2026-09-01 ([[design-backlog-session-log:F-3]]). Four corrections applied through the catalog: (1) § Resume's "write run_pipeline_inner per strategy A" line replaced — Strategy A is rejected by Concern 1, and the Resume was the file's entry point, so it routed implementers to the discarded design; (2) open item #10 struck VOID — no wired companion hook exists (no hooks.json PreToolUse matcher targets run_command, measured 2026-08-27 per detect_il3_violation's doc comment); (3) Concern 3 re-founded on the live gate detect_il3_violation(command) at src/tools/run_command/mod.rs:211, which is single-string and therefore blinds codescout itself under a command+pipeline schema — the stages-XOR-command decision now rests on stronger evidence than the argument originally written for it; (4) Concern 1/2 line refs re-anchored (inject_tee 145-186->175-228, call site :288->:406; run_command_inner now :279-605). exec_one_stage (open item #9) still does not exist — 0 symbol matches. No design decision was made; the file is now safe to read in order.

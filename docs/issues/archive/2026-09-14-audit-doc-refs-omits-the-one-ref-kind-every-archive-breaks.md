@@ -132,14 +132,14 @@ ids in it.
 
 The queue holds **22** dead 16-hex tokens, not 7. The other 15 are prose: `next` notes and
 status cells that *name* a dead id in order to record that it was dead. One of them,
-`403e3fad0356f171`, was written deliberately in `67bff6da` while repairing BL-16's pointer
+`403e3fad0356f171`, was written deliberately in `67bff6da` while repairing [[2026-11-26-bl-16-worktree-activation-diverges-memory-set-and-sub:BL-16]]'s pointer
 — the sentence explaining the repair is itself counted as a broken citation. There is no
 escape for mention, which is `IC-6` holding about the file that records it.
 
 ## Hypotheses tried
 
 1. **Hypothesis** — params holds dead ids while the body has been repaired, so the two
-   stores disagree and the body is the recoverable copy (the BL-16 / BL-1 two-stage shape).
+   stores disagree and the body is the recoverable copy (the [[2026-11-26-bl-16-worktree-activation-diverges-memory-set-and-sub:BL-16]] / [[2026-11-26-bl-1-json-path-add-a-segment-wildcard-arm-so-the-overflow:BL-1]] two-stage shape).
    **Test** — compare the Bug column against `params.tasks[*].bug` for all 77 rows.
    **Verdict** — rejected. Both stores dead on the same seven, zero disagreements. The
    two-stage framing described two rows already repaired, not a live population.
@@ -281,4 +281,4 @@ first, or the first run reports mostly history.
   — the re-key, and the workaround that named ids and was never enforced
 - `docs/issues/archive/2026-09-04-artifact-vector-delete-has-no-production-caller-so-every-archive-strands-its-vectors.md`
   — the same re-key stranding *vectors*; one mechanism, a different downstream store
-- `docs/trackers/open-issue-work-queue.md` — BL-1 and BL-16, the two rows already repaired
+- `docs/trackers/open-issue-work-queue.md` — [[2026-11-26-bl-1-json-path-add-a-segment-wildcard-arm-so-the-overflow:BL-1]] and [[2026-11-26-bl-16-worktree-activation-diverges-memory-set-and-sub:BL-16]], the two rows already repaired

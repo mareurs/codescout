@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `symbols` answers "0 matches" as success when the language server failed
 
-Ledger entry: FR-5 in [2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md](../../boxes/quality/frictions/2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md). Window: 2026-10-16 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner, re-counted by the lead.
+Ledger entry: [[2026-11-10-symbols-answers-0-matches-as-success-when-the-language:FR-5]] in [[2026-11-10-symbols-answers-0-matches-as-success-when-the-language]]. Window: 2026-10-16 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner, re-counted by the lead.
 
 ## Scale
 
@@ -25,7 +25,7 @@ Split by the text after "gave no symbols" (the miner's counts; categories may ov
 - 19: "another mux instance holds the lock"
 - 5: "Failed to read file for didOpen"
 
-Only about a third of `symbols` rows have an `output_json` (FR-3), so the true count is higher.
+Only about a third of `symbols` rows have an `output_json` ([[2026-11-10-usage-db-cannot-show-what-the-agent-saw:FR-3]]), so the true count is higher.
 
 ## What the agent sees
 
@@ -45,7 +45,7 @@ Calls in the next three, same session and agent (of 70 rows): `run_command` 29, 
 
 - `docs/issues/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md` (mitigated): the mux-lock cause.
 - `docs/issues/archive/2026-06-11-mux-failure-masks-rocksdb-lock-collision.md` (fixed): the same masking class.
-- The "answered with null" variant: not checked against the ledger. FR-12 covers the `edit_code` side of the same null.
+- The "answered with null" variant: not checked against the ledger. [[2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol:FR-12]] covers the `edit_code` side of the same null.
 
 ## Idea (hypothesis, not tested)
 

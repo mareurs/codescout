@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `run_command` wait loops are two thirds of the slowest calls
 
-Ledger entry: FR-14 in [2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls.md](../../boxes/quality/frictions/2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `runcommand` miner.
+Ledger entry: [[2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls:FR-14]] in [[2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls]]. Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `runcommand` miner.
 
 ## Latency, all `run_command` rows with a latency
 
@@ -25,7 +25,7 @@ p50 94 ms · p90 10,897 ms · p99 291,621 ms · max 3,000,065 ms · average 15.4
 | Other | 39 |
 | `git` | 4 |
 
-166 of the 344 wait loops ended at their timeout. All 344 are recorded as `success` (FR-2). Build and test rows show no errors.
+166 of the 344 wait loops ended at their timeout. All 344 are recorded as `success` ([[2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as:FR-2]]). Build and test rows show no errors.
 
 ## Examples
 

@@ -19,7 +19,7 @@ status_since: 2026-11-28
 
 **Root cause:** `bundled/file-provenance.py:1453` and `:1462` print only `written by`. Staging is recorded elsewhere: `scripts/post-index-change-stage-log.sh:3` ("Record WHICH SESSION staged each blob currently in the index") and `:37` ("THE STAGER WINS, NOT THE FIRST OBSERVER"), in `.git/session-stage-log` keyed on (blob, path). The two answers differ on shared checkouts: `docs/issues/archive/2026-09-16-archiving-a-peers-bug-file-refuses-both-parties-from-opposite-sides.md` measures six files authored by one session and staged by another.
 
-**Evidence:** bug-fix-session-log:F-171. `grep -n 'written by' bundled/file-provenance.py` at lines 1453 and 1462 on 5343ff14c.
+**Evidence:** [[bug-fix-session-log:F-171]]. `grep -n 'written by' bundled/file-provenance.py` at lines 1453 and 1462 on 5343ff14c.
 
 **Fix:** One line in the output of `file-provenance.py`: for who staged a path, read `.git/session-stage-log`. Not built.
 

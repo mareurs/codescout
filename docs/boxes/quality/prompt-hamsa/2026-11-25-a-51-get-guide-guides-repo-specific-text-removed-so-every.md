@@ -27,7 +27,7 @@ status_since: 2026-11-25
 
 **Second pass (`08e4e0892`):** the first pass left `tracker-conventions` naming `docs/manual/` (three pointers), `docs/RELEASE.md`, `resume-*` and a plan-draft paragraph, and a sidecar example named after one repo file. They moved verbatim to `tracker-conventions-derivations.md`. The guard test gained `sidecar_write_through`, `docs/manual/`, `docs/RELEASE.md`, `resume-*` and `path_note_emitted_since_activation`. `docs/plans/` is not a needle, because the `librarian` guide uses it as an example `rel_path`. A system-prompt line from `dc0f37506` had been committed without the gate and failed `prompt_surfaces_reference_only_real_tools`; the same commit rewords it.
 
-**Symptom:** none observed in a failing run. After A-50 the user asked for the same cut across every guide, because tracker-conventions had carried one repo's pattern and other guides might too, and asked that the rule be recorded so the next edit does not pollute them.
+**Symptom:** none observed in a failing run. After [[2026-11-25-a-50-tracker-conventions-guide-bug-file-procedure-removed-it:A-50]] the user asked for the same cut across every guide, because tracker-conventions had carried one repo's pattern and other guides might too, and asked that the rule be recorded so the next edit does not pollute them.
 
 **Read-as-stranger gap:** a session in another repo reads guides that name `docs/templates/session-log.md`, `docs/trackers` as the place to verify claims, `/home/user/code-explorer`, `src/main.rs:23-25`, a Rust field name and a paragraph of ledger internals. It cannot act on any of them. The session opener (`project-activation-bootstrap.md`) is injected unchanged into every repo, so its three layout lines were wrong everywhere else.
 

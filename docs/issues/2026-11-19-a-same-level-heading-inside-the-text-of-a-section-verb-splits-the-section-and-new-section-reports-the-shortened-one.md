@@ -79,7 +79,7 @@ None beyond reading the code. Source of the finding: Task 1 review (minor M4) an
 
 ## Fix
 
-Fixed 2026-11-20 by the CAP-14 step-3 branch, merged into `experiments`. The operator's call in the first draft of this section (refuse or accept) was settled as refuse. Rulings:
+Fixed 2026-11-20 by the [[capability-proposals:CAP-14]] step-3 branch, merged into `experiments`. The operator's call in the first draft of this section (refuse or accept) was settled as refuse. Rulings:
 
 - **R1.** A text that would split its section is refused on all four write paths: `add` of a missing section, `append_to_section`, `replace_section` and `edit_in_section`. `check_whole` compares the heading list outside the written section before and after the write, so a same-level or shallower heading on any line is refused, not only on the first. A heading inside a closed fence of the text is accepted.
 - **Fences.** A write that would turn a balanced topic into one with an unbalanced fence is always refused. A write that would balance an unbalanced topic is refused too (revised ruling b): the code cannot tell which fence is the stray one, and each repair rule that was tried let a sibling heading vanish. A write that keeps an unbalanced topic unbalanced and changes no heading outside the section is accepted. The extent of the section must grow by exactly the lines written (ruling d). `drop_section` refuses when it would balance an unbalanced topic.

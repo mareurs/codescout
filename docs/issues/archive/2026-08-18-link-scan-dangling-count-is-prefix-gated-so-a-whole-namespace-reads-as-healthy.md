@@ -110,7 +110,7 @@ first run.
    **Test:** reasoned against the corpus — prose is full of uppercase-hyphen-number tokens
    (`CI-2`, `PR-10`, `WIN-`-shaped release names, `os error 5`-adjacent forms).
    **Verdict:** rejected. Removing it trades a quiet false negative for a loud false-positive flood,
-   which is how advisories get ignored (the U-41 / U-44 pattern). The gate needs a better
+   which is how advisories get ignored (the [[codescout-usage-frictions:U-41]] / [[codescout-usage-frictions-2026-q2:U-44]] pattern). The gate needs a better
    discriminator, not deletion.
 
 2. **Hypothesis:** `doctor`'s `ledger_defines_nothing` already covers it, so this is not worth
@@ -185,7 +185,7 @@ which enumerates exactly which files recovered a link. That pairing is what the 
 
 **Measured 2026-08-18 on the wire** (`cargo rb` + `/mcp`; confirmed the server process itself
 was running the new code, not merely that a build existed — `librarian(action="doctor")`
-reported `params_behind_body`, BL-40's check, which shipped in the same binary).
+reported `params_behind_body`, [[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]]'s check, which shipped in the same binary).
 
 | metric | pre-fix | post-fix | Δ |
 |---|---|---|---|
@@ -199,7 +199,7 @@ reported `params_behind_body`, BL-40's check, which shipped in the same binary).
 ### The prediction in this file was WRONG, and the reason is worth more than the fix
 
 This file said: *"Expect the project dangling total to RISE. That is the fix working, not a
-regression."* It fell by 77, and **BL-41's marginal contribution to that number is zero.**
+regression."* It fell by 77, and **[[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]]'s marginal contribution to that number is zero.**
 
 Not because the fix does not work — because it keys on the **declaration**, and there is no
 longer any prefix in this corpus that is declared and wholly undefined. Verified by inventory
@@ -211,7 +211,7 @@ a leading frontmatter block.)
 
 The ledgers that WERE wholly undefined — `SD`, `GF`, `FND`, `T` — received their
 `entry_prefix` declaration and their defining headings **in the same commit** (`c7bdfd22`). So
-BL-41 never had a case to fire on: the population it would have surfaced was repaired in the
+[[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]] never had a case to fire on: the population it would have surfaced was repaired in the
 same session that taught the gate to see it. The −77 dangling and the 44 edges belong entirely
 to that backfill, and `edges_added` — as this file already argued — is the clean read on it.
 
@@ -225,14 +225,14 @@ the gate still hides a wholly-broken namespace there — exactly the defect this
 surviving its own fix.
 
 **Cheap completion:** declare `entry_prefix` on the remaining undefined ledgers. That is one
-frontmatter line each and it converts BL-41 from a recurrence guard into actual coverage.
+frontmatter line each and it converts [[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]] from a recurrence guard into actual coverage.
 
 **HANDED OFF 2026-08-18 by explicit decision** — both remaining ledgers are in other repos
 (stefanini `CR`×8, researcher `T`×2) and are solved there, properly, not from here. Codescout's
 own half is already done: `entry_prefix` is declared on all four ledgers backfilled in
 `c7bdfd22`, and every one of the nine prefixes declared in this repo has at least one defining
 heading. So **within codescout this fix is complete**, and its incompleteness is a statement
-about other repos' data rather than about this code. Tracked as the dropped-and-handed-off BL-43
+about other repos' data rather than about this code. Tracked as the dropped-and-handed-off [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]]
 in `docs/trackers/open-issue-work-queue.md`.
 
 ### What the fix is actually worth

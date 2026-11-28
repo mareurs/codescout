@@ -21,7 +21,7 @@ I staged src/tools/semantic/semantic_search.rs with git add, read the staged dif
 
 ## Now
 
-The original commit shows the peer's Rust tree under the box's subject and nonce. UTC usage rows 463744 and 463745 show the BL-5 box add returning error while the peer's pathspec commit overlapped it. Reproduced with a temporary `prepare-commit-msg` barrier: each process saw only its own paths in its index. The peer landed its own tree with the box message from the shared `.git/COMMIT_EDITMSG`; the box exited 1 and left its entry uncommitted. The reproduction and the remaining fix are in [[2026-11-27-concurrent-box-and-pathspec-commits-share-commit-editmsg-and]].
+The original commit shows the peer's Rust tree under the box's subject and nonce. UTC usage rows 463744 and 463745 show the [[2026-11-26-bl-5-librarian-split-tracker-design-so-its-guidance-arrives:BL-5]] box add returning error while the peer's pathspec commit overlapped it. Reproduced with a temporary `prepare-commit-msg` barrier: each process saw only its own paths in its index. The peer landed its own tree with the box message from the shared `.git/COMMIT_EDITMSG`; the box exited 1 and left its entry uncommitted. The reproduction and the remaining fix are in [[2026-11-27-concurrent-box-and-pathspec-commits-share-commit-editmsg-and]].
 
 ## Closed
 

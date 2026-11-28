@@ -224,6 +224,6 @@ snapshots — rewriting one to match later work falsifies the record it exists t
 - `docs/issues/archive/2026-08-17-heredoc-carve-out-defeated-by-a-pipe-in-the-body.md` — the
   sibling defect in the same function, fixed in the same branch; this gap was surfaced
   by its tests.
-- `docs/trackers/codescout-usage-frictions.md` — U-45 (the sibling, caller's side).
+- `docs/trackers/codescout-usage-frictions.md` — [[codescout-usage-frictions-2026-q2:U-45]] (the sibling, caller's side).
 - `src/util/path_security.rs` — `check_source_file_access`, `split_outside_quotes`,
   `shell_tokens`.

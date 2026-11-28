@@ -23,7 +23,7 @@ The proposal moves repo memories from topics (`.codescout/memories/`) into box e
 
 ## What the code does today (verified 2026-11-23)
 
-- The MCP route refuses: `refuse_box_write_in_a_worktree` (`src/tools/memory/intent.rs:489-517`). Introduced by `724226548` (2026-11-19, "box writes refuse in a linked worktree", CAP-14).
+- The MCP route refuses: `refuse_box_write_in_a_worktree` (`src/tools/memory/intent.rs:489-517`). Introduced by `724226548` (2026-11-19, "box writes refuse in a linked worktree", [[capability-proposals:CAP-14]]).
 - The CLI refuses too: the core card says "A linked worktree refuses writes." (`src/cli/boxes/core.rs:156`), and `src/main.rs:245` says "A box write is refused in a linked git worktree." The worktree test is `boxes::linked_worktree`, shared by both routes.
 - **Why it refuses** (the doc comment of `refuse_box_write_in_a_worktree`): the `doc` tool resolves a box key to the main checkout's readme and an entry id to the main checkout's file. Its `update` writes a fork of that file into the worktree, and the worktree's copy is replaced by the main body. The box is listed from the main checkout's folder, so it never shows an entry that `add` filed under the worktree. A box entry written from a worktree is not reachable from the next call.
 - **The remedy today:** repeat the call with `workspace="<main checkout>"`. The entry is written in the main checkout (and committed there when the readme says `commit: new-entries`). Box reads work from the worktree.

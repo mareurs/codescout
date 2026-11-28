@@ -689,7 +689,7 @@ Symptoms:
 
 **Severity:** high — the highest-leverage guide (`librarian.md` is hard-injected on first `artifact` call) has its most important rule delivered by a mechanism that fires too late to work.
 
-**Status:** fixed-verified. **Fix idea:** promote the one-line tracker-access rule (arm-slim: 10/10 upfront) to `server_instructions` (delivered upfront every session) — discoverability fix, not content. Converges with audit-log A-10 ("invest in the trigger that fetches guidance, not re-injection") and pairs with F-3 (soft-hint ~1.3% compliance — same "guidance doesn't reach the model in time" family). Eval: `../prompt-engineering/scenarios/librarian-guide/` (arm-prod).
+**Status:** fixed-verified. **Fix idea:** promote the one-line tracker-access rule (arm-slim: 10/10 upfront) to `server_instructions` (delivered upfront every session) — discoverability fix, not content. Converges with audit-log [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] ("invest in the trigger that fetches guidance, not re-injection") and pairs with F-3 (soft-hint ~1.3% compliance — same "guidance doesn't reach the model in time" family). Eval: `../prompt-engineering/scenarios/librarian-guide/` (arm-prod).
 
 ## W-9 — Delivery×content eval drew the keep/cut line inspection could not
 

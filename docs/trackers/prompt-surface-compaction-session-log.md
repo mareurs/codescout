@@ -27,11 +27,11 @@ snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
 > - **Layer 1 — shipped.** The `unverified:` frontmatter field, across `CLAUDE.md`,
 >   `docs/TAXONOMY.md`, `docs/issues/_TEMPLATE.md` and the `tracker-conventions` guide.
 >   Plus SHA + patch-id provenance on 54 bug files.
-> - **Layer 2 — shipped, complete.** All three `doctor` checks proposed by CAP-7:
+> - **Layer 2 — shipped, complete.** All three `doctor` checks proposed by [[capability-proposals:CAP-7]]:
 >   `declared_root_missing` (`f632e7ef`), `terminal_status_with_caveat` (`067ced2c`),
->   `archived_fix_sha_unresolvable` (`b34bf10e`). CAP-7 carries the table and the substrate
+>   `archived_fix_sha_unresolvable` (`b34bf10e`). [[capability-proposals:CAP-7]] carries the table and the substrate
 >   corrections.
-> - **Layer 3 — not started.** Content-addressed identity lives in **CAP-8**
+> - **Layer 3 — not started.** Content-addressed identity lives in **[[capability-proposals:CAP-8]]**
 >   (`docs/trackers/capability-proposals.md`), which carries its own open decisions, a
 >   substrate correction, and prior art at
 >   `docs/superpowers/specs/2026-07-17-tracker-entry-graph-stage2-design.md`. Its payoff
@@ -83,13 +83,13 @@ snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
 |----|------|---------:|----------|--------|-------|
 | F-1 | 2026-08-18 | high | prompt-surface | fixed-verified | `append_entry`'s `anchor_heading` is implemented but not advertised in the `artifact` schema |
 | F-2 | 2026-08-18 | med | self-friction | fixed-verified | Read wire duplication as source duplication — the `workspace` param is injected once, not authored 24× |
-| F-3 | 2026-08-18 | med | prompt-surface | open | 19.2% of the tool surface is bought for 38 calls, and the data cannot say whether those tools are dead or unrouted — field experiment **superseded** by hamsa A-26's controlled arms (0/10, 0/10, control 10/10); routing reverted in `89d32048`, evidence points at *substituted* not *unrouted* |
+| F-3 | 2026-08-18 | med | prompt-surface | open | 19.2% of the tool surface is bought for 38 calls, and the data cannot say whether those tools are dead or unrouted — field experiment **superseded** by hamsa [[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]]'s controlled arms (0/10, 0/10, control 10/10); routing reverted in `89d32048`, evidence points at *substituted* not *unrouted* |
 | F-4 | 2026-08-18 | med | librarian-api | open | `anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path |
 | F-5 | 2026-08-19 | high | self-friction | fixed-verified | A guard that names the invariant but never exercises it — forcing the gate open left 62/62 passing; "mutation-tested" is a per-ASSERTION claim, not a per-commit one |
 | F-9 | 2026-08-20 | high | substrate-drift | fixed-verified | Three rules promoted into the recon SKILL.md were in force in **zero of three** profiles — no version bump, so every cache served the pre-edit copy; and this session was the one observer that could not see it. Closed at the served bytes in `1.16.12` |
 | F-8 | 2026-08-20 | high | process | mitigated | The `git add -A` prohibition existed, was measured, and still did not reach the moment of committing — and the mitigation I switched to is itself the documented anti-pattern one rung up |
 | F-7 | 2026-08-19 | high | process | mitigated | A fired `Promote-when` is a zombie win and nothing queries for one — W-4 sat unharvested for a day while its failure recurred 3×, and the one lesson that WAS promoted reached 1 of 3 profiles |
-| F-6 | 2026-08-19 | med | substrate-drift | fixed-verified | CAP-7 says check 3 needs no design — but `doctor` cannot reach the `[[project]]` list at all; two same-named `WorkspaceConfig` types, and a gitignored config that a worktree silently inherits from main |
+| F-6 | 2026-08-19 | med | substrate-drift | fixed-verified | [[capability-proposals:CAP-7]] says check 3 needs no design — but `doctor` cannot reach the `[[project]]` list at all; two same-named `WorkspaceConfig` types, and a gitignored config that a worktree silently inherits from main |
 | F-10 | 2026-09-03 | med | self-friction | mitigated | I wrote the correct selection RULE in a comment and hand-enumerated one of the two files it selects — re-armed in 10 hours, found by a peer, on the gate carrying my own prediction that it would |
 | F-11 | 2026-09-09 | med | prompt-surface | open | The collapse's byte win is 2.7% — a merge moves parameters into the survivors rather than deleting them, so a tool COUNT is a bad proxy for surface cost; and `budget 57296, headroom 0` leaves no slack |
 | F-12 | 2026-09-10 | med | prompt-surface | open | `F-11`'s 57296 decayed to 56485 in under two hours with no alarm — two agreeing instruments protect a number synchronically and not against decay; and the budget is a RATCHET re-set to each new total, not the post-collapse ceiling `F-11` called it |
@@ -104,12 +104,12 @@ snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
 | W-3 | 2026-08-19 | high | Name the substrate before quoting a verdict — which tree, which binary, which index actually produced the number | Would have published 4222/1 as a gate result without knowing whether it described `HEAD` or a concurrent session's uncommitted mutant | validated |
 | W-4 | 2026-08-19 | high | Calibrate a hand-built instrument against a known-good one on the overlapping population before extending it | Six instrument defects, each producing a plausible number and no error — 80% of scanned files were worktree duplicates, and the first patch-id test silently did nothing while exiting 0 | validated |
 | W-5 | 2026-08-19 | high | When N records share a defect, fix the surface that instructed them before repairing any of them | Would have caveated 3 bug files while leaving 6 live instruction surfaces teaching the same rule to the next author | validated |
-| W-6 | 2026-08-19 | high | Diff a tool's full report against the baseline a document recorded; account for every delta before reading the field you came for | Verification had already SUCCEEDED at its stated purpose — stopping there would have missed an unguarded write into a concurrent session's worktree, and left CAP-8's load-bearing "3 artifacts" figure standing while wrong | validated |
+| W-6 | 2026-08-19 | high | Diff a tool's full report against the baseline a document recorded; account for every delta before reading the field you came for | Verification had already SUCCEEDED at its stated purpose — stopping there would have missed an unguarded write into a concurrent session's worktree, and left [[capability-proposals:CAP-8]]'s load-bearing "3 artifacts" figure standing while wrong | validated |
 | W-7 | 2026-08-19 | med | Write the verification recipe at archive time — command, field, and the value that counts as proof — before the opportunity to run it exists | A post-hoc "check the ledger looks right" is satisfied by a cleared-then-refilled ledger, the exact state being disproved; the decisive evidence (a stamp OLDER than the slot holding it) was only noticed because the recipe named both fields to compare | validated |
-| W-8 | 2026-08-19 | high | Scout the substrate even when the record says the design is settled — a record's substrate claim is a citation, not a fact | CAP-7's substrate check was wrong 4 times out of 4; two of the four would have shipped a confidently wrong diagnostic, including one that would report "fix SHA `12707fe` no longer resolves" about a commit whose own file says "Refactor 12707fe is INNOCENT" | validated |
+| W-8 | 2026-08-19 | high | Scout the substrate even when the record says the design is settled — a record's substrate claim is a citation, not a fact | [[capability-proposals:CAP-7]]'s substrate check was wrong 4 times out of 4; two of the four would have shipped a confidently wrong diagnostic, including one that would report "fix SHA `12707fe` no longer resolves" about a commit whose own file says "Refactor 12707fe is INNOCENT" | validated |
 | W-9 | 2026-08-19 | high | Treat retiring a bookkeeping rule as a schema migration over the record corpus — sweep for text that forward-references the retired step | Three fix pointers sat one rebase from orphaned, with the patch-id that would survive unrecorded because recording it WAS the retired step; all three were invisible to triage because terminal status is what the query filters out, and the measured recovery cost on the ten files this already happened to is 2–153 ambiguous candidates | validated |
 | W-10 | 2026-08-19 | med | Reset one well-known element rather than everything — the survivor set is the only evidence the reset was correct | A cleared ledger and an inherited one both present as re-injection, so neither is distinguishable from the outside; because exactly one topic re-arms by design, one-of-five proved 58,963 bytes had been inherited before any state file was opened | validated |
-| W-14 | 2026-08-20 | high | `ps \| head -N` returns N arbitrary processes, not the newest N — a "newest" claim needs an explicit sort, not a bigger N | The truncated list showed 01:27:46 as newest against a 02:25:39 build, supporting *"the process predates the build by 58 minutes"*; sorted and untruncated, the real newest was 46 seconds old and 13 minutes NEWER than the build. A verdict inversion, on R-89's own process axis, one hour after R-89 was re-promoted | validated |
+| W-14 | 2026-08-20 | high | `ps \| head -N` returns N arbitrary processes, not the newest N — a "newest" claim needs an explicit sort, not a bigger N | The truncated list showed 01:27:46 as newest against a 02:25:39 build, supporting *"the process predates the build by 58 minutes"*; sorted and untruncated, the real newest was 46 seconds old and 13 minutes NEWER than the build. A verdict inversion, on [[reconnaissance-patterns:R-89]]'s own process axis, one hour after [[reconnaissance-patterns:R-89]] was re-promoted | validated |
 | W-13 | 2026-08-19 | med | When one fix carries two separable behaviours, mutate them separately and name which fixture died | M6b passed the fixture written to pin its property — once fences were skipped that fixture's remaining backticks were incidentally even, so per-line pairing had zero discriminating coverage while looking fully covered | validated |
 | W-12 | 2026-08-19 | med | Choose a sweep predicate by what it must DISTINGUISH, not by what it must find — a presence check scores a wrong-value defect as healthy | `grep -c SHA` returns ≥1 for 7 of the 9 unanchored records — the hashes are environments and siblings, never the fix — and the `grep -c patch-id` used to measure THIS entry scored two more as anchored on prose mentions | validated |
 | W-11 | 2026-08-19 | high | Separate a finding's count from its remedy clause — the count is measured, the remedy is an inference about intent the checker cannot observe | Obeying it would have added 42 headings to an 1100-line tracker for entries with zero citations, contradicting the convention the file documents, and then silenced the check so the false premise became permanent; the same leap was also live on the write path, teaching it to every future author | validated |
@@ -159,7 +159,7 @@ than trusted here.
 The surface has moved twice since, both times deliberately and both times with the budget
 constant ratcheted to the new total rather than left slack: 58,572 → 57,148 (declaring
 `anchor_heading`, +808; compressing the injected `workspace` description, −2,232), then
-57,148 → **56,266** (hamsa A-27's cut of five per-field restatements, −882). Run the
+57,148 → **56,266** (hamsa [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]]'s cut of five per-field restatements, −882). Run the
 harness for the current number.
 
 See [[W-2]] for why the byte total is the *wrong axis* to scope compaction on in the
@@ -206,12 +206,12 @@ Each was verified at the wire *and* at the code, and two were reproduced live.
 
 | bug file (`docs/issues/2026-09-02-…`) | class | what the surface says vs what the code does |
 |---|---|---|
-| `read-markdown-silently-ignores-offset-and-limit` | IC-15 | `read_file` normalises native-`Read` `offset`/`limit` (`read_file.rs:466`); `read_markdown` never calls it and returns the heading map. Reproduced live; 2 field instances 2026-08-25, both `success`. |
-| `activation-banner-names-a-project-param-symbols-does-not-have` | IC-15 | `src/prompts/mod.rs:203` says pass `project:` to `symbols`/`semantic_search`/`memory`. `symbols` has no such param and dropped it live; `semantic_search`'s is `project_id`; only `memory` honours `project`, via an alias added for a **2026-06-09 bug filed against this same sentence** (`memory/mod.rs:448`). Fixed once, on one of three. |
-| `workspace-schema-requires-an-action-the-code-does-not` | IC-11 | `required: ["action"]` (`config/mod.rs:46`); code and the companion hook (`session-start.mjs:338`) use `post_compact=true` alone — 31 of 120 such calls in 30 days, all OK. |
-| `artifact-patch-schema-describes-a-failure-that-no-longer-happens` | IC-11 | `patch` opens with 170 chars about `missing field 'patch'`, removed by `60df0d76` (2026-08-27, `#[serde(default)]` at `update.rs:95`). Largest param on the surface, on every request. |
-| `index-description-omits-the-verify-action` | IC-11 | description enumerates 3 actions; enum/dispatch have 4; `verify` called 16× in 30 days. |
-| `artifact-action-labels-omit-delete-move-and-update-entry` | IC-11 | `id` labelled `get/update/graph/append_entry` while `delete.rs:10`, `mv.rs:11`, `update_entry.rs:9` require it; `delete` has **zero** labelled params. |
+| `read-markdown-silently-ignores-offset-and-limit` | [[ic-15-accepted-parameter-silently-dropped:IC-15]] | `read_file` normalises native-`Read` `offset`/`limit` (`read_file.rs:466`); `read_markdown` never calls it and returns the heading map. Reproduced live; 2 field instances 2026-08-25, both `success`. |
+| `activation-banner-names-a-project-param-symbols-does-not-have` | [[ic-15-accepted-parameter-silently-dropped:IC-15]] | `src/prompts/mod.rs:203` says pass `project:` to `symbols`/`semantic_search`/`memory`. `symbols` has no such param and dropped it live; `semantic_search`'s is `project_id`; only `memory` honours `project`, via an alias added for a **2026-06-09 bug filed against this same sentence** (`memory/mod.rs:448`). Fixed once, on one of three. |
+| `workspace-schema-requires-an-action-the-code-does-not` | [[ic-11-doc-contradicted-by-code:IC-11]] | `required: ["action"]` (`config/mod.rs:46`); code and the companion hook (`session-start.mjs:338`) use `post_compact=true` alone — 31 of 120 such calls in 30 days, all OK. |
+| `artifact-patch-schema-describes-a-failure-that-no-longer-happens` | [[ic-11-doc-contradicted-by-code:IC-11]] | `patch` opens with 170 chars about `missing field 'patch'`, removed by `60df0d76` (2026-08-27, `#[serde(default)]` at `update.rs:95`). Largest param on the surface, on every request. |
+| `index-description-omits-the-verify-action` | [[ic-11-doc-contradicted-by-code:IC-11]] | description enumerates 3 actions; enum/dispatch have 4; `verify` called 16× in 30 days. |
+| `artifact-action-labels-omit-delete-move-and-update-entry` | [[ic-11-doc-contradicted-by-code:IC-11]] | `id` labelled `get/update/graph/append_entry` while `delete.rs:10`, `mv.rs:11`, `update_entry.rs:9` require it; `delete` has **zero** labelled params. |
 
 **One-token stale reference, no file (commit-message class):** `artifact_augment`'s description
 ends *"Replaces artifact_update_params."* — no such tool exists; the only occurrence in `src/` is
@@ -250,13 +250,13 @@ the wrong way in `symbols`: `name` 2,378 vs `query` 87; `name_path` 1,045 vs `sy
 364 / 243 / 125 uses. Unadvertised-but-honoured works fine where it is deliberate: `edit_code`
 took `file_path` 24 times, `symbol_at` twice, all OK.
 
-**Restatement inside one tool — A-27's shape, untested here.** `artifact` states the prose-ledger
+**Restatement inside one tool — [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]]'s shape, untested here.** `artifact` states the prose-ledger
 vs `entry_collection` distinction three times (description, `entry_collection`, `anchor_heading`)
 and the RFC 7396 array warning twice (description, `patch`; the second is Rule B and should stay).
 `patch` restates `edit_markdown.edits`' item shape as prose while `edit_markdown` carries it as
 real nested schema. `get_guide`'s description names 7 of the 10 topics its own enum lists.
 `artifact.augment` (create) carries the full 7-field nested schema of `artifact_augment` —
-the augmentation shape is on the wire twice. A-27 found 20/20 with zero statements of a rule
+the augmentation shape is on the wire twice. [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] found 20/20 with zero statements of a rule
 that had been stated seven times; none of these has been measured, and per [[W-2]] each wants
 an arm, not a cut.
 
@@ -266,7 +266,7 @@ form next time*. Advertised and scolded on the same call.
 
 ### 3. Tool count — the consolidation question, with numbers
 
-[[F-3]] and A-26 stand: a null does not authorise a deletion, and `call_graph`'s zero was
+[[F-3]] and [[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]] stand: a null does not authorise a deletion, and `call_graph`'s zero was
 substitution, not ignorance. Folding is not deletion — capability survives — but every fold
 renames a tool that guides, hooks, `CLAUDE.md`, `TAXONOMY.md` and tests cite by name, and that
 ripple is the real cost. Counted 2026-09-02 (`grep -rl`, files):
@@ -275,7 +275,7 @@ ripple is the real cost. Counted 2026-09-02 (`grep -rl`, files):
 |---|---:|---:|---:|---:|---:|---:|---|
 | `artifact_augment` → `artifact(action="augment")` | 2,924 | 59 | 114 | 4 | 1 | 8 | **only fold with a legibility case**: `artifact.augment` already schemas the same 7 fields; `merge` semantics would join them |
 | `artifact_refresh` → `artifact` / `librarian` | 1,151 | 4 | 44 | 2 | 5 | 6 | clean param fit (`scope`, `limit`, `id` already exist); low traffic, mostly explains that `gather` does not write |
-| `artifact_event` → `artifact` | 2,258 | 27 | 59 | 1 | 0 | 8 | **blocked**: `kind` collides (artifact kind vs event kind) — IC-6's disambiguator problem |
+| `artifact_event` → `artifact` | 2,258 | 27 | 59 | 1 | 0 | 8 | **blocked**: `kind` collides (artifact kind vs event kind) — [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s disambiguator problem |
 | `approve_write` → `workspace` | 611 | 8 | 21 | 0 | 1 | 5 | bytes only |
 | `onboarding` → `workspace` | 555 | 2 | 249 | 2 | 12 | 10 | bytes only; huge citation ripple |
 | `library` → `index` | 825 | 0 | 216 | 2 | 6 | 13 | bytes only; availability gate just fixed (`095088c4`) |
@@ -312,7 +312,7 @@ symbol named* `project_id`. Join on the param key, then read the rows — see [[
 ---
 ## F-1 — `append_entry`'s `anchor_heading` is implemented but not advertised in the `artifact` schema
 
-**Observed:** 2026-08-18, prompt-surface audit — reserving R-106 in `docs/trackers/reconnaissance-patterns.md`.
+**Observed:** 2026-08-18, prompt-surface audit — reserving [[reconnaissance-patterns:R-106]] in `docs/trackers/reconnaissance-patterns.md`.
 
 **When:** Called `artifact(action="append_entry", id=…, id_prefix="R")` to reserve an id, intending to hand-write the `## R-106 — …` section.
 
@@ -354,7 +354,7 @@ The parameter is real and load-bearing: `src/librarian/tools/append_entry.rs:34`
 
 **Status:** fixed-verified — corrected before any edit; the generator is read and cited above.
 
-**Fix idea / Pointer:** Cross-cutting lesson filed as R-106 in `docs/trackers/reconnaissance-patterns.md`. Counterfactual recorded as W-1.
+**Fix idea / Pointer:** Cross-cutting lesson filed as [[reconnaissance-patterns:R-106]] in `docs/trackers/reconnaissance-patterns.md`. Counterfactual recorded as W-1.
 
 ## W-1 — Scouting the generator before editing a generated surface caught a recommendation with no implementation
 
@@ -397,7 +397,7 @@ The parameter is real and load-bearing: `src/librarian/tools/append_entry.rs:34`
 
 ### Outcome of the field experiment: superseded before it started
 
-Hamsa audit **A-26** ran the controlled arms the same day, and they answered in an hour
+Hamsa audit **[[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]]** ran the controlled arms the same day, and they answered in an hour
 what this two-week field study would have spent a fortnight failing to detect.
 
 | arm | named `call_graph` |
@@ -469,14 +469,14 @@ Run it against each of the four DBs; `codescout_sha` is available if the window 
 
 **Known weaknesses, stated up front rather than discovered later.** n ≈ 10 sessions over two weeks, one developer, one prompt surface, and 96.7% of all historical calls come from a single project. This design **cannot** separate "the tool is dead" from "this developer does not do impact analysis". It also cannot rule out that a quickref line is too weak an intervention where a worked example would not be.
 
-**The asymmetry is the honest reading, and it is pre-committed:** a positive result is strong (something changed when only routing changed); a null result is weak. **A null must never on its own authorise removing a tool** — the same law as `reconnaissance-patterns` R-3 → R-79, this ledger's most-repeated: a search that finds nothing is evidence about the search, and a negative result does not authorise a deletion. Removal needs a positive finding, measured, and preferably a second independent signal.
+**The asymmetry is the honest reading, and it is pre-committed:** a positive result is strong (something changed when only routing changed); a null result is weak. **A null must never on its own authorise removing a tool** — the same law as `reconnaissance-patterns` [[reconnaissance-patterns:R-3]] → [[reconnaissance-patterns-archived-entries:R-79]], this ledger's most-repeated: a search that finds nothing is evidence about the search, and a negative result does not authorise a deletion. Removal needs a positive finding, measured, and preferably a second independent signal.
 
 **Fix idea / Pointer:** Re-run the query on or after 2026-09-02 and record the outcome against the table above. Spec: `docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md` § Revisit-when. Intervention commit `ba16b16a`; gate `598b92f2`.
 
 ## F-4 — `anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path
 
-**Observed:** 2026-08-18, pre-registering A-27 into
-`docs/trackers/prompt-hamsa-audit-log.md` — the same ledger A-26 went into, using the
+**Observed:** 2026-08-18, pre-registering [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] into
+`docs/trackers/prompt-hamsa-audit-log.md` — the same ledger [[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]] went into, using the
 `title` + `body` + `anchor_heading` path shipped in `01194e21` (the F-1 fix).
 
 **Expected:** the server writes the `## A-27 — <title>` section itself, which is the
@@ -497,8 +497,8 @@ then makes the path all-or-nothing rather than degrading.
 
 **Workaround:** the two-step path — `append_entry` with `entry_collection` only (row +
 id + high-water mark), then `artifact(action="update", patch={body_edits: [{heading:
-"## A-26 — …", action: "insert_after", content: "## A-27 — …"}]})`. This is what A-26
-itself used, and what A-27 used. It works, but it hand-writes the heading, which is
+"## A-26 — …", action: "insert_after", content: "## A-27 — …"}]})`. This is what [[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]]
+itself used, and what [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] used. It works, but it hand-writes the heading, which is
 exactly the failure mode F-1's fix existed to remove.
 
 **Severity:** med — the safe path is unavailable on precisely the ledger shape that
@@ -531,7 +531,7 @@ arithmetic first and state it out loud:
 | observed cache hit rate | **100.0%** across 4 sessions / 3 models |
 | cache_read price | $0.30/M |
 | **cost of the entire surface** | **~$0.0043 per request** |
-| cost of the 882 chars A-27 cut | **~$0.00006 per request** |
+| cost of the 882 chars [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] cut | **~$0.00006 per request** |
 
 The same measurement that refuted *relocation* (moving schema prose into a `get_guide`
 topic — break-even K ≈ 12.5 turns, so a cached surface always wins) also undercuts
@@ -539,7 +539,7 @@ topic — break-even K ≈ 12.5 turns, so a cached surface always wins) also und
 
 So the case for cutting is **legibility**, not economics — and legibility is a claim
 about how a reader behaves, which is exactly the class of claim that needs an eval rather
-than an assertion. That reframing is what made A-27 worth running: not to save 882 bytes,
+than an assertion. That reframing is what made [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] worth running: not to save 882 bytes,
 but to answer a question that generalizes to every schema in the repo — *does per-field
 restatement of a global rule improve parameter selection, or is it cargo cult?*
 
@@ -547,11 +547,11 @@ restatement of a global rule improve parameter selection, or is it cargo cult?*
 `artifact`'s 51 parameters (12,727 chars, no single fat target), each cut needing its own
 arm under P-4's inverted burden. That is dozens of evals to recover a few thousand
 characters worth ~$0.0002 per request — effort spent on the axis that does not move,
-while the one that might (does the prose change behaviour?) goes unmeasured. A-27 got a
+while the one that might (does the prose change behaviour?) goes unmeasured. [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] got a
 transferable answer out of one tool instead.
 
 **Confirming data points:**
-1. A-27 (2026-08-18) — 882 chars cut; the byte win is explicitly disclaimed in the
+1. [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] (2026-08-18) — 882 chars cut; the byte win is explicitly disclaimed in the
    pre-registration, and the finding that shipped was the mechanism, not the bytes.
 2. The refuted relocation proposal, same session — same cache measurement, opposite
    intervention, same conclusion.
@@ -570,7 +570,7 @@ Awaiting the promotion criterion.
 
 ## F-5 — A guard that names the invariant but never exercises it — "I mutation-tested it" is a per-ASSERTION claim, not a per-commit one
 
-**Observed:** 2026-08-19, reviewing `b3161def` (the A-29 pin notice) before running any
+**Observed:** 2026-08-19, reviewing `b3161def` (the [[2026-11-25-a-29-relocate-the-routing-clause-state-it-once-when-the:A-29]] pin notice) before running any
 arm. The commit shipped four assertions and its message reported "mutation-verified …
 3 of 3 killed".
 
@@ -596,7 +596,7 @@ behaviour needed a real call to observe.
 failure message printed the composed hint — which read *"remember to `workspace(...)` when
 done"* immediately followed by *"do not activate"*. A flat contradiction, invisible in
 source because the two halves sit ~200 lines apart and each is fine alone. It would have
-shipped into A-29's arms and measured a muddled instruction while still returning a number.
+shipped into [[2026-11-25-a-29-relocate-the-routing-clause-state-it-once-when-the:A-29]]'s arms and measured a muddled instruction while still returning a number.
 **Reading the artifact the user actually receives is a different act from reading the code
 that builds it**, and only the first one finds this class.
 
@@ -676,7 +676,7 @@ nothing until you know what it measured.
 ## W-4 — Calibrate a hand-built instrument against a known-good one before believing any number it produces
 
 **Observed:** 2026-08-19, sizing the payoff of the content-addressed-identity proposal
-(CAP-8) across 10 repos in 2 umbrellas.
+([[capability-proposals:CAP-8]]) across 10 repos in 2 umbrellas.
 
 **Pattern:** When you build an ad-hoc measuring instrument (a script, a regex, a walk) and
 a **known-good** instrument already covers part of the same population, run both on the
@@ -860,21 +860,21 @@ while sweeping for exactly this failure mode.
 
 ## F-6 — CAP-7 says check 3 needs no design — but `doctor` cannot reach the `[[project]]` list at all
 
-**Observed:** 2026-08-19, post-compaction scout before implementing CAP-7 check 3
+**Observed:** 2026-08-19, post-compaction scout before implementing [[capability-proposals:CAP-7]] check 3
 (`declared_root_missing`) in `docs/trackers/capability-proposals.md`.
 
 **When:** Phase 1 reconnaissance, before writing any code — triggered by that tracker's own
 augmentation prompt, which says the `Substrate check` line is the load-bearing part and must
 be re-verified before acting.
 
-**Expected (CAP-7 substrate check):** *"**Check 3 is fully specified already**, by the bug it
+**Expected ([[capability-proposals:CAP-7]] substrate check):** *"**Check 3 is fully specified already**, by the bug it
 would have caught … names the assertion, the report shape, and says to site it next to
 `abs_path_outside_managed_roots`. Nothing needs designing."* And separately: *"**Genuinely
 missing:** no check reads bug-file frontmatter at all, and nothing resolves a git SHA"* —
 naming git as the only new dependency, for check 1.
 
 **Got (scouted reality):** the *assertion* is specified. The *substrate* is not, in two ways
-neither CAP-7 nor the bug file mentions:
+neither [[capability-proposals:CAP-7]] nor the bug file mentions:
 
 1. **`doctor` has no handle to the project list.** Its `ctx.workspace` is
    `crate::librarian::workspace::WorkspaceConfig` (`src/librarian/workspace.rs:9`), which
@@ -904,7 +904,7 @@ Two structurally different types sharing the name `WorkspaceConfig` is what let
 
 **Workaround:** implement check 3 as a self-contained config read (locate via
 `crate::config::workspace::workspace_config_path`, parse, iterate `projects`) rather than off
-`ctx`, and record the worktree resolution as a fourth open decision on CAP-7 rather than
+`ctx`, and record the worktree resolution as a fourth open decision on [[capability-proposals:CAP-7]] rather than
 deciding it silently inside the check.
 
 **Severity:** med — would not have cascaded, but the first implementation attempt reaches for
@@ -912,12 +912,12 @@ deciding it silently inside the check.
 with the worktree fallback invisible. Under subagent dispatch that is at least one failed
 task the controller absorbs; the worktree half could have shipped as a wrong-but-green check.
 
-**Status:** fixed-verified — CAP-7's substrate check corrected in the same commit as this
+**Status:** fixed-verified — [[capability-proposals:CAP-7]]'s substrate check corrected in the same commit as this
 entry, before any code was written.
 
-**Fix idea / Pointer:** CAP-7 in `docs/trackers/capability-proposals.md`;
+**Fix idea / Pointer:** [[capability-proposals:CAP-7]] in `docs/trackers/capability-proposals.md`;
 `docs/issues/archive/2026-08-08-workspace-toml-mis-rooted-declared-sibling-repos-as-projects.md`
-§ Resume. The general lesson is W-4's, one level up: *a name is not a calibration*. CAP-8's
+§ Resume. The general lesson is W-4's, one level up: *a name is not a calibration*. [[capability-proposals:CAP-8]]'s
 method note asks the next author to query the catalog for prior art before proposing; this
 asks them to open the **context type** before declaring a check needs no design.
 
@@ -934,7 +934,7 @@ records an earlier run of the same tool, do not just read the field you came for
 The field you came to check is the one you already believe; the deltas are the only part
 carrying information you do not have.
 
-Concretely: CAP-7's substrate check had recorded a `by_check` vector from a run earlier
+Concretely: [[capability-proposals:CAP-7]]'s substrate check had recorded a `by_check` vector from a run earlier
 the same day. The verification run — whose only purpose was confirming `declared_roots`
 appeared — differed in three entries:
 
@@ -962,7 +962,7 @@ been missed:
    why. The scope comment on the unguarded arm reasons carefully about cross-*repo* blast
    radius, measured from a real 207-file incident; the cross-*worktree* axis was never
    considered. One axis closed, one open, in the same function.
-3. CAP-8's substrate check rests on *"the **3** that differ are the only artifacts carrying
+3. [[capability-proposals:CAP-8]]'s substrate check rests on *"the **3** that differ are the only artifacts carrying
    evidence of a prior identity"* — the figure its entire "invert stored-vs-derived ids"
    argument is built on. It is 4, and the population is contaminated, so the real figure is
    unknown until the check is fixed. That claim was written hours earlier and was already
@@ -975,7 +975,7 @@ Filed, fixed and archived the same day —
 **Why this is not just "read the whole output".** The deltas were legible *only* because a
 prior run's vector had been written down. A count vector with nothing to compare it to
 reads as a description of the world; the same vector against a baseline reads as a set of
-events. That is the cheap part of this pattern — CAP-7's substrate check recorded its
+events. That is the cheap part of this pattern — [[capability-proposals:CAP-7]]'s substrate check recorded its
 `doctor` run in full rather than the one number it needed, and that decision is what made
 this findable four hours later.
 
@@ -1066,7 +1066,7 @@ claim explicitly not yet established.
 
 ## W-8 — Scout the substrate even when the record says there is nothing to design — on one entry it was wrong 4 times out of 4
 
-**Observed:** 2026-08-19, implementing all three `doctor` checks proposed by CAP-7 in
+**Observed:** 2026-08-19, implementing all three `doctor` checks proposed by [[capability-proposals:CAP-7]] in
 `docs/trackers/capability-proposals.md`, scouting each one before writing code.
 
 **Pattern:** a tracker entry's own account of the substrate is the part most likely to be
@@ -1075,7 +1075,7 @@ before designing, every time — including, especially, when the entry says the 
 settled.**
 
 **The measurement, which is what makes this more than a restatement of reconnaissance.**
-CAP-7 carried a `### Substrate check` section, written the same day by an author with the
+[[capability-proposals:CAP-7]] carried a `### Substrate check` section, written the same day by an author with the
 code open. Four substrate claims were load-bearing enough to check before implementing.
 **All four were wrong:**
 
@@ -1097,7 +1097,7 @@ tool**:
   INNOCENT."** A diagnostic that libels an exonerated commit is worse than no diagnostic,
   because someone will act on it.
 
-**Why the author was not careless.** This is the part worth carrying. CAP-7's substrate
+**Why the author was not careless.** This is the part worth carrying. [[capability-proposals:CAP-7]]'s substrate
 check was written *by the same process that later found it wrong*, hours apart, with no
 intervening change to the code. The claims were not guesses — they were readings of a
 neighbouring artifact (the bug file, the earlier measurement) that were true **about that
@@ -1170,7 +1170,7 @@ they wrote from being invisible. That is the legibility thesis paying out once, 
 corpus, in a form no other surface would have produced. Recovered and recorded in
 `c420e2df`; `archived_fix_shas` coverage moved `scanned` 54 → 57, `unresolvable` 0.
 
-**Related observation (diagnostic design):** establishing that the three CAP-7 checks were
+**Related observation (diagnostic design):** establishing that the three [[capability-proposals:CAP-7]] checks were
 live could not be done from the violations map. `summary.by_check` lists only checks that
 *fired*, so "check absent" and "check found zero" are character-identical in it — check 1
 was missing from the map because it found zero unresolvable pointers. Only
@@ -1534,7 +1534,7 @@ carries a **`Promotion status`** section: every `W-N` checked at archive time ag
 target surface itself and marked *already promoted* (text quoted verbatim), *UNFIRED*, or
 *FIRED but not yet applied*. Its `W-4` is logged as fired-and-unapplied with the exact text
 to promote. **The audit exists and it worked.** "Nothing queries for one" was asserted
-without checking the sibling repo — R-3's law, committed while filing a bug about unchecked
+without checking the sibling repo — [[reconnaissance-patterns:R-3]]'s law, committed while filing a bug about unchecked
 claims.
 
 So the defect is narrower and more recursive: **the audit convention itself was never
@@ -1677,7 +1677,7 @@ while this one was compacting (`claude-plugins:23ca288`, checklist refresh `dbc8
 re-promotion below then shipped in `1.16.12` (`claude-plugins:a5df5bd` + its release commit,
 `NO_PUSH=1`, local only, via `scripts/release.sh`).
 
-**Measured at the served bytes** — the probe R-89's rewritten wording now demands:
+**Measured at the served bytes** — the probe [[reconnaissance-patterns:R-89]]'s rewritten wording now demands:
 
 | copy | three-axis text | stale text | bytes | install record |
 |---|---:|---:|---:|---|
@@ -1707,15 +1707,15 @@ entry was filed about.
    (1.16.4 → 1.16.5).
 
 **And the audit, now run, has a verdict on [[R-89]] itself — rubric row 2, *Outgrown*.**
-R-89's promoted wording is *"build freshness and process freshness are two separate facts."*
+[[reconnaissance-patterns:R-89]]'s promoted wording is *"build freshness and process freshness are two separate facts."*
 This incident is a **third** axis — **cache freshness** — on the same law: the artifact was
 committed (repo fresh), and no process or build was involved at all. Per the skill's own
 rule, *"a recurrence of an already-promoted law is a defect in the promoted text, not a new
-entry"*, so the remedy is to re-promote R-89's evolved form covering all three axes rather
+entry"*, so the remedy is to re-promote [[reconnaissance-patterns:R-89]]'s evolved form covering all three axes rather
 than to file this as an unrelated lesson. That re-promotion was itself blocked on the version
 bump above — which is the same defect, one turn later.
 
-**Re-promotion shipped** 2026-08-20 in `claude-plugins:a5df5bd` (`1.16.12`). R-89's bullet
+**Re-promotion shipped** 2026-08-20 in `claude-plugins:a5df5bd` (`1.16.12`). [[reconnaissance-patterns:R-89]]'s bullet
 now opens: *"Freshness is a property of the copy that SERVES you, and it breaks on three
 independent axes — build, process, and distribution. `mtime` answers none of them."* Both
 measured datapoints are carried in it (the 88-minute stale process, and this incident), and
@@ -1735,7 +1735,7 @@ returns N *arbitrary* processes. Sorting was the missing step, not a larger N.
 **Counterfactual, and it is concrete.** The first probe ran
 `ps -eo pid,lstart,etimes,cmd | grep '[c]odescout' | head -5`. Newest row shown: **01:27:46**.
 Binary built **02:25:39**. On that evidence the correct-looking report was *"the serving
-process predates the build by 58 minutes"* — which is R-89's exact documented failure, and
+process predates the build by 58 minutes"* — which is [[reconnaissance-patterns:R-89]]'s exact documented failure, and
 would have had the user restart an already-fresh server and distrust a green rebuild.
 
 Re-run without truncation, sorted: **PID 2250592, started 02:38:33, 46 seconds old** — the
@@ -1744,8 +1744,8 @@ truncated list did not merely under-report; it inverted the verdict.
 
 **Confirming data points:**
 
-1. This entry. The catch was made *by* the rule, on the rule's own subject: R-89's process
-   axis, probed one hour after R-89 was re-promoted to cover three axes.
+1. This entry. The catch was made *by* the rule, on the rule's own subject: [[reconnaissance-patterns:R-89]]'s process
+   axis, probed one hour after [[reconnaissance-patterns:R-89]] was re-promoted to cover three axes.
 2. Same pass, a second predicate defect with no consequence: `grep -c 'codescout start'`
    returned **25**, `pgrep -f 'codescout start --debug'` returned **24**. The extra was an
    `mcpo`-hosted `codescout start --diagnostic` from a *different repo*. Naming what the
@@ -1794,7 +1794,7 @@ child), and total RSS **2846 MiB / 128120 MiB = 2.22%**, against the decision's 
 
 Worth noting as the honest outcome: **re-costing a deferral does not always overturn it.** This
 `wontfix` was measured when written, named the evidence that would falsify it, and survived
-that test seven weeks later. R-95's other nine rationales were falsified because none of them
+that test seven weeks later. [[reconnaissance-patterns:R-95]]'s other nine rationales were falsified because none of them
 had ever been executed — not because deferrals are generally wrong. The RSS trend (0.9% →
 2.22%, 2.5× in seven weeks) is recorded here since nothing else will notice it.
 
@@ -1913,7 +1913,7 @@ schema edits and flips only if those two diverge. Derivation: `scripts/probe_too
 
 ## W-17 — n-gram redundancy analysis cannot see a clause that DISPLACES a prior, and it routed me to the one string an eval had already saved
 
-**Observed:** SM-3 asked to move "de-duplicable protective prose" into
+**Observed:** [[resume-tool-surface-structural-mechanisms:SM-3]] asked to move "de-duplicable protective prose" into
 `server_instructions`. Testing the premise rather than the plan, an 8-word-shingle run over
 all 308 description strings on the live surface found only **0.54%** cross-description
 repetition — and essentially all of it in **one** string: the injected `workspace` param,
@@ -1938,7 +1938,7 @@ reintroducing a cross-session clobber in the exact population that suffers it. T
 would have arrived carrying a real number (2,244 redundant chars, derived correctly) and
 looked like the strongest finding of the session.
 
-**The transferable half.** A-28 names the trap in its own text: *"the second kind is
+**The transferable half.** [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]] names the trap in its own text: *"the second kind is
 invisible to n-gram redundancy analysis — which is exactly how it nearly got cut here."* I
 reached the string **by running that analysis**, which makes this an independent
 reproduction of the predicted failure path rather than a near-miss. Redundancy analysis
@@ -1947,10 +1947,10 @@ parameter, or DISPLACE something the model would otherwise reach for?"** — and
 byte-counting instrument can express the second.
 
 **Published as a denominator, not a catch** (CLAUDE.md § *Testing Discipline*): the scout
-also **confirmed** A-28's residual figure independently. It records ~300 chars of remaining
-cross-tool duplication once `workspace` and the A-27 clauses are set aside; today's shingle
+also **confirmed** [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]]'s residual figure independently. It records ~300 chars of remaining
+cross-tool duplication once `workspace` and the [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] clauses are set aside; today's shingle
 run puts 396 words in repeated spans, of which the 18 `workspace` copies are ~342, leaving
-~54 words ≈ 300 chars. Same number, different instrument, derived before reading A-28.
+~54 words ≈ 300 chars. Same number, different instrument, derived before reading [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]].
 
 **Valid:** invariant
 

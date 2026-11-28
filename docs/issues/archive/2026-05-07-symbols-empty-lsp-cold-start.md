@@ -15,7 +15,7 @@ kind: bug
 
 `symbols(path)` returned `{"file": "<path>", "symbols": []}` shortly after session start for files that did have symbols. Agent saw an empty list, thought the file was empty, and abandoned it. Caused by rust-analyzer responding to `textDocument/documentSymbol` with `Ok([])` (not `RequestCancelled`) during cold-start indexing — the cold-start retry budget never fired and tree-sitter fallback was not invoked because the LSP call did not error. Fixed by routing `Ok([])` for a non-empty source file through tree-sitter fallback.
 
-> Originally filed as BUG-054 on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` stray-brace BUG-054.
+> Originally filed as [[todo-tool-misbehaviors:BUG-054]] on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` stray-brace [[todo-tool-misbehaviors:BUG-054]].
 
 ## Symptom (Effect)
 
@@ -67,5 +67,5 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-057** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Renaming note: originally **BUG-054** on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` stray-brace BUG-054.
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-057]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Renaming note: originally **[[todo-tool-misbehaviors:BUG-054]]** on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` stray-brace [[todo-tool-misbehaviors:BUG-054]].

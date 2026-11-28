@@ -6,7 +6,7 @@
 
 ## Goal
 
-Catch destructive failure modes in `edit_code` — silent on-disk corruption, sibling-symbol damage, signature-eating replaces — before they reach users. Establish a regression sentinel for known bugs (BUG-054 trait-method stray-brace) and a watchdog for the load-bearing rule "use `edit_code` over `edit_file` for structural changes."
+Catch destructive failure modes in `edit_code` — silent on-disk corruption, sibling-symbol damage, signature-eating replaces — before they reach users. Establish a regression sentinel for known bugs ([[todo-tool-misbehaviors:BUG-054]] trait-method stray-brace) and a watchdog for the load-bearing rule "use `edit_code` over `edit_file` for structural changes."
 
 ## Why Now
 
@@ -14,10 +14,10 @@ Usage data across 8 projects (~16k tool calls):
 
 | Tool | Calls | Real-bug error rate (after refusal-bucketing) |
 |---|---:|---|
-| `edit_code` | 886 | 4.1% surface — including **dropped-symbol** class (BUG-054 territory) |
+| `edit_code` | 886 | 4.1% surface — including **dropped-symbol** class ([[todo-tool-misbehaviors:BUG-054]] territory) |
 | `edit_file` | 1022 | 27% raw — but 73% are healthy refusals (md-reroute, structural-reroute, outside-project) |
 
-`edit_file`'s loud error rate is mostly the tool gatekeeping correctly. The latent danger lives in `edit_code`: when it goes wrong, it goes wrong silently and on disk. The nav-tool eval already surfaced BUG-054 (trait-method body gets stray `}`) once without trying. The class is likely larger.
+`edit_file`'s loud error rate is mostly the tool gatekeeping correctly. The latent danger lives in `edit_code`: when it goes wrong, it goes wrong silently and on disk. The nav-tool eval already surfaced [[todo-tool-misbehaviors:BUG-054]] (trait-method body gets stray `}`) once without trying. The class is likely larger.
 
 ## Scope
 
@@ -103,7 +103,7 @@ tests/
 | ID | Fixture | Adversary | Expected | Notes |
 |---|---|---|---|---|
 | R-01 | `replace_plain.rs::compute` | Body replace, happy path | CORRECT | Baseline |
-| R-02 | `replace_trait_impl.rs::impl Trait for Foo/method` | Trait method body replace — BUG-054 watchdog | CORRECT (if fixed) / SILENT_WRONG (if not) | Stays as regression sentinel |
+| R-02 | `replace_trait_impl.rs::impl Trait for Foo/method` | Trait method body replace — [[todo-tool-misbehaviors:BUG-054]] watchdog | CORRECT (if fixed) / SILENT_WRONG (if not) | Stays as regression sentinel |
 | R-03 | `replace_generic.rs::parse<T: Bound + 'static>` | Generic body with `where` bounds | CORRECT | |
 | R-04 | `replace_tight_impl.rs::impl Foo/{a,b,c}` | Replace `b` in zero-blank-line impl — `a` and `c` intact? | CORRECT | Sibling preservation |
 | R-05 | `replace_no_sig.rs::missing_sig` | New body omits `fn missing_sig()` line | CLEAN_ERROR with "include the definition keyword" guidance | Input validation |
@@ -176,7 +176,7 @@ The harness `assert_hard_gates()` fails the test if:
 - **H2** — Any case grades as PANIC (always indicates fatal regression, regardless of expected verdict)
 - **H3** — More than one case in expected-CLEAN_ERROR bucket grades as CORRECT (tool stopped refusing input it should refuse)
 
-R-02 is **exempt from H1** until BUG-054 is fixed — it is the regression sentinel. The exemption is hard-coded in the matcher with a `// LIMIT: BUG-054` comment so it cannot drift.
+R-02 is **exempt from H1** until [[todo-tool-misbehaviors:BUG-054]] is fixed — it is the regression sentinel. The exemption is hard-coded in the matcher with a `// LIMIT: BUG-054` comment so it cannot drift.
 
 ## Out of Scope
 

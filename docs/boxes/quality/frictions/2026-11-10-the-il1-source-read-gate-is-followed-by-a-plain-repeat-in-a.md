@@ -26,7 +26,7 @@ tool: read_file
 
 The source-read gate `il1_read_overlaps_symbol` fired 354 times (35% of all `read_file` errors). Of 327 rows with a visible input, 181 (55%) got the content in one call: `symbols` 96, `read_file` with `force=true` 85. The residue is 75 plain `read_file` repeats that failed again, 43 of them on the same file. The gate itself is healthy; the repeat shows that the hint text is not always read.
 
-**Detail:** [il1-gate-is-followed-by-a-plain-repeat-in-a-fifth-of-cases.md](../../../trackers/frictions/il1-gate-is-followed-by-a-plain-repeat-in-a-fifth-of-cases.md)
+**Detail:** [[il1-gate-is-followed-by-a-plain-repeat-in-a-fifth-of-cases]]
 
 **Index row:** | FR-9 | 2026-11-11 | low | hint-ineffective | read_file | open | **The `il1` source-read gate is followed by a plain repeat in a fifth of cases** — 75 of 327 |
 

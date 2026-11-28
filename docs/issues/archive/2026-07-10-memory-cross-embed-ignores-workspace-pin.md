@@ -69,4 +69,4 @@ Fix the three sites in `src/tools/memory/mod.rs` per Fix; add the pinned-vs-defa
 
 ## References
 - `docs/issues/2026-07-09-residual-workspace-pin-gaps-post-edit-code-fix.md` (`5695424c48c90964`) — sibling open omnibus of the same bug class.
-- Provenance: found by the shipped-hook re-eval probe (session 5efbda5f, A-17) — a bare-prompt bug-hunt subagent whose Phase 0 (hook-injected) correctly consulted the ledger and marked this NEW.
+- Provenance: found by the shipped-hook re-eval probe (session 5efbda5f, [[2026-11-25-a-17-deploy-the-a-16-winner-to-the-real-delivery-surface-and:A-17]]) — a bare-prompt bug-hunt subagent whose Phase 0 (hook-injected) correctly consulted the ledger and marked this NEW.

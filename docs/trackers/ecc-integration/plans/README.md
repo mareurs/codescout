@@ -8,6 +8,7 @@ tags:
 - codex
 - evaluation
 topic: ecc-integration
+expects_augmentation: docs/augmentations/docs-trackers-ecc-integration-plans-README.yaml
 ---
 
 # ECC evaluation plans
@@ -24,6 +25,6 @@ topic: ecc-integration
 
 - [doc(create) dogfood — 2026-11-09](2026-11-09-doc-create-dogfood.md): reproduce failed cleanup, correct the consumer diagnostic, verify mutations and MCP behavior.
 
-- [Codex pilot evaluation — 2026-11-09](2026-11-09-codex-pilot-evaluation.md): current scope, comparison controls and completion criteria.
+- [[2026-11-09-codex-pilot-evaluation|Codex pilot evaluation — 2026-11-09]]: current scope, comparison controls and completion criteria.
 
-Return to the [evaluation index](../README.md). Preserve completed protocols; add a dated plan for a materially different evaluation rather than silently rewriting historical conditions.
+Return to the [[ecc-integration|evaluation index]]. Preserve completed protocols; add a dated plan for a materially different evaluation rather than silently rewriting historical conditions.

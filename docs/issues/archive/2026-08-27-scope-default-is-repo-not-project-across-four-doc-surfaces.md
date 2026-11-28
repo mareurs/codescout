@@ -145,7 +145,7 @@ contract that is false, and a latent divergence, not an observed wrong answer.
    explaining exactly why *its* two answers both exist.
    **Verdict:** **resolved 2026-08-27 — not an endorsement.** `git log -S` on the
    enum found `649dc0a4` (*"one scope-resolution prologue, with the divergence
-   declared (SD-10)"*), whose commit body states: *"the umbrella GUARD keys off
+   declared ([[structural-debt-refactor:SD-10]])"*), whose commit body states: *"the umbrella GUARD keys off
    the raw Option (a.scope == Some(All)) while the ALIAS keys off the defaulted
    value — equivalent today because the default is Repo, and **preserved
    regardless in case that default changes**."* The author who built

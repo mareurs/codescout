@@ -13,7 +13,7 @@ source: docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-
 status_since: 2026-11-20
 ---
 
-The fix for bug 05500cbbe1cf030a (landed `a517969d4` and `31f141181`) routes every action that parses its `Args` through `deser_error`, which tells a wrong type from a missing field. Two paths stay outside it. Both were read in the code; neither was run.
+The fix for bug [[2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id]] (landed `a517969d4` and `31f141181`) routes every action that parses its `Args` through `deser_error`, which tells a wrong type from a missing field. Two paths stay outside it. Both were read in the code; neither was run.
 
 **1. A non-string `id` on `augment` and `event_create`.** `flatten_event_args` and `flatten_augment_args` (`src/librarian/tools/artifact.rs`, lines 11 and 36) read `args["id"].as_str()` and answer `requires 'id'` when that is `None`. `id = 5` is `None`, so the call carries an `id` and is told it requires one. It is the same defect class as the bug, on a path that never reaches serde.
 

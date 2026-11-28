@@ -114,7 +114,7 @@ direction: it treated the tail as the case.
 
 The curve is near-linear — **there is no knee to read the constant off.** 1000 B was chosen
 because the excerpt is still *useful* at that size, verified by looking at one: the largest
-neighbour in R-3's set (`tracker-hygiene-log:HY-11`, 162 lines / 10.5 KB) yields its full
+neighbour in [[reconnaissance-patterns:R-3]]'s set (`tracker-hygiene-log:HY-11`, 162 lines / 10.5 KB) yields its full
 heading, its `Kind/Sweep/Status` line including `promoted 2026-08-20` and its commit, and the
 opening of the claim. That is what a neighbour is for — *what rests on this and how widely* is
 a shape question. The anchor is the thing you came to read.
@@ -205,7 +205,7 @@ section from an excerpt that happened to end at a paragraph.
 
 Mutual pairs are deduped to one node labelled `mutual`: 182 bidirectional rows (91 pairs)
 corpus-wide. Worth **+2 points** on its own, so it is a **correctness** fix (duplicate text is
-simply wrong), not the budget lever an early reading of R-3 suggested.
+simply wrong), not the budget lever an early reading of [[reconnaissance-patterns:R-3]] suggested.
 
 ### Optimization points NOT taken
 
@@ -287,7 +287,7 @@ neighbour lives*, not *whether it matters*. Two specific speculations are refute
 one of mine:
 
 - *intra-ledger deserves less room because it is cheap to fetch* — locality is a
-  **retrieval-cost** signal, not a relevance one, and R-3's intra-ledger neighbours
+  **retrieval-cost** signal, not a relevance one, and [[reconnaissance-patterns:R-3]]'s intra-ledger neighbours
   (`R-41`, `R-93`, `R-96`) are among its most substantive.
 - *archived neighbours are history* — inverted here, per the trap above.
 

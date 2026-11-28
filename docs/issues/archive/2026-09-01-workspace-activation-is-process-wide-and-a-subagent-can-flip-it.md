@@ -46,7 +46,7 @@ under a running implementer mid-task.
 
 ## Environment
 codescout `experiments` @ `0ed6cb18` (+ worktree `audit-shards-t7`). Observed 2026-09-01
-during the T-7 SDD run, between the Task 1 dispatch and its report.
+during the [[codex-pilot-checks-2026-10-13:T-7]] SDD run, between the Task 1 dispatch and its report.
 
 ## Root cause
 Activation state is a single process-global with no owner and no scope. Two independent
@@ -149,5 +149,5 @@ the time instead of "something else sharing this process"). That is the durable 
 it against `IC-17`'s other members rather than building it for this bug alone.
 ## References
 - `.superpowers/sdd/2026-09-01-committed-audit-shards/progress.md` § Observations during the run
-- `docs/trackers/catalog-audit-trail-session-log.md` (T-7 run)
+- `docs/trackers/catalog-audit-trail-session-log.md` ([[codex-pilot-checks-2026-10-13:T-7]] run)
 - Cluster: `IC-17` — a shared resource carries no owner, so enumerating the peer does not help

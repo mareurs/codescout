@@ -74,7 +74,7 @@ window.
 
 ## Why two concretes warrants a design artifact
 
-Per the **two-concretes threshold** (Snow Lion OP-4, loaded as project
+Per the **two-concretes threshold** (Snow Lion [[operator-rules:OP-4]], loaded as project
 memory `two-concretes-threshold`): *a new kind / column / layer /
 interface earns its keep only after 2+ concrete instances from the
 same root cause. One concrete = decoration; two concretes from same

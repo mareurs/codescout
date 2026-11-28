@@ -151,7 +151,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"(codescout:R-1 + codescout:R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 
@@ -284,7 +284,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Valid:** dated 2026-11-23
 
-**Observed:** Spec `docs/specs/2026-11-23-cli-help-grammar-design.md` (c60eb46a0dad14a6) says (1) "reuse the label parser of `advertised.rs`" and (2) mark the parameters each action requires "if that source is reachable".
+**Observed:** Spec `docs/specs/2026-11-23-cli-help-grammar-design.md` ([[2026-11-23-cli-help-grammar-design]]) says (1) "reuse the label parser of `advertised.rs`" and (2) mark the parameters each action requires "if that source is reachable".
 
 **Reality (read this session):**
 - `advertised.rs` has no label parser to reuse. The parse is two inline lines in the private `strip_label` (`split_once(':')`, then `split('/')`).

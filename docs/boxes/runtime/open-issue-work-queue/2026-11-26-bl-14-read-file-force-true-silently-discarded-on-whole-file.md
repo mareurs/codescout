@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** read_file: force=true silently discarded on whole-file reads
 **Status:** done
 **Phase:** 3
-**Bug:** 1780acde047ffca2
+**Bug:** [[2026-08-15-read-file-force-ignored-on-full-reads]]
 **Next:** Fixed and archived 2026-08-17 in 2703410e (experiments). Neither filed option: B was already true in the schema and Iron Law 1, and A would have let force defeat the output budget. The live defect was the silent discard, fixed at two surfaces — the overflow hint and the schema description.
 
 ### BL-14 — read_file: force=true silently discarded on whole-file reads

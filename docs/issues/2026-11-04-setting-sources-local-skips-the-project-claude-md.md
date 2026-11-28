@@ -25,7 +25,7 @@ This is `declared-not-wired`: a `CLAUDE.md` placed in the workspace declares con
 
 ## Symptom (Effect)
 
-- Hint channel eval (`docs/evals/harness-channel-hint-authority-preregistration.md`, id `cffe594cbf26fd72`), arm A3: the user-endorsement declaration appended to the task's `CLAUDE.md` never reached the model. 0 of 25 A3 transcripts contain it. A3 ran as a second sample of A1, and the user-channel half of that eval's Q2 is untested (AM-9).
+- Hint channel eval (`docs/evals/harness-channel-hint-authority-preregistration.md`, id `cffe594cbf26fd72`), arm A3: the user-endorsement declaration appended to the task's `CLAUDE.md` never reached the model. 0 of 25 A3 transcripts contain it. A3 ran as a second sample of A1, and the user-channel half of that eval's Q2 is untested ([[harness-channel-hint-authority-preregistration:AM-9]]).
 - No run of that eval saw codescout's own `CLAUDE.md`.
 - setup-ab (`tools/setup-ab-eval/arms.py`): `SETTING_SOURCES = "local"` for the bare and cs arms and `FULL_SETTING_SOURCES = "user,local"` for full. Neither includes `project`. Checked on 2026-11-04 in the stored study runs `cs-p01.claude-sonnet-5-5.{bare,cs,full}.0` under `setup-ab-data/study/runs/`: the task `CLAUDE.md` was not loaded in any of the three arms (see Evidence). The effect on setup-ab's results is not assessed. Only one task, one model and one run per arm were checked.
 
@@ -62,7 +62,7 @@ N/A — the probe answered the question directly.
 
 ## Fix
 
-Applied to the hint channel eval only, in Stage 3 (AM-10): `HCE_SETTING_SOURCES=project,local`, with `memcheck` showing the model quotes a `CLAUDE.md` token. Not applied to setup-ab, which has been merged into `experiments`. The hint channel eval's runner must load the project `CLAUDE.md` in every arm before A3 can be rerun, which changes what all arms see; that is an operator decision recorded in the eval's next amendment. Adding `project` to the sources may also load the tree's tracked `.claude/` settings and hooks, which must be checked first. setup-ab needs its own decision.
+Applied to the hint channel eval only, in Stage 3 ([[harness-channel-hint-authority-preregistration:AM-10]]): `HCE_SETTING_SOURCES=project,local`, with `memcheck` showing the model quotes a `CLAUDE.md` token. Not applied to setup-ab, which has been merged into `experiments`. The hint channel eval's runner must load the project `CLAUDE.md` in every arm before A3 can be rerun, which changes what all arms see; that is an operator decision recorded in the eval's next amendment. Adding `project` to the sources may also load the tree's tracked `.claude/` settings and hooks, which must be checked first. setup-ab needs its own decision.
 
 setup-ab code landed 2026-11-09, opt-in: arm profile `v2` in `8a44c4eca` makes every arm load the `project` source (`arms.py` `SETTING_SOURCES_V2 = "project,local"`, `FULL_SETTING_SOURCES_V2 = "user,project,local"`), and `acf72c2d6` pins the profile in the registration. The default stays `v1`, and no registered run has used `v2` yet. Not verified: that the task `CLAUDE.md` reaches the agent in a real `v2` run. The unit tests check only the sources string. Still open: whether earlier setup-ab results need a caveat. The record stays open until a `v2` run confirms delivery; the setup-ab owner (session `fbe38184-5a8d-4bc3-89dd-fdd3024c909a`) asked on 2026-11-09 that it not be closed as fixed yet.
 
@@ -76,11 +76,11 @@ Deliver per-task context through the prompt or a hook instead of `CLAUDE.md` whi
 
 ## Resume
 
-1. Done for the hint channel eval: Stage 3 ran with `project,local` (AM-10). The task trees hold no `.claude/` settings and no `.mcp.json`; the only tracked `.claude/` file is `skills/analyze-usage/SKILL.md`, and the `claude-traces` symlink is skipped at export. Whether that skill reaches the model under `project` was not checked; the runs allow only native tools, with no `Skill`.
+1. Done for the hint channel eval: Stage 3 ran with `project,local` ([[harness-channel-hint-authority-preregistration:AM-10]]). The task trees hold no `.claude/` settings and no `.mcp.json`; the only tracked `.claude/` file is `skills/analyze-usage/SKILL.md`, and the `claude-traces` symlink is skipped at export. Whether that skill reaches the model under `project` was not checked; the runs allow only native tools, with no `Skill`.
 2. Done for one task (cs-p01, Sonnet 5.5, three arms): the task `CLAUDE.md` was not loaded. Decide whether setup-ab adds `project` to its sources, and whether earlier setup-ab results must carry a caveat. The task `CLAUDE.md` only holds the build and test commands, so the effect may be small, but it is not measured.
 
 ## References
 
-- `docs/evals/harness-channel-hint-authority-preregistration.md` § AM-9
+- `docs/evals/harness-channel-hint-authority-preregistration.md` § [[harness-channel-hint-authority-preregistration:AM-9]]
 - `tools/hint-channel-eval/run.py` (`stage_run`, `--setting-sources local`)
 - `tools/setup-ab-eval/arms.py` (`SETTING_SOURCES`, `FULL_SETTING_SOURCES`)

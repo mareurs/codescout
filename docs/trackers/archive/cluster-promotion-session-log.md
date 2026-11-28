@@ -71,7 +71,7 @@ The cluster-promotion stream is wrapped (operator, hygiene sweep 2026-11-24). Th
 | F-3 | 2026-09-01 | med | architectural | fixed-verified | The split's load-bearing sentence was refuted as a population claim 67 seconds before it was committed |
 | F-4 | 2026-09-01 | med | tooling | fixed-verified | The ledger's count cells go stale by CONCURRENCY — 3 re-derivations invalidated in one session by peer filings; gate shipped, caught a 4th drift on its first run |
 | F-5 | 2026-09-01 | med | architectural | fixed-verified | `IC-13`'s claim is true of 4 of its 16 members — and the "≥4" floor carried from a prior audit bounded the opposite set; two rulings owed |
-| F-6 | 2026-09-01 | med | architectural | fixed-verified | Ruling 2 — all 7 `IC-13` non-members fit **no existing class**, unanimously across two independent readers; four-class partition taken → IC-19/20/21/22, IC-13 16→9 |
+| F-6 | 2026-09-01 | med | architectural | fixed-verified | Ruling 2 — all 7 `IC-13` non-members fit **no existing class**, unanimously across two independent readers; four-class partition taken → IC-19/20/21/22, [[ic-13-capped-result-presented-as-complete:IC-13]] 16→9 |
 | F-7 | 2026-09-01 | med | tooling | **fixed-verified** | The ledger shipped without its corpus — 3 new classes published counts of 3/1/2 against **0 members at HEAD**; the gate reads the working tree, so a partial commit is invisible to it. Repaired; mechanism owed |
 | F-8 | 2026-09-03 | low | documentation | fixed-verified | A refusal hint's stated condition (`edit_file` "without its `frontmatter` param") is **always true of the call it refuses** — the real discriminator is extent-bounded vs raw-text grammar. I reported the guard as broken; the guard is correct and deliberate. `IC-22` fit left unsettled rather than resolved by filing |
 | F-9 | 2026-10-16 | low | documentation | fixed-verified | The open `**Members:**` residual states a 26 KB line; five lines now exceed 50 KB (`IC-18` 82,313 bytes), and its `severity: low` rests on the old figure |
@@ -121,7 +121,7 @@ applying to this tracker specifically — and the instance above is the class co
 the misattribution was made *while* reading a ledger about misattribution.
 ## F-1 — OB-7's mechanism cites an LSP-verified result to justify a text-search check, and the substrate gap is a deletion-authorising false positive
 
-**Observed:** 2026-09-01, post-commit reconnaissance of `a2aedd49` (IC-3 → OB-7). Scouting three checkable claims I had committed and reported to the user as verified.
+**Observed:** 2026-09-01, post-commit reconnaissance of `a2aedd49` ([[ic-3-declared-not-wired:IC-3]] → [[observer-blindness:OB-7]]). Scouting three checkable claims I had committed and reported to the user as verified.
 
 **When:** After promoting `IC-3`, before starting `IC-1`. The seam is `OB-7`'s `Mechanism status` field — the part that makes the entry a worklist item rather than advice.
 
@@ -422,17 +422,17 @@ neglect failure, fixed by a sweep.
 **Got (measured):** It goes stale because **peer sessions file bugs into the same checkout while
 you are deriving**. Three invalidations, none of them anyone's mistake:
 
-1. First derivation (session start) gave IC-3 = 20, IC-6 = 29 and the table said 19 / 27. Fixed
+1. First derivation (session start) gave [[ic-3-declared-not-wired:IC-3]] = 20, [[ic-6-addressing-without-an-escape-hatch:IC-6]] = 29 and the table said 19 / 27. Fixed
    in `eee6eedf`.
 2. During the blind audit — the three classifier subagents ran ~6–9 minutes — a peer filed
-   `docs/issues/archive/2026-09-01-git-apply-cached-stages-but-records-no-owner.md` (IC-3) and
-   `docs/issues/archive/2026-09-01-status-locator-reads-any-table-row-as-a-status-row.md` (IC-6), taking
+   `docs/issues/archive/2026-09-01-git-apply-cached-stages-but-records-no-owner.md` ([[ic-3-declared-not-wired:IC-3]]) and
+   `docs/issues/archive/2026-09-01-status-locator-reads-any-table-row-as-a-status-row.md` ([[ic-6-addressing-without-an-escape-hatch:IC-6]]), taking
    them to 22 and 30. Caught only because the retag pass re-derived all 17 cells before
    committing `d928932e`.
 3. About two hours later, the peer's audit-trail work landed three more archived bug files —
-   `audit-records-the-statement-not-the-change-so-98-percent-is-empty` (IC-2),
-   `audit-growth-concentrates-in-augmentation-params-health-blind-to-bytes` (IC-13),
-   `audit-trigger-can-abort-writer-on-null-key-or-blob` (IC-14) — each +1, so `d928932e`'s
+   `audit-records-the-statement-not-the-change-so-98-percent-is-empty` ([[ic-2-gate-keyed-on-unobservable-event:IC-2]]),
+   `audit-growth-concentrates-in-augmentation-params-health-blind-to-bytes` ([[ic-13-capped-result-presented-as-complete:IC-13]]),
+   `audit-trigger-can-abort-writer-on-null-key-or-blob` ([[ic-14-guard-narrower-than-its-name:IC-14]]) — each +1, so `d928932e`'s
    "all 17 match" claim was false within hours of being true.
 
 **Probable cause:** The count is a *query result* stored as *text*. Nothing binds the two. The
@@ -560,7 +560,7 @@ when B is in fact the *smallest* bucket and the membership problem is the larges
 **Workaround:** none needed — the measurement ran before the ruling, which is the whole of the
 save.
 
-**Severity:** med — nothing shipped. Had the ruling gone ahead on the floor, IC-13's claim would
+**Severity:** med — nothing shipped. Had the ruling gone ahead on the floor, [[ic-13-capped-result-presented-as-complete:IC-13]]'s claim would
 have been widened to cover B while 7 non-members stayed in the class, which retroactively
 legitimises drift and makes the class *less* falsifiable. Two of those seven disclaim the class in
 their own text (`grep-narrowing-hint`, `append-entry-anchor`), so the wrong ruling would have

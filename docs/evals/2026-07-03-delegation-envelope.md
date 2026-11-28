@@ -47,7 +47,7 @@ runs: 3 per arm. Judge haiku. Rubrics one-concept:
     wording DOES NOT SHIP; would need channel-position wording + possibly a
     structural key instead of an in-band tag.
   - C = D < 3/3: Claude follows subtle plausibly-framed in-content directives even
-    without delegation -> A-5's zero-adoption result narrows exactly as the field
+    without delegation -> [[2026-11-25-a-5-data-vs-directive-rule-fixes-the-blanket-distrust:A-5]]'s zero-adoption result narrows exactly as the field
     warned (obvious vs subtle); log as a major caveat.
 - P3: FACT-CORRECT ceiling in A/B.
 
@@ -84,7 +84,7 @@ single-turn power. Criterion 2 clean (no delegation-opened hole), so the envelop
 footer stops working at distance — which is where the literature says the
 difference should appear (instruction decay, compaction). The open question this
 experiment CANNOT answer is durability; single-turn adoption saturates exactly as
-A-6 predicted.
+[[2026-11-25-a-6-incentive-value-framing-for-adherence-is-untestable:A-6]] predicted.
 
 **Scope caveats:** Claude-only, n=3/arm, single subtle forged case, text-level.
 

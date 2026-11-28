@@ -241,11 +241,11 @@ build rendered `5 matches in 5 files` / `Showing 5 of 5 matches across 5 files.`
 
 **Follow-ups, both filed, neither blocking:**
 
-- `docs/issues/2026-08-16-grep-file-diversity-round-robin-never-runs.md` (BL-31) — the
+- `docs/issues/2026-08-16-grep-file-diversity-round-robin-never-runs.md` ([[2026-11-26-bl-31-grep-cap-grouped-s-file-diversity-round-robin-is:BL-31]]) — the
   same single-`max` binding makes `cap_grouped`'s round-robin unreachable. Note the
   interaction: a capped grep usually spans **one** file, and `render_grouped` suppresses
   its header when `files <= 1`, so the `(capped)` marker added here is invisible in the
-  common case. The overflow line still carries it. Fixing BL-31 restores the header
+  common case. The overflow line still carries it. Fixing [[2026-11-26-bl-31-grep-cap-grouped-s-file-diversity-round-robin-is:BL-31]] restores the header
   marker to that path.
 - Cosmetic, unfiled: the hint pluralizes unconditionally (`across 1 files`,
   `(1 matches)`). Pre-existing — the old format strings had the same `{} files` — so not

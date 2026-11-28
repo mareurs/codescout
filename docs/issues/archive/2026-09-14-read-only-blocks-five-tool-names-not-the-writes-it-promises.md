@@ -260,7 +260,7 @@ diff and survives both rebase and cherry-pick. Not a merge commit, so the value 
 clean merge emits no diff and would have returned empty, and a conflicted one would have returned
 a well-formed value hashing only the resolution hunks.
 
-The commit carries **four coupled files** — the two source files, this record, and IC-14's
+The commit carries **four coupled files** — the two source files, this record, and [[ic-14-guard-narrower-than-its-name:IC-14]]'s
 `**Members:**` entry. That coupling is enforced: `pre-commit` refuses a class gaining a member its
 ledger does not name, and it refused this commit once for exactly that. The refusal was correct
 and the omission was mine.
@@ -268,7 +268,7 @@ and the omission was mine.
 **Not yet archived, and the reason is a citation rather than a doubt.** `id = sha256(abs_path)`,
 so `doc(action="move")` mints a new id — and `open-issue-work-queue:BL-46`'s `status_note` cites
 this record by its **id**, not its path. Archiving therefore has to repoint that citation in the
-same commit. IC-14 is safe either way: it cites the **slug**, which survives the move.
+same commit. [[ic-14-guard-narrower-than-its-name:IC-14]] is safe either way: it cites the **slug**, which survives the move.
 
 ## Tests added
 

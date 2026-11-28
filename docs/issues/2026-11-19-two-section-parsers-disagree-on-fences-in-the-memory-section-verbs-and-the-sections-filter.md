@@ -79,9 +79,9 @@ None beyond reading the code. Source of the finding: Task 2 review and the final
 
 ## Fix
 
-Fixed 2026-11-20 by the CAP-14 step-3 branch, merged into `experiments`. Ruling R4: one fence rule for every heading scan. Fences are tracked only when they balance over the whole text; when they do not balance, the fence lines are plain text. The shared helper is `code_lines` in `src/util/markdown_fence.rs`. It is called by `parse_all_headings` (`src/tools/file_summary/file_summary.rs`), `compute_section_end` and `find_consumed_subsections` (`src/tools/markdown/edit_markdown.rs`), `filter_sections` (`src/memory/filter.rs`, which passes the result to `boundary_level`) and `text_heading` (`src/memory/intent/text.rs`).
+Fixed 2026-11-20 by the [[capability-proposals:CAP-14]] step-3 branch, merged into `experiments`. Ruling R4: one fence rule for every heading scan. Fences are tracked only when they balance over the whole text; when they do not balance, the fence lines are plain text. The shared helper is `code_lines` in `src/util/markdown_fence.rs`. It is called by `parse_all_headings` (`src/tools/file_summary/file_summary.rs`), `compute_section_end` and `find_consumed_subsections` (`src/tools/markdown/edit_markdown.rs`), `filter_sections` (`src/memory/filter.rs`, which passes the result to `boundary_level`) and `text_heading` (`src/memory/intent/text.rs`).
 
-The record named one unfenced scan in the filter. The code had two (session log F-251). The first review of the fix then found a third scan that kept its own rule, `find_consumed_subsections` in `edit_markdown.rs`; it was moved in `24ca2963f` (review item M1).
+The record named one unfenced scan in the filter. The code had two (session log [[bug-fix-session-log:F-251]]). The first review of the fix then found a third scan that kept its own rule, `find_consumed_subsections` in `edit_markdown.rs`; it was moved in `24ca2963f` (review item M1).
 
 Cost accepted: `edit_markdown`, a shared parser, now reads a document with an unclosed fence before the section by the whole document's balance, so its behaviour changes there. The `code_lines` helper allocates one `Vec<bool>` per call in `compute_section_end`; this was not measured.
 

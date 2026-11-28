@@ -181,7 +181,7 @@ and several concurrent builds live.
 `docs/trackers/issue-clusters.md` — carrying `IC-18`'s new member prose and the removal
 of its stored count — left this session's index between a `git status` check and the
 `git commit` one call later, and landed inside `5c353d8f` (*"retag the peer-serve notice
-bug to IC-22"*), `Session-Id: f13f8169-93a1-4392-95d1-8774d296e0c0`. Nothing was lost;
+bug to [[ic-22-hint-composed-without-the-request:IC-22]]"*), `Session-Id: f13f8169-93a1-4392-95d1-8774d296e0c0`. Nothing was lost;
 the attribution is simply wrong, and `489715ef` therefore carries five of the six files.
 Instance 7 of
 `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md`, observed

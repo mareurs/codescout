@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-19
 **Author:** 571eb3d6
-**Bug:** fe4baee34fb48c15
+**Bug:** [[2026-09-25-codex-freeze-positive-count-guard]]
 **Cluster:** cluster/value-correct-in-a-frame-its-name-does-not-state
 **Date:** 2026-09-25
 **Fix:** da67db02 (patch-id 99a0f1838c3548255280b22d3ed134fb018fe7e6)

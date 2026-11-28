@@ -26,12 +26,12 @@ id that resolves to nothing.
 
 Split out of
 `docs/issues/archive/2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events.md`
-(BL-22), which fixed the data loss. This is the cosmetic residue of the same
+([[2026-11-26-bl-22-reindex-re-keys-moved-artifacts-and-cascade-deletes:BL-22]]), which fixed the data loss. This is the cosmetic residue of the same
 re-key, left deliberately rather than folded in.
 
 ## Symptom (Effect)
 
-Observed 2026-08-16 immediately after archiving BL-1 through the sanctioned path:
+Observed 2026-08-16 immediately after archiving [[2026-11-26-bl-1-json-path-add-a-segment-wildcard-arm-so-the-overflow:BL-1]] through the sanctioned path:
 
 ```
 docs/issues/archive/2026-08-15-jsonpath-subset-...md:2:   id: '875e5d03d980ceac'
@@ -105,7 +105,7 @@ is also why it has survived this long.
 
 ### 2026-08-16, later — the guard fix widened this bug's blast radius
 
-`29f0c015` (BL-33) made the librarian guard quoting-insensitive, taking it from 12 to 27
+`29f0c015` ([[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]]) made the librarian guard quoting-insensitive, taking it from 12 to 27
 protected trackers and **86 more files repo-wide**. Every one of those files was previously
 reachable by `edit_markdown(frontmatter={set: {id: …}})` — the one route that could have
 repaired a stale frontmatter id in place. They are now refused.
@@ -230,5 +230,5 @@ done from here.
 
 - `src/librarian/tools/mv.rs` — the move, which rewrites the row but not the file
 - `src/librarian/indexer.rs:120-180` — identity derived from path, frontmatter `id:` unread
-- `docs/issues/archive/2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events.md` — BL-22
-- `docs/trackers/open-issue-work-queue.md` — BL-23
+- `docs/issues/archive/2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events.md` — [[2026-11-26-bl-22-reindex-re-keys-moved-artifacts-and-cascade-deletes:BL-22]]
+- `docs/trackers/open-issue-work-queue.md` — [[2026-11-26-bl-23-a-moved-artifact-s-frontmatter-still-asserts-its-pre:BL-23]]

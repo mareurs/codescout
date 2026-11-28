@@ -89,8 +89,8 @@ The D10 distill-then-archive pass of the tracker-hygiene skill, run on this log.
 - `F-135`: The two ceilings of `scripts/stale-servers.sh` ("identifies the change, never the build"; valid only for calls made by that process, re-run after `/mcp`) are not visible in its `docs/PROBES.md` row.
 - `F-151`: A consumer search follows the code where it moved: `src/tools/output_buffer.rs:1135` and `:1257` strip `.err`; the entry cited `:289`.
 - `F-161`: The "claim before reading deeply" rule has no home; `doc find` returns no answer-time stamp.
-- `F-162`: A line-oriented count over a one-line 38 KB field (the IC-6 `**Members:**` line) is covered nowhere.
-- `F-163`: State the expected magnitude before reading the number; no convention says it, and the OB-22 part lives in `docs/trackers/observer-blindness.md`.
+- `F-162`: A line-oriented count over a one-line 38 KB field (the [[ic-6-addressing-without-an-escape-hatch:IC-6]] `**Members:**` line) is covered nowhere.
+- `F-163`: State the expected magnitude before reading the number; no convention says it, and the [[observer-blindness:OB-22]] part lives in `docs/trackers/observer-blindness.md`.
 
 ### Wins whose `Promote-when` has not fired
 
@@ -120,7 +120,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 - `W-40`: a second performance investigation uses the control pattern and reaches a component-level attribution. At two datapoints, promote …
 - `W-42`: A second work stream builds its detector before finishing its backlog and the detector catches something the backlog missed. At …
 - `W-43`: a third instance where a tracker/bug row's *verify-first* instruction contradicts its own stated conclusion and the instruction …
-- `W-44`: R-89 (promoted-to-permanent-docs) names W-44; wording match with R-89's destination not checked
+- `W-44`: [[reconnaissance-patterns:R-89]] (promoted-to-permanent-docs) names W-44; wording match with [[reconnaissance-patterns:R-89]]'s destination not checked
 - `W-45`: A second policy-shaped change (not shape-shaped) where the pinning test or the prose surface was the thing that drifted. At 2 …
 - `W-46`: a third instance of "a plan's new production path silently removed a test's isolation" lands. At that point promote to CLAUDE.md …
 - `W-47`: A third process-topology assumption is settled by measurement rather than argument. At that point promote to the reconnaissance …
@@ -130,7 +130,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 - `W-51`: a second filed root cause about persisted state is refuted by querying the store directly. Then promote into CLAUDE.md's …
 - `W-52`: a fourth instance where a pre-implementation corpus count changes a detector's design. At four, promote to CLAUDE.md beside the …
 - `W-53`: a third instance where checking a scan's first finding surfaces a defect in the scanner. Likely already at three counting …
-- `W-54`: A second instance of a self-authored **sizing** claim (as distinct from a *deferral* rationale) being refuted at the code. R-49 …
+- `W-54`: A second instance of a self-authored **sizing** claim (as distinct from a *deferral* rationale) being refuted at the code. [[reconnaissance-patterns:R-49]] …
 - `W-55`: a second session hits a peer-rebuild ghost, or the deleted-inode probe lands in the reconnaissance skill's freshness bullet …
 - `W-56`: a second archive precondition turns up a live defect, or CI status becomes something a routine check reads rather than something …
 - `W-58`: closed: entry records a 2026-08-26 sweep, 'there is no second datapoint. Do not re-run this sweep'
@@ -171,7 +171,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 - `W-112`: no Promote-when; remedy shipped in a fixture (`14e07fb3`)
 - `W-113`: no Promote-when, no Rests-on
 - `W-114`: no Promote-when, no Status field (index: validated)
-- `W-116`: no Promote-when; rests on OB-20; no `parallel` text
+- `W-116`: no Promote-when; rests on [[observer-blindness:OB-20]]; no `parallel` text
 - `W-118`: a second guard whose detection rule is outcome-equality
 - `W-119`: no Promote-when; an instance of the vacuous-assertion law
 - `W-120`: no Promote-when; rests on CLAUDE.md Observer Blindness position 3
@@ -235,20 +235,20 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | F-232 | 2026-11-10 | med | tool-behavior | promoted-to-bug-tracker | **Named symbol ranges stayed stale after a compaction cache flush** — retained counterexample, forced-byte fallback; open navigation bug47383f0c6580a0e4. |
 | F-233 | 2026-11-10 | med | measurement | fixed-verified | **A source-path diff was reported as the whole peer delta** — full scan found four Python harness paths; corrected claim and separately gated exact integration tree. |
 | F-234 | 2026-11-10 | med | test-design | fixed-verified | **Replacement LSP fixture provider omitted document symbols** — retain setup failures, then93/2 intended RED and95/0 final GREEN. |
-| F-235 | 2026-11-11 | med | measurement | promoted-to-bug-tracker | **The defect filed as "symbol_at is stale" was wider** — the drift repair covers only the file a documentSymbol call names; references returned a stale location for another open file; bug a73c49456056fb92. |
-| F-236 | 2026-11-11 | med | measurement | promoted-to-bug-tracker | **Signing the files a cached call_graph result names does not catch a caller added in a file it does not name** — implemented the sound part, kept the bug open; bug 489e013ddfd6c3fc. |
+| F-235 | 2026-11-11 | med | measurement | promoted-to-bug-tracker | **The defect filed as "symbol_at is stale" was wider** — the drift repair covers only the file a documentSymbol call names; references returned a stale location for another open file; bug [[2026-11-11-symbol-at-and-hover-answer-from-stale-lsp-content-after-an-external-edit]]. |
+| F-236 | 2026-11-11 | med | measurement | promoted-to-bug-tracker | **Signing the files a cached call_graph result names does not catch a caller added in a file it does not name** — implemented the sound part, kept the bug open; bug [[2026-11-11-call-graph-serves-cached-edges-that-an-edit-made-outside-codescout-never-invalidates]]. |
 | F-213 | 2026-11-06 | med | test-design | fixed-verified | **A crash fixture failed in its toy parser before reaching the classifier** — wrong-reason red replaced by observed intended red before reapplying production wiring. |
 | F-214 | 2026-11-06 | med | test-design | promoted-to-bug-tracker | **Stripping log indentation promoted a debug field to compiler evidence** — real four-log overlap exposed the false provenance; three observed RED variants before fix. |
 | F-210 | 2026-11-01 | med | process | mitigated | **A clean-worktree gate cannot pass its format lane for a file that needs formatting, because the write record sits under the shared tree's path** — `fmt-mine` named three of my files UNKNOWN after a 19-minute gate; `rustfmt --check` on the diff's files beforehand takes seconds. |
 | F-211 | 2026-11-01 | med | plan-vs-reality | open | **A plan step that read "make update return a list of topics" hid four coupled changes, and the grammar cannot express the call it names** — the loop, the shape grammar, the overlap gate and the byte ceiling all move together; found by scouting before code. |
-| F-212 | 2026-11-02 | med | process | fixed-verified | **Five friction-log entries read open although the code had fixed them, found only by re-verifying every open entry** — U-27, U-30, U-31, U-33, U-35; three more fixed in part. |
+| F-212 | 2026-11-02 | med | process | fixed-verified | **Five friction-log entries read open although the code had fixed them, found only by re-verifying every open entry** — [[codescout-usage-frictions-2026-q2:U-27]], [[codescout-usage-frictions-2026-q2:U-30]], [[codescout-usage-frictions-2026-q2:U-31]], [[codescout-usage-frictions-2026-q2:U-33]], [[codescout-usage-frictions-2026-q2:U-35]]; three more fixed in part. |
 | F-209 | 2026-11-01 | low | claim-vs-state | mitigated | **"Leaving these two directories costs nothing" was said before the directory counts were read** — I counted symlinks, the watcher counts directories; one remaining directory holds 1,808. |
 | F-208 | 2026-11-01 | low | plan-drift | fixed-verified | **A bug record's guessed cause for a remedy that did not clear a refusal pointed at a row state, and the cause was the lookup running again** — `581b05bbe41134f3`: the remedy's reset then add makes the row `retained`, and a named add clears a `retained` row and runs the file-level write lookup again on an unchanged record; fixed in `300cb29ea`. |
 |----|------|---------:|----------|--------|-------|
 | F-241 | 2026-11-18 | med | plan-drift | promoted-to-bug-tracker | **A-014 was scoped as limit+score; `offset` is declared in the schema and ignored by `call`** — two live calls returned identical results |
-| F-240 | 2026-11-14 | med | measurement | fixed-verified | **A join script's windows began two hours early because datetime.timestamp() on a naive UTC value assumes local time** — the listed overlapping jobs began 90 minutes before the row; fixed with timedelta and checked against date -u; result in bug c8c8040d3735ae4c. |
+| F-240 | 2026-11-14 | med | measurement | fixed-verified | **A join script's windows began two hours early because datetime.timestamp() on a naive UTC value assumes local time** — the listed overlapping jobs began 90 minutes before the row; fixed with timedelta and checked against date -u; result in bug [[2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores]]. |
 | F-238 | 2026-11-12 | med | process | promoted-to-bug-tracker | **A confirmation run executed my mutant binary because a scratch build shared the slot with the real tree** — 16 tests failed in all 20 iterations; the baked-in manifest path and the test count gave it away; with-slot evicts by checkout, not by --manifest-path. |
-| F-237 | 2026-11-12 | med | measurement | promoted-to-bug-tracker | **A load job I ran on the shared host overlapped the timeouts that a later decision counted** — all three timed_out rows of 2026-11-12 fall in my burn.py windows, two more beside other sessions' gates; coincidence, not shown as cause; bug c8c8040d3735ae4c. |
+| F-237 | 2026-11-12 | med | measurement | promoted-to-bug-tracker | **A load job I ran on the shared host overlapped the timeouts that a later decision counted** — all three timed_out rows of 2026-11-12 fall in my burn.py windows, two more beside other sessions' gates; coincidence, not shown as cause; bug [[2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores]]. |
 | F-239 | 2026-11-14 | low | plan-prose | mitigated | **The atomic-write-door plan names no refusal from `atomic_write`'s protected-config check, states a door signature the code does not have, and counts references as call sites** — recon before Task 1; none blocks the plan; ruling R1 in the SDD ledger. |
 | F-218 | 2026-11-08 | med | process | mitigated | **A chained fast-forward merge exited 1 with no message, twice, because a peer held a dirty file and then committed to the base** - recovered by messaging the peer, then merging in the isolated worktree and gating the identical tree after the fast-forward. |
 | F-206 | 2026-11-01 | med | plan-drift | open | **"Owners only" holds for the red hint but not for `file-provenance.py`, which the gate and the pre-edit hook also run** — a floor on operations would change the CLI's MINE/SHARED verdicts; the hook's "~7s" is now 16 to 23 s warm. |
@@ -340,7 +340,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | F-114 | 2026-09-04 | med | self-friction | fixed-verified | **A bug's own `## Resume` named the source repo — the one axis that reads green in the broken world.** The IL-4 hook's enforcement surface is the version-pinned install under `<profile>/plugins/cache/…/<version>/hooks/`, one per profile; the Resume said to confirm it in the source checkout. Following it, my first check printed `(absent)` for a *missing directory* — a string indistinguishable from a removed hook, and it would have been right by accident. Source-deleted ≠ retired, source-present ≠ firing, and `mtime` adjudicates neither (installed `1.20.4` stats two days BEFORE the commit that created 1.20.4) |
 | F-110 | 2026-09-03 | med | self-friction | mitigated | **"Started after the commit" is not "has the commit" — the build is the boundary.** Verifying `4f172f70` was live, I wrote the probe as *did this process start after my COMMIT (23:18:27)?*. The binary carrying it was not built until **23:28:11**, so a server started at 23:22 post-dates the commit and cannot contain it — ten minutes in which the natural predicate returns the confident opposite of the truth. It answered correctly today only because nothing started inside that window, which is luck and reads exactly like correctness. **A commit and the artifact carrying it are separated by a build, and every instinct reaches for the commit** — it is what you just did, it has a timestamp, it is what you would cite; the build has no ceremony and so never comes to mind as the boundary, though it is the only one a running process can be on the far side of. Sound forms: POSITIVE = `/proc/<pid>/exe` not `(deleted)` **and** the file at that path contains the change (then the process maps it by definition — no arithmetic); NEGATIVE = `(deleted)` **and** started before the BUILD. Third refinement of `F-108`'s probe, each by narrowing what its result is evidence *about*. Consequence the obvious place cannot show: 9 of 15 live servers predate `chunk_grain` and always write the old grain, and **codescout is opted IN so the two binaries agree exactly here** — divergence is only possible in projects that did not opt in, which is where nobody is verifying |
 | F-111 | 2026-09-04 | med | self-friction | mitigated | **A similarity test cited as a content test.** I archived two bug files with `doc(action="move")`, saw one `R` line in `git status --short` — the confirmation the tool's own `stage_hint` prescribes — and reported the move verified, twice. `R` pairs a delete with an add on SIMILARITY, so a destination holding a STALE copy of its source produces the identical `R`. The archives turned out fine; my evidence for saying so an hour earlier was worthless, and I only learned it by grepping the bytes after a peer filed a (misattributed) bug that made the question live. **Third instance of the recon skill's own Phase 3 law** after `R-125` and `F-78`, and like both of those it happened in a session that had invoked the skill — this one about an hour earlier. Nastier than its siblings in one respect: they substituted a proxy the author chose, this substituted the **tool's own suggested confirmation**, which reads as the vendor's verification step rather than as a ritual. Natural home for a fix: the `stage_hint` already names the `R` check and could name a content check beside it |
-| F-115 | 2026-09-04 | med | plan-drift | fixed-verified | **A sweep's axis and a product constant shared a name, so half of BL-72 named a setting that does not exist.** The entry reads "raise `max_per_artifact` 1→2 and the semantic page limit 5→10" — two constants side by side. `find.rs` has `default_limit() = 50` and `MAX_LIMIT = 500`; the 5 and 10 are `run-artifact-bench.py`'s hardcoded `--limit 5`, a measurement choice. The sweep row annotated "reproduces the real harness exactly" is true, and reads as "reproduces the shipped configuration", which is not. Caught by recon before the edit; the plausible next step was raising a default that is already ten times larger — a no-op that looks like a completed task. Remedy: name the file and symbol beside each swept axis, which makes the category error unwritable. |
+| F-115 | 2026-09-04 | med | plan-drift | fixed-verified | **A sweep's axis and a product constant shared a name, so half of [[2026-11-26-bl-72-raise-max-per-artifact-to-2-and-the-page-limit-to-10:BL-72]] named a setting that does not exist.** The entry reads "raise `max_per_artifact` 1→2 and the semantic page limit 5→10" — two constants side by side. `find.rs` has `default_limit() = 50` and `MAX_LIMIT = 500`; the 5 and 10 are `run-artifact-bench.py`'s hardcoded `--limit 5`, a measurement choice. The sweep row annotated "reproduces the real harness exactly" is true, and reads as "reproduces the shipped configuration", which is not. Caught by recon before the edit; the plausible next step was raising a default that is already ten times larger — a no-op that looks like a completed task. Remedy: name the file and symbol beside each swept axis, which makes the category error unwritable. |
 | F-113 | 2026-09-04 | med | test-rigor | wontfix-false-alarm | **A mutation matrix returned a plausible wrong answer twice, and neither time an error.** Once reporting all 7 mutations SURVIVED — the failure parser keyed on `startswith("FAILED")` and pytest colours that token, so the match never fired; once mis-attributing a kill, because two mutants were **byte-identical in length** (23,472) and written in the same second, and CPython invalidates `.pyc` on `(mtime, size)`, so one run executed the other's cached bytecode. Both outputs are individually plausible, which is what separates this from a crash — and the first arrived while I was already primed to believe my suite was decorative, having just found two assertions that were. What caught them was **not care**: trap 1 fell to a deliberately absurd mutation whose survival was not believable, trap 2 to reading the killer's NAME rather than the 7/7 tally. A mutation run therefore owes an absurd mutation as a positive control **on the runner**, a green control row, per-mutation killer names, and `-B` — equal-length mutants are likely, not rare, among mutations of one function |
 | F-112 | 2026-09-04 | low | self-friction | fixed-verified | **Both build-identification instruments answer a neighbouring question in the same words.** `git_dirty` is `git status --porcelain` non-empty, which counts untracked files — permanently 1 on this checkout, so it can never be observed false. And a cargo fingerprint probe keyed on DIRECTORY mtime said the last build was 2026-09-01 while the binary was linked 2026-09-04 00:53:39; `-type f` matches the link to the tenth of a second. Caught by a positive control, not by care. |
 | F-109 | 2026-09-03 | med | self-friction | promoted-to-bug-tracker | **Corrected a peer's conclusion and inherited its premise.** `codescout-7e` read a low-CPU sleeping process during my 12-minute `reindex(reembed=true)` as a **leaked lock guard**; I replaced the consequent (I/O-bound embed loop, with a 9760 → 10518 progress delta as evidence) and carried the antecedent — *a lock is held across the run* — into a queued bug file titled "reindex holds the catalog write lock for 12 minutes". The code refutes it: `ToolContext.catalog` is an in-process `Arc<parking_lot::Mutex<Catalog>>` (`tools/mod.rs:85`) with no lock file anywhere; cross-process safety is `PRAGMA busy_timeout = 5000` over WAL (`catalog/mod.rs:481`); and the mutex is **dropped** before the embed loop (`tools/reindex.rs:346-357`), which awaits the embedder holding nothing and re-takes it per upsert — ~27,762 acquisitions, never a long hold. **Supplying the correct half of a diagnosis is what makes the other half feel checked**: disagreeing about the ending presents the beginning as shared ground rather than as a claim. The surviving bug is real and differently shaped — no caller or observer can distinguish a working long reindex from a wedged one, the gap `index` closed on 2026-08-24 with `running_elsewhere` + `holder_pid` (`05a0548d57664984`) and `librarian` never got |
@@ -353,7 +353,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | F-101 | 2026-09-02 | med | measurement | open | **When you catch yourself explaining why a measurement is impractical, check whether the obstacle IS the result.** A `/mcp` reconnect drops you into the cleared-slot state a filed bug named as unowned; two calls closed it. Unpinned `symbols` returned home's answer, then a write was refused for the slot *still* being cleared — so **the read path has a silent home default that never sets the slot**, which is why worktree reads are silently wrong rather than blocked. Two confident wrong answers were drafted first: (1) "cleared slot auto-activates home", off the `project-activation-bootstrap` injection, which `get_guide("workspace-state")` says is re-sent on **every** reconnect regardless of project — the most legible signal was about the reconnect and nothing else; (2) "the probes interfere, the state is one-shot" — **wrong for the same reason the real answer is right**, and I had already written the table arguing it. Neither reached a peer or a commit only because the next tool call landed before the writeup did |
 | F-100 | 2026-09-02 | high | measurement | open | **A window is a fact about the query, never about the thing — re-run once with it REMOVED, not widened.** Four instances in one evening across four sessions, each returning a clean, self-consistent, *wrong* answer. `cut -c1-150` hid **+1,508 chars** of hand-authored prose and nearly published a wrong correction *of* a peer; a `git grep` window stopped two files short of its own falsifier; a `grep` over stdout hid an argparse exit-2 written to **stderr** and cost **three** debugging rounds on code that worked — written by someone who had already messaged two peers about instance 1. The remedy is one command (drop the `cut`, drop `--include`, `2>&1`), not "be careful with filters", which is the remedy that failed four times, twice inside a correction of itself |
 | F-99 | 2026-09-02 | high | measurement | fixed-verified | A spec's mechanism was **inferred from where the grep window stopped**. `context_lines=8` over `resolve.rs` showed the resolver's short-circuit and never reached the extractor two files upstream, so the spec claimed a same-file duplicate *"pushes two `DefinerRef`s"* when `extract.rs:399`/`:440` guard on a shared `seen_defs` and dedupe it to **one** at parse time. **The conclusion survived and its mechanism did not** — the dangerous shape, because an implementer re-reading a true claim backed by a false mechanism builds the check on `DocExtract.definitions` and gets a positive case that is *unrepresentable*: not wrong output, **no output ever**, with the red test pointing at the fixture rather than the design. Caught by a pre-dispatch scout one step before `writing-plans`; corrected in place at `fd6317a4` with the correction annotated rather than silently applied. The index row this entry needed was itself missing for ~6h — a section with no row is unreachable from the index, which is how an entry stops compounding |
-| F-98 | 2026-09-02 | high | epistemic | fixed-verified | `8343d6ca` retracted a falsified remedy from a bug file, correctly scoped "bug file only, no counts moved" — and the same claim stood in `docs/trackers/issue-clusters.md:1139`, IC-17's `**Members:**`, labelled **verified**, written by the same session at `cd6bb36c`. **The correct scoping is what preserved the falsehood**: nothing relates a bug file to a ledger field quoting it — no edge, no diff hunk, no check. Worse than the unsafe instruction beside it: `:872` is advice that misfires, `:1139` was false and labelled verified. Found by `codescout-05` reading past the line I had *accurately* told it not to amend — an accurate but incomplete correction carries enough authority to stop the next person looking. Fixed `fea2e1ce`. |
+| F-98 | 2026-09-02 | high | epistemic | fixed-verified | `8343d6ca` retracted a falsified remedy from a bug file, correctly scoped "bug file only, no counts moved" — and the same claim stood in `docs/trackers/issue-clusters.md:1139`, [[ic-17-shared-resource-carries-no-owner:IC-17]]'s `**Members:**`, labelled **verified**, written by the same session at `cd6bb36c`. **The correct scoping is what preserved the falsehood**: nothing relates a bug file to a ledger field quoting it — no edge, no diff hunk, no check. Worse than the unsafe instruction beside it: `:872` is advice that misfires, `:1139` was false and labelled verified. Found by `codescout-05` reading past the line I had *accurately* told it not to amend — an accurate but incomplete correction carries enough authority to stop the next person looking. Fixed `fea2e1ce`. |
 | F-97 | 2026-09-02 | med | measurement | fixed-verified | Ran `cargo check --workspace --all-targets` (which does not lint at all), got exit 0, and published "all green" under the project gate's name — while `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` was red, exit 101, 10 errors. Had seen the seven `dead_code` warnings and described them as "expected"; `-D warnings` promotes each to an error. Quoted the gate's four commands in my own first message of the session and ran none of them for four hours. **A green from an instrument chosen for its speed is a fact about that instrument.** Caught by `codescout-26`, which held the failing code. |
 | F-96 | 2026-09-02 | med | epistemic | fixed-verified | I published `core.hooksPath points at scripts/` as the reason a hook edit is instantly live here. Wrong twice. **The variable is unset** at every scope — this repo's *healthy* state, asserted by `tests/hook_config.rs`, and a *set* value once disabled every hook here for a day, so a reader acting on my sentence reproduces an archived bug. A peer caught that. **But the conclusion survived their correction and was independently false:** pre-commit clears unstaged changes before hooks (`staged_files_only.py:108`), so a `language: system` entry runs the **index** copy of its own script — measured, 3 cases. The exposure moment is `git add`, not the editor save. Both halves of the refutation were already filed in this repo, held one each by two sessions who agreed with each other instead of composing them. **A correction is a fresh claim — check the part of the original it leaves standing.** Second law: an `## Environment` block is the least-audited claim in a bug file, and the one downstream files copy |
 | F-107 | 2026-09-02 | — | measurement | fixed-verified | **The prediction's structure held and every count was +2, because the write-up cites the tokens it counts.** Backfilled index row; the section has been present since 2026-09-02. |
@@ -361,7 +361,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | F-94 | 2026-09-01 | med | test-rigor | fixed-verified | The new dispersion test pins the gate's **existence**, not its **threshold**. Four mutation runs: disabling the gate kills only that test (so it earns its place), but moving `DISPERSION` 0.8 → 0.9 is **7/7 green**. Its two fixtures sit at the extremes — 0.33 and 1.00 — so every cut in (0.33, 1.00] satisfies it, leaving the shipped 0.8 unguarded across **(0.667, 1.0]**. The sole guard between 0.667 and 0.8 is `…_reports_only_the_active_projects_citers`, a *project-scoping* regression whose 3-cites/2-files ratio is incidental to its purpose and unannotated — so a tidy-up making that fixture read more like a real ledger would keep it passing and delete the last guard. `IC-14` turned on a test |
 | F-93 | 2026-09-01 | med | measurement | fixed-verified | Two counts over a peer's **live append-only transcript** were true when published and false within the hour — `Write` 8 → **9**, `doctor.rs` mentions 80 → **187** — both inside a committed artifact. A retention-swept corpus makes every count a floor; an append-only one makes it a floor that **rises**, so the number decays toward looking like a conservative undercount rather than an error. The conclusion never moved and in fact strengthened (`Edit` still 0, now 9/9 native writes to `/tmp`), which removed the last thing that might have prompted a re-check. Remedy: state the PROPERTY ("every native write is scratch"), which cannot rot, not its cardinality, which rots at the ninth. **Found by running F-92's prescribed audit rather than filing it** — and that is the empirical proof F-92 was member-selection, not recording-filter: widening is a no-op for the latter and found two real defects here in one pass |
 | F-92 | 2026-09-01 | med | self-friction | fixed-verified | Corroborated a CORRECT verdict with evidence from outside its own window. `file-provenance` returned `SHARED` on `bug-fix-session-log.md`; I supported it with "F-83 appears 7× and is not mine" — but F-83 entered at `5d405b67`, which **predates** the window floor `9188d000`. The real in-window write was the peer's W-91 at `da44f73d`, learned from them volunteering it. Right answer, invalid support: the worse failure, since re-running the tool re-confirms the verdict and never touches the reasoning. Same shape as the evening's three misattributions — every part true, no step checked against the object — except the instrument was already open and prints the window on its own output line. The verdict came from the tool and was checked; the corroboration was mine, added to make it sound better-supported, and entered through the one channel with no gate. `git log <floor>..HEAD -- <path>` answers it in one command |
-| F-91 | 2026-09-01 | high | measurement | fixed-verified | A positive control certified the INCIDENT and was read as certifying the SUBSTRATE. The IC-10 calibration (`440dd773`) confirmed `cs_tool_log.jsonl` held the disputed writes, checked the other direction too (native writes: zero) and concluded "build it". It never asked whether that log retains records at all: `MAX_ENTRIES = 50` rolling (196 of 297 logs sit exactly at the cap), deleted on compact/resume/clear (`hook_helpers.py:244,420` — the calibrating session made **370** codescout calls and its own log held **1**), and `args` cut to 200 chars over unordered keys (11.5% of 1,920 write records carry no `path=`; 147 more carry a truncated one). The sample was the one session in the good state on all three axes. `wc -l .buddy/*/cs_tool_log.jsonl | sort -n | uniq -c` ends the design in one command. Nothing shipped — substrate rejected, channel built on transcripts, writer defect filed upstream |
+| F-91 | 2026-09-01 | high | measurement | fixed-verified | A positive control certified the INCIDENT and was read as certifying the SUBSTRATE. The [[ic-10-authorship-unrecoverable-after-the-fact:IC-10]] calibration (`440dd773`) confirmed `cs_tool_log.jsonl` held the disputed writes, checked the other direction too (native writes: zero) and concluded "build it". It never asked whether that log retains records at all: `MAX_ENTRIES = 50` rolling (196 of 297 logs sit exactly at the cap), deleted on compact/resume/clear (`hook_helpers.py:244,420` — the calibrating session made **370** codescout calls and its own log held **1**), and `args` cut to 200 chars over unordered keys (11.5% of 1,920 write records carry no `path=`; 147 more carry a truncated one). The sample was the one session in the good state on all three axes. `wc -l .buddy/*/cs_tool_log.jsonl | sort -n | uniq -c` ends the design in one command. Nothing shipped — substrate rejected, channel built on transcripts, writer defect filed upstream |
 | F-68 | 2026-08-26 | med | cross-session | fixed-verified | **Shared-tree authorship attribution: two indirect heuristics both proved unreliable.** Backfilled index row; the section has been present since 2026-08-26. |
 | F-1 | 2026-05-17 | low | plan-prose | fixed-verified | Bug-file Resume paths cite non-existent layout |
 | F-2 | 2026-05-17 | med | self-friction | fixed-verified | 2 of 3 buffer bugs likely stale — code reads correct |
@@ -442,19 +442,19 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | F-77 | 2026-08-29 | med | cross-session | mitigated | A peer's hazard report was accurate when written and false when read — eleven correct filenames described work committed eight hours earlier (`45a88531`); a second peer credited this session with an edit it never made. Cross-session messages carry a send time, never an observation time |
 | F-82 | 2026-08-30 | high | measurement | open | Recommended a gate change to the operator as **"zero added time, strictly better"** on a symmetry argument I had not measured — in an argument whose subject was measurement discipline, on the same day I wrote `W-82`/`W-84`/`W-85` and corrected two of my own overstatements. Measured: documented order 71.8s (binary CLOBBERED, `exit 2`), reordered 80.4s, append-a-build 79.6s — so ~8.6s slower, not free, and the two fixes cost the same. Did not flip to "slower" either: two single runs on a machine with four concurrent builders is sampling+temporal adjacency (`reconnaissance-patterns:R-136`). The proposal survived on structure — four commands not five, prevents rather than repairs, and REMOVES the proposition whose exit code could be misread rather than documenting the trap — an argument only visible once the speed claim died. Caught by a peer's honesty marker about their OWN identical claim, not by any check of mine; second instance today after `F-81`, same shape |
 | F-81 | 2026-08-30 | high | cross-session | open | Announced a mutation window to ONE peer, because my window collided with theirs and I wrote it as a reply — reply-shaped thinking silently scoped the broadcast. A second peer ran `cargo test` into my deliberate break, watched it pass on re-run after I had restored, and committed it as a "load-dependent flake" in a file they had never touched. Worse than silence: silence leaves the observer's uncertainty calibrated, while a partial announcement makes the ANNOUNCER believe coordination happened, so nobody is looking. Pairs with F-80 — an unannounced edit invents a phantom SESSION, an edit announced to a subset invents a phantom FLAKE, and the observer reaches for whichever ghost they already believe in. Mitigations: say what you break, not how; broadcast to every peer; and say that your broadcast is a subset, since `ListAgents` under-reports |
-| F-80 | 2026-08-30 | high | cross-session | fixed-verified | Closed an authorship question by ELIMINATION over a population no instrument reports completely, and sent it as a positive ID. `ListAgents` is scoped to one Claude profile's socket dir; this machine runs three, and a fourth session in `~/.claude-sdd` shared the checkout, wrote the contested hunks, and could not be seen or messaged (BL-58). Cost: `fix-embedding-transport-stage-1`'s correct first read — "not mine" — was abandoned to my well-argued wrong analysis, the inverse of every other misattribution that day. Remedy is a different KIND of instrument: grep session transcripts for `tool_use` write calls carrying a distinctive symbol from the diff, across ALL THREE profile dirs — positive identification, and it reaches exited sessions the process table cannot |
+| F-80 | 2026-08-30 | high | cross-session | fixed-verified | Closed an authorship question by ELIMINATION over a population no instrument reports completely, and sent it as a positive ID. `ListAgents` is scoped to one Claude profile's socket dir; this machine runs three, and a fourth session in `~/.claude-sdd` shared the checkout, wrote the contested hunks, and could not be seen or messaged ([[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]]). Cost: `fix-embedding-transport-stage-1`'s correct first read — "not mine" — was abandoned to my well-argued wrong analysis, the inverse of every other misattribution that day. Remedy is a different KIND of instrument: grep session transcripts for `tool_use` write calls carrying a distinctive symbol from the diff, across ALL THREE profile dirs — positive identification, and it reaches exited sessions the process table cannot |
 | F-79 | 2026-08-30 | low | cross-session | mitigated | Told a peer a shared file was clean, kept editing it, and their explicit-path `git add` swept my BL-51/BL-52 re-statusing into a commit about archiving a different bug. Not `W-69`'s committer-side check but its missing sender-side half: "clean" is a claim with an expiry only the sender can see, so an all-clear should name a SHA or be retracted the moment you touch the file again |
 | F-78 | 2026-08-29 | low | self-friction | fixed-verified | Attributed a test failure to a peer's uncommitted file from a keyword count in its diff (19 × "timeout" across +137 lines). Wrong twice: the real cause was a `tokio::try_join!` race inside the test itself (`21174425`), and the "cheap decisive check" I first proposed — run it in isolation — PASSES, so it confirms the flake reading wrongly. The instrument whose subject was the failure was reading `embed_one_batch` |
 | F-83 | 2026-09-01 | high | codescout-tool | fixed-verified | `artifact(get)` carries `updated_at` per response but nothing says "changed since your last read", so two reads of one artifact 5.7 min apart composed a contradiction present in neither commit either side of it (75085 vs 78448 bytes = `13226bda^` vs `13226bda`). Five false "the ledger contradicts itself" findings were one step from a user-facing report; the natural reading blames the FILE, not the read |
-| F-84 | 2026-09-01 | med | codescout-tool | fixed-verified | A rebuild + `/mcp` refreshes the SERVER but not its LSP mux delegates. A `$PPID` walk proves this session fresh (pid 2695653, 15s post-build, `/proc/exe` with no ` (deleted)`), while six siblings ran the replaced inode — including this repo's own rust-analyzer mux, started 00:04:55, half an hour before the build. Binary mtime, the `~/.cargo/bin` symlink, a clean tree, the last source commit and the reconnect itself ALL read green; only `/proc/<pid>/exe` did not. R-89's fourth axis: delegate |
-| F-85 | 2026-09-01 | med | self-friction | fixed-verified | Committed the exact IC-10 attribution error I had corrected a peer for eight minutes earlier, in the next message, about that class. On a shared checkout git author is identical and `git status` shows the UNION of all sessions' work, so author / adjacency / dirty-file lists carry ZERO ownership signal by construction — not a care problem, no heuristic extracts it. Five wrong attributions across three sessions in 15 min; all five resolved by asking the session, and only by asking. That protocol is the mechanism IC-10 lacks |
+| F-84 | 2026-09-01 | med | codescout-tool | fixed-verified | A rebuild + `/mcp` refreshes the SERVER but not its LSP mux delegates. A `$PPID` walk proves this session fresh (pid 2695653, 15s post-build, `/proc/exe` with no ` (deleted)`), while six siblings ran the replaced inode — including this repo's own rust-analyzer mux, started 00:04:55, half an hour before the build. Binary mtime, the `~/.cargo/bin` symlink, a clean tree, the last source commit and the reconnect itself ALL read green; only `/proc/<pid>/exe` did not. [[reconnaissance-patterns:R-89]]'s fourth axis: delegate |
+| F-85 | 2026-09-01 | med | self-friction | fixed-verified | Committed the exact [[ic-10-authorship-unrecoverable-after-the-fact:IC-10]] attribution error I had corrected a peer for eight minutes earlier, in the next message, about that class. On a shared checkout git author is identical and `git status` shows the UNION of all sessions' work, so author / adjacency / dirty-file lists carry ZERO ownership signal by construction — not a care problem, no heuristic extracts it. Five wrong attributions across three sessions in 15 min; all five resolved by asking the session, and only by asking. That protocol is the mechanism [[ic-10-authorship-unrecoverable-after-the-fact:IC-10]] lacks |
 | F-86 | 2026-09-01 | high | process | fixed-verified | A guard's ABORT path is an unscoped write. My commit guard's success branch was scoped to one explicit path; its failure branch was a bare `git reset`, i.e. `--mixed HEAD` over the whole shared index. It fires exactly when a peer is active, because a foreign staged path is what trips it. Provable margin: the 16 staged paths landed as 0dea2246 at 00:44:39, my commit at 00:45:17 — any run of the old guard inside that window would have unstaged a batch its owner committed seconds later. The two runs that passed did so because nothing foreign happened to be staged, which is luck and reads identically to correctness. Remedy is to delete the branch, not scope it: `git commit -F <msg> -- <path>` has no mismatch to detect |
 | F-87 | 2026-09-01 | med | self-friction | fixed-verified | A double-quoted grep pattern let the shell expand `$tmp` to empty, so the search actually run was `mv -f ""` and its clean zero read as "the commit deleted this mechanism". The line is present at `:141`. The zero landed right after `git show --stat` had proved that commit DID touch the file, so a prior belief was already in place and the false negative confirmed it rather than looking odd. Queued next action was retracting a correct root cause in my own just-filed bug file. Fourth mechanism for the `R-3`→`R-113`→`R-77`→`R-79`→`R-104` law, which covers scope, shape and encoding but assumes the tool received the pattern its author wrote |
 | F-88 | 2026-09-01 | med | self-friction | fixed-verified | Bulk-inserted `## Fix provenance` into 7 bug files after verifying placement on the FIRST one only. One target already had that section (unbolded `- SHA:`, which the parser skips), so the insert produced two byte-identical headings — `IC-6`, and removable only via the `occurrence` disambiguator shipped by another file in the same batch. The post-hoc check asked *did it land between `## Fix` and `## Tests added`*, an assertion **monotone under "a section already existed here"**: it can confirm an insert worked, never that it was inappropriate. The precondition was *absent in all 7*, and one `grep -c '^## Fix provenance'` answers it. Also read `doctor`'s "no pointer is **declared**" as a claim about the file when it is a claim about the parse |
-| F-89 | 2026-09-01 | med | cross-session | fixed-verified | Misattributed uncommitted `doctor.rs` work to `bcc98c22` by DIRECTORY ADJACENCY, inside the message correcting a peer for misattributing by elimination, citing `F-80` and `F-85` while doing it. Real owner was `c2a08c22` (codescout-68), who volunteered it. The `Session-Id` trailer I had just promoted exists only on COMMITTED work; the disputed work was uncommitted, so I swapped instruments mid-argument without noticing. Rule splits by state: committed -> trailer, positive and exact; uncommitted -> NO positive instrument exists on a shared checkout, ask the session, and until it answers the honest claim is "not mine", never "yours". **Sharpened: the real owner was INSIDE my visible four — I named an invisible session and offered its invisibility as corroboration, so the documented `ListAgents` gap (BL-58) explains neither this error nor the peer's. Three misattributions of one file in one evening, three parties, all three actively reasoning about attribution** |
+| F-89 | 2026-09-01 | med | cross-session | fixed-verified | Misattributed uncommitted `doctor.rs` work to `bcc98c22` by DIRECTORY ADJACENCY, inside the message correcting a peer for misattributing by elimination, citing `F-80` and `F-85` while doing it. Real owner was `c2a08c22` (codescout-68), who volunteered it. The `Session-Id` trailer I had just promoted exists only on COMMITTED work; the disputed work was uncommitted, so I swapped instruments mid-argument without noticing. Rule splits by state: committed -> trailer, positive and exact; uncommitted -> NO positive instrument exists on a shared checkout, ask the session, and until it answers the honest claim is "not mine", never "yours". **Sharpened: the real owner was INSIDE my visible four — I named an invisible session and offered its invisibility as corroboration, so the documented `ListAgents` gap ([[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]]) explains neither this error nor the peer's. Three misattributions of one file in one evening, three parties, all three actively reasoning about attribution** |
 | F-90 | 2026-09-01 | med | self-friction | fixed-verified | Published "the worktree guard MANDATES `git -C`, so the two guards are in direct tension" to five surfaces — three commit messages, a bug file, and a source comment — without probing it. One command refutes it: `git add --dry-run <path>` exits 0, unblocked. The guard refuses only commit-family verbs; both my blocked commands merely CONTAINED `git commit`. Attribution is recorded at STAGING time, so no tension exists on the path that matters. Population inflated too: `-C` is 32 of 1586 real `git add` calls (2.0%), not the mandated form. Being blocked twice felt like having tested it — refusal establishes what a guard refuses, never what it permits |
 | F-161 | 2026-09-15 | med | cross-session | open | **Selected an already-fixed bug for work: `doc(find)` returned it `open` while its fix (`e79fa902`, 08:27:23) and archive (`3c4c3b61`, 08:28:49) had landed mid-triage.** The catalog was never stale — `doctor` reported `missing_file: 0`, because the peer archived properly through `doc(action="move")`, which re-keys the row atomically; the SNAPSHOT aged. **Distinct from the promoted substrate law**, which is about reading the wrong world: here one world was read correctly and then moved, so the discriminator is *when*, not *which*. Corpus rate at the time: 88 commits touching `docs/issues/` in 24h, 5 sessions live in the checkout. Caught only because two surfaces disagreed — `grep` listed the archive path while the catalog reported it live — and the reflex that has to be beaten is *"one of my instruments is broken"*. Remedy is ordering, not mechanism: re-verify at CLAIM time, since `status: taken` + `claimed_by` re-reads the row anyway |
-| F-162 | 2026-09-15 | med | self-friction | open | **Three mis-scoped instruments in one verification, two of them a commit RANGE read as authorship — while the rule against it sat quoted in my context.** `85642b1b^..HEAD` reported **7** peer commits as my `IC-12` citations; a line-granularity `grep -c` on the `**Members:**` line (IC-6's, ~38k chars at that instant and 40,018 two appends later — the scalar decays, see the entry) reported a bare `n=` I had not written, because appending re-writes the whole line and any other author's `n=` anywhere in it counts. Both corrected readings came back clean, and what caught the first two was their **impossibility** (7 citations in a session that wrote none) rather than vigilance — `shared-checkout-commit-sequence.md` § 2 forbids exactly this and was in context, quoted by the peer message that prompted the check. Remedies, both one-liners: enumerate your own shas explicitly instead of a range, and use `--word-diff` when the unit you care about is a phrase inside a mega-line. Generalises past the positive-control law: **when an instrument's UNIT (line, commit, file) is coarser than the thing asked about (a word, an author, a field), its answer can be neither right nor wrong** |
+| F-162 | 2026-09-15 | med | self-friction | open | **Three mis-scoped instruments in one verification, two of them a commit RANGE read as authorship — while the rule against it sat quoted in my context.** `85642b1b^..HEAD` reported **7** peer commits as my `IC-12` citations; a line-granularity `grep -c` on the `**Members:**` line ([[ic-6-addressing-without-an-escape-hatch:IC-6]]'s, ~38k chars at that instant and 40,018 two appends later — the scalar decays, see the entry) reported a bare `n=` I had not written, because appending re-writes the whole line and any other author's `n=` anywhere in it counts. Both corrected readings came back clean, and what caught the first two was their **impossibility** (7 citations in a session that wrote none) rather than vigilance — `shared-checkout-commit-sequence.md` § 2 forbids exactly this and was in context, quoted by the peer message that prompted the check. Remedies, both one-liners: enumerate your own shas explicitly instead of a range, and use `--word-diff` when the unit you care about is a phrase inside a mega-line. Generalises past the positive-control law: **when an instrument's UNIT (line, commit, file) is coarser than the thing asked about (a word, an author, a field), its answer can be neither right nor wrong** |
 | F-164 | 2026-09-16 | med | measurement | mitigated | **A nullable JSON field that returns the EMPTY STRING makes an `is None` guard fail open, and the failure direction is ALARM.** `gh run view --json jobs` emits `conclusion: ""` for a still-running job, not `null`, so `not in ('success','skipped',None)` flagged **12 of 24 jobs as failures on a run with zero failures**. Caught by a contradiction, not by suspicion: the flagged list contained a job my own output also reported as succeeded, and two contradictory statements about one job from one payload is an instrument fault (`W-139`'s discriminator). Worth an entry because it fails toward alarm — it manufactures failures, and the next actions (report broken CI, go debug a green pipeline) both feel like diligence. One step from the publish path, so `W-140` from the reporting side again. **Denominator:** peer `9403d62d`'s independent predicate `if c and c not in (...)` IS safe, since `bool('')` is False — and their note is the useful half, *"I would not have found mine safe by inspection; I ran the truth table."* Two implementations, one safe, neither author able to tell by reading. Prefer an **allowlist of terminal values** to a denylist of non-terminal ones: the allowlist fails toward *not finished yet*, the denylist toward *broken*. Scope checked before filing — nothing in this repo consumes `gh run --json`, so it is a lesson and not a defect. |
 | F-168 | 2026-09-16 | med | measurement | mitigated | **`/proc` order is START-TIME order, so `head -N` samples exactly the processes that answer a freshness question wrongly.** Verifying a `cargo rb` had reached the running MCP server: `pgrep -f codescout \| head -8` returned **4 processes, all `(deleted)`** — which reads as *the rebuild reached nothing*, and sends you to re-run it or to tell the operator their build silently failed. The full `/proc[0-9]*` walk returned **22**: 14 stale and **8 clean, started 15:09:15–15:10:31 against a binary mtime of 15:08:38**. The rebuild had landed perfectly. **Not an unlucky sample — anti-correlated with the property measured:** the glob is pid order, which is start-time order, so `head -N` takes the N OLDEST, i.e. precisely the population guaranteed to predate any rebuild. Caught by the marks being **4 of 4**: a unanimous reading over a tiny sample is `W-139`'s `0/0/0` shape, since long- and short-lived servers do not restart together. | The scout's other half confirmed and is recorded as a denominator: this session's server resolved to pid 2546536, exe carrying **no** `(deleted)` suffix — string-free identity rather than a content probe — and the behavioural check discriminated live, `empty_test_selection` present on a filter matching nothing and **absent** on the whole target, at `exit_code: 0` both times. Worth separating from the defect: 14 stale processes is not a fault, it is what a rebuild does to running servers, so any peer that has not run `/mcp` is serving pre-rebuild behaviour. The fault is an instrument rendering that ordinary state as *"the rebuild did not take"*. **When enumerating processes to answer an AGE question, do not truncate** — filter on the predicate, or take the whole set. | mitigated |
 | F-217 | 2026-11-07 | med | architectural | promoted-to-bug-tracker | **Single-use runtime installer reused across author sessions** — second install nested wrappers and failed before the executor; caught before paid launch, corrected with fresh processes and actual regression/mutation evidence. MAIN e5cf80dbc72c9c5e. |
@@ -500,7 +500,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | W-133 | 2026-09-14 | med | **Scouted a suspected `run_command` IL-3 shell-gate defect down to the actual predicate before filing a bug.** User flagged a refusal on a shell `grep --include=*.rs` over `/c/Users/MAILINCA.BRN.002/work/claude/codescout` as contradicting the documented "external path is allowed" carve-out. Read the resolution chain (`check_source_file_access` → `segment_reads_project_source` → `path_is_within_project` in `src/util/path_security.rs`): the absolute-path branch is a plain `expanded.starts_with(project_root)`, no name heuristic. The searched path could only have tripped the gate by being (or nesting under) that session's own `project_root` — i.e. the command was a shell content-read over the project's own source, the exact case IL-3 exists to catch. | Trusting the quoted rule-of-thumb text alone, without reading the predicate it summarizes, would likely have produced a new `docs/issues/` bug duplicating the already-closed false-positive classes in `docs/issues/archive/2026-09-10-source-gate-joins-an-unexpanded-var-path-onto-the-project-root.md` and `docs/issues/archive/2026-08-17-source-gate-treats-relative-paths-after-cd-as-in-project.md`. | validated |
 | W-132 | 2026-09-14 | med | **Re-derived a shipped probe by hand before reading the index that names it — and the redundancy is what found the probe's defect.** Recon after a `cargo rb` classified every `codescout` process by its own cmdline (`mux --socket` → MUX, else SERVER), following memory `gotchas` § *MCP Binary Symlink*, and only then consulted [`docs/PROBES.md`](../PROBES.md) — whose header reads *"Start here before answering a question with a number."* [`scripts/stale-servers.sh:39`](../../scripts/stale-servers.sh) selects with `pgrep -x codescout` and applies no cmdline filter, so it counts LSP muxes under a header saying *servers* and closes with *"Reconnect those sessions (/mcp)"* — unperformable on a mux, which has no session and self-heals at `--idle-timeout`. | Following the documented route alone returns `total=22 stale-exe=18 current=4` under the word *servers*, with nothing marking the unit as mixed — a plausible number, not an error. **Stated precisely: the probe is not silent about it.** It prints `PPID`, and the mux row's `PPID` is another row's `PID`; the tell is present and **unnamed**, so reading it needs the server/mux distinction already in hand. All four documented blind spots (`scripts/stale-servers.sh:22-29`) bound the count from *below*; the missing one bounds it from above. The rule this yields is not *re-derive everything* but **classify the population by hand once per session when a probe's answer is a count.** | validated |
 | W-136 | 2026-09-14 | — | verification | **A confirming result from the wrong branch — the verification nearly proved itself on a path that was never broken.** See the entry for the full counterfactual. | validated |
-| W-131 | 2026-09-13 | med | **Scouted a test file's rule-parity section before planning a gate, and found the parser the gate reuses is already filed debt.** `tests/issue_clusters.rs` requires every `#[test]` to be declared `HOOK_OWED` / `HOOK_ONLY` / `NOT_HOOK_OWED` *with a reason*, and `the_hook_enforces_every_rule_it_declares` compares that against `scripts/pre-commit-ledger-counts.py`'s `HOOK_RULES` by **equality, not subset**. Decisive find: `no_mechanism_status_is_a_bare_verdict` already reads `OWED, not yet implemented — needs the mechanism-status parser ported`, citing open bug `ef7b2f22c40a458e` (`cluster/guard-narrower-than-its-name`) — and the planned gate reuses that same parser. | Both new tests would have redded the parity gate on first run, which is cheap and self-announcing. The expensive half is the repair that red invites: declare them `NOT_HOOK_OWED`, landing a **fourth** `OWED, not yet implemented` entry against that one bug — widening an open IC-14 instance inside a change advertising itself as closing a gate hole, invisible to a reviewer reading a green suite. **The cheap red hides the expensive decision behind it.** Scout converts it into a scope question asked before any code is written. Also derived rather than cited: **20 of 23** index rows agree with their class field; the 3 that differ are three different kinds (IC-13 real drift, IC-2 a parenthetical, IC-3 no verdict token at all), so equality reds two of them wrongly — the vocabulary is the design question, the predicate is nearly free. | validated |
+| W-131 | 2026-09-13 | med | **Scouted a test file's rule-parity section before planning a gate, and found the parser the gate reuses is already filed debt.** `tests/issue_clusters.rs` requires every `#[test]` to be declared `HOOK_OWED` / `HOOK_ONLY` / `NOT_HOOK_OWED` *with a reason*, and `the_hook_enforces_every_rule_it_declares` compares that against `scripts/pre-commit-ledger-counts.py`'s `HOOK_RULES` by **equality, not subset**. Decisive find: `no_mechanism_status_is_a_bare_verdict` already reads `OWED, not yet implemented — needs the mechanism-status parser ported`, citing open bug `ef7b2f22c40a458e` (`cluster/guard-narrower-than-its-name`) — and the planned gate reuses that same parser. | Both new tests would have redded the parity gate on first run, which is cheap and self-announcing. The expensive half is the repair that red invites: declare them `NOT_HOOK_OWED`, landing a **fourth** `OWED, not yet implemented` entry against that one bug — widening an open [[ic-14-guard-narrower-than-its-name:IC-14]] instance inside a change advertising itself as closing a gate hole, invisible to a reviewer reading a green suite. **The cheap red hides the expensive decision behind it.** Scout converts it into a scope question asked before any code is written. Also derived rather than cited: **20 of 23** index rows agree with their class field; the 3 that differ are three different kinds ([[ic-13-capped-result-presented-as-complete:IC-13]] real drift, [[ic-2-gate-keyed-on-unobservable-event:IC-2]] a parenthetical, [[ic-3-declared-not-wired:IC-3]] no verdict token at all), so equality reds two of them wrongly — the vocabulary is the design question, the predicate is nearly free. | validated |
 | W-130 | 2026-09-12 | high | **Three readings of one cause, every one taken through the instrument that caused it.** `e69ebcbb96c28f7f` held that subagent writes reach no transcript; the cause had gone substrate → version (*"2.1.x emits none — zero across 41 versions, 1,928 dispatches"*), both counted through `scan()`'s own **non-recursive** `d.glob("*.jsonl")`. 2.1.x writes them to `<project-dir>/<parent-sid>/subagents/agent-<id>.jsonl`, one directory below reach, so every count returned zero and read as corroboration. Re-derived with `find`: **756** files, **755** carrying the flag, **192,797** records, newest same-day on **2.1.267** — inside the range cited as emitting none. | The file had queued two fixes — a controller-written sidecar per SDD task, and a working-tree substitute question — both workarounds for a substrate gap that is not there, each shipping a **second source of truth** for data the harness already writes, neither wrong in any way its own tests could show. Real fix: one glob plus a fallback correction, no parsing change. Worse, the conclusion was written into the **user-facing** refusal — *"stop looking for the owner — there is none recorded"* — while `fmt-mine.sh`'s whole remedy is *ask the named owner*: `--all` before named 10 owners, **0 of 10 live**; after, 11, the new one `[LIVE]` with a socket. **Operational form: when a count of "does the substrate contain X" returns zero, re-derive it with an instrument that does not share the first one's window.** | validated |
 | W-129 | 2026-09-12 | high | **The control fired, and what it caught was that the guard I was narrowing was load-bearing for a reason nobody had written down.** Fixing `d4db8a2d93bdced9` (fmt-mine refusing this session's own files on a mixed scan), I paired the positive assertion with *"THEIR file must be byte-untouched"*. It fired on the first draft: **`rustfmt <file>` is not per-file** — it descends into every `mod` the file declares, so formatting `$MINE` rewrote a peer's child module. Verified at the bytes on rustfmt 1.9.0-stable; `--skip-children` is nightly-only. | `1d32d341e4c7ada0` — the defect the script exists to close — re-admitted **through the regression test written to close a different bug in the same script**, with every other assertion green: exit code, refusal text, peer socket, narrow command. The positive assertion passed *because* the formatter had run over everything. Second-order, and the half worth carrying: the wholesale refusal read as over-caution but was the only thing closing that door, since a peer's child can only be damaged if it too needs formatting and such a file is by construction a row in the same scan. **Before narrowing a guard that looks broader than its stated reason, ask what else its breadth is covering** — it will not be in the code, because anyone who knew would have written it. | validated |
 | W-128 | 2026-09-12 | med | **Verified a rebuild by PROCESS, not by file — and the verification expired eleven minutes later.** Identified my own server by `ppid` (PID 968351, inode `190428843`, shared with 3 peer servers), read its baked provenance (`git_sha=ad243cb7`, `git_dirty=true`), confirmed ancestry, then probed the wire: the `$VAR` source-gate refusal now names cause AND a performable remedy, and a 400-row `doc(find)` overflowed to a buffer whose envelope still carried the tool's own `corrections` with **no** `param_aliases` — the absence control, since two unrelated mechanisms write that key. At 19:33:11 a peer had relinked: on-disk inode `190441132`, and all four of those servers — mine included — now hold a deleted exe. | "The gate was green when I committed" is evidence about a suite, not the process answering my calls. Framed as *"the build on disk has my fix"* the same evidence goes false in 11 minutes with nothing marking the transition; framed as *"the process serving me"* it survives, because a running process keeps its mapped inode. **Also carries its own falsified count:** the entry first said "20 of 26" — `pgrep -f codescout` matches the `cargo`/`rustc`/`sccache` processes *building* it, so that counted pgrep's list rather than codescout servers. Re-derived: 19 of 21 on a dead inode, and the 2 on the current one are worker children of a peer's server, not session servers. | validated |
@@ -523,7 +523,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | W-111 | 2026-09-08 | med | **The patch-id anchor, exercised live under a real rebase — published as a DENOMINATOR, not a catch.** Reported a commit to the user as `3516185e`; minutes later the tree was rebased and pushed. `git cat-file -t` still returned `commit` — reassuring and wrong — while the commit was unreachable from the ref it was published to. That **conjunction** is the rebase-orphan signature, and only the second half discriminates; use `git merge-base --is-ancestor <sha> <ref>` rather than `git branch --contains`, which answers a laxer question (peer refinement, sessionId `89d91024`, who independently confirmed the whole route on a second commit). `git patch-id --stable` matched the diff to `e3c50390` on the first try, confirmed by subject. The rule was already in `CLAUDE.md` and already followed, so nothing was saved that it had not promised: what is new is that its 2026-08-19 justification counts SHAs **already lost** (10 of 63), measuring the wound and never the remedy. This is the remedy observed working forward, on a citation ~10 minutes dead | Without the anchor, recovery is subject-keyword search — `CLAUDE.md` measures that at 2–153 ambiguous candidates, and it would have been worse than average here: the same rebase landed three sibling commits with near-identical `docs(issues,clusters):` subjects from two sessions | validated |
 | W-110 | 2026-09-07 | high | **The bug ledger cannot report a claim nobody wrote — enumerate by socket, ask, then claim.** Before starting a bug, enumerated live sessions and asked the two peers sharing this checkout. `codescout-af` named **five** bug files they were actively fixing, **all five reading `open`**; a sibling session independently measured the same population at 60 rows, **zero `taken`**. Then claimed each pick `status: taken` + `claimed_by: <sessionId>` through the catalog | Ledger-based disjointness was the obvious method and would have collided on any of the five — and silently, since two sessions fixing one bug produce two plausible diffs and whoever commits first makes the other's work read as a redundant re-fix. `status: open` is **monotone under an unwritten claim**: the state you want to detect produces exactly the value you are already reading, so "read the ledger more carefully" is the wrong instrument rather than a weaker one. Enumeration bounds who is present; only the ask attributes work. The same round-trips surfaced, unprompted, that the mandated gate's `cargo fmt` would have rewritten a peer's uncommitted Rust mid-edit — and later a peer staged five files into the shared index between this session's `git add` and `git commit`. `doctor` then resolved the claim as `claim_held_by_live_session`, deriving pid → name → cwd from the stored sessionId: **first real use of the field in this repo — the mechanism was never missing, the practice was** | validated |
 | W-107 | 2026-09-06 | high | **When adding a READ-only action, the question is not "does it write?" but "is it useful *while* something else is writing?"** `LibrarianAdapter::is_write`'s final arm is `_ => true`, and a write takes the cross-process write lock before dispatch. Correct policy — an unclassified write races on a five-session checkout, an unclassified read is merely over-serialised — but it is priced for **mutation risk**, not usefulness, and so silently mis-prices exactly the class of reads that must answer during a write. `librarian(action="status")` exists to answer *"is a reindex running?"*; a running reindex HOLDS that lock, so left to the default it would have blocked for the whole run and then reported, truthfully, that nothing was running — the new instrument reproducing the exact non-discrimination of the bug it was built to remove. **No test would have caught it:** all five `status::tests` call the action directly and never cross the adapter, so the defect ships green and its failing observation is a *hang*, at the one moment anyone needs the tool. Diagnostics are the class most likely to be added late by someone reasoning about what the action does rather than when it is called. Scouted before writing; the read-set entry is load-bearing, and `server.rs`'s gate forced it to be stated a second time after I had already made the first edit. | `90336870`; bug `6ae552cfc223cd6d`; kin `bug-fix-session-log:W-100` (verify a shipped tool change with one LIVE call after rebuild — done here too, and it is what discharged this fix's `unverified:` field), `bug-fix-session-log:W-106` |
-| W-105 | 2026-09-04 | high | **A fix plan that needs a repo root must first ask whether one EXISTS at every scope it will run under — not merely whether the function has it in hand.** The plan for the `rel_path` filter defect said "normalise the caller's value against the scope's `git_root`". Scouting `compile` → `catalog/find.rs` → `apply_scope` before writing code found no root at either of the first two, and then the finding that killed the approach: `Scope::Umbrella` composes an OR over SEVERAL repo roots, so there is no single root to normalise against **in principle**. | Root-normalisation would have compiled, passed a project-scoped test, and been silently wrong for every `scope="umbrella"` query — the same clean-zero failure mode as the bug it was fixing, in a scope this repo uses. Findings 1–2 alone would still have cost a signature change across `compile`/`compile_composition`/`compile_leaf` plus ~24 call sites. Shipped instead: root-agnostic boundary anchoring, no signature change, correct under every scope, 5 live probes green. The scout also surfaced BL-47's comment twelve lines above the defect describing the identical failure and its remedy. | validated |
+| W-105 | 2026-09-04 | high | **A fix plan that needs a repo root must first ask whether one EXISTS at every scope it will run under — not merely whether the function has it in hand.** The plan for the `rel_path` filter defect said "normalise the caller's value against the scope's `git_root`". Scouting `compile` → `catalog/find.rs` → `apply_scope` before writing code found no root at either of the first two, and then the finding that killed the approach: `Scope::Umbrella` composes an OR over SEVERAL repo roots, so there is no single root to normalise against **in principle**. | Root-normalisation would have compiled, passed a project-scoped test, and been silently wrong for every `scope="umbrella"` query — the same clean-zero failure mode as the bug it was fixing, in a scope this repo uses. Findings 1–2 alone would still have cost a signature change across `compile`/`compile_composition`/`compile_leaf` plus ~24 call sites. Shipped instead: root-agnostic boundary anchoring, no signature change, correct under every scope, 5 live probes green. The scout also surfaced [[2026-11-26-bl-47-tags-in-returns-zero-while-tags-contains-finds-the:BL-47]]'s comment twelve lines above the defect describing the identical failure and its remedy. | validated |
 | W-104 | 2026-09-04 | med | **Probe the copy the consumer loads, not the repo the change was authored in — when a defect's two halves live in different repos, neither repo's git history answers liveness alone** | A `severity: high` bug predicting markdown reads would have *no working path* had been fixed 7h35m after filing, in the other repo (`bb24b7f`, 1.20.4 removes exactly `il4-deny-hook.mjs` + its test; all three profiles pinned there). One `read_file("README.md")` returned a heading map — no deny. Accepting the `## Fix` deferral at face value instead sends the session to delete a hook that no longer exists in source and to report a live capability loss no session on this machine can reproduce | validated |
 | W-106 | 2026-09-04 | high | **Eight instrument reports returned a plausible wrong value rather than erroring, in one evening across two sessions. 0 of 8 were caught by care, suspicion, or knowing the class; 8 of 8 by a cheap artifact in the output that a broken run cannot fabricate** — an absurd mutation that must die, a control row that must stay green, a `truncated: true` flag, a per-row KILLED/SKIP label. Unit: one invocation of a measuring apparatus whose output is quoted in a commit or bug file (`2685fcd1`, `a5bbc22d`, `96574516`, `f008e74f`, `F-113`, peer `24c55642`), so the count is re-countable rather than asserted | Knowing the class prevented nothing, twice, in the strongest form available: row 2 happened *while writing up row 1*, and the peer produced row 8 an hour after being filed in writing about themselves for that exact window-vs-population error. Same shape CLAUDE.md § *Observer Blindness* measured at n=4 on 2026-08-30, arriving independently at n=8 — and with the **remedy side** measured, which that entry did not have. **Checkable in advance:** ask what a BROKEN instrument's summary line would look like; in rows 1, 3, 5 and 8 it is identical to the healthy one, and that is the condition for needing a control | validated |
 | W-109 | 2026-09-08 | high | **Adjacency in the CI run list is not adjacency in the history, and the misreading it produces always accuses whoever pushed last.** CI showed `Shell suites` success at `ae7fe563` → failure at `c7db63eb`, mine — so "my push broke it" formed and held. The **distribution** refuted it: red at 3 of the last 12 runs, two of them (`9a1a3905`, `5a44c347`) hours BEFORE that commit, and 91/0 locally three runs straight. `cancel-in-progress` makes completed runs a sparse sample of a dense branch, so those two adjacent samples spanned **16 commits from 4 sessions** and carried almost no information about which one — while presenting as though they did. Counterfactual: the next action on the wrong reading is bisecting or reverting a commit whose diff contains no shell file. Three candidates refuted at the bytes, not dismissed: test file untouched across the range; the range's only `scripts/` change unused by this test (it writes its own shim); runner image byte-identical on both runs. Filed + `IC-5`, discharging that class's standing conditional and inverting its 13th member's direction (local vacuous/CI right → local reproducible/CI flips). Second-order: this entry could not be ALLOCATED when learned — `append_entry` correctly refused while `9dd4792f` was unpushed, so an unpushed stack blocks tracker writes and not just publication. Kin `F-119`, `IC-5`. |
@@ -543,7 +543,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | W-1 | 2026-05-17 | med | Scout helper-fn bodies before fixing reported bugs | Would have written instrumentation / "fix" for `extract_lines` and `extract_json_path` despite both being correct + having passing tests | promoted-to-permanent-docs |
 | W-2 | 2026-05-18 | med | Pre-dispatch recon scouts type accessors named in plan assertions | Task 2's first subagent would have failed `cargo check` on `err.hint.as_deref()` (no such field); 1+ wasted round-trip per test, controller drift mid-dispatch | validated |
 | W-3 | 2026-05-18 | high | `git merge --ff-only <sha>` for detached-HEAD recovery under concurrent work | Naive `git branch -f` would silently traverse a parallel session's commit (the F-13 failure mode); `--ff-only` errors loudly on stale tip instead | promoted-to-permanent-docs |
-| W-4 | 2026-05-18 | high | Pre-fix recon validates filed-bug claims against pinned regression tests | Would have implemented a "fix" that broke the BUG-037 regression test `editing_start_line_does_not_walk_back_to_outer_attribute_on_impl_block`; bug filing itself was inaccurate (claimed attrs not included; actually they ARE via BUG-031) | promoted-to-permanent-docs |
+| W-4 | 2026-05-18 | high | Pre-fix recon validates filed-bug claims against pinned regression tests | Would have implemented a "fix" that broke the [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] regression test `editing_start_line_does_not_walk_back_to_outer_attribute_on_impl_block`; bug filing itself was inaccurate (claimed attrs not included; actually they ARE via [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]]) | promoted-to-permanent-docs |
 | W-5 | 2026-05-24 | med | Deserialize before asserting: test against semantic data, not serialized text | Round-2 Windows fix asserted on JSON-encoded `text` containing escaped backslashes; passed Linux but broke Windows. Saves ≥1 CI cycle (10-15 min) per cross-platform test fix | validated |
 | W-6 | 2026-05-24 | high | Cross-platform representation choices apply at every read AND write seam | Round 5 normalized writes only; round 6 had to fix 6 separate read-side boundaries (LIKE patterns, scope filters, substring checks). Missed read-side normalization is silent until integration. One miss (delete_orphan_repos LIKE) was destructive — wiped every catalog row. | validated |
 | W-7 | 2026-05-25 | med | Verify-open recon flips zombie-fixed entries from `open` to `fixed-verified` | Without scout, F-6 + F-7 + F-11 would have continued to be counted as actionable backlog; future "what's open?" queries would have wasted ~30 min each re-investigating already-shipped fixes, or shipped them as known-issues in release notes. 3 zombies caught in one pass — promote-when criterion fired. | promoted-to-permanent-docs |
@@ -552,7 +552,7 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | W-10 | 2026-06-09 | med | Full-tree `grep <token>` before editing beats bug-file's hand-cited line list | Plan cited only `tests.rs:286-287`; line 257 flips to red + fixture hunt wasted on a 0-match surface | validated |
 | W-11 | 2026-06-11 | high | Verify-open reconciliation against code+git de-zombies a backlog at scale | i1-refactor self-reported 13-of-14 pending but all 14 shipped; lsp-tools 3/3 fixed; both archived; ~46 open items mostly DONE-SINCE | validated |
 | W-12 | 2026-06-11 | high | Re-derive an inherited "tool X breaks Y" claim from usage.db `tool_calls.outcome`+`lsp_events` before acting | Would have opened a bug against `edit_code`/AST (neither broken) + normalized a `create_file` workaround while the real cause (kotlin-lsp RocksDB-lock deadlock) left the LSP dead; transcript adjacency ≠ causation | validated |
-| W-13 | 2026-06-11 | high | Test shared-LSP behavior via isolated worktree hashes, not contention on the live hash | Only alternative was N clients on the live hash = the R-23 move that SIGKILLed the user's working mux last session | validated |
+| W-13 | 2026-06-11 | high | Test shared-LSP behavior via isolated worktree hashes, not contention on the live hash | Only alternative was N clients on the live hash = the [[reconnaissance-patterns:R-23]] move that SIGKILLed the user's working mux last session | validated |
 | W-14 | 2026-06-12 | med | Verify a subagent's control-flow *mechanism* claim against the actual fn body before building a fix | Report's "Option A: set `output_form=Text`" compiles but leaves the 14 KB guide buffered → behavioral test fails → wrong-impl + re-debug cycle; reading `call_content` showed `exceeds_inline_limit` gates the branch unconditionally | validated |
 | W-15 | 2026-06-12 | med | Enumerate a prompt surface's full gate set (byte-for-byte slice, snapshot, cap, version-pin, content tests) before editing | Blind edit hits ONBOARDING_VERSION==28 pin + snapshot + "6 memories" surprises as sequential red tests; pre-scout bundled all gate updates into one commit | validated |
 | W-16 | 2026-06-14 | med | Scout each bug's actual body before standing behind a title-derived severity/priority triage of a bug set | Would have carried two wrong facts into a fix-priority recommendation: labeled `7ca71bf7` (catalog staleness) "data-loss" and missed that `3fc22ad2` is already partially fixed (lock-probe shipped 2026-06-11); 2nd same-day recurrence of F-21 | validated |
@@ -572,18 +572,18 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | W-24 | 2026-07-07 | med | Trace actual code (WAL pragma, absence of `wal_checkpoint`/`Drop`) before asserting a cross-project causal hypothesis, and label confidence explicitly | Without tracing `Catalog::open`, the answer to "could our force-kills cause the Mercury BOM catalog bug" would have been unciteable speculation; code + this session's own 3-concurrent-process observation produced a specific, appropriately-hedged (medium confidence) hypothesis addition instead | validated |
 | W-31 | 2026-08-14 | med | `references` before instrumenting, when the question is "which path reaches X at runtime" | The bug prescribed a temporary `tracing::warn!` + full-suite run + revert; `references` returned ONE production caller in one call, and following it explained why the leak is specific to the default cargo-test lane — which the instrumentation would not have shown | validated |
 | W-32 | 2026-08-14 | high | Run the bug's reproduction BEFORE reading its fix plan — the plan is a hypothesis about the reproduction | Three fixes changed on contact: a 1-field bug was 5 fields (a per-field fix would have repeated the July defect), a "parses fine" claim split into loud vs silent by the neighbouring key, and one fix direction INVERTED once fastembed's real 512-token ceiling was measured | validated |
-| W-42 | 2026-08-15 | **high** | When a finding is "we cannot see class X of drift", build the seeing BEFORE finishing the sweep | SD-1 found 95 stale citations and 3 residuals needing judgment; SD-1b built the gate in between; SD-8's verification was then the gate reporting `verdict=resolved`, not me re-reading comments — the same eyeballing that let 95 rot. It also found drift outside the filed backlog, and caught three self-inflicted refs in the tracker prose describing the work | validated |
+| W-42 | 2026-08-15 | **high** | When a finding is "we cannot see class X of drift", build the seeing BEFORE finishing the sweep | [[structural-debt-refactor:SD-1]] found 95 stale citations and 3 residuals needing judgment; SD-1b built the gate in between; [[structural-debt-refactor:SD-8]]'s verification was then the gate reporting `verdict=resolved`, not me re-reading comments — the same eyeballing that let 95 rot. It also found drift outside the filed backlog, and caught three self-inflicted refs in the tracker prose describing the work | validated |
 | W-41 | 2026-08-15 | **high** | Live-verify on the running server after every rebuild, even when the suite is green and the bug is already archived | The stale-symbols fix passed a real-rust-analyzer end-to-end test, cleared a 3814-test gate, was documented, archived, and reported as verified. It did nothing. The post-`/mcp` probe — external write, then `symbols()` with no flush — took under a minute and reproduced the original bug exactly. Without it, a closed bug file, a CHANGELOG entry and a promotion to master would all have asserted a fix that was not there | promoted-to-permanent-docs |
 | W-39 | 2026-08-15 | high | Reproduce before trusting the filing — measured across a whole backlog | Fourteen bugs closed in one drive; **eleven had a filing whose reasoning was weaker than its own code**. Not wrong about the symptom — wrong about cause, scope, or what was already true. Three recurring shapes: absence claims ("no test discriminates", "no workaround exists", "reproduces only on Windows"), count-vs-category generalisation, and false comments about a peer component. Trusting any one filing's fix section would have produced the wrong change | promoted-to-permanent-docs |
 | W-40 | 2026-08-15 | med-high | Time the subject against a trivial control on the same connection | A ~990 ms `semantic_search` was filed with ~950 ms unaccounted. Measuring it alone would have produced another bare number; measuring it beside `tools/list` (1 ms) and `tree depth=1` (39.5 ms) over one MCP session turned it into a breakdown — and showed the headline finding, that the figure is now **127 ms** and its largest identified slice is per-call dispatch shared by every tool | validated |
-| W-38 | 2026-08-15 | high | Separate a safety guard's REFUSAL from its DIAGNOSIS | `insert position="after"` looked broken. Split three ways it wasn't: the refusal is correct (BUG-051, would splice mid-body), the *message* was the defect (asserted "AST parse failed" on files that parse), and the real limit is an LSP/AST asymmetry belonging to the extractor. Treating it as one bug would have reopened a closed corruption bug. Also: the codebase already had `has_syntax_errors` sitting next to an error that *guessed* about syntax errors | validated |
+| W-38 | 2026-08-15 | high | Separate a safety guard's REFUSAL from its DIAGNOSIS | `insert position="after"` looked broken. Split three ways it wasn't: the refusal is correct ([[todo-tool-misbehaviors:BUG-051]], would splice mid-body), the *message* was the defect (asserted "AST parse failed" on files that parse), and the real limit is an LSP/AST asymmetry belonging to the extractor. Treating it as one bug would have reopened a closed corruption bug. Also: the codebase already had `has_syntax_errors` sitting next to an error that *guessed* about syntax errors | validated |
 | W-37 | 2026-08-14 | high | Mutation-test the TEST, not only the code | The first version of the prefix regression test exercised the inherent `dense_query`/`dense_document` and would have passed with the trait method wired to `dense_query` — which is precisely where the defect lived. Mutation exposed the wrong-layer coverage; the fixed test then failed with mockito reporting the QUERY mock hit twice | validated |
 | W-36 | 2026-08-14 | high | Refuse a default trait impl and the compiler becomes your enumerator | Adding `embed_document`/`embed_document_one` with NO default made `cargo check` list all five implementors, exactly matching the prediction. A default would have compiled silently and left every implementor free to keep inheriting the query method — i.e. the bug. The repo already had this precedent in `known_dim`'s doc comment | validated |
 | W-35 | 2026-08-14 | med | A prompt-surface byte cap is a design reviewer | `every_tool_description_under_cap` rejected the doctor change twice (1960, then 1846 vs an 1800 cap) and was right both times: parameter detail belongs in the uncapped parameter descriptions, not the action list. Also revealed the `librarian` description sits at ~1790/1800 — 99.4% of budget | validated |
 | W-34 | 2026-08-14 | high | Mutation-test a SHARED helper before converting its call sites | Building `FenceState` and mutating it twice, before touching any of 7 boolean sites, showed the run-length rule alone does NOT reject the line that triggered the report — the backtick info-string rule does. Without that run I would have shipped the "obvious" one-rule fix and left the actual trigger unfixed across all 7 | validated |
 | W-33 | 2026-08-14 | med | Mutate each new guard and check WHICH assertion fires | 3 mutations, 3 catches; one showed the control test correctly still passing (under- vs over-blocking arms), another showed two assertions cover distinct properties rather than restating one. Also surfaced that no warning catches a struct field that never existed | promoted-to-permanent-docs |
 | W-44 | 2026-08-16 | **high** | A sample from one language is not a sample of the corpus | Rust-only measurement said 56% of ref findings were dotted-identifier noise; the obvious fix was to suppress them. Every non-Rust file in the repo measured 5%. The same token is a Rust field AND a Python module — suppressing it globally would have deleted real refs from five languages while IMPROVING the metric that motivated it, since those refs were already `unknown`. Built `PathSyntax` instead; verified live: Rust unknown 56% → 0%, non-Rust byte-identical, resolved slightly up | validated |
-| W-43 | 2026-08-15 | **high** | A backlog row's instruction can outlive its own hypothesis; run the instruction | SD-3 claimed four over-budget `::call` handlers should give up a shared extraction, and in the same field admitted the shape was UNVERIFIED — read the other three first. Reading falsified it (two pairs, on a different axis) and found the duplication that IS there: a scope-resolution prologue written three times, one copy drifted, whose live effect is `librarian(context, scope="all")` crossing the umbrella boundary. Acting on the hypothesis would have refactored ~1460 lines toward a shape that does not exist, and buried two of the three real sites | validated |
+| W-43 | 2026-08-15 | **high** | A backlog row's instruction can outlive its own hypothesis; run the instruction | [[structural-debt-refactor:SD-3]] claimed four over-budget `::call` handlers should give up a shared extraction, and in the same field admitted the shape was UNVERIFIED — read the other three first. Reading falsified it (two pairs, on a different axis) and found the duplication that IS there: a scope-resolution prologue written three times, one copy drifted, whose live effect is `librarian(context, scope="all")` crossing the umbrella boundary. Acting on the hypothesis would have refactored ~1460 lines toward a shape that does not exist, and buried two of the three real sites | validated |
 | W-45 | 2026-08-18 | med-high | Scout the change's own regression test AND the prose surface that documents the policy | `activate_project_resets_hints` (`server.rs:4292`) pins the exact policy being replaced, and activates the SAME root `make_server()` built the agent with — it inverts under the new policy and would have read as "your change is wrong" rather than "this test encodes the policy you replaced". Separately `workspace-state.md:51` documents the old mechanism and is `include_str!`'d into every session's context, so the code change alone ships a falsehood in an always-injected guide | validated |
 
 | W-46 | 2026-08-18 | high | Before rehoming state from per-project to per-user, scout whether the tests' hermeticity *depended* on the per-project path | Plan's verbatim code would have made `guide_ledger_survives_mcp_restart` pass on the first `cargo test` and fail on every run after — a self-poisoning test — and pointed a 35-day GC at the developer's real `~/.local/state` | validated |
@@ -597,42 +597,42 @@ One line per win: the criterion that must happen first. Counts were not recounte
 | W-51 | 2026-08-26 | high | When a filed root cause is about persisted state, reproduce it by querying the datastore — not by re-running the tool that reported it | The filed "restore every augmentation" fix, run against the 21 trackers that were already augmented, replaces their params wholesale — the same call that took the T-N queue from 19 entries to 1 on 2026-08-16 — causing the loss it claimed to repair | validated |
 | W-54 | 2026-08-26 | med | Before implementing from a bug file or plan YOU wrote, scout the seam its Fix section SIZES — not only the seam its Root cause cites | Would have implemented a project-scoped `DELETE` plus a "sibling project survives" test for an invariant the per-project-file schema already guarantees; that test passes for every possible implementation, including a wrong one, so it enters the suite as a permanent green-but-uninformative assertion | validated |
 | W-57 | 2026-08-26 | high | Call the tool live on the real backend before shipping tool-facing OUTPUT — a fixture built from a bug report's quoted error string is NOT a live check | `67c548b9`'s payload-size hint matched the wording quoted in the issue (`exceed_context_size`, HTTP 400); the running server emits HTTP 500 `input is too large to process` from llama.cpp's n_batch path, so the arm was dead on the very stack it was written for — 3 tests, clippy clean, 4477 green, and an operator would have got the generic hint instead of "retrying will not help" | promoted-to-permanent-docs |
-| W-55 | 2026-08-26 | high | Before trusting a diagnostic, confirm the serving process is not running a DELETED binary — `ls -l /proc/<pid>/exe`, with the pid found by walking `ps -o ppid=` up from a `run_command` shell | A peer session's `cargo rb` unlinked this session's server binary 70 minutes after it started; `doctor` then reported a check as broken that had been fixed 80 minutes earlier, and the next step was reopening a closed bug to repair a guard that works. Unlike R-89 the rebuild was someone else's, so commit, tree and binary mtime all read green and nothing in the transcript hinted at it | validated |
+| W-55 | 2026-08-26 | high | Before trusting a diagnostic, confirm the serving process is not running a DELETED binary — `ls -l /proc/<pid>/exe`, with the pid found by walking `ps -o ppid=` up from a `run_command` shell | A peer session's `cargo rb` unlinked this session's server binary 70 minutes after it started; `doctor` then reported a check as broken that had been fixed 80 minutes earlier, and the next step was reopening a closed bug to repair a guard that works. Unlike [[reconnaissance-patterns:R-89]] the rebuild was someone else's, so commit, tree and binary mtime all read green and nothing in the transcript hinted at it | validated |
 | W-56 | 2026-08-26 | high | EXECUTE a bug file's archive precondition rather than asserting it is met — it is a check someone deliberately deferred, so the cheapest disposal is also the only silent failure | "Confirm CI, then archive" read as boilerplate from a stricter era. CI had been red on every Test lane since 2026-08-19 — 3 OSes × 3 feature sets — on one test that resolves an embedder from ambient config; the mandated local gate runs in the developer's environment by construction and can never show it. Cost two gh calls; the alternative was archiving six files under a green that was true only on this machine | validated |
 | W-58 | 2026-08-26 | med-high | Read the live envelope AND its formatter in ONE pass — the live response is a census of the keys that path emits, so any `Option`-guarded reader of a key absent from it is dead code | `format_index_status`'s model and timestamp arms have had no producer anywhere in the repo since `79e0e4f2` (2026-05-13, whose own message lists them as dropped). The test covering them hand-builds the response it asserts on, so it stayed green for 3.5 months across 4494 tests — and `docs/manual/src/troubleshooting.md:231` still tells users to compare `configured_model` against `indexed_with_model` to diagnose the exact model mismatch #18 was about, when `configured_model` has never been emitted by any commit in this repo's history | validated |
 | W-59 | 2026-08-26 | high | "Cannot be separated" / "only CI can see this" is a claim about the SUBSTRATE, not the defect — price changing the substrate before accepting the limit | wine failed 9 guide_hint tests, MSVC 1, and the bug file recorded "whether the ninth is real cannot be separated from this run". Extracting PortableGit with `7z x` (a self-extracting archive — no installer runs) and pointing CODESCOUT_BASH at its Windows path took the module 9 → exactly the 1 MSVC had → 0. Cost ~5 min and 56 MB. The ninth was the ONLY production defect among all six Windows causes and 44 tests — noise is where a real signal is cheapest to lose | validated |
-| W-60 | 2026-08-26 | high | Fix the failure MESSAGE before the failure, when the message would read the same in more than one broken world — on a slow or unreproducible surface it is the cheapest next measurement, not a detour | The wine lane's last red printed a bare empty string, and the test's name, doc comment and linked bug file all said *heredoc pipe-rewrite corruption* — which produces exactly that. One edit asserting the write's exit code, one CI run, and the payload said `{"timed_out":true,...}`: a hang, not corruption. The alternative was re-opening a closed masking bug on a platform with no local repro at ~7 min per round trip. Mirror of R-79 for reds; the same test carried both defects | validated |
-| W-61 | 2026-08-26 | med-high | A tool response read through a harness is evidence about the HARNESS's encoding, not the callee's signature — make a new assertion fail on purpose before trusting the belief it encodes | Writing that guard I also wrote "`call` returns Ok for a gate refusal", inferred from the `{"ok": false, "error": ...}` every refused `run_command` had returned all session. The positive control did not fire: that JSON is MCP serializing a real `Err`, which `.expect` catches. A false claim about `Tool::call`'s error contract would have shipped in the comment most likely to be consulted next — and it is not checkable by reading the test, only by running the broken world. R-89's rendered-read law at the RPC boundary | validated |
+| W-60 | 2026-08-26 | high | Fix the failure MESSAGE before the failure, when the message would read the same in more than one broken world — on a slow or unreproducible surface it is the cheapest next measurement, not a detour | The wine lane's last red printed a bare empty string, and the test's name, doc comment and linked bug file all said *heredoc pipe-rewrite corruption* — which produces exactly that. One edit asserting the write's exit code, one CI run, and the payload said `{"timed_out":true,...}`: a hang, not corruption. The alternative was re-opening a closed masking bug on a platform with no local repro at ~7 min per round trip. Mirror of [[reconnaissance-patterns-archived-entries:R-79]] for reds; the same test carried both defects | validated |
+| W-61 | 2026-08-26 | med-high | A tool response read through a harness is evidence about the HARNESS's encoding, not the callee's signature — make a new assertion fail on purpose before trusting the belief it encodes | Writing that guard I also wrote "`call` returns Ok for a gate refusal", inferred from the `{"ok": false, "error": ...}` every refused `run_command` had returned all session. The positive control did not fire: that JSON is MCP serializing a real `Err`, which `.expect` catches. A false claim about `Tool::call`'s error contract would have shipped in the comment most likely to be consulted next — and it is not checkable by reading the test, only by running the broken world. [[reconnaissance-patterns:R-89]]'s rendered-read law at the RPC boundary | validated |
 | W-63 | 2026-08-26 | high | A regex over source and a structured tool are DIFFERENT INSTRUMENTS — the regex over-counts by exactly the fixtures, every time | Counting rotted `docs/issues/` citations for a severity-policy decision, grep said 77 (truth 55) and then 22 (truth 7); `audit_doc_refs` reads tree-sitter documentation nodes and has a test pinning that a path in a string literal is NOT a citation. The second wrong number was committed into a bug file as fact and had to be corrected — a figure a later session inherits without re-deriving. Survivable only because the filter was conservative BY CONSTRUCTION (a placeholder has no archived twin), which let a 30-file automated rewrite run with zero hand decisions | validated |
-| W-64 | 2026-08-26 | high | Bulk-removing a suppression list is the cheapest audit of it — once a GREEN baseline makes the red unambiguous | The windows-gnu `--skip` list had grown to 32 write-only entries. Dropping 22 in one commit passed 21 of 22 on CI, and the 1 failure shared a cause with an entry already listed; +WINEPATH retired 3 more. 32 → 8, every survivor classified, and CI's only gnu-ABI lane went 4251 → 4293 tests. My by-hand arithmetic on the same list was wrong (19 vs 22, tripped by one entry matching four test names by substring). The blocking deferral was correct when written and expired when the lane went green — R-95 | validated |
+| W-64 | 2026-08-26 | high | Bulk-removing a suppression list is the cheapest audit of it — once a GREEN baseline makes the red unambiguous | The windows-gnu `--skip` list had grown to 32 write-only entries. Dropping 22 in one commit passed 21 of 22 on CI, and the 1 failure shared a cause with an entry already listed; +WINEPATH retired 3 more. 32 → 8, every survivor classified, and CI's only gnu-ABI lane went 4251 → 4293 tests. My by-hand arithmetic on the same list was wrong (19 vs 22, tripped by one entry matching four test names by substring). The blocking deferral was correct when written and expired when the lane went green — [[reconnaissance-patterns:R-95]] | validated |
 | W-65 | 2026-08-26 | high | When a result is IMPOSSIBLE rather than merely wrong, suspect the RUN, not the code | A failing payload carried 2 of 4 keys that output.rs sets in ONE `if let` block; grep confirmed a single producer, so no branch could emit it. Re-running unchanged: 4293/0, twice. I was two steps from filing a platform defect against a peer's hour-old feature and "fixing" correct production code — with a wine Cygwin warning in the payload ready to anchor the wrong diagnosis. Wrong values mean wrong logic; impossible combinations mean a wrong observation, and that second hunt is invisible if you start from "which line computed this?" | validated |
 | W-66 | 2026-08-26 | med | RED-before-GREEN on a bug's own prescribed fix, not just "bare vs. my fix" | Would have shipped a fix that changed nothing and closed a live defect | validated |
 | W-67 | 2026-08-26 | low-med | Measured the 3 live zombie records before picking doc-fix vs. doctor-check | Would have built a staleness detector for a population with no measured neglect | validated |
-| W-71 | 2026-08-26 | high | Replace the question, don't tighten the answer — a predicate needing an exhaustive population fails silently (which processes are stale / which commits are the peer's); one whose subject is self has a population of one, so completeness is not a precondition. Corollary: each session publishes its own list; nobody derives everyone's | Instance 1 would have left the oldest stale server running — the same process that then needed `-9` and is the clearest pre-fix datapoint for `ca2b0226`. Instance 2 would have credited the wrong session for the `EMBED_API_KEY` test repair, the [[F-71]] shape again. Note [[W-70]] described this class 40 min before I repeated it: a lesson requiring you to notice you are guessing is weaker than one removing the guess from the procedure (R-49's temporal-not-attentional argument, from the other side) | validated |
+| W-71 | 2026-08-26 | high | Replace the question, don't tighten the answer — a predicate needing an exhaustive population fails silently (which processes are stale / which commits are the peer's); one whose subject is self has a population of one, so completeness is not a precondition. Corollary: each session publishes its own list; nobody derives everyone's | Instance 1 would have left the oldest stale server running — the same process that then needed `-9` and is the clearest pre-fix datapoint for `ca2b0226`. Instance 2 would have credited the wrong session for the `EMBED_API_KEY` test repair, the [[F-71]] shape again. Note [[W-70]] described this class 40 min before I repeated it: a lesson requiring you to notice you are guessing is weaker than one removing the guess from the procedure ([[reconnaissance-patterns:R-49]]'s temporal-not-attentional argument, from the other side) | validated |
 | W-72 | 2026-08-27 | high | A negative result must name what it examined — AND stay quiet when it is trustworthy. Both halves load-bearing: naming nothing makes a false negative read as a finding; naming an unchecked cause ends the search for the real one | Three bugs fixed this session were one defect (`444d756c` grep glob, `fc1bbf21` sub-project memories, `76e287f8` wrong-tree not-found), and the codebase already held SIX independent instantiations of the rule, none of them named. `unsatisfiable_absolute_glob` states the principle in its own doc comment yet left the relative-glob case unguarded in the SAME function for nine days; `symbols::WalkAudit` carried the `accepted` counter `grep::WalkAudit` needed, one directory away, for months. Unnamed, each new tool re-derives it from its own outage | validated |
 | W-70 | 2026-08-26 | high | Publish the retraction to the peer immediately even when you cannot fix it — two accidental sweeps of the same ledger, four minutes apart in opposite directions, both harmless solely because each session was told within ~3 min | Sweep 2 (`66671bf5`) happened with `git diff -- <file>` honestly run and PASSED; the peer's write landed between the diff and the add, so the guard narrows the race and does not close it. The only thing that prevented rather than repaired was a wire handshake — "file is clear as of `<sha>`, write freely". Absent disclosure, a session whose entry vanished re-runs `append_entry`, allocating a fresh id for content already in HEAD: two ids, divergent bodies, nothing validating for duplication | validated |
 | W-69 | 2026-08-26 | high | Explicit-path staging + re-read status per commit, under three concurrent sessions — **bounded**: it discriminates FILES, so it saved a peer's `src/memory/*` and did nothing when a peer appended to this same ledger 3 min later (`02d80963` swept their F-71). The covering check is `git diff -- <path>` before `git add <path>` — **amended 2026-08-30: necessary, not sufficient.** The pre-add diff and the add are not atomic and the window is raceable; the guard that closes is a post-stage `git diff --cached`, and it must be a CONTENT diff. `--cached --stat` is NOT a check | Four peer commits landed inside one 3.5-min window between two of mine; `src/memory/*.rs` sat dirty as a third session's in-flight fix for a live bug, and one `git add -A` would have committed it inside a docs-only commit. (Corrected: the entry originally named that session; the name was an inherited guess and is struck — git metadata cannot attribute a commit to a session here, every commit carrying the same author and committer.) F-67 records that exact loss already happening once. Rule 3 is `codescout-77`'s: `git status` and `git diff` are not two readings of one world when a peer commits between them — they read a race as a stat-cache no-op and retracted it | validated |
 | W-68 | 2026-08-26 | high | A bug's own root-cause claim ("no SIGTERM handler") was false — verified by reading the code before implementing the prescribed fix | Would have shipped a no-op fix and left an unbounded LSP-shutdown await masking a correctly-delivered signal, undocumented | validated |
 | W-73 | 2026-08-29 | med | "Compile-error → green" is the trigger for spending a mutation: a test whose only observed RED was a compile error has never run its assertions against a wrong world. In statically typed languages that is the NORMAL TDD cycle, so the shape is common rather than rare | `guard_stale_binary`'s wiring test would have shipped looking like proof. The policy unit tests (`Some(true)` refuses, `Some(false)`/`None` do not) still pass when the guard is written, tested and never called — five green tests, defect 100% present, and nothing else in 4642 tests notices. Mutating the call to `let _ = ...` failed with the exact symptom its doc comment predicts. Second datapoint the same afternoon in `read_file.rs`, where two pre-existing tests assert the identical property and stay green because their 1200-short-line fixture can never reach the valve | **validated — promoted 2026-08-30** → memory `test-design-discipline` § The mechanical backstop |
 | W-77 | 2026-08-30 | high | A remedy that closes the COMPILE half of a class reads as the fix, and the runtime half then stays open **and green**. The win is a refusal: declining to promote the lean-build gate change until an instance arrived that the EXISTING remedy provably could not reach | T12's remedy (add `--all-targets` to the lean check) was correct, sufficient for its instance, and closes compiling only. Promoting at T12 — the obvious moment, two datapoints in hand — would have added `--all-targets` to a `check`, the one remedy that cannot see a runtime failure, and marked the class closed. Then `2c6f2677` reddened the lean lane for **over a day** while ≥3 sessions ran the full documented gate green (mine 4×), because `check --all-targets` compiles the lean test targets and never runs them. Fourth instance arrived INSIDE the fix for the third: an `expect_err` that compiled clean by default and failed to compile lean (`Arc<dyn CodeEmbedder>` is not `Debug`). Shipped `6764eb18` as a substitution, not an addition — `cargo test --workspace --no-default-features` strictly dominates the `check` it replaces, list stays 4 commands, ~10s → ~20s — and closed a second gap found while writing it: the canonical list omitted `--all-targets` entirely, so T12's remedy had reached the practice and never the list | validated |
-| W-74 | 2026-08-30 | med | When the closure step IS the broken operation, run it rather than routing around it — the write is mandatory, so the reproduction costs nothing and is the one moment the broken path runs against a known-correct expected answer. Distinct from CLAUDE.md's reproduce-before-the-fix-plan rule, which governs the START of a fix and weighs a real cost | Closing BL-48 required the exact `edit_markdown(frontmatter={set:{status:…}})` call BL-48 describes as broken; `artifact(update)` was the known, faster workaround. Writing the prediction down and then using the broken call yielded three findings unreachable by re-reading: the fix is not live in this server, so every catalog measurement in the window is of old code and no tool response says so; the desync is field-SELECTIVE (`get.rs:335` serves `status` from the catalog column, `:525-533` re-parses `extra` from disk), so one payload mixes two epochs and self-contradicts only when `extra` happens to be populated — a bug with none returns a stale status looking perfectly consistent; and chasing that to `/proc/<pid>/exe` found an UNLINKED binary, BL-45's own condition, which corrected a claim I had already written into the record (I cited the on-disk mtime as the running build; the process predates it) | open |
-| W-76 | 2026-08-30 | high | Dry-run a writing `fix=` against the REAL corpus and read its output before the first confirmed run — a real corpus contains the input that breaks the convention | BL-50's sidecar name was keyed on the artifact's file stem; two unit tests covered it, gate green 4833/0, design reviewed. The export's dry run printed `docs/research/README.md -> docs/augmentations/README.yaml` on its first line. `README` is not a unique stem, so a second augmented README would have shared the sidecar, the second export overwriting the first's shape and both artifacts restoring to one prompt — the silent shape-loss the feature exists to prevent, reintroduced by its own naming. Invisible in code, tests and review; visible in one line of real output (`f565504a`) | validated |
+| W-74 | 2026-08-30 | med | When the closure step IS the broken operation, run it rather than routing around it — the write is mandatory, so the reproduction costs nothing and is the one moment the broken path runs against a known-correct expected answer. Distinct from CLAUDE.md's reproduce-before-the-fix-plan rule, which governs the START of a fix and weighs a real cost | Closing [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] required the exact `edit_markdown(frontmatter={set:{status:…}})` call [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] describes as broken; `artifact(update)` was the known, faster workaround. Writing the prediction down and then using the broken call yielded three findings unreachable by re-reading: the fix is not live in this server, so every catalog measurement in the window is of old code and no tool response says so; the desync is field-SELECTIVE (`get.rs:335` serves `status` from the catalog column, `:525-533` re-parses `extra` from disk), so one payload mixes two epochs and self-contradicts only when `extra` happens to be populated — a bug with none returns a stale status looking perfectly consistent; and chasing that to `/proc/<pid>/exe` found an UNLINKED binary, [[2026-11-26-bl-45-decision-1-may-a-process-on-an-unlinked-binary-re:BL-45]]'s own condition, which corrected a claim I had already written into the record (I cited the on-disk mtime as the running build; the process predates it) | open |
+| W-76 | 2026-08-30 | high | Dry-run a writing `fix=` against the REAL corpus and read its output before the first confirmed run — a real corpus contains the input that breaks the convention | [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]]'s sidecar name was keyed on the artifact's file stem; two unit tests covered it, gate green 4833/0, design reviewed. The export's dry run printed `docs/research/README.md -> docs/augmentations/README.yaml` on its first line. `README` is not a unique stem, so a second augmented README would have shared the sidecar, the second export overwriting the first's shape and both artifacts restoring to one prompt — the silent shape-loss the feature exists to prevent, reintroduced by its own naming. Invisible in code, tests and review; visible in one line of real output (`f565504a`) | validated |
 | W-75 | 2026-08-30 | high | Reproduce before AND after each round of a fix, checking a wedge listener's own hit count, not just wall-clock time or a green test run | A round-1 isolation fix that passed all 77 memory tests still left 2 wedge hits (6.35s) from a third resolution path (`create_semantic_anchors`'s own `RetrievalClient::from_env`) that a concurrent session was independently fixing in the same live working tree mid-investigation — caught only by re-running the reproduction, not by trusting the passing suite | validated |
 | W-78 | 2026-08-30 | high | Before attributing a test failure to the change under test, re-run the same failing tests IN THE SAME ENVIRONMENT at the unmodified base. The prompt to do so is a failure in a subsystem the change does not touch | A merge probe returned `4706 passed; 3 failed`; all three were `librarian` temp-guard tests and the branch touches `operator_rules`/`tools::core`/`prompts`, nothing near librarian. The control — same `/tmp` worktree, `checkout --detach experiments`, merge NOT applied — reproduced all three identically, so the failures were the probe's LOCATION, not the merge. Each test builds its "outside-temp" catalog via `TempDir::new_in(current_dir())`, which is inside temp when the checkout is; the assumption sits in a code comment and is enforced by nothing. Without the control the two readings were block-a-clean-merge or bisect-a-working-guard. The failing configuration is the SANCTIONED one — this project points its scratchpad at `/tmp` | validated |
 | W-79 | 2026-08-30 | med | Verify a merged branch's imported bug files AT THE DOOR, in the landing session — and mark attribution as inference when nobody bisected | `03b3fb5c` imported five bug files, all `status: open`, authored against a base 103 commits back. One was already fixed: a severity-**high** futex-deadlock report whose own reproduction now runs 77 passed, no hang. It would have entered `experiments` describing a hang that does not happen and sat in every triage query until someone spent a session on it. Four were correctly open and confirmed at the bytes, which is the half that makes it a check rather than a rubber stamp. The flip names `fd638c76` as closer but records the non-reproduction as measured and the cause as NOT — the file already carried one careful negative, and a confident wrong attribution would have undone it | validated |
 | W-87 | 2026-08-31 | high | **Partition an open-bug ledger by whether entries carry `unverified:`, then verify only the uncaveated remainder.** Sweep after an evening in which five sessions filed ~9 bug files and committed heavily without reconciling: **0 stale of 15**, against the cadence's cautionary 75% datapoint. 8 of 15 carried a precise `unverified:` — one naming the exact file and line in *another repo* still emitting a false sentence, another naming which of two fix options shipped and which was deferred. Those cannot go stale unnoticed because the caveat is queryable. All 5 uncaveated non-zombies verified by direct test rather than by reading the record: `tree(glob=".gitignore")` returned **0 files** for a tracked file (reproduced live); `--fix` still absent from `codescout doctor`; the buddy banner's cited sid found in `~/.claude`, **another profile**, modified 20 s earlier. Two findings a status check could not produce: `atomic_write`'s *rename* path is guarded while the *initial write* is not, so **a partial fix is what makes a record look addressed** — reading for the presence of a remedy is not reading for the absence of the defect; and reading the code turned up an unfiled sibling, `path.with_extension("tmp")` collapsing `foo.md` and `foo.rs` onto one `foo.tmp`. Second consecutive sweep where staleness tracked the ABSENCE of the caveat field (2-of-12, then 0-of-15). |
 | W-86 | 2026-08-30 | high | **When reviewing a change of ARRANGEMENT, grep the file for prose describing the old one — the diff cannot show it.** A peer reordered CLAUDE.md's gate on my proposal and left two sentences of mine false: "the **third command** carries `--workspace`" (now the lean lane) and "still ~26s" (one lane, now beside 71.8s/80.4s). Both sit in UNCHANGED prose in the changed paragraph, so they render as context, not change — diff review is **structurally** blind to them, not merely likely to miss. Found only by grepping the file for my own earlier wording after standing down from editing it. Root cause is a rule this repo already has: an ordinal is **positional**, correct for one arrangement and silently wrong after any reorder — the defect a bare SHA has, which is why fixes are cited SHA + patch-id. "Both test lanes" is content-addressed and cannot rot | Both would have shipped: a correct, well-argued, gate-verified change by a careful session, with the defects in the half no reviewer looks at, in the file every session reads as authoritative — one of them contradicting a measurement in its own paragraph | validated |
-| W-85 | 2026-08-30 | high | **Run a suspicious test alone — a green suite cannot distinguish a working guard from a disarmed one.** Closing `BL-66` I found the crate already had a test on that exact path (`probe_ollama_errors_when_unreachable`), nearly identical to the one I had just written. Re-running the SAME pre-fix code two ways: `--exact` **panics**, full `--lib` suite **passes 51/0**. `CryptoProvider::install_default` is process-global and every sibling constructing a `RemoteEmbedder` installs it first, so whichever won the race repaired the defect before the guard could observe it. A third distinct way a check can be worthless — assertion fine, path traversed, siblings disarm it — and both earlier remedies (non-monotone assertion, reachable path) pass it | Without the isolation run I had two wrong conclusions queued: that BL-66 survived only because root's `main.rs` shields the binary, and that my new test's sibling-contamination warning was foresight about a hazard. It was a demonstrated description of the test one file over. One `--exact` run, no code change, is the whole cost | validated |
+| W-85 | 2026-08-30 | high | **Run a suspicious test alone — a green suite cannot distinguish a working guard from a disarmed one.** Closing `BL-66` I found the crate already had a test on that exact path (`probe_ollama_errors_when_unreachable`), nearly identical to the one I had just written. Re-running the SAME pre-fix code two ways: `--exact` **panics**, full `--lib` suite **passes 51/0**. `CryptoProvider::install_default` is process-global and every sibling constructing a `RemoteEmbedder` installs it first, so whichever won the race repaired the defect before the guard could observe it. A third distinct way a check can be worthless — assertion fine, path traversed, siblings disarm it — and both earlier remedies (non-monotone assertion, reachable path) pass it | Without the isolation run I had two wrong conclusions queued: that [[2026-11-26-bl-66-probe-ollama-is-the-one-tls-site-that-installs-no:BL-66]] survived only because root's `main.rs` shields the binary, and that my new test's sibling-contamination warning was foresight about a hazard. It was a demonstrated description of the test one file over. One `--exact` run, no code change, is the whole cost | validated |
 | W-84 | 2026-08-30 | high | **Mutate once per call site — then check that the kill came from a POSITIVE test.** A peer's law (one rule implemented at N call sites needs N mutations; a single kill proves only that one site is guarded) applied to `entry_status_region`, which locates an entry's status by table row OR by heading + `Status:` line. Both sites turned out independently guarded — mutation A killed only the table test, B only the heading test. The finding is in the SURVIVORS: two `assert!(…is_empty())` tests passed under removal of the very locator each exercises, because a dead locator finds nothing and silence is exactly what they assert. This is not a lax assertion — `is_empty()` is already maximal; **the expected value of an absence test IS the output of the failure mode**, so it cannot be tightened. **Corrected same-day, see the entry:** pairing proves only that the mechanism is ALIVE. The general rule is that a test cannot detect a change its assertion is MONOTONE under — absence under removal, existence under widening — and measuring that found a real hole: under a forbidden-act mutation all six tests passed, so the heading locator's precision was covered zero times. Fixed and verified in both directions | I had those four tests as two pairs by luck, not design — a positive and a negative per rendering because both seemed worth stating, not because I knew the negative rested on the positive. Had one locator got only its silence half, that site would have been unguarded behind four green tests and a mutation story I would have believed: a failure mode with no observer, not a wrong result but an absent one | validated |
 | W-83 | 2026-08-30 | high | **Measure the objection that got a task deferred, instead of accepting it or overriding it.** `BL-44` was dropped twice on a stated technical reason — a status comparison is "fragile, and a separate decision" — which was accurate and not decisive. A dry run over the real corpus before any Rust found the fragility is **one convention**: 20 of 26 naive findings are `**done, archived**` against a params value of `done-archived`. Absorbing that left 6 findings on 101 rows and a check worth having. The dry run then reshaped the design three more times — coverage 4 of 9 not 6 (I had read the schema and assumed the rendering, missing 30 of 131 entries), a boundary-anchored predicate instead of the obvious strip-punctuation one, and a `Status:`-line region instead of the whole section. | Shipping from the plan gives 77% noise, half the coverage while looking complete, and `done` matching inside `abandoned` | validated |
-| W-82 | 2026-08-30 | high | **A positive control turned a correct conclusion supported by a meaningless number into a real one.** Verifying BL-64's `#[cfg(test)]` fix is absent from the release binary: `nm -C … \| grep -c reindex_cli` → **0**, the expected answer from a real check. Meaningless — the binary is stripped and `nm` reported **zero symbols total**. Caught by the positive control run in the same breath (a symbol known to be compiled in *also* returned 0). `strings` then discriminated: controls 2 and 6, targets 0 and 0. The valuable direction of the *plausible-value* class — its ~11 prior instances are post-hoc, this one was **prevented at the cost of one extra line**. The honest part: the conclusion was RIGHT either way, so stopping at `nm` would have published a true statement on a false basis and never taught me otherwise — method failed, conclusion survived, which is the configuration in which nothing ever corrects you. Now shipped as practice in `probe_augmentation_restore.py` and `packaged_includes.rs` | validated |
+| W-82 | 2026-08-30 | high | **A positive control turned a correct conclusion supported by a meaningless number into a real one.** Verifying [[2026-11-26-bl-64-reindex-cli-carries-a-broken-copy-of-a-deliberately:BL-64]]'s `#[cfg(test)]` fix is absent from the release binary: `nm -C … \| grep -c reindex_cli` → **0**, the expected answer from a real check. Meaningless — the binary is stripped and `nm` reported **zero symbols total**. Caught by the positive control run in the same breath (a symbol known to be compiled in *also* returned 0). `strings` then discriminated: controls 2 and 6, targets 0 and 0. The valuable direction of the *plausible-value* class — its ~11 prior instances are post-hoc, this one was **prevented at the cost of one extra line**. The honest part: the conclusion was RIGHT either way, so stopping at `nm` would have published a true statement on a false basis and never taught me otherwise — method failed, conclusion survived, which is the configuration in which nothing ever corrects you. Now shipped as practice in `probe_augmentation_restore.py` and `packaged_includes.rs` | validated |
 | W-81 | 2026-08-30 | high | **Choose a gate's surface by measuring its feedback latency, not by what kind of check it is.** `F-14` proposed "add a CI step" and it went unbuilt for months while its own prediction came true on the next escaping `include_str!`. The reading is not inertia — "CI gate" was the wrong half of the sentence to act on. Two measurements decided it: `cargo package --list` **does not build** (0.21s/package, so the cost objection died at the stopwatch), and the repo was **119 commits ahead of origin across two days**, so a CI-only gate would not have run once in that window. A gate's value is not *does it catch the defect* but *how long until it tells someone*, and that latency is a property of the workflow, not the check — here CI was a weekly signal in a per-commit costume. Put it on the fastest surface that can host it and let slower ones inherit it (`cargo test` is run by both the gate commands and CI). Sibling call: when a check must predict a tool's behaviour, **call the tool** — reimplementing `exclude`'s matching would have been the two-implementations defect deleted from `reindex_cli` two hours earlier | validated |
 | W-80 | 2026-08-30 | high | When a fix is "introduce a shared constant so two sides cannot drift", a test that builds its fixture FROM that constant tests one side twice — drive the real producer into the real consumer instead | Written and deleted before committing. It asserted `classify_search_error` matches `SPARSE_MARKER` using a fixture formatted from `SPARSE_MARKER`, so reverting the producer's wording — the exact regression — moved it not at all: a guard for the bug that the bug would pass. Shipped, it would have read as coverage in every later review and the bug file would have cited it. The end-to-end replacement dies on that mutation, printing the original defect verbatim, while both constant-built tests stay green | validated |
 
 | W-88 | 2026-08-31 | high | **A fix option that names a file KIND is a hypothesis about which instances are live — count the population before preferring it for being narrow.** Running the reproduction before the plan (CLAUDE.md § Bug Tracking) on the gitignored-anchor bug: the filed mechanism was churn — a lock file and a db "rewritten on every index build" — and both are **inert here**, last changed 2026-04-17 and 2026-05-13, the retrieval backend having moved to remote Qdrant. What fires is the file's own second-order effect, and it is a different KIND of defect: all five sidecars recorded one identical `.codescout/project.toml` hash matching no file present, mtime three days before the re-anchor that supposedly refreshed it. A tracked sidecar hashing a gitignored file is a cross-machine oscillation with **no fixed point** — A refreshes, commits A's hash, B is permanently stale, B refreshing flips A — so unlike churn, the repair action creates the next defect, for someone not present to see it. Paired second win: three write sites, `refresh_hashes` never re-seeding, confirmed by per-site mutation rather than argued | The plan's option (2), "exclude by kind — lock files, `*.db`, `*.sqlite`, cache dirs", is a churn detector, and reads as the prudent narrow choice **until** you count what it catches. The worst instance is a small, stable, hand-edited TOML: no matching extension, no cache directory, never rewritten. It would have excluded the two already-inert anchors and left `project.toml` — the one firing in all five memories — anchored: 12 bad anchors down to 7, and **zero** of the eight false staleness reports resolved, behind its own green tests. Separately, a fix at `seed_anchors` alone (the site "anchor-selection time" most naturally names) would have compiled, passed the gate, and changed nothing observable, since every affected memory already had a sidecar and so reaches only the two other sites | validated |
 
-| W-89 | 2026-09-01 | high | **Compare `updated_at` across every response a cross-section claim rests on, before publishing it** — and escalate to `artifact_event(action="list")`'s `field_patch` `prev_bytes`/`new_bytes` to learn exactly which state each read saw. A versioned store read through more than one call is not a snapshot | Five discrepancies sitting in context (IC-3 20-vs-18; IC-13/14/15/16 0-vs-16/7/15/2) were **all** artifacts of the torn read [[F-83]] — both commits either side are internally consistent, so the ledger contradicted itself in none of sixteen rows. Publishing would have called a peer's correct in-flight backfill a five-row self-contradiction, inside a report whose declared subject was count-vs-prose staleness, which is what would have made it credible rather than suspect. Detection cost: one `artifact(get)`. The same check then fired AGAIN four minutes later on the same artifact — IC-3's target moved to `OB-7` and `cluster/doc-contradicted-by-code` went 1 → 4, carrying IC-11 over n≥3 — so it is the correct default for the whole window `ListAgents` reports a busy peer, not a one-off | validated |
-| W-92 | 2026-09-01 | med | **Resolve authorship with the `Session-Id` commit trailer, never by elimination over `ListAgents`.** The trailer is a POSITIVE identifier (whose a commit IS), costs one `git log`, needs no socket enumeration, and reaches sessions that have already exited | A peer's heads-up asserted "your uncommitted doctor.rs work" reddened the shared gate. Not mine — all four of my commits contain 0 `.rs` files. Their diagnostics (`git status` + `git grep <symbol> HEAD`) soundly established "not mine"; the step to "yours" ran over an incomplete population — `peer-sessions.sh` 5, `ListAgents` 4, `peer-sessions.sh` 5, `ListAgents` 4 — **but that gap did NOT contain the answer: the real owner `c2a08c22` (codescout-68) was inside the visible four, for both of us.** Their error was conversational salience, not coverage; mine named an INVISIBLE session and cited its invisibility as corroboration. So "ListAgents under-reports" is true, documented (BL-58) and did no work in either failure — a false explanation built entirely from true parts. Cheaper than `F-80`'s transcript grep and `F-85`'s ask-the-session, and the only one that reaches exited sessions. `git log --author` is NOT a substitute: every session commits as the same author (IC-10). Cost was one turn spent disproving a negative, not zero. **Rule splits by state — committed: trailer; uncommitted: NO positive instrument exists, ask, and until answered say "not mine", never "yours" — see [[F-89]]** | validated |
+| W-89 | 2026-09-01 | high | **Compare `updated_at` across every response a cross-section claim rests on, before publishing it** — and escalate to `artifact_event(action="list")`'s `field_patch` `prev_bytes`/`new_bytes` to learn exactly which state each read saw. A versioned store read through more than one call is not a snapshot | Five discrepancies sitting in context ([[ic-3-declared-not-wired:IC-3]] 20-vs-18; IC-13/14/15/16 0-vs-16/7/15/2) were **all** artifacts of the torn read [[F-83]] — both commits either side are internally consistent, so the ledger contradicted itself in none of sixteen rows. Publishing would have called a peer's correct in-flight backfill a five-row self-contradiction, inside a report whose declared subject was count-vs-prose staleness, which is what would have made it credible rather than suspect. Detection cost: one `artifact(get)`. The same check then fired AGAIN four minutes later on the same artifact — [[ic-3-declared-not-wired:IC-3]]'s target moved to `OB-7` and `cluster/doc-contradicted-by-code` went 1 → 4, carrying [[ic-11-doc-contradicted-by-code:IC-11]] over n≥3 — so it is the correct default for the whole window `ListAgents` reports a busy peer, not a one-off | validated |
+| W-92 | 2026-09-01 | med | **Resolve authorship with the `Session-Id` commit trailer, never by elimination over `ListAgents`.** The trailer is a POSITIVE identifier (whose a commit IS), costs one `git log`, needs no socket enumeration, and reaches sessions that have already exited | A peer's heads-up asserted "your uncommitted doctor.rs work" reddened the shared gate. Not mine — all four of my commits contain 0 `.rs` files. Their diagnostics (`git status` + `git grep <symbol> HEAD`) soundly established "not mine"; the step to "yours" ran over an incomplete population — `peer-sessions.sh` 5, `ListAgents` 4, `peer-sessions.sh` 5, `ListAgents` 4 — **but that gap did NOT contain the answer: the real owner `c2a08c22` (codescout-68) was inside the visible four, for both of us.** Their error was conversational salience, not coverage; mine named an INVISIBLE session and cited its invisibility as corroboration. So "ListAgents under-reports" is true, documented ([[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]]) and did no work in either failure — a false explanation built entirely from true parts. Cheaper than `F-80`'s transcript grep and `F-85`'s ask-the-session, and the only one that reaches exited sessions. `git log --author` is NOT a substitute: every session commits as the same author ([[ic-10-authorship-unrecoverable-after-the-fact:IC-10]]). Cost was one turn spent disproving a negative, not zero. **Rule splits by state — committed: trailer; uncommitted: NO positive instrument exists, ask, and until answered say "not mine", never "yours" — see [[F-89]]** | validated |
 | W-90 | 2026-09-01 | med | **Re-verify `path:line` citations in artifacts THIS session authored, after any rebuild or peer commit.** Authorship is no exemption (`R-49`) — a bug file's citations are written at fix time, while peers are still moving the substrate under them | Filed bug cited `post-index-change-stage-log.sh:142` for the mv/rm fallback; the line is `:141` and `:142` is blank. No gate would have caught it: `audit_doc_refs` DOES scan `**/*.sh`, but `scan_code_comments` forces those findings to `Med` and CI runs `--fail-on high`, so it passes by design — the citation survives until a human follows it onto whitespace. The same pass also separated real drift from a false accusation: a `docs(issues):`-titled commit genuinely had changed the script, which looked like a capture, but the diff was a comment-only re-point of an archived path, coherent with its message. Without reading it, the plausible move was filing a third capture bug against a correct commit | validated |
 | W-91 | 2026-09-01 | high | **Re-read the substrate before a claim enters a DURABLE, queryable record** — the filesystem for a claim about the filesystem, the implementation for a claim that a capability is missing. Recorded as a **recurrence** of the reconnaissance skill's already-promoted current-state law, not as a new pattern, per that skill's § *Every promotion audits the promoted set* | Two catches. (1) A bug file's `## Residual — still open` said `.worktrees/bench` retains an orphaned gitdir; `ls .worktrees/` shows only `audit-trail-t1`. I was one call from writing a queryable `unverified:` field asserting an open residual that does not exist — into the single file tagged `cluster/record-asserts-an-unchecked-completion`. (2) I had begun drafting a bug asserting `unverified:` is unreachable by any query, on two true pieces of evidence (`find` → `unknown field`, and the librarian guide's "`extra` is NOT catalog-indexed"); `scan_terminal_status_with_caveat` is the deliberate reader and reports **65** records. Both false claims were backed by real evidence about something narrower than the sentence it was licensing. `outgrown` signal (n=1) on the promoted text: it names *fixes* and *prohibitions*, not **filed defect records** — the costliest surface, since a fix assuming a missing capability fails loudly at the call site while a filed bug is durable and nothing re-checks it. **Promote-when FIRED same-day on a MISS** — a filed bug claimed two parsers lacked a fence guard they already had; shipped in `claude-plugins` `b74c730` / codescout-companion 1.19.11 | promoted-to-permanent-docs |
 | W-138 | 2026-09-15 | high | **A deferral rationale that names a CAUSE is checkable against what the code can OBSERVE — widen the cause, not the effort.** *"The trigger is a lock race, not reducible to a deterministic script"* scoped the failure to a cause `append_entry` never sees; it sees `tx.commit()` return `Err`. A **deferred foreign-key violation** is the one SQLite failure that surfaces at COMMIT rather than at the statement, so every statement — including the `fs::write` — succeeds and only the commit fails, with no timing | The named cause could not have worked here at all: `journal_mode = WAL` + `BEGIN IMMEDIATE` takes the write lock up front, so a competing writer blocks at BEGIN and never at COMMIT. The three live alternatives were a test that cannot fire, a `#[cfg(test)]`-only hook exercising a path the shipped binary lacks, or shipping untested — which the sibling fix did (`update.rs` still carries `NOT REACHED BY ANY UNIT TEST` at its call site). The widened cause produced a first RED showing the retry allocate `F-2` and write a SECOND section, then three production-path mutations each KILLED. The technique was **already in-tree** at `create.rs`'s `RAISE(ABORT)` orphan-file test, so the repo held the capability while the rationale asserted it did not. Recurrence of `R-95`/`R-92`, recorded as a denominator rather than a new law | validated |
@@ -1273,7 +1273,7 @@ the real surface (usually documentation).
 extend `editing_start_line`'s walk-back to include attribute-only
 blocks above an `impl`/`fn`. That code would have broken the
 `editing_start_line_does_not_walk_back_to_outer_attribute_on_impl_block`
-regression test pinned by BUG-037, which catches the more dangerous
+regression test pinned by [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]], which catches the more dangerous
 failure mode (silently dropping `#[async_trait]`-style attributes).
 The TDD red-bar would have fired at cargo test, but only AFTER I'd
 written the wrong-direction fix — at least 1 wasted round-trip plus
@@ -1282,7 +1282,7 @@ reviewer cycles.
 The scout also caught that the bug description I just filed (≤2
 minutes prior) was inaccurate: it claimed "outer attributes are NOT
 included in the replace range," but the actual default behavior IS
-inclusive via BUG-031 walk-back. The narrower BUG-037 guard is what
+inclusive via [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]] walk-back. The narrower [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] guard is what
 the user's pain point ran into.
 
 **Confirming data points:**
@@ -1425,7 +1425,7 @@ The bug was invisible until a tool returned `type: <a value not in {source, mark
 ## F-9 — `audit_doc_refs` `fail_on` arg silently ignores `med` and `low` despite docs advertising them
 
 **Observed:** 2026-05-24, pre-implementation reconnaissance for the
-`codescout audit-doc-refs` CLI subcommand (H-5 + R-1 shipping).
+`codescout audit-doc-refs` CLI subcommand ([[codescout-usage-hookify:H-5]] + [[reconnaissance-patterns:R-1]] shipping).
 
 **When:** About to write the CLI arg parser with `--fail-on` accepting
 `high | med | low | never`, per `CLAUDE.md` § Standard Ship Sequence step 5
@@ -1511,7 +1511,7 @@ direction decision (task #17), not here.
 ## F-10 — RELEASE-TODO advertises "CI pipeline" as unchecked; workflow already exists, push trigger points at nonexistent branch
 
 **Observed:** 2026-05-24, scouting `.github/` directory before writing the CI
-workflow for H-5 + R-1.
+workflow for [[codescout-usage-hookify:H-5]] + [[reconnaissance-patterns:R-1]].
 
 **When:** About to `create_file(.github/workflows/ci.yml, ...)` based on
 RELEASE-TODO High Priority item *"CI pipeline — GitHub Actions workflow
@@ -1552,7 +1552,7 @@ RELEASE-TODO, so a from-scratch write was a real risk.
 
 ## F-11 — CI runner missing mold linker required by `.cargo/config.toml`
 
-**Observed:** 2026-05-24, CI smoke test for H-5 + R-1 after sccache fix
+**Observed:** 2026-05-24, CI smoke test for [[codescout-usage-hookify:H-5]] + [[reconnaissance-patterns:R-1]] after sccache fix
 shipped. Audit Doc Refs / Clippy / MSRV jobs fail with
 `collect2: fatal error: cannot find 'ld'` despite sccache now installing
 correctly.
@@ -1817,7 +1817,7 @@ the snapshot test, or the cross-surface tool-name lint
 of those three tests guards a different invariant; missing any one
 ships a broken surface silently. The cap test is the load-bearing one
 because Claude Code's MCP client truncates `initialize.instructions`
-at ~2 KB (per U-8) and a silent overflow corrupts every session's
+at ~2 KB (per [[codescout-usage-frictions-2026-q2:U-8]]) and a silent overflow corrupts every session's
 context for every project.
 
 **Counterfactual:** Without `source_md_under_cap` catching the 2139-byte
@@ -1984,7 +1984,7 @@ bug class."
 **Confirming data points:**
 1. F-15 (this session) — grep found a 3rd build-breaking assertion + a non-existent fixture lead the bug file's Fix section missed.
 2. F-3 / W-2 (2026-05-18) — same shape: plan cited test accessors that didn't match reality; pre-edit scout caught it.
-3. codescout `reconnaissance-patterns.md` R-3 — grep scope = workspace root, not the file being modified; assertions and token substitutions cross module boundaries.
+3. codescout `reconnaissance-patterns.md` [[reconnaissance-patterns:R-3]] — grep scope = workspace root, not the file being modified; assertions and token substitutions cross module boundaries.
 
 **Impact:** med — saves ≥1 failed test cycle and a fixture wild-goose-chase per such fix.
 
@@ -2038,7 +2038,7 @@ bug class."
 
 **Counterfactual:** Without the usage.db scout, this session would have accepted "edit_code write-path crashes the LSP" and (a) opened a bug against `edit_code` / the AST extractor (neither is broken), (b) treated the `create_file` workaround as the norm, and (c) left the *actual* cause — a kotlin-lsp deadlock on the shared RocksDB index lock — untouched. The scout (3 SQL queries against usage.db + 1 `fuser`) flipped the entire diagnosis from a non-existent `edit_code` defect to an environmental RocksDB-lock deadlock, which was ultimately resolved by clearing the deadlock + a fresh mux spawn (`edit_code` success confirmed: usage.db rows 16949/16950).
 
-**Correction (same session):** the first "recovery verified" claim was wrong and is logged as its own lesson — a single `kill` only *rotates* the RocksDB lock-holder, and "verifying" recovery by issuing a call from a second client re-creates the contention (it spawned a squatter that broke the user's first restart). Captured as R-23 in `docs/trackers/reconnaissance-patterns.md`. The *re-derive-from-telemetry* pattern itself held; only the verification method was flawed.
+**Correction (same session):** the first "recovery verified" claim was wrong and is logged as its own lesson — a single `kill` only *rotates* the RocksDB lock-holder, and "verifying" recovery by issuing a call from a second client re-creates the contention (it spawned a squatter that broke the user's first restart). Captured as [[reconnaissance-patterns:R-23]] in `docs/trackers/reconnaissance-patterns.md`. The *re-derive-from-telemetry* pattern itself held; only the verification method was flawed.
 
 **Confirming data points:**
 1. F-16 (this session) — `symbols` disconnects identically to `edit_code` in usage.db; the claimed write-path asymmetry was a tree-sitter-AST-fallback artifact, not causation.
@@ -2048,7 +2048,7 @@ bug class."
 
 **Promote-when:** A second inherited tool-behavior claim is overturned by re-deriving from usage.db telemetry. At 2 datapoints, promote to CLAUDE.md as "Before acting on an inherited 'tool X breaks Y' claim, re-derive it from usage.db `tool_calls.outcome` + `lsp_events` — transcript adjacency is not causation."
 
-**Status:** validated — diagnosis overturned via telemetry; environment recovered + confirmed (`edit_code` success in usage.db). Verification-method caveat logged as R-23.
+**Status:** validated — diagnosis overturned via telemetry; environment recovered + confirmed (`edit_code` success in usage.db). Verification-method caveat logged as [[reconnaissance-patterns:R-23]].
 ## F-17 — `references`/`symbol_at`/`call_graph` ignore the `workspace=` pin for relative path resolution
 
 **Observed:** 2026-06-11, during a 3-worktree concurrent kotlin-lsp stress test (3 subagents pinned to backend-kotlin worktrees + one controller call against the warm live mux).
@@ -2094,15 +2094,15 @@ bug class."
 
 ## W-13 — Test shared-LSP behavior via isolated worktree hashes, not contention on the live hash
 
-**Observed:** 2026-06-11, designing the "test the kotlin-lsp mux under multi-agent load" run after last session's R-23 miss (a 2nd-client call re-created contention on the live hash and SIGKILLed the user's working mux).
+**Observed:** 2026-06-11, designing the "test the kotlin-lsp mux under multi-agent load" run after last session's [[reconnaissance-patterns:R-23]] miss (a 2nd-client call re-created contention on the live hash and SIGKILLed the user's working mux).
 
 **Pattern:** the mux lock/socket + RocksDB home are keyed on `workspace_hash(workspace_root)` — the PATH (`src/lsp/mux/mod.rs:15-28`, `servers/mod.rs:81`; regression `socket_path_deterministic_for_same_workspace`). Scout that FIRST, then `git worktree add` N paths → N isolated hashes → fan out N agents pinned per-worktree. Concurrent cold starts are exercised without any path able to collide with the live working mux.
 
-**Counterfactual:** without the isolation insight the only way to drive concurrent cold-start was N clients on the live `26a9e85d` hash — exactly the R-23 move that broke the env last session. The scout converted an unsafe-to-run test into a safe one; the live mux was verified untouched (same PIDs + lock timestamps) before and after.
+**Counterfactual:** without the isolation insight the only way to drive concurrent cold-start was N clients on the live `26a9e85d` hash — exactly the [[reconnaissance-patterns:R-23]] move that broke the env last session. The scout converted an unsafe-to-run test into a safe one; the live mux was verified untouched (same PIDs + lock timestamps) before and after.
 
 **Confirming data points:**
 1. This session — 3 worktrees, 3 concurrent agents; live mux PIDs 3071881/3071947/3071949 unchanged throughout.
-2. R-23 (last session) — the negative: 2nd-client-on-live-hash broke the env.
+2. [[reconnaissance-patterns:R-23]] (last session) — the negative: 2nd-client-on-live-hash broke the env.
 
 **Impact:** high — unblocks all future concurrent-LSP testing on a live machine.
 
@@ -2127,7 +2127,7 @@ bug class."
 
 **Status:** fixed-verified — gap caught pre-implementation by scouting the actual fn body; correct fix landed + tested this session.
 
-**Fix idea / Pointer:** `force_inline()` in `src/tools/core/types.rs`; `GetGuide` override + regression test in `src/tools/guide.rs`. Commit pending (cite master SHA after cherry-pick). Cross-cutting lesson → R-27 in `reconnaissance-patterns.md`.
+**Fix idea / Pointer:** `force_inline()` in `src/tools/core/types.rs`; `GetGuide` override + regression test in `src/tools/guide.rs`. Commit pending (cite master SHA after cherry-pick). Cross-cutting lesson → [[reconnaissance-patterns-archived-entries:R-27]] in `reconnaissance-patterns.md`.
 
 ---
 
@@ -2168,7 +2168,7 @@ bug class."
 
 **Status:** fixed-verified — `31a655e5` on experiments; full lib suite (2690) passes.
 
-**Fix idea / Pointer:** After editing any tool's `description()`/`input_schema()`, run `cargo test --lib server::` (or the full suite), not just the tool's module. Cross-cutting lesson → R-28 in `reconnaissance-patterns.md`.
+**Fix idea / Pointer:** After editing any tool's `description()`/`input_schema()`, run `cargo test --lib server::` (or the full suite), not just the tool's module. Cross-cutting lesson → [[reconnaissance-patterns:R-28]] in `reconnaissance-patterns.md`.
 
 ---
 
@@ -2183,7 +2183,7 @@ bug class."
 **Confirming data points:**
 1. `ONBOARDING_VERSION == 28` pin found pre-edit and updated in the same commit (no red surprise).
 2. `"6 memories"` test scope confirmed Phase-3-only → Phase 5 "6→5" edit made safely.
-3. Bug-file mechanism (all 4 claims) verified against code before implementing (applies R-27).
+3. Bug-file mechanism (all 4 claims) verified against code before implementing (applies [[reconnaissance-patterns-archived-entries:R-27]]).
 
 **Impact:** med — converted ~3 would-be iterative test failures into one planned edit set.
 
@@ -2196,7 +2196,7 @@ bug class."
 
 **Observed:** 2026-06-14, during an "existing issues" review. After listing the 6 open bugs, I wrote an Insight asserting *"both clusters (catalog integrity + path-pinning) trace to one root theme: the catalog assumes one canonical filesystem identity per project,"* and offered to *"look at whether the three 2026-06-13 catalog bugs share a single fix."*
 
-**When:** Read-only triage report, no edit pending — but the claim was a checkable root-cause assertion presented as analysis (R-19 territory: a recommendation, not Q&A). Reconnaissance invoked before the claim hardened into a scoping decision.
+**When:** Read-only triage report, no edit pending — but the claim was a checkable root-cause assertion presented as analysis ([[reconnaissance-patterns:R-19]] territory: a recommendation, not Q&A). Reconnaissance invoked before the claim hardened into a scoping decision.
 
 **Expected (my insight):** The three 2026-06-13 catalog bugs share a single root cause / single fix; the 2026-06-11 path-pinning cluster traces to the same "one canonical filesystem identity" theme.
 
@@ -2214,7 +2214,7 @@ bug class."
 
 **Status:** fixed-verified — corrected decomposition established from code this session, before any fix was scoped.
 
-**Fix idea / Pointer:** R-32 (reconnaissance-patterns). Bugs `32b58e13` / `7ca71bf7` / `3ea49090`. Code: `src/librarian/indexer.rs:56`, `src/librarian/ids.rs:17`, `src/librarian/catalog/artifact.rs:96`, `src/librarian/tools/reindex.rs:148`.
+**Fix idea / Pointer:** [[reconnaissance-patterns-archived-entries:R-32]] (reconnaissance-patterns). Bugs `32b58e13` / `7ca71bf7` / `3ea49090`. Code: `src/librarian/indexer.rs:56`, `src/librarian/ids.rs:17`, `src/librarian/catalog/artifact.rs:96`, `src/librarian/tools/reindex.rs:148`.
 
 ## F-22 — Bug-file's "offset/limit never parsed" claim missed `OutputGuard::from_input`; telemetry then resolved the fix to dispatch-layer option (a)
 
@@ -2226,7 +2226,7 @@ bug class."
 
 **Got (scouted reality):** `OutputGuard::from_input` at `src/tools/output.rs:96-97` DOES parse both — `optional_u64_param(input, "offset")` and `…"limit"`. `read_full_file` (the real-file path) builds the guard via `OutputGuard::from_input(input)`, so on real files `limit` caps the exploring-mode line window (via `guard.max_results`) while `offset` is parsed-then-unused (the overflow branch does `extract_lines(text, 1, max_lines)` — always from line 1). The buffer path (`read_from_buffer`) never builds a guard and only reads `start_line`/`end_line`, so there the params are genuinely dead — but the bug's *generalized* "never parsed anywhere" is false. E-1/E-2 scoped the grep to two files and missed `src/tools/output.rs`. The schema claim itself (L29-43 declares only `start_line`/`end_line`) is correct; the live repro E-3 confirms the MCP client forwards the non-schema params into `input` anyway, which is exactly why `OutputGuard` sees them on the real-file path.
 
-**Probable cause:** R-3 — evidence grep scoped to the file(s) being modified, not the workspace root; the cross-module guard parser one call-hop away slipped.
+**Probable cause:** [[reconnaissance-patterns:R-3]] — evidence grep scoped to the file(s) being modified, not the workspace root; the cross-module guard parser one call-hop away slipped.
 
 **Workaround / corrected plan:** (1) Ship **Fix B** (hint strings → `start_line`/`end_line`) as-is — still correct. (2) Prefer Fix A **option (b)** (path-local `RecoverableError` inside `read_from_buffer`) over option (a): adding `offset`/`limit` to `read_file`'s `input_schema` would collide with `OutputGuard`'s existing page-offset/page-size semantics on the real-file path (same names, two meanings). (3) Word the option-(b) error path-locally ("on buffer reads, use start_line/end_line"), NOT "offset/limit are invalid" — they are valid for guard-paginated tools.
 
@@ -2236,7 +2236,7 @@ bug class."
 
 **Resolution (telemetry, 2026-06-14):** usage.db across the 4 projects showed **191** offset/limit calls, **100% native-Read line-nav intent** (30 buffer silent-`success` + 161 real-file). This *inverted* the tentative option-(b) lean above: making offset/limit WORK as line aliases serves all 191; rejecting serves only 30 and leaves the 161 real-file cases. Implemented as dispatch-layer normalization in `ReadFile::call` (`normalize_line_nav_aliases` before the buffer fork) — covers both paths and structurally avoids the OutputGuard collision (range params route to `read_with_line_range`, never `read_full_file`'s guard). `cargo fmt`/`clippy`/`test` green (2733 lib tests); bug file updated; prompt surfaces reviewed (no change, no ONBOARDING_VERSION bump). Side-finding: `pika_observations` had 0 entries for this 30-occurrence bug because it keys on errors not silent-`success` — follow-up task filed.
 
-**Fix idea / Pointer:** `docs/issues/archive/2026-06-14-read-file-offset-limit-silently-ignored-on-buffers.md`; recon R-31.
+**Fix idea / Pointer:** `docs/issues/archive/2026-06-14-read-file-offset-limit-silently-ignored-on-buffers.md`; recon [[reconnaissance-patterns-archived-entries:R-31]].
 
 ---
 ## W-16 — Recon caught title-derived triage imprecisions before they became a fix-priority recommendation
@@ -2252,7 +2252,7 @@ Had I acted on the uncorrected triage, a "fix the 3 data-loss bugs first" plan w
 
 **Confirming data points:**
 1. F-21 (same day, this work stream) — a controller's title-derived *root-cause unification* of the same 6 bugs over-generalized; scout split it. **This is the 2nd same-day recurrence of the title-pattern-match trap** — the friction is intra-day recurrent, not a one-off.
-2. R-19 (reconnaissance-patterns) — "assert a checkable fact only after reading it this session"; R-32 — the open-bug-cluster decomposition. Both held again here.
+2. [[reconnaissance-patterns:R-19]] (reconnaissance-patterns) — "assert a checkable fact only after reading it this session"; [[reconnaissance-patterns-archived-entries:R-32]] — the open-bug-cluster decomposition. Both held again here.
 
 **Impact:** med — prevented two wrong facts from entering a fix-priority recommendation; no code/plan churn because the scout preceded any scoping.
 
@@ -2260,7 +2260,7 @@ Had I acted on the uncorrected triage, a "fix the 3 data-loss bugs first" plan w
 
 **Status:** validated — drift caught + corrected before any fix-priority decision.
 
-**Fix idea / Pointer:** This session's open-issues triage. Bugs scouted: `3ea49090`, `32b58e13`, `7ca71bf7`, `1a5acfc0`, `3fc22ad2`, `3fb29bc6`. Recon kin: F-21, F-22, R-19, R-32.
+**Fix idea / Pointer:** This session's open-issues triage. Bugs scouted: `3ea49090`, `32b58e13`, `7ca71bf7`, `1a5acfc0`, `3fc22ad2`, `3fb29bc6`. Recon kin: F-21, F-22, [[reconnaissance-patterns:R-19]], [[reconnaissance-patterns-archived-entries:R-32]].
 
 ## F-23 — `edit_code` "AST parse failed" hint named two wrong causes; real cause was AST/LSP start-line gap
 
@@ -2341,7 +2341,7 @@ ground-truth measurement; scales with how misleading the tool's own diagnostic i
 a subagent report) misdirects and an empirical dump of the internal call corrects it.
 At that point promote to codescout memory `reconnaissance` as: *"When a tool's error
 text names a cause but a higher-level read contradicts it, reproduce the failing
-internal call on the real file and print its inputs before fixing (R-35, W-17)."*
+internal call on the real file and print its inputs before fixing ([[reconnaissance-patterns:R-35]], W-17)."*
 
 **Status:** validated — single strong datapoint, cause confirmed by the passing
 regression test built from the dumped values.
@@ -2373,7 +2373,7 @@ By contrast the llm-proxy assertion checked out clean: `git branch --contains 29
 `cargo rb`" describes the *binary* state, conflated with *commit* state). `cargo rb`
 compiles the working tree — it does not require a commit — so a rebuilt+symlinked live
 binary can coexist with an uncommitted source, making "implemented on experiments" feel
-true while `git log` disagrees. Classic R-19: a checkable git-state fact ("it's on
+true while `git log` disagrees. Classic [[reconnaissance-patterns:R-19]]: a checkable git-state fact ("it's on
 experiments") asserted from doc prose, not re-derived from `git` this session.
 
 **Workaround:** None needed for correctness (tree compiles). Risk mitigation: commit the
@@ -2426,7 +2426,7 @@ how the JetBrains launcher resolves its vmoptions file.
 
 **Probable cause (of the doc imprecision):** The investigation grepped only codescout's own
 launch path (`src/lsp/servers/mod.rs`) and concluded "no `-Xmx` anywhere," never inspecting the
-kotlin-lsp distribution's launcher/vmoptions — the other half of the launch surface (R-3:
+kotlin-lsp distribution's launcher/vmoptions — the other half of the launch surface ([[reconnaissance-patterns:R-3]]:
 grep the whole launch surface, not just our file). It then under-specified *why* the heap was
 still uncapped in practice (the vmoptions exists but doesn't take).
 
@@ -2989,7 +2989,7 @@ variant that returns whole documents while reporting a match.
 **Status:** fixed-verified — `d668927e`; 19/19 in `memory::filter`, full gate 3439
 passed / 0 failed.
 
-**Fix idea / Pointer:** generalised in R-46. A bug file's Fix section should be marked
+**Fix idea / Pointer:** generalised in [[reconnaissance-patterns-archived-entries:R-46]]. A bug file's Fix section should be marked
 as unvalidated until someone has read the target's test module — "inferred mechanism"
 in Root cause should propagate a warning into Fix.
 
@@ -3123,7 +3123,7 @@ literal in the replacement. Cost of the scout: one `grep`.
 **Confirming data points:**
 1. This session — `reindent_block`'s second caller relocated the fix and doubled its
    coverage; the report's own preferred option would have missed it.
-2. R-45 (`reconnaissance-patterns`) — caller enumeration is blind to
+2. [[reconnaissance-patterns:R-45]] (`reconnaissance-patterns`) — caller enumeration is blind to
    discovery-by-directory-scan. Same tool, opposite lesson: enumeration is necessary but
    its silence is not proof.
 
@@ -3287,7 +3287,7 @@ it. A bug file's `## Root cause` is what the next reader trusts instead of re-de
 **Fix idea / Pointer:** `docs/issues/archive/2026-07-28-edit-code-target-base-from-stale-lsp-range.md`.
 Third instance this session of my own artifact failing under later scrutiny — F-34 (a
 bug file's fix option was inverted), F-35 (doc comments overstated a guarantee), F-37 (a
-root cause the code did not support). See R-49 for the pattern.
+root cause the code did not support). See [[reconnaissance-patterns:R-49]] for the pattern.
 
 ## W-29 — Re-scout your own bug file before implementing its fix
 
@@ -3386,7 +3386,7 @@ would have added machinery around a flag that already worked.
 that had silently excluded something. Lock files filtered by a liveness check, then the
 filtered list reused; `pgrep | tail -1` picking an orphan rather than the live server; a
 SHA census matching frontmatter `id:` values as commits; `ls | wc -l` counting
-`.anchors.toml` sidecars as memories; and this. See R-50 — *the view is not the set*.
+`.anchors.toml` sidecars as memories; and this. See [[reconnaissance-patterns:R-50]] — *the view is not the set*.
 
 ## W-30 — Re-run the reproduction against the live tool before choosing between a bug file's fix options
 
@@ -3735,7 +3735,7 @@ I was one sentence away from reporting "this project has no semantic memories, s
 
 **Status:** fixed-verified — the real run reports 15/15 upserted. Recorded in the archived bug file's § Resume so the next session does not repeat it.
 
-**Fix idea / Pointer:** `docs/issues/archive/2026-08-11-memory-documents-stored-query-prefixed.md` § Resume. Kin R-81. Same family as R-77/R-79 (a negative result that is evidence about the instrument, not the world) — here the instrument is a *build configuration*.
+**Fix idea / Pointer:** `docs/issues/archive/2026-08-11-memory-documents-stored-query-prefixed.md` § Resume. Kin [[reconnaissance-patterns-archived-entries:R-81]]. Same family as R-77/R-79 (a negative result that is evidence about the instrument, not the world) — here the instrument is a *build configuration*.
 
 ## F-44 — `edit_file` and `edit_code` deadlock on a method inside a nested trait impl
 
@@ -3769,7 +3769,7 @@ and archived surfaces are left alone.
 
 **Corrected 2026-08-14, same day — two of the three claims above were overstated.**
 Both corrections came from reading the implementation instead of inferring it from
-the error message, which is the discipline R-80 is about, applied to my own entry.
+the error message, which is the discipline [[reconnaissance-patterns-archived-entries:R-80]] is about, applied to my own entry.
 
 1. **"Naive substring match" was wrong.** The guard is diff-aware
    (`lines_only_in`, so a keyword on a line byte-identical in old and new counts
@@ -3863,7 +3863,7 @@ keyword inside a string literal still matches: the preceding `"` is not a word
 character."* The boundary rule fixed identifiers (`via_trait`), and string
 literals were left over-blocking **on purpose**, because the guard's errors are
 asymmetric: a false positive costs one rejected edit, a false negative risks the
-LSP range corruption of BUG-027.
+LSP range corruption of [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]].
 
 **Cost:** one rephrase — `impl` → `impl-block`. About thirty seconds.
 
@@ -3932,12 +3932,12 @@ end-of-symbol bound fails", which invites making insert work. Split three ways:
 
 | piece | verdict |
 |---|---|
-| the refusal | **correct, keep** — BUG-051's residual closure; trusting a short LSP end splices new code mid-body |
+| the refusal | **correct, keep** — [[todo-tool-misbehaviors:BUG-051]]'s residual closure; trusting a short LSP end splices new code mid-body |
 | the message | **the defect** — asserted "AST parse failed" + "the file likely has syntax errors" for every cause, false whenever the file parses |
 | the capability | **an LSP/AST asymmetry** — tree-sitter's extractor does not surface methods of an impl nested in a function body; the LSP resolves them fine |
 
 Had I treated it as one bug and "fixed insert", I would have reopened a closed
-corruption bug (BUG-051) to solve a message problem.
+corruption bug ([[todo-tool-misbehaviors:BUG-051]]) to solve a message problem.
 
 **Sub-pattern worth its own line:** the fix for the message was to **call a
 predicate the codebase already had**. `crate::ast::has_syntax_errors` existed, was
@@ -3947,7 +3947,7 @@ an existing check that can test it — an assertion is a hypothesis, and hypothe
 in this codebase are usually testable in one call.
 
 **Confirming data points:**
-1. This session — three-way split prevented reopening BUG-051; the message now
+1. This session — three-way split prevented reopening [[todo-tool-misbehaviors:BUG-051]]; the message now
    discriminates, with a counterweight test per branch.
 2. Kin: the `2c8690b5` gap-2 fix the same day, where the sibling-drop *check* was
    right and only its **scope** (descendants counted as siblings) was wrong — the
@@ -3997,7 +3997,7 @@ hint sibling so the next reader finds both halves together.
 caught it, which is the system working; the cost was avoidable by one search.
 
 **Status:** fixed-verified — reverted, documented in the archived bug file's § Gap 3,
-and generalised as R-85.
+and generalised as [[reconnaissance-patterns-archived-entries:R-85]].
 
 **Fix idea / Pointer:** before *removing or widening* a refusal, grep the refusal's
 message string across the repo. A refusal with a dedicated test, a dedicated error
@@ -4065,13 +4065,13 @@ each:
 
 The three recurring shapes are worth naming: **absence claims** (cheapest to write,
 most expensive to trust, because checking one means searching rather than reading);
-**count-vs-category generalisation** (R-84); and **false comments about a peer
+**count-vs-category generalisation** ([[reconnaissance-patterns-archived-entries:R-84]]); and **false comments about a peer
 component** — `// This matches how LSP reports symbols` was not a stale note, it was
 the root cause, because nobody reconciled the two producers *while the comment said
 they already agreed*.
 
-**Confirming data points:** eleven of fourteen, this session. Prior: R-59, R-78,
-R-80 record the same failure with smaller samples.
+**Confirming data points:** eleven of fourteen, this session. Prior: [[reconnaissance-patterns-archived-entries:R-59]], [[reconnaissance-patterns-archived-entries:R-78]],
+[[reconnaissance-patterns-archived-entries:R-80]] record the same failure with smaller samples.
 
 **Impact:** high — the discipline is what separated "close 14 bugs" from "make 11
 wrong changes and close 14 bugs".
@@ -4169,7 +4169,7 @@ write → `10-12`, no flush), mutation-verified in unit tests, gate 3817 green.
 **Fix idea / Pointer:** when a component has more than one transport or deployment
 mode, a test that constructs the *simplest* one is a smoke test, not verification.
 Either parameterise over the modes or assert on a mode-independent invariant — the
-latter is what `SyncedSignatures` made possible here. Generalised as R-86.
+latter is what `SyncedSignatures` made possible here. Generalised as [[reconnaissance-patterns-archived-entries:R-86]].
 
 ## W-41 — Live-verify after every rebuild, even when the bug is already closed
 
@@ -4217,7 +4217,7 @@ have passed here.
 ## F-50 — Three tools answered about a subset while looking like they answered about the whole
 
 **Observed:** 2026-08-15, across the structural-debt refactor stream
-(SD-1, SD-1b). Same failure three times in one session, from three unrelated
+([[structural-debt-refactor:SD-1]], SD-1b). Same failure three times in one session, from three unrelated
 tools, and it put a false claim into a shipped commit body.
 
 **When:** Each time I needed a COUNT — how many citations are stale, how many
@@ -4271,23 +4271,23 @@ denominator is the part tools silently substitute.*
 
 ## W-42 — A gate built in the morning verified the afternoon's work, on drift a human reading would have missed
 
-**Observed:** 2026-08-15, SD-1b then SD-8, same session.
+**Observed:** 2026-08-15, SD-1b then [[structural-debt-refactor:SD-8]], same session.
 
 **Pattern:** When a work stream's finding is "we cannot see class X of drift",
 build the seeing FIRST and let it verify everything after — including the
 remaining items of the very backlog that motivated it.
 
-SD-1 found 95 stale bug-file citations in Rust comments and three that resolved
+[[structural-debt-refactor:SD-1]] found 95 stale bug-file citations in Rust comments and three that resolved
 nowhere. The sweep was mechanical; the three residuals needed judgment and were
-deliberately deferred as SD-8. In between, SD-1b taught `audit_doc_refs` to
+deliberately deferred as [[structural-debt-refactor:SD-8]]. In between, SD-1b taught `audit_doc_refs` to
 read documentation nodes in every language codescout has a grammar for. When
-SD-8 came around, its verification was not me re-reading files — it was
+[[structural-debt-refactor:SD-8]] came around, its verification was not me re-reading files — it was
 `--paths` over the three touched files, checking `verdict=resolved`.
 
-**Counterfactual:** Without the gate, SD-8's check is eyeballing three
+**Counterfactual:** Without the gate, [[structural-debt-refactor:SD-8]]'s check is eyeballing three
 comments, which is exactly the process that let 95 citations rot in the first
 place. And it did more than confirm: it *found* drift I had not filed —
-`src/fs/mod.rs:3` cites a path that no longer exists, and one of SD-8's own
+`src/fs/mod.rs:3` cites a path that no longer exists, and one of [[structural-debt-refactor:SD-8]]'s own
 items (the 2026-03-24 kotlin-lsp concurrent-instances slug, named without its
 extension here because spelled in full it is itself an unresolvable citation)
 surfaced from the gate rather than from my reading. It also caught **three separate self-inflicted
@@ -4296,7 +4296,7 @@ reference creates a dead reference, every time, and I would have shipped all
 three.
 
 **Confirming data points:**
-1. SD-8 verified by the gate rather than by eye; both surviving citations
+1. [[structural-debt-refactor:SD-8]] verified by the gate rather than by eye; both surviving citations
    report `verdict=resolved` (`c692f901`).
 2. The gate found `src/fs/mod.rs:3` unprompted — real drift outside the filed
    backlog.
@@ -4317,7 +4317,7 @@ than asserted.*
 ## W-43 — A backlog row's instruction can outlive its own hypothesis; run the instruction
 
 **Observed:** 2026-08-15, resuming the structural-debt stream at
-`docs/trackers/archive/structural-debt-refactor.md` SD-3, on `experiments` @ `1d22b715`.
+`docs/trackers/archive/structural-debt-refactor.md` [[structural-debt-refactor:SD-3]], on `experiments` @ `1d22b715`.
 
 **Pattern:** When a tracker row carries *both* a hypothesis and an instruction to
 verify it before acting, run the instruction even when the hypothesis looks
@@ -4326,9 +4326,9 @@ with a successor rather than rewriting it in place. A row whose hypothesis was
 wrong but whose instruction was sound is evidence about how the backlog is
 written, and rewriting it destroys that.
 
-SD-3's hypothesis: four `::call` handlers, all ranked tier-1 over-budget by
+[[structural-debt-refactor:SD-3]]'s hypothesis: four `::call` handlers, all ranked tier-1 over-budget by
 `legibility_scan`, are the measured friction and should give up a shared
-extraction. SD-3's instruction, written into the same field: *"UNVERIFIED whether
+extraction. [[structural-debt-refactor:SD-3]]'s instruction, written into the same field: *"UNVERIFIED whether
 the four share a phase structure. Read the other three BEFORE proposing
 anything."*
 
@@ -4342,7 +4342,7 @@ pairs on a different axis — `find`/`context` are query handlers,
 
 The cost of getting this wrong was not only wasted effort. The reading found the
 duplication that *is* there — the scope-resolution prologue written three times,
-one copy drifted (SD-10) — and that copy is not a tidiness question but a live defect:
+one copy drifted ([[structural-debt-refactor:SD-10]]) — and that copy is not a tidiness question but a live defect:
 `librarian(action="context", scope="all")` runs with no scope clause where
 `artifact(action="find", scope="all")` narrows to the umbrella, measured on the
 running server, returning an artifact from outside the umbrella. Filed as
@@ -4354,7 +4354,7 @@ sites sit inside handlers the refactor would have reorganised. The third site,
 `src/librarian/tools/workspace_state_at.rs`, was never in the group at all.
 
 **Confirming data points:**
-1. This session — SD-3's hypothesis falsified, its instruction produced SD-10 and
+1. This session — [[structural-debt-refactor:SD-3]]'s hypothesis falsified, its instruction produced [[structural-debt-refactor:SD-10]] and
    a high-severity bug file.
 2. W-32 (2026-08-14) — the same shape one level down: *run the bug's reproduction
    before reading its fix plan, because the plan is a hypothesis about the
@@ -4443,7 +4443,7 @@ and the invariance were measured on the running server rather than argued.
 
 ## F-51 — Shipped a process-global whose semantics contradict the project's only precedent for one
 
-**Observed:** 2026-08-16, architecture review of `29f0c015` — the BL-33 librarian-guard fix
+**Observed:** 2026-08-16, architecture review of `29f0c015` — the [[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]] librarian-guard fix
 landed roughly an hour earlier in the same session.
 
 **When:** Post-ship, before the pattern gets reused. Triggered by a request to survey the
@@ -4659,7 +4659,7 @@ holds them. Silent, and worst exactly where the state matters most.
 
 **Status:** fixed-verified — caught in design, before any spec or code was written.
 
-**Fix idea / Pointer:** R-105 in `docs/trackers/reconnaissance-patterns.md` carries the
+**Fix idea / Pointer:** [[reconnaissance-patterns:R-105]] in `docs/trackers/reconnaissance-patterns.md` carries the
 general rule (*a key derived from runtime state is a claim about that state's lifetime;
 enumerate the lifecycle events before proposing it*). Kin F-52, W-45.
 
@@ -4953,7 +4953,7 @@ the next task's implementer reads while working on the sibling API.
 **Confirming data points:**
 1. W-9 (2026-05-15) — spot-check sibling callers of a just-fixed shared helper before closing the
    bug class. Same principle, code side.
-2. R-3 / R-113 / R-77 / R-79 in `docs/trackers/reconnaissance-patterns.md` — "a search that finds
+2. [[reconnaissance-patterns:R-3]] / [[reconnaissance-patterns-archived-entries:R-113]] / [[reconnaissance-patterns-archived-entries:R-77]] / [[reconnaissance-patterns-archived-entries:R-79]] in `docs/trackers/reconnaissance-patterns.md` — "a search that finds
    nothing is evidence about the search, not about the world." This entry is the positive form:
    a search that finds *something* is also evidence about the search.
 3. W-48 (this entry) — 11 sites, 5 found by review, method-questioning found the rest.
@@ -5461,12 +5461,12 @@ false belief that `code_vec` is a shared table needing careful scoping.
 test, per occurrence.
 
 **Promote-when:** A second instance of a self-authored **sizing** claim (as
-distinct from a *deferral* rationale) being refuted at the code. R-49 already
+distinct from a *deferral* rationale) being refuted at the code. [[reconnaissance-patterns:R-49]] already
 covers re-scouting a self-authored *root cause*, and R-95/R-92 covers re-costing
 a *deferral rationale* — a claim written at the moment someone decided to stop.
 Neither covers this shape: a sizing claim inside a Fix plan the author fully
 intends to execute, where the same directional bias applies but the "decided to
-stop" tell is absent. At 2 datapoints, extend R-95's law from "deferral
+stop" tell is absent. At 2 datapoints, extend [[reconnaissance-patterns:R-95]]'s law from "deferral
 rationale" to "any sizing claim, deferred or not", since the remedy is identical
 — re-run the number, read the consumer, probe the premise once.
 
@@ -5478,7 +5478,7 @@ caught and the bug file corrected before any code was written.
 One confirmed datapoint for the sizing-claim variant; the promote-when threshold
 of 2 is not yet reached.
 
-**Rests on:** R-49 (authorship is no exemption) and R-95/R-92 (a deferral
+**Rests on:** [[reconnaissance-patterns:R-49]] (authorship is no exemption) and R-95/R-92 (a deferral
 rationale is a claim) as the two adjacent promoted laws this variant falls
 between — this win is the argument that the gap between them is real, not
 independent evidence for either.
@@ -5585,13 +5585,13 @@ the fix (`grep -c skipped_cross_repo_pointer target/release/codescout` → 1); t
 process kept its own unlinked copy of the 09:32 build. Every doctor number this session
 reported was from code that predates two of its own commits.
 
-**Why this is not just R-89 restated.** R-89's mechanism is a session outrunning *its own*
+**Why this is not just [[reconnaissance-patterns:R-89]] restated.** [[reconnaissance-patterns:R-89]]'s mechanism is a session outrunning *its own*
 rebuild — recoverable by remembering what you did. Here the rebuild belonged to **someone
 else** and left no trace in my transcript, so there is nothing to remember and no upstream
 proxy to consult: commit, working tree and binary mtime all read green. The peer-rebuild
 form is invisible by construction to the session it breaks.
 
-The tell is also cheaper than R-89's prescribed probe. `/proc/<pid>/exe` naming a
+The tell is also cheaper than [[reconnaissance-patterns:R-89]]'s prescribed probe. `/proc/<pid>/exe` naming a
 `(deleted)` target is one `ls`, needs no knowledge of which string the fix added, and can
 be run *before* trusting a diagnostic rather than after one surprises you. Find the serving
 pid by walking `ps -o ppid=` up from a `run_command` shell — the shell's parent **is** the
@@ -5719,7 +5719,7 @@ state were measurements of a retired one, and two landed in committed bug-file
 prose as evidence. Nothing shipped is wrong, which is the only reason this is not
 worse; the defect is entirely in the evidence layer.
 
-**Status:** fixed-verified — D10 2026-11-24: The bug file with the stale-store figures carries "Substrate correction, 2026-08-26 (bug-fix-session-log:F-66)" at :152 and the retired-store note at :385 …
+**Status:** fixed-verified — D10 2026-11-24: The bug file with the stale-store figures carries "Substrate correction, 2026-08-26 ([[bug-fix-session-log:F-66]])" at :152 and the retired-store note at :385 …
 
 **Valid:** invariant
 
@@ -6839,7 +6839,7 @@ the right home.
 The amendment above was written after I swept two of a peer's lines into `7930e0b7`
 behind a `git diff --cached --stat`. Six hours later the peer swept **172 lines of mine**
 into `7e452f85` — the ADR (+23), this log's W-77 (+61), and `reconnaissance-patterns`'
-R-127 (+63), none of which that commit's message mentions. I had all three staged; my own
+[[reconnaissance-patterns:R-127]] (+63), none of which that commit's message mentions. I had all three staged; my own
 `git commit` moments later returned *"nothing to commit, working tree clean"*, which is how
 I found out.
 
@@ -7088,7 +7088,7 @@ consulted at all, because the answer I wanted was already written"). Writing the
 did not prevent the repeat. That is a datum about ledgers, not a confession: an entry that
 describes an error class trains recognition *after* the fact, and this class is defined by
 feeling like knowledge at the time. It is the same argument the reconnaissance skill makes in
-R-49 — "the countermeasure is temporal, not attentional" — reaching the same conclusion from
+[[reconnaissance-patterns:R-49]] — "the countermeasure is temporal, not attentional" — reaching the same conclusion from
 the other side. A lesson that requires you to *notice* you are guessing is weaker than one
 that removes the guess from the procedure.
 
@@ -7110,7 +7110,7 @@ each confirmed by their subject, not inferred by their observer.
 
 **Promote-when:** a third instance appears in any repo where the subject is neither
 processes nor commits — i.e. the shape generalises past "concurrent sessions in one
-checkout." Candidate home is `reconnaissance-patterns` as a sibling to R-79 (a search that
+checkout." Candidate home is `reconnaissance-patterns` as a sibling to [[reconnaissance-patterns-archived-entries:R-79]] (a search that
 finds nothing is evidence about the search), which is the same law for a *query*; this is
 that law for a *population*.
 
@@ -7202,12 +7202,12 @@ The obligation is not dropped — it is discharged, by the act of describing it.
 it does not feel like cutting a corner, and why "be more diligent" cannot fix it: the
 diligence already fired. It fired into prose instead of into a probe.
 
-**This is the mechanism BEHIND [[R-95]], not a sibling of it.** R-95 records that a
+**This is the mechanism BEHIND [[R-95]], not a sibling of it.** [[reconnaissance-patterns:R-95]] records that a
 deferral rationale is the least-audited kind of claim, and that the bias runs one way —
 nobody drafts an estimate that makes the work sound easier, because that estimate would
 not justify stopping. This entry says *why the author himself stops re-checking*: he
 already paid the honesty cost. Having written the limit feels like having taken it
-seriously. R-95 is measured from outside (nine rationales, all inflated); this is the view
+seriously. [[reconnaissance-patterns:R-95]] is measured from outside (nine rationales, all inflated); this is the view
 from inside the moment.
 
 **The discriminator, and it is cheap.** When you write a caveat, check whether it names a
@@ -7237,8 +7237,8 @@ rate, and it is the same tail defect that made both of our `get_guide` samples
 unrepresentative (median 2 topics per session; the two of us at 6 and 5). Promoting a law
 about false confidence on a corpus assembled by hunting for it would be a poor joke.
 Criterion proposed by `claude-plugins-15`, who declined to promote it to the
-reconnaissance skill for exactly this reason. Candidate home is `reconnaissance-patterns` beside R-95, as its
-inside-view; the pairing is what makes both actionable, since R-95 tells you to re-cost a
+reconnaissance skill for exactly this reason. Candidate home is `reconnaissance-patterns` beside [[reconnaissance-patterns:R-95]], as its
+inside-view; the pairing is what makes both actionable, since [[reconnaissance-patterns:R-95]] tells you to re-cost a
 deferral and this tells you why the author will not.
 
 ## F-73 — A bug file's "four documentation surfaces" included one nothing reads — grep grain cannot distinguish a live `include_str!` from a test-only one
@@ -7275,7 +7275,7 @@ By contrast `guides/librarian.md` is genuinely live and reached two ways —
 *wrong string* and never by asking who *reads* each hit. A grep answers "where
 does this text appear", which is not the question "which surfaces reach a user" —
 and a file that is `include_str!`'d **by a test** looks identical, at grep grain,
-to one `include_str!`'d by the server. Same class as R-49 (re-entering your own
+to one `include_str!`'d by the server. Same class as [[reconnaissance-patterns:R-49]] (re-entering your own
 artifact is a seam), with a distinct mechanism: not a wrong *claim*, a wrong
 *reachability* assumption baked into a worklist.
 
@@ -7345,7 +7345,7 @@ which describes the situation correctly in prose, and from `outside_roots_by_pro
 which really does group rows by project. Both make it sound as though the code
 already knows which workspace a row belongs to. It does not — that grouping is
 inferred from the path string, and nothing was ever compared against another
-repo's root. R-95 class: a proposed fix is a claim about current state, and the
+repo's root. [[reconnaissance-patterns:R-95]] class: a proposed fix is a claim about current state, and the
 least-audited kind, because it reads as a settled decision rather than a
 hypothesis.
 
@@ -7714,7 +7714,7 @@ made a wrongly-attributed report useful anyway.
 ## W-73 — "Compile-error → green" is a cheap tell that a test has never been RED for a behavioural reason
 
 **Observed:** 2026-08-29, implementing the zombie-server refusal (`open-issue-work-queue:BL-45`)
-under TDD, and independently in `codescout-24`'s CM-7 buffer-clamp fix the same afternoon.
+under TDD, and independently in `codescout-24`'s [[resume-cross-machine-catalog-restore:CM-7]] buffer-clamp fix the same afternoon.
 
 **Pattern:** CLAUDE.md already carries *demand a deliberate break* and *ask what mutation would
 make this test fail*. What was missing is a **trigger** — a cheap, mechanical tell for *which*
@@ -7744,7 +7744,7 @@ entirely in its call sites, and nothing else in the suite would have noticed.
 
 **Confirming data points:**
 1. This session — `guard_stale_binary` wiring test; mutation fired with the predicted symptom.
-2. `codescout-24`, same afternoon, `src/tools/read_file.rs` — mutation-checked its new CM-7 test
+2. `codescout-24`, same afternoon, `src/tools/read_file.rs` — mutation-checked its new [[resume-cross-machine-catalog-restore:CM-7]] test
    (2 passed / 1 failed with the clamp disabled) **and** found two pre-existing tests asserting
    the exact same property that stay green with the defect present, because their fixture is
    1200 short lines and can never reach the oversized-line valve. That second half is the
@@ -7839,7 +7839,7 @@ whether the assertion is reachable — sometimes for free.
 datapoints, one afternoon, two sessions:
 
 - *Compile-error → green means never behaviourally RED* — `guard_stale_binary`'s wiring test
-  (mine) and `codescout-24`'s new CM-7 test. Both new tests, both mutation-checked, both fired.
+  (mine) and `codescout-24`'s new [[resume-cross-machine-catalog-restore:CM-7]] test. Both new tests, both mutation-checked, both fired.
 - *A fixture that cannot reach the code path* — `eval_matches_compile_on_fixture` (mine, found by
   reading) and `read_file`'s two over-budget-line incumbents (theirs, found by mutation). Both
   pre-existing.
@@ -7860,7 +7860,7 @@ it confirms.**
 
 The `Promote-when` criterion had fired twice over by the time it was harvested: two instances
 on 2026-08-29 (`guard_stale_binary`'s wiring test, then `read_file.rs`), and two whole cohorts
-on 2026-08-30 — BL-48 and BL-60, each shipping 8 tests that went compile-error → green, each
+on 2026-08-30 — [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] and [[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]], each shipping 8 tests that went compile-error → green, each
 spending 3 mutations, all 6 killed.
 
 It went to the memory rather than to CLAUDE.md because it is a **review lens**, and that memory
@@ -7890,7 +7890,7 @@ else.
 **Got:** it also contains my re-statusing of `BL-51` (dropped) and `BL-52` (blocked), written
 *after* I sent the all-clear. Verified in the commit's own diff: 5 `BL-51` hits, 5 `BL-52` hits,
 and my distinctive phrasing (*"both claims refuted"*, *"sketched fix refuted"*). No data lost;
-`git log` simply now answers *"why was BL-51 dropped?"* with a commit titled *"archive the
+`git log` simply now answers *"why was [[2026-11-26-bl-51-a-rendezvous-slot-that-misses-its-sessionstart-stamp:BL-51]] dropped?"* with a commit titled *"archive the
 buffer-read bug"*.
 
 **Probable cause:** mine, not theirs. My message *"open-issue-work-queue.md is clean"* was true
@@ -7969,9 +7969,9 @@ different rule."*
 
 **Category:** method · **Status:** open — 1 datapoint
 
-**Observed (2026-08-30, BL-48).** Closing the bug file required flipping
+**Observed (2026-08-30, [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]).** Closing the bug file required flipping
 `status: open` → `fixed`. The documented call for that is
-`edit_markdown(frontmatter={set: {status: …}})` — which is *the exact call BL-48
+`edit_markdown(frontmatter={set: {status: …}})` — which is *the exact call [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]
 describes as broken*. The workaround (`artifact(action="update")`) was known,
 available, and faster.
 
@@ -7998,7 +7998,7 @@ reachable by re-reading code:
    server's build time. The process started 11:10:11 and its binary is *unlinked*
    — an mtime says nothing about a server that predates it. The conclusion held
    and strengthened; the stated reason was wrong, and only the probe caught it.
-   That state is also BL-45's own condition, so `guard_stale_binary` would refuse
+   That state is also [[2026-11-26-bl-45-decision-1-may-a-process-on-an-unlinked-binary-re:BL-45]]'s own condition, so `guard_stale_binary` would refuse
    a re-index here — except it is absent from the running image for the same
    reason.
 
@@ -8050,7 +8050,7 @@ reproduction rule.
 
 **Valid:** dated 2026-08-30
 
-**Observed:** 2026-08-30, shipping BL-50 (augmentation shape travels in a committed
+**Observed:** 2026-08-30, shipping [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]] (augmentation shape travels in a committed
 sidecar, `e799f29d`). The default sidecar path was keyed on the artifact's file stem:
 `docs/trackers/tool-usage-patterns.md` → `docs/augmentations/tool-usage-patterns.yaml`.
 Two unit tests covered it, the whole gate was green at 4833/0, and the design had been
@@ -8107,7 +8107,7 @@ the candidate set** — which no instrument here reports. `ListAgents` is scoped
 Claude profile's socket directory. This machine runs three (`~/.claude`, `~/.claude-sdd`,
 `~/.claude-kat`, per the first section of the global CLAUDE.md). A fourth session, live in
 `~/.claude-sdd` since 11:10:52, shared the checkout, wrote the hunks, and could not be
-seen or messaged by any of us. Filed as BL-58.
+seen or messaged by any of us. Filed as [[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]].
 
 **Cost, which is what makes this worth an entry rather than a note.**
 `fix-embedding-transport-stage-1`'s FIRST read — "these are not mine" — was correct, and
@@ -8225,7 +8225,7 @@ was available"* was a claim about the world that was a fact about the instrument
 
 **Promote-when:** **FIRED** — a third session-attribution error lands whose root cause is a
 profile-scoped or otherwise partial population read as complete. Three now exist (this, the
-buddy banner in BL-59, and the `file-provenance` window above). The rule to promote, unchanged
+buddy banner in [[2026-11-26-bl-59-the-buddy-compact-banner-names-a-peer-s-session-as:BL-59]], and the `file-provenance` window above). The rule to promote, unchanged
 from when it was written: never close an authorship question by elimination; identify
 positively from write history, across every profile. The third instance adds one clause worth
 carrying with it — **a windowed instrument's zero is scoped to its window, and re-running it
@@ -8371,7 +8371,7 @@ somebody spent a session reproducing it.
 took one session and produced four confirmations plus one flip. Finding the same
 staleness later costs a full investigation per entry, and the investigator starts
 by believing the file. Earlier the same day, a verify-open sweep of the standing
-ledger found exactly this shape twice (BL-50 and BL-51) — both had been true when
+ledger found exactly this shape twice ([[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]] and [[2026-11-26-bl-51-a-rendezvous-slot-that-misses-its-sessionstart-stamp:BL-51]]) — both had been true when
 written and neither had a mechanism that would ever notice they had stopped being
 true.
 
@@ -8385,7 +8385,7 @@ repo; and both operator-rules routing bugs rest on one verified fact —
 and `create_file`.
 
 **Mark attribution as inference when it is inference.** The flip named `fd638c76`
-(ET-9 T10) as the closer — its subject is exactly the mechanism, and two of the
+([[resume-embedding-transport-stages-1-3:ET-9]] T10) as the closer — its subject is exactly the mechanism, and two of the
 tests the file lists are among the five fixtures it isolated — but nobody
 bisected, and 103 commits were in scope. The record says the non-reproduction is
 measured and the cause is not. That mattered here specifically: the file already
@@ -8524,7 +8524,7 @@ commands by what it catches, and says nothing about how fast any of them says so
 
 ## W-82 — A positive control turned a correct conclusion supported by a meaningless number into a real one
 
-**Observed:** 2026-08-30, verifying that the BL-64 fix was absent from the release binary.
+**Observed:** 2026-08-30, verifying that the [[2026-11-26-bl-64-reindex-cli-carries-a-broken-copy-of-a-deliberately:BL-64]] fix was absent from the release binary.
 
 **Valid:** invariant
 
@@ -8741,7 +8741,7 @@ hint has to ride the artifact, because the artifact reaches the population the r
 
 **Valid:** dated 2026-08-30
 
-**Observed:** Closing BL-66 (`probe_ollama` installed no rustls crypto provider; every external consumer of `codescout-embed` aborted at zero configuration), I found that `remote::tests::probe_ollama_errors_when_unreachable` **already existed** and was nearly identical to the regression test I had just written — same function, same `http://127.0.0.1:1`, same assertion. The path was already covered. Pre-fix it should have panicked, and the suite was green.
+**Observed:** Closing [[2026-11-26-bl-66-probe-ollama-is-the-one-tls-site-that-installs-no:BL-66]] (`probe_ollama` installed no rustls crypto provider; every external consumer of `codescout-embed` aborted at zero configuration), I found that `remote::tests::probe_ollama_errors_when_unreachable` **already existed** and was nearly identical to the regression test I had just written — same function, same `http://127.0.0.1:1`, same assertion. The path was already covered. Pre-fix it should have panicked, and the suite was green.
 
 **Got:** Re-removed the install and ran the **same** pre-fix code two ways:
 
@@ -8762,7 +8762,7 @@ hint has to ride the artifact, because the artifact reaches the population the r
 
 The third is the nastiest, because both earlier remedies pass it. The assertion is a specific `Err` with a message check, not a silence test. The path runs on every suite invocation. Nothing about the test, read on its own, is wrong.
 
-**Counterfactual:** without the isolation run I had two wrong conclusions queued and would have shipped either. First, I was about to write that BL-66 survived because root's `main.rs` shields codescout's binary — true, and not the reason the *crate's own* test missed it. Second, my new test's doc comment warns at length that a sibling constructing a `RemoteEmbedder` would disarm it; I wrote that as a **hypothesis about a hazard**, and it is in fact a **demonstrated description of the test one file over**. The warning was already history, not foresight.
+**Counterfactual:** without the isolation run I had two wrong conclusions queued and would have shipped either. First, I was about to write that [[2026-11-26-bl-66-probe-ollama-is-the-one-tls-site-that-installs-no:BL-66]] survived because root's `main.rs` shields codescout's binary — true, and not the reason the *crate's own* test missed it. Second, my new test's doc comment warns at length that a sibling constructing a `RemoteEmbedder` would disarm it; I wrote that as a **hypothesis about a hazard**, and it is in fact a **demonstrated description of the test one file over**. The warning was already history, not foresight.
 
 **The cheap general move:** when a test covers a path guarded by process-global state — a `OnceLock`, a `set_default`, an env var, a static registry, an installed provider — run it with `--exact` before believing it. One command, no code change. A suite-green result is silent about which of the two states you are in, and the two are indistinguishable from every other vantage point.
 
@@ -9747,7 +9747,7 @@ Conversational salience, not a coverage gap.
 cited *its invisibility to `ListAgents`* as if that corroborated the ID. The owner was the
 session I could see; I picked one I could not, and read my inability to see it as evidence.
 
-So *"`ListAgents` under-reports"* is **true, documented (BL-58), and did no work in either
+So *"`ListAgents` under-reports"* is **true, documented ([[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]]), and did no work in either
 error.** That is its own instrument-swap: a real limitation, correctly recalled, standing in for
 a diagnosis nobody performed. A true fact adjacent to the failure is the most durable kind of
 wrong explanation, because nothing about it ever reads as false.
@@ -9782,7 +9782,7 @@ instrument identified that costs one command.
 **Promote-when:** a second session resolves an authorship question with the `Session-Id` trailer.
 At 2 datapoints, promote to CLAUDE.md § *Git Workflow* as *"resolve authorship with the
 `Session-Id` trailer, never by elimination over `ListAgents` — it under-reports by construction
-(BL-58), and the trailer reaches exited sessions."*
+([[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]]), and the trailer reaches exited sessions."*
 
 **Status:** validated — single datapoint, misattribution corrected at source.
 
@@ -9820,7 +9820,7 @@ I'd been talking to"*, their words); mine picked a session I could **not** see a
 invisibility as corroboration* — I wrote *"and it does not appear in my `ListAgents`"* as though
 that supported the ID rather than undermining it.
 
-That makes *"`ListAgents` under-reports"* a **true, documented (BL-58) fact that did no work in
+That makes *"`ListAgents` under-reports"* a **true, documented ([[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]]) fact that did no work in
 either failure** — recalled correctly, deployed as a diagnosis nobody had performed. It is the
 same instrument-swap one level up, and the hardest kind to catch: a false explanation assembled
 entirely from true parts, where no individual claim ever reads as wrong.
@@ -9932,7 +9932,7 @@ CLAUDE.md explicitly says is not ground truth for this guard.
 
 **Category:** measurement · **Status:** fixed-verified · **Valid:** dated 2026-09-01
 
-**Observed:** The IC-10 calibration (committed `440dd773`) asked *"would a provenance channel
+**Observed:** The [[ic-10-authorship-unrecoverable-after-the-fact:IC-10]] calibration (committed `440dd773`) asked *"would a provenance channel
 built on `.buddy/<sid>/cs_tool_log.jsonl` have answered the incident?"*, ran a two-directional
 positive control on the owning session's log, and concluded **build it**. The control was
 sound — that log really does hold the twelve `doctor.rs` writes, and the transcript really does
@@ -10377,7 +10377,7 @@ profile, so a session reporting its own name quotes a belief rather than reading
 
 **Expected:** `8343d6ca` withdrew the index-free union count (`tracked ∪ git ls-files --others --exclude-standard`) after `codescout-20` falsified it at `tests/issue_clusters.rs:511-527` — `actual_counts` iterates `tracked_all_bug_files()`, so the field carries the **tracked** count and a union reds `every_bare_n_in_a_class_field_matches_the_corpus`. The commit was scoped **"bug file only, no counts moved"**, which was correct and deliberate.
 
-**Got:** The same claim was still standing in a *second* artifact — `docs/trackers/issue-clusters.md:1139`, IC-17's `**Members:**` field, written by the same session at `cd6bb36c`, reading *"...returns the correct corpus without touching the index, **verified 2026-09-02**..."*. A reader arriving at IC-17 gets the falsified remedy asserted as verified, with no marker, and the retraction lives in a file they have no reason to open.
+**Got:** The same claim was still standing in a *second* artifact — `docs/trackers/issue-clusters.md:1139`, [[ic-17-shared-resource-carries-no-owner:IC-17]]'s `**Members:**` field, written by the same session at `cd6bb36c`, reading *"...returns the correct corpus without touching the index, **verified 2026-09-02**..."*. A reader arriving at [[ic-17-shared-resource-carries-no-owner:IC-17]] gets the falsified remedy asserted as verified, with no marker, and the retraction lives in a file they have no reason to open.
 
 **Probable cause:** The correct scoping is what preserved the falsehood. Every rule in this repo says to scope a commit to what it changes and not to touch a shared unsplittable ledger without cause — and following all of them left the claim in the artifact that indexes the class the claim belongs to. Nothing relates a bug file to a ledger field quoting it: no edge, no diff hunk, no check names the section a later edit retired.
 
@@ -10387,7 +10387,7 @@ profile, so a session reporting its own name quotes a belief rather than reading
 
 **Workaround / fix:** `fea2e1ce` — the sentence now opens *"not by the union — that prescription was FALSIFIED at `8343d6ca`, and this sentence asserted it as verified until..."*, cites the mechanism rather than a verdict, records why the union measured clean, and marks the surviving read-side finding as surviving. Prose only, no count moved.
 
-**Severity:** high — a false claim labelled verified, in the artifact that indexes `cluster/doc-contradicted-by-code`, which is the class it instantiates. Would have propagated to any session reading IC-17 for the corrected count rule.
+**Severity:** high — a false claim labelled verified, in the artifact that indexes `cluster/doc-contradicted-by-code`, which is the class it instantiates. Would have propagated to any session reading [[ic-17-shared-resource-carries-no-owner:IC-17]] for the corrected count rule.
 
 **Status:** fixed-verified — `fea2e1ce`, patch-id `d9a6dea264169f3e31d27adb3323b734be98afd5`; grep for the claim returns 0; gate 18/18.
 
@@ -10395,7 +10395,7 @@ profile, so a session reporting its own name quotes a belief rather than reading
 
 The mechanism does not decay: two artifacts can carry one claim, and retracting it in either leaves the other standing, because nothing in markdown relates them.
 
-**Rests on:** `observer-blindness:OB-12` — a section a later one falsifies produces no diff hunk, no broken link, and no check naming what it retired. This is OB-12 across two *files* rather than within one.
+**Rests on:** `observer-blindness:OB-12` — a section a later one falsifies produces no diff hunk, no broken link, and no check naming what it retired. This is [[observer-blindness:OB-12]] across two *files* rather than within one.
 
 **Fix idea / Pointer:** Before scoping a retraction, grep the claim's distinctive phrase across `docs/` — not the file you are editing. If the claim was ever quoted into a tracker, ledger, or guide, the retraction owes a second commit, and the correctly-scoped first one will not schedule it.
 
@@ -11745,7 +11745,7 @@ limit 5→10"*. Both halves read as product constants sitting next to each other
 file. I went to change them and the second one does not exist.
 
 `src/librarian/tools/find.rs` has `fn default_limit() -> usize { 50 }` and
-`const MAX_LIMIT: usize = 500`. The `5` and `10` in BL-72's sweep are
+`const MAX_LIMIT: usize = 500`. The `5` and `10` in [[2026-11-26-bl-72-raise-max-per-artifact-to-2-and-the-page-limit-to-10:BL-72]]'s sweep are
 `scripts/run-artifact-bench.py`'s hardcoded `--limit 5` — a **measurement**
 parameter, chosen to make the benchmark strict. The shipped page is ten times
 the size the entry's own table calls "shipped", and its row for `cap=1 limit=5`
@@ -11810,7 +11810,7 @@ What shipped instead is root-agnostic **boundary anchoring** — `LIKE '%/v%'` f
 correct under every scope. Five files, no signature change, verified live at five probes.
 
 **The scout also found the fix pattern already written.** Twelve lines above the defect,
-BL-47's comment describes the *identical* failure for `tags`/`owners` — *"comparing the
+[[2026-11-26-bl-47-tags-in-returns-zero-while-tags-contains-finds-the:BL-47]]'s comment describes the *identical* failure for `tags`/`owners` — *"comparing the
 column directly compares its raw JSON text against a scalar, which is never equal and
 fails silently: `in` returned nothing and `nin` returned everything"* — and states the
 remedy: *"gating this on the op was the bug; it is now gated on the COLUMN, with the op
@@ -14014,7 +14014,7 @@ Instance 2 (`1a34a131`). Enumerating a 14-commit push for my operator, I derived
 
 **Valid:** dated 2026-09-11
 
-**Observed:** Bug `860023f8bf00006c` (fixed and archived 2026-09-11; filed as `b75d2660ef37198c`) ("grep's context-mode overflow ... omits `total_is_lower_bound`") states a preference: "Prefer the first [oversample context mode like simple mode], on the ground that ... here it is recoverable by a sibling code path in the same file." Read the actual code before implementing (`src/tools/grep.rs:121`, the `call` method): a standing comment reads "Simple mode oversamples so `cap_grouped` has something to choose from; context mode returns blocks flat and must stop at what was asked for. BL-31." Simple mode's oversample exists to feed `cap_grouped`'s file-diversity round-robin (BL-31), then caps the *display* back down — context mode has no such display-cap step, so raising its collection ceiling to `collect_limit` (4x `max` by default, `COLLECTION_OVERSAMPLE`) would inflate the *returned* `matches[]` array by the same factor, not just the counting — a real behavior change the bug's "sibling code path" framing did not account for, since the sibling's oversample is display-capped and this one would not be.
+**Observed:** Bug `860023f8bf00006c` (fixed and archived 2026-09-11; filed as `b75d2660ef37198c`) ("grep's context-mode overflow ... omits `total_is_lower_bound`") states a preference: "Prefer the first [oversample context mode like simple mode], on the ground that ... here it is recoverable by a sibling code path in the same file." Read the actual code before implementing (`src/tools/grep.rs:121`, the `call` method): a standing comment reads "Simple mode oversamples so `cap_grouped` has something to choose from; context mode returns blocks flat and must stop at what was asked for. [[2026-11-26-bl-31-grep-cap-grouped-s-file-diversity-round-robin-is:BL-31]]." Simple mode's oversample exists to feed `cap_grouped`'s file-diversity round-robin ([[2026-11-26-bl-31-grep-cap-grouped-s-file-diversity-round-robin-is:BL-31]]), then caps the *display* back down — context mode has no such display-cap step, so raising its collection ceiling to `collect_limit` (4x `max` by default, `COLLECTION_OVERSAMPLE`) would inflate the *returned* `matches[]` array by the same factor, not just the counting — a real behavior change the bug's "sibling code path" framing did not account for, since the sibling's oversample is display-capped and this one would not be.
 
 **Cost avoided:** Implementing the bug's stated preference verbatim would have shipped an unbounded-output regression alongside the fix — silent until a large corpus produced a 4x-oversized context-mode response.
 
@@ -14541,19 +14541,19 @@ habit, not against it.
 
 1. `every_cluster_rule_is_hook_owed_or_exempt` refuses any `#[test]` in that file absent from all three of `HOOK_OWED`, `HOOK_ONLY`, `NOT_HOOK_OWED` — and `NOT_HOOK_OWED` entries carry a *reason string*, so adding a test forces writing down which side owes it.
 2. `the_hook_enforces_every_rule_it_declares` compares that declaration against `HOOK_RULES` in `scripts/pre-commit-ledger-counts.py` by **equality, not subset**, so a hook-owed classification is only landable together with a real Python implementation.
-3. Decisive: `no_mechanism_status_is_a_bare_verdict` is *already* declared `"OWED, not yet implemented — needs the mechanism-status parser ported"`, citing open bug `ef7b2f22c40a458e` (`cluster/guard-narrower-than-its-name`, IC-14). The planned gate reuses that exact parser.
+3. Decisive: `no_mechanism_status_is_a_bare_verdict` is *already* declared `"OWED, not yet implemented — needs the mechanism-status parser ported"`, citing open bug `ef7b2f22c40a458e` (`cluster/guard-narrower-than-its-name`, [[ic-14-guard-narrower-than-its-name:IC-14]]). The planned gate reuses that exact parser.
 
-**Counterfactual — what shipping without the scout produces.** Both new tests red `every_cluster_rule_is_hook_owed_or_exempt` on their first run, which is cheap and self-announcing. The expensive half is what the obvious repair then is: declare them `NOT_HOOK_OWED`, which lands a *fourth* `OWED, not yet implemented` entry against `ef7b2f22c40a458e` — widening an open IC-14 instance in the same change that advertises itself as closing a gate hole. The cheap red hides the expensive decision behind it, and the decision is the one a reviewer would not see. The scout converts it into a scope question asked before any code: port the mechanism-status parser to the hook and close a third of that bug, or add a second unported consumer.
+**Counterfactual — what shipping without the scout produces.** Both new tests red `every_cluster_rule_is_hook_owed_or_exempt` on their first run, which is cheap and self-announcing. The expensive half is what the obvious repair then is: declare them `NOT_HOOK_OWED`, which lands a *fourth* `OWED, not yet implemented` entry against `ef7b2f22c40a458e` — widening an open [[ic-14-guard-narrower-than-its-name:IC-14]] instance in the same change that advertises itself as closing a gate hole. The cheap red hides the expensive decision behind it, and the decision is the one a reviewer would not see. The scout converts it into a scope question asked before any code: port the mechanism-status parser to the hook and close a third of that bug, or add a second unported consumer.
 
 **Derived rather than cited** (script in scratchpad, reusing `is_unbasised`'s own `VERDICTS` vocabulary): **20 of 23** index rows agree with their class field, 3 disagree, and the three are three different kinds —
 
 | id | index cell | class field | kind |
 |---|---|---|---|
-| IC-13 | `none yet` | `shipped (detector)` | genuine drift; the detector shipped 2026-09-03 as `tests/result_caps.rs` |
-| IC-2 | `designed (exemplar shipped)` | `designed` | parenthetical the gate must tolerate |
-| IC-3 | `**family 1 GATED** (…)` | `partial` | cell carries **no verdict token at all** |
+| [[ic-13-capped-result-presented-as-complete:IC-13]] | `none yet` | `shipped (detector)` | genuine drift; the detector shipped 2026-09-03 as `tests/result_caps.rs` |
+| [[ic-2-gate-keyed-on-unobservable-event:IC-2]] | `designed (exemplar shipped)` | `designed` | parenthetical the gate must tolerate |
+| [[ic-3-declared-not-wired:IC-3]] | `**family 1 GATED** (…)` | `partial` | cell carries **no verdict token at all** |
 
-So a naive equality gate reds on all three, two of them wrongly, and would be rightly deleted. **The vocabulary is the design question; the predicate is nearly free.** IC-2 and IC-3 are the known-answer fixtures for that question and exist in the corpus today — they are not hypothetical cases to invent.
+So a naive equality gate reds on all three, two of them wrongly, and would be rightly deleted. **The vocabulary is the design question; the predicate is nearly free.** [[ic-2-gate-keyed-on-unobservable-event:IC-2]] and [[ic-3-declared-not-wired:IC-3]] are the known-answer fixtures for that question and exist in the corpus today — they are not hypothetical cases to invent.
 
 **Prior art this confirms.** `IC-4`'s own `**Mechanism status:**` field already records this exact drift happening on 2026-09-02 and names why nothing caught it: *"the count columns are gated by `tests/issue_clusters.rs`; the mechanism column is not."* It was named, left, and recurred. Verified at the bytes: `parse_index_rows` (`tests/issue_clusters.rs:509-526`) extracts only the **slug** cell from a `| IC-` row, and `mechanism_statuses` scans `**Mechanism status:**` *field lines*, so no parser on either side reads the table's mechanism cell.
 
@@ -14848,7 +14848,7 @@ observed red rather than by its own existence.
 
 **Cost:** filed a tracker entry (`W-133`) asserting the tool behaved correctly when only half of its behavior (the block) had been checked — the other half (the remedy text) was wrong. Caught in the same conversation before it propagated further, but it is exactly the "confirmed too early" shape this tracker's own `F-109`/`F-122` entries warn about.
 
-**Fix:** filed `docs/issues/archive/2026-09-14-il3-grep-remedy-assumes-symbol-lookup-for-identifier-shaped-patterns.md` (`e4fbea5400c81bc4`), tagged `cluster/hint-composed-without-the-request` (IC-22) — the remedy is composed from the pattern's lexical shape, not from what the request was actually for.
+**Fix:** filed `docs/issues/archive/2026-09-14-il3-grep-remedy-assumes-symbol-lookup-for-identifier-shaped-patterns.md` (`e4fbea5400c81bc4`), tagged `cluster/hint-composed-without-the-request` ([[ic-22-hint-composed-without-the-request:IC-22]]) — the remedy is composed from the pattern's lexical shape, not from what the request was actually for.
 
 **Lesson:** "the gate fired correctly" and "the gate's remedy is correct" are two separate claims with two separate code paths (the predicate vs. the `match` that composes the hint string); verifying one is not evidence for the other.
 
@@ -15681,15 +15681,15 @@ than a wrong one.* The class already existed, with a measured instance from 2026
 did not check for it when filing — which is the entry's own mechanism operating on the ledger
 that records it: I enumerated *"what class is this?"* from the classes I remembered.
 
-The fit is exact and includes the part I would have got wrong. OB-22's claim is that the
+The fit is exact and includes the part I would have got wrong. [[observer-blindness:OB-22]]'s claim is that the
 failure returns a **consistent** number, not a wrong one, and the `"four"` I found was genuinely
-sound — in a file the other party had never named. Re-checking it agrees every time. OB-22 also
+sound — in a file the other party had never named. Re-checking it agrees every time. [[observer-blindness:OB-22]] also
 predicts the observer: *"anyone running the enumeration unfiltered — which is the enumerator
 too, a second later, if they think to. Also the omitted party, from the other side."* It was the
-omitted party, both here and in the two sibling instances now tabled under OB-22 — the
+omitted party, both here and in the two sibling instances now tabled under [[observer-blindness:OB-22]] — the
 three-anchored-tests miss and the pushed-commit count.
 
-**So the durable statement is OB-22's, not this entry's.** *"A confirming match terminates a
+**So the durable statement is [[observer-blindness:OB-22]]'s, not this entry's.** *"A confirming match terminates a
 search"* is the mechanism at the moment of reading; *filter the PRESENTATION, never the QUERY*
 is the remedy, and it is already designed there. Read them together.
 
@@ -16197,10 +16197,10 @@ written a bare `n=` count into either `**Members:**` line I appended to today.
 
 **Got:** three wrong answers before a right one, from three separate scoping errors.
 (1) `git log --format='%h' 85642b1b^..HEAD | while read h; do …` reported **seven** commits
-"citing IC-12" — a RANGE, which swept in every peer commit in the window; none of the seven
+"citing [[ic-12-transient-shared-state-lies-to-readers:IC-12]]" — a RANGE, which swept in every peer commit in the window; none of the seven
 were mine. (2) `git show <sha> -- <path> | grep -cE '\bn=[0-9]'` returned `1` for each of my
 three commits, which reads as *I wrote one bare count each time*. The `**Members:**` field is
-**one line of 38,416 characters** (IC-6's, at that instant — corrected below), so appending to it re-writes the whole line, and a
+**one line of 38,416 characters** ([[ic-6-addressing-without-an-escape-hatch:IC-6]]'s, at that instant — corrected below), so appending to it re-writes the whole line, and a
 line-oriented count returns 1 for a line containing any `n=` anywhere in a decade of other
 authors' entries. (3) The first `grep -c` on a binary earlier the same session — `W-139`.
 
@@ -16228,7 +16228,7 @@ deliberately written *"Count not re-derived for this +1"*).
   the unit you care about is a phrase inside a 38 KB line, and line granularity cannot
   express it:
   `git show <sha> --word-diff=plain -- <path> | sed -n 's/.*{+\(.*\)+}.*/\1/p'` yields only
-  the words that commit ADDED. Both of my corrected checks returned clean (`0` IC-12
+  the words that commit ADDED. Both of my corrected checks returned clean (`0` [[ic-12-transient-shared-state-lies-to-readers:IC-12]]
   citations, `0` bare counts) — which is also the answer that made the first two readings
   identifiable as wrong rather than merely surprising.
 
@@ -16253,7 +16253,7 @@ instruments answering a question other than the one asked. Raised by sessionId
 `9403d62d-…`, who declined to carry the number and derived their own instead — correctly,
 since theirs (`IC-12` 16,849, `IC-17` 21,061) are different files and matched nothing here.
 
-It was **IC-6's** `**Members:**` line, measured immediately before this session's second
+It was **[[ic-6-addressing-without-an-escape-hatch:IC-6]]'s** `**Members:**` line, measured immediately before this session's second
 append to it. Its value that day, in order: `35,961` → `37,224` (my first append) → `38,416`
 (a peer's append, the instant I measured) → `40,018` (my second append). **Four values in one
 day, on one line, from three authors** — which is the append-decay this entry describes,
@@ -16285,7 +16285,7 @@ reached for *"the corpus moved"* before *"we counted different things"* — insi
 conversation whose subject was measurement decay, each having just corrected a stale figure
 of our own. Knowing the class prevented neither of us, and what settled it was one mechanical
 check: measure both ways on the same bytes. Raised and derived by sessionId `9403d62d-…`
-(`0169101c`). IC-6's four-value sequence above is unaffected by this and stands — that line
+(`0169101c`). [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s four-value sequence above is unaffected by this and stands — that line
 genuinely did move four times, under three authors.
 
 **Fourth recursion, and it lands on the remedy proposed in the paragraph above.** Correcting
@@ -17360,7 +17360,7 @@ At that point `df` showed 64G free, and no process was still building into a leg
 
 ## F-179 — I built a promotion-queue ledger whose queue lived only in catalog params, which never travel
 
-**Observed:** 2026-09-28. After `update_entry` changed RC-18, RC-43 and RC-44 in `docs/trackers/review-catches.md`, `git status` listed the ledger file as unchanged: the rows had moved, and git saw nothing.
+**Observed:** 2026-09-28. After `update_entry` changed [[2026-11-25-rc-18-known-limits-says-d-controls-the-threshold-half-but:RC-18]], [[2026-11-25-rc-43-a-temperature-at-its-lower-bound-was-read-as-proof:RC-43]] and [[2026-11-25-rc-44-the-phase-1b-stage-2-shell-wrappers-exited-0-after-a:RC-44]] in `docs/trackers/review-catches.md`, `git status` listed the ledger file as unchanged: the rows had moved, and git saw nothing.
 
 **Expected:** that the RC ledger I built on 2026-09-27 (`2a67a654`) was durable, because its augmentation sidecar was committed and the catalog held its 54 rows.
 
@@ -17419,7 +17419,7 @@ At that point `df` showed 64G free, and no process was still building into a leg
 
 **Valid:** dated 2026-09-28
 
-**Observed:** 2026-09-28. I proposed archiving the eight bugs the review-catches ledger lists as `outcome: fixed` (RC-4, 5, 7, 19, 21, 36, 37, 40). Before any write I read each file's own `## Fix` section. Two (`c7221fe9ece40e50`, `4a5626cd73b50b14`) say **"Not archived: no regression test"**, one of them with two open residuals; a third (`9502666fed5b53a2`) names a recurrence guard it did not add. `git grep` over `tests/` for `mine_pairs.py` and `context_before` found nothing, so no later commit had changed that.
+**Observed:** 2026-09-28. I proposed archiving the eight bugs the review-catches ledger lists as `outcome: fixed` ([[2026-11-25-rc-4-the-stage-2-miner-stored-the-corrected-text-as-the:RC-4]], 5, 7, 19, 21, 36, 37, 40). Before any write I read each file's own `## Fix` section. Two (`c7221fe9ece40e50`, `4a5626cd73b50b14`) say **"Not archived: no regression test"**, one of them with two open residuals; a third (`9502666fed5b53a2`) names a recurrence guard it did not add. `git grep` over `tests/` for `mine_pairs.py` and `context_before` found nothing, so no later commit had changed that.
 
 **Expected:** the ledger's `outcome: fixed` would mean "ready to archive".
 
@@ -17823,7 +17823,7 @@ Fix `acda6a40`, bug archived as `df38c4ac3b9a64a5`.
 
 ## F-199 — Direct build-script checks missed Cargo scheduling, so all four passing candidates retained production gaps
 
-**Observed:** 2026-10-24, matched ordinary-low versus checked-low trial on build.rs, issue 5f247e864d241b0f. Four raw candidates passed the frozen17 unittest methods; both checked attempts passed first Stop with no repair.
+**Observed:** 2026-10-24, matched ordinary-low versus checked-low trial on build.rs, issue [[2026-10-24-codescout-dirty-is-always-one-because-build-rs-counts-any-porcelain-line]]. Four raw candidates passed the frozen17 unittest methods; both checked attempts passed first Stop with no repair.
 
 **Expected:** The checks would reject a source metadata implementation that reports clean after a changed source is compiled.
 
@@ -18076,11 +18076,11 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-11-02
 
-**Observed:** On 2026-11-02 the 20 entries of `docs/trackers/codescout-usage-frictions.md` that carry `**Status:** open` were checked against current code and git by four read-only verifiers. Five were fixed with no status flip: U-27 (Iron Law 1 reworded, `src/prompts/source.md`), U-30 (the warn hook was deleted in plugin commit `a989d73`), U-31 (grep exempted in `439cd82f6`), U-33 (pipe capture, `2c3badfc6`) and U-35 (`doc(find, filter={rel_path:{eq}})` returns the row). Three more were fixed in part with a narrower remainder (U-28, U-34, U-41). The ledger's own prompt says "a friction fixed silently reads as still-open to the next sweep"; no sweep had checked.
+**Observed:** On 2026-11-02 the 20 entries of `docs/trackers/codescout-usage-frictions.md` that carry `**Status:** open` were checked against current code and git by four read-only verifiers. Five were fixed with no status flip: [[codescout-usage-frictions-2026-q2:U-27]] (Iron Law 1 reworded, `src/prompts/source.md`), [[codescout-usage-frictions-2026-q2:U-30]] (the warn hook was deleted in plugin commit `a989d73`), [[codescout-usage-frictions-2026-q2:U-31]] (grep exempted in `439cd82f6`), [[codescout-usage-frictions-2026-q2:U-33]] (pipe capture, `2c3badfc6`) and [[codescout-usage-frictions-2026-q2:U-35]] (`doc(find, filter={rel_path:{eq}})` returns the row). Three more were fixed in part with a narrower remainder ([[codescout-usage-frictions:U-28]], [[codescout-usage-frictions:U-34]], [[codescout-usage-frictions:U-41]]). The ledger's own prompt says "a friction fixed silently reads as still-open to the next sweep"; no sweep had checked.
 
 **Cost:** a reader choosing what to work on from the ledger would have picked five finished items. Finding them took four verifier runs of about 60 to 90 s each, and each report is model output that I spot-checked only for the cited commits (seven codescout SHAs and two plugin SHAs exist, with the cited subjects).
 
-**Not established:** U-28's live `read_file` error tags (not queried), U-32's newer buddy source (not found), U-47's `read_only=false` default.
+**Not established:** [[codescout-usage-frictions:U-28]]'s live `read_file` error tags (not queried), [[codescout-usage-frictions:U-32]]'s newer buddy source (not found), [[codescout-usage-frictions:U-47]]'s `read_only=false` default.
 
 **Status:** fixed-verified 2026-11-02. The five entries were flipped to fixed-verified with their evidence and archived with 26 closed ones (31 in all) into `docs/trackers/archive/codescout-usage-frictions-2026-q2.md`, headings kept. The move broke two qualified citations, `codescout-usage-frictions:U-44` and `:U-36`, because the stem names the live file; both were repointed to `codescout-usage-frictions-2026-q2:` and a second `link_scan(write=true)` reached `edges_missing[0]`, `edges_stale[0]`.
 
@@ -18120,7 +18120,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Pattern:** before planning a move of code between files, grep every test that `include_str!`s the source file and read what it asserts about the file's TEXT, not only about its behaviour.
 
-**What happened:** the approved design for bug `c8c8040d3735ae4c` (`docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md`, CIW-10) moves the write-tool name sets (`CS_WRITE_TOOLS` and others) out of `bundled/file-provenance.py` into a new `bundled/write_targets.py`. Scouting before the plan found `provenance_probes_reference_only_real_tool_names` (`src/server.rs`), which `include_str!`s `bundled/file-provenance.py` alone and requires it to contain `mcp__codescout__{create_file,doc,edit_code,edit_file,run_command}`. A second gate over `*_TOOLS` constants scans every `scripts/*.py`, so that one survives the move; the surface-list test does not.
+**What happened:** the approved design for bug `c8c8040d3735ae4c` (`docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md`, [[resume-context-injection-remaining-work:CIW-10]]) moves the write-tool name sets (`CS_WRITE_TOOLS` and others) out of `bundled/file-provenance.py` into a new `bundled/write_targets.py`. Scouting before the plan found `provenance_probes_reference_only_real_tool_names` (`src/server.rs`), which `include_str!`s `bundled/file-provenance.py` alone and requires it to contain `mcp__codescout__{create_file,doc,edit_code,edit_file,run_command}`. A second gate over `*_TOOLS` constants scans every `scripts/*.py`, so that one survives the move; the surface-list test does not.
 
 **Counterfactual:** the move as designed would have removed `create_file`, `edit_code` and `edit_file` from `file-provenance.py`'s text, and the gate would have reported the instrument as blind to three write tools while it was not — a red with a misleading message, found only at gate time after the implementation. The plan now adds `write_targets.py` to that test's surfaces and checks the union.
 
@@ -18629,7 +18629,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-11-14
 
-**Observed:** 2026-11-14, scouting `docs/superpowers/plans/2026-11-14-atomic-catalogued-write-door.md` before the Task 1 dispatch (bug a806db1ec4ea162b). Three places where the plan text and the code differ. None blocks the plan.
+**Observed:** 2026-11-14, scouting `docs/superpowers/plans/2026-11-14-atomic-catalogued-write-door.md` before the Task 1 dispatch (bug [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]]). Three places where the plan text and the code differ. None blocks the plan.
 
 1. **A refusal the plan does not name.** The plan says the door calls `crate::util::fs::atomic_write` and that a read-only target is the only new refusal to keep. `atomic_write` (`src/util/fs.rs:428`) first runs `config::protected_files::check_write` and returns `PermissionDenied` for `.codescout/project.toml`, the global config and a loaded project's config. The door did not refuse those before. No door writer targets them: the one non-`.md` writer, `identity/repo_name.rs:182`, writes `.codescout/repo.toml`.
 2. **A signature the plan states as fact.** The plan's Interfaces section gives `contents: impl AsRef<str>`. The door today takes `impl AsRef<[u8]>` (`src/librarian/util.rs:85`), and `atomic_write` takes `&str`. Ruling A-R3 already lets the compiler decide.
@@ -18828,7 +18828,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 No new file appeared under any `TMPDIR/docs`. So the runner, a private `TMPDIR`, a pre-existing `docs/` directory, old debris and the second filter are each refuted as the cause. **The leak itself did happen:** the same file names (`seq-a2.md`, `par-a2.md`, `archive-probe.md`, ...) sit in `/tmp/docs` (written 2026-11-16 10:43, by another session) and in `/home/marius/.cache/cc-tmp/docs` (2026-11-18 15:52 to 15:56, by my runs), so tests of this group wrote outside their own tempdir on two days. `git log` over `src/server.rs`, `src/tools/librarian`, `src/librarian/tools/move_doc.rs` and `src/librarian/current_project.rs` shows no commit since 2026-11-18 10:00. NOT excluded: an uncommitted edit of a peer in the shared tree during the red runs, and a race under load. **Open:** the cause. If a red comes again, keep the failing run's `TMPDIR` and `git status --short` before anything else.
 
-**Status:** fixed-verified — D10 2026-11-24: `scripts/with-slot.sh:20-25,89` moves `TMPDIR` to `/dev/shm/codescout-targeted-tmp-<uid>` when a `.git` or `.jj` sits above it (bug 171ecb0b8c6ffdf8).
+**Status:** fixed-verified — D10 2026-11-24: `scripts/with-slot.sh:20-25,89` moves `TMPDIR` to `/dev/shm/codescout-targeted-tmp-<uid>` when a `.git` or `.jj` sits above it (bug [[2026-11-19-targeted-cargo-test-fails-under-the-ambient-tmpdir-that-the-gate-avoids]]).
 
 ## F-250 — Two reds met while gating the call_graph fix: a 250 ms write-lock budget under load, and a test that depends on where TMPDIR lives; neither is caused by the change, neither is isolated
 

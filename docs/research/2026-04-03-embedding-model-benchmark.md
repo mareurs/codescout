@@ -204,7 +204,7 @@ Requires understanding design decisions, consistency invariants, and cross-modul
 - **Expected files:**
   - `src/tools/markdown.rs` (compute_section_end)
   - `src/tools/file_summary.rs` (parse_all_headings)
-  - `docs/archive/old-trackers/TODO-tool-misbehaviors.md` (BUG-035)
+  - `docs/archive/old-trackers/TODO-tool-misbehaviors.md` ([[2026-03-to-2026-04-tool-misbehaviors:BUG-035]])
 
 #### TC-19: Activation wiring
 - **Query:** `relationship between project activation, LSP server lifecycle, and tool context wiring`
@@ -246,7 +246,7 @@ Requires understanding design decisions, consistency invariants, and cross-modul
 | 04 | 2 | workflow-and-config.md #1+#2, output-buffers.md #4, workflow.rs #10. shell-integration.md missed |
 | 05 | 3 | output.rs #6+#8, PROGRESSIVE_DISC.md #2+#4. Strong across code + docs |
 | 06 | 1 | ARCHITECTURE.md #1 (Usage Recorder section), FEATURES.md #2, traceability-design #6. usage/db.rs missed |
-| 07 | 2 | document-section-editing.md #1, file_summary.rs #6, BUG-035 #8, markdown.rs #9 |
+| 07 | 2 | document-section-editing.md #1, file_summary.rs #6, [[2026-03-to-2026-04-tool-misbehaviors:BUG-035]] #8, markdown.rs #9 |
 | 08 | 2 | embed/index.rs #3+#5+#6+#7 (dimension check code), embed/mod.rs #4. schema.rs missed |
 | 09 | 2 | path_security.rs #1+#2+#3+#8 (dominates). command.rs missed |
 | 10 | 1 | research-progressive-disclosure #1, PROGRESSIVE_DISC.md #2+#3. output.rs and server_instructions.md missed |
@@ -257,7 +257,7 @@ Requires understanding design decisions, consistency invariants, and cross-modul
 | 15 | 2 | vec0-migration.md #1+#2+#3+#4 (perfect!), embed/index.rs #5+#6+#7+#8+#9. embed/mod.rs missed |
 | 16 | 0 | No expected source files. Docs about semantic search dominate. search.rs, embed/index.rs both missed |
 | 17 | 2 | routing-plugin.md #5+#10, companion-plugin.md #8, CLAUDE.md #7, agents/claude-code.md #3 |
-| 18 | 3 | All 3: markdown.rs #3+#8+#10, file_summary.rs #5 (parse_all_headings_skips_code_blocks), BUG-035 #2+#4 |
+| 18 | 3 | All 3: markdown.rs #3+#8+#10, file_summary.rs #5 (parse_all_headings_skips_code_blocks), [[2026-03-to-2026-04-tool-misbehaviors:BUG-035]] #2+#4 |
 | 19 | 1 | lsp/manager.rs #8+#10, tools/mod.rs #9 (ToolContext). agent.rs and server.rs missed |
 | 20 | 1 | CLAUDE.md #1+#4 (Prompt Surface Consistency!), api-naming #3, onboarding-versioning #5+#7. All 3 actual files missed |
 
@@ -287,7 +287,7 @@ Requires understanding design decisions, consistency invariants, and cross-modul
 | 04 | 2 | workflow.rs (RunCommand) #3+#4, shell-integration.md #2. output-buffers missed |
 | 05 | 3 | output.rs dominates (3 hits), PROGRESSIVE_DISCOVERABILITY.md #10 |
 | 06 | 1 | traceability design doc #6, but usage/db.rs and usage/mod.rs missed entirely |
-| 07 | 2 | markdown.rs #1+#5, BUG-035 #6, file_summary.rs missed |
+| 07 | 2 | markdown.rs #1+#5, [[2026-03-to-2026-04-tool-misbehaviors:BUG-035]] #6, file_summary.rs missed |
 | 08 | 2 | embed/index.rs #1 (model mismatch test), config docs #2+#3. schema.rs missed |
 | 09 | 2 | path_security.rs dominates top 5 (3 hits). command.rs missed |
 | 10 | 3 | Overflow hint pattern #1, PROGRESSIVE_DISC.md #2, output.rs #6, output-modes.md #5 |
@@ -298,7 +298,7 @@ Requires understanding design decisions, consistency invariants, and cross-modul
 | 15 | 2 | embed/index.rs #8 (dimension check code), vec0-migration.md #7. embed/mod.rs missed |
 | 16 | 0 | No source files. All docs/concept pages about semantic search. search.rs totally missed |
 | 17 | 3 | routing-plugin.md #1, companion-plugin.md #5, CLAUDE.md #2 |
-| 18 | 2 | file_summary.rs #1+#3+#4+#5+#6+#10 (parse_all_headings tests/impl). markdown.rs #2. BUG-035 missed |
+| 18 | 2 | file_summary.rs #1+#3+#4+#5+#6+#10 (parse_all_headings tests/impl). markdown.rs #2. [[2026-03-to-2026-04-tool-misbehaviors:BUG-035]] missed |
 | 19 | 0 | No expected source files. Got workspace.rs, config.rs instead of agent.rs/server.rs |
 | 20 | 1 | Prompt Surface docs dominate but the 3 actual files (server_instructions.md, onboarding_prompt.md, workflow.rs) all missed |
 
@@ -338,7 +338,7 @@ Requires understanding design decisions, consistency invariants, and cross-modul
 | 15 | 1 | embed/index.rs #10 (vec0 migration test). vec0-migration docs dominate (#1-#7) |
 | 16 | 0 | No source files. All docs about semantic search |
 | 17 | 3 | companion-plugin.md #1, routing-plugin.md #5+#7+#9, agents/claude-code.md #4 |
-| 18 | 3 | All 3: file_summary.rs #3+#4+#5 (parse_all_headings), markdown.rs #9, BUG-035 #2 |
+| 18 | 3 | All 3: file_summary.rs #3+#4+#5 (parse_all_headings), markdown.rs #9, [[2026-03-to-2026-04-tool-misbehaviors:BUG-035]] #2 |
 | 19 | 0 | No expected source files. workspace-multi-project design dominates |
 | 20 | 1 | CLAUDE.md #1 (Prompt Surface Consistency). All 3 actual files missed |
 

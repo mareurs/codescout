@@ -14,12 +14,12 @@ tags:
 
 **Goal:** Make tracker *entries* (not just files) first-class, globally addressable
 graph nodes, and let `append_entry` record `cites` edges **at write time** — closing
-TMR-1 and TMR-7 of the tracker-management redesign
+[[tracker-management-redesign-2026-11-24:TMR-1]] and [[tracker-management-redesign-2026-11-24:TMR-7]] of the tracker-management redesign
 (`docs/trackers/archive/tracker-management-redesign-2026-11-24.md`, id `f9c453cf21b1d8f9`).
 
 **Traceability:**
-- **TMR-1** — "Entries, not files, are the graph nodes, with globally unique entry IDs."
-- **TMR-7** — "Edges captured at write time (append_entry accepts cites); scanner
+- **[[tracker-management-redesign-2026-11-24:TMR-1]]** — "Entries, not files, are the graph nodes, with globally unique entry IDs."
+- **[[tracker-management-redesign-2026-11-24:TMR-7]]** — "Edges captured at write time (append_entry accepts cites); scanner
   derivation demoted to repair/backfill only."
 
 **Motivation (from the 2026-07-17 survey):** `link_scan` over 821 artifacts produced

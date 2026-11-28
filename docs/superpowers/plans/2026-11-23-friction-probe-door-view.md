@@ -19,7 +19,7 @@ title: 'Friction probe door view: implementation plan'
 
 ## Global Constraints
 
-- `--rows mcp` is the default and its output (text and `--json`) stays byte-identical to today's: the TU-7 calibration (`--calibrate`) must still pass.
+- `--rows mcp` is the default and its output (text and `--json`) stays byte-identical to today's: the [[2026-08-15-tool-usage-investigation:TU-7]] calibration (`--calibrate`) must still pass.
 - The probe opens the database read-only (`mode=ro`) and writes nothing.
 - A class comes from the exit code only: `exit code 2` is `refusal`; any other exit, or an error with no prefix, is `failure`; a success row is `ok`. `NOT DONE` text is never a marker.
 - A row with no `started_at` is never nested. Identical intervals are not nested.

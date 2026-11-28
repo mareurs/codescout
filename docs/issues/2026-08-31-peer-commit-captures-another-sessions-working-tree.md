@@ -94,7 +94,7 @@ need different fixes, which is why they are separate records.
 The file you are reading was captured by the mechanism it describes, ~4 minutes after
 being written. This session staged it path-scoped and ran
 `git commit -F … -- <that one path>`. Git answered **`nothing to commit, working tree
-clean`**: the peer's next commit, `9741e418` (*"close BL-50 — the zero that could not
+clean`**: the peer's next commit, `9741e418` (*"close [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]] — the zero that could not
 answer the question it was asked"*), had already taken it.
 
 So the count for one session is **three** — the work-queue repair, `HY-23`, and this bug
@@ -171,15 +171,15 @@ so no hook fires here at all.
 
 2026-08-31 23:53, commit `e0525462`. Same file as Instance 4 (`docs/trackers/issue-clusters.md`),
 opposite role: this time the session writing about the mechanism was the **captured** party, not
-the capturing one. Five edits — IC-4's routing adjudication, IC-7's `two of three` → `two of four`,
-IC-9's `Mechanism status` correction and field-block reorder, the Index's `Six` → `Eight of
+the capturing one. Five edits — [[ic-4-config-propagation-is-additive:IC-4]]'s routing adjudication, [[ic-7-lazy-warmup-bills-the-first-caller:IC-7]]'s `two of three` → `two of four`,
+[[ic-9-assertion-satisfiable-by-accident:IC-9]]'s `Mechanism status` correction and field-block reorder, the Index's `Six` → `Eight of
 eleven`, and two Index preamble notes — all landed inside a commit whose subject and 30-line body
-are **entirely** about IC-6's promotion to `CLAUDE.md` and name none of them.
+are **entirely** about [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s promotion to `CLAUDE.md` and name none of them.
 
 Verified rather than inferred: each of the six changed strings is present in `HEAD` exactly once
 (`git show HEAD:docs/trackers/issue-clusters.md | grep -c`), and `git log -S'passes admission
-test; hook owed'` returns `e0525462` — the IC-6 commit — as the sole introducing commit for an
-IC-4 adjudication. Nothing was lost; the record is simply wrong about who did what and why.
+test; hook owed'` returns `e0525462` — the [[ic-6-addressing-without-an-escape-hatch:IC-6]] commit — as the sole introducing commit for an
+[[ic-4-config-propagation-is-additive:IC-4]] adjudication. Nothing was lost; the record is simply wrong about who did what and why.
 
 **What this instance adds is the failure of the remaining non-worktree remedy.** Two minutes
 before the commit, the captured session sent the capturing session a `SendMessage` naming every
@@ -204,7 +204,7 @@ shared checkout is unrecoverable after the fact*) applying to verification rathe
 authorship. A gate claim would need the tree hash it ran against to be checkable at all.
 
 **This instance was itself captured, two minutes after being written** — into `3a5aec7a`, whose
-subject is the remedy withdrawal and which does not mention it. Milder than the IC-6 capture
+subject is the remedy withdrawal and which does not mention it. Milder than the [[ic-6-addressing-without-an-escape-hatch:IC-6]] capture
 because it is at least the same file on the same subject, but the same defect: `git log -S'the
 captured side'` attributes Instance 5 to a commit about something else. Recorded here rather
 than as Instance 6 because the count is no longer the interesting variable — **on a contended
@@ -333,7 +333,7 @@ Two things that window taught, neither of which is "commit faster":
   property this ledger is about — but do not cite this bullet for the mechanism; cite that file.
 ## Instance 7 — 2026-09-02, the capture took the entry ABOUT this bug, mid-protocol, and a new detector found it
 
-**Capturing commit:** `5c353d8f` (session `f13f8169`, 17:11:13) — *"docs(clusters,trackers): retag the peer-serve notice bug to IC-22, and record what the retag teaches"*.
+**Capturing commit:** `5c353d8f` (session `f13f8169`, 17:11:13) — *"docs(clusters,trackers): retag the peer-serve notice bug to [[ic-22-hint-composed-without-the-request:IC-22]], and record what the retag teaches"*.
 **Captured from:** session `ffb95976`.
 **Content:** the whole of `bug-fix-session-log:W-99` in `docs/trackers/archive/bug-fix-session-log.md` — 35 added lines plus one deletion (`entry_high_water_W: 98` → `99`). That commit added **no** entry of its own to that file and no index rows, so its entire change to that path was another session's work.
 
@@ -505,7 +505,7 @@ Their note on why nobody reaches for it is the actionable half, and is now fixed
 
 ## Instance 9 — 2026-09-04, both halves taken together, and the captured side got a free detector
 
-`f35591b7` (*"docs(trackers): BL-72 done and measured; F-115 records the axis/constant name
+`f35591b7` (*"docs(trackers): [[2026-11-26-bl-72-raise-max-per-artifact-to-2-and-the-page-limit-to-10:BL-72]] done and measured; [[bug-fix-session-log:F-115]] records the axis/constant name
 collision"*, `Session-Id: ffb95976-dc89-4cca-87aa-c026544faf2f`) captured `F-114` and `W-104` from
 `docs/trackers/archive/bug-fix-session-log.md` — two entry sections, two index rows and the
 `entry_high_water_F`/`_W` frontmatter bump — written minutes earlier by session
@@ -801,7 +801,7 @@ only dangerous while undocumented.
 
 ## Remedy (2) is a capture vector too — third falsification, and the shipped gate cannot see this one
 
-2026-09-01, commit `1b40dabd` (*DC-4 — four deferral rationales outlived the counts beneath
+2026-09-01, commit `1b40dabd` (*[[2026-11-25-dc-4-four-ic-n-deferral-rationales-kept-their-verdicts-after:DC-4]] — four deferral rationales outlived the counts beneath
 them*). It carries this session's `OB-6` promotion in full — 31 lines of `observer-blindness.md`
 and 20 of `issue-clusters.md`, verified by three distinct marker strings each present exactly
 once in the commit — under a subject about neither.
@@ -1030,7 +1030,7 @@ is recorded here because it falsifies a check a reader of this section would pla
 for *instead of* the stat comparison, believing it more precise.
 
 **What happened.** Session `c2a08c22` verified `git diff -- docs/trackers/archive/bug-fix-session-log.md`
-in its own call: **23 insertions / 3 deletions**, its own W-91 correction and nothing else. Ran
+in its own call: **23 insertions / 3 deletions**, its own [[bug-fix-session-log:W-91]] correction and nothing else. Ran
 `git add <that one path> && git commit -- <that one path>` roughly 30 seconds later. Peer
 `codescout-e6` wrote `F-93` into the same file inside that gap. The commit landed **66
 insertions / 4 deletions**, carrying that entry and the `entry_high_water_F: 93` frontmatter
@@ -1131,7 +1131,7 @@ over a live append-only transcript`, and **1** against `## F-92`. It fires only 
 already known and never on what is arriving, so it could not have fired in the direction that
 mattered — at any time, on any content, no matter how long the window.
 
-This is `reconnaissance-patterns` R-5's shape (a check whose predicate is derived from the thing
+This is `reconnaissance-patterns` [[reconnaissance-patterns-archived-entries:R-5]]'s shape (a check whose predicate is derived from the thing
 it judges, so it cannot fail) meeting the negative-search law (a predicate written from memory
 fails silently while the instrument answers in its own terms). What makes it worth recording
 here rather than there is the **ranking inversion**:
@@ -1158,7 +1158,7 @@ one got half the picture — the prediction without its instance, or the instanc
 reason no gate caught it.
 
 Re-measured here independently rather than taken from the section above, and it agrees:
-`0c32bb85`'s subject is *"W-91 cited the wrong law"*, its diff adds `## F-93`, and its message
+`0c32bb85`'s subject is *"[[bug-fix-session-log:W-91]] cited the wrong law"*, its diff adds `## F-93`, and its message
 contains **0 of 6** markers of `F-93`'s content (`F-93`, `append-only`, `Write 8`, `187`,
 `doctor.rs`, `false within the hour`). A first pass reported **1**, which was the pattern `80`
 matching the SHA `800f1dec` inside the message — a loose predicate matching something its own
@@ -1241,7 +1241,7 @@ measured cost of having added the instrument late.
 **Capturing commit:** `7bd4e268` *"docs(issues): a wrong confirmation is not a
 denominator, it is a foreclosure"*, sessionId `59112612-5fc8-4b31-8c8c-e19220d99eac`
 (`fix-push-guard-predicate`, pid 1399082, `.claude`). Content intact — verified in HEAD as
-38 body sections / 38 index rows, with the A-37 row and A-12's `Follow-up CLOSED` both
+38 body sections / 38 index rows, with the [[2026-11-25-a-37-cap-10-s-practice-rule-v3-multi-turn-and-trace-scored:A-37]] row and [[2026-11-25-a-12-get-guide-bodies-agent-agnostic-cut-one-api-fix-shipped:A-12]]'s `Follow-up CLOSED` both
 present — so this is misattribution, not loss. Not repaired, per § *Candidate remedies* and
 the sequence's own step 6; reported to the capturing session instead.
 

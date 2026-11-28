@@ -126,7 +126,7 @@ query-prefix defect. Reaching it needs `CodeDenseAdapter`, the sanctioned bridge
 `CodeEmbedder` deliberately does not have `DenseEmbedder` as a supertrait.
 
 Fixing the **default** as well as the seam is the belt-and-braces version: have the
-librarian construct through a builder that applies the ET-9 D1 mapping rather than calling
+librarian construct through a builder that applies the [[resume-embedding-transport-stages-1-3:ET-9]] D1 mapping rather than calling
 `create_embedder_with_config` directly, so a future caller of the wrong seam is harmless.
 One of the two is sufficient to stop the prefix; both are wanted, because the class here
 is that either alone leaves the other still loaded.

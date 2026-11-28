@@ -100,7 +100,7 @@ which asked the DUPLICATES-or-CONVERGES question at every write-then-commit site
 | `update_entry` resync | file → catalog | converges (re-renders one row) |
 | `event_create` | file → tx | converges — the file write is a fixed field value; the event's ULID never reaches the file |
 | `link` (supersedes) | file → catalog | converges — same idempotent frontmatter write |
-| `create` | **catalog → file** | immune by inversion, deliberately (BUG-058), with a trigger-based regression test |
+| `create` | **catalog → file** | immune by inversion, deliberately ([[todo-tool-misbehaviors:BUG-058]]), with a trigger-based regression test |
 | `delete` | file → catalog | converges — a missing file is tolerated so the row still drops, and it is tested |
 | `augment` sidecar | catalog → file | reported accurately; the error names both facts unprompted |
 | **`mv`** | **rename → catalog** | **refused, with a remedy that deletes the artifact** |

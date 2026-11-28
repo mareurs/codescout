@@ -35,7 +35,7 @@ The observed CLI failure, duplicate-path refusal and zero-line read are retained
 
 ## Root cause
 
-Confirmed 2026-11-04 by reading `src/librarian/tools/create.rs` `call` and by a failing test. `create` writes the catalog row first (`upsert_and_mint_slug`, then the augmentation row), on purpose: BUG-058 moved the disk write after all catalog writes so a failed upsert would leave no orphan file. The disk write that follows is `std::fs::create_dir_all` then `std::fs::write`, and its error was returned with `?` and nothing else. `fs::write` opens with truncation and writes afterwards, so a write error after the open (a full disk, a quota) leaves an empty or partial file, and the row already in the catalog stays. The next create of the path is then refused as "path exists". That is the state the record observed. The cause of the original failure (quota exhaustion, per the compiler experiment's output) was not recovered; the child's stderr was never kept.
+Confirmed 2026-11-04 by reading `src/librarian/tools/create.rs` `call` and by a failing test. `create` writes the catalog row first (`upsert_and_mint_slug`, then the augmentation row), on purpose: [[todo-tool-misbehaviors:BUG-058]] moved the disk write after all catalog writes so a failed upsert would leave no orphan file. The disk write that follows is `std::fs::create_dir_all` then `std::fs::write`, and its error was returned with `?` and nothing else. `fs::write` opens with truncation and writes afterwards, so a write error after the open (a full disk, a quota) leaves an empty or partial file, and the row already in the catalog stays. The next create of the path is then refused as "path exists". That is the state the record observed. The cause of the original failure (quota exhaustion, per the compiler experiment's output) was not recovered; the child's stderr was never kept.
 
 ## Evidence
 
@@ -69,5 +69,5 @@ Gate: `PYTHON_LIGHT=0 ./scripts/gate.sh` in a detached worktree at `b0fa1d5aa` e
 
 ## References
 
-- [Earlier inverse orphan-file case](archive/2026-05-09-artifact-create-orphan-file.md)
+- [[2026-05-09-artifact-create-orphan-file|Earlier inverse orphan-file case]]
 - The compiler experiment's evidence for the original failure exists only on the research branches (commit `6b70fbb1b`).

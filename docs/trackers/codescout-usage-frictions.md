@@ -26,7 +26,7 @@ quarterly archive pass; a fix verified on `experiments` is terminal. The active
 list keeps the open items. See
 [`docs/trackers/archive/archive-cadence-policy-2026-11-24.md`](archive/archive-cadence-policy-2026-11-24.md).
 
-**Archived to 2026 Q2:** U-1, U-2, U-3, U-4, U-5, U-6, U-7, U-8, U-9, U-10, U-11, U-14, U-15, U-16, U-17, U-19, U-20, U-21, U-22, U-23, U-24, U-25, U-26, U-27, U-30, U-31, U-33, U-35, U-36, U-39, U-42, U-43, U-44, U-45, in
+**Archived to 2026 Q2:** [[codescout-usage-frictions-2026-q2:U-1]], [[codescout-usage-frictions-2026-q2:U-2]], [[codescout-usage-frictions-2026-q2:U-3]], [[codescout-usage-frictions-2026-q2:U-4]], [[codescout-usage-frictions-2026-q2:U-5]], [[codescout-usage-frictions-2026-q2:U-6]], [[codescout-usage-frictions-2026-q2:U-7]], [[codescout-usage-frictions-2026-q2:U-8]], [[codescout-usage-frictions-2026-q2:U-9]], [[codescout-usage-frictions-2026-q2:U-10]], [[codescout-usage-frictions-2026-q2:U-11]], [[codescout-usage-frictions-2026-q2:U-14]], [[codescout-usage-frictions-2026-q2:U-15]], [[codescout-usage-frictions-2026-q2:U-16]], [[codescout-usage-frictions-2026-q2:U-17]], [[codescout-usage-frictions-2026-q2:U-19]], [[codescout-usage-frictions-2026-q2:U-20]], [[codescout-usage-frictions-2026-q2:U-21]], [[codescout-usage-frictions-2026-q2:U-22]], [[codescout-usage-frictions-2026-q2:U-23]], [[codescout-usage-frictions-2026-q2:U-24]], [[codescout-usage-frictions-2026-q2:U-25]], [[codescout-usage-frictions-2026-q2:U-26]], [[codescout-usage-frictions-2026-q2:U-27]], [[codescout-usage-frictions-2026-q2:U-30]], [[codescout-usage-frictions-2026-q2:U-31]], [[codescout-usage-frictions-2026-q2:U-33]], [[codescout-usage-frictions-2026-q2:U-35]], [[codescout-usage-frictions-2026-q2:U-36]], [[codescout-usage-frictions-2026-q2:U-39]], [[codescout-usage-frictions-2026-q2:U-42]], [[codescout-usage-frictions-2026-q2:U-43]], [[codescout-usage-frictions-2026-q2:U-44]], [[codescout-usage-frictions-2026-q2:U-45]], in
 [`archive/codescout-usage-frictions-2026-q2.md`](archive/codescout-usage-frictions-2026-q2.md).
 
 ---
@@ -40,7 +40,7 @@ list keeps the open items. See
 
 **Should have called:** debatable — slash commands trade lazy-load (Skill tool) for "always visible". For a *frequently invoked* skill like reconnaissance during a multi-task session, inline-paste is the right call (the body is referenced repeatedly). For a one-shot acknowledgment without follow-up scout work, lazy-load wins.
 
-**Whistle delivered:** yes (chat U-9 → this tracker entry).
+**Whistle delivered:** yes (chat [[codescout-usage-frictions-2026-q2:U-9]] → this tracker entry).
 
 **Recurrence:** 1st.
 
@@ -59,7 +59,7 @@ list keeps the open items. See
 
 **Should have called:** by design — re-anchoring prevents style drift mid-session, especially under voice stacking (currently three layers in this session: Pika voice + Caveman + Explanatory output style). Listed only as a surface to be aware of when designing future hooks; the design tradeoff is "always anchored" vs "per-turn token cost".
 
-**Whistle delivered:** yes (chat U-10 → this tracker entry).
+**Whistle delivered:** yes (chat [[codescout-usage-frictions-2026-q2:U-10]] → this tracker entry).
 
 **Recurrence:** every turn (by design).
 
@@ -77,8 +77,8 @@ Bound: continued from compacted cs-hint tracker session earlier the same day.
 
 **Iron Law / pattern:** Mixed — Iron Law 1 (grep on source files) and Iron Law 3
 (piped unbounded `run_command` output). Both caught by codescout-companion
-PreToolUse hook in **deny mode**. Earlier U-3 (2026-05-18) was the warn-mode
-baseline that promoted H-1 to deny; this is the first multi-strike post-deny
+PreToolUse hook in **deny mode**. Earlier [[codescout-usage-frictions-2026-q2:U-3]] (2026-05-18) was the warn-mode
+baseline that promoted [[codescout-usage-hookify:H-1]] to deny; this is the first multi-strike post-deny
 data point.
 
 **Confirming data:** four strikes in a single session, all hook-blocked
@@ -98,11 +98,11 @@ and rerouted within the same turn:
 
 **Severity:** low — hook denied all 4 before any context cost. Each
 recovery added one round-trip (~5-15s wall-clock). No cumulative drift
-this session, in contrast to U-3's warn-mode 9-strike cost.
+this session, in contrast to [[codescout-usage-frictions-2026-q2:U-3]]'s warn-mode 9-strike cost.
 
 **Status:** open — the deny-mode substrate works as designed (zero
 context bloat), but the reflex itself did not extinguish across 5+ days
-since U-3. Habit persists; only the consequence changed.
+since [[codescout-usage-frictions-2026-q2:U-3]]. Habit persists; only the consequence changed.
 
 **Diagnosis (introspection):**
 
@@ -110,10 +110,10 @@ since U-3. Habit persists; only the consequence changed.
   workflows. `grep -r` is a single token in mental shorthand for
   "search the tree"; codescout's `grep(pattern)` requires unpacking
   that into a tool-name. Under load (long investigation, many files to
-  search), the unpack step gets skipped. Same root cause as U-3's
+  search), the unpack step gets skipped. Same root cause as [[codescout-usage-frictions-2026-q2:U-3]]'s
   "single round-trip" instinct, but the failure mode is *tool selection*,
   not output bounding.
-- **Slips 3 and 4** (pipe to head/tail): exactly U-3's pattern, still
+- **Slips 3 and 4** (pipe to head/tail): exactly [[codescout-usage-frictions-2026-q2:U-3]]'s pattern, still
   active. Knowing the buffer exists doesn't override the reflex of
   bounding output at emission time. Tail-on-buffer requires two thoughts
   ("run bare" → "tail the buffer") where pipe-tail requires one ("just
@@ -260,7 +260,7 @@ existing symbol — which only makes sense once you already know the answer.
 **Fix idea:** either drop `anchor` from the schema, or make `insert`'s `symbol`
 description read "the EXISTING symbol to insert relative to". A one-line hint on the
 `missing 'symbol'` error ("for action=insert, `symbol` is the anchor") would have cost
-zero round-trips. Kin U-26 (action grammar learned via sequential errors).
+zero round-trips. Kin [[codescout-usage-frictions-2026-q2:U-26]] (action grammar learned via sequential errors).
 
 **Status:** open, mostly fixed (checked 2026-11-02: schema and refusal read, tool not called). `anchor` is gone from the `edit_code` input schema, and the `missing 'symbol'` refusal now carries a hint with an example. Still open: the `symbol` description says only "Symbol name-path" and never says that for `insert` it is the EXISTING anchor, so the misread is still possible.
 
@@ -394,12 +394,12 @@ your string is corrupt. The signal exists and says nothing to the reader.
 newlines against a scratch `.md` outside the project. It succeeded and replaced both
 lines, refuting H1. Filing H1 as a tool bug would have been a false report against a tool
 that behaved correctly; the probe cost two calls and one scratch file, deleted after. See
-R-101 for the general form — name what the rival hypothesis predicts before recording a
+[[reconnaissance-patterns:R-101]] for the general form — name what the rival hypothesis predicts before recording a
 verdict.
 
 **Fix idea.** Make `no_close` self-describing instead of a raw tier name: when the miss is
 `no_close` **and** the `old_string` spans more than one line, say which of the two causes
-is likelier and name both. Exactly the shape of U-39 one tool over — the zero was right,
+is likelier and name both. Exactly the shape of [[codescout-usage-frictions-2026-q2:U-39]] one tool over — the zero was right,
 the silence about *why* was the defect.
 
 **Also observed in the same act.** `append_entry`'s `next_step` said the heading must be
@@ -472,19 +472,19 @@ had behaved correctly.
 ---
 ### U-48 — I tripped IL3 three times in the session whose subject matter was IL3
 
-**Observed:** 2026-08-18, in a session that fixed the IL3 warn-hook (U-44), rewrote the IL3 row in `docs/architecture/companion-plugin.md`, and put the rule into two guides. Three of my own calls were refused by that same gate: `cargo clippy ... 2>&1 | tail -5`, `git -C <repo> check-ignore -v <paths> 2>&1 | head`, and `cargo rb 2>&1 | tail -3`.
+**Observed:** 2026-08-18, in a session that fixed the IL3 warn-hook ([[codescout-usage-frictions-2026-q2:U-44]]), rewrote the IL3 row in `docs/architecture/companion-plugin.md`, and put the rule into two guides. Three of my own calls were refused by that same gate: `cargo clippy ... 2>&1 | tail -5`, `git -C <repo> check-ignore -v <paths> 2>&1 | head`, and `cargo rb 2>&1 | tail -3`.
 
 **Got:** all three are **true positives**. The gate was right every time, the rule was in context every time, and I had just finished writing prose about it.
 
-**Why this is a friction entry and not a confession.** It is a field replication of A-24 on a sample of one agent: A-24 measured immediate compliance at 96% against **per-session repeat of 47% for `il3_pipe` and 71% for `il1`** — agents obey every refusal and still cannot predict the next one, because the message teaches the CALL and not the PREDICATE. My three slips are that shape exactly. Each refusal was obeyed correctly and immediately; none made the next pipe predictable.
+**Why this is a friction entry and not a confession.** It is a field replication of [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]] on a sample of one agent: [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]] measured immediate compliance at 96% against **per-session repeat of 47% for `il3_pipe` and 71% for `il1`** — agents obey every refusal and still cannot predict the next one, because the message teaches the CALL and not the PREDICATE. My three slips are that shape exactly. Each refusal was obeyed correctly and immediately; none made the next pipe predictable.
 
 The three share a form worth naming: **each was a convenience trim appended to a long-output build or git command** (`| tail -3`, `| head`) reached for to keep the response small — the exact habit `@cmd_*` buffers exist to replace. Knowing the rule as prose is evidently a different representation from applying it while composing a command.
 
 **Cost:** three wasted round-trips and no wrong output, since IL3 denies rather than warns. The evidential cost is larger: an agent that has just authored the rule is not a clean subject for judging whether the rule is learnable, so my own compliance is not evidence about the surface.
 
-**Fix idea:** none for the gate — it works. This belongs with A-24's finding that the refusal should name the predicate, not just the call. Worth citing there as the n=1 in-the-wild replication.
+**Fix idea:** none for the gate — it works. This belongs with [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]]'s finding that the refusal should name the predicate, not just the call. Worth citing there as the n=1 in-the-wild replication.
 
-**Status:** open — evidence for A-24, no independent fix.
+**Status:** open — evidence for [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]], no independent fix.
 
 ---
 ### U-49 — `entry_filter={}` is rejected instead of meaning "every entry"
@@ -510,9 +510,9 @@ artifact(action="get", id="52451519052d207c", entry_filter={})
 ---
 ### U-46 — `audit_doc_refs` reads `e.g` and `1.16.8` as module paths and `contains/prefix` as a file path — two FP mechanisms, 12 of 50 findings
 
-**Observed:** 2026-08-17, running a scoped `audit_doc_refs` over the four bug files written for U-42–U-45 as the doc-side gate before committing.
+**Observed:** 2026-08-17, running a scoped `audit_doc_refs` over the four bug files written for [[codescout-usage-frictions-2026-q2:U-42]]–[[codescout-usage-frictions-2026-q2:U-45]] as the doc-side gate before committing.
 
-**Got:** `exit_code: 0`, `n_refs_found: 109`, `n_refs_resolved: 52`, `n_refs_broken: 29`, `n_refs_unknown: 28`. Reading the 50 shown findings rather than trusting the zero — R-104 — **none** was a real broken reference. The breakdown by kind:
+**Got:** `exit_code: 0`, `n_refs_found: 109`, `n_refs_resolved: 52`, `n_refs_broken: 29`, `n_refs_unknown: 28`. Reading the 50 shown findings rather than trusting the zero — [[reconnaissance-patterns:R-104]] — **none** was a real broken reference. The breakdown by kind:
 
 ```
 36  file_path
@@ -532,9 +532,9 @@ Two distinct false-positive mechanisms, both triggered by punctuation in prose:
 | `corrections.filter` | `module_path` | a JSON response key path |
 | `usage.db` | `file_path` | a filename with no directory |
 
-The remainder are legitimate non-resolutions and correctly reported: deliberate repro fixtures (`foo.rs`, `x.rs` — `foo.rs` *not* existing is the point of U-45), cross-repo `claude-plugins/…` paths, and ephemeral session-scratch paths in evidence sections.
+The remainder are legitimate non-resolutions and correctly reported: deliberate repro fixtures (`foo.rs`, `x.rs` — `foo.rs` *not* existing is the point of [[codescout-usage-frictions-2026-q2:U-45]]), cross-repo `claude-plugins/…` paths, and ephemeral session-scratch paths in evidence sections.
 
-**Mechanism — partly inferred, and said so.** Not traced to a line this pass. The pattern in the data is that a slash makes a token a `file_path` candidate and a dot makes it a `module_path` candidate, with no test that the shape is *plausible* for the kind — `e.g` has no path-like structure beyond the dot, and `1.16.8` is three integers. The `module_path` half is the same family as U-15 ("mis-parses Rust `::` separator + classifies git refs as paths") and U-17 (39 FPs from instructional placeholders), which is why this is one entry rather than three: the classifier has a recall-first bias and no cheap plausibility filter.
+**Mechanism — partly inferred, and said so.** Not traced to a line this pass. The pattern in the data is that a slash makes a token a `file_path` candidate and a dot makes it a `module_path` candidate, with no test that the shape is *plausible* for the kind — `e.g` has no path-like structure beyond the dot, and `1.16.8` is three integers. The `module_path` half is the same family as [[codescout-usage-frictions-2026-q2:U-15]] ("mis-parses Rust `::` separator + classifies git refs as paths") and [[codescout-usage-frictions-2026-q2:U-17]] (39 FPs from instructional placeholders), which is why this is one entry rather than three: the classifier has a recall-first bias and no cheap plausibility filter.
 
 **Severity is lower than it first looks, and the correction is the point.** These never gate. CI runs `--fail-on high` (`.github/workflows/ci.yml:370`), and every one of these is `Med` after `issues_drop` capping — `fail_on=high` ignores Med (`src/librarian/tools/audit_doc_refs/mod.rs:1168`, pinned by `fail_on_high_ignores_med_severity`). An earlier read of this same data claimed they "would gate at med in an ADR"; that was wrong in the direction that matters, because it inflates a precision issue into a CI risk. The real cost is **report noise**: 29 broken + 28 unknown, all benign, is a haystack a reader has to walk before finding a real drift — and the tool is documented as *manual*, run when drift is suspected, which is exactly when a 57-item benign list is most expensive.
 
@@ -542,13 +542,13 @@ It would gate for anyone running `--fail-on med`, which is the setting a team ti
 
 **Fix idea:** add a plausibility filter before emitting, not after — reject `module_path` candidates whose segments are all-numeric (`1.16.8`), whose final segment is a known English abbreviation (`e.g`, `i.e`, `etc`), or that resolve to a local-variable method call already inside a fenced code block; reject `file_path` candidates with no path-ish segment and a known-prose separator. Cheaper alternative, and probably the right first move: extend the existing `cap_code_comment` treatment so a ref extracted from **inside a fenced block** in a bug file drops to `Low` — most of the 12 `module_path` FPs here are quoted code, and quoted code is a citation of nothing.
 
-**Not filed as a bug** — same reasoning as U-40 and U-41. Nothing is wrong, lost, or gated; the classifier's recall-first bias is a deliberate design stance and the capping layer is already absorbing the consequence. This is friction with the precision of a correct-by-design check, and it belongs with U-15 and U-17 as evidence for a future precision pass rather than as a fifth open bug.
+**Not filed as a bug** — same reasoning as U-40 and U-41. Nothing is wrong, lost, or gated; the classifier's recall-first bias is a deliberate design stance and the capping layer is already absorbing the consequence. This is friction with the precision of a correct-by-design check, and it belongs with [[codescout-usage-frictions-2026-q2:U-15]] and [[codescout-usage-frictions-2026-q2:U-17]] as evidence for a future precision pass rather than as a fifth open bug.
 
 **Status:** partially fixed 2026-08-18 — the `module_path` half of the 12 sampled FPs. Verified before fixing: static trace of `has_known_ext` disagreed with this entry's own table for `usage.db` (claimed `file_path`; the extension list has no `db`, so it cannot classify that way). A live repro fixture confirmed the trace, not the table — `usage.db` classifies `module_path`, and this entry's mechanism table is stale on that one row.
 
 `is_module_path` gained two rejections: no dot-separated segment set where every segment lacks an alphabetic character (kills `1.16.8`, a version number, and generalises — any all-numeric dotted token is rejected, not just this one), and a small denylist for `e.g`/`i.e`. TDD: two failing tests first (`a_bare_version_number_is_not_a_module_path`, `common_latin_abbreviations_are_not_module_paths`), a positive-control test guarding against over-rejection (`the_new_filters_do_not_touch_real_module_paths`, pinning `os.path` and `commits.git_root`), then the minimal fix. Gate: fmt 0, clippy 0, 4198 passed (4 new) / 0 failed.
 
-**Deliberately left open:** the `ext_re.is_match`/`expanded.is_relative`/`corrections.filter` shape and the `contains/prefix`/`ls/cat/awk/sed/find` shape. Both are syntactically identical to real citations — the first to a genuine Python-style module path (`os.path`, `mrv.chat_app`), the second to a genuine extensionless directory path (`crates/librarian-mcp`) — and neither has a discriminator that doesn't also reject the real case. The method-chain shape is actually the *documented* markdown default (`PathSyntax::for_language(None) == DottedModules`, deliberately unchanged since SD-1's sweep, per this file's own doc comment) rather than a bug: an inline code span carries no language, so the classifier cannot know `ext_re.is_match` is Rust field access rather than a Python-style name. Forcing either heuristic risks trading false positives for false negatives on real content, which is the same mistake this entry's own analysis warned against ("no test that the shape is plausible for the kind").
+**Deliberately left open:** the `ext_re.is_match`/`expanded.is_relative`/`corrections.filter` shape and the `contains/prefix`/`ls/cat/awk/sed/find` shape. Both are syntactically identical to real citations — the first to a genuine Python-style module path (`os.path`, `mrv.chat_app`), the second to a genuine extensionless directory path (`crates/librarian-mcp`) — and neither has a discriminator that doesn't also reject the real case. The method-chain shape is actually the *documented* markdown default (`PathSyntax::for_language(None) == DottedModules`, deliberately unchanged since [[structural-debt-refactor:SD-1]]'s sweep, per this file's own doc comment) rather than a bug: an inline code span carries no language, so the classifier cannot know `ext_re.is_match` is Rust field access rather than a Python-style name. Forcing either heuristic risks trading false positives for false negatives on real content, which is the same mistake this entry's own analysis warned against ("no test that the shape is plausible for the kind").
 
 ---
 ### U-47 — Between `EnterWorktree` and `workspace(activate)`, writes are blocked but reads are not — so git reconnaissance answers about the wrong checkout
@@ -753,7 +753,7 @@ anchoring commit
 
 **Severity:** high by volume, low per instance (one wasted round-trip, no wrong output).
 
-**Status:** open. Proposed hint, not a new block: H-15 (also covers U-54).
+**Status:** open. Proposed hint, not a new block: [[codescout-usage-hookify:H-15]] (also covers U-54).
 
 ### U-54 — IL3 shell on source files (`sed -n`, `awk`) through `run_command`: 220 refusals in 14 days
 
@@ -773,7 +773,7 @@ anchoring commit
 
 **Severity:** high by volume, low per instance.
 
-**Status:** open. Grouped with U-53 (pipe-to-trimmer) under H-15 (warn hint).
+**Status:** open. Grouped with U-53 (pipe-to-trimmer) under [[codescout-usage-hookify:H-15]] (warn hint).
 
 ### U-55 — IL1 ranged `read_file` that overlaps a symbol body: 181 refusals in 14 days, and the raw IL1 predicate is a 98% false positive
 
@@ -795,7 +795,7 @@ anchoring commit
 
 **Severity:** medium.
 
-**Status:** open. No new hook: the gate exists; the open question is whether the refusal teaches the predicate (see A-24, U-48).
+**Status:** open. No new hook: the gate exists; the open question is whether the refusal teaches the predicate (see [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]], U-48).
 
 ### U-56 — IL2 `edit_file` used for structural Rust/Python edits (`fn `, `def `): 131 refusals in 14 days
 

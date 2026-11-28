@@ -4,7 +4,7 @@ Findings deferred from the 2026-04-24 code review. Each entry tracks why it was
 deferred and what's needed before tackling it.
 
 **Source phase files:** `docs/reviews/2026-04-24/phase-N-*.md` (1 through 9).
-**Landed fixes:** see the Fix Status table in [README.md](README.md).
+**Landed fixes:** see the Fix Status table in [[2026-04-24]].
 **Branch:** `review/2026-04-24` (three commits so far — phases 1, 2, 3).
 
 ## How to use this file

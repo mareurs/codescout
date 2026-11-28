@@ -81,7 +81,7 @@ stopped one short. Measured timeline:
 | 2026-05-29 `b51b785e` | the guide first documents "no on-disk representation". **True when written.** |
 | 2026-06-03 `27bf11dc` | the guide is split core + runtime reference; the line rides into `librarian-runtime.md`. |
 | 2026-08-26 `dab5c530`, `4155d041` | `expects_augmentation` and the doctor check land; `tracker-conventions` documents them. |
-| 2026-08-30 `e799f29d` | the sidecar ships — *"make augmentation shape travel in git (BL-50)"*. **The claim becomes false here.** |
+| 2026-08-30 `e799f29d` | the sidecar ships — *"make augmentation shape travel in git ([[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]])"*. **The claim becomes false here.** |
 | 2026-08-30 `e1b91221` | a deliberate sweep: *"state that augmentation shape now travels, **in the three places that said otherwise**"* — `CLAUDE.md`, `docs/conventions/cross-machine-catalog-resume.md`, `src/prompts/guides/tracker-conventions.md`. |
 | 2026-08-31 (HEAD) | `librarian-runtime.md:101` and `:123` still say otherwise. It was the fourth place. |
 

@@ -24,11 +24,11 @@ Remaining work split out of `docs/issues/archive/2026-08-30-cli-doctor-exposes-n
 
 `docs/issues/archive/2026-08-30-cli-doctor-exposes-no-fix-flag.md` (status `fixed`):
 
-> `--scope` deliberately not exposed (declared omission) while 33e740960f758b6d is open. `to_tool_args` is doctor-local, so marshalling is still duplicated per subcommand — only the guard generalises. Tests are librarian-gated and absent from the lean lane.
+> `--scope` deliberately not exposed (declared omission) while [[2026-09-09-doctor-accepts-a-scope-argument-and-never-reads-it]] is open. `to_tool_args` is doctor-local, so marshalling is still duplicated per subcommand — only the guard generalises. Tests are librarian-gated and absent from the lean lane.
 
 `docs/issues/archive/2026-09-09-cli-doctor-passes-an-empty-args-map-so-no-fix-or-paging-is-reachable.md` (status `fixed`):
 
-> Seven of the scanner's eight params are wired; `--scope` is deliberately omitted (declared in SCANNER_PARAMS_THE_CLI_OMITS) because its selector is still broken — 33e740960f758b6d. Tests are librarian-gated, so they do not run in the lean lane.
+> Seven of the scanner's eight params are wired; `--scope` is deliberately omitted (declared in SCANNER_PARAMS_THE_CLI_OMITS) because its selector is still broken — [[2026-09-09-doctor-accepts-a-scope-argument-and-never-reads-it]]. Tests are librarian-gated, so they do not run in the lean lane.
 
 
 **Blocker since cleared.** Both parents omitted `--scope` only because its selector was

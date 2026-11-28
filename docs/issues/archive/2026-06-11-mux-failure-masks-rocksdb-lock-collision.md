@@ -353,7 +353,7 @@ Full lib suite green (**2744 passed, 9 ignored**); `clippy --all-targets -- -D w
 **Verification status (honest):** the liveness *logic* is unit-covered. The full live
 end-to-end (construct a held-flock + dead-`.sock`, fire a pinned kotlin op, observe the
 actionable error) is **still pending a deliberate `cargo build --release` + `/mcp` reconnect** —
-not run this session to avoid disrupting the user's live backend-kotlin mux (R-23), and because
+not run this session to avoid disrupting the user's live backend-kotlin mux ([[reconnaissance-patterns:R-23]]), and because
 the fix is not yet in the running binary. **Status stays `open`** until that live e2e lands
 (Resume step 1). Both #1 (code) and #3 (pre-existing) now have fixes; the only residue is live
 verification.
@@ -452,7 +452,7 @@ Next:
    lock → trigger `edit_code` from another server → confirm (a) the error reads `mux process
    failed to start: … RocksDBException … Resource temporarily unavailable` + index-lock hint,
    and (b) no poisoning direct-LSP squatter. (Couldn't run live this session without disrupting
-   the user's working backend-kotlin mux — R-23.)
+   the user's working backend-kotlin mux — [[reconnaissance-patterns:R-23]].)
 2. Standard Ship Sequence to master (frog audit first); cite the **master-side** SHA in Fix;
    `git mv` to `docs/issues/archive/`; flip frontmatter `status: fixed`.
 

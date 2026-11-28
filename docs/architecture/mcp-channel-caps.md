@@ -211,10 +211,10 @@ entries scope project skills (`/claude-traces`, `/analyze-usage`,
 `/onboarding`, recon). None reference codescout MCP server
 instructions. Truncation is not the cause and not the cure.
 
-`docs/trackers/tool-usage-patterns.md` (T-001 → T-010, librarian
-artifact `f2ecdd76a6189efb`): the four anti-pattern entries (T-005
-`npm run build | grep` × 7, T-006 `cat file | head -50`, T-008
-`edit_file` drift, T-009 onboarding gate, T-010 schema-migration bug)
+`docs/trackers/tool-usage-patterns.md` ([[2026-11-25-t-001-multi-symbol-property-scan-across-constraint-directory:T-001]] → [[2026-11-25-t-010-artifact-find-with-rel-path-filter-hits-sqlite-column:T-010]], librarian
+artifact `f2ecdd76a6189efb`): the four anti-pattern entries ([[2026-11-25-t-005-npm-run-build-2-1-grep-7-in-one-session:T-005]]
+`npm run build | grep` × 7, [[2026-11-25-t-006-cat-file-head-50-to-read-source-123:T-006]] `cat file | head -50`, [[2026-11-25-t-008-edit-file-drift-for-structural-ts-mutation-callbacks:T-008]]
+`edit_file` drift, [[2026-11-25-t-009-workspace-onboarding-hard-gate-checked-one-topic-per:T-009]] onboarding gate, [[2026-11-25-t-010-artifact-find-with-rel-path-filter-hits-sqlite-column:T-010]] schema-migration bug)
 all involve rules the model **did see** (Iron Laws 1–3 survive
 truncation) and ignored anyway, or live on a different surface
 (`onboarding_prompt.md`, tool description example).

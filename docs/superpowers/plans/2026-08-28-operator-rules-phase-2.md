@@ -772,7 +772,7 @@ The honest cost, from `A-34`: unlike the `Conclude Last` deletion, `OP-2`/`OP-3`
 
 > **BLOCKED — do not run this task as written.** Its premise is false. Routing exists but
 > reaches neither rule: no production tool outside the `LibrarianAdapter` family overrides
-> `Tool::selector_key`, so `memory` (OP-3) produces no selector; and `Agent`/`Task` (OP-2) are
+> `Tool::selector_key`, so `memory` ([[operator-rules:OP-3]]) produces no selector; and `Agent`/`Task` ([[operator-rules:OP-2]]) are
 > Claude Code's own tools that never enter this process, so no override can reach them.
 > Deleting these sections would leave both rules undelivered everywhere, with the ledger as
 > their only copy. See

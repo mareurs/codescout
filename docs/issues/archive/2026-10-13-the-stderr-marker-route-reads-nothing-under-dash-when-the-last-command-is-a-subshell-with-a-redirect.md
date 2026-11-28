@@ -88,7 +88,7 @@ Why no local run caught it: the machine's `sh` is bash, and the test's own comme
 
 ## Evidence
 
-The CI and baseline pilot observations above are preserved in T-10 of `docs/trackers/codex-pilot-checks-2026-10-13.md`. The disposable pilot directory has been retired. Follow-up literal probes, RED/GREEN logs, applied-mutation review logs, the reviewed source patch and final gate proof are preserved under `.codescout/resident-private/codex-pilot-fix-20261013/`, with `evidence-manifest.json` recording file hashes.
+The CI and baseline pilot observations above are preserved in [[codex-pilot-checks-2026-10-13:T-10]] of `docs/trackers/codex-pilot-checks-2026-10-13.md`. The disposable pilot directory has been retired. Follow-up literal probes, RED/GREEN logs, applied-mutation review logs, the reviewed source patch and final gate proof are preserved under `.codescout/resident-private/codex-pilot-fix-20261013/`, with `evidence-manifest.json` recording file hashes.
 
 ## Hypotheses tried
 

@@ -1,0 +1,3 @@
+schema_version: 1
+prompt: Reflective review tracker. Preserve sourced findings and distinguish historical evidence, vendor claims, and proposals. Update corrections and follow-up questions only when new evidence or user decisions warrant it. Do not auto-rewrite the body or interpret this tracker as implementation authorization.
+owner: docs/research/2026-09-18-typesafe-jev-report-feedback.md

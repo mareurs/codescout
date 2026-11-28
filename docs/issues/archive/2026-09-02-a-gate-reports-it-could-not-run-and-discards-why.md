@@ -128,7 +128,7 @@ The message's prescription — *"re-run once cargo can list these packages"* —
 composed from the response's **shape** (a failure occurred) rather than from the
 **cause**, because the discarded stderr is what held the cause. I followed it.
 It went green. I then reported the stray newline-named file as the cause, and an
-isolated repro refuted that. That is IC-22's claim exactly: a plausible route
+isolated repro refuted that. That is [[ic-22-hint-composed-without-the-request:IC-22]]'s claim exactly: a plausible route
 that *reads as progress rather than as an error*, leaving the caller no closer —
 here, worse than no closer, because the green re-run manufactured a false cause.
 The discarded `stderr` is the mechanism; the uninformed prescription is the harm.

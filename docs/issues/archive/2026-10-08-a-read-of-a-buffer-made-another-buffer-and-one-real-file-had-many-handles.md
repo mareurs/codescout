@@ -59,7 +59,7 @@ codescout on `experiments` at `38265405`. Linux. Release binary rebuilt from tha
 
 `read_from_buffer` stored its slice and its `json_path` value with `store_file`, and the real-file arms
 called `store_file` or `store_file_excerpt` on every read. `store_file_inner` mints a new id each time
-and has no lookup. The reason given in the code for the slice store (BUG-026, keep the response small
+and has no lookup. The reason given in the code for the slice store ([[2026-03-to-2026-04-tool-misbehaviors:BUG-026]], keep the response small
 enough that `call_content` does not wrap it in `@tool_*`) was false under the current code: the page is
 sized with `response_fits`, `response_room` and `buffer_page` and does not depend on the stored copy.
 

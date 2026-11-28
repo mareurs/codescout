@@ -116,14 +116,14 @@ fn param_aliases(&self) -> crate::tools::param_alias::AliasMap {
    also does not cover it. Filing this as a separate bug rather than folding an unrelated rename
    into that commit, per this repo's Bug Tracking policy ("capture on notice, not at task end").
 3. **Hypothesis:** `references` itself underwent a `name_path` → `symbol` rename, making this a
-   `cluster/doc-contradicted-by-code` (IC-11) instance — true when written, later falsified by a
+   `cluster/doc-contradicted-by-code` ([[ic-11-doc-contradicted-by-code:IC-11]]) instance — true when written, later falsified by a
    code change. **Test:** `git log -S'name_path' --all` over every historical path/filename this
    tool has had, plus the schema at the commit immediately before its extraction into its own file
    (`92f28d51^:src/tools/symbol/mod.rs`). **Verdict:** refuted — zero matching commits; the
    required key has been `symbol` since the earliest recorded schema. Retagged from
    `cluster/doc-contradicted-by-code` to `cluster/unclassified` (the escape hatch documented in
    `docs/trackers/issue-clusters.md`, used when a bug is real but forcing it into a promoted class
-   would corrupt that class's count) — this is an authoring/conflation error, which IC-11's own
+   would corrupt that class's count) — this is an authoring/conflation error, which [[ic-11-doc-contradicted-by-code:IC-11]]'s own
    admission test explicitly excludes ("an ordinary authoring error with an author to find... does
    not belong here").
 

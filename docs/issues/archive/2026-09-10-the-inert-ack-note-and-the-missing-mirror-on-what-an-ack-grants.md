@@ -302,7 +302,7 @@ hazard — which is the same reason these are filed and not applied.
 - `docs/issues/archive/2026-09-09-pre-push-guard-filters-on-the-local-ref-shape-so-a-refspec-push-bypasses-it.md`
   — the parent, whose titular defect is fixed at `d6847322`.
 - `scripts/pre-push-foreign-session-guard.sh:194-196` (the note), `:283-340` (the banner).
-- `docs/trackers/observer-blindness.md` OB-20 — why the guard exists.
+- `docs/trackers/observer-blindness.md` [[observer-blindness:OB-20]] — why the guard exists.
 
 ## Fix provenance
 

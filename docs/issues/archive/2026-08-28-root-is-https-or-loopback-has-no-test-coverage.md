@@ -59,7 +59,7 @@ that behaviour lives in the other crate.
 
 ## Reproduction
 
-Commit: `dde7491b` (plus the ET-2 working tree).
+Commit: `dde7491b` (plus the [[resume-embedding-transport-stages-1-3:ET-2]] working tree).
 
 ```
 grep -n 'is_https_or_loopback' src/retrieval/embedder.rs
@@ -82,7 +82,7 @@ grep -n 'is_https_or_loopback' crates/codescout-embed/src/remote.rs
 ## Environment
 
 Linux, Rust workspace, branch `experiments`. Independent of feature flags —
-though as of ET-2 both root sites are `remote-embed`-gated, so the untested code
+though as of [[resume-embedding-transport-stages-1-3:ET-2]] both root sites are `remote-embed`-gated, so the untested code
 is reachable only in an HTTP-capable build.
 
 ## Root cause
@@ -145,14 +145,14 @@ while both copies exist.
 
 **The framing in the original version of this section was wrong and is worth
 correcting rather than deleting.** It offered porting the assertions and deleting
-root's copy in ET-4 as *alternatives* — "prefer (2) if ET-4 is executed soon".
+root's copy in [[resume-embedding-transport-stages-1-3:ET-4]] as *alternatives* — "prefer (2) if [[resume-embedding-transport-stages-1-3:ET-4]] is executed soon".
 They are not alternatives. An untested function cannot be shown equivalent to its
 replacement, so the tests are the **precondition** for the deletion, not a
 substitute for it. Deleting first would have removed the guard and left nothing
 able to demonstrate the crate's version behaves identically. This is recorded as
 Phase A of `resume-embedding-transport-stages-1-3:ET-8`.
 
-Consequently the test is written to **survive** ET-4: when root's copy goes,
+Consequently the test is written to **survive** [[resume-embedding-transport-stages-1-3:ET-4]]: when root's copy goes,
 re-point it at the crate's function rather than deleting it.
 
 **Fix commit:** `28bb6e8a` on `experiments`
@@ -203,4 +203,4 @@ test at the crate's.
 - `src/retrieval/client.rs:209` — `guarded_api_key`, the project.toml path
 - `crates/codescout-embed/src/remote.rs:48,549-562` — the tested twin
 - `docs/trackers/resume-embedding-transport-stages-1-3.md` — `ET-4` (Stage 3),
-  `ET-7` (the ET-2 execution record that surfaced this)
+  `ET-7` (the [[resume-embedding-transport-stages-1-3:ET-2]] execution record that surfaced this)

@@ -37,7 +37,7 @@ Every task's requirements implicitly include this section.
 - **Arm symmetry is the validity criterion.** Any prompt text must be byte-identical
   across the cs and native families. Assert it; do not eyeball it.
 - **Never author an answer key for L3.** The fixture's own pre-edit behaviour is the
-  ground truth. Two defects in the current eval (R-31; `RATE_BASIS_POINTS`) were
+  ground truth. Two defects in the current eval ([[reconnaissance-patterns-archived-entries:R-31]]; `RATE_BASIS_POINTS`) were
   hand-authored-key defects.
 - **`indeterminate:*` is a third verdict**, not a low score. Carry the existing classes
   over unchanged from `scenarios/hidden-info/check_hidden.py`.

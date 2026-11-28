@@ -11,7 +11,7 @@ tags:
 
 # Evidence — managed-artifact refusals lead with what is allowed and end in shell reads
 
-Ledger entry: FR-8 in [2026-11-10-managed-artifact-refusals-lead-with-what-is-allowed-and-end.md](../../boxes/quality/frictions/2026-11-10-managed-artifact-refusals-lead-with-what-is-allowed-and-end.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `editfile`, `readfile` and `docmem` miners; counts re-checked by the lead.
+Ledger entry: [[2026-11-10-managed-artifact-refusals-lead-with-what-is-allowed-and-end:FR-8]] in [[2026-11-10-managed-artifact-refusals-lead-with-what-is-allowed-and-end]]. Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `editfile`, `readfile` and `docmem` miners; counts re-checked by the lead.
 
 ## Scale
 
@@ -35,7 +35,7 @@ The refusal hint does name the read route (`doc(action="get", id=…)`). This se
 
 ## Related
 
-- `docs/trackers/codescout-usage-frictions.md` U-50 (agent habit).
+- `docs/trackers/codescout-usage-frictions.md` [[codescout-usage-frictions:U-50]] (agent habit).
 - `docs/issues/archive/2026-10-26-librarian-guard-refusals-print-a-placeholder-id-and-a-ledger-read-has-no-read-route.md` (fixed).
 
 ## Idea (hypothesis, not tested)

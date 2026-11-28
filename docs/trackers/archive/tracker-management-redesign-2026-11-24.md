@@ -9,7 +9,7 @@ tags:
 - graph
 - lifecycle
 topic: tracker management redesign
-expects_augmentation: docs/augmentations/docs-trackers-tracker-management-redesign.yaml
+expects_augmentation: docs/augmentations/docs-trackers-archive-tracker-management-redesign-2026-11-24.yaml
 ---
 
 # Tracker Management Redesign
@@ -67,7 +67,7 @@ untouched 4–5 weeks; backend-kotlin's May zombies and README-missing trackers 
 logs; MRV's index-missing files likewise. Root cause: the terminal state ("work stream wrapped")
 has no detectable event — streams fizzle, nobody fires the archive step. Existing but unused
 primitives: `append_mode + history_cap` (built-in history trimming, shrink-guard-exempt), the
-tracker-hygiene skill (never run in codescout), backend-kotlin HY-2 finding ("staleness keeps
+tracker-hygiene skill (never run in codescout), backend-kotlin [[tracker-hygiene-log:HY-2]] finding ("staleness keeps
 re-deferring — model as distinct state").
 
 **Bugs filed from the survey (out-of-scope for this design):**
@@ -92,6 +92,10 @@ File-grain nodes miss the actual structure: citation webs are entry-to-entry. Pe
 namespaces (every session log has an F-1) are the direct cause of the 248 ambiguous citations.
 Cheapest viable form: prefix-qualified IDs (`<tracker-slug>:F-1` or unique prefixes like TMR-N).
 
+```params-entry
+{"decided":"2026-07-17","evidence_refs":"link_scan: 248 ambiguous (avg ~10 candidates, max 20 for F-1), 372 dangling; entry webs are entry-to-entry (851 F-N mentions in backend-kotlin)","status":"accepted","title":"Entries, not files, are the graph nodes — with globally unique entry IDs"}
+```
+
 ### TMR-2 — single write path per fact
 The only zero-drift mechanism observed in the fleet is MRV's `registry.json → rendered RI-NNN.md`
 pipeline: markdown as view, not store. Where dual-write must remain, per-entry atomic appends
@@ -102,10 +106,19 @@ comparison.
 are required wherever dual-write remains; render-from-store (strong form) is encouraged per kind
 and stays the target for registry-style ledgers, but is not mandated fleet-wide. Reversible:
 if registries keep proving out, the strong form can be promoted later via a new TMR row.
+
+```params-entry
+{"decided":"2026-07-17","evidence_refs":"MRV reviewer-ui-bugs 74-vs-2 params/body drift; ingestion-defects key proliferation; RI/SI registry.json render pipeline = zero observed drift","status":"accepted","title":"Single write path per fact — WEAK FORM accepted: per-entry atomic appends required; render-from-store encouraged per kind, not mandated"}
+```
+
 ### TMR-3 — push-based maintenance
 Every detector that requires a manual pull decayed to zero use (refresh, doctor, hygiene,
 link_scan write). Evidence says triggers (post-commit, SessionStart banner, scheduled sweep)
 matter more than new mechanism.
+
+```params-entry
+{"decided":"2026-07-17","evidence_refs":"refresh_count=0 on 21/23 augmented trackers ecosystem-wide; doctor never run (181 violations accreted); hygiene skill unused in codescout","status":"accepted","title":"Push-based maintenance — detectors and refresh must self-schedule; no manual pull ops"}
+```
 
 ### TMR-4 — identity decoupled from path
 Most observed drift classes are downstream of `sha256(abs_path)`: shadow clones, worktree leakage,
@@ -113,6 +126,11 @@ move-orphaning, dead rows. Stable IDs + path-as-mutable-attribute inverts the fa
 
 **Decision 2026-07-17 — accepted** as binding on any *new* design; explicitly not a retrofit
 mandate for the current catalog.
+
+```params-entry
+{"decided":"2026-07-17","evidence_refs":"id=sha256(abs_path): MRV shadow-clone whole-repo invisibility, worktree leakage rows, 179 dead catalog rows, move-orphaning","status":"accepted","title":"Artifact identity decoupled from filesystem path; dead references get a lifecycle (tombstone/missing_since) — binding on new design, not a retrofit mandate"}
+```
+
 ### TMR-5 — enforced vocabularies
 Free-form status/kind/rel fragmented within weeks in every repo. Small closed sets, validated at
 write time; per-project extension only by declaration.
@@ -120,14 +138,27 @@ write time; per-project extension only by declaration.
 **Decision 2026-07-17 — accepted, fleet + extensions model:** small fleet-wide core set,
 enforced at write time; per-repo additions only by explicit declaration (workspace.toml-style).
 This also answers the 'who arbitrates vocabulary' open question.
+
+```params-entry
+{"decided":"2026-07-17","evidence_refs":"fixed-vs-closed split, tracker status 'open', 9 rel types for ~4 concepts (relates/relates_to/related), 52-66 kind=unknown rows per repo","status":"accepted","title":"Enforced small vocabularies for status/kind/rel — fleet-wide core set, per-repo extensions only by explicit declaration"}
+```
+
 ### TMR-6 — per-kind lifecycle policies
 Statuses describe; policies act. Session logs: decay signal (no appends ≥21–30d, optionally no
 topic-file commits) → hygiene-gated distill (promote validated W-N, rehome open F-N) → compact
 body to outcomes digest → archive. Ledgers: per-entry close events. Registries: render-sync check.
 
+```params-entry
+{"decided":"2026-07-17","evidence_refs":"6/13 codescout session logs untouched 4-5 weeks yet active; backend-kotlin HY-2 'staleness keeps re-deferring'; session logs = dominant zombie class in all 3 repos","status":"accepted","title":"Per-kind lifecycle policies, not just statuses — session logs decay (TTL + distill-then-archive), ledgers close per-entry, registries render-sync"}
+```
+
 ### TMR-7 — write-time edge capture
 Healthy graphs were built during work, by hand, with intent. Scanner derivation loses 29% and
 should be the repair path, not the primary. E.g. `append_entry` accepting a `cites` field.
+
+```params-entry
+{"decided":"2026-07-17","evidence_refs":"healthiest graphs (backend-kotlin gantt cluster, MRV July family) were created during work streams; retroactive scan loses 29% of citations","status":"accepted","title":"Edges captured at write time (e.g. append_entry accepts cites); scanner derivation demoted to repair/backfill only"}
+```
 
 ## Candidate directions
 

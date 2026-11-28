@@ -223,7 +223,7 @@ meaningful:
 Verified by mutation, each killing exactly one test and nothing else:
 
 1. removing the warning append from `format_grep`'s zero-match early return killed only
-   `format_grep_surfaces_the_completeness_warning_on_zero_matches` — the R-60 trap, confirmed live;
+   `format_grep_surfaces_the_completeness_warning_on_zero_matches` — the [[reconnaissance-patterns-archived-entries:R-60]] trap, confirmed live;
 2. emptying the `uninformative` exclusion list killed only
    `metadata_dirs_alone_do_not_trigger_the_warning`.
 

@@ -111,7 +111,7 @@ connects them for this verb. A unit test constructs `git add <path>`, the shape 
 
 ## Evidence
 
-Measured 2026-09-01 on the W-91 promotion. The tracker
+Measured 2026-09-01 on the [[bug-fix-session-log:W-91]] promotion. The tracker
 `docs/trackers/bug-fix-session-log.md` carried six diff hunks: two mine, four a peer's
 uncommitted `F-91`/`W-93`. `git apply --cached` of my two staged 35+/7- with zero peer
 content in the staged diff — verified by `git diff --cached | grep -c "F-91\|W-93"` → `0`.

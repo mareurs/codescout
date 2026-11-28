@@ -297,7 +297,7 @@ Concrete evidence of the saved cost:
 
 The `edit[1]:` prefix correctly identifies the offending edit. But `edit_0` was also rolled back, even though it was structurally safe.
 
-**Probable cause:** The iron-law gate (route def-containing edits to `edit_code` to prevent LSP corruption, per BUG-027) fires at validation time before any edit is applied. The current implementation appears to fail the entire batch on the first violating edit rather than partitioning into safe + structural subsets.
+**Probable cause:** The iron-law gate (route def-containing edits to `edit_code` to prevent LSP corruption, per [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]) fires at validation time before any edit is applied. The current implementation appears to fail the entire batch on the first violating edit rather than partitioning into safe + structural subsets.
 
 **Workaround (foreign session):** Issue two calls — one `edit_file` with `edits=[edit_0]`, one `edit_code(action="insert", position="after", symbol=...)` for `edit_1`. Both work. Cost: 1 extra round-trip per mixed batch; happened twice in the foreign session.
 

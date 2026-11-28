@@ -165,7 +165,7 @@ namespace needs no guard at all.**
 plan's Task 1 because the replacement advice was not yet true. Verified at the bytes:
 `declared_entry_prefixes` is live at `src/util/librarian_guard.rs:181`, the guard has a `ledger`
 branch beside `augmented`/`stamped`, and `every_yaml_form_of_entry_prefix_is_recognised` pins
-every YAML form. Task 1 had shipped (BL-38, `388290ad0f86fe03`), so the advice is now true and
+every YAML form. Task 1 had shipped ([[2026-11-26-bl-38-the-librarian-guard-is-blind-to-any-artifact-whose:BL-38]], `388290ad0f86fe03`), so the advice is now true and
 the sequencing gate was satisfied before the edit.
 
 ### The finding this bug did not predict: the archetype library was the origin

@@ -59,7 +59,7 @@ Confirmed 2026-05-02: `editing_end_line` in `src/symbol/edit.rs` had an early re
 ## Hypotheses tried
 
 1. **Hypothesis:** LSP returns the wrong `end_line` mid-edit. **Test:** Compared LSP response to AST-extracted `end_line`. **Verdict:** Confirmed — LSP returned a line ~10 short of the actual closing `}`. **Evidence link:** see Root cause.
-2. **Hypothesis:** Use `max(ast, lsp)` to always pick the larger. **Test:** Considered during the fix. **Verdict:** Rejected — regresses BUG-029 when syntax errors coexist with LSP over-extension. **Evidence link:** original entry on `docs/TODO-tool-misbehaviors.md`.
+2. **Hypothesis:** Use `max(ast, lsp)` to always pick the larger. **Test:** Considered during the fix. **Verdict:** Rejected — regresses [[2026-03-to-2026-04-tool-misbehaviors:BUG-029]] when syntax errors coexist with LSP over-extension. **Evidence link:** original entry on `docs/TODO-tool-misbehaviors.md`.
 
 ## Fix
 
@@ -67,7 +67,7 @@ Confirmed 2026-05-02: `editing_end_line` in `src/symbol/edit.rs` had an early re
 
 **Residual closed 2026-05-09:** Even after the AST-trust fix, when AST extraction itself succeeded but `find_ast_end_line_in` returned `None` (severely broken parse, ambiguous match, etc.), `editing_end_line` silently fell back to LSP's `end_line`. For top-level symbols with no parent in the symbol tree, the parent-clamp safety net in `do_insert` couldn't recover. Added `editing_end_line_strict` (returns `Option<u32>`, `None` on any AST resolution failure) and wired it into `do_insert`'s "after" branch: when AST cannot pinpoint the end AND the symbol has no parent, the call now returns a `RecoverableError` with actionable guidance instead of corrupting the source. When a parent exists, the existing lenient path runs and the parent clamp keeps the result bounded — preserving the BUG-029/036 recovery path.
 
-**Last residual closed 2026-05-17:** The parented + syntax-error + LSP under-extension case. The parent-clamp in `do_insert` only catches over-extension (LSP value past the parent's `}`); under-extension (LSP value before the target symbol's `}` but still inside the parent body) was unbounded. `do_insert`'s "after" branch now refuses universally when `editing_end_line_strict` returns `None`, not just for top-level symbols. The BUG-029 happy path is preserved because it relies on AST succeeding, and `editing_end_line_strict` still returns `Some` whenever AST resolves the symbol.
+**Last residual closed 2026-05-17:** The parented + syntax-error + LSP under-extension case. The parent-clamp in `do_insert` only catches over-extension (LSP value past the parent's `}`); under-extension (LSP value before the target symbol's `}` but still inside the parent body) was unbounded. `do_insert`'s "after" branch now refuses universally when `editing_end_line_strict` returns `None`, not just for top-level symbols. The [[2026-03-to-2026-04-tool-misbehaviors:BUG-029]] happy path is preserved because it relies on AST succeeding, and `editing_end_line_strict` still returns `Some` whenever AST resolves the symbol.
 ## Tests added
 
 - `editing_end_line_with_syntax_errors_uses_ast_not_lsp_fallback` (`src/tools/symbol/tests.rs`)
@@ -86,6 +86,6 @@ For the residual case (parented symbol + syntax errors + LSP under-extension): p
 Closed. If a session ever hits the refusal error (`cannot determine end of '<name>' for insert-after — AST parse failed`), the file has severe syntax errors that broke tree-sitter. The error hint already names the workaround: fix the syntax first, or use `edit_file` with explicit context. No further escalation planned — strict-everywhere is the strongest available guarantee without inventing AST.
 ## References
 
-- Originally tracked as **BUG-051** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Related: BUG-029 (LSP over-extension recovery), BUG-031 (`editing_start_line` walk-back), BUG-036 (parent clamp).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-051]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Related: [[2026-03-to-2026-04-tool-misbehaviors:BUG-029]] (LSP over-extension recovery), [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]] (`editing_start_line` walk-back), [[2026-03-to-2026-04-tool-misbehaviors:BUG-036]] (parent clamp).
 - Status note: classified `mitigated` rather than `fixed` because the parented-under-extension residual is still open.

@@ -16,7 +16,7 @@ source_commit: c773a2ca5b5225010c06b5784a13470319bc4617
 
 # Albert: client acceptance on an isolated CodeScout copy
 
-The supported recovery command is rebuild-memory-vectors, with an explicit existing SQLite database, local-dir snapshot, target dimensions and fresh backup. Albert's parallel candidate uses a different migrate-memories flag and is a separate implementation. Use the current [SQLite recovery procedure](sqlite-memory-vector-rebuild.md).
+The supported recovery command is rebuild-memory-vectors, with an explicit existing SQLite database, local-dir snapshot, target dimensions and fresh backup. Albert's parallel candidate uses a different migrate-memories flag and is a separate implementation. Use the current [[sqlite-memory-vector-rebuild|SQLite recovery procedure]].
 
 All MCP launchers and companion hook commands must resolve to the same verified binary. Keep the existing pilot wrapper that isolates filesystem, model, data and network access; do not replace it with an unrestricted launch. These examples describe the synthetic project and trial storage. Client settings and tool approval do not themselves sandbox the external MCP server.
 

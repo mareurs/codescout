@@ -65,5 +65,5 @@ Wait ~60 s after `/mcp` reconnect before calling `find_symbol`. Per-file paths (
 If cold-start latency reappears for `find_symbol`, capture the LSP server stderr around the hang and re-verify the bypass is still wired through `uses_cold_start_retry_budget`. If a new LSP backend ships a reliable indexing-done signal and a user reports `workspace/symbol` calls failing during cold-start that *would* succeed post-warmup, revisit the deterministic-signal trade-off for that specific backend.
 ## References
 
-- Originally tracked as **BUG-048** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Related: BUG-049 (kotlin-lsp multi-session 90 s hang).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-048]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Related: [[todo-tool-misbehaviors:BUG-049]] (kotlin-lsp multi-session 90 s hang).

@@ -174,7 +174,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Observed:** 2026-07-17, brainstorming the `edit_markdown` batch-ordering fix, immediately before writing the design spec.
 
-**Pattern:** Before writing a spec that proposes refactoring functions X and Y ("split them into resolve+apply"), read X and Y's actual bodies this session — `symbols(name=..., include_body=true)` — and follow their delegations. Don't assert the *shape* or the *location of the difficulty* from the calling-site symptom alone. (Instance of R-19 / the "assert a checkable fact ⇒ read it first" rule.)
+**Pattern:** Before writing a spec that proposes refactoring functions X and Y ("split them into resolve+apply"), read X and Y's actual bodies this session — `symbols(name=..., include_body=true)` — and follow their delegations. Don't assert the *shape* or the *location of the difficulty* from the calling-site symptom alone. (Instance of [[reconnaissance-patterns:R-19]] / the "assert a checkable fact ⇒ read it first" rule.)
 
 **Counterfactual:** Without the scout, the spec would have (1) named the resolve/apply split as the "real refactor" cost — but that split *already exists* via the shared `resolve_section_range` (`file_summary.rs:227`), so the plumbing is cheap; and (2) defined overlap detection at **section-range** granularity — which would have *rejected the exact batch the fix exists to enable* (rename heading + edit a body row target the same section but disjoint lines). Two inverted load-bearing decisions, both baked into a spec, both feeding a `writing-plans` plan and subagent dispatch downstream. Estimated blast radius: a full spec + plan revision cycle after the first implementer discovered the overlap rule rejected the motivating test case.
 

@@ -203,13 +203,13 @@ project-path decoder mangles names with dashes; see common-mistakes in the skill
 
 | ID | Surface | Action | Effort |
 |---|---|---|---|
-| I-1 | `src/prompts/source.md` server_instructions | Lead anti-pattern section with the 4 dominant redirects (run_command-block / read_markdown / edit_markdown / symbol-tools) | low |
-| I-2 | `src/lsp/*` kotlin | Sticky single-instance LSP / longer idle timeout / startup-warm | med |
-| I-3 | `run_command` error message | When latency ≈ timeout_secs, hint toward `run_in_background=true` | low |
-| I-4 | `edit_code` / `symbols` "LSP disconnected" | Single retry-after-reconnect + better recovery hint | med |
-| I-5 | `grep` overflow response | Include top-3 `by_file` distribution so model can narrow | low |
-| I-6 | `read_file` "both start_line and end_line required" | Default `end_line = start_line + 50` when start_line alone is passed | low |
-| I-7 | `semantic_search` TEI status error | Graceful fallback to sparse-only / clearer "service unavailable" surface | med |
+| [[test-escape-hardening:I-1]] | `src/prompts/source.md` server_instructions | Lead anti-pattern section with the 4 dominant redirects (run_command-block / read_markdown / edit_markdown / symbol-tools) | low |
+| [[test-escape-hardening:I-2]] | `src/lsp/*` kotlin | Sticky single-instance LSP / longer idle timeout / startup-warm | med |
+| [[test-escape-hardening:I-3]] | `run_command` error message | When latency ≈ timeout_secs, hint toward `run_in_background=true` | low |
+| [[test-escape-hardening:I-4]] | `edit_code` / `symbols` "LSP disconnected" | Single retry-after-reconnect + better recovery hint | med |
+| [[test-escape-hardening:I-5]] | `grep` overflow response | Include top-3 `by_file` distribution so model can narrow | low |
+| [[test-escape-hardening:I-6]] | `read_file` "both start_line and end_line required" | Default `end_line = start_line + 50` when start_line alone is passed | low |
+| [[test-escape-hardening:I-7]] | `semantic_search` TEI status error | Graceful fallback to sparse-only / clearer "service unavailable" surface | med |
 
 ## Data Sources
 

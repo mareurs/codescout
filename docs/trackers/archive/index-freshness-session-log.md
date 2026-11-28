@@ -52,7 +52,7 @@ auto-reindex (the O-1 design in
 
 **Status:** fixed-verified — write moved to `sync_project`, gated by `SyncOpts.record_index_state`; live-verified `behind:1 → reindex → up_to_date`. Commit `10dcfb9f`.
 
-**Fix idea / Pointer:** `docs/issues/2026-06-09-index-state-write-missed-cli-bin-entry-points.md`; recon R-21.
+**Fix idea / Pointer:** `docs/issues/2026-06-09-index-state-write-missed-cli-bin-entry-points.md`; recon [[reconnaissance-patterns:R-21]].
 
 ---
 

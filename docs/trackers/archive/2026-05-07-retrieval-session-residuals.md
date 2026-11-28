@@ -14,7 +14,7 @@ tags:
 Issues that surfaced during the Phase 5.5 / 6 / 7 (narrow) work and are **not**
 captured by:
 - `docs/trackers/2026-05-07-legacy-retrieval-removal.md` (legacy code deletion)
-- `docs/archive/old-trackers/TODO-tool-misbehaviors.md` (BUG-NNN log; BUG-053 lives there)
+- `docs/archive/old-trackers/TODO-tool-misbehaviors.md` (BUG-NNN log; [[todo-tool-misbehaviors:BUG-053]] lives there)
 - `docs/research/2026-05-06-retrieval-stack-benchmark.md` (open follow-ups in
   the research doc — listed here only when they need a separate owner)
 
@@ -165,13 +165,13 @@ in a single triage pass.
 ### S-17 — L-02 leaves a `pub use` re-export shim in `embed::index`
 
 To avoid touching the 4 in-file callers + 2 `run_command/tests.rs` callers
-that already deletes when L-01 lands, L-02 left
+that already deletes when [[2026-05-13-memory-port-to-qdrant-design:L-01]] lands, L-02 left
 `pub use crate::memory::hash::hash_file;` at the top of `src/embed/index.rs`.
-When L-01 actually deletes `src/embed/index.rs`, the two test sites in
+When [[2026-05-13-memory-port-to-qdrant-design:L-01]] actually deletes `src/embed/index.rs`, the two test sites in
 `src/tools/run_command/tests.rs` (lines 2948, 3002) that import via
 `crate::embed::index::hash_file` must be flipped to
 `crate::memory::hash::hash_file` in the same commit. Add a checklist note
-to L-01 in the legacy-removal tracker if not already there.
+to [[2026-05-13-memory-port-to-qdrant-design:L-01]] in the legacy-removal tracker if not already there.
 
 ## Operational
 

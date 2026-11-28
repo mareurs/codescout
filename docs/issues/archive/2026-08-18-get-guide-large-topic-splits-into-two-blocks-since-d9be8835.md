@@ -24,7 +24,7 @@ back as **two**. The gate was red for everyone on the branch.
 shipped behaviour — `get_guide` never stopped returning the body inline. See § Fix.
 
 **Filed cross-stream and picked up as intended.** This was captured on notice by a session running an
-unrelated prompt-surface audit (A-28), which correctly declined to fix it and handed it to whoever
+unrelated prompt-surface audit ([[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]]), which correctly declined to fix it and handed it to whoever
 owned the guide-ledger Phase B/C work. That stream found it independently in its own whole-branch
 review and fixed it. The capture-on-notice handoff worked exactly as the convention intends — worth
 noting, because the file sat `open` for a day while the owning stream's *filtered* test runs
@@ -88,7 +88,7 @@ git checkout d9be8835                          -> RED
 
 ## Hypotheses tried
 
-1. **Hypothesis:** introduced by the concurrent prompt-surface work (A-27's
+1. **Hypothesis:** introduced by the concurrent prompt-surface work ([[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]]'s
    `artifact_augment` cut, the `link_scan` regex bound, the tool-surface budget constant).
    **Test:** run the failing test at `5002966d`, the last commit carrying all of those.
    **Verdict:** rejected — GREEN there, and none of those changes touch `src/tools/guide.rs`

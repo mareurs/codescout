@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `path_not_found` never names an existing neighbour
 
-Ledger entry: FR-7 in [2026-11-10-path-not-found-never-names-an-existing-neighbour.md](../../boxes/quality/frictions/2026-11-10-path-not-found-never-names-an-existing-neighbour.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `readfile` and `search` miners; counts re-checked by the lead.
+Ledger entry: [[2026-11-10-path-not-found-never-names-an-existing-neighbour:FR-7]] in [[2026-11-10-path-not-found-never-names-an-existing-neighbour]]. Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `readfile` and `search` miners; counts re-checked by the lead.
 
 ## Scale
 
@@ -21,7 +21,7 @@ Ledger entry: FR-7 in [2026-11-10-path-not-found-never-names-an-existing-neighbo
 - A file that became a directory: `src/tools/run_command.rs` (now `src/tools/run_command/`), `src/tools/edit_file.rs` (now `src/tools/edit_file/`).
 - Paths under removed worktrees: 17 `read_file` rows (row 191733), and `src/librarian/catalog/audit/mod.rs` under `.claude/worktrees/agent-ae15c4ef3fa215481`.
 - A wrong name inside an existing directory: row 297887 asked for `tools/agent_lifecycle/external_entry.py`; the directory holds `external.py`.
-- 61 `read_file` rows have an empty input (FR-3).
+- 61 `read_file` rows have an empty input ([[2026-11-10-usage-db-cannot-show-what-the-agent-saw:FR-3]]).
 
 ## What the agent sees
 

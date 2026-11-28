@@ -286,7 +286,7 @@ Gate: `cargo fmt` clean, `cargo clippy --workspace --all-targets --features loca
 warnings` clean, `cargo test` 4676 passed / 0 failed / 46 ignored.
 ## Live verification (2026-08-27, post-`cargo rb` + `/mcp`)
 
-Verified through a rebuilt, freshly-reconnected server. Freshness first, on all three R-89 axes:
+Verified through a rebuilt, freshly-reconnected server. Freshness first, on all three [[reconnaissance-patterns:R-89]] axes:
 
 | axis | evidence |
 |---|---|
@@ -312,7 +312,7 @@ string verified present in this same binary during an earlier recon. Four string
 Had only the new string been probed, that 0 would have been read as the change missing.
 `grep -c` does not count matches inside a binary the way the probe assumed; `strings -a | grep -c`
 does. **The known-present control is the entire reason the instrument was suspected rather than
-the code** — R-3, in the form where the instrument answers confidently rather than erroring.
+the code** — [[reconnaissance-patterns:R-3]], in the form where the instrument answers confidently rather than erroring.
 
 **2. The feature's precondition vanished between commit and probe.** The first functional probe
 returned a bare `"ok"` with no annotation — indistinguishable from the annotation failing. It was

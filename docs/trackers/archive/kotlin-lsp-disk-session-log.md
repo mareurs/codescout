@@ -87,7 +87,7 @@ time_scope: null
 
 **Impact:** high — prevented shipping a no-op fix to a disk-filling bug; the probes also de-risked the riskier `-Duser.home` blast-radius before any code landed.
 
-**Promote-when:** a second fix that hinged on an unverified external-tool toggle where a pre-implementation probe changed the chosen lever. At 2 datapoints, promote to CLAUDE.md (pairs with recon R-15).
+**Promote-when:** a second fix that hinged on an unverified external-tool toggle where a pre-implementation probe changed the chosen lever. At 2 datapoints, promote to CLAUDE.md (pairs with recon [[reconnaissance-patterns:R-15]]).
 
 **Status:** validated
 

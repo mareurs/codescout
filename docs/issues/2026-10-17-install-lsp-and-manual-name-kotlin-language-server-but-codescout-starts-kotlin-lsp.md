@@ -69,7 +69,7 @@ Changed:
 - `docs/manual/src/language-support.md` (Kotlin section): said the release is an archive on the GitHub releases page and to place "the `kotlin-lsp` script" on `PATH`; now says where the archives are, that the launcher to link is `bin/intellij-server`, that the install script does this on Linux and not on macOS.
 - `contrib/systemd/README.md:115`: named `kotlin-language-server` as the JVM LSP codescout spawns with `-Xmx2g`; it is `kotlin-lsp`. Not in the original list; the same claim.
 
-Not changed: the code comments in `src/symbol/query.rs`, `src/symbol/edit.rs` and `src/tools/symbol/tests.rs`, which record what fwcd's server did when BUG-027 was measured; they are history, not a statement of what codescout uses. `CHANGELOG.md` and archived documents likewise.
+Not changed: the code comments in `src/symbol/query.rs`, `src/symbol/edit.rs` and `src/tools/symbol/tests.rs`, which record what fwcd's server did when [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]] was measured; they are history, not a statement of what codescout uses. `CHANGELOG.md` and archived documents likewise.
 
 ## Tests added
 

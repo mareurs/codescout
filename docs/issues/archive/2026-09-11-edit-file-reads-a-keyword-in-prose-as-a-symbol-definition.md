@@ -123,7 +123,7 @@ since a trailing comment and a string literal are both "the rest of this line is
 
 The error asymmetry the module states is real and should survive any fix: a false positive costs
 one rejected edit, a false negative risks the LSP range corruption the guard exists to prevent
-(BUG-027). That argues for routing through `scan_line` rather than loosening the keyword match.
+([[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]). That argues for routing through `scan_line` rather than loosening the keyword match.
 
 **Separately, the gate's advertised scope contradicts its predicate.** The condition text appended
 to every refusal reads *"Imports, string literals, comments and config are allowed"* — but a

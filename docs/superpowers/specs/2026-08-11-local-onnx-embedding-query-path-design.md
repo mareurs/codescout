@@ -143,7 +143,7 @@ url present?  ── yes ──►  EmbedderHttp                      (root, unc
 
 **Config precedence.** `[embeddings]` in the project's .codescout/project.toml
 is the base (un-spanned: .codescout/ is gitignored, so a code span would resolve
-in a working tree and fail in a clean checkout — see R-58);
+in a working tree and fail in a clean checkout — see [[reconnaissance-patterns-archived-entries:R-58]]);
 `CODESCOUT_EMBEDDER_*` env vars override it. Benchmark matrix cells keep
 working unchanged (they set env); the documented config finally reaches search.
 
@@ -356,7 +356,7 @@ rather than the lesson being recorded elsewhere.
 
 - ADR: `docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 - Session log: `docs/trackers/archive/pr-review-session-log.md` F-5, F-6, W-4
-- Recon ledger: `docs/trackers/reconnaissance-patterns.md` R-70, R-71, R-72
+- Recon ledger: `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns-archived-entries:R-70]], [[reconnaissance-patterns-archived-entries:R-71]], [[reconnaissance-patterns-archived-entries:R-72]]
 - Bug files carried from PR #13 — branch-resident, absent from `experiments`,
   so named without code spans (see the note under the title):
   docs/issues/2026-08-08-cyberark-epm-blocks-ort-sys-build-script.md,

@@ -64,7 +64,7 @@ severity: high
 >   non-greens recorded rather than smoothed over: a promotion into codescout memory
 >   `conventions` has no file-path anchor a sweep can read, and one archived pair anchors on
 >   content rather than a back-citation.
-> - Ledger-harvest work continued past that commit through today (R-95, R-51, R-101–R-108,
+> - Ledger-harvest work continued past that commit through today ([[reconnaissance-patterns:R-95]], [[reconnaissance-patterns:R-51]], [[reconnaissance-patterns:R-101]]–[[reconnaissance-patterns:R-108]],
 >   W-6–W-9, several more `promoted`/`declined` verdicts on `reconnaissance-patterns.md`) —
 >   this thread is actively worked, not stale.
 >
@@ -95,12 +95,12 @@ severity: high
 > So the "Sequenced remedy, revised" section below was already fully executed within hours of
 > being written — the plan just never got a status update saying so, which given the subject
 > of this bug is worth sitting with for a second. **All three of steps 1–3 are now accounted
-> for:** 1 done (`02352393`), 2 done (`claude-plugins:10dfe5d5`, HY-11), 3 explicitly
+> for:** 1 done (`02352393`), 2 done (`claude-plugins:10dfe5d5`, [[tracker-hygiene-log:HY-11]]), 3 explicitly
 > deferred-by-design pending evidence 1–2 are insufficient — none seen. No claude-plugins issue
 > was filed; there is nothing left open to file it for.
 >
 > Verified at the bytes (`read_markdown` on the live `SKILL.md`, not recalled from this file's
-> own prose) before writing this — the exact mistake R-3 and this bug's own 2026-08-19
+> own prose) before writing this — the exact mistake [[reconnaissance-patterns:R-3]] and this bug's own 2026-08-19
 > correction both already name: asserting a gap from a claim that was never re-checked against
 > the thing it claims about.
 ## The corrected design (2026-08-20, n=2)
@@ -123,14 +123,14 @@ Comparing the copies to each other catches one case. Comparing each copy to the 
 catches both. So the thing to build is claim-verification; fix idea 3 is demoted to a
 strictly weaker test of the same property.
 
-**And the anchor must not be a verbatim quote.** Measured the same day: rewriting R-89's
+**And the anchor must not be a verbatim quote.** Measured the same day: rewriting [[reconnaissance-patterns:R-89]]'s
 promoted bullet forced a matching edit to the quote stored in `reconnaissance-patterns.md`.
 Had that edit been missed, a quote-based check would have reported red on a *correctly*
 promoted entry — a false positive produced by the promotion working exactly as intended.
 
 The durable form is **bidirectional**: the entry names the target path, and the promoted text
 back-cites the entry id. `R-1` and `R-3` have done this since 2026-05 —
-*"(R-1 + R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so they are
+*"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so they are
 verifiable by `grep -c 'R-1' <target>`, invariant under every rewording of the rule itself.
 Measured 2026-08-20: the reconnaissance `SKILL.md` back-cites 20 distinct entry ids, and
 **none of the three promoted that day cite themselves**.
@@ -160,7 +160,7 @@ healthy, and the lesson stays where only its own work stream can see it.
 
 > **Corrected 2026-08-19, hours after filing.** This section first read *"nothing notices"*,
 > unqualified. That was false, and asserted without checking the sibling repos — a claim of
-> absence from an unchecked scope, which is exactly `reconnaissance-patterns` R-3 (*a search
+> absence from an unchecked scope, which is exactly `reconnaissance-patterns` [[reconnaissance-patterns:R-3]] (*a search
 > that finds nothing is evidence about the search, not about the world*). Something does
 > notice, it is described below, and it works.
 

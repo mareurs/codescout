@@ -55,7 +55,7 @@ measured 2026-09-03: the two `grep -rl … | wc -l` counts above — 9 of 1,382 
 
 **The exposure is time-dependent and one-directional.** A session keeps its old binary until `cargo rb` + `/mcp`, so the cutover propagates slowly; but every future session moves the ratio the same way. A run today is nearly correct; the same command in a month is materially wrong, with no signal that anything changed.
 
-This is `cluster/selector-narrower-than-its-population` — `MECHANISM_TOOLS` is a selector whose name claims "the mechanism tools" while its membership is a hard-coded pair. It is the same class as its sibling filed the same day, and both are **author-written selectors**, which IC-18's remedy column names as the unremedied half: *"partial — nothing reaches an author-written selector."*
+This is `cluster/selector-narrower-than-its-population` — `MECHANISM_TOOLS` is a selector whose name claims "the mechanism tools" while its membership is a hard-coded pair. It is the same class as its sibling filed the same day, and both are **author-written selectors**, which [[ic-18-selector-narrower-than-its-population:IC-18]]'s remedy column names as the unremedied half: *"partial — nothing reaches an author-written selector."*
 
 ## Evidence
 
@@ -102,7 +102,7 @@ Plan (not yet implemented): add `"doc"` to `MECHANISM_TOOLS`. Keep `"artifact"` 
 
 Note the substring test makes `"doc"` slightly greedy: it would also match a hypothetical `mcp__codescout__docs_*`. No such tool exists in the 21-tool registry today; if one is added, tighten `is_mechanism_tool` to match the full `mcp__codescout__<name>` form rather than widening the tuple further.
 
-Better still, derive the list from the served registry instead of hand-maintaining it — that is what would actually reach this class of defect, and it is IC-18's open remedy.
+Better still, derive the list from the served registry instead of hand-maintaining it — that is what would actually reach this class of defect, and it is [[ic-18-selector-narrower-than-its-population:IC-18]]'s open remedy.
 
 ## Tests added
 None — filed, not fixed.
@@ -120,5 +120,5 @@ Edit `scripts/probe_guide_section_use.py:103` to `MECHANISM_TOOLS = ("artifact",
 - `scripts/probe_guide_section_use.py:103` (`MECHANISM_TOOLS`), `:190-191` (`is_mechanism_tool`)
 - `docs/PROBES.md` — `probe_tool_surface.py` row, which documents the identical rename trap for `usage.db`
 - `6e8b4170`, `dac1068a` — the 2026-09-02 tool collapse that renamed `artifact*` to `doc`
-- `docs/trackers/issue-clusters.md` — IC-18
+- `docs/trackers/issue-clusters.md` — [[ic-18-selector-narrower-than-its-population:IC-18]]
 - Sibling filed the same day: `docs/issues/2026-09-03-section-use-probe-zeroes-every-untargeted-topic.md`

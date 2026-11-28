@@ -74,7 +74,7 @@ preconditions present at the time, any of which may be load-bearing:
   `edit_file` edits), so rust-analyzer may have been serving a stale document version
 - the target was a `#[cfg(test)] mod` — a cfg-gated item, which rust-analyzer may range differently
 - **two `edit_code` calls were issued in the same tool block** (parallel writes), and the
-  `PostToolUse` hook flagged exactly that: *"Parallel writes risk inconsistent state (BUG-021) —
+  `PostToolUse` hook flagged exactly that: *"Parallel writes risk inconsistent state ([[todo-tool-misbehaviors:BUG-021]]) —
   serialize write tool calls."* This is the most likely contributor and the cheapest to test.
 
 ## Environment
@@ -120,7 +120,7 @@ The tool's own warning text is the evidence that a repair path ran and that it c
    **Evidence:** the check ran clean at that point in the session.
 
 2. **Hypothesis:** parallel `edit_code` writes in one tool block left the LSP with an inconsistent
-   view (BUG-021).
+   view ([[todo-tool-misbehaviors:BUG-021]]).
    **Test:** not run.
    **Verdict:** deferred — this is the leading candidate, flagged by the project's own hook at the
    moment it happened.
@@ -209,7 +209,7 @@ recurrence rolls back and reports instead of landing silently.
    only the end-line adjustment, which is why the damaging change was invisible in the
    warning text.
 3. **The reduction described below is still worth running** — it would confirm or reject
-   hypothesis 2 (parallel writes / BUG-021), which remains untested.
+   hypothesis 2 (parallel writes / [[todo-tool-misbehaviors:BUG-021]]), which remains untested.
 
 Reduce the trigger: create a small file with a plain `fn` followed by a `#[cfg(test)] mod`,
 issue two `edit_code` writes in a single tool block, then `edit_code remove` the module, and
@@ -238,7 +238,7 @@ ordinary as "add a test module at the end of a file" is a signal about tool cove
 the author.
 
 **Worth noting the guards were all individually right.** `edit_file` should refuse `fn ` definitions
-(BUG-027). Source-file shell access should be gated. The gap is only that the *supported* path
+([[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]). Source-file shell access should be gated. The gap is only that the *supported* path
 (`edit_code`) cannot anchor on an `impl` block, so the two correct guards compose into a dead end.
 
 **Cheapest fix:** teach `edit_code insert` an explicit end-of-file target — `position="eof"`, needing
@@ -250,7 +250,7 @@ since `symbols()` clearly resolves its extent even when the insert path cannot.
 
 - `src/symbol/edit.rs` — `CorruptionVerdict`, the post-edit check that did not catch this
 - `src/ast/parser.rs` — `has_syntax_errors`, the predicate Fix step 1 would use
-- BUG-021 (parallel writes) — the hook warning present at the time
+- [[todo-tool-misbehaviors:BUG-021]] (parallel writes) — the hook warning present at the time
 - F-19 / F-18 in `docs/trackers/archive/release-promotion-session-log.md` — same session
 
 ## Fix provenance

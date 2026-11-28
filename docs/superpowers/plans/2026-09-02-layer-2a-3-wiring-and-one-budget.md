@@ -14,7 +14,7 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): call_cont
 
 **Spec:** [`../specs/2026-09-02-retrieval-engine-coordination-design.md`](../specs/2026-09-02-retrieval-engine-coordination-design.md) — Rollout step 2a, § *Layer 2*, Gate 3.
 
-**Plan sequence:** [1 — coordinator](2026-09-02-layer-2a-1-coordinator.md) → [2 — emitters](2026-09-02-layer-2a-2-emitters.md) → **3 — wiring and one budget (this)**. **Plans 1 and 2 must both be complete and committed before Task 1 here.**
+**Plan sequence:** [[2026-09-02-layer-2a-1-coordinator|1 — coordinator]] → [[2026-09-02-layer-2a-2-emitters|2 — emitters]] → **3 — wiring and one budget (this)**. **Plans 1 and 2 must both be complete and committed before Task 1 here.**
 
 ## Global Constraints
 

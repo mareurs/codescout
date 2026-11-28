@@ -62,7 +62,7 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-056** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-056]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
 - Fix commit: `e406218` on `experiments`.
 
 ## Fix provenance

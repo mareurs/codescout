@@ -120,7 +120,7 @@ Additive, not a rewrite — the existing event-driven pass still owns the common
 rare swallowed case.
 
 **Deliberately partial.** A citation embedded in a swallowed heading's *remainder* text
-(e.g. "## CAP-4 — title (see CAP-2)") is not scanned — recovering it would mean re-parsing
+(e.g. "## [[capability-proposals:CAP-4]] — title (see [[capability-proposals:CAP-2]])") is not scanned — recovering it would mean re-parsing
 `Event::Html` payloads for inline citations too, and the common real-world shape (per this
 bug's own reproduction) is a whole entry disappearing into the comment, not just its
 heading with a citation-bearing remainder. Left as a known, smaller gap.
@@ -151,7 +151,7 @@ introducing a new risk class.
   full agreement across the whole `docs/**/*.md` corpus with zero exceptions.
 
 Both RED-first (new test failed with `left: []`; the corpus test failed exactly as its own
-failure message predicted — "the known CAP-4 exception ... did not reproduce this run").
+failure message predicted — "the known [[capability-proposals:CAP-4]] exception ... did not reproduce this run").
 `cargo test --lib link_scan` — 71 passed. Full `cargo test` + `cargo clippy --all-targets
 -- -D warnings` clean on `experiments`.
 ## Tests added

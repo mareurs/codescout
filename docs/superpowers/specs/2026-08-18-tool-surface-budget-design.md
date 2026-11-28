@@ -19,7 +19,7 @@ topic: prompt-surfaces
 **Author:** architecture-snow-lion, 2026-08-18
 **Evidence:** `docs/trackers/prompt-surface-compaction-session-log.md` (F-1, F-2, W-1),
 `docs/issues/archive/2026-08-18-append-entry-body-writer-undeclared-in-artifact-schema.md`,
-`docs/trackers/reconnaissance-patterns.md` R-106.
+`docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-106]].
 
 ## Problem
 

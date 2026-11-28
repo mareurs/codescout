@@ -19,7 +19,7 @@ status_since: 2026-11-28
 
 **Root cause:** `scripts/slot-pool.sh` `slot_evict_foreign_members` (line 588) removes a slot's compiled workspace units only when the slot was last leased for a different checkout, taken from the working directory's git root. The scratch build runs from the repository directory, so the lessee record names the real checkout and nothing is evicted. Cargo then judges the scratch-built crate fresh, because no real source file is newer than its dep-info. `grep -c -i manifest scripts/with-slot.sh` returns 0 on 5343ff14c: nothing looks at `--manifest-path`. Not re-measured: why cargo judged the crate fresh, beyond the script's own comment (measured 2026-10-17).
 
-**Evidence:** bug-fix-session-log:F-238. Before reading a long run, check that its test count equals the real tree's and that a test that reads the git repository passes.
+**Evidence:** [[bug-fix-session-log:F-238]]. Before reading a long run, check that its test count equals the real tree's and that a test that reads the git repository passes.
 
 **Fix:** `scripts/with-slot.sh` refuses or warns when `--manifest-path` names a manifest outside the checkout of the working directory. Not built. Workaround: run a scratch build from inside the scratch directory, or `cargo clean -p codescout` inside the lease before the real run.
 

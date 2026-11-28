@@ -189,7 +189,7 @@ as prose-acronym noise — correct behaviour for that gate's purpose, and it mea
 report a caller reads before deciding to pass `write=true` does not enumerate every citation
 the prune is based on.**
 
-Four of IC-24's stale destinations are reached through a third route again:
+Four of [[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]]'s stale destinations are reached through a third route again:
 `bug-fix-session-log:F-171`, `:F-168`, `:F-170` and `embedder-stack-ops-session-log:F-7` are
 reported in `cross_repo` — a qualified token whose qualifier stem is missing from the capped
 `by_stem` map is classified as belonging to another repository, when both ledgers are in this

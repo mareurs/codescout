@@ -30,7 +30,7 @@ For a `.ts`/`.tsx`/`.js` file whose declarations live under a `namespace`/`modul
 declares an `abstract class`:
 - `symbols(path=…)` → those symbols are absent (file may show as having **no symbols** at all).
 - `edit_code(symbol=…, action="insert"/"replace")` → `cannot determine end of '<sym>' for … —
-  AST parse failed` (the BUG-051 anti-corruption guard fires on the empty AST), even though the
+  AST parse failed` (the [[todo-tool-misbehaviors:BUG-051]] anti-corruption guard fires on the empty AST), even though the
   file is valid TS and the LSP resolves the symbol.
 
 ## Reproduction

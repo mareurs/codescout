@@ -105,7 +105,7 @@ attributable failure — the opposite of the goal. Replaced with
 **The regression signature is 1, not 0.** Under sequential awaits the FIRST
 handler times out (tally 0) and the second then finds the arrival counter already
 at 2 and succeeds (tally 1). So `assert!(met > 0)` would have read as a guard
-while passing under the exact bug the test names — the same shape as R-130 one
+while passing under the exact bug the test names — the same shape as [[reconnaissance-patterns:R-130]] one
 level out: not a test that dies for the wrong reason, but an assertion that
 *survives* for the wrong reason. The mutation run confirmed it: `left: 1,
 right: 2`.

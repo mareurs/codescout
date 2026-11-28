@@ -20,4 +20,4 @@ RESOLVED 2026-09-03. `codescout call doc '{"action":"create","augment":{…},…
 
 ## Closed
 
-The augment shortcut no longer accepts entry_collection. src/librarian/tools/create.rs refuses augment.params and augment.entry_collection (params_write_refusal, E7b-2) and writes entry_collection None. The claim "accepts the full augmentation shape" is false. The class stays open as IC-15.
+The augment shortcut no longer accepts entry_collection. src/librarian/tools/create.rs refuses augment.params and augment.entry_collection (params_write_refusal, E7b-2) and writes entry_collection None. The claim "accepts the full augmentation shape" is false. The class stays open as [[ic-15-accepted-parameter-silently-dropped:IC-15]].

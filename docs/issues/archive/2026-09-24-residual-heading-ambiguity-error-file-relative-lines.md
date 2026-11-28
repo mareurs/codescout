@@ -17,19 +17,19 @@ severity: low
 
 Remaining work split out of `docs/issues/archive/2026-08-27-identical-headings-make-a-section-permanently-unaddressable.md`, whose `unverified:` caveat named it and was, until this file, the only surface reporting it. Routed here on 2026-09-24 so the open-bug query reaches it: the parent caveat now opens `TRACKED <this file's id>`, and `doctor`'s `terminal_status_with_caveat` reports the parent again if this file closes or moves without the work.
 
-**The work:** Make the heading-ambiguity error report file-relative line numbers (Fix step 4), and dedupe the two '### BL-43' definitions in open-issue-work-queue.md.
+**The work:** Make the heading-ambiguity error report file-relative line numbers (Fix step 4), and dedupe the two '### [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]]' definitions in open-issue-work-queue.md.
 
 ## Parent caveat, verbatim
 
 `docs/issues/archive/2026-08-27-identical-headings-make-a-section-permanently-unaddressable.md` (status `fixed`):
 
-> Fix step 4 (the file-relative vs body-relative line-number frame in the ambiguity error) was deliberately NOT done and remains open. A second, unrelated defect is left unrepaired by choice: open-issue-work-queue.md defines ### BL-43 twice, and choosing the authoritative copy is a content judgement about another work stream.
+> Fix step 4 (the file-relative vs body-relative line-number frame in the ambiguity error) was deliberately NOT done and remains open. A second, unrelated defect is left unrepaired by choice: open-issue-work-queue.md defines ### [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]] twice, and choosing the authoritative copy is a content judgement about another work stream.
 
 ## Fix
 
 Both halves of the work were overtaken by earlier commits; verified at the bytes on 2026-10-06.
 
-**(a) BL-43 dedupe: done in `78dc0886`** (2026-08-27, "BL-43 had two definers; demote the second, keep the measurement"). The commit demoted the second `### BL-43` heading to a nested `#### Measurement (2026-08-18) — recorded while BL-43 was still open` rather than deleting it, so the measurement survives. At HEAD `docs/trackers/open-issue-work-queue.md` has exactly one `### BL-43` heading (line 1425; `grep -c '^### BL-43'` returns 1) and the demoted heading at line 1431. The parent caveat's "choosing the authoritative copy is a content judgement" was settled by the commit message's finding that the two copies were two successive states of one entry.
+**(a) [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]] dedupe: done in `78dc0886`** (2026-08-27, "[[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]] had two definers; demote the second, keep the measurement"). The commit demoted the second `### BL-43` heading to a nested `#### Measurement (2026-08-18) — recorded while BL-43 was still open` rather than deleting it, so the measurement survives. At HEAD `docs/trackers/open-issue-work-queue.md` has exactly one `### BL-43` heading (line 1425; `grep -c '^### BL-43'` returns 1) and the demoted heading at line 1431. The parent caveat's "choosing the authoritative copy is a content judgement" was settled by the commit message's finding that the two copies were two successive states of one entry.
 
 **(b) Line-number frame: the frames agree.** Fix step 4 asked that the ambiguity error report file-relative lines. The ambiguity message and its `occurrences` extra are built in `src/tools/file_summary/file_summary.rs` (`dup_error` inside `resolve_section_range`, lines ~345-367) from `headings[i].line`, i.e. relative to whatever string the caller passes. Each caller now passes, or converts to, the file frame:
 
@@ -46,7 +46,7 @@ Two items a triage pass raised were checked and are NOT closed here:
 
 ## Tests added
 
-None in this sweep; both halves shipped earlier. The line-frame coverage for `doc(get)` is the two tests named under Fix (added by `d26d3cd6`). The BL-43 half is a document edit and has no test.
+None in this sweep; both halves shipped earlier. The line-frame coverage for `doc(get)` is the two tests named under Fix (added by `d26d3cd6`). The [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]] half is a document edit and has no test.
 
 ## Fix provenance
 

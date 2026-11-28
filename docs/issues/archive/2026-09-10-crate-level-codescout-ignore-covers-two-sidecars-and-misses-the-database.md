@@ -72,7 +72,7 @@ the pattern does not have, which is why re-reading the file does not reveal it â
 answers the question a reader would ask.
 
 `.codescout/` is deliberately NOT blanket-ignored here (line 11-12: *"NOT ignored,
-deliberately: /.codescout/audit/*.jsonl are the committed audit shards (T-7). Adding a blanket
+deliberately: /.codescout/audit/*.jsonl are the committed audit shards ([[codex-pilot-checks-2026-10-13:T-7]]). Adding a blanket
 `.codescout/` rule would silently stop sharing"*), and 101 files under `.codescout/` paths are
 tracked on purpose. So the fix is not a blanket rule; it is completing the per-crate
 enumeration.

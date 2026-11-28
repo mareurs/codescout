@@ -265,5 +265,5 @@ The instrument for a good brief is the information the subagent can act on:
 
 ## Related
 
-- [Workspace state](workspace-state.md) explains workspace pins and guide ledgers.
+- [[workspace-state|Workspace state]] explains workspace pins and guide ledgers.
 - [Progressive disclosure](progressive-disclosure.md) explains `@tool_*` and `@cmd_*` buffers.

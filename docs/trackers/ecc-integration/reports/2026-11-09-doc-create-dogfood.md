@@ -22,7 +22,7 @@ The known conditional diagnostic defect was reproduced and corrected in the isol
 
 Applied the installed `ecc-spec-miner` and `ecc-silent-failure-review` instructions directly in this session: bounded observed behavior, contract/implementation distinction, propagation to the caller, tests inspected versus executed, and confirmed defect versus permitted fallback. No new comparative model cohort ran. The prior baseline and ECC arms had already found the same defect; this cycle demonstrates a verified product correction while dogfooding the adapted workflow, not exclusive ECC discovery or superiority.
 
-[Plan and execution ledger](../plans/2026-11-09-doc-create-dogfood.md). [Bug record](../../../issues/archive/2026-11-09-doc-create-claims-rollback-after-best-effort-cleanup.md).
+[Plan and execution ledger](../plans/2026-11-09-doc-create-dogfood.md). [[2026-11-09-doc-create-claims-rollback-after-best-effort-cleanup|Bug record]].
 
 ## Failure path and correction
 
@@ -81,7 +81,7 @@ Final artifact checks: 16 tracker/bug Markdown files checked; 182 inline file-li
 
 ## Future replay capture
 
-At the user's request, the exact baseline commit/tree, validated full source archive, reconstructed neutral task, original user messages/initial issue, instructions, observed model/effort/tool versions, sanitized config, skill snapshots, tool catalog and actual shared-MCP executable were frozen for later replay. [Replay note and condition checklist](../notes/2026-11-09-doc-create-replay.md). No replay ran. Candidate inputs must exclude the solution patch, added test, reports and evaluator evidence; a fresh session is a bounded repair replay, not an identical reproduction of this informed long session.
+At the user's request, the exact baseline commit/tree, validated full source archive, reconstructed neutral task, original user messages/initial issue, instructions, observed model/effort/tool versions, sanitized config, skill snapshots, tool catalog and actual shared-MCP executable were frozen for later replay. [[2026-11-09-doc-create-replay|Replay note and condition checklist]]. No replay ran. Candidate inputs must exclude the solution patch, added test, reports and evaluator evidence; a fresh session is a bounded repair replay, not an identical reproduction of this informed long session.
 
 ## Integration boundary
 

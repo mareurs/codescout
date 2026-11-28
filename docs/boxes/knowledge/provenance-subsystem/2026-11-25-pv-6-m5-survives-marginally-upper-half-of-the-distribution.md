@@ -9,7 +9,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**Old id:** PV-6
+**Old id:** [[provenance-subsystem-recovered-entries:PV-6]]
 **Type:** finding
 **Status:** open
 **Priority:** med

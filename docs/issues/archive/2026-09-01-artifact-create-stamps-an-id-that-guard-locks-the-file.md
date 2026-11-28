@@ -246,7 +246,7 @@ That is what made the read half of scope (2) strictly capability-increasing.
 |---|---|---|---|---|
 | `augmented` | the params — file is a rendered snapshot | unsafe | unsafe | unsafe |
 | `ledger` | the `PREFIX-N` counter | refused | refused | refused |
-| `stamped` | nothing — the catalog *indexes* the frontmatter | **safe** | **safe** | unsafe (BL-48) |
+| `stamped` | nothing — the catalog *indexes* the frontmatter | **safe** | **safe** | unsafe ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]) |
 
 ## Tests added
 
@@ -267,7 +267,7 @@ Three tests, all **mutation-verified rather than assumed green**.
 | disable the narrowing (`if false && stamped_only …`) — i.e. restore pre-change behaviour | kills (1) on its `Read` row |
 | over-permit (`if stamped_only {` — let a frontmatter write through) | kills **7** tests, including `librarian_guard_fires_on_every_edit_file_write_path` |
 
-The second is the informative one: it proves the BL-48 protection is genuinely load-bearing and
+The second is the informative one: it proves the [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] protection is genuinely load-bearing and
 that `edit_file`'s conservative `FrontmatterWrite` is doing work rather than being cautious
 decoration.
 
@@ -300,9 +300,9 @@ Two follow-ups, neither blocking:
   *Fix*. If that becomes a real cost, the work is to bound an edit's extent against the
   frontmatter block and pass `BodyWrite` when it provably does not overlap — not to relax the
   default.
-- **A ruling on the cluster tag** (see `unverified:`): this defect fails loudly, which IC-2's
+- **A ruling on the cluster tag** (see `unverified:`): this defect fails loudly, which [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s
   own *Falsified by* clause excludes, yet its mechanism is exactly the "monotone stamp" proxy
-  IC-2's claim names. Either IC-2 widens to fail-closed proxies or this needs a new class.
+  [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s claim names. Either [[ic-2-gate-keyed-on-unobservable-event:IC-2]] widens to fail-closed proxies or this needs a new class.
 ## References
 
 - `src/util/librarian_guard.rs:83-160` — the three predicates and `is_librarian_artifact`
@@ -311,5 +311,5 @@ Two follow-ups, neither blocking:
   repair that activated this, and the pinned test's rationale
 - `docs/issues/archive/2026-08-17-librarian-guard-blind-to-artifacts-with-no-frontmatter-id.md`
   — the retracted membership-guarding proposal; this bug is the same axis from the other side
-- `docs/trackers/2026-09-01-fable-system-review.md` SR-13 item 4 — where this was first
+- `docs/trackers/2026-09-01-fable-system-review.md` [[2026-09-01-fable-system-review:SR-13]] item 4 — where this was first
   noted, as a much weaker claim ("read-refusal is paternalistic") that the probe corrected

@@ -27,7 +27,7 @@ cause hypothesis, fix pointer (issue # in audit, plan task, or new spec).
 **Observed:** 2026-05-17, on first `artifact_refresh(action=gather, id=L1)`.
 
 **Status:** VERIFIED FIXED 2026-05-17.
-- **Structural fix** in commit `c968391a` (T-3): `gather_goal_children` + structural detection in `refresh.rs::call` + 6 tests.
+- **Structural fix** in commit `c968391a` ([[codex-pilot-checks-2026-10-13:T-3]]): `gather_goal_children` + structural detection in `refresh.rs::call` + 6 tests.
 - **Empirical verification** after MCP reload: `context.deterministic_child_statuses` populates with 3 entries (C-1 active, C-2 done, C-3 in-progress, all `basis: deterministic`). `hints: ["3 items gathered from deterministic_child_statuses"]`. See W-5 in archive/i1-session-friction.md.
 
 **Related friction surfaced during verification:** F-9 (existing trackers retain stale prompts after `archetype_goal()` edits without explicit re-augmentation). The L1 still serves pre-T-4 prompt; pipeline still injects new context key. Workaround: re-augment L1 manually post-Phase-1.
@@ -55,7 +55,7 @@ the primary fix — it fetches all children in one batch and surfaces
 them in the gather context. Resolves both this friction and the
 deterministic-child-status feature.
 
-**Pointer:** Plan task T-3 in `docs/superpowers/plans/2026-05-17-i1-refactor.md`.
+**Pointer:** Plan task [[codex-pilot-checks-2026-10-13:T-3]] in `docs/superpowers/plans/2026-05-17-i1-refactor.md`.
 Audit issue #37 (Yak S4) already maps here.
 
 ---
@@ -97,7 +97,7 @@ parent's params verbatim and assume they reflect reality.
 Tied to D5's `refresh_meta` work — `refresh_meta.children_status_delta`
 becomes the canonical source for "what changed in this refresh."
 
-**Pointer:** Discuss when T-3 / T-9 land. New audit issue: log here
+**Pointer:** Discuss when [[codex-pilot-checks-2026-10-13:T-3]] / [[codex-pilot-checks-2026-10-13:T-9]] land. New audit issue: log here
 for now, may promote to C-1 if it persists.
 
 ---
@@ -115,8 +115,8 @@ instructs the LLM how to map criterion → paths.
 **Got:** LLM has to invent paths. Likely outcome: empty
 `evidence_commits` list every refresh, defeating the purpose.
 
-**Pointer:** Audit issue #1 (H-8) already captures this — same
-class. Resolves alongside H-8 fix.
+**Pointer:** Audit issue #1 ([[codescout-usage-hookify:H-8]]) already captures this — same
+class. Resolves alongside [[codescout-usage-hookify:H-8]] fix.
 
 ---
 
@@ -138,14 +138,14 @@ the prompt doesn't know to read `evidence_child_id`.
 because I set it that way at creation. If C-2's underlying status
 changed, no automation would catch the divergence.
 
-**Root cause:** D4 isn't shipped yet (T-6). Pre-populating with
+**Root cause:** D4 isn't shipped yet ([[codex-pilot-checks-2026-10-13:T-6]]). Pre-populating with
 forward-compatible kinds was a bet; today the pre-population is
 inert metadata.
 
-**Fix:** T-6 implementation closes this. Until then, treat
+**Fix:** [[codex-pilot-checks-2026-10-13:T-6]] implementation closes this. Until then, treat
 non-freeform signals as freeform.
 
-**Pointer:** Plan task T-6.
+**Pointer:** Plan task [[codex-pilot-checks-2026-10-13:T-6]].
 
 ---
 
@@ -162,14 +162,14 @@ context and is left to figure out the rest.
 
 **Impact:** Sessions that pick up an existing goal-tracker mid-work
 have no signal whether the parent's mirrored child statuses are
-fresh. Stop hook surfaces last_refreshed_at now (T-14 shipped), but
+fresh. Stop hook surfaces last_refreshed_at now ([[2026-11-25-t-14-the-ledger-query-that-was-never-made-artifact-find-kind:T-14]] shipped), but
 gather doesn't echo the same.
 
-**Fix:** When T-3 lands and gather populates
+**Fix:** When [[codex-pilot-checks-2026-10-13:T-3]] lands and gather populates
 `deterministic_child_statuses`, add a hint like "fetched N children
 deterministically; M required LLM interpretation; K orphaned".
 
-**Pointer:** Adjacent to T-3.
+**Pointer:** Adjacent to [[codex-pilot-checks-2026-10-13:T-3]].
 
 ---
 
@@ -213,7 +213,7 @@ pipeline.
 - `last_refreshed_at`: `null` — first refresh.
 - Total response size: ~25 KB.
 
-**Hypothesized post-I1 shape** (after T-3 lands):
+**Hypothesized post-I1 shape** (after [[codex-pilot-checks-2026-10-13:T-3]] lands):
 - `context.deterministic_child_statuses`: array of 3 entries with
   derived `status` per child (`audit_issues` → "active", `reflective` →
   "done", `task_list` → "in-progress"), plus `basis: "deterministic"`.

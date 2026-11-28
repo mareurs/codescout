@@ -88,7 +88,7 @@ Two gaps, one per effect.
 **The near-miss is worth recording, because the author reasoned about placeholders and the
 reasoning landed one field away.** `mv::repair_frontmatter_id`'s own comment says it writes
 through a line splice rather than re-emitting the block because *"a `{Placeholder}` would stop
-being one"* (BL-34). That protects every **other** key's placeholder from the write. It does not
+being one"* ([[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]]). That protects every **other** key's placeholder from the write. It does not
 consider that the `id:` value being rewritten might itself be a placeholder — which is the one
 field this function exists to change.
 
@@ -137,8 +137,8 @@ the predicate it needed already existed.
 **`is_librarian_id` already existed** in `src/util/librarian_guard.rs` — the fix was making it
 `pub(crate)`, not writing it. That matters for more than economy: it **strips matching quotes**,
 because a quoted id is 18 characters and once failed a raw length test, leaving 15 files in
-`docs/trackers/` unguarded (BL-33). A hand-rolled 16-hex regex here would have reintroduced that
-exact defect in a second place — and the real corpus has quoted ids, including the BL-41 bug file
+`docs/trackers/` unguarded ([[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]]). A hand-rolled 16-hex regex here would have reintroduced that
+exact defect in a second place — and the real corpus has quoted ids, including the [[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]] bug file
 archived the same day (`id: '52269554ea4f51a4'`). Pinned by the quoted fixture in the test below.
 
 **The sharper framing, found while fixing rather than while filing:** this is not a new
@@ -159,7 +159,7 @@ Two, both written before the code and both watched fail.
 
 **`a_declared_value_that_was_never_a_catalog_id_is_a_different_finding`** — the discriminating
 pair the check could not tell apart. A **quoted** stale hex id must still be
-`frontmatter_id_mismatch` (the BL-33 regression guard), and `ADR-{NUMBER}` must be the new check
+`frontmatter_id_mismatch` (the [[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]] regression guard), and `ADR-{NUMBER}` must be the new check
 with a detail that does **not** contain "moved away from". A single-fixture test could not
 separate these: both differ from the row.
 
@@ -224,9 +224,9 @@ at "the fix SHA below", a value that was never actually written down.
 
 - `src/librarian/tools/doctor.rs` — `check_frontmatter_id_matches_catalog`, and the
   `repair_frontmatter_id` arm of `call`
-- `src/librarian/tools/mv.rs` — `repair_frontmatter_id`, whose BL-34 comment names the
+- `src/librarian/tools/mv.rs` — `repair_frontmatter_id`, whose [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] comment names the
   placeholder hazard for the other keys
-- `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md` (BL-23 — why the repair exists)
+- `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md` ([[2026-11-26-bl-23-a-moved-artifact-s-frontmatter-still-asserts-its-pre:BL-23]] — why the repair exists)
 - `docs/issues/archive/2026-08-17-librarian-guard-blind-to-artifacts-with-no-frontmatter-id.md` (why stamping an `id:` changes guard behaviour)
 
 ## Fix provenance

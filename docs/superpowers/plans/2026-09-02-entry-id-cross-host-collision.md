@@ -631,7 +631,7 @@ artifact(action="update", id="86738aa79de6a5cf",
                         unverified: "Detection is complete; PREVENTION is partial by construction and stays so. The guard catches only the direction where THIS host is ahead: `@{upstream}` is a remote-tracking ref, stale until someone fetches, so a peer who allocates and pushes while this host has not fetched still collides undetected. An unpushed peer commit is unreachable by any local check. Status is `mitigated`, not `fixed`, for that reason."}})
 ```
 
-A direct frontmatter edit does not reach the catalog (BL-48).
+A direct frontmatter edit does not reach the catalog ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]).
 
 - [ ] **Step 3: Commit**
 

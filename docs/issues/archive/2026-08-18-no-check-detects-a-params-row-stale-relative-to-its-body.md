@@ -16,11 +16,11 @@ unverified: 'STANDING — The check is a HEURISTIC and its limits are measured, 
 
 ## Summary
 
-BL-42's data repair fixed six `WIN-N` params rows that existed in the body and not in
+[[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]]'s data repair fixed six `WIN-N` params rows that existed in the body and not in
 `params` at all. Repairing that surfaced a second, distinct defect on the same tracker:
 **seven rows that existed in both, with different content** — `params` held an earlier,
 sometimes-wrong snapshot while the body had moved on. No check reports this. `doctor`'s
-`params_behind_body` (BL-40) only detects a row's *absence*; it is silent about a row
+`params_behind_body` ([[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]]) only detects a row's *absence*; it is silent about a row
 whose fields have simply gone stale.
 
 ## Symptom (Effect)
@@ -65,7 +65,7 @@ Two closed-loop maintenance paths exist and neither one is enforced:
   only in the direction params→body. There is no equivalent scheduled or manual scan in
   the other direction: a body edit that never touches params leaves no trace at all.
 
-`doctor`'s `params_behind_body` (BL-40) closes the *existence* half of this — a row
+`doctor`'s `params_behind_body` ([[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]]) closes the *existence* half of this — a row
 missing from params entirely. It does not, and was never meant to, close the *content*
 half: a row present in both with different field values passes it silently, because the
 check only computes set difference on ids, never on field equality.
@@ -118,19 +118,19 @@ held the older and wronger side:
 
 | row | params said | committed body said |
 |---|---|---|
-| BL-49 | `open` — "the hint actively misleads" | `partial` — hint fixed, cross-repo half open |
-| BL-56 | `open` — "worth a root cause" | `zombie 2026-08-30`, hypotheses acquitted |
-| BL-60 | `open` — "Not yet scouted by this session" | `done-archived`, SHA + patch-id |
-| BL-64 | credits "hypothesis 4" | (body silent; the bug file settles it as 9) |
+| [[2026-11-26-bl-49-workspace-post-compact-flushes-lsp-without-prewarming:BL-49]] | `open` — "the hint actively misleads" | `partial` — hint fixed, cross-repo half open |
+| [[2026-11-26-bl-56-sdd-ledger-directory-and-its-catalog-rows-both:BL-56]] | `open` — "worth a root cause" | `zombie 2026-08-30`, hypotheses acquitted |
+| [[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]] | `open` — "Not yet scouted by this session" | `done-archived`, SHA + patch-id |
+| [[2026-11-26-bl-64-reindex-cli-carries-a-broken-copy-of-a-deliberately:BL-64]] | credits "hypothesis 4" | (body silent; the bug file settles it as 9) |
 
-BL-60 is the sharp one: it read `open` and "not yet scouted" for a bug that had been
+[[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]] is the sharp one: it read `open` and "not yet scouted" for a bug that had been
 fixed, tested, archived, SHA-and-patch-id'd, **and** re-verified against the shipped
 release binary. Its `bug` field also still pointed at `025ff58280c36d07`, the pre-archive
 id, which now returns `unknown artifact id` — so the row was stale in its citation as well
 as its content.
 
-**The drop-time prediction fired verbatim.** BL-44 was dropped on the judgement that the
-detection gap was "a design decision, not a queued task". The BL-42 detail section had
+**The drop-time prediction fired verbatim.** [[2026-11-26-bl-44-a-params-row-can-drift-out-of-sync-with-its-body:BL-44]] was dropped on the judgement that the
+detection gap was "a design decision, not a queued task". The [[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]] detail section had
 already written down what that would cost: *"a canonical `entry_filter={"status":{"eq":"open"}}`
 query — the exact pattern this tracker's own augmentation prompt recommends — would have
 surfaced two closed issues as open, with the wrong explanation."* That is exactly what
@@ -141,7 +141,7 @@ prediction. Two of two mirrored trackers ever swept have drifted.
 `8dd4b910` — commits that correctly updated the body table via `body_edits` and simply did
 not issue a matching `update_entry`. Nothing reported it, because both surfaces that could
 have are **id-set** comparisons: `update_entry`'s `snapshot_stale` computes
-`claimed.difference(&in_body)`, and `doctor`'s `params_behind_body` (shipped for BL-40)
+`claimed.difference(&in_body)`, and `doctor`'s `params_behind_body` (shipped for [[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]])
 computes the reverse — but every id was present on both sides, so both are silent by
 construction. The asymmetry is also one-directional in *warning*: moving params without the
 body is reported, moving the body without params is not.
@@ -255,13 +255,13 @@ If picked up: decide doctor-check vs. write-time-guard (see § Fix), scope it to
 artifacts that actually declare `entry_collection` (a bare prose tracker has no params
 side to drift from), and re-run the repro's row-for-row diff across the corpus once shipped
 to size the existing damage — this session only checked `windows-platform-support.md`,
-found because BL-42 already had me looking at it; no sweep of other mirrored trackers has
+found because [[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]] already had me looking at it; no sweep of other mirrored trackers has
 been done.
 
 ## References
 
-- `docs/issues/archive/2026-08-18-no-check-detects-a-body-that-has-run-ahead-of-params.md` (BL-40 — the existence half this defect's content half sits beside)
-- `docs/trackers/open-issue-work-queue.md` BL-42 (the data repair whose execution surfaced this)
+- `docs/issues/archive/2026-08-18-no-check-detects-a-body-that-has-run-ahead-of-params.md` ([[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]] — the existence half this defect's content half sits beside)
+- `docs/trackers/open-issue-work-queue.md` [[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]] (the data repair whose execution surfaced this)
 
 
 ## Fix provenance

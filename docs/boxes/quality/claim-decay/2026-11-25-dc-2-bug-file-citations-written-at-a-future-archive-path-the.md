@@ -26,7 +26,7 @@ status_since: 2026-11-25
 **Magnitude:** 4 citations across 3 files
 **Detectable by:** SHIPPED as `premature_archive_citation` in librarian(action="doctor") — this field's own proposal, built verbatim: flag any citation to docs/issues/archive/<slug> where docs/issues/<slug> holds an artifact and the archive path does not. Needs no threshold, unlike its neighbour cited_prefix_with_no_definer: the state is wrong in every world, so there is no tuning constant to get wrong later. Scope is catalogued artifacts only, so it reaches markdown and not .rs doc comments — those stay audit_doc_refs' Med-capped territory, which is the half of DC-2 still uncovered.
 **First written:** c0ec5ace, at fix-authoring time; 9bd9632e then recorded the fix as partial so the archive move never happened
-**Narrated in:** bug-fix-session-log:F-69
+**Narrated in:** [[bug-fix-session-log:F-69]]
 **Fixed by:** sites repaired in fcb86c16 (patch-id 51a4af509be224cc87839ebbada5d35f68ee3b4a); detector shipped in 564505d7 (patch-id fa537bd2ae3c9dc7c55c06fe8d3d6688c6b461bf); both on experiments; the check reads 0 on the binary rebuilt 2026-08-27
 
 ## DC-2 — Bug-file citations written at a future `archive/` path: the sweep that repairs them is triggered by an event that never fired

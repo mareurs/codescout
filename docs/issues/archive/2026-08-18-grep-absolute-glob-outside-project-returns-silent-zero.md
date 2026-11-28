@@ -199,7 +199,7 @@ on a guess would be the same defect in the other direction.
 ## References
 
 - `docs/superpowers/specs/2026-08-18-guide-ledger-session-identity-design.md` §6 — the scout that surfaced it
-- `docs/trackers/bug-fix-session-log.md` F-55 — the session-log entry
+- `docs/trackers/bug-fix-session-log.md` [[bug-fix-session-log:F-55]] — the session-log entry
 - `/home/marius/work/claude/claude-plugins/codescout-companion/hooks/lib.mjs` — the file that "had no exports"
 
 ## Fix provenance

@@ -198,7 +198,7 @@ unrecorded by default.
   (timeout policy), whose "total" lean rested on per-stage being impossible — both are now
   implementable, and total stays the default only because no caller for per-stage has been named.
 
-- [x] **T9 — CAP-12's first decision executed; entry REJECTED.** Done 2026-09-02. Read all eight
+- [x] **T9 — [[capability-proposals:CAP-12]]'s first decision executed; entry REJECTED.** Done 2026-09-02. Read all eight
   unmeasured `Resume` sections. **0 of 5 carrying a currency marker were misleading; 3 of 3
   without one were stale.** The discriminator is not age — an age-keyed `doctor` check would have
   flagged the five healthy files and caught nothing the marker does not already cover. The
@@ -308,7 +308,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"(codescout:R-1 + codescout:R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 

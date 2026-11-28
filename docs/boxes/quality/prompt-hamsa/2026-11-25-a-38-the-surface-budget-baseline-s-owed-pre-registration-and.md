@@ -48,7 +48,7 @@ measurements it does not cover, or it is backdating:
   the ~85% that is JSON schema arrives later via `ToolSearch`. A completed instrument
   calibration, not an arm — it needs no threshold, but it is why the `-base` table means
   something different than the design assumed.
-- **The smoke arm** (design step 0c) ran, and produced the OP-2 lesson in that README:
+- **The smoke arm** (design step 0c) ran, and produced the [[operator-rules:OP-2]] lesson in that README:
   `Summary: 1/1 passed` printed while the run had FAILED, because `pass_threshold: 0.0`.
 - **The project-state dependence** (23 / 26 / 27 tools by fixture) was measured against
   `codescout-base` at git_sha `7c3245d7`.
@@ -132,7 +132,7 @@ decision rule reads them**, so no threshold is registered and none may be invent
 3. `tracker-base` ≥ **8/10** and `routing-base` ≥ **8/10**, or that task **cannot gate a
    regression** and is recorded as unusable for that purpose rather than re-run to a better
    number.
-4. Report **rates from the `score_arm.py` table**, never the `Summary: N/M` verdict (OP-2) and
+4. Report **rates from the `score_arm.py` table**, never the `Summary: N/M` verdict ([[operator-rules:OP-2]]) and
    never the exit code, which is 0 even when every arm failed.
 5. **Outcome stays empty until evidence lands.** A ceiling is the predicted result and is
    recorded with the same care as a win — 6 of 9 intervention audits to date landed no-ship.

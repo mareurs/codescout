@@ -79,4 +79,4 @@ User action: apply the step 4 text above to the companion SKILL.md (and its serv
 ## References
 - `get_guide("tracker-conventions")`, Compaction and archival.
 - [Citation resolver](../../src/librarian/tools/link_scan/resolve.rs)
-- [Archive policy](../../trackers/archive/archive-cadence-policy-2026-11-24.md)
+- [[archive-cadence-policy-2026-11-24|Archive policy]]

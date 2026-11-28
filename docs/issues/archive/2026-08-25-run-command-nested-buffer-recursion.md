@@ -175,7 +175,7 @@ branches, and `read_with_line_range`) and
 Those branches now emit `next` against the ORIGINAL path/ref at
 `shown_lines[1] + 1`, with `total_lines` the ref's own total so `shown_lines`
 reads against it. The slice is still buffered under a `@file_*` handle — that is
-what keeps the response small enough to escape a `@tool_*` re-wrap (BUG-026,
+what keeps the response small enough to escape a `@tool_*` re-wrap ([[2026-03-to-2026-04-tool-misbehaviors:BUG-026]],
 `docs/archive/bug-reports/2026-03-to-2026-04-tool-misbehaviors.md`) and keeps it
 greppable — it is just no longer the address navigation runs through. On source
 files the continuation carries `force=true`, because the head-read exemption

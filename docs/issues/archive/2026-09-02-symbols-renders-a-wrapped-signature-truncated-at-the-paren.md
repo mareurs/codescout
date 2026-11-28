@@ -265,9 +265,9 @@ candidate fix — all three, not just `discover_projects`.
 
 ## References
 
-- Found while scouting the CAP-10 practice-rule eval, 2026-09-02. The rule under test
+- Found while scouting the [[capability-proposals:CAP-10]] practice-rule eval, 2026-09-02. The rule under test
   asserts *"an overview gives you names; it does not give you shapes"* — the scout that
   checked that premise against the real tool found this instead.
-- `docs/trackers/prompt-hamsa-audit-log.md` — A-35 / A-36, the two output-mode audits that
+- `docs/trackers/prompt-hamsa-audit-log.md` — [[2026-11-25-a-35-cap-10-s-first-practice-rule-does-open-the-function:A-35]] / [[2026-11-25-a-36-cap-10-s-practice-rule-v2-the-same-rule-against-a:A-36]], the two output-mode audits that
   preceded it.
 - `docs/PROGRESSIVE_DISCLOSURE.md` — the capped-surface convention this violates.

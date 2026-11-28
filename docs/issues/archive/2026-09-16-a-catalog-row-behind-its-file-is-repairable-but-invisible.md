@@ -60,7 +60,7 @@ Two independent facts, and the defect is their join.
    upserts the row at `:725`. The window between them is real and the code says
    so — `file_written_but_catalog_failed` exists precisely to name both halves to
    the caller. Its sibling `create.rs` orders the other way on purpose (catalog
-   first, disk last, BUG-058) so the same failure leaves no file at all. Both
+   first, disk last, [[todo-tool-misbehaviors:BUG-058]]) so the same failure leaves no file at all. Both
    orderings are defensible; they are opposite.
 
 2. **Observability.** `doctor`'s scan has no predicate over stored-hash versus

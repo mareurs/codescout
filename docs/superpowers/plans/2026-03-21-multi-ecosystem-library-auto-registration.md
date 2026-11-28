@@ -1390,9 +1390,9 @@ cargo clippy -- -D warnings
 cargo test
 ```
 
-- [ ] **Step 5: Update BUG-022 status**
+- [ ] **Step 5: Update [[2026-03-to-2026-04-tool-misbehaviors:BUG-022]] status**
 
-In `docs/TODO-tool-misbehaviors.md`, change BUG-022 status to ✅ Fixed.
+In `docs/TODO-tool-misbehaviors.md`, change [[2026-03-to-2026-04-tool-misbehaviors:BUG-022]] status to ✅ Fixed.
 
 - [ ] **Step 6: Commit**
 

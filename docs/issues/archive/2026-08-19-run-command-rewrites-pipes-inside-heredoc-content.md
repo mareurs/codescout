@@ -153,7 +153,7 @@ Gate: fmt, clippy `--all-targets -D warnings`, `cargo test` 4262 passed / 45 ign
 ## References
 
 - [2026-08-16 run_command backticks substituted in a quoted message](archive/2026-08-16-run-command-backticks-substituted-in-quoted-message.md) — sibling defect, same root: `run_command` transforming shell metacharacters that are content rather than command structure.
-- [2026-08-19 archived fix SHAs orphan when experiments rebases](2026-08-19-archived-fix-shas-orphan-when-experiments-rebases.md) — the 53-file pass during which this surfaced.
+- [[2026-08-19-archived-fix-shas-orphan-when-experiments-rebases|2026-08-19 archived fix SHAs orphan when experiments rebases]] — the 53-file pass during which this surfaced.
 
 ## Fix provenance
 

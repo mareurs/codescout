@@ -140,5 +140,5 @@ gate. The derivation already exists and refuses on drift:
 
 - `prompt-engineering:scenarios/tool-shape/fixtures/gen_fixtures.py` — the derivation, and
   its `MANUAL_ROUTE_FIXUPS` override naming this exact gap
-- `docs/trackers/resume-tool-surface-structural-mechanisms.md` § SM-4 — found while building
+- `docs/trackers/resume-tool-surface-structural-mechanisms.md` § [[resume-tool-surface-structural-mechanisms:SM-4]] — found while building
   the split-surface arm; left unfixed there it would have biased the experiment

@@ -10,7 +10,7 @@ tags:
 
 # Evidence — a rename of a Python method inside `replace` is reported as a dropped definition
 
-Ledger entry: FR-13 in [2026-11-10-a-rename-of-a-python-method-inside-replace-is-reported-as-a.md](../../boxes/quality/frictions/2026-11-10-a-rename-of-a-python-method-inside-replace-is-reported-as-a.md). Window: 2026-10-17 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `replace` miner; the verdict function was read by the lead on 2026-11-11.
+Ledger entry: [[2026-11-10-a-rename-of-a-python-method-inside-replace-is-reported-as-a:FR-13]] in [[2026-11-10-a-rename-of-a-python-method-inside-replace-is-reported-as-a]]. Window: 2026-10-17 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `replace` miner; the verdict function was read by the lead on 2026-11-11.
 
 ## Scale
 

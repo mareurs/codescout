@@ -44,7 +44,7 @@ entry_high_water_F: 15
 | F-9 | 2026-08-04 | high | measurement-hygiene | fixed-verified | Two automated verdict lines printed the OPPOSITE of the numbers directly above them |
 | F-10 | 2026-08-04 | high | measurement-hygiene | fixed-verified | A classifier's catch-all default was read as a category for eight rounds |
 | F-11 | 2026-08-04 | med | self-friction | fixed-verified | Declared index eviction successful on one mid-flight query; a second refuted it |
-| F-12 | 2026-08-04 | med | self-friction | fixed-verified | Marked R-52 settled while 19MB still sat in the repo — rule written, not applied |
+| F-12 | 2026-08-04 | med | self-friction | fixed-verified | Marked [[reconnaissance-patterns:R-52]] settled while 19MB still sat in the repo — rule written, not applied |
 | F-13 | 2026-08-04 | high | measurement-hygiene | fixed-verified | 60% of the corpus was base64 image data; nine rounds of analysis ran on top of it |
 | F-14 | 2026-08-05 | high | measurement-hygiene | fixed-verified | Called a population "empty" from a 34-session sample read as if it were the corpus |
 | F-15 | 2026-09-11 | med | measurement-hygiene | fixed-verified | A binary's mtime cannot decide what the binary contains, because `include_str!` bakes the working tree |
@@ -139,7 +139,7 @@ by any deliberate check.
 **Status:** fixed-verified — rebuilt vocabularies; DF back to baseline; all
 80-session results produced post-fix.
 
-**Fix idea / Pointer:** Generalised as R-51 in
+**Fix idea / Pointer:** Generalised as [[reconnaissance-patterns:R-51]] in
 `docs/trackers/reconnaissance-patterns.md`. For any analysis whose output lands
 inside the corpus it reads, assert the exclusion at the top of the pipeline and
 log the excluded path count, rather than relying on a ratio looking wrong later.
@@ -189,7 +189,7 @@ before the sampling pass.
 
 **Fix idea / Pointer:** When a pre-registered invalidator names a *conditional*
 failure mode ("for exactly the sessions with X"), compute the conditional
-statistic first and never narrate the pooled one. Kin: R-50 ("the view is not
+statistic first and never narrate the pooled one. Kin: [[reconnaissance-patterns:R-50]] ("the view is not
 the set") — a pooled rate is a view that dropped the conditioning variable.
 
 ---
@@ -437,7 +437,7 @@ report the residual."
 
 ## F-7 — Langfuse query filtered on the TRACE name against the OBSERVATIONS table
 
-**Observed:** 2026-08-04, round-2 measurement (PV-8, large-context regime).
+**Observed:** 2026-08-04, round-2 measurement ([[2026-11-25-pv-8-large-context-regime-reconstructed-from-langfuse:PV-8]], large-context regime).
 
 **When:** First run of `langfuse_measure.py` across five context-size bands.
 
@@ -465,7 +465,7 @@ reported as "no large sessions found."
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** Instance of R-50 ("the view is not the set") in a new
+**Fix idea / Pointer:** Instance of [[reconnaissance-patterns:R-50]] ("the view is not the set") in a new
 venue: a zero-row result from a filtered query is a claim about the *filter*
 before it is a claim about the data. Enumerate the filter column's actual
 vocabulary before trusting a zero. Comment left in `langfuse_measure.py` at the
@@ -475,7 +475,7 @@ query site so the next reader does not repeat it.
 
 ## W-4 — Compare regimes WITHIN one instrument, never across two
 
-**Observed:** 2026-08-04, designing the PV-8 large-context measurement.
+**Observed:** 2026-08-04, designing the [[2026-11-25-pv-8-large-context-regime-reconstructed-from-langfuse:PV-8]] large-context measurement.
 
 **Pattern:** The question was "does M1 hold in the compacted regime the
 transcript probe could not see?" The obvious design is to measure Langfuse
@@ -514,7 +514,7 @@ direction."
 
 ## W-5 — Check trigger/target circularity before reporting classifier precision
 
-**Observed:** 2026-08-04, reading the Tier 1 gate simulation output (PV-26).
+**Observed:** 2026-08-04, reading the Tier 1 gate simulation output ([[2026-11-25-pv-26-closed-as-a-class-measured-on-the-corrected-target-and:PV-26]]).
 
 **Pattern:** The gate simulation scores five triggers as classifiers against the
 target "patch contains ≥1 unsourced reference." Before reporting, check each
@@ -554,7 +554,7 @@ reporting precision, verify the trigger is not a subset of the target."
 
 ## F-8 — Reported a tunable Tier 1 gate at 2.15× lift; it was miss-accumulation
 
-**Observed:** 2026-08-04, round-2 gate simulation (PV-26), refuted in round 3.
+**Observed:** 2026-08-04, round-2 gate simulation ([[2026-11-25-pv-26-closed-as-a-class-measured-on-the-corrected-target-and:PV-26]]), refuted in round 3.
 
 **When:** Reporting the Tier 1 result and explicitly contesting an external
 recommendation not to build Tier 1 — "a single-trigger gate reaches 2.15× lift at
@@ -583,9 +583,9 @@ reference-count distribution by construction), and `>= 4 files edited` scored
 *below* base rate — which is hard to explain if reference count carries real
 signal, and easy to explain if it carries opportunity.
 
-**Workaround:** Implemented PV-4's composition-aware matcher (28.1% of unsourced
+**Workaround:** Implemented [[2026-11-25-pv-4-exact-match-attribution-structurally-undercounts-path:PV-4]]'s composition-aware matcher (28.1% of unsourced
 flags recovered) and re-ran against count, rate, and null-model targets.
-Conclusion reversed in PV-26; rule generalised as PV-31.
+Conclusion reversed in [[2026-11-25-pv-26-closed-as-a-class-measured-on-the-corrected-target-and:PV-26]]; rule generalised as [[2026-11-25-pv-31-a-count-threshold-target-inflates-any-count-correlated:PV-31]].
 
 **Severity:** high — the claim was stated to the user as a correction of someone
 else's recommendation, which is the worst place to be wrong. It would have
@@ -593,9 +593,9 @@ argued for building a gate that does not work.
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** PV-31 states the rule. The transferable lesson is that a
+**Fix idea / Pointer:** [[2026-11-25-pv-31-a-count-threshold-target-inflates-any-count-correlated:PV-31]] states the rule. The transferable lesson is that a
 circularity check has a narrow form and a wide form, and passing the narrow one
-is not evidence about the wide one — kin R-50 ("the view is not the set"): the
+is not evidence about the wide one — kin [[reconnaissance-patterns:R-50]] ("the view is not the set"): the
 check I ran was a view of the confound space that had dropped the mechanical
 variant.
 
@@ -662,7 +662,7 @@ numbers, which is exactly the position that discourages checking it. The
 underlying arithmetic was right both times; only the summary was wrong.
 
 **Workaround:** Caught by reading the numbers rather than the verdict, both times
-before the claim propagated. Generalised as PV-56 with the fix: make verdict
+before the claim propagated. Generalised as [[2026-11-25-pv-56-a-hypothesis-is-a-bet-a-verdict-line-is-a-report-and:PV-56]] with the fix: make verdict
 lines state their own test inline — `ONE LAW (spread 45.9% < range 51.7%)` — which
 converts a report back into a checkable claim.
 
@@ -672,7 +672,7 @@ nothing left to settle it against.
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** PV-56. Distinct from the population-error family: PV-44's
+**Fix idea / Pointer:** [[2026-11-25-pv-56-a-hypothesis-is-a-bet-a-verdict-line-is-a-report-and:PV-56]]. Distinct from the population-error family: [[2026-11-25-pv-44-a-classifier-s-default-return-value-masquerading-as-a:PV-44]]'s
 class is wrong inputs to sound arithmetic; this is sound inputs to a wrong
 summary.
 
@@ -699,7 +699,7 @@ the top band.
 label did analytical work the classifier never authorised.
 
 **Workaround:** Split the bucket three ways (shell / mcp_other / unknown) and
-re-ran every band. Recorded as PV-44 with the rule: a fallback branch must never
+re-ran every band. Recorded as [[2026-11-25-pv-44-a-classifier-s-default-return-value-masquerading-as-a:PV-44]] with the rule: a fallback branch must never
 share a name with a real category — name defaults `other_untyped` so a large
 share there reads as an unanswered question rather than a finding. Second half
 added on review: any classifier used in measurement must REPORT its unclassified
@@ -710,8 +710,8 @@ recommendation before being caught.
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** PV-44. Fourth member of the family that cost this work
-most (PV-30, F-5, PV-38, PV-44) — in every case the measurement was sound and the
+**Fix idea / Pointer:** [[2026-11-25-pv-44-a-classifier-s-default-return-value-masquerading-as-a:PV-44]]. Fourth member of the family that cost this work
+most ([[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]], F-5, [[2026-11-25-pv-38-the-atomic-residual-carries-a-convergent-naming:PV-38]], [[2026-11-25-pv-44-a-classifier-s-default-return-value-masquerading-as-a:PV-44]]) — in every case the measurement was sound and the
 population or label was wrong, and NONE was caught by inspection.
 
 ---
@@ -746,7 +746,7 @@ the turn.
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** Recorded in PV-60. Do not read an index as clean until
+**Fix idea / Pointer:** Recorded in [[2026-11-25-pv-60-closed-retrieval-exposure-confirmed-remediated-and:PV-60]]. Do not read an index as clean until
 `indexing.status == done`; a mid-flight query is a sample of a moving target.
 
 ---
@@ -756,7 +756,7 @@ the turn.
 **Observed:** 2026-08-04, after the review session pointed out that gitignore
 closes the commit path only.
 
-**When:** Having filed R-52 ("a pipeline reading N corpora writes outside all N")
+**When:** Having filed [[reconnaissance-patterns:R-52]] ("a pipeline reading N corpora writes outside all N")
 and committed it, with the probe's 19 MB still sitting in `codescout/scratch/`.
 
 **Expected:** Recording the structural rule and gitignoring the directory closed
@@ -779,7 +779,7 @@ asserted a closure that had not happened.
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** R-52, now marked *applied* rather than settled. The
+**Fix idea / Pointer:** [[reconnaissance-patterns:R-52]], now marked *applied* rather than settled. The
 general form: an exclusion rule contains only the paths it is consulted on;
 relocation removes the artifact from every path at once — which is why the
 structural fix sits one level above the procedural one rather than being a
@@ -799,7 +799,7 @@ rather than asking for reassurance.
 **Counterfactual:** Four of my conclusions were reversed, and **none was caught
 by my own checks**: the Tier-1 gate at 2.15× lift (miss-accumulation, F-8); the
 shell-output mechanism (a catch-all bucket, F-10); the atomic floor as
-irreducible (convergent naming); and PV-7's "structured retrieval is ~3× more
+irreducible (convergent naming); and [[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]]'s "structured retrieval is ~3× more
 efficient" (a domain mismatch detectable with no data at all). Two of the four
 were claims I had made *while correcting the reviewer*, which is the worst place
 to be wrong. Without the review, a non-working gate and a mislabelled
@@ -836,17 +836,17 @@ from the *definition* of the artifact, before any data exists. Ask the definitio
 question first; keep the empirical version for cases that pass it.
 
 **Counterfactual:** Three of the programme's five transferable rules are
-design-time (PV-25 unit-per-metric, PV-53 what-can-this-not-see, PV-58
+design-time ([[2026-11-25-pv-25-metric-granularity-is-a-free-parameter-so-pre-register:PV-25]] unit-per-metric, [[2026-11-25-pv-53-the-check-what-would-be-invisible-to-this-metric-even:PV-53]] what-can-this-not-see, [[2026-11-25-pv-58-the-domain-test-can-the-things-compared-even-have-the:PV-58]]
 shared-domain), and two of them would have saved whole rounds:
 
-1. **PV-53 asked of M3 at the outset** yields PV-30 for free — a confabulated
+1. **[[2026-11-25-pv-53-the-check-what-would-be-invisible-to-this-metric-even:PV-53]] asked of M3 at the outset** yields [[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]] for free — a confabulated
    symbol resolves nowhere, so `invented` cannot enter the numerator. That was
    discovered in round 1 by hand-labelling instead.
-2. **PV-58 asked of PV-7 at the outset** yields the refutation for free —
+2. **[[2026-11-25-pv-58-the-domain-test-can-the-things-compared-even-have-the:PV-58]] asked of [[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]] at the outset** yields the refutation for free —
    `symbol_lookup` can only return repo source, `file_read` can return anything,
    so the comparison was a specialist against a generalist over the generalist's
    whole caseload. That took thirteen rounds and a path-class split to find.
-3. **R-52 asked before the probe was written** yields the output location for
+3. **[[reconnaissance-patterns:R-52]] asked before the probe was written** yields the output location for
    free — a pipeline reading eight repos writes outside all eight. That was
    caught at staging, three commits later.
 
@@ -854,7 +854,7 @@ shared-domain), and two of them would have saved whole rounds:
 the empirical version was run and the definitional version would have been
 instant.
 
-**Impact:** high — PV-55 turns two of them into two lines of a measurement-plan
+**Impact:** high — [[2026-11-25-pv-55-pre-registration-needs-three-lines-unit-per-metric:PV-55]] turns two of them into two lines of a measurement-plan
 template at zero cost.
 
 **Promote-when:** The measurement-plan template gains the three pre-registration
@@ -872,7 +872,7 @@ browser-automation MCP was "not part of the normal flow" and asked for it to be
 excluded.
 
 **When:** Thirteen rounds into the measurement programme, with the sole surviving
-intervention (PV-29) written up as SHIP THIS and its trigger derived from the
+intervention ([[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]) written up as SHIP THIS and its trigger derived from the
 per-call payload-size distribution.
 
 **Expected:** Excluding one noisy tool would shift the numbers somewhat and leave
@@ -884,7 +884,7 @@ payloads: 71/71 are >90% base64, median fraction inside a contiguous ≥200-char
 base64 run **100.0%**, median whitespace **0.00%**, and 37/71 truncated at
 `flatten()`'s 400,000-byte cap, so 22.04 MB is a floor. `flatten()` is
 `json.dumps(x)[:400_000]`, so an image content block was stringified and counted
-as text. Excluding it, PV-29's trigger fell from 137 calls / 61.1% of
+as text. Excluding it, [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]'s trigger fell from 137 calls / 61.1% of
 information-bearing tokens to 63 calls / 24.9%, with **zero** non-browser MCP
 calls remaining above 32 KB. The hook matches `mcp__.*`. Its trigger population is
 empty.
@@ -892,7 +892,7 @@ empty.
 **Probable cause:** Two compounding defects, neither of which any round checked.
 
 1. *Unit of the corpus.* The pipeline validated its **metric's** unit carefully
-   (F-4, PV-25 — source vs. line vs. identifier) and never validated its
+   (F-4, [[2026-11-25-pv-25-metric-granularity-is-a-free-parameter-so-pre-register:PV-25]] — source vs. line vs. identifier) and never validated its
    **corpus's** unit. Bytes were assumed to be text. Base64 holds zero
    codebase-specific tokens by construction, so it inflated every share
    denominator and depressed every utilisation figure simultaneously — pushing in
@@ -916,7 +916,7 @@ invalidated the band axis underpinning six rounds.
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** PV-61, PV-62, PV-63, PV-64; R-53. The transferable rule
+**Fix idea / Pointer:** [[2026-11-25-pv-61-base64-image-data-was-counted-as-text-60-of-the-sample:PV-61]], [[2026-11-25-pv-62-stratifying-by-size-selected-for-the-artifact-that:PV-62]], [[2026-11-25-pv-63-the-programme-now-yields-zero-buildable-interventions:PV-63]], [[2026-11-25-pv-64-codescout-s-own-output-discipline-is-confirmed-healthy:PV-64]]; [[reconnaissance-patterns:R-53]]. The transferable rule
 has two halves, and the second is the one this session lacked. *Census a corpus by
 producing tool before measuring it* — a single-tool share above ~20% is a
 validity question, not a distribution feature. And *when you stratify by a
@@ -944,7 +944,7 @@ independent session that reversed four conclusions (W-7). None of them questione
 what the corpus was **made of**. Every check was internal — consistency between
 figures, null models, domain matching, reconciliation of byte totals — and all of
 them are satisfiable by a corpus that is 60% base64, because the contamination
-moved numerator and denominator together. Without the challenge, PV-29 ships: a
+moved numerator and denominator together. Without the challenge, [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]] ships: a
 PostToolUse hook on `mcp__.*` with a 32 KB trigger, deployed against a population
 of zero qualifying calls, justified by a document citing 61.1%.
 
@@ -978,7 +978,7 @@ more than 64 sessions, much more."
 
 **When:** One day after round 14, whose headline finding I had just committed and
 reported: that excluding browser-automation data left **zero** non-browser MCP
-calls at or above 32 KB, so PV-29's trigger population was *empty*.
+calls at or above 32 KB, so [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]'s trigger population was *empty*.
 
 **Expected:** The 64-observation Langfuse sample was a deliberate stratified
 design (5 bands × 14), thin but sound.
@@ -1030,7 +1030,7 @@ previous day, and invalidated the pooled magnitudes of rounds 8–14.
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** PV-65, PV-66, PV-67; R-54. Two rules. *Before counting
+**Fix idea / Pointer:** [[2026-11-25-pv-65-the-langfuse-arm-sampled-64-requests-from-63-574-and:PV-65]], [[2026-11-25-pv-66-full-population-re-run-what-actually-changed-and-what:PV-66]], [[2026-11-25-pv-67-m1-is-undefined-for-70-of-the-corpus-and:PV-67]]; [[reconnaissance-patterns:R-54]]. Two rules. *Before counting
 rows, ask what one row IS and whether two rows can contain the same underlying
 event* — nesting is invisible to every downstream check because the duplicated
 content is genuinely present in both. And *never let "zero observed" become
@@ -1039,7 +1039,7 @@ which invites exactly the question the owner then asked.
 
 Note what round 14 got RIGHT and what round 15 preserved: the direction (exclude
 browser data), the structural argument (the ≥32 KB residual is file_read plus
-prompts — 99.5% at population), and PV-64 (no codescout tool reaches 32 KB), which
+prompts — 99.5% at population), and [[2026-11-25-pv-64-codescout-s-own-output-discipline-is-confirmed-healthy:PV-64]] (no codescout tool reaches 32 KB), which
 survived the sample-to-population transition unchanged because it is an absence
 claim over thousands of calls rather than a share of a contaminated denominator.
 The magnitudes were wrong; the reasoning was not.
@@ -1057,7 +1057,7 @@ after de-duplication, what one row represents, and how strata were weighted.
 more than 64 sessions, much more.* No specific defect was named — only a mismatch
 between a number and the owner's sense of how much work had been done.
 
-**Counterfactual:** The published state, committed the previous day, said PV-29's
+**Counterfactual:** The published state, committed the previous day, said [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]'s
 trigger population was empty and that browser data was 60% of the corpus. Both
 figures came from 34 sessions. Without the challenge, the ledger's closing
 position would have rested on a 0.1% sample with 165× internal duplication, and
@@ -1147,7 +1147,7 @@ subsystem whose entire job is to be trusted about authorship.
 
 **Sharper remedy, added 2026-09-11 from `bug-fix-session-log:W-125` — read that before applying
 this one.** The rule above is STATIC: it tells you how to interrogate an image you already
-suspect. W-125 gives the RUNTIME half, and it is cheaper because it costs nothing extra — when
+suspect. [[bug-fix-session-log:W-125]] gives the RUNTIME half, and it is cheaper because it costs nothing extra — when
 closing a fix on the wire, pick a probe whose observable **the old build cannot produce by
 construction**, and the verification you were running anyway becomes a positive binary
 identification. Its own instance: an envelope key the previous build emitted only behind a param
@@ -1161,7 +1161,7 @@ nothing"*) as the shortcut it declined to take.
 4 files` before and `57 matches in 11 files` after. The old build **cannot** print `11` on a
 five-row page — that number is the defect's absence — so the fix check identified the running
 image as a side effect, with no `strings` call and no mtime consulted. Recorded as a
-confirmation rather than a second entry: the law is W-125's, and re-filing it under a new id is
+confirmation rather than a second entry: the law is [[bug-fix-session-log:W-125]]'s, and re-filing it under a new id is
 the duplication `CLAUDE.md` § *Testing Discipline* warns about when it says to count the list
 rather than the corpus.
 

@@ -116,7 +116,7 @@ One hit. `src/usage/mod.rs`'s `write_record` call passes
 
 ### What it cost this session
 
-The BL-22 fix (`2d8c7f39`) had to be verified live. `codescout_sha` on the
+The [[2026-11-26-bl-22-reindex-re-keys-moved-artifacts-and-cascade-deletes:BL-22]] fix (`2d8c7f39`) had to be verified live. `codescout_sha` on the
 session's own rows said `536b9581` — a commit *before* the fix — which read as
 "the fix is not in this build." It was. The build had been made from a dirty tree
 containing the fix, seconds before the commit that named it.
@@ -193,7 +193,7 @@ the binary and not in the row is the whole defect, so this asserts on the row.
 
 **`the_recorder_never_assumes_a_clean_build`** — the one that matters. The `From<&str>`
 convenience means production could pass a bare sha, be silently recorded as clean, and
-compile without complaint — BL-24 exactly. No runtime assertion can distinguish *"recorded
+compile without complaint — [[2026-11-26-bl-24-usage-db-records-a-sha-that-need-not-describe-the:BL-24]] exactly. No runtime assertion can distinguish *"recorded
 clean"* from *"assumed clean"*, so this scans `src/usage/mod.rs`'s own source: it must
 contain `BuildProvenance::current()` and must **not** name the bare sha env var.
 
@@ -231,4 +231,4 @@ the impl and take the churn.
 - `src/usage/mod.rs` — the `write_record` call that passes the sha and not the flag
 - `src/usage/db.rs` — `tool_calls` schema and the traceability-column migration
 - `docs/issues/archive/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md` — where ranking on the column was recommended
-- `docs/trackers/open-issue-work-queue.md` — BL-24
+- `docs/trackers/open-issue-work-queue.md` — [[2026-11-26-bl-24-usage-db-records-a-sha-that-need-not-describe-the:BL-24]]

@@ -20,7 +20,7 @@ topic: ecc-integration
 
 **Tech stack:** Rust, anyhow, rusqlite, isolated temporary filesystem/catalog, codescout MCP.
 
-**Spec / approved scope:** The conversation approved closing bug [d5a3e9b6e9801fcc](../../../issues/archive/2026-11-09-doc-create-claims-rollback-after-best-effort-cleanup.md) through a reproduction, minimal correction, regression test, applied mutation and MCP-level check. Source work stays in `/home/marius/work/claude/codescout/.worktrees/ecc-doc-create-cleanup`, branch `fix/ecc-doc-create-cleanup-20261109`, base `fe965888377151110f7fd10ab7c20469d6ea2f1c`.
+**Spec / approved scope:** The conversation approved closing bug [[2026-11-09-doc-create-claims-rollback-after-best-effort-cleanup|d5a3e9b6e9801fcc]] through a reproduction, minimal correction, regression test, applied mutation and MCP-level check. Source work stays in `/home/marius/work/claude/codescout/.worktrees/ecc-doc-create-cleanup`, branch `fix/ecc-doc-create-cleanup-20261109`, base `fe965888377151110f7fd10ab7c20469d6ea2f1c`.
 
 ## ECC spec-miner: observed boundary
 
@@ -78,7 +78,7 @@ Check that failure injection reaches the post-insert disk branch rather than a p
 - Completed: private MCP probe passed both failure/cleanup subcases and a normal create. Independent review found no issues; two distinct applied mutations KILLED with actual selected-suite failures and exact restoration. Evidence and scope rulings are in the [report](../reports/2026-11-09-doc-create-dogfood.md).
 - Ruling: withdrew nested worktree TMPDIR after its gate failed; fixtures inherited the parent Cargo workspace and concurrent scratch churn broke fingerprint scanning. Removed only owned scratch, reran standard `./scripts/gate.sh --check`: exit 0, FMT/CLIPPY/LEAN/DEFAULT/PYTHON_LIGHT all 0; DEFAULT explicitly ran the new regression. This costs one invalid environment run, retained in evidence rather than hidden.
 - Ruling: reviewer declined independent gate/MCP, actual disk exhaustion and failed partial-file unlink injection. Parent supplied gate/MCP; helper partial-file removal is covered by an existing real test. No stronger cleanup guarantee is claimed; if those unchanged paths need improvement, they require separate focused probes.
-- User steering: exact base/tree, validated source archive, source patch, task inputs/runtime/skill/server snapshots and replay-isolation checklist retained in the [replay note](../notes/2026-11-09-doc-create-replay.md). No replay was executed.
+- User steering: exact base/tree, validated source archive, source patch, task inputs/runtime/skill/server snapshots and replay-isolation checklist retained in the [[2026-11-09-doc-create-replay|replay note]]. No replay was executed.
 - Historical pre-integration state: source was uncommitted and bug released to investigating. Superseded by user-authorized source commit `561c945d72a3997c972d5ef055e2c9d38e922e67` and local experiments integration `b3d02d482eaeb3cabf329f4f37a2d3649a6057b7`, stable patch-id `3e8ba9084781d79228efe0f163c04ce19ffdd203`. Post-integration gate passed with external scratch and the optional /tmp override disabled; failed environment attempts remain in evidence. Bug fixed and archived; no push/rollout.
 
 

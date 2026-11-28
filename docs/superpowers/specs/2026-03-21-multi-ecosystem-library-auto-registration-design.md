@@ -6,7 +6,7 @@
 
 ## Problem
 
-BUG-022 identified that agents bypass codescout's structured library navigation and
+[[2026-03-to-2026-04-tool-misbehaviors:BUG-022]] identified that agents bypass codescout's structured library navigation and
 fall back to raw `grep` on package caches when dependencies aren't registered.
 Currently, only Rust/Cargo dependencies are auto-registered during `activate_project`.
 Projects using Node, Python, Go, or Java/Kotlin get no auto-registration, forcing agents
@@ -261,7 +261,7 @@ The `format_activate_project` compact formatter shows a summary like:
   `run_command` with the project's build tool.
 - **No system-wide package scanning** — Python only checks project-local venvs,
   not system site-packages.
-- **BUG-022 closure** — this design fully addresses BUG-022 by making libraries
+- **[[2026-03-to-2026-04-tool-misbehaviors:BUG-022]] closure** — this design fully addresses [[2026-03-to-2026-04-tool-misbehaviors:BUG-022]] by making libraries
   discoverable across all ecosystems.
 
 ## Testing Strategy
@@ -311,7 +311,7 @@ The `format_activate_project` compact formatter shows a summary like:
 | `src/tools/symbol.rs` | Add `source_available` check in `resolve_library_roots()` |
 | `src/tools/semantic.rs` | Add `source_available` check in scope resolution |
 | `src/tools/library.rs` | `list_libraries` serializes `source_available`; `register_library` accepts new field |
-| `docs/TODO-tool-misbehaviors.md` | Update BUG-022 status to ✅ Fixed |
+| `docs/TODO-tool-misbehaviors.md` | Update [[2026-03-to-2026-04-tool-misbehaviors:BUG-022]] status to ✅ Fixed |
 
 ## Known v1 Limitations
 

@@ -99,7 +99,7 @@ re-pointing citations: `\bT-0\d\d\b` matches 34 times across 11 files — 18 in
 
 **Step (2) SHIPPED 2026-08-18 — as `link_scan`'s `prefix_conflicts`, not as a `doctor` check.**
 That is a deliberate deviation from this filing, for two reasons. `link_scan` already builds the
-definition index and, since BL-41, already carries each artifact's `entry_prefix` declarations on
+definition index and, since [[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]], already carries each artifact's `entry_prefix` declarations on
 `DocExtract` — so the information is in hand. A `doctor` version would have re-parsed 1,056
 artifacts to recompute it. And the finding is about the index as a whole rather than about any one
 row, which is the shape `link_scan` reports in and `doctor` does not.
@@ -206,7 +206,7 @@ Gate: `cargo fmt` 0, `cargo clippy --all-targets -- -D warnings` 0, **4168 passe
 `tool-usage-patterns:T-17`. The qualifier is the documented mechanism for a shared prefix
 and is correct today *and* after any of the fixes above.
 
-`prompt-hamsa-audit-log.md` already disambiguates in prose ("run as fable-tuning **T-7**"),
+`prompt-hamsa-audit-log.md` already disambiguates in prose ("run as fable-tuning **[[codex-pilot-checks-2026-10-13:T-7]]**"),
 so converting those four citations to the qualified form only formalises what the author
 wrote. Deliberately not done in `c7bdfd22`: with the researcher ledger left unbackfilled,
 `fable-tuning-tasks` is the sole definer and the bare tokens resolve correctly, so the edit
@@ -229,7 +229,7 @@ had been silently binding into fable's namespace as **wrong edges**, and they ar
 again.
 
 Which means an earlier measurement in this work stream was partly measuring the wrong thing.
-`dangling` 548 → 471 was recorded as the BL-39 backfill working; part of that drop was citations
+`dangling` 548 → 471 was recorded as the [[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]] backfill working; part of that drop was citations
 being **mis-bound**, not repaired. Nothing in the report distinguished the two, because nothing
 can:
 
@@ -243,8 +243,8 @@ The still-live half — `artifact-augmentation-followups`' eight rows mis-bindin
 (fixed and archived 2026-08-21).
 ## References
 
-- `docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md` (BL-39 — the backfill that surfaced this)
-- `docs/issues/archive/2026-08-18-link-scan-dangling-count-is-prefix-gated-so-a-whole-namespace-reads-as-healthy.md` (BL-41 — declared prefixes now widen the gate; archived `fixed` 2026-08-18)
+- `docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md` ([[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]] — the backfill that surfaced this)
+- `docs/issues/archive/2026-08-18-link-scan-dangling-count-is-prefix-gated-so-a-whole-namespace-reads-as-healthy.md` ([[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]] — declared prefixes now widen the gate; archived `fixed` 2026-08-18)
 - `get_guide("tracker-conventions")` § *Citing an entry — bare, or qualified*
-- `docs/trackers/archive/structural-debt-refactor.md` SD-2 (why a prose-enforced co-change contract is the shape to avoid)
+- `docs/trackers/archive/structural-debt-refactor.md` [[structural-debt-refactor:SD-2]] (why a prose-enforced co-change contract is the shape to avoid)
 - `docs/issues/archive/2026-08-18-row-only-ids-bind-as-citations-to-whoever-owns-the-prefix.md` (the row-token leak this investigation uncovered — fixed and archived 2026-08-21, and the reason step (3) was dropped)

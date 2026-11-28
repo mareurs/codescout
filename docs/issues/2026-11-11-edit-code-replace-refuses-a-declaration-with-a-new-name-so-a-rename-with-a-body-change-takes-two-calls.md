@@ -77,7 +77,7 @@ Candidates listed when the bug was opened, none tried then: (1) let `replace` ta
 
 Before this change the project's position was (3), because the frictions ledger lists the gate as healthy. Chosen on 2026-11-11, after the measurements in Evidence: none of the three candidates as listed. The refusal stays, and its hint carries the calls ready to send.
 
-- `replace_would_rename_reason` in `src/tools/symbol/edit_code.rs` builds the hint for `CorruptionVerdict::TargetRenamed`: a `rename` call with this call's `symbol`, `path` and the last segment of the declared name path as `new_name`, then a `replace` call on the renamed symbol, addressed in the caller's own name-path form. `TargetRenamed` holds a name path (`Agent/new`), not a bare name, so the helper takes the last segment; building the second symbol from the payload would give `Agent/Agent/new` (`bug-fix-session-log` W-159).
+- `replace_would_rename_reason` in `src/tools/symbol/edit_code.rs` builds the hint for `CorruptionVerdict::TargetRenamed`: a `rename` call with this call's `symbol`, `path` and the last segment of the declared name path as `new_name`, then a `replace` call on the renamed symbol, addressed in the caller's own name-path form. `TargetRenamed` holds a name path (`Agent/new`), not a bare name, so the helper takes the last segment; building the second symbol from the payload would give `Agent/Agent/new` (`bug-fix-session-log` [[bug-fix-session-log:W-159]]).
 - `replace_by_several_reason`, same file, does the same for `CorruptionVerdict::TargetReplacedBySeveral`: `replace` with only the target's declaration, `insert` after it, or `rename`.
 - The refusal message text is unchanged, so `usage::db::normalize_err_family` still files it under `replace_would_rename`.
 
@@ -107,7 +107,7 @@ Send `rename` first, then `replace` on the new name. Or change the name on the d
 
 ## Resume
 
-Open as `mitigated`, low severity. NOT added to the frictions ledger as an `FR-N` entry: the ledger deliberately keeps this gate under "Healthy", and my numbers agree with it. Not measured: the time lost per refusal, whether the agents that fell back to `edit_file` did so because `rename` looked unsafe, how many of the 46 were followed by a successful repair of the same edit. Related: `docs/boxes/quality/frictions/readme.md` (`ecb69f8d2f1872a9`), `docs/research/2026-11-11-usage-stats-baseline.md`, the archived bug of 2026-09-13, and the FR-13 detail file on a Python variant of the same message.
+Open as `mitigated`, low severity. NOT added to the frictions ledger as an `FR-N` entry: the ledger deliberately keeps this gate under "Healthy", and my numbers agree with it. Not measured: the time lost per refusal, whether the agents that fell back to `edit_file` did so because `rename` looked unsafe, how many of the 46 were followed by a successful repair of the same edit. Related: `docs/boxes/quality/frictions/readme.md` (`ecb69f8d2f1872a9`), `docs/research/2026-11-11-usage-stats-baseline.md`, the archived bug of 2026-09-13, and the [[2026-11-10-a-rename-of-a-python-method-inside-replace-is-reported-as-a:FR-13]] detail file on a Python variant of the same message.
 
 Next action: after a build that carries `3cd876b1c` and `9c96ac3e1` has run for about two weeks, re-run the query in Evidence on `.codescout/usage.db` for `err_family = 'replace_would_rename'`, counting only rows whose `codescout_sha` is that build or later.
 

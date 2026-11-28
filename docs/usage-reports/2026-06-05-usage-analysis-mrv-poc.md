@@ -164,7 +164,7 @@ instead of running bare + querying the buffer), not a tooling defect.
 2. ✅ **DONE — replace/remove spot-check:** the flagged `clamp_range_to_parent` lead was confirmed —
    `do_remove` + `do_replace` shared the identical off-by-one and silently corrupted the last method of
    a Python class (replace left the trailing stmt orphaned; remove left it behind). Reproduced live,
-   fixed, regression-tested. Captured as W-9 (`bug-fix-session-log.md`) + R-17 (`reconnaissance-patterns.md`).
+   fixed, regression-tested. Captured as W-9 (`bug-fix-session-log.md`) + [[reconnaissance-patterns:R-17]] (`reconnaissance-patterns.md`).
 3. **Prompt-surface candidate:** `edit_file`'s 18.9% misroute rate suggests the
    `server_instructions` decision quickref isn't steering hard enough toward `edit_code` (structural)
    / `edit_markdown` (md). Consider a T-N entry in `docs/trackers/tool-usage-patterns.md`.

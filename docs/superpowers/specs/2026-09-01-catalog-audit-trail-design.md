@@ -1,6 +1,6 @@
 # Catalog Audit Trail — Design
 
-**Date:** 2026-09-01 · **Status:** approved-pending-review · **Tracker:** `system-retrospective-improvements` SRI-1 (local WAL) + export phase (committed shards)
+**Date:** 2026-09-01 · **Status:** approved-pending-review · **Tracker:** `system-retrospective-improvements` [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] (local WAL) + export phase (committed shards)
 
 ## Problem
 
@@ -16,11 +16,11 @@ Requirements settled in brainstorming (2026-09-01):
 
 1. **Capture any writer** — including raw `sqlite3` shells and foreign binary versions — via
    SQLite triggers, not a Rust-layer wrapper. A wrapper leaves out-of-band writers invisible
-   and creates a standing IC-3 (declared-not-wired) risk per forgotten call site.
+   and creates a standing [[ic-3-declared-not-wired:IC-3]] (declared-not-wired) risk per forgotten call site.
 2. **Payload depth:** full OLD-row image on DELETE; changed-fields diff (old→new pairs) on
    UPDATE; id only on INSERT.
 3. **Retention:** keep forever; manual GC only (dry-run-by-default prune verb).
-4. **Phasing:** SRI-1 ships the local WAL + query surface; the committed-shard export is a
+4. **Phasing:** [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] ships the local WAL + query surface; the committed-shard export is a
    follow-up phase (tracker task of its own), but the row format is designed for it NOW so
    the export lands without schema churn.
 
@@ -127,7 +127,7 @@ prompt-surface note for the new action.
 
 The WAL cannot itself live in git — the in-transaction guarantee exists only at mutation
 time on a gitignored database. A git-native trail is structurally a **replica**, and must be
-surfaced as one (else it is an IC-13: a committed log that reads as complete but is only as
+surfaced as one (else it is an [[ic-13-capped-result-presented-as-complete:IC-13]]: a committed log that reads as complete but is only as
 fresh as its last export). Precedent: the augmentation sidecar (`f565504a`).
 
 ### Revised 2026-09-01 — what the measurement changed
@@ -142,7 +142,7 @@ with no `WHEN` clause firing on statements that changed nothing — and **88% of
 sat in 23 `artifact_augmentation` update rows averaging 34KB. Unfiltered, that is ~380k
 rows/day into a committed file; phase 2 was not shippable on that population.
 
-Both are fixed (SRI-13, `40ab56f6`), and **the fix belongs upstream rather than in the export
+Both are fixed ([[2026-11-25-sri-13-audit-volume-prerequisites-for-sri-7:SRI-13]], `40ab56f6`), and **the fix belongs upstream rather than in the export
 filter**: filtering at export would have left the local query surface unusable and the
 database growing, while the trail's own `seq`-gap tamper signal stayed diluted by noise.
 Post-fix, a reindex writes 20 rows instead of ~2,750, and a tracker append writes 441 chars
@@ -168,7 +168,7 @@ Composed with the design above, that produced a Critical defect, found by Task 4
 
 So the first `reindex` in any repo drains the machine's entire audit backlog into that repo and
 advances the global watermark — leaving every other repo's committed shard permanently and
-silently short. That is this document's own IC-13, on the write side, inside the feature built
+silently short. That is this document's own [[ic-13-capped-result-presented-as-complete:IC-13]], on the write side, inside the feature built
 to prevent it.
 
 Two consequences worth stating separately, because each has a different remedy:
@@ -225,7 +225,7 @@ privacy have the same fix here.
 - **Read path: merge-on-query, stateless.** `audit_log` reads the local `catalog_audit` and
   streams the shard files, merging on `(at_ms, host, seq)` — never on line position. There is
   no import and no second table. An imported replica is exactly the two-representations-one-
-  truth shape SRI-6 exists to remove, and it would add a sync step that can silently not have
+  truth shape [[2026-11-25-sri-6-two-representations-one-truth-seams:SRI-6]] exists to remove, and it would add a sync step that can silently not have
   run. Shard filenames encode host and `YYYYMM`, so `since`/`until` prunes whole files before
   opening them.
 - **Shard scope: every audited table except `commits`.** `commits` is a cache of git, so
@@ -237,7 +237,7 @@ privacy have the same fix here.
   header); doctor reports the unexported delta; a merged read labels each host's coverage
   window. **`filtered_total` and `truncated` must count shard rows too, or say they do not** —
   a merged query whose total silently reflects only the local table is this document's own
-  IC-13, committed inside the feature that exists to avoid it.
+  [[ic-13-capped-result-presented-as-complete:IC-13]], committed inside the feature that exists to avoid it.
 - **Not forgettable:** incremental export folds into surfaces that already run (`reindex`,
   `merge_worktree`) plus the manual verb. Concurrent appends take the `fs4` file lock already
   used by `src/retrieval/index_lock.rs`; two sessions reindexing at once must not interleave
@@ -247,7 +247,7 @@ privacy have the same fix here.
 ## Rejected alternatives
 
 - **Rust-layer audit wrapper** — rich identity, but out-of-band writers invisible; standing
-  IC-3 risk per forgotten call site.
+  [[ic-3-declared-not-wired:IC-3]] risk per forgotten call site.
 - **Full before/after images on every op** — reindex churn × ~1KB artifact rows (and 25KB
   augmentation params) for no forensic gain over diffs.
 - **Auto-pruning by age** — an old mystery can outlive its evidence; the motivating bug was

@@ -21,7 +21,7 @@ first is a separate decision, not taken here.
 
 **Code lives in:** `prompt-engineering`, under `scenarios/blast-radius/`.
 **Evidence for every claim below:** `prompt-surface-measurement-session-log` W-12,
-W-13, F-12, F-14, and rulings R-33 / R-34 in
+W-13, F-12, F-14, and rulings [[reconnaissance-patterns:R-33]] / [[reconnaissance-patterns:R-34]] in
 `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md`.
 
 ---
@@ -198,7 +198,7 @@ metric is arm-asymmetric by construction:
 
 **L3 needs no authored answer key.** The fixture's own pre-edit behaviour is the ground
 truth. A harness imports every entry point, records its value before the run, and
-re-records after. The defect class that has now bitten this project twice — R-31's
+re-records after. The defect class that has now bitten this project twice — [[reconnaissance-patterns-archived-entries:R-31]]'s
 impossible band C, and `RATE_BASIS_POINTS` scored a false positive while literally
 reading `TAX_RATE` — is a hand-authored-key defect and **cannot recur under a
 behavioural check.**

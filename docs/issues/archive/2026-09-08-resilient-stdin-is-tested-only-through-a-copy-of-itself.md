@@ -19,7 +19,7 @@ severity: medium
 
 `resilient_stdin_absorbs_would_block` (`src/server.rs:10545`) is the only test
 for the EAGAIN backoff that keeps the MCP server alive on a briefly-`O_NONBLOCK`
-stdin pipe (BUG-047). It never constructs, polls or names the shipped type. It
+stdin pipe ([[todo-tool-misbehaviors:BUG-047]]). It never constructs, polls or names the shipped type. It
 declares a **function-local** `ResilientReader<R>` (`src/server.rs:10549`) whose
 `poll_read` is a hand copy of the production one, and asserts about that. Delete
 the backoff from `ResilientStdin` and the test stays green.
@@ -222,7 +222,7 @@ N/A — fixed, gate green, acceptance red observed.
 ## References
 
 - `docs/issues/archive/2026-04-22-resilient-stdin-spin-flood.md` — the original
-  BUG-047 spin, which is what this backoff exists to prevent.
+  [[todo-tool-misbehaviors:BUG-047]] spin, which is what this backoff exists to prevent.
 - `docs/trackers/issue-clusters/IC-14-guard-narrower-than-its-name.md` — the class.
 - `docs/issues/archive/2026-09-08-an-armed-mutation-is-a-deliberate-red-no-observer-can-distinguish.md`
   — why the confirming mutation was not run here.

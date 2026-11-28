@@ -25,7 +25,7 @@ assumption that "`run_command` executes with the project root as its cwd". A com
 file.rs` is refused as shell-access-to-project-source, with a hint routing to
 `symbols`/`read_file`, which cannot serve a file outside the active project.
 
-This is the residual slice of GF-3, fixed one day earlier in `433100bd` precisely to stop
+This is the residual slice of [[2026-08-16-iron-law-gate-firing-audit:GF-3]], fixed one day earlier in `433100bd` precisely to stop
 refusals whose remedy is unfollowable.
 
 ## Symptom (Effect)
@@ -318,11 +318,11 @@ Gate at the fix commit `be2d7781`: `cargo fmt --check`, `clippy --workspace
 50 ignored.
 ## References
 
-- `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` — GF-3, the audit this is the
+- `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` — [[2026-08-16-iron-law-gate-firing-audit:GF-3]], the audit this is the
   residue of.
 - `433100bd` — "fix(il3): stop blocking source reads outside the project" (the partial fix).
   Sibling gate work: `be4a679b` (`wc` returns a count, not content), `90c5aea1` (the
   refusal states the predicate).
-- `docs/trackers/codescout-usage-frictions.md` — U-43 (this friction, from the caller's side).
+- `docs/trackers/codescout-usage-frictions.md` — [[codescout-usage-frictions-2026-q2:U-43]] (this friction, from the caller's side).
 - `src/util/path_security.rs` — `check_source_file_access`,
   `segment_reads_project_source`, `path_is_within_project`.

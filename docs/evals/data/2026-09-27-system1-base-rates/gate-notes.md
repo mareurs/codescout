@@ -79,7 +79,7 @@ The original gate output and registered decision above remain unchanged: INCONCL
 - Controls split into **17 true, 13 false, 22 null** on majority `is_mistake`. The 17/52 is a **firing rate, not an established false-positive rate**: the control corpus was not independently adjudicated as error-free. Null is not a clean verdict.
 - RTD-17's source labels an unstamped, then-true statement as detectable in form and explicitly describes decay rather than error. Reusing that label as gold for mistake detection requires justification; registration alone does not supply it. This observation does not license post-hoc relabelling.
 
-Saved-response recount and code fixes: [Codex review](../../../research/2026-09-29-codex-system1-judge-review.md). No new model calls were made.
+Saved-response recount and code fixes: [[2026-09-29-codex-system1-judge-review|Codex review]]. No new model calls were made.
 
 ## Controller erratum — RTD-13 and RTD-21 gold labels, 2026-09-29
 

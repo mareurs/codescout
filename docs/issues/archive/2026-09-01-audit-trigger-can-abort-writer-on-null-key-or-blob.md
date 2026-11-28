@@ -15,7 +15,7 @@ unverified: 'STANDING — NULL-row-id half is closed by documenting the limitati
 
 ## Summary
 `src/librarian/catalog/audit.rs`'s module doc states the failure-direction invariant
-"nothing is ever blocked or mis-attributed". The T-1 final review (Opus, 2026-09-01)
+"nothing is ever blocked or mis-attributed". The [[codex-pilot-checks-2026-10-13:T-1]] final review (Opus, 2026-09-01)
 **measured** two paths where the capture triggers refuse the writer's mutation — neither
 reachable from today's Rust writers, both armed for future schema/data changes with no gate.
 
@@ -36,7 +36,7 @@ Probed on SQLite 3.53 against the generated trigger SQL:
 In-memory catalog, then the two statements above from any connection.
 
 ## Environment
-codescout experiments @ `10972335` (T-1 audit trail).
+codescout experiments @ `10972335` ([[codex-pilot-checks-2026-10-13:T-1]] audit trail).
 
 ## Root cause
 `old_image_expr`/`update_diff_expr` (`src/librarian/catalog/audit.rs`) assume row-id
@@ -47,7 +47,7 @@ the trigger. Measured by the final reviewer's probes; not re-measured here.
 ## Evidence
 ### Final-review probes (Opus, 2026-09-01)
 Both failure strings quoted above are from live sqlite3 probes against the exact generated
-trigger SQL, recorded in the T-1 whole-branch review (Minor 5).
+trigger SQL, recorded in the [[codex-pilot-checks-2026-10-13:T-1]] whole-branch review (Minor 5).
 
 ## Hypotheses tried
 N/A — mechanism measured at filing.
@@ -89,5 +89,5 @@ statements as regression tests either way, and re-run the reviewer's probes to c
 
 ## References
 - `src/librarian/catalog/audit.rs` module doc + `old_image_expr`/`update_diff_expr`
-- T-1 final review Minor 5 + deferred-triage item 4 (SDD run 2026-09-01)
-- `docs/trackers/system-retrospective-improvements.md` T-1
+- [[codex-pilot-checks-2026-10-13:T-1]] final review Minor 5 + deferred-triage item 4 (SDD run 2026-09-01)
+- `docs/trackers/system-retrospective-improvements.md` [[codex-pilot-checks-2026-10-13:T-1]]

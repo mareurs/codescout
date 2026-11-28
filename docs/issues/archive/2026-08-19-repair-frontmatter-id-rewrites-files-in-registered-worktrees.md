@@ -127,7 +127,7 @@ The write defect has a concrete path to a durable wrong value:
    which is a **genuine** `frontmatter_id_mismatch`. The repair manufactures the defect it
    exists to remove.
 
-Same family as `docs/trackers/capability-proposals.md` CAP-4 (cross-session annexation):
+Same family as `docs/trackers/capability-proposals.md` [[capability-proposals:CAP-4]] (cross-session annexation):
 two sessions in one repo, one silently writing where the other is working.
 
 ## Fix idea
@@ -198,7 +198,7 @@ precisely the rows a repair cannot help"*).
 - `src/librarian/tools/doctor.rs` — `check_frontmatter_id_matches_catalog`,
   `scan_frontmatter_id_mismatches`, `run_fix` (`repair_frontmatter_id` arm), module header
   items 7 and 8
-- `docs/trackers/capability-proposals.md` — CAP-4 (cross-session collision hint), CAP-8
+- `docs/trackers/capability-proposals.md` — [[capability-proposals:CAP-4]] (cross-session collision hint), [[capability-proposals:CAP-8]]
   (whose substrate check counted this population)
 - `get_guide("librarian")` § Worktree overlay — fork-on-first-write and `merge_worktree`
 

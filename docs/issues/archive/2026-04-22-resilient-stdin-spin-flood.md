@@ -33,7 +33,7 @@ Observed in practice when Claude Code's Node.js runtime briefly set the stdin pi
 
 ## Root cause
 
-A regression introduced by BUG-033's fix. The `ResilientStdin` wrapper had two compounding flaws:
+A regression introduced by [[2026-03-to-2026-04-tool-misbehaviors:BUG-033]]'s fix. The `ResilientStdin` wrapper had two compounding flaws:
 
 1. **Spinning `Poll::Pending` (CPU busy-loop).** When `tokio::io::Stdin::poll_read` returned `Ready(Err(WouldBlock))`, the waker was *not* registered with epoll (the inner returned `Ready`, not `Pending`). To avoid a task hang, the code called `cx.waker().wake_by_ref()` before returning `Pending`. `wake_by_ref()` immediately re-schedules the task — an external event never fires the waker, the task itself does. The task re-polled, got EAGAIN again, woke itself again, at tokio scheduler rate. This is the canonical "spinning pending" async anti-pattern: `Poll::Pending` requires the waker be called by an external event (I/O readiness, timer, channel), not by the pending future itself.
 2. **`WARN`-level log inside the spin.** A `tracing::warn!` fired on every poll, so two non-blocking tracing writers (debug.log at DEBUG, diagnostic-*.log at INFO) each received millions of lines per second.
@@ -74,6 +74,6 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-047** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Regression of: BUG-033 (`ResilientStdin` originally added 2026-03-21).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-047]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Regression of: [[2026-03-to-2026-04-tool-misbehaviors:BUG-033]] (`ResilientStdin` originally added 2026-03-21).
 - Upstream issue: rmcp `AsyncRwTransport::receive()` IO error handling.

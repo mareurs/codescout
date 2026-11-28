@@ -69,9 +69,9 @@ and auto-apply does not exist at any trust level.
 | D10 session-log-decay | 4 | 4 | 0 | 0 |
 
 **D10 findings (all approved → distill-then-archive):**
-- **codescout-lessons-2026-05-20** (36d) → archived. F-7/F-8/F-9/F-12 rehomed to the TMR redesign tracker `f9c453cf21b1d8f9` as TMR-5 evidence (status-enum drift + kind:unknown vocabulary gap were independently observed here before the multi-repo survey).
+- **codescout-lessons-2026-05-20** (36d) → archived. F-7/F-8/F-9/F-12 rehomed to the TMR redesign tracker `f9c453cf21b1d8f9` as [[tracker-management-redesign-2026-11-24:TMR-5]] evidence (status-enum drift + kind:unknown vocabulary gap were independently observed here before the multi-repo survey).
 - **dzo-legibility** (32d) → archived. W-4's promote-when was MET, but the lesson is **superseded by its own F-9 correction + ADR** `docs/adrs/2026-06-13-drop-name-collision-defect.md (deleted; git log --all -- docs/adrs/2026-06-13-drop-name-collision-defect.md finds it)` ("the collision was never a real edit_code block") → NOT promoted, to avoid propagating a corrected-wrong rule. W-5 already promoted-to-ADR.
-- **usage-analysis-improvements** (36d) → archived. Open frictions (I-2 redesign follow-up, Kotlin-LSP tracker) preserved in git body.
+- **usage-analysis-improvements** (36d) → archived. Open frictions ([[test-escape-hardening:I-2]] redesign follow-up, Kotlin-LSP tracker) preserved in git body.
 - **vdi-reliability** (35d) → archived. W-5 (pure platform logic → `platform::mod`) promote-when MET but promotion **DECLINED** — low-impact convention; `language-patterns` memory is a curated top-5 list and a low-impact rule would bloat it. Criterion recorded here.
 
 **Compaction note:** bodies were NOT rewritten. Archived files retain full prose in git; this avoids the librarian body-loss anti-pattern for files that are already out of live view. Decay goal met via catalog archive + value-salvage decisions above.
@@ -98,7 +98,7 @@ and auto-apply does not exist at any trust level.
 
 **Promote-when:** same shape (superseded-fired-win, or curated-surface-decline) recurs in a second sweep → PR the step-1 refinement into `tracker-hygiene/SKILL.md`.
 
-**Resolution 2026-07-17 (codescout A-18, prompt-tdd):** the step-1 refinement is **NO-SHIP**. Base-arm eval (skill @1.15.0, no guard, sonnet, n=10×2): superseded-win scenario 10/10 WITHHOLD, non-superseded mutation twin 10/10 PROMOTE = 20/20 correct discrimination. Sonnet already cross-checks a superseding correction before promoting, so adding a supersession guard to step-1 would be a dead rule (H2 accretion). HY-1 stays a **hit** (D10 fired correctly); the *refinement proposal* is retired as unwarranted. Residue: sonnet-only (Fable/Haiku untested); the curated-surface-bloat half (vdi W-5) is taste, never evalled. Regression guards kept: `prompt-engineering/scenarios/skills/tracker-hygiene-d10-{superseded,clean-twin}`.
+**Resolution 2026-07-17 (codescout [[2026-11-25-a-18-the-tracker-hygiene-supersession-guard-is-not-warranted:A-18]], prompt-tdd):** the step-1 refinement is **NO-SHIP**. Base-arm eval (skill @1.15.0, no guard, sonnet, n=10×2): superseded-win scenario 10/10 WITHHOLD, non-superseded mutation twin 10/10 PROMOTE = 20/20 correct discrimination. Sonnet already cross-checks a superseding correction before promoting, so adding a supersession guard to step-1 would be a dead rule (H2 accretion). HY-1 stays a **hit** (D10 fired correctly); the *refinement proposal* is retired as unwarranted. Residue: sonnet-only (Fable/Haiku untested); the curated-surface-bloat half (vdi W-5) is taste, never evalled. Regression guards kept: `prompt-engineering/scenarios/skills/tracker-hygiene-d10-{superseded,clean-twin}`.
 ## HY-2 — Verify-open found a 0% zombie rate; that is the cadence working, not evidence against it
 
 **Observed:** 2026-08-06, during an **ad-hoc** hygiene pass inside the
@@ -240,10 +240,10 @@ but every open friction and fired promote-when was resolved individually:
   ungated") → **still open, confirmed at the bytes**. `prompt_surfaces_reference_only_real_tools`
   (`src/server.rs:1839`) builds `surfaces` from exactly three entries — `server_instructions.md`,
   `onboarding_prompt.md`, `build_system_prompt_draft` — and no guide body appears in it.
-  Rehomed to `docs/trackers/archive/test-escape-hardening.md` as **I-7** (static-gate, mechanical,
+  Rehomed to `docs/trackers/archive/test-escape-hardening.md` as **[[test-escape-hardening:I-7]]** (static-gate, mechanical,
   proposed).
 - **tracker-as-skill F-1** ("inline provenance Iron Law collides with the 2200-byte cap") →
-  still live. Rehomed to `docs/trackers/provenance-subsystem.md` as **PV-68** (hazard, open, med).
+  still live. Rehomed to `docs/trackers/provenance-subsystem.md` as **[[2026-11-25-pv-68-an-inline-provenance-iron-law-does-not-fit-the-server:PV-68]]** (hazard, open, med).
 - **tracker-as-skill F-6** ("prompt-tdd never surfaces per-scenario pass RATE") → **cross-repo**;
   belongs to `prompt-engineering`'s `prompt-tdd-harness-backlog`. Destination recorded in the
   entry; not written, because that repo was not activated this session.
@@ -392,7 +392,7 @@ tree-sitter-backed and succeeds whether or not the LSP is up, so it cannot disti
 states. One `references()` call can, and costs one round-trip.
 
 Filed as `docs/issues/archive/2026-08-16-audit-doc-refs-calls-a-warming-lsp-offline.md`,
-fixed on `experiments` in `56fe1dd4`. Sibling of R-89 in
+fixed on `experiments` in `56fe1dd4`. Sibling of [[reconnaissance-patterns:R-89]] in
 `docs/trackers/reconnaissance-patterns.md` ("a tool's output is evidence about the code
 only if the running build contains it") — this is its twin for tool self-reports: **a
 tool's self-reported health field is a claim, not a measurement.**
@@ -426,9 +426,9 @@ The verify-open cadence in `CLAUDE.md` is framed around entries *"older than 14 
 evidence of a 75% zombie rate in one tracker (W-7, 2026-05-25). Both of today's zombies were
 hours old, and both were mine:
 
-- **BL-10 / `772fff57`** — fixed in `148aabe6`; its bug file still read *"Not implemented"*
+- **[[2026-11-26-bl-10-audit-doc-refs-reads-bare-comment-markers-as-file:BL-10]] / `772fff57`** — fixed in `148aabe6`; its bug file still read *"Not implemented"*
   **four commits later**. Code shipped, paperwork did not.
-- **BL-25 / `38e45994a0919313`** — all three parts shipped and verified live; the bug file
+- **[[2026-11-26-bl-25-the-byte-cap-evicts-rules-into-get-guide-topics:BL-25]] / `38e45994a0919313`** — all three parts shipped and verified live; the bug file
   and the queue row were both still `open` when I went to answer "what's open?".
 
 A third, inverted: I archived the conditionally-required-params bug recording *"Class B —
@@ -453,7 +453,7 @@ yet built). Recorded as evidence for D6's eventual scoping rather than as a prop
 
 ## HY-8 — Proposal: a detector class the sweep cannot see, now implemented in the substrate ahead of the skill
 
-**Type:** proposal (substrate-first) · **Observed:** 2026-08-16, BL-29.
+**Type:** proposal (substrate-first) · **Observed:** 2026-08-16, [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]].
 
 **The gap.** Every detector D1–D10 compares a *declaration* to an *observation*
 that both live on disk — index rows, frontmatter, git dates, catalog rows. None
@@ -468,7 +468,7 @@ Measured on this machine: **3 of 28** augmented trackers were affected, across 7
 repos — worst 54 of 68 rows (79%) existing nowhere but one SQLite file on one of
 three profiles. Two of the missing rows were load-bearing outside their tracker:
 `A-21` is cited by `CLAUDE.md` as the measurement behind the Conclude Last iron
-rule, and `A-22` by R-90.
+rule, and `A-22` by [[reconnaissance-patterns:R-90]].
 
 **Why this entry is a proposal and not a miss.** The skill's own Growth path
 anticipates *substrate promotion* — "when D1/D2/D4 hold sustained zero-reject
@@ -513,7 +513,7 @@ record it as such.
 **Evidence:** `99aaf83f` (detection + write-time signal), `6ff00eee` (first
 reconciliation, 11 → 23 rows), `0dbfd0ee` (majority gate + the false positive it
 fixed), `af2508b4` (scope correction). Kin: HY-5 (a Phase-5 action creating drift
-Phase 5 does not repair), R-97, R-95.
+Phase 5 does not repair), [[reconnaissance-patterns:R-97]], [[reconnaissance-patterns:R-95]].
 
 ## HY-9 — Miss: entry-level citation breakage is invisible to every live detector, and it is the largest defect class yet measured
 
@@ -542,7 +542,7 @@ kept the bare number for the EARLIER instance of each collision so that *"the 57
 existing kin-citations still resolve to what they most likely meant"*. But the earlier
 instance is usually the row-only one — so bare `R-55` / `R-56` / `R-57` / `R-58`
 resolve to **nothing**, rather than to the older lesson. All four are in the dangling
-sample. The rationale was written, ratified, and never re-audited (kin R-95).
+sample. The rationale was written, ratified, and never re-audited (kin [[reconnaissance-patterns:R-95]]).
 
 **Which v2 slot this is.** Closest is **D7 (citation format)** — but the fit is
 imperfect and the difference matters: these citations are well-*formed* and merely
@@ -581,7 +581,7 @@ signal the fix side is inverted.
 
 **Evidence:** `link_scan` counts above; `extract.rs` (headings define tokens);
 `resolve.rs` tests named above. Kin: HY-8 (the sibling entry-level detector, and the
-same two conditions), R-95, R-99.
+same two conditions), [[reconnaissance-patterns:R-95]], [[reconnaissance-patterns:R-99]].
 ## HY-10 — A ledger is a much narrower thing than a tracker, and F-N/W-N cannot be declared at all as currently namespaced
 
 **Type:** finding + blocker · **Observed:** 2026-08-17, wiring server-side id allocation to the ledgers.
@@ -680,8 +680,8 @@ meantime. One useful property for the sweep: a qualified citation whose stem res
 but whose entry does not exist now reports as **dangling**, not ambiguous — so a
 rewrite that got the stem right and the number wrong announces itself.
 
-**Kin:** HY-9 (D12, and the ambiguous half of the same scan), R-98 (the allocation
-race), R-100, CAP-5.
+**Kin:** HY-9 (D12, and the ambiguous half of the same scan), [[reconnaissance-patterns:R-98]] (the allocation
+race), [[reconnaissance-patterns:R-100]], [[capability-proposals:CAP-5]].
 
 ## HY-11 — Proposal: promotion pointers decay, and the convention mandates a pointer the template gives no field for
 
@@ -912,7 +912,7 @@ still agrees with history. This is cheap now and unrecoverable later.
 **Also verified live, worth recording because it is the property the write turns on:** the
 allocator's frontmatter write is surgical. On this file — hand-authored, with a quoted
 `id:`, a block-sequence `tags:`, and hyphenated keys — the diff was **1 insertion, 0
-deletions**. A normalizing rewrite would have changed several lines (BL-34 measured 30 on
+deletions**. A normalizing rewrite would have changed several lines ([[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] measured 30 on
 a hand-authored corpus), which is why `frontmatter::upsert_int_line` exists rather than
 reusing the normalizing writer.
 
@@ -1176,7 +1176,7 @@ did it land?"* This is the other direction: *"it landed; does anything say so?"*
 | [[R-8]] | Index `miss → proposal` | proposal had landed; back-cited by id |
 | [[R-41]], [[R-42]] | Index `miss → promoted`, entry silent | back-cited by id |
 
-For R-4 and R-87 **only the skill knew**. Worth adding as a D11 second direction: a promotion
+For [[reconnaissance-patterns:R-4]] and [[reconnaissance-patterns:R-87]] **only the skill knew**. Worth adding as a D11 second direction: a promotion
 with no ledger record is as invisible as a ledger record with no promotion, and the
 back-citation makes it mechanically detectable in both directions.
 
@@ -1190,7 +1190,7 @@ back-citation makes it mechanically detectable in both directions.
   provoked.
 - [[R-95]] promoted, and **the reasoning in this entry's first draft was wrong about why.**
   It read *"five datapoints … above most `Promote-when` thresholds"*, which characterises
-  readiness by a count without reading the criterion. R-95's criterion is *"one more **cluster**
+  readiness by a count without reading the criterion. [[reconnaissance-patterns:R-95]]'s criterion is *"one more **cluster**
   where a deferral rationale is falsified on contact"*, and all five datapoints are one
   cluster — so the count could never have fired it. **Corrected 2026-08-20**, in the same
   sweep, by opening the entry. Naming what a number counts and comparing that to the question
@@ -1247,8 +1247,8 @@ reclassified. See HY-16 (this corrects HY-4's claim that this class is unfixable
 
 - `entry_cited_from_outside_but_undeclared` (34, all `docs/trackers/**`): read every cited
   entry's own text and proposed a `**Valid:**` class per entry (dated/invariant/conditional).
-  27 of 34 applied — dated entries anchored on an in-text date, one `conditional` (CAP-5).
-  7 deferred untouched (A-6, T-17, T-18, T-19, T-20, T-21, T-24): no in-text date exists, only
+  27 of 34 applied — dated entries anchored on an in-text date, one `conditional` ([[capability-proposals:CAP-5]]).
+  7 deferred untouched ([[2026-11-25-a-6-incentive-value-framing-for-adherence-is-untestable:A-6]], [[2026-11-25-t-17-following-the-overflow-hint-literally-into-an:T-17]], [[2026-11-25-t-18-the-guard-refuses-the-read-iron-law-1-says-is-correct:T-18]], [[2026-11-25-t-19-a-limit-turned-none-of-these-into-none-exist:T-19]], [[2026-11-25-t-20-three-proxies-for-what-code-is-running-none-of-them-the:T-20]], [[2026-11-25-t-21-the-docs-demonstrated-the-dangerous-path-for-the-narrow:T-21]], [[2026-11-25-t-24-a-git-log-s-zero-that-was-about-to-overturn-a-peer-s:T-24]]): no in-text date exists, only
   a file-mtime fallback, which the skill's own "never fabricate a judgment call" rule rules
   out as a rubber-stamp. Needs owner attention next sweep.
 - `terminal_status_without_fix_anchor` (8, `docs/issues/**`): identified the true fix commit
@@ -1278,7 +1278,7 @@ write-approval instructions despite the sub-agent having already found its answe
 - `frontmatter_id_is_not_a_catalog_id` (28) and `frontmatter_id_mismatch` (8): both entirely
   in other repos (`mirela/eduplanner-ui`, `stefanini/southpole/MRV-poc`) under the same
   machine-wide catalog — out of scope for a codescout-project sweep.
-- `entry_conditional_past_due` on CAP-5 (has the named event — `append_section`'s
+- `entry_conditional_past_due` on [[capability-proposals:CAP-5]] (has the named event — `append_section`'s
   heading-shape validation — actually shipped since 2026-08-17? not investigated).
 - The 7 unclear `Valid:` entries and the 1 cross-repo fix-anchor bug (both above).
 
@@ -1407,10 +1407,10 @@ write tools returned "ok" / `updated: true` for all three, and only a subsequent
    tracker-redesign-session-log.md` was simply left out of the tool-call list by transcription
    error. All 20 calls returned `"ok"`. Caught by an explicit post-batch verification pass
    (`awk` over frontmatter for all 21 target files), not by anything in the write path. Initially
-   mis-attributed to the session's own BUG-021 (parallel-write partial-apply) warning, which had
+   mis-attributed to the session's own [[todo-tool-misbehaviors:BUG-021]] (parallel-write partial-apply) warning, which had
    just fired on the same batch for an unrelated reason — worth naming because the *plausible*
    explanation and the *actual* one were different, and only checking distinguished them.
-2. **A `Valid:` insertion anchored on a table-row fragment, corrupting the table.** R-95's
+2. **A `Valid:` insertion anchored on a table-row fragment, corrupting the table.** [[reconnaissance-patterns:R-95]]'s
    `entry_cited_from_outside_but_undeclared` fix used an `old_string` that was a substring of a
    markdown table cell, not the whole cell — the anchor didn't include the row's closing ` |`.
    The edit succeeded; the result was a `**Valid:**` line injected *inside* the table, with the
@@ -1433,7 +1433,7 @@ the tempting move after a clean "ok" is to move on; the corrective move is to ve
 independent source before concluding a batch finished cleanly.
 
 **Kin:** the project bug file `docs/issues/archive/2026-03-21-parallel-edit-file-partial-state.md`
-(BUG-021, cited during item 1); this session's overall pattern of re-running `doctor` after every
+([[todo-tool-misbehaviors:BUG-021]], cited during item 1); this session's overall pattern of re-running `doctor` after every
 batch, which is what caught all three.
 
 ## HY-20 — Observation: a resumed sub-agent refused to apply its own approved findings, citing permission-laundering risk — a false positive here, but a real trust gap in cross-agent resume
@@ -1522,7 +1522,7 @@ promoted) — nothing to rehome. Compacted body to an outcomes digest, archived 
 (id `4232733980fe92e9` → `228a7a2f4dc2378d`), and repointed the 3 live citations found by
 grep: `docs/plans/archive/2026-07-25-embedding-transport-consolidation.md` (2 sites),
 `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)` (1 site),
-`docs/trackers/reconnaissance-patterns.md` R-44 (1 site). `docs/issues/archive/*` and
+`docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-44]] (1 site). `docs/issues/archive/*` and
 `docs/trackers/archive/reconnaissance-patterns-archived-entries.md` citations left alone
 per policy (historical snapshots). Already `batch` mode; streak continues.
 
@@ -1755,7 +1755,7 @@ in every case.
 The section is the representation a reader lands on. `artifact(get, heading=…)` and every
 `grep` for `**Status:**` return the section; the table is 900 lines away under a heading
 dated `2026-08-18` that makes it *look* like the stale one. So the sweep's own
-verify-open pass, run from the sections, concluded that **BL-45 was open awaiting an
+verify-open pass, run from the sections, concluded that **[[2026-11-26-bl-45-decision-1-may-a-process-on-an-unlinked-binary-re:BL-45]] was open awaiting an
 operator decision** when its table row had recorded it `done` — shipped at `22f8b8d5`,
 five tests, live since the 2026-08-29 rebuild. A report was one step from carrying that
 claim.
@@ -1764,7 +1764,7 @@ The inverse error was equally available: six sections *were* genuinely stale in 
 other direction (BL-48/50/51/60/66/67, all resolved 2026-08-30), so a reader trusting
 sections over table would have re-done finished work. Direction is not a property of the
 artifact — the same file drifted both ways at once, which is the same conclusion
-`sidecar_shape_drift`'s first live run reached (see BL-50's cell).
+`sidecar_shape_drift`'s first live run reached (see [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]]'s cell).
 
 ## Why the existing checks are blind by construction
 
@@ -1788,17 +1788,17 @@ Two conditions this proposal must carry, per this ledger's standing rule. Scope 
 to the sweep's project — the locator is shared with checks that span every repo on the
 machine. And state that a finding is not automatically a fix: a ledger may deliberately
 keep a terse table token beside a section that qualifies it in prose, which is precisely
-what BL-49 and BL-58 do.
+what [[2026-11-26-bl-49-workspace-post-compact-flushes-lsp-without-prewarming:BL-49]] and [[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]] do.
 
 ## The standing-mechanism reading
 
 This is an `OB`-shaped class and belongs in that conversation. The party who cannot see
 it is the author *updating* an entry: they edit the representation they are looking at,
 and the edit succeeds, and the tool reports success. `body_edits` moves one region with
-no surface reporting the other two. BL-44's cell already recorded the params half of this
+no surface reporting the other two. [[2026-11-26-bl-44-a-params-row-can-drift-out-of-sync-with-its-body:BL-44]]'s cell already recorded the params half of this
 (*"self-inflicted by the documented workflow"*); the section half is the same defect one
 representation over, and it went unrecorded because the check written in response to
-BL-44 was scoped to the pair that had just failed.
+[[2026-11-26-bl-44-a-params-row-can-drift-out-of-sync-with-its-body:BL-44]] was scoped to the pair that had just failed.
 
 ## HY-24 — Miss: plans have no hygiene owner, and the detector that would catch the smaller half needs an archive convention the larger half never had
 
@@ -2402,7 +2402,7 @@ Sweep committed as this commit.
 - **`prompt-surface-measurement-session-log`:** a peer's edits; excluded.
 - **Eight D10 logs, by what each still needs** (dossiers were agent-reported; the sweep spot-checked the claims it wrote down):
   - `architecture-boundary`: F-6 is unfiled (the params allocator writes no durable mark; ADR `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)` is a draft); F-2 can flip to fixed-verified (`job_states_in`, `output_buffer.rs`); the owner must confirm the measurement tracker is wrapped; keep the stem (code and `PROBES.md` cite it).
-  - `provenance-probe`: W-9 and W-10 fired and their target, a measurement-plan template, does not exist (PV-55 open; `R-54` and `OB-14` hold partial homes); F-6 maps to `codescout-usage-frictions:U-29`; eight criteria stay unfired; keep the stem.
+  - `provenance-probe`: W-9 and W-10 fired and their target, a measurement-plan template, does not exist ([[2026-11-25-pv-55-pre-registration-needs-three-lines-unit-per-metric:PV-55]] open; `R-54` and `OB-14` hold partial homes); F-6 maps to `codescout-usage-frictions:U-29`; eight criteria stay unfired; keep the stem.
   - `context-injection`: F-5, F-6, F-11, F-12, F-13 are zombie-open and each has cited evidence in the dossier; W-3 is applied in the ADR and can be marked promoted; F-1 can move to mitigated; the System-1 tail (F-14 to F-18) may belong to a live stream; keep the stem (12 code lines cite it).
   - `bug-claim-liveness`: F-5 (high) is unfiled; F-2 and F-7 hold rules that exist nowhere else; F-3 can flip; the Index row for F-1 is stale; the promotion audit is the unfilled template; keep the stem.
   - `embedder-stack-ops`: F-5 (behind-upstream allocator) and F-10 (per-section wipe) are code gaps with no bug file; F-3 is upstream and needs a decision; F-6 can flip (`b3e04a552`, patch-id `4a90a92e2506485ea54f3b4879a077fd9a74ab7c`); keep the stem.
@@ -2463,7 +2463,7 @@ before 2026-10-01 — 32 files (script: last commit, later commits that mention 
 `git log -S`, open-status lines, unchecked boxes). Every one of the 32 is mentioned by at least one
 later commit, so mention count does not discriminate. Three read-only agents then read each file
 and classified it; the main session re-checked every cited commit SHA/subject (all 28 exist as
-cited) and spot-checked AC-2 against bug `c77fb370f61fc309` (`fixed`, archived).
+cited) and spot-checked [[resume-artifact-chunk-grain-retrieval-2026-11-24:AC-2]] against bug `c77fb370f61fc309` (`fixed`, archived).
 
 **Classes:** a = work ended, tracker not closed · b = work continues elsewhere, tracker lags ·
 c = slow by design, content still correct · d = dormant (not done, nobody on it).
@@ -2481,14 +2481,14 @@ c = slow by design, content still correct · d = dormant (not done, nobody on it
 | fable-tuning-index-2026-11-24 | a | backlog "EMPTY"; work moved to prompt-hamsa-audit-log, no supersedes link |
 | fable-tuning-findings | a | FND-1..18 closed body; last commit `937161bdc` is a sweep |
 | fable-tuning-research-2026-11-24 | c | frozen evidence base |
-| fable-tuning-tasks | a+d | FT-3/4/5 open with weak prior; FT-6 update only in catalog row |
-| 2026-09-01-fable-system-review | c+b | SR-14 recs 1 and 5 shipped (`1568b777f`, `d34c398e8`), row still open |
+| fable-tuning-tasks | a+d | FT-3/4/5 open with weak prior; [[fable-tuning-tasks:FT-6]] update only in catalog row |
+| 2026-09-01-fable-system-review | c+b | [[2026-09-01-fable-system-review:SR-14]] recs 1 and 5 shipped (`1568b777f`, `d34c398e8`), row still open |
 | 2026-08-15-tool-usage-investigation | a | self-declared snapshot, status `active` |
-| 2026-08-16-iron-law-gate-firing-audit | a+b | GF-8 quotes text removed in `b691ab73b` |
+| 2026-08-16-iron-law-gate-firing-audit | a+b | [[2026-08-16-iron-law-gate-firing-audit:GF-8]] quotes text removed in `b691ab73b` |
 | gate-contract-consolidation-2026-11-24 | a | landed `bdfd7a629`; handoff never closed |
 | heuristic-code-analysis-2026-04-2026-11-24 | d | "deferred … Owner: TBD" |
 | mcp-integration-ideas-2026-04 | a+d | #4 shipped (`1a65bff2f`) unmarked |
-| structural-debt-refactor | a+b+d | SD-7 zombie-open, feature shipped `02a87a832` |
+| structural-debt-refactor | a+b+d | [[structural-debt-refactor:SD-7]] zombie-open, feature shipped `02a87a832` |
 | release-promotion-session-log | d | #14 merge on maintainer hold; `master` still `5a8b14691` 2026-07-05 |
 | provenance-probe-session-log | a | probe ended; programme moved to provenance-subsystem |
 | architecture-boundary-measurement | a | body says "complete — all four slices resolved", status `active` |
@@ -2496,18 +2496,18 @@ c = slow by design, content still correct · d = dormant (not done, nobody on it
 | local-onnx-embedding-session-log | a | "CLOSED 2026-08-13", status `done` (non-standard) |
 | retrieval-benchmark | c/d | no run logged after retrieval changes `b565ba72e`, `4bc3dfefe` |
 | sdd-ruling-log-2026-11-24 | b | SDD runs after 2026-09-29 never appended |
-| 2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24 | d | blocked on operator; re-homed to CIW-1 without link |
+| 2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24 | d | blocked on operator; re-homed to [[resume-context-injection-remaining-work:CIW-1]] without link |
 | 2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24 | b/d | half answered in a bug (`df7f47c48`), handoff not updated |
 | doc-ref-audit | c | machine-written; findings live in the catalog |
-| resume-artifact-chunk-grain-retrieval-2026-11-24 | a+d | AC-2 says bug "still `open`"; bug fixed and archived (`9e20d3ad8` repointed the path, not the Status) |
+| resume-artifact-chunk-grain-retrieval-2026-11-24 | a+d | [[resume-artifact-chunk-grain-retrieval-2026-11-24:AC-2]] says bug "still `open`"; bug fixed and archived (`9e20d3ad8` repointed the path, not the Status) |
 | resume-statement-validity-layers-3-5-2026-11-24 | d | SV entries still match code; parked |
-| resume-workspace-pinning-phase-4b-5 | b+d | WP-4 decided in `a4becec0b` via bug files |
+| resume-workspace-pinning-phase-4b-5 | b+d | [[resume-workspace-pinning-phase-4b-5:WP-4]] decided in `a4becec0b` via bug files |
 | resume-vacation-wrapup-2026-09-04-2026-11-24 | a | self-described snapshot, `time_scope: 2026-09-04` |
 | 2026-08-18-guide-ledger-residuals-2026-11-24 | a | Phases A–C shipped; header still "Status: open" |
 | artifact-augmentation-followups | a+b+d | 13 of 17 unchecked boxes belong to shipped phases |
 | claim-decay | b | new instances filed as bug files (`ce9aa15fb`), not DC rows |
 | archive-cadence-policy-2026-11-24 | c | policy; a draft spec amends it without a link |
-| tracker-management-redesign-2026-11-24 | a+b | Stages 1–2 shipped; successor `temp/artifact-identity-refactor.md` cites TMR-4 without a link |
+| tracker-management-redesign-2026-11-24 | a+b | Stages 1–2 shipped; successor `temp/artifact-identity-refactor.md` cites [[tracker-management-redesign-2026-11-24:TMR-4]] without a link |
 | promote-when-harvest-worklist | a | "one-time … Not a living tracker", status `draft` |
 | index-scope-default-ignores | d+b | leftovers unchanged; nearby fix `80d4cb49a` unrecorded |
 

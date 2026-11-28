@@ -690,7 +690,7 @@ Expected: `PASS: 200 concurrent writes from 2 writers succeed` (may take 10–30
 **Files:**
 - Modify: `~/.claude/buddy/skills/codescout-pika/SKILL.md`
 
-- [ ] **Step 1: Insert OP-7 after OP-6**
+- [ ] **Step 1: Insert OP-7 after [[operator-rules:OP-6]]**
 
 Read the current SKILL.md heading map:
 
@@ -700,9 +700,9 @@ sqlite3 :memory: <<'EOF'
 EOF
 ```
 
-(Actually use `mcp__codescout__read_markdown` on the file to find the exact line of OP-6.)
+(Actually use `mcp__codescout__read_markdown` on the file to find the exact line of [[operator-rules:OP-6]].)
 
-In `~/.claude/buddy/skills/codescout-pika/SKILL.md`, in the `## Operating Principles` section, find OP-6 (ends with "...absent and missing.") and insert immediately after, before the next `## ` heading:
+In `~/.claude/buddy/skills/codescout-pika/SKILL.md`, in the `## Operating Principles` section, find [[operator-rules:OP-6]] (ends with "...absent and missing.") and insert immediately after, before the next `## ` heading:
 
 ```markdown
 7. **Watch in summon, write on ask.** Summoning makes me watch the live

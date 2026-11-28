@@ -50,7 +50,7 @@ candidate adds the scope distinction:
 ### Iron Law 1 — state the overlap condition, not just the permission (2026-08-15) — MEASURED AND REFUTED 2026-08-18
 
 > **Closed. Do not implement the wording below.** Measured through the subtract-and-measure
-> protocol as prompt-hamsa **A-25**, where it lost. An **inverted** guard test
+> protocol as prompt-hamsa **[[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]]**, where it lost. An **inverted** guard test
 > (`il1_does_not_carry_the_refuted_overlap_clause`, `src/prompts/mod.rs`) fails if the clause
 > returns. The *diagnosis* below holds; only the *fix* did not.
 
@@ -69,9 +69,9 @@ Arm A corroborates from the other side — its ten answers disagreed on the *sig
 `start/end`, `start_line/end_line`, `line_range=[..]`) while agreeing completely on the *permission*.
 The always-loaded text leaves an agent unsure only about parameter spelling.
 
-**The live successor is a different intervention, not a re-reading of A-25.** A *directive* wording —
+**The live successor is a different intervention, not a re-reading of [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]].** A *directive* wording —
 something shaped like "on a mid-file range, pass `force=true` or fetch the symbol by name" — supplies
-a procedure rather than a fact, which is precisely what A-25 found lacking. It needs its own
+a procedure rather than a fact, which is precisely what [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] found lacking. It needs its own
 pre-registered A-N row and its own treatment arm; the base arm is already measured at 10/10, so a
 successor does not have to re-run it. Fork
 `prompt-engineering/scenarios/il1-overlap-condition/` (`prompt-engineering:f2f7958`).
@@ -96,7 +96,7 @@ agent has to ask for, while planning happens against the one always in context.
 **Constraint:** the slice is capped at 1900 **characters** (`src/prompts/README.md`), so something
 else in it has to give.
 
-**Do not pair this with relaxing the gate.** T-18 records that the guard is healthy for the
+**Do not pair this with relaxing the gate.** [[2026-11-25-t-18-the-guard-refuses-the-read-iron-law-1-says-is-correct:T-18]] records that the guard is healthy for the
 symbol-body population; only the non-definition minority is mis-served, and the gate serves it
 with code that has its own tests: the head-read exemption (`start == 1 && end <= HEAD_END_MAX`,
 `src/tools/read_file.rs`) plus the extent-ordered hint.
@@ -104,7 +104,7 @@ with code that has its own tests: the head-read exemption (`start == 1 && end <=
 Evidence: `docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overlap-condition.md`
 (catalog id `b4d48dbfecc205c9`),
 `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` TU-2 / TU-11b, and
-`docs/trackers/prompt-hamsa-audit-log.md` A-25 for the full pre-registration and outcome.
+`docs/trackers/prompt-hamsa-audit-log.md` [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] for the full pre-registration and outcome.
 ### Progressive-disclosure guide — document the handle addressing grammar (2026-08-15)
 
 **Surface:** `get_guide("progressive-disclosure")` (guide topic, not the byte-capped slice).
@@ -117,4 +117,4 @@ Evidence: `docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overl
 top level is an array — the payloads that overflow are usually lists, and a scalar `$.field` hint
 cannot work for them.
 
-Evidence: `docs/issues/archive/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md`, T-17.
+Evidence: `docs/issues/archive/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md`, [[2026-11-25-t-17-following-the-overflow-hint-literally-into-an:T-17]].

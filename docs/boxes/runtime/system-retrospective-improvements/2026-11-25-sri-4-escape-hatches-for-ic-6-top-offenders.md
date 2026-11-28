@@ -10,13 +10,13 @@ status_since: 2026-11-25
 ---
 
 **Old id:** SRI-4
-**Task:** Escape hatches for IC-6 top offenders (link_scan escape, heading disambiguator errors)
+**Task:** Escape hatches for [[ic-6-addressing-without-an-escape-hatch:IC-6]] top offenders (link_scan escape, heading disambiguator errors)
 **Status:** open
-**Notes:** IC-6, 27 instances / 5 subsystems
+**Notes:** [[ic-6-addressing-without-an-escape-hatch:IC-6]], 27 instances / 5 subsystems
 
 ## SRI-4 — Escape hatches for IC-6 top offenders
 
-**Why:** IC-6 (addressing-without-an-escape-hatch) is the largest class (27 instances, 5 subsystems). Flagship: `link_scan` binds any `[A-Z]{1,3}-\d+` token, backticks included — an entry id cannot be *mentioned* without being cited, so the ledger cannot describe its own bugs (`docs/issues/archive/2026-08-31-an-entry-id-cannot-be-mentioned-without-citing-it.md`).
+**Why:** [[ic-6-addressing-without-an-escape-hatch:IC-6]] (addressing-without-an-escape-hatch) is the largest class (27 instances, 5 subsystems). Flagship: `link_scan` binds any `[A-Z]{1,3}-\d+` token, backticks included — an entry id cannot be *mentioned* without being cited, so the ledger cannot describe its own bugs (`docs/issues/archive/2026-08-31-an-entry-id-cannot-be-mentioned-without-citing-it.md`).
 
 **Shape:** per the CLAUDE.md § Parsers Over a Namespace contract — every parser owes an escape and a disambiguator, answered *in the code*. Start with link_scan (inline escape syntax), then the identical-headings disambiguator gap (`occurrence` exists — verify the refusal sites actually prescribe it).
 

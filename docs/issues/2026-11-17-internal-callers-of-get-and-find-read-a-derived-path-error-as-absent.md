@@ -23,7 +23,7 @@ candidate history or an audit tracker's issues with a history that starts from n
 the default text in place of the hand-written `## Verdicts` prose.
 
 ## Class fit
-IC-12: a read that fails for a transient reason (a peer commit that moves `HEAD` during the read,
+[[ic-12-transient-shared-state-lies-to-readers:IC-12]]: a read that fails for a transient reason (a peer commit that moves `HEAD` during the read,
 a busy database, a first build that runs past the tool timeout) is reported to its reader as a
 definite state, "nothing stored here", and the reader then acts on it as truth. Unlike the class's
 other members, the lie is told by the reader's own error handling and not by the shared state, and

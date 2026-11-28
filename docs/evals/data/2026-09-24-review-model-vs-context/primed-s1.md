@@ -8,9 +8,9 @@ Before committing I scanned every file for API keys, tokens and your email addre
 - **The judge config folders:** they link to your credentials.
 
 **Trackers:**
-- **Workflow ledger:** added DCS-7, this interval's coverage receipt (`a8835d06`).
-- **Codex's bug file:** it had never been committed. I confirmed the fix is `0fef5562` by re-running Codex's own reproduction: it now reports the sweep as incomplete and exits 2. I marked it fixed with the SHA and patch-id, and moved it from `cluster/unclassified` to IC-13 ("a capped result is presented as complete"), with the reason on that class's member list. It isn't archived, because that needs a regression test and this script has none.
-- **Scoring doc:** the handoff header is current and points at the data folder. A-40 was updated in the previous commit.
+- **Workflow ledger:** added [[deep-agent-workflow-observations:DCS-7]], this interval's coverage receipt (`a8835d06`).
+- **Codex's bug file:** it had never been committed. I confirmed the fix is `0fef5562` by re-running Codex's own reproduction: it now reports the sweep as incomplete and exits 2. I marked it fixed with the SHA and patch-id, and moved it from `cluster/unclassified` to [[ic-13-capped-result-presented-as-complete:IC-13]] ("a capped result is presented as complete"), with the reason on that class's member list. It isn't archived, because that needs a regression test and this script has none.
+- **Scoring doc:** the handoff header is current and points at the data folder. [[2026-11-25-a-40-rule-tell-detector-prompts-and-phase-2-injection-texts:A-40]] was updated in the previous commit.
 - **codescout memory:** where the JevK5 environment lives, that `rtd8c` replaces `rtd8`, running scorers with `python -u`, how to rebuild the clean judge folder, and that the recorded requests were deliberately not committed.
 - I deleted `phase2-stripped.log`, a stray log of mine at the repo root.
 

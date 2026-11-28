@@ -24,7 +24,7 @@ severity: medium
 
 ## Class fit
 
-IC-18: the default search selector (every non-hidden path) is narrower than the population a reader assumes it names (the whole project), and the result does not state the difference. It differs from bug `790e34f82ec93c1b`, the zero-match member, because here the result is non-empty, so the reader has no empty result to make them doubt it.
+[[ic-18-selector-narrower-than-its-population:IC-18]]: the default search selector (every non-hidden path) is narrower than the population a reader assumes it names (the whole project), and the result does not state the difference. It differs from bug `790e34f82ec93c1b`, the zero-match member, because here the result is non-empty, so the reader has no empty result to make them doubt it.
 
 ## Symptom (Effect)
 

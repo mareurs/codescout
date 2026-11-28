@@ -307,7 +307,7 @@ SHA `60df0d76` (`experiments`), patch-id `0ed42a3f21585845d1993da053bc19441d8166
 ### The "16 of 17 remain" was my own estimate, and re-costing refuted it
 
 § *Scope* said 16 of 17 sites remained. That number was written at fix time without probing, and
-R-95 says a deferral estimate is the least-audited kind of claim. Probing the live surface — calling
+[[reconnaissance-patterns:R-95]] says a deferral estimate is the least-audited kind of claim. Probing the live surface — calling
 each entry point with its required params withheld, which fails at the serde gate before touching
 anything — gave a different picture:
 
@@ -364,7 +364,7 @@ Mutation-verified by reverting `graph` to bare, which failed naming that exact s
 Gate: `cargo fmt`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings`,
 `cargo test` — **4738 passed, 0 failed**.
 
-**Live-verified 2026-08-28** on a rebuilt binary, all three R-89 axes checked before believing
+**Live-verified 2026-08-28** on a rebuilt binary, all three [[reconnaissance-patterns:R-89]] axes checked before believing
 any of it. *Build*: `target/release/codescout` built 01:17:50, carrying all nine routed strings
 (`strings -a | grep -c`, positive control `was given nothing to change` → 4, so the instrument
 works). *Distribution*: `~/.cargo/bin/codescout` is a symlink resolving to that same inode — the

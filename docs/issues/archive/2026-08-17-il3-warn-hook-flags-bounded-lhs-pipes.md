@@ -31,7 +31,7 @@ Advisory-only: nothing is blocked, nothing is lost. The cost is that IL3 warning
 noise, which is exactly how a reader learns to skip the ones that matter.
 
 **The fix lands in a sibling repo** — `claude-plugins`, not codescout. Filed here because
-this is where the friction is met and where the IL3 predicate it approximates lives (U-44,
+this is where the friction is met and where the IL3 predicate it approximates lives ([[codescout-usage-frictions-2026-q2:U-44]],
 `docs/trackers/codescout-usage-frictions.md`).
 
 ## Symptom (Effect)
@@ -126,7 +126,7 @@ message describes the server's predicate; the hook's regex implements a differen
 
 **The class this belongs to.** Two implementations of one rule, only one of them
 maintained. The server owns the predicate with its carve-outs; the hook carries a
-hand-copied approximation that was never updated as the carve-outs were added. U-22 in
+hand-copied approximation that was never updated as the carve-outs were added. [[codescout-usage-frictions-2026-q2:U-22]] in
 `docs/trackers/codescout-usage-frictions.md` is the same detector producing a different
 false positive (a literal `|` inside a `git commit -m` string), which is the tell that the
 duplication, not either regex, is the defect.
@@ -193,7 +193,7 @@ block. On a real violation the server already refuses with a better message
 carrying the `@cmd_*` recovery path — the hook adds nothing. On a legal pipe the
 server is silent and the hook is simply wrong. There is no case where it helps.
 Correcting the regex would have rebuilt the duplicated predicate that produced
-this bug and U-22; `path_security.rs` is now the sole implementation.
+this bug and [[codescout-usage-frictions-2026-q2:U-22]]; `path_security.rs` is now the sole implementation.
 
 `il3-deny-hook.sh` and its 33-case suite are untouched and still unwired, as they
 have been since the 2026-07 downgrade to warn-only. The `mcp__.*__run_command`
@@ -285,7 +285,7 @@ already on the remote.
   halves held: `ls docs/issues | head -3` ran silent, `cargo clippy … | tail -5` was refused by
   the server with the full `@cmd_*` text.
 
-**What the fix did leave undone, found while closing U-44 — the surfaces that still announce the
+**What the fix did leave undone, found while closing [[codescout-usage-frictions-2026-q2:U-44]] — the surfaces that still announce the
 deleted hook.** Deleting a hook does not delete its call sites:
 
 - `codescout:docs/architecture/companion-plugin.md` — the inventory CLAUDE.md names as
@@ -303,9 +303,9 @@ deleted hook.** Deleting a hook does not delete its call sites:
   out of a release. Fix is `onboarding(action="refresh_prompt")` from that project.
 ## References
 
-- `docs/trackers/codescout-usage-frictions.md` — U-44 (this friction), U-22 (the same
-  detector, different false positive), U-41 (why a crying-wolf advisory is a real cost),
-  U-14 (a companion-plugin matcher citing tools that do not exist).
+- `docs/trackers/codescout-usage-frictions.md` — [[codescout-usage-frictions-2026-q2:U-44]] (this friction), [[codescout-usage-frictions-2026-q2:U-22]] (the same
+  detector, different false positive), [[codescout-usage-frictions:U-41]] (why a crying-wolf advisory is a real cost),
+  [[codescout-usage-frictions-2026-q2:U-14]] (a companion-plugin matcher citing tools that do not exist).
 - `claude-plugins/codescout-companion/hooks/il3-warn-hook.mjs:23` — the regex.
 - `claude-plugins/codescout-companion/hooks/il3-deny-hook.sh`,
   `hooks/il3-deny-hook.test.sh` — the sibling hook and the only existing test surface.

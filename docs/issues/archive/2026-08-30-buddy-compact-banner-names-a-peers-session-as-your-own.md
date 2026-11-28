@@ -206,7 +206,7 @@ authority than any other last-writer-wins file.
 ## Hypotheses tried
 
 1. **Hypothesis:** `7114cb0d` is this session's own pre-compaction transcript,
-   so the `NoCodeSearch` / W-75 writes found in it are this session's, forgotten
+   so the `NoCodeSearch` / [[bug-fix-session-log:W-75]] writes found in it are this session's, forgotten
    across the compaction.
    **Test:** listed its written paths and compared against this session's known
    work; separately, grepped this session's own transcript for write calls whose

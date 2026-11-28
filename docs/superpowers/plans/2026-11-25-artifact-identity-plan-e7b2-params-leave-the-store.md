@@ -35,7 +35,7 @@
 |---|---|---|
 | Catalog id | `52451519052d207c` | `59ebeebb6ed05c89` |
 | Params rows (`artifact_augmentation.params`) | 37 in `issues` | 50 in `audits` |
-| Headings in the file | 37 (`WIN-1..37`; 38 is the high-water mark) | 53 (A-48, A-54, A-56 have none in params) |
+| Headings in the file | 37 (`WIN-1..37`; 38 is the high-water mark) | 53 ([[2026-11-25-a-48-session-opener-how-to-decide-block-measure-before:A-48]], [[2026-11-25-a-54-system-prompt-md-two-main-session-only-bullets-removed:A-54]], [[2026-11-25-a-56-onboarding-prompt-and-iron-law-3-guide-cut-candidates:A-56]] have none in params) |
 | Row fields | `id, area, status, summary, ref, since` | `id, date, artifact, gap, move, prediction, confidence, outcome` |
 | Status values | fixed 25, mitigated 8, open 3, deferred 1 | `outcome` is free text; 8 rows empty |
 | `entry_prefix` | none | `A` |
@@ -99,7 +99,7 @@ Main checkout, with the operator. No subagent.
 - Produces: box key `prompt-hamsa`; the new path of the Protocol, which claude-plugins' `references/eval.md` and `docs/templates/eval-pre-registration.md` must cite (bugs entry item 4 and `context-migration` entry `prompt-hamsa move`).
 
 - [ ] **Step 1: Make the box** from the template folder. Read `codescout box prompt-hamsa`.
-- [ ] **Step 2: Write the script**, as in Task 1 Step 2, with `table` printing per audit: id, first 80 characters of `outcome`, proposed status. Proposed status: `open` for an empty outcome; otherwise the verdict word at the start of the outcome (`held`, `refuted` as `failed`, `NOT SUPPORTED` as `failed`, `does not ship` as `failed`, a measured partial result as `partial`); any outcome the script cannot place prints `?`. The three audits with a heading and no row (A-48, A-54, A-56) take their fields from the section text and status `open`.
+- [ ] **Step 2: Write the script**, as in Task 1 Step 2, with `table` printing per audit: id, first 80 characters of `outcome`, proposed status. Proposed status: `open` for an empty outcome; otherwise the verdict word at the start of the outcome (`held`, `refuted` as `failed`, `NOT SUPPORTED` as `failed`, `does not ship` as `failed`, a measured partial result as `partial`); any outcome the script cannot place prints `?`. The three audits with a heading and no row ([[2026-11-25-a-48-session-opener-how-to-decide-block-measure-before:A-48]], [[2026-11-25-a-54-system-prompt-md-two-main-session-only-bullets-removed:A-54]], [[2026-11-25-a-56-onboarding-prompt-and-iron-law-3-guide-cut-candidates:A-56]]) take their fields from the section text and status `open`.
 - [ ] **Step 3: Run `table`; show it to the operator.** Every `?` and every `failed` or `partial` line gets the operator's reading. Wait for the approval; write the approved statuses into a mapping file the script reads.
 - [ ] **Step 4: Run `apply`**, then again. Expected: 53 entries, then `0 written, 53 present`. The entry body holds the row fields verbatim and, for entries that have a record section, that section verbatim.
 - [ ] **Step 5: Verify** with the body-compare. Expected: `53 of 53`. Commit the box and the script.

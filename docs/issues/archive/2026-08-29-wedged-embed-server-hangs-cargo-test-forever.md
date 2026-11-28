@@ -62,7 +62,7 @@ $ ss -ltn | grep 48081
 LISTEN 0  4096  127.0.0.1:48081  0.0.0.0:*
 ```
 
-Then `cargo test` hangs. Commit: `dde7491b` plus the ET-2 working tree. Observed
+Then `cargo test` hangs. Commit: `dde7491b` plus the [[resume-embedding-transport-stages-1-3:ET-2]] working tree. Observed
 2026-08-29.
 
 ## Environment
@@ -142,7 +142,7 @@ type.
    **Verdict:** rejected — load slows tests across all modules; here the 16 slow
    tests are all in one module and every other test is unaffected.
 
-2. **Hypothesis:** caused by the ET-2 feature-gating change in the same working
+2. **Hypothesis:** caused by the [[resume-embedding-transport-stages-1-3:ET-2]] feature-gating change in the same working
    tree.
    **Test:** `remote-embed` is a default feature, so every gated item is compiled
    in for `cargo test`; the three structural edits

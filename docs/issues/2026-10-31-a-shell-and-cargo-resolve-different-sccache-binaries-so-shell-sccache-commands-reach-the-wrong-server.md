@@ -25,7 +25,7 @@ On this machine, the word `sccache` names two binaries of different versions. A 
 
 ## Class fit
 
-This shows the IC-5 trait: the environment that a session uses to diagnose the build is not the environment that builds. The shell's `PATH` has no `~/.cargo/bin`, while the rustup proxy gives cargo's children a `PATH` where `~/.cargo/bin` wins. It differs from the other IC-5 members because no test is involved: the divergence is in which executable a bare command name resolves to, and the failure lands on the inspection tool, not on a test result.
+This shows the [[ic-5-repro-env-diverges-from-gate-env:IC-5]] trait: the environment that a session uses to diagnose the build is not the environment that builds. The shell's `PATH` has no `~/.cargo/bin`, while the rustup proxy gives cargo's children a `PATH` where `~/.cargo/bin` wins. It differs from the other [[ic-5-repro-env-diverges-from-gate-env:IC-5]] members because no test is involved: the divergence is in which executable a bare command name resolves to, and the failure lands on the inspection tool, not on a test result.
 
 ## Symptom (Effect)
 

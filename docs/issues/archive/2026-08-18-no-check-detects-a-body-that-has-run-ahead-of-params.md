@@ -209,8 +209,8 @@ correctness was load-bearing. Replaced by
 `params_behind_body_names_a_remedy_that_can_actually_repair_it`, which asserts the name of the
 tool that CAN do it (`artifact_augment`) — an assertion the old message fails.
 
-This is the same defect class BL-40 exists to catch — a confidently-worded remedy that is wrong
-in its direction — occurring inside BL-40's own output. Worth keeping for that reason.
+This is the same defect class [[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]] exists to catch — a confidently-worded remedy that is wrong
+in its direction — occurring inside [[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]]'s own output. Worth keeping for that reason.
 
 ## Resume
 

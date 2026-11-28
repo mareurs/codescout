@@ -8,7 +8,7 @@ tags:
   - latency
 ---
 
-Archived analyst report from the 2026-11-11 statistics pass. The summary and the decisions are in [the statistics tracker](../trackers/frictions/statistics.md). The scripts named below are in `docs/research/data/2026-11-11-usage-stats-scripts.tar.gz`. They read pickles and a scratch directory that no longer exist, so treat them as method, not as a rerunnable job.
+Archived analyst report from the 2026-11-11 statistics pass. The summary and the decisions are in [[statistics|the statistics tracker]]. The scripts named below are in `docs/research/data/2026-11-11-usage-stats-scripts.tar.gz`. They read pickles and a scratch directory that no longer exist, so treat them as method, not as a rerunnable job.
 
 # codescout latency analysis (snapshot id <= 299175, 118,278 rows, 2026-10-12 08:06 to 2026-11-10 22:23 UTC)
 

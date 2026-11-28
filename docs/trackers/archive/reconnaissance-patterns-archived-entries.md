@@ -22,18 +22,18 @@ a citation of an archived id must still resolve to something.
 
 | archived | survivor | why the survivor is enough |
 |---|---|---|
-| `R-2` | **R-4 + R-34** | R-2 patches grep vocabulary one pattern at a time; compiler-as-scout (R-34) makes the enumeration exhaustive by construction, and R-4 keeps the grep-undercount evidence. |
-| `R-5` | **R-34** | R-34 states compiler-as-scout in a strictly more general form than R-5's call-site-only framing. |
-| `R-7` | **R-1** | R-1's own Status line records R-7 as its closing datapoint; the shipped SKILL.md bullet names both. |
-| `R-20` | **R-49 + R-3** | R-20 is an instance of R-49 (your own bug file is a hypothesis) told from the search side; R-3 holds the grep-scope half. |
-| `R-27` | **R-26** | Identical law, more compactly stated. R-27 differs only in whether the false claim came from a grep line or a subagent's prose. |
-| `R-31` | **R-49 + R-3** | Second instance of the same law as R-20; both self-describe as validating R-3. |
-| `R-37` | **R-28** | The file itself labels R-37 a recurrence of R-28. |
+| `R-2` | **[[reconnaissance-patterns:R-4]] + [[reconnaissance-patterns:R-34]]** | R-2 patches grep vocabulary one pattern at a time; compiler-as-scout ([[reconnaissance-patterns:R-34]]) makes the enumeration exhaustive by construction, and [[reconnaissance-patterns:R-4]] keeps the grep-undercount evidence. |
+| `R-5` | **[[reconnaissance-patterns:R-34]]** | [[reconnaissance-patterns:R-34]] states compiler-as-scout in a strictly more general form than R-5's call-site-only framing. |
+| `R-7` | **[[reconnaissance-patterns:R-1]]** | [[reconnaissance-patterns:R-1]]'s own Status line records R-7 as its closing datapoint; the shipped SKILL.md bullet names both. |
+| `R-20` | **[[reconnaissance-patterns:R-49]] + [[reconnaissance-patterns:R-3]]** | R-20 is an instance of [[reconnaissance-patterns:R-49]] (your own bug file is a hypothesis) told from the search side; [[reconnaissance-patterns:R-3]] holds the grep-scope half. |
+| `R-27` | **[[reconnaissance-patterns:R-26]]** | Identical law, more compactly stated. R-27 differs only in whether the false claim came from a grep line or a subagent's prose. |
+| `R-31` | **[[reconnaissance-patterns:R-49]] + [[reconnaissance-patterns:R-3]]** | Second instance of the same law as R-20; both self-describe as validating [[reconnaissance-patterns:R-3]]. |
+| `R-37` | **[[reconnaissance-patterns:R-28]]** | The file itself labels R-37 a recurrence of [[reconnaissance-patterns:R-28]]. |
 | `R-38` | **R-55** | R-55 adds why the rule misfires (task self-classification) and a concrete retrigger. |
 | `R-40` | **R-69** | R-69 is the general form: any document naming code it does not contain. |
-| `R-43` | **R-26 + R-50** | The positional-binding mechanism is an instance of 'a grep hit is not a verified fact', not a separate law. |
+| `R-43` | **[[reconnaissance-patterns:R-26]] + [[reconnaissance-patterns:R-50]]** | The positional-binding mechanism is an instance of 'a grep hit is not a verified fact', not a separate law. |
 | `R-46` | **R-63** | R-63 states the same rule with a stronger failure mode. |
-| `R-56b` | **R-47** | R-47 covers caller enumeration; only R-56b's 'probe an unreported caller' clause is unique and is folded into the note below. |
+| `R-56b` | **[[reconnaissance-patterns:R-47]]** | [[reconnaissance-patterns:R-47]] covers caller enumeration; only R-56b's 'probe an unreported caller' clause is unique and is folded into the note below. |
 | `R-59b` | **R-62** | R-62 is sharper: a no-op committed as a fix, then cited as done. |
 
 ---
@@ -78,7 +78,7 @@ miss → promote the expanded grep vocabulary to SKILL.md.
 
 **Verdict:** proposal
 
-**Source:** R-4 + W-2 in
+**Source:** [[reconnaissance-patterns:R-4]] + W-2 in
 `docs/trackers/archive/mcp-prompt-redesign-session-log.md`.
 
 **Proposal:** `SKILL.md § Phase 1 — Scout` currently lists grep,
@@ -105,7 +105,7 @@ prompt itself*, not just the implementation.
 - Cost: one `cargo build` cycle per scout pass. For codescout that's
   ~30-60s — acceptable.
 
-**Threshold to promote:** R-4 + one more datapoint where a
+**Threshold to promote:** [[reconnaissance-patterns:R-4]] + one more datapoint where a
 struct-field-style change benefits from this approach. Currently
 1/2.
 
@@ -115,7 +115,7 @@ struct-field-style change benefits from this approach. Currently
 
 ## R-7 — Miss: invariant test on `include_str!`'d file not pre-enumerated (R-1 applies)
 
-**Verdict:** miss → applies-existing-pattern R-1
+**Verdict:** miss → applies-existing-pattern [[reconnaissance-patterns:R-1]]
 
 **Observed:** 2026-05-28, same work stream
 (`docs/trackers/prompt-guide-refactor-session-log.md` F-4 + W-3).
@@ -124,12 +124,12 @@ struct-field-style change benefits from this approach. Currently
 `src/prompts/source.md` without first enumerating invariant tests on
 the rendered `server_instructions` slice. The 2200-byte cap test
 `source_md_under_cap` at `src/prompts/mod.rs:1037-1046` fired
-loudly on `cargo test --lib prompt`, blocking the edit. R-1
+loudly on `cargo test --lib prompt`, blocking the edit. [[reconnaissance-patterns:R-1]]
 ("Pre-dispatch grep for asserts on `include_str!`'d constants",
 validated 2026-05-19) would have caught this — `MAX_INSTRUCTIONS_CHARS`
 and the `redesign_invariants` module both turn up in a 5-second grep.
 
-**Pattern proposal (folds into R-1 promotion):** R-1 was already
+**Pattern proposal (folds into [[reconnaissance-patterns:R-1]] promotion):** [[reconnaissance-patterns:R-1]] was already
 validated as needing SKILL.md promotion; this is the second datapoint.
 Cost of skipping recon here: 1 failed `cargo test`, 1 surgical cut to
 make room (`Gate:` quote lines in Iron Laws 2/4/5), 1 amend cycle.
@@ -139,10 +139,10 @@ Estimated time penalty: ~5 minutes vs. ~30 seconds for the grep.
 into the Iron Law 6 commit) + 1 amend on a working-tree-recovery
 incident downstream. Recoverable.
 
-**Promote-when:** R-1 promotion is now 2/2 datapoints (R-1 + R-7).
+**Promote-when:** [[reconnaissance-patterns:R-1]] promotion is now 2/2 datapoints ([[reconnaissance-patterns:R-1]] + R-7).
 Ship the SKILL.md promotion this turn or next.
 
-**Status:** R-1 promotion triggered same turn (claude-plugins:f842848, 2026-05-28). R-7 serves as the second datapoint that closed R-1's promote-when criterion; the new SKILL.md Phase 1 Scout bullet names BOTH R-1 and R-7 as evidence.
+**Status:** [[reconnaissance-patterns:R-1]] promotion triggered same turn (claude-plugins:f842848, 2026-05-28). R-7 serves as the second datapoint that closed [[reconnaissance-patterns:R-1]]'s promote-when criterion; the new SKILL.md Phase 1 Scout bullet names BOTH [[reconnaissance-patterns:R-1]] and R-7 as evidence.
 
 ---
 
@@ -150,13 +150,13 @@ Ship the SKILL.md promotion this turn or next.
 
 ## R-20 — A bug-file's hand-cited fix-plan line list is not the blast radius
 
-**Verdict:** hit (validates R-3)
+**Verdict:** hit (validates [[reconnaissance-patterns:R-3]])
 
 **Observed:** 2026-06-09, scouting the only open bug
 (`issues/2026-06-09-onboarding-prompt-uses-project-not-project-id.md`)
 before editing `src/prompts/builders.rs`.
 
-**Pattern that worked:** R-3's "grep the workspace root, not the file being
+**Pattern that worked:** [[reconnaissance-patterns:R-3]]'s "grep the workspace root, not the file being
 changed" applied verbatim — here against a *bug file's* Fix section, not a
 formal plan doc. The bug file cited tests at `run_command/tests.rs:286-287`;
 a workspace-root `grep project=` surfaced a third assertion at `:257`
@@ -166,7 +166,7 @@ grep proved the cited fixture (`tests/fixtures/prompt_surfaces/onboarding_prompt
 has 0 matches — the builder prompts are ephemeral `.codescout/tmp/` files,
 not part of that snapshot surface, so no fixture/`ONBOARDING_VERSION` work.
 
-**New wrinkle vs R-3:** the stale line list lived in a `docs/issues/*` bug
+**New wrinkle vs [[reconnaissance-patterns:R-3]]:** the stale line list lived in a `docs/issues/*` bug
 file's Fix/Resume prose, which reads as authoritative ("apply edits at lines
 X,Y,Z"). A subagent handed the bug file would treat its line list as the
 blast radius. Bug-file Fix sections deserve the same "line list is a starting
@@ -175,11 +175,11 @@ point, not the contract" skepticism as plan docs.
 **Cost avoided:** ≥1 red `cargo test` cycle (line 257) + a fixture hunt on a
 0-match surface + a possibly-spurious `ONBOARDING_VERSION` bump.
 
-**Promote-when:** R-3 is already promoted; this is a confirming datapoint that
+**Promote-when:** [[reconnaissance-patterns:R-3]] is already promoted; this is a confirming datapoint that
 extends its scope to bug-file Fix sections. If a 3rd such case lands, widen the
 SKILL.md Phase-1 bullet to name bug-file line lists explicitly.
 
-**Status:** hit; logged. Extends promoted R-3 to bug-file fix plans.
+**Status:** hit; logged. Extends promoted [[reconnaissance-patterns:R-3]] to bug-file fix plans.
 
 **Fix idea / Pointer:** bug-fix-session-log F-15 + W-10; this session.
 
@@ -189,7 +189,7 @@ SKILL.md Phase-1 bullet to name bug-file line lists explicitly.
 
 ## R-27 — A subagent's control-flow *mechanism* claim is a hypothesis; read the fn body before a fix depends on it
 
-(hit) `/reconnaissance` invoked mid-fix for `get_guide` returning a `@tool_*` handle instead of the full guide. An `Explore` subagent dispatched to map the buffer-routing mechanism returned a confident, internally-contradictory report: it claimed `OutputForm::Text` *"forces inline output always"*, listed `symbols`/`read_markdown`/`memory`/`call_graph` as proof, and recommended **"Option A: override `output_form()` to Text"** (marked *Recommended*) — yet in the same report also wrote *"the buffering check still applies (line 554)"*. Reading `Tool::call_content` (`src/tools/core/types.rs:485-615`) resolved the contradiction in reality's favour: the overflow gate `if exceeds_inline_limit(&json)` runs **unconditionally** at ~`:554`, *before* the `OutputForm` match — which only selects `format_compact` vs pretty-JSON inside the small-output `else` branch. So `Text` never bypasses buffering, the listed tools ARE buffered when large, and Option A would have left the 14 KB guide buffered exactly as filed. The real fix is orthogonal to `output_form`: a `force_inline()` trait hook (default `false`) gating the overflow branch (`exceeds_inline_limit(&json) && !self.force_inline()`), overridden `true` on `GetGuide`. Lesson: a subagent describing *how* code branches is doing Phase-1 location dressed as Phase-2 confirmation — the internal contradiction ("forces inline always" vs "check still applies") was the tell. Treat a delegated mechanism claim exactly like a grep hit (R-26): it locates the relevant function; it does not confirm the branch *order*. One `symbols(<fn>, include_body=true)` settles it. Kin R-26 (grep ≠ mechanism), R-19 (assert checkable facts only post-read), R-9 (session-state recon at the dispatch boundary — this is its consumption-side mirror).
+(hit) `/reconnaissance` invoked mid-fix for `get_guide` returning a `@tool_*` handle instead of the full guide. An `Explore` subagent dispatched to map the buffer-routing mechanism returned a confident, internally-contradictory report: it claimed `OutputForm::Text` *"forces inline output always"*, listed `symbols`/`read_markdown`/`memory`/`call_graph` as proof, and recommended **"Option A: override `output_form()` to Text"** (marked *Recommended*) — yet in the same report also wrote *"the buffering check still applies (line 554)"*. Reading `Tool::call_content` (`src/tools/core/types.rs:485-615`) resolved the contradiction in reality's favour: the overflow gate `if exceeds_inline_limit(&json)` runs **unconditionally** at ~`:554`, *before* the `OutputForm` match — which only selects `format_compact` vs pretty-JSON inside the small-output `else` branch. So `Text` never bypasses buffering, the listed tools ARE buffered when large, and Option A would have left the 14 KB guide buffered exactly as filed. The real fix is orthogonal to `output_form`: a `force_inline()` trait hook (default `false`) gating the overflow branch (`exceeds_inline_limit(&json) && !self.force_inline()`), overridden `true` on `GetGuide`. Lesson: a subagent describing *how* code branches is doing Phase-1 location dressed as Phase-2 confirmation — the internal contradiction ("forces inline always" vs "check still applies") was the tell. Treat a delegated mechanism claim exactly like a grep hit ([[reconnaissance-patterns:R-26]]): it locates the relevant function; it does not confirm the branch *order*. One `symbols(<fn>, include_body=true)` settles it. Kin [[reconnaissance-patterns:R-26]] (grep ≠ mechanism), [[reconnaissance-patterns:R-19]] (assert checkable facts only post-read), [[reconnaissance-patterns:R-9]] (session-state recon at the dispatch boundary — this is its consumption-side mirror).
 
 **Evidence:** bug-fix F-19 + W-14; verified read-only against `src/tools/core/types.rs:485-615` (`Tool/call_content`); fix + regression test in `src/tools/guide.rs` (commit pending).
 
@@ -197,17 +197,17 @@ SKILL.md Phase-1 bullet to name bug-file line lists explicitly.
 
 ## R-31 — A bug-file's "never parsed" claim, evidenced by a file-scoped grep, missed a parser one call-hop away
 
-**Verdict:** hit (validates R-3 + R-26)
+**Verdict:** hit (validates [[reconnaissance-patterns:R-3]] + [[reconnaissance-patterns:R-26]])
 
 **Observed:** 2026-06-14, pre-fix recon for the read_file `offset`/`limit` bug (`issues/2026-06-14-read-file-offset-limit-silently-ignored-on-buffers.md`).
 
 **Pattern:** When a bug file asserts a parameter is "never parsed anywhere" and backs it with a grep scoped to the file(s) being modified, that audit cannot see a parser reached one call-hop away in another module. Follow the param into the helpers the modified function *calls*, not just the file's own text.
 
-**What happened:** The bug's E-1/E-2 grepped `read_file.rs` + `output_buffer.rs` and concluded `offset`/`limit` "are never parsed." But `read_full_file` calls `OutputGuard::from_input(input)` (`src/tools/output.rs:89`), which DOES parse both (`optional_u64_param(input, "offset")`, `…"limit"`, L96-97). The scout caught it by reading the body of the *called* helper, not by re-grepping — R-26 ("read the body, don't trust the line-match") applied to a callee rather than to the symbol under edit.
+**What happened:** The bug's E-1/E-2 grepped `read_file.rs` + `output_buffer.rs` and concluded `offset`/`limit` "are never parsed." But `read_full_file` calls `OutputGuard::from_input(input)` (`src/tools/output.rs:89`), which DOES parse both (`optional_u64_param(input, "offset")`, `…"limit"`, L96-97). The scout caught it by reading the body of the *called* helper, not by re-grepping — [[reconnaissance-patterns:R-26]] ("read the body, don't trust the line-match") applied to a callee rather than to the symbol under edit.
 
 **Counterfactual:** Taking "never parsed" at face value, Fix A option (a) (add `offset`/`limit` to `read_file`'s schema + map to line semantics in the buffer path) would have shipped a schema that silently collides with `OutputGuard`'s page-offset/page-size semantics on the real-file path — two meanings for one param name, and a schema that advertises an `offset` the real-file path never honors for navigation. The scout redirected the fix to option (b) (path-local error) before any code changed.
 
-**Proposal:** none new — reinforces R-3 (grep workspace root, not the file) and R-26 (read callee bodies before narrating "confirmed"). Datapoint toward making "follow the param into callees" an explicit Phase-1 step whenever a claim is about whether a param is *read* (vs. *used*).
+**Proposal:** none new — reinforces [[reconnaissance-patterns:R-3]] (grep workspace root, not the file) and [[reconnaissance-patterns:R-26]] (read callee bodies before narrating "confirmed"). Datapoint toward making "follow the param into callees" an explicit Phase-1 step whenever a claim is about whether a param is *read* (vs. *used*).
 
 **Evidence:** bug-fix F-22; `docs/issues/archive/2026-06-14-read-file-offset-limit-silently-ignored-on-buffers.md`; `src/tools/output.rs:89-112`; `src/tools/read_file.rs:555-664` (`read_full_file` builds the guard).
 
@@ -215,17 +215,17 @@ SKILL.md Phase-1 bullet to name bug-file line lists explicitly.
 
 ## R-37 — Miss (recurrence of R-28): get_guide topic added without enumerating the description-budget + topic-count gates
 
-**Observed:** 2026-07-03, adding the `untrusted-content` get_guide topic (data-vs-directive rule, audit-log A-5).
+**Observed:** 2026-07-03, adding the `untrusted-content` get_guide topic (data-vs-directive rule, audit-log [[2026-11-25-a-5-data-vs-directive-rule-fixes-the-blanket-distrust:A-5]]).
 
 **Scout done:** grepped `GUIDE_TOPICS` references (2 files — correct seam for registration) and read the guide.rs test *names*, but did not read their *assertions* before editing. Two gates fired at `cargo test --lib`: `server::tests::tool_descriptions_stay_under_budget` (description 309/300 chars after appending the topic name) and `tools::guide::tests::get_guide_lists_topics_with_no_arg` (hardcoded `names.len() == 8`).
 
-**Cost:** one failed gate cycle (~2 min), pre-commit; zero shipped harm — the full `--lib` run caught what R-28's narrow filter once let ship.
+**Cost:** one failed gate cycle (~2 min), pre-commit; zero shipped harm — the full `--lib` run caught what [[reconnaissance-patterns:R-28]]'s narrow filter once let ship.
 
 **Fixes:** trimmed the description (" + summaries" dropped, 297/300) and made the count assertion derive from `GUIDE_TOPICS.len()` so the next topic can't re-trip it (gate de-rot, not just gate compliance).
 
 **Generalization (validates R-28/R-1/R-7):** "enumerate the full gate set of a prompt surface" includes the *tool-description* surface, not just source.md slices — any string a tool exposes through the MCP schema has a budget test in `server::tests`. When adding to an enumerated surface (topics, tools, laws), also grep the tests for hardcoded counts (`len() == N`) and convert them to derive from the canonical const while you're there.
 
-**Verdict:** miss — downstream gate absorbed it. Second datapoint for R-28's promote-when: distill "before editing any tool description or enumerated prompt surface, run the surface's budget/count gates first (grep `server::tests` for the tool name)" into codescout memory `reconnaissance`.
+**Verdict:** miss — downstream gate absorbed it. Second datapoint for [[reconnaissance-patterns:R-28]]'s promote-when: distill "before editing any tool description or enumerated prompt surface, run the surface's budget/count gates first (grep `server::tests` for the tool name)" into codescout memory `reconnaissance`.
 
 **Evidence:** gate2 output (309/300; `left: 9, right: 8`); fixes in `src/tools/guide.rs` (description + derived count); gate3 green (2868 passed).
 
@@ -253,7 +253,7 @@ concurrently-edited shared ledger — scout the existing audit-log / tracker ent
 subject first (`artifact(action="find", semantic=...)` / read the ledger section). Treat
 "has this already been measured / recorded?" as a seam to scout, exactly like a struct's
 fields. Promote-when: a second re-derivation-of-prior-work miss → codescout memory
-`reconnaissance`. Kin: R-19 (scout home internals before cross-project claims).
+`reconnaissance`. Kin: [[reconnaissance-patterns:R-19]] (scout home internals before cross-project claims).
 
 ---
 
@@ -263,13 +263,13 @@ fields. Promote-when: a second re-derivation-of-prior-work miss → codescout me
 
 **Scout done:** ranked candidate frictions by error count, then — before writing any fix — read the current code for each. The `read_file` `json_path` quoted-key friction (`$["1.5"]`, `$["2.1.3"]`) had ~200 events, the LARGEST non-alias cluster. But `file_summary.rs::split_on_unbracketed_dot` (comment cites `Bug 2026-07-01-...dotted-object-keys-unreachable`) plus `parse_bracket`'s `strip_matching_quotes` branch already handle it — the friction was closed 2026-07-01. The telemetry spanned months and mixed pre- and post-fix commits.
 
-**Verdict:** hit — a count-only ranking would have sent me to "fix" an already-fixed bug. This is R-29's phantom one axis over: R-29 is cross-*project* mixing, R-40 is cross-*time* staleness — same commit-SHA-keyed DB, same root cause. The real target (`artifact` filter inversion, 22 events) was confirmed by a *live* re-repro; json_path was a ghost.
+**Verdict:** hit — a count-only ranking would have sent me to "fix" an already-fixed bug. This is [[reconnaissance-patterns:R-29]]'s phantom one axis over: [[reconnaissance-patterns:R-29]] is cross-*project* mixing, R-40 is cross-*time* staleness — same commit-SHA-keyed DB, same root cause. The real target (`artifact` filter inversion, 22 events) was confirmed by a *live* re-repro; json_path was a ghost.
 
 ---
 
 ## R-43 — Miss: `#[cfg]` gating claimed from a grep hit; attributes bind positionally and grep hides the gap
 
-**Verdict:** miss (downstream gate — the compiler — caught it; narrows R-19, backstopped by R-5)
+**Verdict:** miss (downstream gate — the compiler — caught it; narrows [[reconnaissance-patterns:R-19]], backstopped by R-5)
 
 **Observed:** 2026-07-25, dependency leanness review (`git2` question → full manifest audit). No scout was run before the claim was stated.
 
@@ -279,9 +279,9 @@ fields. Promote-when: a second re-derivation-of-prior-work miss → codescout me
 
 **Counterfactual:** The review's headline recommendation would have shipped as "make `reqwest` optional — one-line manifest change, saves 48 crates." That version does not compile: `embedder.rs` mixes reqwest-dependent types (`EmbedderHttp`, `HttpDenseEmbedder`) with the reqwest-free `EmbedOutput` / `SparseVector` / `BatchEmbedder` / `DenseEmbedder` surface that six other modules import, so the real change is a module split. It was caught only because the measurement loop happened to include `cargo check --no-default-features`, which returned 16× `E0433 unresolved module reqwest` in exactly those two files — i.e. R-5 ("compiler as scout") is what saved it, not the grep.
 
-**Proposal:** add to SKILL.md Phase 1 — *"Attribute-binding claims can never be made from a grep hit: grep elides the gap between matching lines, and an attribute binds to the next item. Read the region."* This narrows R-19 (assert checkable facts only after reading this session) to a specific high-frequency substrate class, and pairs with R-5 as the backstop when the read is skipped.
+**Proposal:** add to SKILL.md Phase 1 — *"Attribute-binding claims can never be made from a grep hit: grep elides the gap between matching lines, and an attribute binds to the next item. Read the region."* This narrows [[reconnaissance-patterns:R-19]] (assert checkable facts only after reading this session) to a specific high-frequency substrate class, and pairs with R-5 as the backstop when the read is skipped.
 
-**Evidence:** `src/retrieval/mod.rs:1-17`; `cargo check --no-default-features` → 16 errors confined to `src/retrieval/embedder.rs` + `src/retrieval/reranker.rs`; work-stream narrative in `docs/trackers/dependency-review-session-log.md` F-1 / W-1; kin R-19 / R-5 / R-3.
+**Evidence:** `src/retrieval/mod.rs:1-17`; `cargo check --no-default-features` → 16 errors confined to `src/retrieval/embedder.rs` + `src/retrieval/reranker.rs`; work-stream narrative in `docs/trackers/dependency-review-session-log.md` F-1 / W-1; kin [[reconnaissance-patterns:R-19]] / R-5 / [[reconnaissance-patterns:R-3]].
 
 ---
 
@@ -309,10 +309,10 @@ section and nests everything inside it — filtering would report a match and re
 whole document. Silent, and worse than the bug being fixed. The corpus census, not the
 code, is what surfaced that.
 
-Relation to kin entries: R-19 says don't assert a checkable fact about a symbol without
+Relation to kin entries: [[reconnaissance-patterns:R-19]] says don't assert a checkable fact about a symbol without
 reading it this session. R-46 extends the target from the symbol to its **tests** — and
 specifically for the decision "which of N candidate fixes", where the reading needed is
-not of the code being changed but of the assertions constraining it. Also kin to R-44
+not of the code being changed but of the assertions constraining it. Also kin to [[reconnaissance-patterns:R-44]]
 (enumerate the consumer set, not the declaration site): tests are a consumer set that
 caller-enumeration does not surface.
 
@@ -339,7 +339,7 @@ Probing the *non*-reported caller (`read`) surfaced a second, worse symptom the 
 
 **Rule:** when a side effect lives in a *constructor* rather than in the operation, the seam is not the reported call path — it is every caller of the constructor. `references()` the constructor, then probe at least one caller that the report did not name. Reading the constructor is not enough; the interesting variation is in what each caller does *after* it (write a file vs. list an empty dir), and that is what determines the observable symptom.
 
-**Promote-when:** a third instance (R-17 and R-47 are the first two, both via delegates rather than constructors). At three, the SKILL.md seam-class list earns an entry: *a shared construction with a side effect in it — enumerate callers, probe an unreported one*.
+**Promote-when:** a third instance ([[reconnaissance-patterns:R-17]] and [[reconnaissance-patterns:R-47]] are the first two, both via delegates rather than constructors). At three, the SKILL.md seam-class list earns an entry: *a shared construction with a side effect in it — enumerate callers, probe an unreported one*.
 
 ---
 
@@ -392,7 +392,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** dzo-legibility F-9; ADR docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md; kin R-26/R-27 (read ≠ verified)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-30 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-30 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-32 — An off-the-cuff root-cause unification across a bug cluster is a hypothesis, not a finding —
 
@@ -402,17 +402,17 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix F-21; issues 2026-06-13 catalog trio; kin R-12/R-19/R-27
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-32 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-32 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-36 — Struct/config-field removal blast radius includes serde data fixtures, not just source — scope
 
-**Verdict:** hit (validates R-3 / R-20) · **Observed:** 2026-06-28
+**Verdict:** hit (validates [[reconnaissance-patterns:R-3]] / R-20) · **Observed:** 2026-06-28
 
 **Pattern.** Struct/config-field removal blast radius includes serde **data fixtures**, not just source — scope the verification drift-grep to `tests/` (incl. `tests/fixtures/**/*.toml`), not just `src/`. `SecuritySection` has no `#[serde(deny_unknown_fields)]`, so stale keys (`shell_enabled`, `shell_output_limit_bytes`) in two fixture `project.toml`s were silently dropped — `cargo test` stayed green; only the `src/ tests/` drift-grep surfaced them. Same serde-silent-ignore property that makes the user migration a footgun is what hid the fixture drift from compiler + tests. Promote-when (2 datapoints) → codescout memory `reconnaissance` (project-shaped: Rust+serde+TOML).
 
 **Evidence:** issues/2026-06-28-vestigial-shell-output-limit-bytes; tests/fixtures/{rust,kotlin}-library/.codescout/project.toml:18-19; kin R-3/R-20
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-36 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-36 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-55 — A file's open-bug ledger is part of its shape — query it by FILE IDENTITY, not by task category
 
@@ -420,9 +420,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A file's open-bug ledger is part of its shape — query it by FILE IDENTITY, not by task category.** The bootstrap guide already carries the rule ("Bug or regression work: `artifact(find, kind=bug, status=open)` … don't re-file a filed bug as new") and it was auto-injected into the session's FIRST tool response. It still missed, because its trigger is the task's self-classification: a session framed as *docs + merge prep* answers "am I doing bug work?" with no, right up until it edits a file that has an open high-severity bug against it. Retrigger on the edit instead: before the first change to any file, `artifact(action="find", kind="bug")` constrained to that path or subsystem. What the ledger holds is not reachable any other way — the code does not show it and neither does git log: **chosen-but-unimplemented fix candidates, preconditions on landing, and cross-change sequencing decisions.**
 
-**Evidence:** release-promotion F-2; `docs/issues/2026-07-27-ast-chunker-no-minimum-chunk-size.md` (open, high) named this exact fix as candidate 1 verbatim — reimplemented at `ca442498` with its stated precondition ("validated against the retrieval benchmark … must be measured, not assumed") unmet and its recorded ordering (throughput work first, being vector-identical) jumped; separately re-filed `2026-07-28-audit-doc-refs-json-pointer-false-positive` as new. Both surfaced ~60 tool calls late, by an unrelated verify-open pass, not by recon. Kin R-49 (re-scout your own bug file before implementing it), R-19
+**Evidence:** release-promotion F-2; `docs/issues/2026-07-27-ast-chunker-no-minimum-chunk-size.md` (open, high) named this exact fix as candidate 1 verbatim — reimplemented at `ca442498` with its stated precondition ("validated against the retrieval benchmark … must be measured, not assumed") unmet and its recorded ordering (throughput work first, being vector-identical) jumped; separately re-filed `2026-07-28-audit-doc-refs-json-pointer-false-positive` as new. Both surfaced ~60 tool calls late, by an unrelated verify-open pass, not by recon. Kin [[reconnaissance-patterns:R-49]] (re-scout your own bug file before implementing it), [[reconnaissance-patterns:R-19]]
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-55 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-55 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-56 — The record of a change is not the change — verify at the artifact, never from the report of it
 
@@ -430,9 +430,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **The record of a change is not the change — verify at the artifact, never from the report of it.** Two shapes, same session. (a) A written prescription goes stale against later edits of *its own file*: three bug files' `## Fix` sections were materially wrong — one closed with "that figure needs correcting regardless" while a later **CORRECTED** note at the top of the same file retracted the comparison the claim rested on; one called a duplication "harmless in size" when a pre-fix test showed it duplicated to EOF; one ranked "exit on stdio EOF" as the cheapest fix when reading the code showed it was already implemented. (b) A *session summary* asserted tracker work that never landed: it recorded WIN-28/WIN-29 rows added to `windows-platform-support.md` and an R-55 entry written — the WIN rows were absent entirely, and R-55 existed as an index row with no body. Proposal: before citing any prior entry as done, grep the target artifact for the ID. Before implementing a bug file's Fix, read the code it names and check for a later dated note in the same file that contradicts it.
 
-**Evidence:** release-promotion F-4; ast-chunker trailing-gap dump (chunk `"}\n\nfn tail_marker…"` lines 12-16 proved EOF-wide duplication); `ResilientStdin` absorbs only `WouldBlock` so 0-byte EOF already propagates; `grep 'WIN-2[89]' docs/trackers/windows-platform-support.md` → 0 matches. **Already at 2 datapoints — promote-when has fired:** `bug-fix-session-log` F-27 records the identical shape from an earlier session ("Prior-session summary claimed two bug files were logged; neither exists on disk or in git history"), and F-24 a near-miss ("documented 'implemented on experiments' but is an uncommitted working-tree change on no branch"). Three independent instances of *the record asserting work that did not land*. Promote to CLAUDE.md as: **before citing prior work as done — an entry, a row, a commit, a file — grep the artifact for it.** Kin R-19 (read the symbol before asserting a checkable fact), R-49, R-55
+**Evidence:** release-promotion F-4; ast-chunker trailing-gap dump (chunk `"}\n\nfn tail_marker…"` lines 12-16 proved EOF-wide duplication); `ResilientStdin` absorbs only `WouldBlock` so 0-byte EOF already propagates; `grep 'WIN-2[89]' docs/trackers/windows-platform-support.md` → 0 matches. **Already at 2 datapoints — promote-when has fired:** `bug-fix-session-log` F-27 records the identical shape from an earlier session ("Prior-session summary claimed two bug files were logged; neither exists on disk or in git history"), and F-24 a near-miss ("documented 'implemented on experiments' but is an uncommitted working-tree change on no branch"). Three independent instances of *the record asserting work that did not land*. Promote to CLAUDE.md as: **before citing prior work as done — an entry, a row, a commit, a file — grep the artifact for it.** Kin [[reconnaissance-patterns:R-19]] (read the symbol before asserting a checkable fact), [[reconnaissance-patterns:R-49]], R-55
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-56 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-56 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-57 — When the seam is a TOOL, the scout is one real invocation whose output you read — and first, a
 
@@ -440,9 +440,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **When the seam is a TOOL, the scout is one real invocation whose output you read — and first, a check that the artifact you invoked was built from current source.** Reading an implementation tells you what it intends; running it tells you what it does. Five defects lived in that gap, and every one surfaced from output, not from source: (a) `matched_path_or_any_parents` **panics** rather than errors on an out-of-root path — unknowable from a signature returning `Match`, not `Result`; the first real run died with SIGABRT (exit 134). (b) `resolve_file_line` had no outside-project guard, so a doc citing `/etc/passwd:12` came back **`Resolved`**, range-checked against the host's real file — found because a test written for the panic asserted on the actual verdict. (c) The extractor walks *code-block text* (`Event::Text(content) if in_code_block`), not only spans and links as its own bug file asserted — measured split was 18 prose / 18 fenced / 2 indented, so half the population was invisible to the written claim. (d) `RefPosition` was populated by the parser and read by **nothing**: the discriminator the fix needed already existed, visible only by grepping its uses. (e) mdBook link semantics — ~28 correct links reported missing because the resolver knew one of the repo's two conventions. **Verify the instrument before the measurement:** the local release binary was two days old and predated all four source files of the tool under test; `find src crates -name '*.rs' -newer target/release/codescout` caught it before a single number was trusted. Proposal: for tool-behaviour seams, add to Phase 1 — *invoke once, read the real output, and confirm the binary is newer than the sources you changed.*
 
-**Evidence:** This session: `EXIT=134` panic at gitignore.rs:232 in the vendored ignore-0.4.25 crate (un-code-spanned: it is a registry path, not a repo path); `assertion left != right … /etc/passwd:12 must not resolve, left: Resolved`; `grep RefPosition` → 13 matches, all writes + test constructors, zero reads in the decision path; `ls -la target/release/codescout` 2026-08-04 vs. four newer `audit_doc_refs/*.rs`. Kin R-50 (the view is not the set — the 50-finding cap again made every aggregate wrong, ×5 low), R-19, R-56
+**Evidence:** This session: `EXIT=134` panic at gitignore.rs:232 in the vendored ignore-0.4.25 crate (un-code-spanned: it is a registry path, not a repo path); `assertion left != right … /etc/passwd:12 must not resolve, left: Resolved`; `grep RefPosition` → 13 matches, all writes + test constructors, zero reads in the decision path; `ls -la target/release/codescout` 2026-08-04 vs. four newer `audit_doc_refs/*.rs`. Kin [[reconnaissance-patterns:R-50]] (the view is not the set — the 50-finding cap again made every aggregate wrong, ×5 low), [[reconnaissance-patterns:R-19]], R-56
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-57 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-57 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-58 — A gate whose verdict depends on the filesystem must be scouted against a CLEAN CHECKOUT, and a
 
@@ -452,7 +452,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion W-7; CI run 31106899289 `Audit Doc Refs: failure` with 4 high vs. local `EXIT=0` ×6; fix + fresh-clone proof in `6348dfad`. Kin R-57 (run the tool, don't read it — this is the same law applied to the *environment* rather than the binary), W-5
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-58 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-58 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-62 — A bug file's ## Fix section is a plan, and plans get scouted like any other plan — read the
 
@@ -460,9 +460,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A bug file's `## Fix` section is a plan, and plans get scouted like any other plan — read the code it prescribes changing before you implement it.** WIN-30's Fix said the background-output test used a fixed wait that should become a bounded poll. The test *already* polled — `for _ in 0..50` with a 100 ms sleep, a 5 s bound — because the Fix had been written from the CI log line (`background command output not captured`) without opening `src/tools/run_command/tests.rs`. Implementing it as written would have been a **no-op committed as a fix**: green suite, archived bug, surviving flake, and a bug file that then asserts the poll was fixed — so the next occurrence reads as a regression of something that never happened. The scout also relocated the real defect, which the prescription had missed entirely: the poll's `if let Ok(v) = out` discarded the `Err` arm, making "never ran" and "still flushing" indistinguishable, which is *why* the CI red carried no information. Prescriptions derived from failure output are the highest-risk kind, because that output is exactly what the plausible-but-wrong mechanism would produce. Proposal for Phase 1: scout a bug file's or plan's prescribed fix like plan code; a `## Fix` naming no `path:line` for the code it changes has probably not opened it.
 
-**Evidence:** WIN-30 (`docs/issues/archive/2026-08-07-windows-ci-timing-flakes-block-the-gate.md`), Root cause + Fix corrected in place; release-promotion F-11 / W-11. The replacement diagnostic paid off on its first run under wine, naming the missing `py` and retiring one member of WIN-27's twelve-test unknown-root-cause cluster. Kin R-19, and the same doc-vs-code drift class as F-3. **Third datapoint, self-referential, same session:** the `grep` bug file I wrote an hour later prescribed inverting `hidden()` into a counting `filter_entry` closure — derived from reading `src/tools/grep.rs:106` but not the `ignore` crate's semantics, where `hidden` also honours `FILE_ATTRIBUTE_HIDDEN` on Windows. Implementing it as written would have silently changed which files are searched on the one platform the repo cannot test locally. So the rule applies to a Fix section written from *partial* code reading too, not only from log lines: scout the dependency's contract, not just the call site that names it
+**Evidence:** WIN-30 (`docs/issues/archive/2026-08-07-windows-ci-timing-flakes-block-the-gate.md`), Root cause + Fix corrected in place; release-promotion F-11 / W-11. The replacement diagnostic paid off on its first run under wine, naming the missing `py` and retiring one member of WIN-27's twelve-test unknown-root-cause cluster. Kin [[reconnaissance-patterns:R-19]], and the same doc-vs-code drift class as F-3. **Third datapoint, self-referential, same session:** the `grep` bug file I wrote an hour later prescribed inverting `hidden()` into a counting `filter_entry` closure — derived from reading `src/tools/grep.rs:106` but not the `ignore` crate's semantics, where `hidden` also honours `FILE_ATTRIBUTE_HIDDEN` on Windows. Implementing it as written would have silently changed which files are searched on the one platform the repo cannot test locally. So the rule applies to a Fix section written from *partial* code reading too, not only from log lines: scout the dependency's contract, not just the call site that names it
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-62 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-62 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-63 — A target's existing tests encode the behaviour you are about to change; read them before
 
@@ -472,7 +472,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** `src/librarian/tools/audit_doc_refs/resolver.rs`; commit `6e608545`; release-promotion #17/#18
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-63 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-63 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-64 — Scout RUNTIME state, not only code, before committing to a long job — a config file's claim
 
@@ -482,7 +482,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** `.env.gpu` re-enable note vs Qdrant scroll; commits `da5176d5`, `9886773e`; release-promotion round 9
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-64 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-64 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-65 — Build configuration is a seam, and it was not treated as one
 
@@ -492,7 +492,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-17; commit `5b77b8b8`; `src/retrieval/code_store.rs::VectorBackend::resolve`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-65 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-65 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-66 — When a gate reports N failures, scout the gate's own severity and scope policy before fixing N
 
@@ -502,7 +502,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** `src/librarian/tools/audit_doc_refs/{resolver.rs:82, severity.rs:21, mod.rs:149}`; CI run 31218234007; `docs/issues/2026-08-08-audit-doc-refs-never-scans-changelog-or-contributing.md`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-66 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-66 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-67 — Scout the artifact that claims the work is already done — a doc comment, a test name, a count
 
@@ -512,7 +512,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-21; `src/platform/{windows.rs,mod.rs}`, `src/librarian/tools/doctor.rs`; commit `6f261da9`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-67 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-67 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-68 — When dispatching reviewers at a diff, the seam is WHICH TREE they will read — and the default
 
@@ -522,7 +522,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion W-15, F-23; PR #10 review, 2026-08-08
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-68 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-68 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-69 — Before working from a bug file, plan, or spec, git log -- <the file it names>
 
@@ -532,7 +532,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-30; chunker file reconciled 2026-08-08
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-69 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-69 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-70 — Before citing a test as coverage, confirm it RUNS — cargo test --test <file> and look for the
 
@@ -542,7 +542,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-31; buddy memory `tests-that-cannot-fail`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-70 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-70 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-71 — A remediation hint inside an error message is a claim about an API, not an instruction —
 
@@ -552,7 +552,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-32 + W-24; `docs/issues/archive/2026-08-08-qdrant-compat-check-printlns-to-stdout.md`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-71 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-71 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-112 — A git SHA in a subagent brief is a claim with an expiry date — re-derive HEAD at dispatch, and
 
@@ -562,7 +562,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-34
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-112 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-112 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-113 — Before reasoning about whether a mechanism exists, grep the layer that would own it
 
@@ -572,7 +572,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-35
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-113 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-113 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-114 — Before recommending at a trait boundary, enumerate the implementors and read the second one
 
@@ -582,7 +582,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-36; caught by applying architecture-snow-lion Self-Trap 2
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-114 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-114 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-72 — A plan's code block is a claim about an API, and the workspace usually already holds the
 
@@ -590,9 +590,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A plan's code block is a claim about an API, and the workspace usually already holds the answer — grep for an in-repo user of the type before transcribing, and check which lane actually compiles the file.** PR #13's `LocalOnnxEmbedder` was transcribed verbatim from its plan (`docs/superpowers/plans/2026-08-08-local-onnx-embedder.md:403`, `fn embed_texts(&self)`) against `fastembed 5`, whose `TextEmbedding::embed` takes **`&mut self`** (`fastembed-5.13.4/src/text_embedding/impl.rs:447`, un-code-spanned: registry path, not a repo path). The correction was already in this workspace, written as a comment: `crates/codescout-embed/src/local.rs:82` — *"fastembed 5 changed embed() to &mut self — Mutex serializes access across spawn_blocking tasks"* — one `grep TextEmbedding crates/` away at plan-authoring time, and the line above it (`Arc<Mutex<TextEmbedding>>`) is the whole fix. R-70's mechanism is what let it reach CI: `src/retrieval/mod.rs:11` gates the module on `local-embed-dynamic`, which no test lane and no command in the PR's own five-line test plan enables — only `cargo check --features local-embed-dynamic --all-targets` (`.github/workflows/ci.yml:157`) compiles the file, so a PR reporting 3396 passing tests had compiled the file it exists to add exactly zero times. The author *did* run that command locally; it died inside `ort-sys`'s build script (CyberArk EPM, `os error 5`) before reaching the crate — an attempted compile that produced no compile, which reads in a test plan like an environment note rather than a coverage hole. Second error, same file, same root: `.unwrap_err()` needs `Self: Debug`, and `TextEmbedding` (`init.rs:127`) has no `Debug` impl, so the reflex `#[derive(Debug)]` is also uncompilable — both wrong fixes cost a full ort build to disprove, the grep cost nothing. Proposal for Phase 1: when plan code calls a third-party type, grep the whole workspace for an existing user before transcribing it; and treat *"which lane compiles this file?"* as part of the feature-gate scout rather than as CI's job — an attempted-but-aborted build is not a build.
 
-**Evidence:** pr-review F-5 + F-6 + W-4; CI run 31377316509 `Feature check (opt-in build configs): FAILURE` (E0596 + E0277) against 16 green lanes; `docs/issues/2026-08-08-cyberark-epm-blocks-ort-sys-build-script.md`. Kin R-70 (a `#[cfg(feature)]` test is a claim that some lane enables it — here a whole module), R-71 (an error message's remediation hint is a claim about an API; here a *plan* is), R-34 (the host build is not the gate for the target the branch exists to support)
+**Evidence:** pr-review F-5 + F-6 + W-4; CI run 31377316509 `Feature check (opt-in build configs): FAILURE` (E0596 + E0277) against 16 green lanes; `docs/issues/2026-08-08-cyberark-epm-blocks-ort-sys-build-script.md`. Kin R-70 (a `#[cfg(feature)]` test is a claim that some lane enables it — here a whole module), R-71 (an error message's remediation hint is a claim about an API; here a *plan* is), [[reconnaissance-patterns:R-34]] (the host build is not the gate for the target the branch exists to support)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-72 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-72 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-73 — A guard's unit test proves the guard works
 
@@ -600,9 +600,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A guard's unit test proves the guard works. It does not prove anything calls it — mutate the CALL SITE, not just the function.** Across one 9-task branch, three separate things were correct, unit-tested, and deletable from their call sites with the entire suite green: (a) `guarded_api_key`'s invocation — replacing it with the raw config key survived 3505 tests, and that mutation IS a project.toml credential sent cleartext to `http://embed.example.com`; (b) `guard_sparse`'s invocation — deleted, suite green, which is the silent dense degradation the guard exists to prevent; (c) the ENTIRE project-config read that a whole task existed to add — replaced with `let embeddings = None` and 3647 tests passed. In each case the function's own test genuinely died when the function body was mutated, which is what made the coverage look real. The two questions — *does this guard work* and *does this path invoke it* — read identically and are answered by different mutations. Fix pattern that worked three times: extract the wiring into a named, callable seam (`build_embedder`, `merge_embed_config`, `map_from_env_error`) so the guard sits inside something a test can invoke; testability shaped the factoring, and none of the extractions changed behaviour. Corollary observed twice: an UNCOVERED branch is where the next bug lands — a mutation that SURVIVED (`unwrap_or(fallback)` → `unwrap_or(0)`) marked the exact arm into which a later fix introduced a Critical two rounds afterwards. Proposal for Phase 1 and for every implementer brief: require the call-site mutation explicitly, and treat "the guard has a test" as necessary and not sufficient.
 
-**Evidence:** local-onnx-embedding session log F-1, W-2; `src/retrieval/client.rs` `build_embedder`; branch `feat/local-onnx-query-path`, 15 fix rounds. Kin R-49 (your own bug file is a hypothesis), R-57 (run the tool, don't read it)
+**Evidence:** local-onnx-embedding session log F-1, W-2; `src/retrieval/client.rs` `build_embedder`; branch `feat/local-onnx-query-path`, 15 fix rounds. Kin [[reconnaissance-patterns:R-49]] (your own bug file is a hypothesis), R-57 (run the tool, don't read it)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-73 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-73 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-77 — A search that does not cover the space produces the same confident absence as no search at all
 
@@ -610,9 +610,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A search that does not cover the space produces the same confident absence as no search at all — and feels safer, because you did look. When asserting that no artifact of a CLASS exists, search for the class across the tree, not for a filename in the directory where you expect it.** Briefing an implementer on companion-plugin hook work, I ran `ls` on `codescout-companion/hooks/`, saw `session-start.test.sh`, `worktree-write-guard.test.sh` and five other `*.test.sh` siblings, saw no `worktree-activate.test.sh`, and wrote *"this hook had no test while nearly every sibling has one"* into the brief. **`tests/test-worktree-activate.sh` had existed all along** — 86 lines, 6 tests, on the repo's shared `tests/lib/fixtures.sh` helpers, passing 6/6, covering four cases the new suite did not (silent exit without codescout, fallback worktree detection, the `.codescout` symlink, the embeddings symlink). The repo keeps suites under **two** conventions (`hooks/*.test.sh` and `tests/test-*.sh`) and I searched one, so the implementer correctly built a second, redundant harness against a false premise. This is the **third** instance of the same class in one work stream, and the disguise is what makes it worth its own row: the first two were architectural inference (concluding the `EnterWorktree` hook did not exist — it was at `hooks.json:141`; concluding no exclusion mechanism existed — `exclude_languages` was already contract-tested in both stores), where the tell is *"I reasoned instead of grepping"*. Here I **did** search, and the conclusion still inherited a scope nobody stated. `ls hooks/` answers *"what is in hooks?"*; it never answers *"does this hook have a test?"* Caught only because the reviewer read the repo rather than trusting the brief's premise — the third time in that run that the *verify-don't-accept* instruction paid for itself. Rule for Phase 1: phrase the query as the question you actually have (`grep -rl worktree-activate` across the repo, not `ls` of one directory), and treat any absence claim in a brief as needing a tree-wide search behind it.
 
-**Evidence:** worktree-semantic-search session log F-5; fix `d65f96d`. Kin R-3 (scout limited grep to one file/crate), R-45 (relocating a file needs discovery-by-scan, which caller enumeration cannot substitute for), R-26 (a grep line-match locates a symbol, it does not confirm a mechanism)
+**Evidence:** worktree-semantic-search session log F-5; fix `d65f96d`. Kin [[reconnaissance-patterns:R-3]] (scout limited grep to one file/crate), [[reconnaissance-patterns:R-45]] (relocating a file needs discovery-by-scan, which caller enumeration cannot substitute for), [[reconnaissance-patterns:R-26]] (a grep line-match locates a symbol, it does not confirm a mechanism)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-77 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-77 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-76 — Extracting a decision into a testable unit CREATES a new seam — the dispatch to it — and the
 
@@ -620,9 +620,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **Extracting a decision into a testable unit CREATES a new seam — the dispatch to it — and the seam inherits none of the tests. R-73 said mutate the call site; this is R-73 one layer up, at a trait override, in a session whose own tracker already carried R-73.** The final review of the worktree-delta-search branch found `merge_hits` sorting Qdrant RRF scores as if comparable across two queries — measured on 576k live points, RRF returns `1/(1+rank)`, so a 3-chunk delta scored identically to a 500k-chunk index and the delta took a fixed **3/12** of every page. The fix moved the union into `CodeVectorStore::query_overlay`, overridden by Qdrant. `build_query_filter` then had 4 pure unit tests **plus** a live-Qdrant test proving real effect. The **override that routes Qdrant to it had none**: its only caller is `RetrievalClient::search_in`, no test builds a Qdrant-backed client, and the live test called `wrap.hybrid_query(...)` directly one layer beneath. Deleting the override silently reverted to the two-query default — C1 back — with **3718 tests and all 4 ignored qdrant tests green**, and the fix-wave report described the seam as *"pinned only by `#[ignore]`d live tests"* when it was pinned by nothing. Same session, same shape one layer lower: four Task-7 mutations survived 3688 tests (`file_name()`→`to_string_lossy()` on the delta key; swapping the two `SearchOpts` assignments; deleting the `worktree_state_warning` assignment; swapping the drift-note arguments) — every pure decision function was tested and every assignment wiring them together was not. The aggravating fact is that R-73 already prescribed *"require the call-site mutation explicitly in every implementer brief"* and the fix-wave brief did not, so this is failure to apply a written rule rather than absence of one. Remedy cost one changed call — point the existing live test at the trait method instead of the inherent one — and the confirming mutation produced the run's cleanest evidence: with the override deleted, the "union query" row came back **byte-identical** to the two-query row (delta 3/12, noise 2) while the suite stayed green. Rule for Phase 1 and for every brief: after any extraction, ask *what now chooses this, and is that choice tested?* — and require a mutation that deletes the dispatch, not just one that breaks the callee. Two verification techniques from the same reviews, both cheap and both reusable: **empirical non-vacuity** (copy the tree to scratch, revert only the fixed block, run, and report the pass/fail split — 3/7 and 6/3 were confirmed this way rather than reasoned), and **corroborating a claim about now-unobservable state by arithmetic** (a report's pre-edit grep of 21 matches in 5 files was confirmed post-edit as 43 − 19 new-file − 3 added = 21; as the reviewer put it, *"that arithmetic is not something a fabricated report lands on by accident"*).
 
-**Evidence:** worktree-semantic-search SDD ledger, final whole-branch review + fix-wave re-review; `src/retrieval/code_store.rs` `query_overlay`, `src/retrieval/qdrant.rs` `build_query_filter`, fix `c284786c`. Kin R-73 (mutate the call site, not the function), R-70 (a test that cannot run is indistinguishable from one that does not exist), R-49
+**Evidence:** worktree-semantic-search SDD ledger, final whole-branch review + fix-wave re-review; `src/retrieval/code_store.rs` `query_overlay`, `src/retrieval/qdrant.rs` `build_query_filter`, fix `c284786c`. Kin R-73 (mutate the call site, not the function), R-70 (a test that cannot run is indistinguishable from one that does not exist), [[reconnaissance-patterns:R-49]]
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-76 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-76 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-78 — A bug file's ## Symptom is observed; its ## Root cause is usually inferred and then written in
 
@@ -630,9 +630,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A bug file's `## Symptom` is observed; its `## Root cause` is usually inferred and then written in the same declarative voice. Nothing marks the seam, so the inference reads as the finding — and a wrong one does not merely waste work, it can redirect you away from a worse defect.** Verify-opening eight backlog bugs, three had premises that falsified on contact. `db5fe933` (state-protocol `.sh`) actively warned the fixer OFF five rows, calling buddy's hook "a different, legitimately-`.sh` component"; `ls buddy/hooks/` returns `hook_dispatch.py, hooks.json, judge.env, run.mjs` — no `session-start.sh` exists anywhere, and `hooks.json:4` dispatches `node run.mjs session-start`. Following it would have fixed **4 of 9** rows and closed the bug. `b86d81f1` (IL3 quoted pipe) asserted "the caller already does the quote-aware thing via `pipeline_segments`"; that function scanned raw bytes with **no quote state at all** — the same defect in two functions, one recorded as the other's solution. Following it would have fixed the false positive and left a **measured bypass** in place: a quoted `;` before a real pipe hid it from the enforcer, an unbounded-producer-to-trimmer `git log ... | head -3` returning `exit_code: 0`. `a99388a2` (edit_file ack handle) claimed the `@ack_*` mechanism was broken; it resolves in both call shapes, `git merge-base --is-ancestor 151cc9df 8f724171` is **true** (the fix was already in the SHA the bug cites) and `git log --since` over that area is empty, so the ENOENT was the target file. The aggravating detail: **two of the three carried their own refutation.** `a99388a2` recorded "the handle IS reaching parameter validation" under Symptom and argued past it; `db5fe933` left the companion-side hypothesis `deferred` while stating the buddy-side equivalent as settled. R-59 already says a bug file's Root cause is an unverified reading; what this adds is that the *falsifying command is usually one line and already implied by the file* — `ls`, read one function, one `merge-base`. **Rule for Phase 1:** before implementing a bug's Resume, extract the single command that would falsify its Root cause and run that first; and read the file's own Symptom/Hypotheses for a sentence that already contradicts it.
 
-**Evidence:** bug-fix session log F-39; fixes `2a36bfbf`, `6bb88a22`, `ffaf67a3`. Kin R-59 (the seam this recurs from), R-26 (a grep line-match locates a symbol, it does not confirm a mechanism), R-19 (do not assert a checkable fact unread)
+**Evidence:** bug-fix session log F-39; fixes `2a36bfbf`, `6bb88a22`, `ffaf67a3`. Kin R-59 (the seam this recurs from), [[reconnaissance-patterns:R-26]] (a grep line-match locates a symbol, it does not confirm a mechanism), [[reconnaissance-patterns:R-19]] (do not assert a checkable fact unread)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-78 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-78 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-82 — A tool's error message is a hypothesis about itself, not a reading of its own code — verify
 
@@ -640,9 +640,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A tool's error message is a hypothesis about itself, not a reading of its own code — verify before recording it or acting on it.** Twice in one day I believed one and was wrong both times. (a) `edit_file`'s *"edit contains a symbol definition"* led me to write "naive substring match" into F-44; the guard is actually diff-aware, multi-line-gated and comment-aware, and the real defect was one layer in (an unanchored per-line match). (b) `edit_code`'s *"AST parse failed — the file likely has syntax errors"* was emitted on a syntactically perfect file; the true cause is that tree-sitter's extractor does not surface methods of an impl nested in a function body, which the LSP resolves fine. In both cases the message named a **mechanism**, and in both cases the mechanism it named was not the one operating. The asymmetry is what makes this expensive: an error is written once by an author reasoning about the general case, then read as evidence by every session that hits it — so a wrong one is a false premise with unlimited distribution. Worse, F-46 (same day) shows a test can *pin* the wrong message, so correcting it surfaces as a failing gate. **Rule:** when an error message states a cause and you are about to record it, cite it, or act on it, open the emitting code first — it is one `grep` on the message string. Treat the message as the *symptom*, never the diagnosis. Corollary: when writing an error yourself, prefer a checked cause over an asserted one — `has_syntax_errors` already existed next to the hint that was guessing about syntax errors.
 
-**Evidence:** bug-fix work stream; F-44 (corrected), F-46, W-38; `138de7c5`, `cafa4b37`. Kin R-80 (a bug file's fix rationale is unverified), R-59/R-78 (its root cause is unverified) — same failure with a different author: there the bug file, here the tool itself
+**Evidence:** bug-fix work stream; F-44 (corrected), F-46, [[bug-fix-session-log:W-38]]; `138de7c5`, `cafa4b37`. Kin R-80 (a bug file's fix rationale is unverified), R-59/R-78 (its root cause is unverified) — same failure with a different author: there the bug file, here the tool itself
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-82 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-82 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-86 — A component's transport or deployment mode is an instrument, and a test that constructs the
 
@@ -650,9 +650,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A component's transport or deployment mode is an instrument, and a test that constructs the simplest one verifies the simplest one.** `eedb308c` claimed to re-sync a file changed on disk. It shipped **inert on the mux path**, which is the path this project uses for Rust, and I archived the bug as fixed. Mechanism: `did_open` records the on-disk signature, and on SOCKET transport it never takes its already-open early return (the mux owns document dedup), so every `document_symbols` re-recorded the current state before the drift check ran — comparing the file against itself — while the mux deduped the `didOpen` so the server kept its stale copy. Two halves silently cancelling. The end-to-end test passed the whole time because it drives `LspClient::start` with `mux: false`: **it exercised the one transport on which the defect cannot appear.** This is the R-81 family with a new instrument — there the build's *feature set*, here the *transport* — and both are invisible in the code you are reading and in the test that passes. **Rule:** before calling a fix verified, name every transport / deployment mode the component has and ask which one the test constructed and which one production runs. If they differ, the test is a smoke test. Prefer asserting a **mode-independent invariant** over parameterising: extracting `SyncedSignatures` made "a notification that may be deduped must not claim delivery" testable without standing up a mux, which is why it had no test before. Corollary: a fix whose correctness depends on **call ORDER** between two functions is one refactor from silent regression — encode the rule in the data (`record(overwrite: bool)`) so ordering stops being load-bearing.
 
-**Evidence:** bug-fix work stream; F-49, W-41; `eedb308c` (inert) → `7c8863f0` (real). Kin R-81 (build configuration as instrument), R-77/R-79 (a bounded probe's empty result), W-41 (live-verify after rebuild)
+**Evidence:** bug-fix work stream; F-49, [[bug-fix-session-log:W-41]]; `eedb308c` (inert) → `7c8863f0` (real). Kin R-81 (build configuration as instrument), R-77/R-79 (a bounded probe's empty result), [[bug-fix-session-log:W-41]] (live-verify after rebuild)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-86 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-86 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-83 — "Reproduces only on platform X" is a claim about your tooling, not about the bug — check
 
@@ -660,9 +660,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **"Reproduces only on platform X" is a claim about your tooling, not about the bug — check `rustup target list --installed` before believing it.** Two bugs sat scoped to a Windows host for a week (`910c9920` clippy drift, and the framing around `9fa78b81`). `x86_64-pc-windows-gnu` was an installed *target* the whole time, and `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` reproduced both on Linux in 40 s. **Cross-target lint/typecheck needs no linker, no emulator, and no second machine** — it is the platform's `cfg` evaluated locally. It also corrected the count: only **2 of the 3** filed lints still fire; the `thread_local` one was a clippy-version artifact on code that already carried `const { }`. Generalises past Rust: any toolchain with a cross target (`GOOS`, `--target`, a cfg flag) can evaluate another platform's conditional code where you sit. **Rule:** before recording a bug as host-scoped, spend one command asking whether the *checker* can be pointed at that host's configuration. The fix that follows is usually also mis-scoped — here the `needless_return` was never about the keyword, it was that `#[cfg(unix)]` erased every assertion around it and left a test that ran, asserted nothing, and reported `ok`.
 
-**Evidence:** bug-fix work stream; W-39; `2f76136e`. Kin R-81 (the build configuration is an instrument), R-77 family (a search that does not cover the space)
+**Evidence:** bug-fix work stream; [[bug-fix-session-log:W-39]]; `2f76136e`. Kin R-81 (the build configuration is an instrument), R-77 family (a search that does not cover the space)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-83 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-83 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-84 — A count and a category are two claims
 
@@ -670,9 +670,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A count and a category are two claims. Verifying the category on a sample does not verify it across the count — and the summary is what decides whether anyone reads the rows.** A bug file stated *"the 8 high findings are historical release sections"*, having checked that label against the `src/embed/*` subset, where it was true. Re-measured on HEAD: **10** highs, in **three** classes. Seven were historical. One was `src/foo.rs` — an illustration of a generated header format, not a reference. And **one was live drift the gate caught the moment it could see the file**: `CHANGELOG.md` cited a `docs/issues/…` path after that bug file had been archived to `docs/issues/archive/`, with the *very next bullet* citing an archived file correctly. The recommended fix — forgive released sections wholesale — would have forgiven the real bug along with the rest. **Rule:** when a filing pairs a number with a label ("the N findings are all X"), treat them as separate claims and re-derive both; if the label came from a sample, say which sample. Sub-rule for reconciliation work: classify every row before designing the sweep, because a sweep designed from the majority class silently absorbs the minority.
 
-**Evidence:** bug-fix work stream; W-39; `130c93a5`. Kin R-80 / R-78 / R-59 (a bug file's own reasoning is unverified), R-54 (before counting rows, ask what one row IS)
+**Evidence:** bug-fix work stream; [[bug-fix-session-log:W-39]]; `130c93a5`. Kin R-80 / R-78 / R-59 (a bug file's own reasoning is unverified), [[reconnaissance-patterns:R-54]] (before counting rows, ask what one row IS)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-84 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-84 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-85 — When a test blocks your change, ask what it is a statement ABOUT: a defect, or a contract
 
@@ -680,9 +680,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **When a test blocks your change, ask what it is a statement ABOUT: a defect, or a contract. The two are indistinguishable from the failure message and demand opposite responses.** Both happened the same day, on the same kind of surface. (a) `edit_file_warns_hint_suggests_remove_when_new_empty` failed after I exempted pure deletions from `guard_structural_rewrite`. It pins a **contract** — and `infer_edit_hint` carries machinery built specifically to route the deletion case to `edit_code(remove)`. The block was designed, not overlooked; **my code was wrong and I reverted it** (`80350afe` → `9b902e0a`). (b) `did_change_refreshes_stale_symbol_positions` failed after `document_symbols` learned to re-sync a file changed on disk. Its step 3 asserted that a query after an external write returns *stale* positions — a **demonstration of the defect**, written to justify making callers flush by hand. That premise was the bug; the test became obsolete the instant it closed, and rewriting it was right (`eedb308c`). **Rule:** before yielding to or overriding a failing test, read what it was written to establish. Purpose-built support nearby (a bespoke hint, a dedicated error branch) is evidence of *contract*; prose like "should still return the old…" or "reproduce the … bug" is evidence of *defect*. Getting it backwards costs an implement-then-revert cycle in one direction and a worked-around fix in the other.
 
-**Evidence:** bug-fix work stream; F-47, W-39; `9b902e0a`, `eedb308c`. Kin R-82 (an error message is a hypothesis), F-46 (a test can pin a false diagnosis)
+**Evidence:** bug-fix work stream; F-47, [[bug-fix-session-log:W-39]]; `9b902e0a`, `eedb308c`. Kin R-82 (an error message is a hypothesis), F-46 (a test can pin a false diagnosis)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-85 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-85 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-81 — A build configuration is an instrument, and a zero from the wrong one is evidence about the
 
@@ -690,9 +690,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A build configuration is an instrument, and a zero from the wrong one is evidence about the build.** Live-verifying the new `migrate-memories --in-place` against this project, `cargo run --bin codescout` reported `read: 0` — one sentence from "this project has no semantic memories, nothing to repair", which would have closed a bug on a false premise and retracted a true earlier statement. Cause: `cargo run` builds **default features**, and `server-stack` is not one (`default = ["remote-embed", "http", "librarian"]`), so `VectorBackend::resolve()` took its `cfg(not(server-stack))` arm and listed an empty sqlite-vec *lite* store — while the live server, built by `cargo rb` (`--features server-stack,local-embed`), talks to Qdrant. Two stores, one command, no error either way. Refuted by `memory(action="recall")` returning three memories including `architecture`; the `cargo rb` binary then reported `read: 15, anchors_attached: 37`. R-77/R-79 named the class for *search scope*; this is the same error where the instrument is the **compiled feature set**, which is invisible in the command you typed and in its output. **Rule:** before believing any zero/empty from a locally-built binary that touches live state, confirm the binary was built with the same features as the running service — for codescout that means `cargo rb` and `./target/release/codescout`, never `cargo run`. And corroborate on a second surface: the falsifying `recall` was one call.
 
-**Evidence:** bug-fix work stream; F-43, and the archived memory query-prefix bug's § Resume. Kin R-77 / R-79 (a bounded search's empty result), R-50 (the view is not the set)
+**Evidence:** bug-fix work stream; F-43, and the archived memory query-prefix bug's § Resume. Kin R-77 / R-79 (a bounded search's empty result), [[reconnaissance-patterns:R-50]] (the view is not the set)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-81 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-81 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-80 — Verify the bug file's argument for NOT fixing, not only its root cause
 
@@ -700,9 +700,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **Verify the bug file's argument for NOT fixing, not only its root cause.** Two of the three bug files worked this round carried a section arguing the obvious fix was wrong — `c7ba92f5` had *"Why the obvious fix is wrong"*, concluding both symptoms were "status-string-only" and that widening the shared classifier was "strictly riskier than a status-string residual". One `references(symbol="backend_is_local")` call refuted it: **four** consumers, three of them live query behaviour, and `build_embedder` reads the predicate **three lines above** the construction the file said was unaffected. The live path was already wrong, so widening was the fix rather than the risk — the risk being weighed was the risk of *not* widening (F-41). R-59 and R-78 cover an unverified `## Root cause`; this is the same failure applied to the **fix rationale**, and it is strictly worse: a wrong root cause yields a wrong fix that a test can catch, while a wrong rationale yields *no fix*, wearing a persuasive justification that makes every later verify-open pass skip the file as settled. **Rule:** a `## Root cause` section that argues against fixing is a claim about the blast radius of a change; check it the way you would check any other claim — enumerate the symbol's real consumers with `references`, and read the function that consumes it, not only the function that reports it. The falsifying call is one line and the file itself names the symbol.
 
-**Evidence:** bug-fix work stream; F-41 + `5b7536f5`. Kin R-59 / R-78 (a bug file's root cause is unverified reading), R-3 (grep the workspace, not the file in front of you)
+**Evidence:** bug-fix work stream; F-41 + `5b7536f5`. Kin R-59 / R-78 (a bug file's root cause is unverified reading), [[reconnaissance-patterns:R-3]] (grep the workspace, not the file in front of you)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-80 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-80 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-79 — A bounded search returning nothing is evidence about the search, not about the world — and it
 
@@ -710,9 +710,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **A bounded search returning nothing is evidence about the search, not about the world — and it must never authorise a destructive action.** Reclaiming 25 GB of leaked test databases, nine survivors needed attributing to real projects. A check looping each name over three parent directories reported **`backend-kotlin` and `MRV-poc` as orphaned**. Widening to `find /home/marius/work -maxdepth 4 -type d -name <p>` found both immediately: `/home/marius/work/mirela/backend-kotlin` and `/home/marius/work/stefanini/southpole/MRV-poc`. Acting on the shallow result would have deleted **118 MB of live index for the project task #46 tracks 13 pending `worktree_scoped_row` merges against**. R-77 named this class the same day at brief-writing cost; this is the same error where the output is irreversible, which is what earns a separate row. The two stores actually removed each satisfied **both** conditions — no directory at depth 4 **and** older than 30 days — and one (`code-explorer.db`) had had its absence independently measured earlier in the same session when task #45 removed its registry root. **Rule:** a delete may be authorised by a *positive* finding (this path is gone, measured) but never by a *negative* search result alone; require two independent signals, and prefer one established for a different reason.
 
-**Evidence:** bug-fix work stream, `2faaf32a` cleanup (25 GB → 285 MB, `25d5a84d`). Kin R-77 (the class), R-50 (the view is not the set), R-3 (a grep scoped to one file misses cross-boundary sites)
+**Evidence:** bug-fix work stream, `2faaf32a` cleanup (25 GB → 285 MB, `25d5a84d`). Kin R-77 (the class), [[reconnaissance-patterns:R-50]] (the view is not the set), [[reconnaissance-patterns:R-3]] (a grep scoped to one file misses cross-boundary sites)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-79 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-79 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-74 — The controller's own plan text is a claim, not an instruction — write briefs that demand a
 
@@ -722,7 +722,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** local-onnx-embedding session log F-2, F-3, W-4; plan corrections `893ade0e` + the `docs(plan)` commits on `feat/local-onnx-query-path`. Kin R-62 (a `## Fix` section is a plan and gets scouted like one), R-71 (an error message's hint is a claim about an API)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-74 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-74 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-61 — Before filing a bug against configuration that looks wrong, grep for a test that asserts it
 
@@ -730,9 +730,9 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **Before filing a bug against configuration that looks wrong, grep for a test that asserts it.** A live `pgrep` of three kotlin-lsp mux instances showed the worktree instance carrying `GRADLE_USER_HOME=/tmp/codescout-mux-gradle-26a9e85d58931839` — its **parent repo's** hash — while its `-Duser.home=` and `--system-path=` both used its own `509dba098b20943c`. That is the exact shape of a cross-instance leak, and it is the family a previously-fixed bug lived in (per-instance system-path, `dc44ac3d`), so the prior felt high. It is asserted behaviour: `kotlin_worktree_shares_gradle_home_but_not_system_path` in `src/lsp/servers/mod.rs` requires *“worktree and its main repo must share GRADLE_USER_HOME”* and *“must NOT share the IntelliJ system dir”* — deliberate, because Gradle caches are huge and worth sharing across worktrees while the IntelliJ index is not. The asymmetry that reads as a bug **is** the design. Recorded as an explicit *non-finding* in the kotlin bug so the next reader does not re-investigate it. Rule for Phase 1: when a config value surprises you, search the suite for its invariant before writing the bug — a deliberate asymmetry and a leak look identical from the process table.
 
-**Evidence:** kotlin-lsp uncapped-heap bug, 2026-08-07 update; pids 173473 / 3148316 / 3478380. Kin R-19 (assert nothing checkable you have not read this session)
+**Evidence:** kotlin-lsp uncapped-heap bug, 2026-08-07 update; pids 173473 / 3148316 / 3478380. Kin [[reconnaissance-patterns:R-19]] (assert nothing checkable you have not read this session)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-61 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-61 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-60 — When you implement a surface that already exists elsewhere in the codebase, read the existing
 
@@ -742,7 +742,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion W-10 / F-10 session; tests `format_search_symbols_surfaces_completeness_warning_on_zero_matches` + `format_search_symbols_leaves_a_trustworthy_zero_bare`; the mutation reverting the early-return warning kills the first and nothing else. Kin R-57 (read what it does, not what it intends)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-60 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-60 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).
 
 ## R-59 — Before building the harness a bug file asks for, read the FALLBACK GATE — the condition that
 
@@ -750,6 +750,6 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** **Before building the harness a bug file asks for, read the FALLBACK GATE — the condition that decides whether the suspected path is even reachable. It can eliminate the hypothesis the harness was designed to measure.** The `symbols` search flake was filed "root cause unconfirmed; needs a controlled, scripted reproduction (N parallel `symbols(name=X)` calls immediately post-activation)", and every signal pointed at LSP warming — including the source's own comment naming *"silent workspace/symbol on a still-indexing server"*, plus three genuinely silent degradation paths (budget-exceeded → `Ok(Vec::new())` with only a `tracing::warn!`; task error and join error both `continue`d). Reading one line killed it: the tree-sitter fallback is gated on `matches.is_empty()` — the aggregate of *already-filtered* matches — so it runs whenever the final answer would be zero, regardless of which languages degraded, and non-matching LSP results never populate `matches` and so cannot suppress it. Therefore **a 0-match implies tree-sitter also found nothing, and tree-sitter never touches the LSP**: server readiness cannot produce the symptom. The surviving hypothesis is a different bug class — both paths key off one `root` from `require_project_root_for` (`src/tools/symbol/symbols.rs:225`), and a root not yet settled post-activation makes the LSP query one tree while the walker walks the same wrong tree, both correctly returning nothing. Kin to the archived shared-server active-project race. Proposal for Phase 1: when a bug names a suspected mechanism, locate the fallback/guard that would mask it and read that condition **before** costing a reproduction — an unreachable hypothesis is cheaper to eliminate than to measure.
 
-**Evidence:** release-promotion W-8; the harness as specified would have instrumented LSP readiness, i.e. the wrong variable; correct instrument is the resolved `root` per 0-match. Kin R-57, R-50 (the view is not the set)
+**Evidence:** release-promotion W-8; the harness as specified would have instrumented LSP readiness, i.e. the wrong variable; correct instrument is the resolved `root` per 0-match. Kin R-57, [[reconnaissance-patterns:R-50]] (the view is not the set)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-59 resolve (HY-9 / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-59 resolve ([[tracker-hygiene-log:HY-9]] / proposed D12).

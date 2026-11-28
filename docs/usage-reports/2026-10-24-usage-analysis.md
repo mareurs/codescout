@@ -42,7 +42,7 @@ The two sweeps are **not like-for-like**: that one had a 3-day window and 6 proj
 | IL-3 pipe limiter (`il3_pipe_to_trimmer`) | ~20 / 3 days | 1,457 in 21 days, 8.7 → 9.0 → 10.3 → 8.7 per 1k | **not falling** |
 | Recoverable-error rate | 5.0% | 3.6% | lower, window differs |
 
-The 09-10 report's decision still stands: the Iron-Law gates are healthy by recovery (next call succeeds 95%), so their volume is a cost, not a malfunction (see `infra/friction-measurement`, TU-7).
+The 09-10 report's decision still stands: the Iron-Law gates are healthy by recovery (next call succeeds 95%), so their volume is a cost, not a malfunction (see `infra/friction-measurement`, [[2026-08-15-tool-usage-investigation:TU-7]]).
 
 ## Findings, ranked by measured cost
 
@@ -127,7 +127,7 @@ The "identical retry" column of my recovery script is **not reported**. One run 
 - 190 calls to non-existent tool names, all by Sonnet 5.5, 154 in subagents, all failed: bare codescout names (`run_command` 89, `read_file` 30) and 32 invented `*_placeholder` names.
 - 332 edits refused because the project was activated read-only; 41% targeted scratchpad or `/tmp`. The suggested fix (`workspace=`) created a `.codescout/` folder and `.gitignore` in the scratchpad. **Verified:** `scratchpad/transcripts/.codescout` and `.gitignore` exist. Related: open bug `2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there` (fixed in `9bd0df3df`; the stray directories I found in the repo were created by builds before that fix).
 - `grep`→`semantic_search` hint: 581 firings, followed by `semantic_search` 0 times; at least 46% of the patterns were code identifiers. `semantic_search` was called 21 times in 3 weeks (29 in usage.db).
-- "Parallel writes" hint: 1,437 firings, 97% accurate, no behaviour change; it cites BUG-021 (wontfix).
+- "Parallel writes" hint: 1,437 firings, 97% accurate, no behaviour change; it cites [[todo-tool-misbehaviors:BUG-021]] (wontfix).
 - `read_file` refusing `end_line` without `start_line`: 89 refusals (usage.db) / 91 (transcripts), not covered by any open bug.
 
 ## Telemetry defects found (all filed)

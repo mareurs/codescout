@@ -102,6 +102,6 @@ unique anchors instead of `edit_code`.
 ## Resume
 
 N/A once committed. Tag this file through the catalog after merge (a frontmatter edit does not
-reach it — BL-48 — and the catalog cannot see worktree files).
+reach it — [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] — and the catalog cannot see worktree files).
 ## References
 - Source report: `codescout-lessons.md` § 6.4 (repo root, untracked).

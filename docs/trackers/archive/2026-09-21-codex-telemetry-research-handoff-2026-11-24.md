@@ -11,6 +11,7 @@ tags:
 - telemetry
 - deep-agent
 topic: deep-agent-telemetry
+expects_augmentation: docs/augmentations/docs-trackers-archive-2026-09-21-codex-telemetry-research-handoff-2026-11-24.yaml
 ---
 
 # Codex — telemetry exploration and research handoff
@@ -23,7 +24,7 @@ topic: deep-agent-telemetry
 
 ## Start here
 
-1. Read [the reconstructed episodes](../research/2026-09-21-usage-trace-reconstruction.md), artifact a15ff70c1118a9af. This is the detailed evidence: usage row IDs, Claude tool-use IDs, timestamps, builds, observed results and explicit unknowns.
+1. Read [the reconstructed episodes](../research/2026-09-21-usage-trace-reconstruction.md), artifact [[2026-09-21-usage-trace-reconstruction]]. This is the detailed evidence: usage row IDs, Claude tool-use IDs, timestamps, builds, observed results and explicit unknowns.
 2. Use [the frozen weekly measurement snapshot](../research/2026-09-21-codex-telemetry-week-snapshot.json) for this session's passive baseline. It was copied intact from the exploration's scratch output so it no longer depends on /tmp.
 3. Compare these findings with the peer report before choosing an instrumentation change. Keep differing windows, builds, principal coverage and definitions visible.
 
@@ -72,7 +73,7 @@ The correlation uses session, tool name, exact parsed input and compatible times
 - **usage database:** server-side call inputs/outputs, outcomes, build/project stamps, and partially deployed start-time/principal fields.
 - **claude-traces:** supported reader for conversation tool-use IDs, calls and public task narrative. The three reconstructions used its local exports, not Langfuse. API ingestion, tool-schema/system-prompt coverage and full model-visible context were not established by these cases.
 - **pika_observations:** inspected live in this exploration; tool_call_id foreign key, audit kinds/verdicts, notes and existing tracker links. It held zero rows at inspection; that does not mean project friction trackers are empty. Existing verdicts describe slips/habits/promotion/rejection, not ordinary positive or unknown context sufficiency.
-- **Existing trackers:** [usage frictions](codescout-usage-frictions.md), [context performance](context-performance.md), [context observations](deep-agent-context-observations.md), and [workflow observations](deep-agent-workflow-observations.md). Reuse their purpose and protocols rather than creating a competing friction ledger here.
+- **Existing trackers:** [usage frictions](codescout-usage-frictions.md), [[context-performance|context performance]], [context observations](deep-agent-context-observations.md), and [workflow observations](deep-agent-workflow-observations.md). Reuse their purpose and protocols rather than creating a competing friction ledger here.
 
 Related [predicate research](../research/2026-09-20-predicate-candidates-for-the-observer-phase.md) and [overflow handoff](2026-09-20-handoff-overflow-retrieval-discriminator.md) explain the earlier measurement trap: next-call buffer syntax is not evidence of same-result recovery, and repeated read arguments are not a redundancy verdict. Consult their current versions for corrections; old broad-history percentages are not the current baseline.
 
@@ -101,7 +102,7 @@ Do not ask the agent for an unverifiable global guarantee that all context was e
 **Valid:** dated 2026-09-21
 
 **Status:** first comparison complete; rollout and measurement alignment remain open.
-**Rests on:** peer artifact 5bf38ea64b5d5c94; commits a17c5e66 and a832ae89; current BufferLinkage and extract_read_output_ids definitions; read-only PRAGMA table_info(tool_calls) on this project's usage database.
+**Rests on:** peer artifact [[2026-09-21-kat-telemetry-findings-for-codex-sync]]; commits a17c5e66 and a832ae89; current BufferLinkage and extract_read_output_ids definitions; read-only PRAGMA table_info(tool_calls) on this project's usage database.
 
 The peer's addition above is preserved as authored. This section qualifies its sentence that the historical episodes are now an exact join.
 
@@ -119,7 +120,7 @@ Still to reconcile: identical grouping/detector implementations on one frozen wi
 **Valid:** dated 2026-09-21
 
 **Status:** isolated runtime validation complete; common-window comparison submitted for peer review; live-session rollout and consumer design remain open.
-**Rests on:** [validation report](../research/2026-09-21-codex-telemetry-validation.md), artifact 48565be8ec0e15af, with linked harness and captured JSON evidence.
+**Rests on:** [validation report](../research/2026-09-21-codex-telemetry-validation.md), artifact [[2026-09-21-codex-telemetry-validation]], with linked harness and captured JSON evidence.
 
 Accepted the peer's division of labour and read its three adjustments. Verified process identity independently: this Codex MCP is PID 3016183 running b53a3ffc clean, while the disk binary is a832ae89 dirty. Two temporary MCP processes using the latter migrated legacy-shaped fixtures and populated linkage with debug off and on. The real project database still lacked those columns at the final inspection. Existing sessions were not restarted.
 
@@ -134,7 +135,7 @@ The consumer investigation stays with Kat. The specific handoff is now empirical
 **Valid:** dated 2026-09-21
 
 **Status:** core failure mechanism confirmed; blanket T-N consumer conclusion not established.
-**Rests on:** peer artifact 5bf38ea64b5d5c94; current recorder_lane, score_and_rank and reconcile definitions; backlog artifact cd886c414f6751b4; T-N artifact f2ecdd76a6189efb; current Pika skill Phase 2b; write_record and write_lsp_failure; read-only live schema inspection.
+**Rests on:** peer artifact [[2026-09-21-kat-telemetry-findings-for-codex-sync]]; current recorder_lane, score_and_rank and reconcile definitions; backlog artifact [[legibility-backlog]]; T-N artifact f2ecdd76a6189efb; current Pika skill Phase 2b; write_record and write_lsp_failure; read-only live schema inspection.
 
 ### Confirmed
 

@@ -85,4 +85,4 @@ N/A — fixed, `cargo test --lib`: 2864 passed, 0 failed, 10 ignored.
 ## References
 - [src/tools/config/mod.rs:591-622](../../src/tools/config/mod.rs#L591-L622) — the fixed hint-building code
 - [src/tools/config/tests.rs](../../src/tools/config/tests.rs) — the 3 tests that caught this
-- [docs/issues/2026-07-07-windows-glob-overview-path-separator-test-mismatch.md](2026-07-07-windows-glob-overview-path-separator-test-mismatch.md) — sibling issue from the same normalization series
+- [[2026-07-07-windows-glob-overview-path-separator-test-mismatch|docs/issues/2026-07-07-windows-glob-overview-path-separator-test-mismatch.md]] — sibling issue from the same normalization series

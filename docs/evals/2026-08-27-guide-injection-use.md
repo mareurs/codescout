@@ -161,7 +161,7 @@ gets quoted as a settled figure.
   (`>= 2026-08-27`, excluding `/subagents/`), and
 - they span **≥5 distinct projects**, and
 - **excluding `codescout` and `claude-plugins`** — sessions about guide injection
-  measure themselves (the R-51 self-measurement seam; the original study excluded
+  measure themselves (the [[reconnaissance-patterns:R-51]] self-measurement seam; the original study excluded
   its own transcript for the same reason).
 
 Checkable with the scan in this session's scratchpad, or equivalently: walk the

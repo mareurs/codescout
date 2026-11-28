@@ -81,7 +81,7 @@ read_markdown("docs/manual/src/troubleshooting.md",
 
 ## Root cause
 
-`79e0e4f2` (2026-05-13, "feat(index): re-route IndexStatus to Qdrant (L-01 step 6.2)")
+`79e0e4f2` (2026-05-13, "feat(index): re-route IndexStatus to Qdrant ([[2026-05-13-memory-port-to-qdrant-design:L-01]] step 6.2)")
 moved `IndexStatus` off sqlite. Its own commit message enumerates the casualties:
 
 > Dropped fields (sqlite-only metadata):
@@ -304,7 +304,7 @@ under any of these options.
 
 ## References
 
-- Dropping commit: `79e0e4f2` "feat(index): re-route IndexStatus to Qdrant (L-01 step 6.2)"
+- Dropping commit: `79e0e4f2` "feat(index): re-route IndexStatus to Qdrant ([[2026-05-13-memory-port-to-qdrant-design:L-01]] step 6.2)"
 - `src/tools/semantic/index.rs:686` (git_sync restore), `:968-1012` (`format_index_status`)
 - `src/tools/semantic/tests.rs:502-528` (the fabricating test)
 - `src/retrieval/index_state.rs:31-49`, `:102-129`

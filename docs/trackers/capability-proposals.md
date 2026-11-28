@@ -141,7 +141,7 @@ compile-or-test failure rather than a silent RO default — an unclassified writ
    holds before relying on it.
 
 **Why it is worth building.** This is the concrete, machine-checkable half of a problem the repo
-has already documented from the human side: AB-6 in
+has already documented from the human side: [[agent-behavior-analysis-2026-10-30:AB-6]] in
 [`archive/agent-behavior-analysis-2026-10-30.md`](archive/agent-behavior-analysis-2026-10-30.md), *"the unearned
 clean slate"* — the agent starts each session fresh while the human carries every prior mistake,
 and the only cure named there is "a damage ledger the next session actually reads". That entry's
@@ -167,7 +167,7 @@ appeal includes having none of those.
 **The evidence this is aimed at is unusually good.** From
 [`archive/agent-behavior-analysis-2026-10-30.md`](archive/agent-behavior-analysis-2026-10-30.md):
 
-- **AB-1, the root defect** — a census of one session, verified against the transcript: ten
+- **[[agent-behavior-analysis-2026-10-30:AB-1]], the root defect** — a census of one session, verified against the transcript: ten
   corrections, four from user pushback, six from running something, **zero from unaided
   self-review**. The agent's own account: *"I stated the conclusion at the moment I formed the
   hypothesis, instead of at the moment I verified it."*
@@ -209,7 +209,7 @@ self-review-shaped prompts are dead weight. The target is narrow: *claims assert
 check that would settle them.*
 
 **Relationship to what already works.** The maintainer's **Conclude Last** rule and the per-claim
-verified-vs-inferred tag attack the same defect at the prompt layer, and AB-1 argues they are two
+verified-vs-inferred tag attack the same defect at the prompt layer, and [[agent-behavior-analysis-2026-10-30:AB-1]] argues they are two
 halves of one fix (the rule names the mechanism; the tag makes compliance observable). A
 controller is a third, heavier layer. Before building it, it is worth knowing what the cheaper two
 already recover — the natural experiment in that document is pre-registered for exactly this and
@@ -408,7 +408,7 @@ build/test/clippy. Those are genuine long work, not hand-rolled waiting — but 
 
 **Valid:** dated 2026-10-01
 
-*Re-checked 2026-10-01: the shipped design is in place. `a_written_section_gets_a_def_re_conformant_heading_at_the_ledgers_own_level` and `allocate_entry_id` exist in `src/librarian/catalog/augmentation.rs`; `undefined_in_body` is emitted by both `append_entry` and `update_entry`; `append_section` does not exist anywhere in `src/`, as the entry's rejected-alternative argument implies; `540c29c3` and `d3c1e6ed` resolve with matching subjects; F-63, W-52 and W-53 are in `bug-fix-session-log` and the three archived bug files exist. The `append_entry.rs:91` cite further down is positional as of the 2026-08-17 analysis and was not re-pointed.*
+*Re-checked 2026-10-01: the shipped design is in place. `a_written_section_gets_a_def_re_conformant_heading_at_the_ledgers_own_level` and `allocate_entry_id` exist in `src/librarian/catalog/augmentation.rs`; `undefined_in_body` is emitted by both `append_entry` and `update_entry`; `append_section` does not exist anywhere in `src/`, as the entry's rejected-alternative argument implies; `540c29c3` and `d3c1e6ed` resolve with matching subjects; [[bug-fix-session-log:F-63]], [[bug-fix-session-log:W-52]] and [[bug-fix-session-log:W-53]] are in `bug-fix-session-log` and the three archived bug files exist. The `append_entry.rs:91` cite further down is positional as of the 2026-08-17 analysis and was not re-pointed.*
 
 > **Closed 2026-08-26 — the conditional fired.** Defect class 2, the last one open, is
 > closed, and in the exact shape this entry argued for: *"extend `append_entry` rather
@@ -424,7 +424,7 @@ build/test/clippy. Those are genuine long work, not hand-rolled waiting — but 
 > report `undefined_in_body` for an entry nothing can cite
 > (`src/librarian/catalog/augmentation.rs`).
 >
-> Confirmed by use, not only by reading: F-63, W-52 and W-53 in
+> Confirmed by use, not only by reading: [[bug-fix-session-log:F-63]], [[bug-fix-session-log:W-52]] and [[bug-fix-session-log:W-53]] in
 > `docs/trackers/archive/bug-fix-session-log.md` were each written by one `append_entry` call
 > that allocated the id and wrote a conformant heading in the same write.
 >
@@ -441,7 +441,7 @@ the source of every id defect measured on this repo on 2026-08-16/17:
   `grep '^## R-'` and was blind to the file's second entry format (`| R-N |` rows).
 - **A tenth collision missed by about four minutes** on 2026-08-17: a scan returned max 96,
   a peer session wrote `## R-97` into the working tree, and the re-scan immediately before
-  writing returned 97. Recorded as R-98.
+  writing returned 97. Recorded as [[reconnaissance-patterns:R-98]].
 - **The repair made it worse.** The collision fix appended `a`/`b` suffixes — but the
   resolver's token grammar is `\b[A-Z]{1,3}-\d+\b`, so `R-72b` is not a valid token at all
   and can never be defined *or* cited. The convention produced ids the link graph cannot
@@ -496,7 +496,7 @@ shape.
 
 **Why a `get_next_index` would not fix it.** A query that returns the next free id moves the
 race rather than removing it: the agent still does read-then-write, and a peer can take the
-id in between — which is R-98 verbatim. **Atomicity is the property, not the lookup.** An id
+id in between — which is [[reconnaissance-patterns:R-98]] verbatim. **Atomicity is the property, not the lookup.** An id
 must be assigned by the same call that writes the entry, or it is just a snapshot with a
 shorter shelf life.
 
@@ -594,7 +594,7 @@ origin in `tracker_design`'s archetype defaults, not the guide).
 - Does this subsume the id half of CAP-4, or complement it? CAP-4 warns about collisions
   between sessions; CAP-5 removes one class of them at the source.
 
-**Kin:** R-98 (the race, measured), R-99 (the entry template as root cause), HY-9 / proposed
+**Kin:** [[reconnaissance-patterns:R-98]] (the race, measured), [[reconnaissance-patterns:R-99]] (the entry template as root cause), [[tracker-hygiene-log:HY-9]] / proposed
 detector D12 (headings are what define tokens), and the entry-level standard now in
 `get_guide("tracker-conventions")`.
 
@@ -655,13 +655,13 @@ mapping. (1) closes the drift class on its own.
 - Does the generated block belong *in* TAXONOMY.md, or should TAXONOMY link to the
   rendered output and stop restating it? Restating is what drifts.
 - Should a TAXONOMY row with no declaration be an error or a warning? **F/W are
-  deliberately undeclared** pending HY-10's namespace decision, so at least one
+  deliberately undeclared** pending [[tracker-hygiene-log:HY-10]]'s namespace decision, so at least one
   legitimate row has no declaration — the check needs an explicit exemption or it
   fires on a state we chose on purpose. A check that flags a deliberate decision is
   how gates lose their authority.
 
-**Kin:** HY-10 (the 3:27 ledger/tracker ratio, and the F/W blocker), CAP-5 (the
-allocator this builds on), R-99 (a convention documented anywhere other than where
+**Kin:** [[tracker-hygiene-log:HY-10]] (the 3:27 ledger/tracker ratio, and the F/W blocker), CAP-5 (the
+allocator this builds on), [[reconnaissance-patterns:R-99]] (a convention documented anywhere other than where
 authors look is not a convention).
 
 ## CAP-7 — Make record decay detectable — three doctor checks so corrections travel
@@ -972,8 +972,8 @@ Found after the entry above was written, by a semantic query for prior art that 
 run first. **The substrate check above is incomplete. Read this before acting on CAP-8.**
 
 `docs/superpowers/specs/2026-07-17-tracker-entry-graph-stage2-design.md` is a design for
-exactly this problem, with an *Identity model* section, closing TMR-1 ("entries, not files,
-are the graph nodes, with globally unique entry IDs") and TMR-7 ("edges captured at write
+exactly this problem, with an *Identity model* section, closing [[tracker-management-redesign-2026-11-24:TMR-1]] ("entries, not files,
+are the graph nodes, with globally unique entry IDs") and [[tracker-management-redesign-2026-11-24:TMR-7]] ("edges captured at write
 time") of `docs/trackers/archive/tracker-management-redesign-2026-11-24.md`.
 
 And it is **not just a design**. The live `artifact` tool schema shows `append_entry`
@@ -1111,13 +1111,13 @@ prerequisites, items 3-5 each still have an open decision.**
 ### Correction 2026-08-20 — S-B is falsified; S-A survives
 
 Measured a few hours after this entry was written, with `scripts/friction-probe.py`
-(calibrated against TU-7's published immediate-repeat figures first: ratios 0.9 / 0.82 /
+(calibrated against [[2026-08-15-tool-usage-investigation:TU-7]]'s published immediate-repeat figures first: ratios 0.9 / 0.82 /
 0.63 on the three families with usable n, ordering preserved). **The 1.97x lift for
 `err_family IS NULL` does not reproduce from `usage.db`.**
 
 | Predicate (usage.db only, whole 30-day corpus) | NULL | classified | ratio |
 |---|---:|---:|---:|
-| immediate repeat (TU-7's discriminator) | **2.8%** (2/71) | ~4-5% avg | NULL is **better** |
+| immediate repeat ([[2026-08-15-tool-usage-investigation:TU-7]]'s discriminator) | **2.8%** (2/71) | ~4-5% avg | NULL is **better** |
 | same tool succeeds later | 15.5% | 11.2% | 1.38x |
 | any success in session | 0.0% | 0.4% | too lenient to discriminate |
 | `calls_to_recovery` | mean **1.13**, 0% unrecovered | mean 1.0-1.67 | mid-pack |

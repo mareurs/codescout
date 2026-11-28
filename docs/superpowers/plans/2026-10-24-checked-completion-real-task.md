@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Use superpowers:executing-plans for this local trial. The user delegated autonomous execution; no design approval round is required.
 
-**Goal:** Fix issue 70f4cad102afb762 with fixed-low implementation, mandatory acceptance and at most one repair; measure the surrounding work rather than quote only implementation cost.
+**Goal:** Fix issue [[2026-10-24-friction-probe-counts-only-hard-errors-and-misses-every-recoverable-error]] with fixed-low implementation, mandatory acceptance and at most one repair; measure the surrounding work rather than quote only implementation cost.
 
 **Architecture:** Preserve committed repository base 32d0c713de272738ae7ccba9e1e4fccb004600fe in an isolated worktree. Freeze subprocess tests over hand-authored SQLite records before implementation. Reuse the existing paid runner and Stop controller from research commit d9d4283aeaf25bc0e6e37481fb1bfc476c9f0077. Independently restore/check owned tests and review the extracted change.
 

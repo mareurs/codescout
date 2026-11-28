@@ -48,7 +48,7 @@ It reproduces in complete isolation: a single-threaded run of only this module
 > No hang, on the exact single-threaded module-scoped invocation this Summary
 > names as still hanging "in complete isolation".
 >
-> **The closer is almost certainly `fd638c76` (ET-9 T10, patch-id
+> **The closer is almost certainly `fd638c76` ([[resume-embedding-transport-stages-1-3:ET-9]] T10, patch-id
 > `2afe9f1378e8dece47fea600ecf840c57a215ab0`), which stopped
 > `tools::memory::tests` resolving the retrieval stack from ambient config.**
 > Two of the tests listed above — `memory_write_routes_to_project_dir` and

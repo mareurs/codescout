@@ -15,7 +15,7 @@ The operator's rule says to "activate a Monitor" for long tasks. On this machine
 - `spawn_background_command` (`src/tools/run_command/inner.rs`) starts the child. A supervisor task waits on it and calls `buffer.set_job_state`.
 - `JobState` (`src/tools/output_buffer.rs`) has three variants: `Running`, `Exited { code }` and `Failed { error }`. The state lives only in server memory.
 - Nothing sends the outcome to the client. The model learns it only when a later call names the `@bg_*` handle.
-- The server must not push unsolicited `notifications/progress`: they crash Claude Code 2.x (`src/server.rs`, BUG-038).
+- The server must not push unsolicited `notifications/progress`: they crash Claude Code 2.x (`src/server.rs`, [[2026-03-to-2026-04-tool-misbehaviors:BUG-038]]).
 - The companion plugin has no hook that wakes a session.
 
 ## Measurements (2026-10-29, Claude Code 2.1.312, model `haiku`, interactive `tmux`)
@@ -54,7 +54,7 @@ Not measured:
 - whether a background job outlives its server (inferred from the code)
 - whether `PostToolUse` input carries `agent_id` for a subagent call
 
-Review on 2026-10-29 found three gaps between an earlier draft and the code. They are recorded as F-201 in `docs/trackers/bug-fix-session-log.md`, and this version fixes them.
+Review on 2026-10-29 found three gaps between an earlier draft and the code. They are recorded as [[bug-fix-session-log:F-201]] in `docs/trackers/bug-fix-session-log.md`, and this version fixes them.
 
 ## Goals
 

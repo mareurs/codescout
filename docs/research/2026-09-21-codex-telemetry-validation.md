@@ -84,7 +84,7 @@ The naive substring predicate adds 57 rows on this cohort. No older percentage w
 
 ## Implications for the peer's consumer design
 
-The [Kat division of labour](2026-09-21-kat-telemetry-findings-for-codex-sync.md) was read. Codex supplies these empirical checks; the peer owns the annotation attachment/consumer investigation. Numeric results here are offered for peer review, not declared jointly approved.
+The [[2026-09-21-kat-telemetry-findings-for-codex-sync|Kat division of labour]] was read. Codex supplies these empirical checks; the peer owns the annotation attachment/consumer investigation. Numeric results here are offered for peer review, not declared jointly approved.
 
 1. Reuse the shipped mention-linkage fields. Their observed semantics should remain named, not resolved or delivered. Even success + matching handle can be mention-only.
 2. Delivery instrumentation needs a resolver/served-content event if its consumer needs to distinguish row 6 from row 7. It needs segment/revision information if it needs to distinguish partial content from complete required coverage.

@@ -6,7 +6,7 @@ kind: tracker
 
 > **Topic:** Improvements derived from /analyze-usage report 2026-05-27.
 > **Report:** `docs/usage-reports/2026-05-27-usage-analysis.md`
-> **Scope:** I-1 (prompt-surface anti-pattern leads), I-5 (grep overflow hint), I-6 (read_file start_line default).
+> **Scope:** [[test-escape-hardening:I-1]] (prompt-surface anti-pattern leads), [[test-escape-hardening:I-5]] (grep overflow hint), [[test-escape-hardening:I-6]] (read_file start_line default).
 
 > **Purpose:** Two-sided observation log for a multi-session work stream.
 > Captures frictions (F-N) and wins (W-N) that the session producing it
@@ -38,14 +38,14 @@ kind: tracker
 | F-1 | 2026-05-27 | med | architectural | mitigated | Cargo incremental cache masked prompt-surface drift; snapshot test passed on stale binary |
 | F-2 | 2026-05-27 | med | codescout-tool | mitigated | IL3 piping habit recurred 6× in single turn despite warn-mode prompts — mitigated by server-side run_command gate, not the proposed deny-hook (pika audit 2026-06-11) |
 | F-3 | 2026-05-27 | low | plan-prose | open | CLAUDE.md cites non-existent Kotlin LSP issue tracker path |
-| F-3a | 2026-05-27 | med | architectural | open | I-4 retry coverage incomplete for edit_code (27/43 disconnect errors unaddressed; pairs with I-2 deeper redesign) |
+| F-3a | 2026-05-27 | med | architectural | open | [[test-escape-hardening:I-4]] retry coverage incomplete for edit_code (27/43 disconnect errors unaddressed; pairs with [[test-escape-hardening:I-2]] deeper redesign) |
 ## Wins Index
 
 | ID | Date | Impact | Pattern | Counterfactual | Status |
 |----|------|-------:|---------|----------------|--------|
 | W-1 | 2026-05-27 | med | scout-response-shape-before-adding-field | would have added invisible/redundant by_file field, ~1 round-trip cost | validated |
 | W-2 | 2026-05-27 | med | scout-for-existing-helper-before-designing-new | would have built duplicate retry helper, ~half-day rework | validated |
-| W-3 | 2026-05-27 | med | reframe-redesign-as-selection-policy | I-2 "redesign" → 10-line cost-aware LRU change instead of multi-day Kotlin LSP rewrite | validated |
+| W-3 | 2026-05-27 | med | reframe-redesign-as-selection-policy | [[test-escape-hardening:I-2]] "redesign" → 10-line cost-aware LRU change instead of multi-day Kotlin LSP rewrite | validated |
 ---
 
 ## Category conventions
@@ -151,7 +151,7 @@ Codified so the Index column means the same thing across sessions.
 
 ## W-1 — Recon caught that grep already exposed per-file counts; pivoted from "add by_file field" to "enrich vague hint"
 
-**Observed:** 2026-05-27, mid-implementation of usage-analysis backlog item I-5
+**Observed:** 2026-05-27, mid-implementation of usage-analysis backlog item [[test-escape-hardening:I-5]]
 ("grep overflow includes by_file distribution"). About to edit
 `src/tools/grep.rs:Grep::call` to add a new `by_file` array to the `overflow`
 JSON object.
@@ -292,9 +292,9 @@ buffer is still created) AND a warn/deny that goes in the transcript. The
 buffer-query workflow is genuinely faster than re-piping; the slip is pure
 muscle memory.
 
-**Status:** mitigated (pika audit 2026-06-11) — codescout's server-side `run_command` gate now hard-denies the high-value piped-LHS patterns (cargo/git/etc.), stronger than at write-time when only 1 of 6 slips blocked; re-confirmed this session (two IL3 pipes denied server-side). NOTE: enforcement is the **server-side gate**, NOT the proposed companion deny-hook H-1 — `il3-deny-hook.sh` is on disk but unregistered (`hooks.json` wires only the warn variant). The pipe-reach habit persists but is caught. An earlier session-sweep claim of "fixed via deny-hook" was a wrong mechanism attribution (see `codescout-usage-hookify.md` H-1 correction).
+**Status:** mitigated (pika audit 2026-06-11) — codescout's server-side `run_command` gate now hard-denies the high-value piped-LHS patterns (cargo/git/etc.), stronger than at write-time when only 1 of 6 slips blocked; re-confirmed this session (two IL3 pipes denied server-side). NOTE: enforcement is the **server-side gate**, NOT the proposed companion deny-hook [[codescout-usage-hookify:H-1]] — `il3-deny-hook.sh` is on disk but unregistered (`hooks.json` wires only the warn variant). The pipe-reach habit persists but is caught. An earlier session-sweep claim of "fixed via deny-hook" was a wrong mechanism attribution (see `codescout-usage-hookify.md` [[codescout-usage-hookify:H-1]] correction).
 
-**Fix idea / Pointer (Hookify proposal H-1, candidate for codescout-companion):**
+**Fix idea / Pointer (Hookify proposal [[codescout-usage-hookify:H-1]], candidate for codescout-companion):**
 
 > **Predicate:** Bash tool call where command matches
 >   `(cargo|npm|yarn|pytest|pnpm|go|cmake|make|git|rg|fd) [^|]* \| (head|tail|wc|sort|uniq|grep -[clm])`
@@ -310,7 +310,7 @@ the habit sooner. Tracker artifact for hookify candidates lives at
 `docs/trackers/codescout-usage-hookify.md` if/when promoted.
 ## F-3 — CLAUDE.md cites non-existent Kotlin LSP issue tracker path
 
-**Observed:** 2026-05-27, during I-2 (Kotlin LSP scoping). CLAUDE.md line 570
+**Observed:** 2026-05-27, during [[test-escape-hardening:I-2]] (Kotlin LSP scoping). CLAUDE.md line 570
 cites `docs/issues/2026-03-24-kotlin-lsp-concurrent-instances.md` as the
 authoritative tracker for the Kotlin multi-instance issue.
 
@@ -337,7 +337,7 @@ ships; the audit's `missing` verdict on this ref will surface the same issue.
 
 ## W-2 — Pre-edit scout surfaced existing retry_on_mux_disconnect infrastructure
 
-**Observed:** 2026-05-27, planning I-4 (LSP disconnect single-retry).
+**Observed:** 2026-05-27, planning [[test-escape-hardening:I-4]] (LSP disconnect single-retry).
 Initial plan: design retry logic from scratch wrapping each tool's LSP calls.
 
 **Pattern:** Before designing new infrastructure for a problem that "feels
@@ -372,7 +372,7 @@ verb across the touched layer — codescout's helper culture is dense."
 
 ## W-3 — Cost-aware LRU eviction with tier helper, ~10-line change for I-2
 
-**Observed:** 2026-05-27, implementing I-2 (Kotlin LSP cold-start cost).
+**Observed:** 2026-05-27, implementing [[test-escape-hardening:I-2]] (Kotlin LSP cold-start cost).
 The "redesign" framing in the original report suggested multi-day work
 (redesigning startup, lazy indexing, JVM warm cache). Reality: most of the
 cost surfaces as `lru_evicted` (avg 24s) — Kotlin getting kicked out of
@@ -383,7 +383,7 @@ choice before a *redesign* choice. Often a single helper (`restart_cost_tier`)
 and a one-line change to a sort comparator (`min_by_key`) shifts the
 trade-off entirely without touching the expensive subsystem.
 
-**Counterfactual:** Without the cost-aware tier framing, the "real" I-2
+**Counterfactual:** Without the cost-aware tier framing, the "real" [[test-escape-hardening:I-2]]
 fix would have required: investigating kotlin-language-server startup,
 profiling JVM init, experimenting with lazy stdlib loading, possibly
 forking kotlin-language-server. Multi-day. Instead: 1 helper fn + 1 sort
@@ -413,7 +413,7 @@ criterion rather than the underlying resource."
 
 ## F-3a (deferral) — I-4 retry coverage incomplete for edit_code
 
-**Observed:** 2026-05-27, while landing I-4 (LSP disconnect single-retry).
+**Observed:** 2026-05-27, while landing [[test-escape-hardening:I-4]] (LSP disconnect single-retry).
 
 **When:** Implementing retry_on_mux_disconnect wraps across tools.
 
@@ -433,15 +433,15 @@ correctly requires:
   fetch_validated_symbol cohesion
 
 Both paths warrant a small ADR. Deferring to a follow-up that pairs naturally
-with I-2's continued Kotlin LSP work (most edit_code disconnects are Kotlin).
+with [[test-escape-hardening:I-2]]'s continued Kotlin LSP work (most edit_code disconnects are Kotlin).
 
 **Severity:** med — leaves 27 of 43 disconnect errors (63%) unaddressed by
 the cheap retry; symbols (16 errors) and references are covered, but the
 highest-volume offender is not.
 
-**Status:** open — pinned for follow-up alongside the deeper I-2 redesign.
+**Status:** open — pinned for follow-up alongside the deeper [[test-escape-hardening:I-2]] redesign.
 
-**Fix idea / Pointer:** When implementing the full I-2 (lazy Kotlin indexing
+**Fix idea / Pointer:** When implementing the full [[test-escape-hardening:I-2]] (lazy Kotlin indexing
 or single-instance pinning), revisit edit_code retry strategy as part of
 that work — the LSP behavior under the new design will inform whether
 retry is even needed, or whether the disconnects disappear at the source.

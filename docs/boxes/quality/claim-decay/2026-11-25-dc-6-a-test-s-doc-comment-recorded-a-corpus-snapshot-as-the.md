@@ -23,7 +23,7 @@ status_since: 2026-11-25
 **Asserted:** measured 2026-09-01, zero bug files carry a cluster/ tag in flow style, so deleting the inline arm leaves the corpus-driven check green
 **Actual:** 3 files carry one; the first landed 2026-09-03 (07b7819c), and the deletion now reds the gate by moving 3 counts
 **Magnitude:** 0 -> 3 files, which inverts the claim's CONCLUSION: 'this mutation is invisible' became 'this mutation reds the shared gate'
-**Narrated in:** bug-fix-session-log:F-146; docs/issues/2026-09-14-a-test-doc-comment-records-a-mutation-result-the-corpus-has-since-falsified.md
+**Narrated in:** [[bug-fix-session-log:F-146]]; docs/issues/2026-09-14-a-test-doc-comment-records-a-mutation-result-the-corpus-has-since-falsified.md
 **First written:** 3be0088e, 2026-09-01 20:26
 
 ## DC-6 — A test's doc comment recorded a corpus snapshot as the reason for its own existence; the corpus moved 38 hours later

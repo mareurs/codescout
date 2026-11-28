@@ -13,8 +13,8 @@ The implementation choices explicitly labelled below are the author's proposals,
 
 ## Evidence and current boundaries
 
-- [Original Claude wake design](2026-10-29-background-job-wake-design.md) records the completion-file approach, heartbeat re-arm and stale-handle behavior. Its historical filename description predates the server-token component; current record identity must follow the actual response and code.
-- [Codex/Copilot measurements](../../research/2026-10-29-background-wake-codex-copilot.md) and their committed evidence establish real continuation through the existing Codex daemon and synthetic-provider Copilot SDK behavior. They establish neither Windows support nor an installed cross-harness bridge.
+- [[2026-10-29-background-job-wake-design|Original Claude wake design]] records the completion-file approach, heartbeat re-arm and stale-handle behavior. Its historical filename description predates the server-token component; current record identity must follow the actual response and code.
+- [[2026-10-29-background-wake-codex-copilot|Codex/Copilot measurements]] and their committed evidence establish real continuation through the existing Codex daemon and synthetic-provider Copilot SDK behavior. They establish neither Windows support nor an installed cross-harness bridge.
 - `src/tools/job_record.rs`: `JobRecord`, `record_path`, `write_record`, `sweep_stale` supply versioned outcome records. The server remains the sole writer of job outcomes.
 - `src/tools/output_buffer.rs` references `RECORD_MAX_AGE` for stale-record cleanup. A delivery receipt must remain distinct from a job outcome and from the continued availability of its output buffer.
 - In the sibling `claude-plugins` repository, `codescout-companion/hooks/wake-on-job-end.mjs` imports Node filesystem/path modules and `readInput`/`stateHome` from `hooks/lib.mjs`. Its `main` uses `CLAUDE_PROJECT_DIR`, skips `agent_id`, normalizes spawn/re-arm input, invokes `watch`, and emits stderr with exit 2. `watch` calls `claimDelivery`, which creates a `.delivered` marker before the host consumes the wake. These are verified coupling points, not proof of acknowledged delivery.

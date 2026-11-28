@@ -70,7 +70,7 @@ SHA after cherry-pick** (Standard Ship Sequence).
 - New `ArtifactVectorStore` trait (`src/librarian/artifact_store.rs`) with two
   impls — `QdrantArtifactStore` (default) and `SqliteVecArtifactStore` (the
   retained escape hatch, delegating to `write_embeddings` to inherit its dim
-  validation + BUG-045 idempotency). QdrantWrap artifact ops
+  validation + [[2026-03-to-2026-04-tool-misbehaviors:BUG-045]] idempotency). QdrantWrap artifact ops
   (`src/retrieval/artifact.rs`) mirror the memory port.
 - Backend selection via `ArtifactBackend::resolve` — env
   `CODESCOUT_ARTIFACT_BACKEND` → `[librarian] vector_backend` → default qdrant.

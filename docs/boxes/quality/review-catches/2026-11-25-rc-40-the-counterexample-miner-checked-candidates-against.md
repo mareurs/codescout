@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-40
 **Author:** 571eb3d6
-**Bug:** 4fc5455c19f81132
+**Bug:** [[2026-09-26-codex-counterexample-cross-fold-gap]]
 **Cluster:** cluster/guard-narrower-than-its-name
 **Date:** 2026-09-26
 **Fix:** 96b52f0c (patch-id ee65c6ff9f755e52e96d05b51b2db8efada7aef8)

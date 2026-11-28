@@ -34,7 +34,7 @@ Move the existing `if __name__ == '__main__': unittest.main()` after all test de
 - The `if __name__ == "__main__": unittest.main()` guard moved below the last `TestCase`, with a comment saying why it must stay last.
 - **Observed before:** `python3 tests/test_stage2_synthetic.py` gave `Ran 16 tests ... OK`.
 - **Observed after:** the direct run gives `Ran 21 tests ... OK`, and `python3 -m pytest tests/test_stage2_synthetic.py -q` gives `21 passed`.
-- Class: IC-3, `declared-not-wired`, whose members line names this file.
+- Class: [[ic-3-declared-not-wired:IC-3]], `declared-not-wired`, whose members line names this file.
 
 **Guard added 2026-10-01** in `5605ff50f4fa46e3ebec5e00104bf9bbeeb076b7` (`tests/python_test_entry_guard.rs`), as a Rust test so that it runs in the gate, which no Python test does. It checks the mechanism (nothing at column 0 below the first entry guard) and not the count disagreement this note first named; that file's module header states what it does not reach.
 

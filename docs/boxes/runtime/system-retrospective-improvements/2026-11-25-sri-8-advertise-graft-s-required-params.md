@@ -13,7 +13,7 @@ status_since: 2026-11-25
 **Old id:** SRI-8
 **Task:** Advertise graft's required params (from_id/into_id) in the artifact schema
 **Status:** done
-**Notes:** DONE 2026-09-01, fix 6894b67d (patch-id 3cb9bc68a685c46252388dc21a3dd8d7beff9098). +393 chars surface (54,583->54,976). Bug archived as 2fbb59c9b84a0dcf, cluster/declared-not-wired
+**Notes:** DONE 2026-09-01, fix 6894b67d (patch-id 3cb9bc68a685c46252388dc21a3dd8d7beff9098). +393 chars surface (54,583->54,976). Bug archived as [[2026-09-01-graft-requires-two-params-the-schema-never-advertises]], cluster/declared-not-wired
 
 ## SRI-8 — Advertise `graft`'s required params
 
@@ -21,4 +21,4 @@ status_since: 2026-11-25
 
 **Shape:** add `from_id` / `into_id` to `input_schema` in `src/librarian/tools/artifact.rs`, action-labelled like their siblings (`src_id`/`dst_id` for `link`, `new_rel_path` for `move`).
 
-**Acceptance:** SRI-9's guard goes green on `graft` without its `required()` helper supplying the params out-of-band; a live `artifact(action="graft")` with no params errors naming both fields, and both appear in `tools/list`.
+**Acceptance:** [[2026-11-25-sri-9-action-schema-guard-required-params-must-be-advertised:SRI-9]]'s guard goes green on `graft` without its `required()` helper supplying the params out-of-band; a live `artifact(action="graft")` with no params errors naming both fields, and both appear in `tools/list`.

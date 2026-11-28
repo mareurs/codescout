@@ -78,7 +78,7 @@ which is the half a reader is told to act on first.
 **Bounded, not hypothetical, on the one population measured so far.** The finding that
 prompted this — 33 cited / 9 uncited on `docs/trackers/provenance-subsystem.md` — was checked
 by reading the occurrences rather than trusting the count: they are prose of the form
-*"(PV-3)"*, *"PV-12's labelling population"*, *"the answer on PV-12"*. All genuine citations;
+*"([[provenance-subsystem-recovered-entries:PV-3]])"*, *"[[provenance-subsystem-recovered-entries:PV-12]]'s labelling population"*, *"the answer on [[provenance-subsystem-recovered-entries:PV-12]]"*. All genuine citations;
 none is a syntax example, and none sits in inline code. **The 33 is not inflated.**
 
 Two things narrow the exposure, and both are worth knowing before anyone re-measures:

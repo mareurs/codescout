@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** Decision 1: may a process on an unlinked binary re-index? Direction 2 of the zombie-server bug, corrected — refuse BEFORE the embed pass, not at the sidecar write
 **Status:** done
 **Status note:** **done** — `22f8b8d5`, patch-id `fd2c453b…`. Hard refusal as a `RecoverableError` naming `/mcp`; `guard_stale_binary` guards both `sync_project` and `sync_worktree` ahead of the embed pass; 5 tests, wiring mutation-checked; live from the 2026-08-29 rebuild
-**Bug:** 8400845b81ff0475
+**Bug:** [[2026-08-26-zombie-servers-on-deleted-binaries-stamp-stale-config-into-shared-state]]
 **Phase:** 1
 
 ### BL-45 — Decision 1: may a process on an unlinked binary re-index?

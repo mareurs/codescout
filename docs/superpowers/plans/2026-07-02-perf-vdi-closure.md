@@ -566,7 +566,7 @@ git commit -m "feat(lsp): client_within_budget — bounded acquisition, detached
 - Test: existing symbols tests (must stay green) + one new test in the same file's test module
 
 **Interfaces:**
-- Consumes: `crate::lsp::{client_within_budget, LSP_FIRST_CALL_BUDGET}` (Task 5); existing `crate::ast::extract_symbols(path) -> Result<Vec<SymbolInfo>>` (already the BUG-054 fallback in this very function); existing `symbol_to_json` rendering pipeline (source-agnostic — operates on `Vec<SymbolInfo>` regardless of LSP or AST origin).
+- Consumes: `crate::lsp::{client_within_budget, LSP_FIRST_CALL_BUDGET}` (Task 5); existing `crate::ast::extract_symbols(path) -> Result<Vec<SymbolInfo>>` (already the [[todo-tool-misbehaviors:BUG-054]] fallback in this very function); existing `symbol_to_json` rendering pipeline (source-agnostic — operates on `Vec<SymbolInfo>` regardless of LSP or AST origin).
 - Produces: symbols overview responses gain optional `"lsp": "warming"` + `"hint"` fields when served from tree-sitter during cold start. Scope note: `symbols` **search** mode (`src/tools/symbol/symbols.rs:386/466`) is deliberately NOT budgeted here — workspace/symbol search has no AST equivalent; revisit after Task 1 telemetry shows whether it matters.
 
 - [ ] **Step 1: Glob-files loop.** Replace the `get_or_start` acquisition:
@@ -620,7 +620,7 @@ with a budgeted acquisition + AST fallback (the inner LSP rendering block is unc
             }
 ```
 
-- [ ] **Step 2: Single-file arm.** The existing code acquires `(client, lang)` via `get_lsp_client(...).await?` then runs `retry_on_mux_disconnect` → BUG-054 empty-fallback → a source-agnostic rendering pipeline. Replace ONLY the acquisition + LSP call with a budgeted `match`; the rendering below stays untouched. Current code (lines ~284-311):
+- [ ] **Step 2: Single-file arm.** The existing code acquires `(client, lang)` via `get_lsp_client(...).await?` then runs `retry_on_mux_disconnect` → [[todo-tool-misbehaviors:BUG-054]] empty-fallback → a source-agnostic rendering pipeline. Replace ONLY the acquisition + LSP call with a budgeted `match`; the rendering below stays untouched. Current code (lines ~284-311):
 
 ```rust
         let (client, lang) = get_lsp_client(
@@ -707,7 +707,7 @@ Then attach the marker at BOTH result-construction sites at the end of the singl
         }
 ```
 
-The BUG-054 empty-symbols fallback block and everything below it (caps, docstrings, overflow) stay byte-identical — both code paths feed the same `Vec<SymbolInfo>`.
+The [[todo-tool-misbehaviors:BUG-054]] empty-symbols fallback block and everything below it (caps, docstrings, overflow) stay byte-identical — both code paths feed the same `Vec<SymbolInfo>`.
 
 Behavior note (deliberate): languages with a tree-sitter grammar but NO configured LSP previously errored out of `get_lsp_client`; they now return AST symbols with the warming marker. Slightly optimistic hint, strictly more useful output — record it in the commit message.
 

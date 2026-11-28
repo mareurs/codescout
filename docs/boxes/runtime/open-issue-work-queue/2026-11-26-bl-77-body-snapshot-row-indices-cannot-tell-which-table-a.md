@@ -11,7 +11,7 @@ status_since: 2026-11-26
 ---
 
 **Old id:** BL-77
-**Bug:** 20159deb3f4d4c09
+**Bug:** [[2026-09-12-body-snapshot-row-indices-counts-rows-from-unrelated-tables]]
 **Next:** DONE — `80f033c8`, patch-id `6081b6384928dca8bd4c1362e80c4582be066feb`. `snapshot_block_range` (range-returning sibling; `snapshot_block_last_line` now projects it) + `snapshot_rows_in_declared_block`, wired at `augmentation.rs:533`, `augmentation.rs:727`, `doctor.rs:4354`. Gate: fmt 0, clippy 0, lean 0, default 0 — 5901 passed; vacuity control `librarian::` 0 lean / 1855 default against `prompts::` 103 in both. Four regression tests, each verified by an observed red. CORRECTION carried over: `augmentation.rs:724` was never the id allocator; allocation reads `body_claimed_indices` and stays wide, so the narrowing cannot touch id assignment. FOLLOW-ON, bug `the id in the fenced block below`, fixed the same day: `resync_snapshot_row`'s `bool` conflated "the body row is byte-identical to the render" with "could not check", so `snapshot_stale_note` inferred the opposite of the former from id presence and asserted it as fact. Now `SnapshotRow{Rewritten,AlreadyCurrent,Undetermined}` — and THIS WRITE is the live proof: `next` is not a rendered column, so the row cannot change, and a correct build must answer `row_already_current` with no `snapshot_stale`.
 **Phase:** 2
 **Status:** done
@@ -22,13 +22,13 @@ status_since: 2026-11-26
 
 **Valid:** conditional — `body_snapshot_row_indices` can tell a snapshot row from a row in an unrelated table
 
-Found while measuring BL-29's option 2, not by a failing check — which is the point of recording it. `body_snapshot_row_indices` runs `(?m)^\|[ \t]*[\`*\[]*{prefix}-(\d+)\b` over the **whole body**, so every pipe-anchored id counts regardless of which table it sits in. Markdown gives a table no name, and the augmentation records no snapshot-block boundary, so two tables sharing one row grammar are mutually indistinguishable.
+Found while measuring [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]]'s option 2, not by a failing check — which is the point of recording it. `body_snapshot_row_indices` runs `(?m)^\|[ \t]*[\`*\[]*{prefix}-(\d+)\b` over the **whole body**, so every pipe-anchored id counts regardless of which table it sits in. Markdown gives a table no name, and the augmentation records no snapshot-block boundary, so two tables sharing one row grammar are mutually indistinguishable.
 
-**Latent today, and the entry says so rather than claiming a catch.** On this queue: 87 row-anchored lines, 76 distinct ids, coverage 100% either way. The 11 extras (BL-1, BL-2, BL-20, BL-21, BL-22, BL-26, BL-27, BL-31, BL-33, BL-42, BL-43) sit at lines 2020–2279 in two-column prose tables. Nothing is currently misreported.
+**Latent today, and the entry says so rather than claiming a catch.** On this queue: 87 row-anchored lines, 76 distinct ids, coverage 100% either way. The 11 extras ([[2026-11-26-bl-1-json-path-add-a-segment-wildcard-arm-so-the-overflow:BL-1]], [[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]], [[2026-11-26-bl-20-params-merge-patch-wipes-entry-arrays-wholesale:BL-20]], [[2026-11-26-bl-21-edit-file-s-replace-all-and-batch-paths-write-managed:BL-21]], [[2026-11-26-bl-22-reindex-re-keys-moved-artifacts-and-cascade-deletes:BL-22]], [[2026-11-26-bl-26-get-guide-librarian-runtime-said-a-move-preserves-the:BL-26]], [[2026-11-26-bl-27-update-entry-s-entry-param-guard-only-fires-when:BL-27]], [[2026-11-26-bl-31-grep-cap-grouped-s-file-diversity-round-robin-is:BL-31]], [[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]], [[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]], [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]]) sit at lines 2020–2279 in two-column prose tables. Nothing is currently misreported.
 
 **The reachable harm is the false negative.** `snapshot_missing` is `claimed.difference(in_body)` over the union of every matching row, so rows outside the snapshot block **fill holes the block leaves**. That is verbatim the `prompt-hamsa-audit-log` failure the 2026-08-28 narrowing was written to eliminate — *"the headings filled the holes the rows left. A real lag reported as health"* — reachable again through a different door, because the input was narrowed from *headings and rows* to *rows* and never to *rows of the snapshot table*.
 
-Blocks BL-29's third option: defaulting `index_after_line` to the last snapshot row needs to know which rows are snapshot rows. The two wants share one primitive — a recorded block boundary — which is why they are sequenced together rather than fixed apart.
+Blocks [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]]'s third option: defaulting `index_after_line` to the last snapshot row needs to know which rows are snapshot rows. The two wants share one primitive — a recorded block boundary — which is why they are sequenced together rather than fixed apart.
 
 **Id that the text above mentions as dead:**
 

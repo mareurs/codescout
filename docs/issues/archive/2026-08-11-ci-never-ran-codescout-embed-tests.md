@@ -26,8 +26,8 @@ workspace (it has a `[package]` section as well as `[workspace]`), so Cargo's
 `crates/codescout-embed` has therefore never been compiled or run in CI, on any lane, on
 any OS — and nothing in that crate has ever been clippy-linted there.
 
-This is the third scope of the same defect class recorded in this repo: R-70 caught
-`#[cfg(feature = "server-stack")]` **tests** that no lane compiled, R-72 caught a whole
+This is the third scope of the same defect class recorded in this repo: [[reconnaissance-patterns-archived-entries:R-70]] caught
+`#[cfg(feature = "server-stack")]` **tests** that no lane compiled, [[reconnaissance-patterns-archived-entries:R-72]] caught a whole
 **module** behind an uncompiled feature, and this is a whole **crate**. In all three the
 symptom is identical and maximally misleading: a green suite.
 
@@ -158,5 +158,5 @@ N/A — fixed and verified on `experiments`; archived 2026-08-14.
 ## References
 
 - `docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md` — the extraction that created the crate
-- `docs/trackers/reconnaissance-patterns.md` R-70 (tests no lane compiles), R-72 (module no lane compiles)
+- `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns-archived-entries:R-70]] (tests no lane compiles), [[reconnaissance-patterns-archived-entries:R-72]] (module no lane compiles)
 - Buddy memory `tests-that-cannot-fail` — mechanism 3, "compiled by no lane"

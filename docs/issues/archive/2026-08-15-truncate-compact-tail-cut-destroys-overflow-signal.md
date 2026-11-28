@@ -127,7 +127,7 @@ Two helpers in `src/tools/format.rs` carry it:
 
 That second helper exists because of a collision worth recording. Placing the note first
 broke `grep_capped_collection_never_renders_as_a_complete_result` (a concurrent session's
-BL-2 fix, `4b77dff5`), which requires the first line to carry the `capped` marker — it is
+[[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] fix, `4b77dff5`), which requires the first line to carry the `capped` marker — it is
 the line a reader anchors on. Both requirements are real and both hold with the note
 **second**: the header keeps first place, and the note is metres from the top of a budget
 measured in kilobytes. Weakening the other guard would have been the easy, wrong move.

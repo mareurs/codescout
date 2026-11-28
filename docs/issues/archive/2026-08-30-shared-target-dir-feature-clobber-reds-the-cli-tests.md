@@ -424,7 +424,7 @@ appears instead of `unrecognized subcommand`.
 ## References
 
 - `docs/trackers/reconnaissance-patterns.md` — `R-129`, shared-checkout false reds. This bug
-  is the mechanism R-129 does not cover: every R-129 instance originates in a **source file**
+  is the mechanism [[reconnaissance-patterns:R-129]] does not cover: every [[reconnaissance-patterns:R-129]] instance originates in a **source file**
   on disk, so `git status` and "ask whose dirty file this is" can reach it. This one
   originates in a **build artifact**. The tree can be pristine and the failure still fires,
   with nothing to look at.

@@ -75,8 +75,8 @@ sessions' wall time** to land five files that no single session could commit.
 > with two paths staged, `git commit -- Q.txt` yields a temp index whose
 > `git diff --cached --name-only` is `Q.txt` alone). With one monolithic ledger every
 > session's count edit landed in that one file, so any two sessions entangled. With
-> per-class files, a session filing in IC-2 names `IC-2-*.md` and leaves every other class
-> at HEAD — so a peer's concurrent edit to IC-11 never enters the consistency check.
+> per-class files, a session filing in [[ic-2-gate-keyed-on-unobservable-event:IC-2]] names `IC-2-*.md` and leaves every other class
+> at HEAD — so a peer's concurrent edit to [[ic-11-doc-contradicted-by-code:IC-11]] never enters the consistency check.
 >
 > **Measured 2026-09-14 against the real hook, temp index over HEAD, working tree untouched:**
 >

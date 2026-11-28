@@ -62,7 +62,7 @@ should trigger each never enters this process. Neither is reachable by any amoun
 agent-agnosticism grounds, a rejection worth re-opening now that the alternative is measurably
 nothing. That is a design decision with an operator call in it, not routing work.
 
-> **Note 2026-11-04 — this paragraph predates the CAP-10 settlement.** CAP-10's Open decision 1
+> **Note 2026-11-04 — this paragraph predates the [[capability-proposals:CAP-10]] settlement.** [[capability-proposals:CAP-10]]'s Open decision 1
 > was settled on 2026-09-02: inference from the tool sequence, with the hook option kept
 > rejected because it is *not needed*, not on agent-agnosticism grounds. Its reopen condition
 > is "when a rule that matters is provably harness-only". By the table above, OP-3 is exactly
@@ -71,7 +71,7 @@ nothing. That is a design decision with an operator call in it, not routing work
 >
 > **Measured 2026-11-04 (`prompt-hamsa-audit-log:A-44`):** today's resident profile — the
 > Memory, Review Escalation and Long Tasks sections plus the OP-1+OP-6 block — does not dilute
-> OP-1 by ≥2 runs on today's model (s9 3/10, s8 4/10, s2 3/10, bare 0/10). The A-34 loss that
+> OP-1 by ≥2 runs on today's model (s9 3/10, s8 4/10, s2 3/10, bare 0/10). The [[2026-11-25-a-34-position-or-competition-decomposing-the-residual-gap-a:A-34]] loss that
 > motivated moving OP-2/OP-3 out of the profile does not reproduce.
 
 ## OP-1 — Always verify before asserting
@@ -86,7 +86,7 @@ nothing. That is a design decision with an operator call in it, not routing work
 
 **Valid:** invariant
 
-The active ingredient is an unconditional imperative that binds at every claim. A-21 measured 11 arms: b2 imperative-only scored 100.0%, beating the full paragraph at 93.3%, against 0% bare. Conditional guards gate on the doubt a planted belief suppresses, which is why the guard-shaped variants lost.
+The active ingredient is an unconditional imperative that binds at every claim. [[2026-11-25-a-21-the-active-ingredient-is-an-unconditional-imperative:A-21]] measured 11 arms: b2 imperative-only scored 100.0%, beating the full paragraph at 93.3%, against 0% bare. Conditional guards gate on the doubt a planted belief suppresses, which is why the guard-shaped variants lost.
 
 **The imperative is `b2-imperative-only.md` verbatim, and that is deliberate — corrected 2026-08-28.** It previously read *"Do not hypothesise — ALWAYS VERIFY."*: a condensation of b2 into one clause, carrying b2's `**Evidence:**` line unchanged. That is a measured number attached to a string no arm has ever scored, which is the exact failure `**Evidence:**` exists to prevent — *a law and a hunch must not read alike*. It also confounded the spec's Verification prediction 2: a sub-100% result could not have distinguished "compilation altered the rule's form" from "the condensation did".
 
@@ -291,7 +291,7 @@ covering twelve failure modes, which is not a rule but a preamble, and would for
 for each of them individually. If another specialist earns residency it gets its own `OP-N` and
 its own non-overlap argument.
 
-**Measured 2026-11-04, evidence left `unmeasured` on purpose (`prompt-hamsa-audit-log:A-46`).** With the skill installed as the ONLY skill and unprefixed, architecture prompts invoke it 38/40 with no rule, 38/40 with OP-1 alone, 40/40 with OP-1+OP-6; control prompts 0/30 in every arm. So in that harness OP-6 is redundant. Production has ~60 skills and the `buddy:` prefix, which this harness does not reproduce, so the measurement cannot decide OP-6's production value. A-44 found it does not dilute OP-1.
+**Measured 2026-11-04, evidence left `unmeasured` on purpose (`prompt-hamsa-audit-log:A-46`).** With the skill installed as the ONLY skill and unprefixed, architecture prompts invoke it 38/40 with no rule, 38/40 with OP-1 alone, 40/40 with OP-1+OP-6; control prompts 0/30 in every arm. So in that harness OP-6 is redundant. Production has ~60 skills and the `buddy:` prefix, which this harness does not reproduce, so the measurement cannot decide OP-6's production value. [[2026-11-25-a-44-re-measure-op-1-inside-today-s-resident-profile-does:A-44]] found it does not dilute OP-1.
 
 ## Template for new entries
 

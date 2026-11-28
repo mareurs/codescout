@@ -23,7 +23,7 @@
 - Hook exit codes: exit 2 only for a deliberate wake-up. Every error path exits 0. This is the companion's fail-open contract (`hooks/lib.mjs` header).
 - Test isolation (`docs/conventions/test-env-isolation.md`): no test sets a process env var. Pass the record directory in.
 - `tools/list` does not change: no `run_command` description or schema edit. The `tool_surface_under_budget` budget stays as it is. The spawn `hint` must not promise a wake-up.
-- Before marking any codescout task complete: `./scripts/gate.sh`. Commits follow `docs/conventions/shared-checkout-commit-sequence.md`. Cite the bug-fix session-log entry F-201 in the commit body of the codescout tasks.
+- Before marking any codescout task complete: `./scripts/gate.sh`. Commits follow `docs/conventions/shared-checkout-commit-sequence.md`. Cite the bug-fix session-log entry [[bug-fix-session-log:F-201]] in the commit body of the codescout tasks.
 
 ## Review Focus
 
@@ -140,7 +140,7 @@ Expected: 7 passed.
 
 - [ ] **Step 5: Commit**
 
-Message: `feat(run-command): add the background job completion record` — body cites F-201 and the spec path.
+Message: `feat(run-command): add the background job completion record` — body cites [[bug-fix-session-log:F-201]] and the spec path.
 
 ---
 
@@ -237,7 +237,7 @@ Expected: all pass, including the existing eviction tests.
 - [ ] **Step 5: Gate and commit**
 
 Run: `./scripts/gate.sh`. Expected: green. Run `./scripts/mutation-probe.sh` on `src/tools/job_record.rs` and on the `spawn_background_command` changes. Survivors are listed in the commit body or killed with a test.
-Message: `feat(run-command): background jobs write a completion record the companion can wait on`, citing F-201.
+Message: `feat(run-command): background jobs write a completion record the companion can wait on`, citing [[bug-fix-session-log:F-201]].
 
 ---
 
@@ -396,4 +396,4 @@ Follow `../claude-plugins/docs/trackers/version-bump-checklist.md`. Per the oper
 
 - [ ] **Step 5: Close the loop in codescout**
 
-Update the issue: `## Fix` names the codescout and companion commits, `## Tests added` lists the tests from Tasks 1–4, and `## Resume` says "shipped; the operator rule 'activate a Monitor' in the CLAUDE.md files is the operator's to update". Set the F-201 status to `fixed-verified` with `doc(action="update_entry", …)`. Commit per the shared-checkout sequence.
+Update the issue: `## Fix` names the codescout and companion commits, `## Tests added` lists the tests from Tasks 1–4, and `## Resume` says "shipped; the operator rule 'activate a Monitor' in the CLAUDE.md files is the operator's to update". Set the [[bug-fix-session-log:F-201]] status to `fixed-verified` with `doc(action="update_entry", …)`. Commit per the shared-checkout sequence.

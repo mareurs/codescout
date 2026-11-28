@@ -168,9 +168,9 @@ instance and being able to regress it silently again.
 Two lessons, both generalised:
 
 1. **A test that exercises only the simplest transport or deployment mode is not
-   verification of a fix whose failure mode is mode-specific** — R-86, F-49.
+   verification of a fix whose failure mode is mode-specific** — [[reconnaissance-patterns-archived-entries:R-86]], F-49.
 2. The earlier lesson still stands: `did_change_refreshes_stale_symbol_positions`
-   documented a *defect*, so rewriting it was right (R-85). Note this one bug
+   documented a *defect*, so rewriting it was right ([[reconnaissance-patterns-archived-entries:R-85]]). Note this one bug
    required both calls, in opposite directions, one commit apart — a test yielded
    to the code, then the code yielded to reality.
 ## References

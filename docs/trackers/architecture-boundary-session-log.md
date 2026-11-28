@@ -19,7 +19,7 @@ entry_high_water_W: 4
 
 ## Purpose
 
-Frictions and counterfactual wins while validating the architecture instrument. Baseline, decisions and resume state belong to [Architecture Boundary Measurement](../research/2026-09-13-architecture-boundary-measurement.md). This is a prose ledger; the librarian allocates IDs. Status vocabulary follows docs/templates/session-log.md.
+Frictions and counterfactual wins while validating the architecture instrument. Baseline, decisions and resume state belong to [[2026-09-13-architecture-boundary-measurement|Architecture Boundary Measurement]]. This is a prose ledger; the librarian allocates IDs. Status vocabulary follows docs/templates/session-log.md.
 
 ## F-1 — Raw import inspection falsified a green probe's static population
 
@@ -175,7 +175,7 @@ previous version of this file"*.
 is behind its file and when it is ahead of one, and both are reachable because the two
 writers order oppositely **on purpose**: `update` writes disk first, so a failed upsert
 leaves the row BEHIND; `create` writes catalog first and file last (`create.rs:420` then
-`:459`, BUG-058 — a failed upsert must leave no orphan file), so a partially-written file
+`:459`, [[todo-tool-misbehaviors:BUG-058]] — a failed upsert must leave no orphan file), so a partially-written file
 there leaves the row describing content that never landed, AHEAD. *"A previous version"*
 is false in exactly that case, and it is a per-row claim the predicate cannot establish.
 

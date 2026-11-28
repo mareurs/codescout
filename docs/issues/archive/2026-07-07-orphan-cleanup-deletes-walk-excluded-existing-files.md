@@ -122,5 +122,5 @@ supplemental scan) so the already-documented, already-attempted-by-users config 
 people reasonably expect it to do. Scope: separate follow-up, not done as part of this fix.
 
 ## References
-- [docs/issues/2026-07-07-reindex-reports-success-but-catalog-find-get-empty.md](2026-07-07-reindex-reports-success-but-catalog-find-get-empty.md) — the bug this root-causes, Evidence E12
+- [[2026-07-07-reindex-reports-success-but-catalog-find-get-empty|docs/issues/2026-07-07-reindex-reports-success-but-catalog-find-get-empty.md]] — the bug this root-causes, Evidence E12
 - [src/librarian/indexer.rs](../../src/librarian/indexer.rs) — the fixed orphan-cleanup logic

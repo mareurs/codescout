@@ -411,7 +411,7 @@ this host (codescout repo, 1494 artifacts, 29,144 chunk rows):**
 All 7 failures are oversized input against the embedder's hard limits — `n_ctx` 2048,
 physical batch 4096 — at 2079, 2912, 3495, 3734, 4860, 5084 and 7177 tokens. All 8 of the
 double-short artifacts are `docs/trackers/issue-clusters/IC-*.md`, whose `**Members:**`
-field is a single multi-KB line: IC-14's is 11,559 chars ≈ 2,890 tokens, consistent with
+field is a single multi-KB line: [[ic-14-guard-narrower-than-its-name:IC-14]]'s is 11,559 chars ≈ 2,890 tokens, consistent with
 the 2,912-token refusal. **The ledger's one-line-field design is therefore both a parser
 trap (`IC-14`'s own documented shape) and an embedding failure**, from one decision.
 
@@ -504,9 +504,9 @@ block is lifted, but whether Task 11 is still wanted is not this bug's call.
   `embed_queue_items:70-102`.
 - [`docs/trackers/issue-clusters.md`](../trackers/issue-clusters.md) — `IC-2`
   (`cluster/gate-keyed-on-unobservable-event`), artifact `1b5a080fe2efcb6b`. This bug is
-  a member: the proxy is the *monotone stamp* named in IC-2's own claim, and it fails
-  silently rather than loudly, which is what IC-2's `Falsified by` clause requires.
-  **Prediction worth recording:** it is the first *open* member of IC-2's
+  a member: the proxy is the *monotone stamp* named in [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s own claim, and it fails
+  silently rather than loudly, which is what [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s `Falsified by` clause requires.
+  **Prediction worth recording:** it is the first *open* member of [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s
   filesystem/repo-scoped half, whose other seven are all closed.
 - `docs/conventions/cross-machine-catalog-resume.md` — the adjacent failure mode (a
   catalog that never had vectors because it was built elsewhere). Distinct from this one:

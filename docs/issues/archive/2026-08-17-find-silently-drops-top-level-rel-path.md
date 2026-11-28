@@ -183,10 +183,10 @@ and `src/librarian/tools/update.rs:295-302`:
 ## Hypotheses tried
 
 1. **Hypothesis:** `rel_path` is a recognized `find` filter shortcut (like `kind` and
-   `status`) that is mis-comparing absolute vs displayed paths — i.e. this is U-35 again.
+   `status`) that is mis-comparing absolute vs displayed paths — i.e. this is [[codescout-usage-frictions-2026-q2:U-35]] again.
    **Test:** read `find::Args` and `merge_kind_status` at HEAD.
    **Verdict:** rejected. Only `kind` and `status` have shortcut expansion; `rel_path` has
-   no field at all, so nothing compares anything. U-35 is a genuinely different defect
+   no field at all, so nothing compares anything. [[codescout-usage-frictions-2026-q2:U-35]] is a genuinely different defect
    (`eq` vs `contains` *inside* a recognized filter).
    **Evidence link:** *The `Args` struct at HEAD*.
 
@@ -225,7 +225,7 @@ All three planned steps shipped.
 lifts it into `filter={"rel_path": {"contains": v}}`, reporting the rewrite under
 `corrections` — the `lift_top_level_param!` pattern from
 `src/librarian/tools/update.rs`, which exists because this class shipped twice on
-`update`. `contains`, not `eq` (U-35).
+`update`. `contains`, not `eq` ([[codescout-usage-frictions-2026-q2:U-35]]).
 
 Two placement details that are not incidental:
 
@@ -255,7 +255,7 @@ added*.
   page) against an expected 1.
 - `reports_the_lifted_rel_path_under_corrections` — a silent lift is the same defect in a
   new costume, so the report is asserted by name.
-- `lifted_rel_path_uses_contains_so_a_displayed_path_still_matches` — the U-35 interaction.
+- `lifted_rel_path_uses_contains_so_a_displayed_path_still_matches` — the [[codescout-usage-frictions-2026-q2:U-35]] interaction.
 - `lifted_rel_path_combines_with_an_explicit_filter` — the lift ANDs into an explicit
   filter rather than replacing it, asserted in both directions (both clauses apply; the
   `rel_path` clause actually narrows inside the AND).
@@ -301,7 +301,7 @@ artifact(action="find", filter={"rel_path": {"contains": "open-issue-work-queue"
 ```
 
 `eq` will return `0` for the path as displayed in responses — the catalog stores absolute
-paths and the relative form is a display-time transform (U-35 in
+paths and the relative form is a display-time transform ([[codescout-usage-frictions-2026-q2:U-35]] in
 `docs/trackers/codescout-usage-frictions.md`).
 
 **Detection tell, for any `find` result:** a `count` exactly equal to the default limit of
@@ -341,9 +341,9 @@ Two follow-ups this fix deliberately did **not** take on, both still open:
    worth one look for the same label-versus-prose mismatch.
 ## References
 
-- `docs/trackers/codescout-usage-frictions.md` — U-42 (this friction), U-35 (`rel_path`
+- `docs/trackers/codescout-usage-frictions.md` — [[codescout-usage-frictions-2026-q2:U-42]] (this friction), [[codescout-usage-frictions-2026-q2:U-35]] (`rel_path`
   `eq` vs `contains`).
-- `docs/trackers/reconnaissance-patterns.md` — R-104: a zero from a report is a claim
+- `docs/trackers/reconnaissance-patterns.md` — [[reconnaissance-patterns:R-104]]: a zero from a report is a claim
   about your query. This bug is the non-zero case of the same lesson.
 - Same class, archived: `docs/issues/archive/2026-07-20-artifact-update-toplevel-status-param-silently-dropped.md`,
   `docs/issues/archive/2026-07-13-artifact-create-drops-topic.md`,

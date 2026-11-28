@@ -964,7 +964,7 @@ The archetypes `failure_table`, `audit_issues`, `task_list` and `constitution` g
   that cost a real ~600-line tracker on 2026-05-25 (`doc(get,
   heading=…)` returns *a section*, but `patch={body: <section>}` *replaces
   the entire body*). See
-  [docs/architecture/augmented-artifacts.md § Body editing surfaces](docs/architecture/augmented-artifacts.md)
+  [[augmented-artifacts|docs/architecture/augmented-artifacts.md § Body editing surfaces]]
   and the live MCP guide at `src/prompts/guides/librarian.md § Body Editing
   Surfaces`. Refs `docs/issues/archive/2026-05-25-augmented-artifact-body-overwrite.md`.
 
@@ -1027,7 +1027,7 @@ The archetypes `failure_table`, `audit_issues`, `task_list` and `constitution` g
   current filesystem and LSP symbol index. Emits findings as an `audit_issues`
   tracker at `docs/trackers/doc-ref-audit.md` (auto-created). Manual cadence
   in v1; `fail_on` flag available for downstream CI integration. See
-  [docs/manual/src/concepts/audit-doc-refs.md](docs/manual/src/concepts/audit-doc-refs.md).
+  [[audit-doc-refs]].
 
 ### Changed
 
@@ -1168,10 +1168,10 @@ The archetypes `failure_table`, `audit_issues`, `task_list` and `constitution` g
   selection, raising precision.
 - `edit_code(replace)` no longer strips preceding `///` doc comments or
   `#[...]` attributes when the new body omits them. The walk-back extension
-  introduced for BUG-031 was unconditional; it now narrows back forward past
+  introduced for [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]] was unconditional; it now narrows back forward past
   decorator lines when `new_body` does not lead with one. Regression:
   `tests/symbol_lsp.rs::replace_symbol_preserves_doc_when_new_body_has_no_doc_comment`
-  and edit-eval R-08 (BUG-055).
+  and edit-eval R-08 ([[todo-tool-misbehaviors:BUG-055]]).
 - Nav-eval runner grades transient LSP `-32801 / content modified` errors as
   SilentWrong (retryable) instead of Panic; the existing retry-on-warmup loop
   now absorbs LSP reindex races.
@@ -1259,7 +1259,7 @@ The archetypes `failure_table`, `audit_issues`, `task_list` and `constitution` g
 
 ### Fixed
 
-- **UTF-8 byte-slice crash in onboarding** (BUG-026) — preference text was
+- **UTF-8 byte-slice crash in onboarding** ([[2026-03-to-2026-04-tool-misbehaviors:BUG-026]]) — preference text was
   sliced at a byte offset that could fall inside a multi-byte character, causing
   a panic. Now uses `char_indices` for safe truncation.
 - **Stale `@bg_*` refs** — background command refs that have expired now return
@@ -1284,7 +1284,7 @@ The archetypes `failure_table`, `audit_issues`, `task_list` and `constitution` g
 
 > **TL;DR:** The project was renamed from `code-explorer` to `codescout`. If you're
 > migrating, update your MCP config and any scripts that reference the old binary name.
-> [Full story and migration guide →](docs/manual/src/history.md)
+> [[history|Full story and migration guide →]]
 
 ### Breaking changes
 

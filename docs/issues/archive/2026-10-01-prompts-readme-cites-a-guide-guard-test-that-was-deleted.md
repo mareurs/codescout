@@ -67,4 +67,4 @@ N/A, fixed.
 ## References
 
 - `docs/issues/archive/2026-08-16-cap-evicted-guidance-lands-in-guides-nothing-triggers.md`, the bug whose recurrence gate this is.
-- `docs/trackers/open-issue-work-queue.md` § BL-25.
+- `docs/trackers/open-issue-work-queue.md` § [[2026-11-26-bl-25-the-byte-cap-evicts-rules-into-get-guide-topics:BL-25]].

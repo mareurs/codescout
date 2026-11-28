@@ -1215,7 +1215,7 @@ row list would red on the lean lane and pass on the default one." -- src/tools/c
 
 **Interfaces:**
 - Consumes: `PROBE_ROWS`, `Mutation` (Task 5).
-- Produces: three rows at `Mutation::Killed`; the tally published at IC-13's read surface.
+- Produces: three rows at `Mutation::Killed`; the tally published at [[ic-13-capped-result-presented-as-complete:IC-13]]'s read surface.
 
 - [ ] **Step 1: Mutate `grep`'s marker and observe the red**
 
@@ -1274,9 +1274,9 @@ Confirm `git status --short` shows **none** of the three files modified before c
 Run: `cargo test --lib print_mutation_tally -- --nocapture`
 Expected: `IC-13 probe rows: N total, 3 mutation-verified, N-3 not-yet`.
 
-- [ ] **Step 6: Publish the tally at IC-13's read surface**
+- [ ] **Step 6: Publish the tally at [[ic-13-capped-result-presented-as-complete:IC-13]]'s read surface**
 
-Through the catalog — `IC-13` declares `entry_prefix`, so a direct edit is refused, and a frontmatter edit would not reach the catalog (BL-48):
+Through the catalog — `IC-13` declares `entry_prefix`, so a direct edit is refused, and a frontmatter edit would not reach the catalog ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]):
 
 ```
 artifact(action="update", id="8a9dd5a27cd03480", patch={body_edits: [{

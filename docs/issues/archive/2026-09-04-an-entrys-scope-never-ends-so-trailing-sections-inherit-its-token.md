@@ -11,7 +11,7 @@ severity: med
 > **OWED:** written directly to disk because a peer session held the catalog write
 > lock throughout the window in which this was found (7+ minutes, every write path).
 > It therefore has **no catalog row, and its `cluster/` tag has not reached the
-> catalog** — a frontmatter tag alone does not (BL-48), so `doc(action="find")`
+> catalog** — a frontmatter tag alone does not ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]), so `doc(action="find")`
 > reports this bug unclassified until someone runs `librarian(action="reindex")` and
 > then `doc(action="update", id=…, patch={tags:["cluster/addressing-without-an-escape-hatch"]})`.
 > Delete this block once that is done.
@@ -42,8 +42,8 @@ A live `doc(action="find", semantic=…)` hit:
 }
 ```
 
-The snippet is the file's `## History` section. It is not GF-8, it is not about
-GF-8, and following `retrieve` lands the reader in GF-8 — an entry they were never
+The snippet is the file's `## History` section. It is not [[2026-08-16-iron-law-gate-firing-audit:GF-8]], it is not about
+[[2026-08-16-iron-law-gate-firing-audit:GF-8]], and following `retrieve` lands the reader in [[2026-08-16-iron-law-gate-firing-audit:GF-8]] — an entry they were never
 shown and did not match.
 
 Three consumers are affected, in increasing order of cost:
@@ -54,7 +54,7 @@ Three consumers are affected, in increasing order of cost:
   chunks (`c77fb370f61fc309`) — but it inherits this error rather than avoiding it.
 - **The embedded text.** `indexer.rs:175-180` prepends the token to a chunk that
   does not open with a heading, so `## History` is embedded as `GF-8\n\n## History`.
-  A query about GF-8 is pulled toward a section that has nothing to do with it.
+  A query about [[2026-08-16-iron-law-gate-firing-audit:GF-8]] is pulled toward a section that has nothing to do with it.
 
 ## Reproduction
 
@@ -91,7 +91,7 @@ non-entry heading DEFINE a token — `## History` has no `TOKEN — title` shape
 "does not define" is then silently treated as "does not end the previous one".
 Those are different claims and the code only implements the first.
 
-This is `cluster/addressing-without-an-escape-hatch` (IC-6) from a third side.
+This is `cluster/addressing-without-an-escape-hatch` ([[ic-6-addressing-without-an-escape-hatch:IC-6]]) from a third side.
 CLAUDE.md's § *Parsers Over a Namespace* frames the two halves as no-escape and
 no-disambiguator; the missing thing here is a **terminator**. The grammar can say
 where an entry begins and has no way to say where one ends, so an entry ends only at
@@ -146,12 +146,12 @@ why the terminator has to be level-aware rather than a constant.
 
 Four guards added, including the fence case: a guide quoting `## History` must not
 END a real entry any more than a quoted `## W-1 — x` may start one — the same escape
-IC-6 already owed on the defining side.
+[[ic-6-addressing-without-an-escape-hatch:IC-6]] already owed on the defining side.
 
 ## Tests added
 
 Added in `919da0cb`: `a_non_entry_heading_at_the_same_level_ends_the_entry` (the
-GF-8 shape reproduced), `a_deeper_heading_inside_an_entry_does_not_end_it`,
+[[2026-08-16-iron-law-gate-firing-audit:GF-8]] shape reproduced), `a_deeper_heading_inside_an_entry_does_not_end_it`,
 `a_shallower_heading_ends_a_deeper_entry`, and
 `a_heading_inside_a_fence_neither_starts_nor_ends_an_entry`.
 

@@ -408,24 +408,24 @@ per-call pin exists to prevent. The clause is not *describing* the parameter, it
 > is invisible to n-gram redundancy analysis.
 
 That blindness is not hypothetical here. This session reached the `workspace` string **by
-running exactly the n-gram analysis A-28 names as the trap**, and would have proposed the
-cut had `grep` not surfaced the audit. Recorded as a confirmation, not a catch: A-28 states
-that once `workspace` and the A-27 clauses are set aside, remaining cross-tool duplication
+running exactly the n-gram analysis [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]] names as the trap**, and would have proposed the
+cut had `grep` not surfaced the audit. Recorded as a confirmation, not a catch: [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]] states
+that once `workspace` and the [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] clauses are set aside, remaining cross-tool duplication
 is **~300 chars**. Today's independent shingle run puts 396 words inside a repeated span,
 of which the 18 `workspace` copies account for ~342 — leaving ~54 words ≈ **300 chars**.
-Same number, different instrument, derived without reading A-28 first.
+Same number, different instrument, derived without reading [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]] first.
 
 ### What survives
 
 Nothing that is an *edit*. The 204 chars of headroom could hold one more line, but
 `src/prompts/README.md` rule 1 caps hard rules at 5–8 and the slice already carries 6 Iron
-Laws plus a quickref, and this repo does not ship prompt changes without an arm (A-20–A-29
+Laws plus a quickref, and this repo does not ship prompt changes without an arm ([[2026-11-25-a-20-the-verify-before-assert-paragraph-works-93-3-vs-0-bare:A-20]]–[[2026-11-25-a-29-relocate-the-routing-clause-state-it-once-when-the:A-29]]
 are that discipline). Any residual is therefore a **new pre-registration**, which is what
 SM-4 already is. **The ~2,155–2,237 B of pinned protective prose stays pinned**, and the
 routing-vs-describing question above is the tool for judging the next candidate.
 
 **Valid:** invariant — the two refuting measurements are structural (a 204-char headroom
-against a 2,069-char payload; 0.54% shingle repetition), and A-28's verdict is a
+against a 2,069-char payload; 0.54% shingle repetition), and [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]]'s verdict is a
 pre-registered eval result, not a snapshot. Re-derive the headroom before quoting it.
 
 **Rests on:** `src/prompts/README.md` § *Surfaces* and rule 8 (`STATIC_SLICE_CHAR_BUDGET =
@@ -456,11 +456,11 @@ conclusion it was never scoped to support.
 
 ### Design — stub MCP servers, not a rendered fixture
 
-A-28 rendered the surface as text in a `CLAUDE.md` and asked the model to *name* the call.
+[[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]] rendered the surface as text in a `CLAUDE.md` and asked the model to *name* the call.
 That is sound when the unit is one sentence **inside** a description. **It is not sound
 here**, because SM-4's unit is the *structure of the tool list*, and a text rendering
 replaces "selecting from a tool list" with "reading a document about tools" — destroying
-exactly the variable. A-28 logged this as a caveat; for SM-4 it would be the whole result.
+exactly the variable. [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]] logged this as a caveat; for SM-4 it would be the whole result.
 
 `mcp_command` is supported (15 scenario files use it), so each arm gets a **stub MCP
 server** whose tools return `{"ok": true}` and whose only job is to be *selected from*:
@@ -471,7 +471,7 @@ server** whose tools return `{"ok": true}` and whose only job is to be *selected
 | **split** | N per-action tools (`doc_append_entry`, `doc_update`, …), each carrying only its own action's params | treatment |
 | **control-positive** | the `split` surface + a mandatory directive naming a wrong tool | must drive `S` to ≤ 2/10 |
 
-**There is deliberately no `control-null`.** A-28's null was "description removed" — a
+**There is deliberately no `control-null`.** [[2026-11-25-a-28-the-only-24-multiplier-on-the-surface-one-sentence-4:A-28]]'s null was "description removed" — a
 meaningful midpoint on a deletion. A *shape* comparison has no null shape, and adding an arm
 for symmetry would cost 10 runs to answer nothing. The positive control alone discharges the
 validity gate, which is what the operating guide actually requires.
@@ -595,7 +595,7 @@ list to stay complete):
 - **OP-22** — checkers must be `script:` files. An **inline** checker makes `run_arms.py`
   print *"No custom checker in any arm's scenario.yaml"* and silently skip re-scoring, the
   per-run log and the distinct-count. Cost 70 runs / $11.50. `grep -c 'script:'` before running.
-- **OP-5** — a checker without the exec bit reports a clean `0/N`, character-identical to a
+- **[[operator-rules:OP-5]]** — a checker without the exec bit reports a clean `0/N`, character-identical to a
   real floor. `chmod +x`, and mutation-test the checker **before** any arm, in two layers:
   that it runs at all, and that it splits pass / fail / absent.
 - **OP-21** — `--disallowedTools` **removes** an MCP tool rather than denying it, so a leak
@@ -606,7 +606,7 @@ list to stay complete):
   cross-bind imports and report false failures in untouched code.
 - **OP-16** — `max_cost_per_scenario` resets **per arm**, so the real ceiling is n× the
   number of arms; the suite total is unguarded.
-- **OP-11 / OP-3 / OP-2** — a spend-limited subscription returns a clean `0/N` on every arm
+- **OP-11 / [[operator-rules:OP-3]] / [[operator-rules:OP-2]]** — a spend-limited subscription returns a clean `0/N` on every arm
   and reads as a tie; `pass_threshold` defaults to 1.0; `1/1 passed` is the *scenario* count.
   Read the rate from `run_arms.py`, never the PASS verdict.
 

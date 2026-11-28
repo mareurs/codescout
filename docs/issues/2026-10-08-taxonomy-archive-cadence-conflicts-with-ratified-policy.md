@@ -68,5 +68,5 @@ Read the amended policy before choosing a destination; reuse the existing compan
 Compare the taxonomy's Archive cadence section with the amended policy and reconcile their entry-level destination rules.
 
 ## References
-- [Taxonomy](../TAXONOMY.md)
-- [Archive cadence policy](../trackers/archive/archive-cadence-policy-2026-11-24.md)
+- [[taxonomy|Taxonomy]]
+- [[archive-cadence-policy-2026-11-24|Archive cadence policy]]

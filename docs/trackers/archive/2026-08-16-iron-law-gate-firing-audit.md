@@ -30,18 +30,18 @@ expects_augmentation: docs/augmentations/docs-trackers-2026-08-16-iron-law-gate-
 One empirical pass over **codescout's own** `.codescout/usage.db`, asking a question the
 2026-08-15 TU-N investigation did not ask.
 
-**This does not contradict TU-7 — it is orthogonal to it.** TU-7 measured *recovery* and
+**This does not contradict [[2026-08-15-tool-usage-investigation:TU-7]] — it is orthogonal to it.** [[2026-08-15-tool-usage-investigation:TU-7]] measured *recovery* and
 correctly concluded `il3_pipe_to_trimmer` is a healthy guard. This pass replicates that
 result and then asks a second question:
 
-| Axis | Question | TU-7 | This audit |
+| Axis | Question | [[2026-08-15-tool-usage-investigation:TU-7]] | This audit |
 |---|---|---|---|
 | Recovery | Did the agent fix the call? | 85% recovery, 3% immediate repeat | **replicated** — 96% / 3% |
 | Learning | Did the agent learn the rule? | not measured | **47% per-session repeat** |
 | Firing correctness | *Should the gate have fired?* | not measured | **24% of IL-3 pipe refusals are self-bounded `git`** |
 
 A guard can have an excellent corrective message *and* fire on commands its own rationale
-says to allow. Those are independent properties. TU-7 established the first; this establishes
+says to allow. Those are independent properties. [[2026-08-15-tool-usage-investigation:TU-7]] established the first; this establishes
 the third.
 
 ## Findings index
@@ -60,7 +60,7 @@ the third.
 | GF-5 | Guide delivery is success-path-only — **premise was wrong**: true of `call_content`, not of the system. The assembly point in `call_tool_inner` already supports a second block on an error | high | **fixed** `ba591f12` | `src/server.rs` |
 | GF-6 | IL-1 is the sick family on the learning axis — 71% per-session repeat, 7.4 per session, worst 33 over 7 hours | med | open | `src/util/path_security.rs` |
 | GF-7 | **Negative result:** IL-4/IL-5 repeat 0% across 18 sessions. A total, file-intrinsic predicate teaches on first contact — do not "improve" these; keep as regression control | info | closed | — |
-| GF-8 | `untrusted-content` fetched 0 times in 30 days — now **declared** rather than silently missing: `PULL_ONLY_GUIDE_TOPICS` marks it *PENDING BL-25* | med | mitigated | `src/prompts/mod.rs` |
+| GF-8 | `untrusted-content` fetched 0 times in 30 days — now **declared** rather than silently missing: `PULL_ONLY_GUIDE_TOPICS` marks it *PENDING [[2026-11-26-bl-25-the-byte-cap-evicts-rules-into-get-guide-topics:BL-25]]* | med | mitigated | `src/prompts/mod.rs` |
 
 ### Reconciliation with BL-25 phase 1 (shipped mid-audit)
 
@@ -75,7 +75,7 @@ inventory and disagree on one rationale:
 > already read the pointer."*
 
 This audit measured that caller. **1 fetch in 30 days against 557 Iron-Law violations**, with
-the pointer present in *both* pull surfaces. That is A-10's failure mode — on-demand guidance
+the pointer present in *both* pull surfaces. That is [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]]'s failure mode — on-demand guidance
 is obeyed as reliably as always-visible guidance *once fetched*, and its failure is never being
 fetched — and GF-5 gives the structural reason it cannot be fetched at the one moment it is
 wanted. Recorded as a conflict, not a correction: the allowlist entry shipped **before** this
@@ -93,11 +93,19 @@ measurement existed, and the call is the user's.
 
 50% of `git`'s IL-3 refusals were self-bounded — 24% of the whole family. An **incomplete fix** of `2026-05-18-il3-overtriggers-bounded-lhs`, whose remedy created this very list. Evidence: § *IL-3 `pipe_to_trimmer` — composition*; § *Prior art — this is an incomplete fix, not a new defect*; § *Refactor data pack — IL-3*.
 
+```params-entry
+{"target":"src/util/path_security.rs:906","title":"`git` is unconditionally unbounded — 50% of its IL-3 refusals are self-bounded (24% of the family). INCOMPLETE FIX of 2026-05-18-il3-overtriggers-bounded-lhs, whose remedy created this very list. Fixed 06a53ad3"}
+```
+
 ### GF-2 — The flag-conditional mechanism already existed for `grep`/`find`; `git` never got it
 
 **Severity:** high · **Status:** fixed `06a53ad3` (as `git_output_is_bounded`) · **Target:** `src/util/path_security.rs`
 
 The fix extends an existing mechanism rather than inventing one. Evidence: § *Refactor data pack — IL-3*.
+
+```params-entry
+{"target":"src/util/path_security.rs:906","title":"The flag-conditional mechanism already exists for `grep`/`find` — `git` never got it; the fix extends, not invents. Fixed 06a53ad3 as `git_output_is_bounded`"}
+```
 
 ### GF-3 — `shell_on_source` refused paths where its own suggested remedy cannot serve
 
@@ -105,11 +113,19 @@ The fix extends an existing mechanism rather than inventing one. Evidence: § *R
 
 23% of refusals were out-of-project paths where the suggested `symbols` alternative cannot serve, plus 16% `wc` — a count, not content. Evidence: § *IL-3 `shell_on_source` — composition (110)*.
 
+```params-entry
+{"title":"`shell_on_source` refused 23% out-of-project paths where the suggested `symbols` remedy cannot serve, plus 16% `wc` (a count, not content). Fixed be4a679b + 433100bd — 43 of 111 retired"}
+```
+
 ### GF-4 — Refusals teach the CALL, not the PREDICATE
 
 **Severity:** med · **Status:** fixed `ba591f12` (`refusal_predicate`, ~150 bytes per family) · **Target:** `src/prompts/mod.rs`
 
 96% immediate compliance and 3% immediate repeat against **47% per-session repeat** — the agent stops making *that* call and keeps making calls of that shape. Efficacy remains UNMEASURED until the repeat rate is re-run. Evidence: § *The Iron-Law population*; acceptance criteria in § *Baselines — for re-measurement*.
+
+```params-entry
+{"title":"Refusals teach the CALL, not the PREDICATE: 96% immediate compliance vs 47% per-session repeat. Fixed ba591f12 — `refusal_predicate`, ~150 bytes per family. Efficacy UNMEASURED until the repeat rate is re-run"}
+```
 
 ### GF-5 — Guide delivery is success-path-only — premise wrong, finding still real
 
@@ -117,11 +133,19 @@ The fix extends an existing mechanism rather than inventing one. Evidence: § *R
 
 True of `call_content` (the `?`), false of the system: `call_tool_inner` already assembles both branches into one `CallToolResult`, so a second block on an error was always supported. Structural reason `iron-laws-detail` could not be fetched at the one moment it was wanted. Evidence: § *Guide reachability — the other end of the same finding* and its § *Resolved 2026-08-16 — `ba591f12`*.
 
+```params-entry
+{"title":"Guide delivery is success-path-only — PREMISE WRONG. True of `call_content` (the `?`), false of the system: `call_tool_inner` assembles both branches into one CallToolResult. Fixed ba591f12"}
+```
+
 ### GF-6 — IL-1 is the sick family on the learning axis
 
 **Severity:** med · **Status:** open · **Target:** `src/util/path_security.rs`
 
 71% per-session repeat, 7.4 refusals per session, worst session 33 refusals over 7 hours. The one finding here still open. Evidence: § *The Iron-Law population*; § *Baselines — for re-measurement*.
+
+```params-entry
+{"title":"IL-1 is the sick family on the learning axis — 71% per-session repeat, 7.4 per session, worst 33 refusals over 7 hours"}
+```
 
 ### GF-7 — Negative result: IL-4/IL-5 repeat 0% across 18 sessions
 
@@ -129,11 +153,20 @@ True of `call_content` (the `?`), false of the system: `call_tool_inner` already
 
 A total, file-intrinsic predicate teaches on first contact. **Do not "improve" these** — they are the regression control, and must stay at 0% after any IL-3 change. Evidence: § *The Iron-Law population*; § *Baselines — for re-measurement*.
 
+```params-entry
+{"title":"NEGATIVE RESULT: IL-4/IL-5 repeat 0% across 18 sessions — a total, file-intrinsic predicate teaches on first contact. Do not 'improve' these; keep as regression control"}
+```
+
 ### GF-8 — `untrusted-content` fetched 0 times in 30 days
 
 **Severity:** med · **Status:** mitigated · **Target:** `src/prompts/mod.rs` `PULL_ONLY_GUIDE_TOPICS`
 
-Now DECLARED rather than silently missing: the allowlist marks it *"PENDING BL-25, candidate trigger is whichever surface first admits third-party text, not identified"*. Evidence: § *Guide reachability*; § *Reconciliation with BL-25 phase 1*, which also records the one rationale this audit and the allowlist disagree on.
+Now DECLARED rather than silently missing: the allowlist marks it *"PENDING [[2026-11-26-bl-25-the-byte-cap-evicts-rules-into-get-guide-topics:BL-25]], candidate trigger is whichever surface first admits third-party text, not identified"*. Evidence: § *Guide reachability*; § *Reconciliation with [[2026-11-26-bl-25-the-byte-cap-evicts-rules-into-get-guide-topics:BL-25]] phase 1*, which also records the one rationale this audit and the allowlist disagree on.
+
+```params-entry
+{"target":"src/prompts/mod.rs PULL_ONLY_GUIDE_TOPICS","title":"`untrusted-content` fetched 0 times in 30 days — now DECLARED rather than silently missing: `PULL_ONLY_GUIDE_TOPICS` marks it 'PENDING BL-25, candidate trigger is whichever surface first admits third-party text, not identified'"}
+```
+
 ## Corpus
 
 Single project (codescout), avoiding the project-confounding TU-N § Method caveats records.
@@ -146,8 +179,8 @@ Single project (codescout), avoiding the project-confounding TU-N § Method cave
 | Unclassified (`err_family` empty) | **26 (2.9%)** |
 | Iron-Law violations | **557 (62% of all errors)** |
 
-**`err_family` coverage improved sharply since TU-5**, which measured 31% unclassified on the
-merged 13-project corpus. TU-5's recommendation (extend `normalize_err_family`) appears to
+**`err_family` coverage improved sharply since [[2026-08-15-tool-usage-investigation:TU-5]]**, which measured 31% unclassified on the
+merged 13-project corpus. [[2026-08-15-tool-usage-investigation:TU-5]]'s recommendation (extend `normalize_err_family`) appears to
 have landed. Rankings here describe 97% of the error population.
 
 ## The Iron-Law population
@@ -280,7 +313,7 @@ Explicit `get_guide` fetches over the same 30-day window (28 calls, 15 sessions)
 `iron-laws-detail` — the guide holding per-law gate text and exceptions — was opened **once**
 against **557 Iron-Law violations**. It is advertised in *both* pull surfaces
 (`server_instructions` and `get_guide`'s tool description) and still got one fetch, which is
-A-10's "never fetched" failure mode measured at n=557 opportunities.
+[[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]]'s "never fetched" failure mode measured at n=557 opportunities.
 
 One agent called `get_guide(topic="edit_code")` — an invalid topic. They guessed the **tool
 name**, which is a discoverability signal from someone who *was* reaching deliberately.
@@ -431,5 +464,5 @@ Prompted by a review of all ten `get_guide` topics: 4 of 10 have no push trigger
 trigger distribution is lopsided (9 of 12 push sites point at `progressive-disclosure`).
 The base-arm query — *"does the same session re-violate the same law after a refusal?"* — was
 run as a pre-registered no-ship test and came back 38–71% for four families, refuting no-ship.
-TU-7 was then read and reframed the result: recovery was already known-good, so the finding
+[[2026-08-15-tool-usage-investigation:TU-7]] was then read and reframed the result: recovery was already known-good, so the finding
 moved to firing-correctness and to the learning-vs-fixing distinction.

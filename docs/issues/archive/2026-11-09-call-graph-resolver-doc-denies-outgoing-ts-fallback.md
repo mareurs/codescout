@@ -21,7 +21,7 @@ The resolve_one_hop Strategy doc comment says Direction::Callees returns Recover
 
 ## Class fit
 
-IC-11 applies: prose denies a capability which the current implementation has gained. Unlike a tool schema mismatch, this instance is an internal Rust doc comment left behind by the existing outgoing AST fallback. The archived Phase B fallback fix describes the earlier missing capability; this report concerns the still-current contradictory comment. No class Members line is changed.
+[[ic-11-doc-contradicted-by-code:IC-11]] applies: prose denies a capability which the current implementation has gained. Unlike a tool schema mismatch, this instance is an internal Rust doc comment left behind by the existing outgoing AST fallback. The archived Phase B fallback fix describes the earlier missing capability; this report concerns the still-current contradictory comment. No class Members line is changed.
 
 ## Reproduction
 

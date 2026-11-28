@@ -72,7 +72,7 @@ All three profiles use the `sdd-misc-plugins` **directory** marketplace (`/home/
 
 That predicate excludes **sibling** windows. It does not exclude **nested** sessions. For a nested hook the chain is hook → nested claude → shell → outer codescout server → outer claude, and the outer server's slot has `ppid` = the outer claude.
 
-The predicate is a proxy for "the servers of the Claude process that ran me", which the hook can't observe directly. Nesting is exactly where the proxy and its target diverge, which puts this bug in IC-2.
+The predicate is a proxy for "the servers of the Claude process that ran me", which the hook can't observe directly. Nesting is exactly where the proxy and its target diverge, which puts this bug in [[ic-2-gate-keyed-on-unobservable-event:IC-2]].
 
 Server side: `Rendezvous::poll` sees the session change and calls `GuideLedger::rekey` (`src/tools/guide_ledger.rs:290`). Rekey forgets every topic by design, because a new session id normally means `/clear`.
 

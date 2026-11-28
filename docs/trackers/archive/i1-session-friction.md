@@ -58,14 +58,14 @@ say what to change.
 | F-2 | 2026-05-17 | low | codescout-tool | promoted-to-bug-tracker | `read_file(@buf_id, start_line=N, end_line=M)` empty when N is past midpoint (see bug-tracker.md #3) |
 | F-3 | 2026-05-17 | low | self-friction | wontfix-false-alarm | Predicted `cargo test -p codescout` would fail — actually works fine |
 | F-4 | 2026-05-17 | low | self-friction | wontfix-false-alarm | Predicted plan's `src/librarian/...` path was wrong — actually correct |
-| F-5 | 2026-05-17 | low | subagent      | fixed-verified | T-1 subagent placed cross-check test at module-level scope, not inside `mod tests` block as plan said |
-| F-6 | 2026-05-17 | low | plan-prose     | fixed-verified | T-2 Step 3 says "18 tests" but Step 1 fixture has 20 |
-| F-7 | 2026-05-17 | med  | plan-prose     | fixed-verified | T-3 title says `GatherSource::GoalChildren variant` but body adds a standalone fn, not an enum variant |
-| F-8 | 2026-05-17 | high | plan-prose     | fixed-verified | T-3's code snippet uses `cat.get(id).augmentation.archetype` — three field accesses that don't compile against actual structs |
+| F-5 | 2026-05-17 | low | subagent      | fixed-verified | [[codex-pilot-checks-2026-10-13:T-1]] subagent placed cross-check test at module-level scope, not inside `mod tests` block as plan said |
+| F-6 | 2026-05-17 | low | plan-prose     | fixed-verified | [[codex-pilot-checks-2026-10-13:T-2]] Step 3 says "18 tests" but Step 1 fixture has 20 |
+| F-7 | 2026-05-17 | med  | plan-prose     | fixed-verified | [[codex-pilot-checks-2026-10-13:T-3]] title says `GatherSource::GoalChildren variant` but body adds a standalone fn, not an enum variant |
+| F-8 | 2026-05-17 | high | plan-prose     | fixed-verified | [[codex-pilot-checks-2026-10-13:T-3]]'s code snippet uses `cat.get(id).augmentation.archetype` — three field accesses that don't compile against actual structs |
 | F-9 | 2026-05-17 | med  | architectural | mitigated | Augmentation prompt stored per-artifact at creation; `archetype_goal().prompt_template` edits don't propagate to existing trackers without explicit re-augment |
 | F-10 | 2026-05-17 | high | rust-serde    | mitigated | Serde `flatten + default` doesn't handle missing internally-tagged discriminator — custom `Deserialize` impl required |
 | F-11 | 2026-05-17 | med  | codescout-tool | promoted-to-bug-tracker | `grep` on `@tool_*` buffer false-negatives on a string present in the buffer (see bug-tracker.md #4) |
-| F-12 | 2026-05-17 | low  | plan-prose   | mitigated | T-12 plan payload sketch omitted required `note.text` field; event_create rejects silently if `let _ = ...await` swallows the error |
+| F-12 | 2026-05-17 | low  | plan-prose   | mitigated | [[codex-pilot-checks-2026-10-13:T-12]] plan payload sketch omitted required `note.text` field; event_create rejects silently if `let _ = ...await` swallows the error |
 | F-13 | 2026-05-17 | high | multi-agent  | mitigated | `git reset --soft HEAD~1` on stale HEAD during concurrent work blew away parallel agent's T-13 commit; recovered via reflog SHA |
 | F-14 | 2026-05-17 | med  | multi-agent  | mitigated | F-N namespace shared across concurrent sessions — parallel session's W-6 references "F-11" but their friction was renumbered to F-12 after mine landed first |
 | F-15 | 2026-05-17 | high | codescout-tool | mitigated | `artifact_augment` schema description says `params` is "gather config"; actually it's the data params — calling `merge=false, params={}` wiped live tracker state (acceptance_signals, children, criterion, progress_log) |
@@ -76,25 +76,25 @@ say what to change.
 
 | ID | Date | Impact | Title |
 |----|------|-------:|-------|
-| W-1 | 2026-05-17 | high   | Friction tracker forced externalization of T-3 plan-shape errors *before* subagent dispatch — F-8 caught by reading code, not by failing tests |
-| W-2 | 2026-05-17 | med    | F-5 lesson absorbed into T-2 subagent prompt; T-2 ran first-try clean (test placement correct) |
-| W-3 | 2026-05-17 | high   | Inline-vs-subagent decision made per-task (not per-skill-default) — T-3 inline saved ~25 min and eliminated re-dispatch risk |
+| W-1 | 2026-05-17 | high   | Friction tracker forced externalization of [[codex-pilot-checks-2026-10-13:T-3]] plan-shape errors *before* subagent dispatch — F-8 caught by reading code, not by failing tests |
+| W-2 | 2026-05-17 | med    | F-5 lesson absorbed into [[codex-pilot-checks-2026-10-13:T-2]] subagent prompt; [[codex-pilot-checks-2026-10-13:T-2]] ran first-try clean (test placement correct) |
+| W-3 | 2026-05-17 | high   | Inline-vs-subagent decision made per-task (not per-skill-default) — [[codex-pilot-checks-2026-10-13:T-3]] inline saved ~25 min and eliminated re-dispatch risk |
 | W-4 | 2026-05-17 | high   | Attempting end-to-end verification (live gather) caught release-binary deployment gap *before* declaring Phase 1 "shipped" — MCP runs release, dev builds invisible to live tools |
-| W-5 | 2026-05-17 | high   | Post-MCP-reload gather returned populated `deterministic_child_statuses` array (3/3 children deterministic) + new "3 items gathered from..." hint — DF-1 empirically verified, not just structurally fixed |
-| W-6 | 2026-05-17 | high   | Integration test for T-12 immediately caught F-12 (silent failure from swallowed event_create error) — `let _ = ...await` is dangerous without the test sandwiching it |
+| W-5 | 2026-05-17 | high   | Post-MCP-reload gather returned populated `deterministic_child_statuses` array (3/3 children deterministic) + new "3 items gathered from..." hint — [[goal-tracker-dogfood-log:DF-1]] empirically verified, not just structurally fixed |
+| W-6 | 2026-05-17 | high   | Integration test for [[codex-pilot-checks-2026-10-13:T-12]] immediately caught F-12 (silent failure from swallowed event_create error) — `let _ = ...await` is dangerous without the test sandwiching it |
 | W-7 | 2026-05-17 | high   | Reflog scouted via `git reflog -10` after destructive op; T-13 commit blown away by stale `HEAD~1` reset was recovered by quoting the SHA directly, not relative ref |
-| W-8 | 2026-05-17 | high   | Single `artifact_refresh(action="gather")` call simultaneously verified T-3 (deterministic_child_statuses populated) + T-9 (refresh_meta with real delta `C-3 in-progress→done`) + DF-1 fix (context no longer `{}`) — multi-feature smoke test in one probe |
-| W-9 | 2026-05-17 | high   | T-12 gate_check note event payload matched amendment D11 spec byte-for-byte at first live observation — `tag/gate_passed/text/evidence/refresh_at` all present and shaped correctly without iteration |
+| W-8 | 2026-05-17 | high   | Single `artifact_refresh(action="gather")` call simultaneously verified [[codex-pilot-checks-2026-10-13:T-3]] (deterministic_child_statuses populated) + [[codex-pilot-checks-2026-10-13:T-9]] (refresh_meta with real delta `C-3 in-progress→done`) + [[goal-tracker-dogfood-log:DF-1]] fix (context no longer `{}`) — multi-feature smoke test in one probe |
+| W-9 | 2026-05-17 | high   | [[codex-pilot-checks-2026-10-13:T-12]] gate_check note event payload matched amendment D11 spec byte-for-byte at first live observation — `tag/gate_passed/text/evidence/refresh_at` all present and shaped correctly without iteration |
 | W-10 | 2026-05-17 | high | F-15 muscle-memory drove scouting `augmentation::upsert` SQL before re-augmenting L1 with new prompt — surfaced both the surgical part (`created_at` / `last_refreshed_at` / `refresh_count` preserved by `ON CONFLICT DO UPDATE`) and the destructive part (`render_template` / `params_schema` / `append_mode` / `history_cap` overwritten, logged as F-16) |
 | W-11 | 2026-05-17 | high | Matrix test (synthetic, 9 branches + leak guard) + live probe against the real codescout binary both passed before declaring S-4 closed — belt-and-suspenders coverage; synthetic verified branch logic, live probe confirmed CLI returns the exact JSON shape the jq filter expects (`payload.tag/gate_passed/text`) under the hook's `2>/dev/null` stderr strip |
 
 ## W-1 — F-8 caught before subagent dispatch via mandatory "log the friction first" discipline
 
-**Observed:** 2026-05-17, T-3 reconnaissance.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-3]] reconnaissance.
 
 **What happened:**
 Per the workflow ("watch for friction or misses"), I scouted the actual struct
-shapes for `ArtifactRow`/`AugmentationRow` before crafting the T-3 subagent
+shapes for `ArtifactRow`/`AugmentationRow` before crafting the [[codex-pilot-checks-2026-10-13:T-3]] subagent
 prompt. That scouting surfaced **three compile-breaking errors in the plan's
 code snippet** — `cat.get(id).augmentation.archetype` chains through fields
 that don't exist on any of the three real structs.
@@ -129,23 +129,23 @@ material for the inline implementation.
 
 ## W-2 — Plan-lesson absorbed into next subagent prompt; pattern recurrence prevented
 
-**Observed:** 2026-05-17, T-2 dispatch.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-2]] dispatch.
 
 **What happened:**
-T-1's subagent (F-5) placed the new cross-check test at module-level scope,
+[[codex-pilot-checks-2026-10-13:T-1]]'s subagent (F-5) placed the new cross-check test at module-level scope,
 not inside the existing `mod tests` block. Plan said "In tests module" but
-didn't anchor with explicit symbol insertion target. T-2's prompt was
+didn't anchor with explicit symbol insertion target. [[codex-pilot-checks-2026-10-13:T-2]]'s prompt was
 amended with a "F-5 lesson" paragraph explicitly telling the subagent
 "put the unit tests inside the `#[cfg(test)] mod tests { ... }` block exactly
 as written in the plan. Don't promote, don't split."
 
 **Counterfactual:**
-Without the F-5 entry to refer to, the T-2 prompt would have been a copy of
-the T-1 prompt with the same "In tests module" vague phrasing. T-2's
+Without the F-5 entry to refer to, the [[codex-pilot-checks-2026-10-13:T-2]] prompt would have been a copy of
+the [[codex-pilot-checks-2026-10-13:T-1]] prompt with the same "In tests module" vague phrasing. [[codex-pilot-checks-2026-10-13:T-2]]'s
 subagent would likely have repeated the same placement choice.
 
 **What we observed:**
-T-2 subagent placed all 20 tests inside `mod tests` as instructed.
+[[codex-pilot-checks-2026-10-13:T-2]] subagent placed all 20 tests inside `mod tests` as instructed.
 First-try clean. No re-dispatch needed.
 
 **Pattern to keep:**
@@ -156,7 +156,7 @@ First-try clean. No re-dispatch needed.
 - Frictions become prompt material. The log isn't just documentation — it's
   active load for prompt engineering across the session.
 
-**Status:** validated; reuse for T-4, T-5 prompts.
+**Status:** validated; reuse for [[codex-pilot-checks-2026-10-13:T-4]], [[codex-pilot-checks-2026-10-13:T-5]] prompts.
 
 ---
 
@@ -164,11 +164,11 @@ First-try clean. No re-dispatch needed.
 
 ## W-3 — Inline implementation chosen for T-3 paid off: clean first-compile, all tests green
 
-**Observed:** 2026-05-17, T-3 implementation.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-3]] implementation.
 
 **What happened:**
 After F-8 caught the plan's compile-breaking code, I had a choice: rewrite the
-plan and dispatch a subagent on the corrected text, or implement T-3 inline.
+plan and dispatch a subagent on the corrected text, or implement [[codex-pilot-checks-2026-10-13:T-3]] inline.
 I asked the user (AskUserQuestion) and they chose inline. The result:
 
 - Function compiled clean on first `cargo build` (4s)
@@ -203,14 +203,14 @@ my own next edit, not a subagent re-run.
 - Reconnaissance already happened — the data shapes are loaded into the
   controller's context, throwing them out to a subagent costs re-discovery
 - The task is on the critical path (Phase 1 architectural pivot) and downstream
-  tasks (T-4, T-5) depend on it being right
+  tasks ([[codex-pilot-checks-2026-10-13:T-4]], [[codex-pilot-checks-2026-10-13:T-5]]) depend on it being right
 
 **When subagent dispatch wins:**
 - Plan is reliable; cognitive cost is in execution not design
 - Task is mechanical (boilerplate / fixture / config edit)
 - Cost of mistake is bounded (test fails locally, retry cheap)
 - Controller's context bandwidth is more valuable than the agent dispatch cost
-- T-1, T-2, T-13 were good subagent candidates; T-3 wasn't
+- [[codex-pilot-checks-2026-10-13:T-1]], [[codex-pilot-checks-2026-10-13:T-2]], T-13 were good subagent candidates; [[codex-pilot-checks-2026-10-13:T-3]] wasn't
 
 **Pattern to keep:**
 Make the inline-vs-subagent call **per task**, anchored to plan quality + task
@@ -218,8 +218,8 @@ shape, not by default. The skill says "fresh subagent per task" but skill
 principles aren't iron law when the task is the architectural pivot and the
 plan has fictional code.
 
-**Status:** validated as a heuristic. T-4 and T-5 should be subagent
-candidates again (T-4 is prompt-text replacement, T-5 is a test addition).
+**Status:** validated as a heuristic. [[codex-pilot-checks-2026-10-13:T-4]] and [[codex-pilot-checks-2026-10-13:T-5]] should be subagent
+candidates again ([[codex-pilot-checks-2026-10-13:T-4]] is prompt-text replacement, [[codex-pilot-checks-2026-10-13:T-5]] is a test addition).
 
 ---
 
@@ -231,7 +231,7 @@ candidates again (T-4 is prompt-text replacement, T-5 is a test addition).
 **What happened:**
 After Phase 1 landed (all 5 commits, 424 tests pass), I called
 `mcp__codescout__artifact_refresh(action=gather, id=d2cd00fc837e53f2)` on
-the live L1 goal-tracker to confirm DF-1 was empirically resolved. The
+the live L1 goal-tracker to confirm [[goal-tracker-dogfood-log:DF-1]] was empirically resolved. The
 response showed:
 - The OLD pre-T-4 prompt (7-clause rule 1, not 1a/1b/1c)
 - `context: {}` — still empty
@@ -283,7 +283,7 @@ The dev tests prove correctness; live MCP needs release binary + reload.
 "hints": ["3 items gathered from deterministic_child_statuses"]
 ```
 
-Compared to DF-6 pre-fix baseline (`context: {}`, `hints: []`), this is
+Compared to [[goal-tracker-dogfood-log:DF-6]] pre-fix baseline (`context: {}`, `hints: []`), this is
 the predicted post-fix shape. **All three children resolve deterministically
 via the Rust kernel.** The hints array surfaces the count.
 
@@ -294,9 +294,9 @@ reads the old prompt — but the new context key still populates. Half-fix
 is empirically visible; full fix needs the L1's prompt re-augmented.
 
 **Closing the dogfood loop:**
-DF-1's status flipped through three stages:
+[[goal-tracker-dogfood-log:DF-1]]'s status flipped through three stages:
 1. **Observed** 2026-05-17 — `context: {}` at goal creation
-2. **Structurally fixed** by commit c968391a (T-3 wiring + 6 tests)
+2. **Structurally fixed** by commit c968391a ([[codex-pilot-checks-2026-10-13:T-3]] wiring + 6 tests)
 3. **Empirically verified** by this gather call after MCP reload
 
 The eval signal is real: pre/post-fix diff of the gather response is
@@ -309,7 +309,7 @@ quantifiable and reproducible. The friction tracker's purpose paid off.
   cycle.
 
 **Status:** validated; archive when Phase 4 wraps and the audit issue
-linked to DF-1 (if any) gets marked fixed.
+linked to [[goal-tracker-dogfood-log:DF-1]] (if any) gets marked fixed.
 
 **Independent confirming run (2026-05-17, continuation session after
 compaction):** Re-ran `artifact_refresh(gather)` on the same L1 after a
@@ -348,9 +348,9 @@ cleanly.
 **When:** Live verification of T-9..T-13 post-MCP-reload.
 
 **Pattern:** Call `artifact_refresh(action="gather", id=L1_goal_id)` once. In one response payload, read:
-- `context.deterministic_child_statuses` → confirms T-3 (Yak's gather-time child resolution) is wired
-- `context.refresh_meta` → confirms T-9 (Rust-owned refresh metadata) is computed and surfaced
-- `context` is non-empty object (not `{}`) → confirms DF-1 (the original "gather returns empty context" bug) is fixed end-to-end
+- `context.deterministic_child_statuses` → confirms [[codex-pilot-checks-2026-10-13:T-3]] (Yak's gather-time child resolution) is wired
+- `context.refresh_meta` → confirms [[codex-pilot-checks-2026-10-13:T-9]] (Rust-owned refresh metadata) is computed and surfaced
+- `context` is non-empty object (not `{}`) → confirms [[goal-tracker-dogfood-log:DF-1]] (the original "gather returns empty context" bug) is fixed end-to-end
 
 **Counterfactual:** Without this realization, would have written three separate verification probes (one per feature) and burned ~3× the round-trips. The gather endpoint is the natural integration point — every goal-tracker injection feature lands in `context`, so one call exposes all of them. Bonus: revealed F-15 (params wipe) by surfacing the absent params — which is *not* what the verification was looking for, but the smoke-test surface area caught it anyway.
 
@@ -369,7 +369,7 @@ cleanly.
 
 **When:** T-10/T-12 live verification (gate-pass path).
 
-**Pattern:** Amendment D11 (`docs/superpowers/specs/2026-05-17-goal-tracker-amendment.md`) specified the exact gate_check note event shape: `{kind: "note", payload: {tag: "gate_check", gate_passed: bool, text: string, evidence: {children_count, children_done, signal_count_total, signal_count_met}, refresh_at: iso8601}}`. The T-12 implementer subagent (and the controller's fix in `augment.rs::ArtifactAugment::call`) had to derive the JSON shape from the amendment doc + the integration test sketch.
+**Pattern:** Amendment D11 (`docs/superpowers/specs/2026-05-17-goal-tracker-amendment.md`) specified the exact gate_check note event shape: `{kind: "note", payload: {tag: "gate_check", gate_passed: bool, text: string, evidence: {children_count, children_done, signal_count_total, signal_count_met}, refresh_at: iso8601}}`. The [[codex-pilot-checks-2026-10-13:T-12]] implementer subagent (and the controller's fix in `augment.rs::ArtifactAugment::call`) had to derive the JSON shape from the amendment doc + the integration test sketch.
 
 **Counterfactual:** Spec-impl drift is the most expensive late-binding bug in goal-tracker. If the payload had been missing a field or used a different key (`passed` vs `gate_passed`, or omitted `refresh_at`), no integration test would have flagged it — the note event just gets stored as-is, and consumers reading the timeline would silently get wrong/missing data. Catching this at first observation (not at "weeks-later consumer breakage") is high-impact.
 
@@ -384,7 +384,7 @@ cleanly.
 
 ## W-10 — F-15 muscle-memory drove scouting `augmentation::upsert` before re-augmenting L1 with new prompt
 
-**When:** H-8 close. After editing `archetype_goal().prompt_template` in source, the existing L1 dogfood goal `d2cd00fc837e53f2` carried the OLD frozen prompt in its augmentation row. Closing H-8 fully required a `merge=false` re-augment of L1 — the exact tool call F-15 had previously weaponized to wipe live data.
+**When:** [[codescout-usage-hookify:H-8]] close. After editing `archetype_goal().prompt_template` in source, the existing L1 dogfood goal `d2cd00fc837e53f2` carried the OLD frozen prompt in its augmentation row. Closing [[codescout-usage-hookify:H-8]] fully required a `merge=false` re-augment of L1 — the exact tool call F-15 had previously weaponized to wipe live data.
 
 **Pattern:** Before issuing the merge=false call, read `augmentation::upsert` directly (`symbols(name="upsert", include_body=true)` on `src/librarian/catalog/augmentation.rs`). The body revealed two coexisting truths in the same SQL statement:
 
@@ -408,14 +408,14 @@ ON CONFLICT(artifact_id) DO UPDATE SET
 
 For L1 specifically those four fields were already null/false, so the call was safe. But the discovery itself is the win: scout caught a future F-15 footprint that the post-F-15 schema description doesn't surface.
 
-**Counterfactual:** Without scouting the upsert, I'd have either (a) skipped re-augmenting L1 entirely ("closing H-8 for new instances is enough") — leaving the dogfood goal carrying the broken old prompt and H-8 still effectively unresolved for the instance the audit had named, or (b) blind-fired the merge=false call and gambled. Path (a) accepts partial close; path (b) is F-15 redux on a goal with refresh_count > 0.
+**Counterfactual:** Without scouting the upsert, I'd have either (a) skipped re-augmenting L1 entirely ("closing [[codescout-usage-hookify:H-8]] for new instances is enough") — leaving the dogfood goal carrying the broken old prompt and [[codescout-usage-hookify:H-8]] still effectively unresolved for the instance the audit had named, or (b) blind-fired the merge=false call and gambled. Path (a) accepts partial close; path (b) is F-15 redux on a goal with refresh_count > 0.
 
 **Confirming data points:**
 1. The upsert SQL was readable in one `symbols(...)` call and explained the semantic in 30 lines — the same body the `upsert_preserves_refresh_count_on_update` test pins.
 2. F-16 came from the same scout pass — one read produced both a win and a finding.
 3. Verification after the call: `artifact(get, id=d2cd00fc837e53f2, full=true)` showed the new prompt landed AND all 4 acceptance_signals + 3 children + 2 progress_log entries intact.
 
-**Impact:** high — if H-8's close had skipped L1 re-augment, the dogfood would have invisibly continued producing the broken behavior the audit had logged, and the "fixed" status on H-8 would have been a lie for the instance that mattered.
+**Impact:** high — if [[codescout-usage-hookify:H-8]]'s close had skipped L1 re-augment, the dogfood would have invisibly continued producing the broken behavior the audit had logged, and the "fixed" status on [[codescout-usage-hookify:H-8]] would have been a lie for the instance that mattered.
 
 **Promote-when:** never a single rule — the lesson is meta: **`merge=false` augment is partly surgical, partly destructive; read the upsert before each new call shape, not just the schema doc.** Belongs in the same future doc that captures F-15's lesson about reading the schema before calling.
 ## W-11 — Matrix test + live probe together verified S-4 close before commit
@@ -436,7 +436,7 @@ For L1 specifically those four fields were already null/false, so the call was s
 **Promote-when:** after a second case where a synthetic test would have shipped a bug a live probe caught (or vice-versa), promote to a project rule: "two-stage verification — synthetic for branch coverage, live probe for shape coverage — before any hook or shell-pipeline ships".
 ## F-2 — `read_file(@buf_id, start_line=N, end_line=M)` empty when N is past midpoint
 
-**Observed:** 2026-05-17, T-1 prep. After hitting F-1, fell back to
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-1]] prep. After hitting F-1, fell back to
 `read_file(path=@buf_id, start_line=35, end_line=76)`.
 
 **Steps:**
@@ -468,7 +468,7 @@ remaining-after-N — not total.
 
 ## F-3 — Plan's `cargo test -p codescout` invocation didn't match crate layout
 
-**Observed:** 2026-05-17, T-1 execution by haiku subagent.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-1]] execution by haiku subagent.
 
 **Predicted symptom:** Plan text says `cargo test -p codescout --lib ...`
 and the workspace `Cargo.toml` lists `members = [".", "crates/codescout-embed"]`
@@ -492,7 +492,7 @@ specifier. The plan was correct; my prediction was wrong.
 friction predictions need evidence, not assumptions.
 ## F-4 — Plan referenced `src/librarian/...` paths; codescout reports `source: lib:librarian_mcp`
 
-**Observed:** 2026-05-17, T-1 prep.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-1]] prep.
 
 **Predicted symptom:** Plan path `src/librarian/tools/tracker_design.rs`
 contradicted codescout's response carrying `"source": "lib:librarian_mcp"`.
@@ -522,7 +522,7 @@ indexing metadata, not as a path hint. Confirm path with `tree` or `find`.
 `source: lib:X` is a known confusion point worth surfacing in tool docs.
 ## F-5 — T-1 subagent placed cross-check test at module-level scope, not inside `mod tests`
 
-**Observed:** 2026-05-17, T-1 post-execution review. Cargo test filter
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-1]] post-execution review. Cargo test filter
 `librarian::tools::tracker_design::tests` returned 6 tests, not the
 expected 7. Hunting found `archetype_goal_prompt_contains_all_rule_1_constants`
 at file lines 531-554, *outside* `mod tests` (which spans 558-761).
@@ -571,7 +571,7 @@ Pin this for the eventual plan-prose corrections commit.
 
 ## F-6 — Plan Task 2 Step 3 says "all 18 tests pass" but Step 1 fixture has 20 tests
 
-**Observed:** 2026-05-17, T-2 verification.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-2]] verification.
 
 **Plan text:**
 - Step 1 fixture defines 20 `#[test]` functions (counted by hand and via codescout `symbols`)
@@ -601,7 +601,7 @@ estimate). Subagent silently accepted the higher count.
 
 ## F-7 — T-3 plan title says `GatherSource::GoalChildren variant` but body adds a standalone fn
 
-**Observed:** 2026-05-17, T-3 reconnaissance.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-3]] reconnaissance.
 
 **Plan text:**
 - Section title: `### Task 3: GatherSource::GoalChildren variant + dispatch`
@@ -634,7 +634,7 @@ function approach is sound.
 
 ## F-8 — T-3 plan code snippet uses `cat.get(id).augmentation.archetype` — wrong on three counts
 
-**Observed:** 2026-05-17, T-3 reconnaissance. Verified actual struct shapes via codescout `symbols(name=..., include_body=true)`.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-3]] reconnaissance. Verified actual struct shapes via codescout `symbols(name=..., include_body=true)`.
 
 **Plan code:**
 ```rust
@@ -707,7 +707,7 @@ let status = child_status_pure(archetype, &params);
 **Symptom:** Phase 1 commits landed. Release binary rebuilt. MCP reloaded.
 Re-ran `artifact_refresh(action=gather, id=L1)` expecting new 1a/1b/1c prompt.
 Got: **OLD pre-T-4 prompt** (7-clause rule 1) in the response, even though
-`context.deterministic_child_statuses` now populates correctly (the T-3
+`context.deterministic_child_statuses` now populates correctly (the [[codex-pilot-checks-2026-10-13:T-3]]
 half of the fix is live).
 
 **Root cause:** `artifact_augment(id, prompt=...)` writes the prompt string
@@ -721,7 +721,7 @@ prompt.
 **Impact:** Live verification of prompt changes for an existing goal-tracker
 requires explicit re-augmentation (`artifact_augment(id, merge=false,
 prompt=<new from tracker_design output>)`). Without that step:
-- The pipeline correctly injects deterministic_child_statuses (T-3)
+- The pipeline correctly injects deterministic_child_statuses ([[codex-pilot-checks-2026-10-13:T-3]])
 - But the LLM reads the OLD prompt and doesn't know to consult that context
 - Net effect: the new context key is invisible to the LLM through the
   old prompt's rule 1 phrasing
@@ -740,13 +740,13 @@ prompt=<new from tracker_design output>)`). Without that step:
 post-Phase-1 for the L1 goal-tracker; defer option 2/3 to a later
 architectural pass.
 
-**Status:** mitigated 2026-05-17 second session — Option 1 (manual re-augment) shipped for L1 dogfood (`d2cd00fc837e53f2`) during the H-8 close in the prior session; see W-10 for scouting evidence. The architectural concern (Options 2 and 3) is promoted out of this friction log into `docs/trackers/augmentation-prompt-template-resolution.md` (status `scoping`), with explicit Promote-when criteria for when it should graduate to an ADR + plan.
+**Status:** mitigated 2026-05-17 second session — Option 1 (manual re-augment) shipped for L1 dogfood (`d2cd00fc837e53f2`) during the [[codescout-usage-hookify:H-8]] close in the prior session; see W-10 for scouting evidence. The architectural concern (Options 2 and 3) is promoted out of this friction log into `docs/trackers/augmentation-prompt-template-resolution.md` (status `scoping`), with explicit Promote-when criteria for when it should graduate to an ADR + plan.
 
 ---
 
 ## F-10 — Serde `flatten + default` doesn't handle missing internally-tagged discriminator
 
-**Observed:** 2026-05-17, T-6 implementation.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-6]] implementation.
 
 **Symptom:** Plan code:
 ```rust
@@ -849,7 +849,7 @@ buffer-inspection tool.
 
 ## F-12 — Plan T-12 payload sketch omitted required `note.text` field; silent failure
 
-**Observed:** 2026-05-17, T-12 implementation.
+**Observed:** 2026-05-17, [[codex-pilot-checks-2026-10-13:T-12]] implementation.
 
 **Plan sketch:**
 ```rust
@@ -900,7 +900,7 @@ that caught it).
 
 **Observed:** 2026-05-17, continuation session, during attempted amend of my reconnaissance commit.
 
-**When:** Tried to surgically remove "contested" content (DF-1 status block + i1-session-friction.md additions authored by parallel session) from my own commit `8b067616`. Ran `git reset --soft HEAD~1` thinking HEAD~1 was the pre-my-commit state. By the time the command actually executed, the parallel agent had committed T-13 (`d8b38f26`) on top. **HEAD~1 was now MY commit, and HEAD itself was the parallel agent's T-13.**
+**When:** Tried to surgically remove "contested" content ([[goal-tracker-dogfood-log:DF-1]] status block + i1-session-friction.md additions authored by parallel session) from my own commit `8b067616`. Ran `git reset --soft HEAD~1` thinking HEAD~1 was the pre-my-commit state. By the time the command actually executed, the parallel agent had committed T-13 (`d8b38f26`) on top. **HEAD~1 was now MY commit, and HEAD itself was the parallel agent's T-13.**
 
 **Expected:** Reset moves HEAD back to before my commit, leaves my staged content for re-edit.
 
@@ -931,7 +931,7 @@ Recovered by `git reset --soft d8b38f26` — quoting the explicit SHA, not a rel
 
 **Observed:** 2026-05-17, continuation session, while scouting the trackers after parallel agent stopped.
 
-**When:** Cross-checking parallel agent's W-6 entry. Discovered the index row reads "Integration test for T-12 immediately caught **F-11** (silent failure from swallowed event_create error)..." — but in the current index, F-11 is *grep on `@tool_*` buffer* (mine), and F-12 is *silent failure from swallowed event_create error* (theirs).
+**When:** Cross-checking parallel agent's W-6 entry. Discovered the index row reads "Integration test for [[codex-pilot-checks-2026-10-13:T-12]] immediately caught **F-11** (silent failure from swallowed event_create error)..." — but in the current index, F-11 is *grep on `@tool_*` buffer* (mine), and F-12 is *silent failure from swallowed event_create error* (theirs).
 
 **Expected:** Cross-references in the wins index should point to the friction they actually caught.
 
@@ -943,7 +943,7 @@ Recovered by `git reset --soft d8b38f26` — quoting the explicit SHA, not a rel
 
 **Severity:** med — failure mode is silent: the broken reference reads plausibly until someone tries to follow it. Worse, the cost grows with cross-reference depth (W-N → F-N → "fixed by commit XYZ" chains break in cascade).
 
-**Status:** mitigated 2026-05-17 second session — manual editorial pass (workaround) shipped inline; the structural concern is promoted out of this friction log into `docs/trackers/multi-agent-concurrent-coordination.md` (status `scoping`), which groups F-13 + F-14 as two concretes of the "shared resource, no read-act transaction" fault line per the two-concretes-threshold Snow Lion OP-4 rule.
+**Status:** mitigated 2026-05-17 second session — manual editorial pass (workaround) shipped inline; the structural concern is promoted out of this friction log into `docs/trackers/multi-agent-concurrent-coordination.md` (status `scoping`), which groups F-13 + F-14 as two concretes of the "shared resource, no read-act transaction" fault line per the two-concretes-threshold Snow Lion [[operator-rules:OP-4]] rule.
 
 **Fix idea (sketch — earns its keep after one more recurrence per Snow Lion two-concretes rule):**
 - **Cheap fix:** session-prefixed IDs, e.g. `S1-F-1`, `S2-F-1`. Decentralized, zero infra, immediately namespaced. Cost: longer IDs, prefix lookup needed when promoting to permanent docs.
@@ -978,7 +978,7 @@ Recovered by `git reset --soft d8b38f26` — quoting the explicit SHA, not a rel
 
 ## F-16 — `artifact_augment(merge=false)` also wipes `render_template` / `params_schema` / `append_mode` / `history_cap`
 
-**When:** H-8 close. Re-augmenting L1 dogfood `d2cd00fc837e53f2` with a new prompt. Post-F-15 the schema description warns that `params` is data and full-replaces on merge=false; it doesn't warn that the sibling fields (`render_template`, `params_schema`, `append_mode`, `history_cap`) ALSO get clobbered.
+**When:** [[codescout-usage-hookify:H-8]] close. Re-augmenting L1 dogfood `d2cd00fc837e53f2` with a new prompt. Post-F-15 the schema description warns that `params` is data and full-replaces on merge=false; it doesn't warn that the sibling fields (`render_template`, `params_schema`, `append_mode`, `history_cap`) ALSO get clobbered.
 
 **Expected:** After F-15's schema description fix landed (commit `2005d9fa`), `merge=false` would only put `params` at risk; sibling fields would be preserved across re-augments.
 

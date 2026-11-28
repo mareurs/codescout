@@ -19,7 +19,7 @@ verification: full ordered gate zero; 15 SQLite, 4 ordinary CLI and 1 genuine Mi
 
 **Goal:** Rebuild every vector in one explicitly selected SQLite memory database while preserving its original records and retaining a coherent rollback backup.
 
-**Spec:** [SQLite memory vector rebuild design](../specs/2026-10-14-sqlite-memory-vector-rebuild-design.md).
+**Spec:** [[2026-10-14-sqlite-memory-vector-rebuild-design|SQLite memory vector rebuild design]].
 
 **Architecture:** Add a migration module independent of Agent/profile selection. Read raw SQL rows, embed all content through MigrationEmbedder, create a verified VACUUM INTO backup, and publish only memory_vec in one transaction after source consistency checks. CLI uses an explicit local-dir snapshot; dry-run loads no model.
 

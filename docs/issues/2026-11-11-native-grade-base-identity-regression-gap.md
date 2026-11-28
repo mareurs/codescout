@@ -55,3 +55,10 @@ None yet. Preserve the observed surviving mutant before writing its killing regr
 ## Resume
 
 Review continues on isolated copies. Parent will not change live source until that pass completes. No commit, merge or push.
+
+## Events
+
+### note — 2026-11-11T12:55:16Z — unknown
+<!-- event {"id":"01M75ATHTR3G2DM7B05RM42TTT","kind":"note","created_at_ms":1794401716056,"author":null} -->
+
+> ONE review completed. Canonical bounded correction /var/tmp/ep11-01a15/bounded-correction-v1/final/resolution.json preserves exact M01/M03/M04 hashes; all three assertion-level replays fail as expected with syntax0/no timeouts. Expanded corrected baseline216tests/29optional skips. Real replay-substitution counterexample now specifically rejects the original survivor mutation mismatch. Preliminary wrong-mock errors are retained separately and not used for admission. Final current-source verification v3 running.

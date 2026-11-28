@@ -29,7 +29,7 @@ exports it, and `.env` cannot travel. So `unwrap_or_default()` yields `""` in CI
 name locally.
 
 That divergence was **latent and harmless until `9c03b32f`** (*"feat(embed): require a model
-name, and refuse the blank one at the boundary"*, ET-3's last residual) turned a tolerated
+name, and refuse the blank one at the boundary"*, [[resume-embedding-transport-stages-1-3:ET-3]]'s last residual) turned a tolerated
 blank into a hard refusal at the constructor. From that commit on, the same test suite passes
 for every developer and fails for CI.
 

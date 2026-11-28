@@ -34,7 +34,7 @@ Later tasks acquired wrong stamps under four session IDs. After source verificat
 
 ## Related and next verification
 
-The prior fixed incident is Codescout artifact ce484db75532c7f0, docs/issues/archive/2026-11-07-hook-diagnostic-root-misattributed-effort-steering-writes.md. Its incoming-native-root fix does not prove the cause of this incident.
+The prior fixed incident is Codescout artifact [[2026-11-07-hook-diagnostic-root-misattributed-effort-steering-writes]], docs/issues/archive/2026-11-07-hook-diagnostic-root-misattributed-effort-steering-writes.md. Its incoming-native-root fix does not prove the cause of this incident.
 
 Capture only real client identity and native metadata at the running server boundary; compare to the native task and recorded row. Do not persist tool bodies, prompts or secrets. The new stock observer must keep missing/conflicting identity unknown instead of using startup/rendezvous identity.
 

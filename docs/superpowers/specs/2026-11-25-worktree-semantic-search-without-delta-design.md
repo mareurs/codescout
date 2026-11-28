@@ -4,7 +4,7 @@ Date: 2026-11-25. Size: small change. Status: awaiting approval.
 
 ## Intent and why
 
-In a linked worktree that has no delta index, `semantic_search` returns no results and a hint to run `index(action="build")`. Agents rarely run that call, so they get nothing and fall back to `grep`. Usage data (14-day window, FR-16) shows 4 of 14 calls ended this way. Most agent work in this repository happens in worktrees. The tool must answer in one call.
+In a linked worktree that has no delta index, `semantic_search` returns no results and a hint to run `index(action="build")`. Agents rarely run that call, so they get nothing and fall back to `grep`. Usage data (14-day window, [[2026-11-10-semantic-search-is-almost-unused:FR-16]]) shows 4 of 14 calls ended this way. Most agent work in this repository happens in worktrees. The tool must answer in one call.
 
 ## Goals
 

@@ -216,6 +216,6 @@ any other push, so the rung advice becomes usable as written for the first time.
 - `scripts/pre-push-foreign-session-guard.sh:121-131` — the loop and the filter
 - `tests/pre-push-foreign-session-guard.sh` — 90 assertions, all predicate, none remedy
 - `docs/RELEASE.md` § Concurrent-Work Rules — where the refspec advice is derived
-- `docs/trackers/observer-blindness.md` OB-20 — the guard's own class reference
+- `docs/trackers/observer-blindness.md` [[observer-blindness:OB-20]] — the guard's own class reference
 - `docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md` — the hazard
   the refspec advice addresses, and the reason it must not simply be deleted

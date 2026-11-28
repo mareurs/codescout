@@ -37,9 +37,9 @@ topic: embedding transport boundary
 > preamble predicted. `ET-4`'s D3 (drop the root manifest entries) is `ET-9`'s T9, priced at
 > zero crates.
 >
-> **Shipped as:** `2bd3415b` (ET-1, the invariant test), `2c6f2677` (ET-2 / Stage 1 — the whole
-> −48), `797dd023` (ET-3 Stage 2 swap, and ET-4 D2), `c24d2d60` (ET-4 D1), `6be58840` (ET-5,
-> the cross-crate connect-error contract), `9c03b32f` (ET-3's empty-`dense_model_name`
+> **Shipped as:** `2bd3415b` ([[resume-embedding-transport-stages-1-3:ET-1]], the invariant test), `2c6f2677` ([[resume-embedding-transport-stages-1-3:ET-2]] / Stage 1 — the whole
+> −48), `797dd023` ([[resume-embedding-transport-stages-1-3:ET-3]] Stage 2 swap, and [[resume-embedding-transport-stages-1-3:ET-4]] D2), `c24d2d60` ([[resume-embedding-transport-stages-1-3:ET-4]] D1), `6be58840` ([[resume-embedding-transport-stages-1-3:ET-5]],
+> the cross-crate connect-error contract), `9c03b32f` ([[resume-embedding-transport-stages-1-3:ET-3]]'s empty-`dense_model_name`
 > residual).
 
 Implements `docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`.
@@ -182,7 +182,7 @@ required-model contract is adopted (preferred) or an empty model stays legal.
 >   three top-of-file `use` lines, and `is_https_or_loopback` (which this plan wrongly
 >   asserts stays ungated — its only consumer chain is HTTP-only).
 > - **1.0 prescribes `EnvGuard` / `serial_test`** "per `docs/conventions/test-env-isolation.md`".
->   That convention **bans both crate-wide**. ET-1 avoided env mutation entirely.
+>   That convention **bans both crate-wide**. [[resume-embedding-transport-stages-1-3:ET-1]] avoided env mutation entirely.
 > - **The file split did not happen, deliberately.** The HTTP items are interleaved with
 >   ungated ones, so a split meant hand-moving ~1,300 lines. Gated in place with 15
 >   `#[cfg]` attributes; `cargo check --no-default-features` proves completeness.
@@ -375,15 +375,15 @@ degenerate results (`docs/trackers/archive/dependency-review-session-log-2026-08
 
 ## References
 
-- [ADR: embedding transport boundary](../../boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md)
+- [[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport|ADR: embedding transport boundary]]
   (`7b1e0460fce7cedd`) — the decision
 - [Dependency review session log](../trackers/archive/dependency-review-session-log-2026-08-25.md)
   (`228a7a2f4dc2378d`) — F-1, F-2, W-1, and the pre-dispatch reconnaissance
   corrections applied to Stage 1 + Stage 3 on 2026-07-25: **F-3** (high — do not
   gate `pub mod client;`), **F-4** (wire-struct inventory), **F-5**
   (crypto-provider gate vs `dep:rustls` placement), **W-2** (the scout itself)
-- `docs/trackers/reconnaissance-patterns.md` — R-43 (read-side: gating claims
-  from a grep hit), R-44 (write-side: enumerate the consumer set before
+- `docs/trackers/reconnaissance-patterns.md` — [[reconnaissance-patterns-archived-entries:R-43]] (read-side: gating claims
+  from a grep hit), [[reconnaissance-patterns:R-44]] (write-side: enumerate the consumer set before
   accepting a proposed `#[cfg]` gate)
 - `docs/plans/archive/2026-06-16-two-stack-retrieval-lite.md` — the lite/server split
   that `dense_only` implements

@@ -98,9 +98,9 @@ it predates the rebase base.
 ### 1. Hamsa row — `A-39`
 
 Ledger `docs/trackers/prompt-hamsa-audit-log.md`, artifact `59ebeebb6ed05c89`. Index is complete
-`A-1`…`A-38`; **next id is A-39.**
+`A-1`…`A-38`; **next id is [[2026-11-25-a-39-iron-laws-4-5-are-forced-by-removal-so-p-3-is:A-39]].**
 
-> An earlier copy of this document said "A-37 is absent, check before appending." That was
+> An earlier copy of this document said "[[2026-11-25-a-37-cap-10-s-practice-rule-v3-multi-turn-and-trace-scored:A-37]] is absent, check before appending." That was
 > measured against the 06:15 tip and is **false at `20bb2a47`** — `| A-37 | 2026-09-02 | CAP-10's
 > practice rule, THIRD stimulus…` is present. Plausibly the same index-row gap that hit OB-21/OB-22,
 > since repaired. Let `append_entry` allocate; do not hand-pick the id.
@@ -217,7 +217,7 @@ Session `b80a27d4-9729-40ef-8c28-ad8982df6d13` holds a copy of the companion dra
    draft carries the reproduction and the four-process measurement.
 2. `git worktree remove` has no pre-flight against pending catalog rows.
 3. `observer-blindness.md` index skips **both** `OB-21` and `OB-22` — a two-row gap; fixing only
-   one leaves the index still jumping OB-20 → OB-23 and reads as closed.
+   one leaves the index still jumping [[observer-blindness:OB-20]] → [[observer-blindness:OB-23]] and reads as closed.
 4. An `OB-22` addendum: *widening a filter while keeping the predicate leaves the fixed point intact.*
 5. `edit_code(action="replace")` destroys a symbol's doc comment when `attributes` is supplied —
    the `attributes` path (`edit_code.rs:959-981`) bypasses the two-phase preservation added by

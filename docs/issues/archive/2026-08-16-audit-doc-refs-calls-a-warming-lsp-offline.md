@@ -165,5 +165,5 @@ tally before choosing between the rename and the retry fix.
 ## References
 
 - Surfaced by the tracker-hygiene sweep 2026-08-16 (`docs/trackers/tracker-hygiene-log.md`)
-- `docs/trackers/reconnaissance-patterns.md` § R-89 — "a tool's output is evidence about the
+- `docs/trackers/reconnaissance-patterns.md` § [[reconnaissance-patterns:R-89]] — "a tool's output is evidence about the
   code only if the running build contains it"; this is its sibling for tool self-reports

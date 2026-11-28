@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `reindex_cli` is test-only and carries a broken copy of a DELETE deliberately removed for causing data loss
 **Status:** done
 **Status note:** **done** — `9f743091`, patch-id `92db5adf65b7a748`. Took (a) delete-the-block over (b) plumb-`force`: **both** `index_repo` call sites are test-only while `index_repo` is public API, so (b) was a semver break serving only tests, building a reference implementation nothing references. A comment now stands where the block was — that is the remedy, the hazard being a reader "fixing" the missing `%`. Regression test mutation-verified: **with** `%` FAILS, **without** `%` passes
-**Bug:** 6ff4394bb3b18d86
+**Bug:** [[2026-08-30-reindex-cli-carries-a-broken-copy-of-a-deliberately-removed-delete]]
 **Phase:** 3
 
 ### BL-64 — `reindex_cli` carries a broken copy of a deliberately removed DELETE

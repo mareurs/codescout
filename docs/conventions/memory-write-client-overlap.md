@@ -6,7 +6,7 @@ title: Memory writes - what a client-side guard may assume of the server
 
 # Memory writes: overlap policy for client-side guards
 
-A harness (Pi, or any other) that intercepts `memory(action="write" | "delete")` before dispatch may rely on the server for the guarantees in the first list and must not assume the second. Decision of 2026-10-16: **rely on the server; no client guard is imported** ([the Pi guard issue](../issues/2026-10-14-pi-memory-write-guard-reencodes-invalid-utf8-before-backup.md)). The server contract itself is [`memory-write-history.md`](memory-write-history.md); this page is only the line between it and a client.
+A harness (Pi, or any other) that intercepts `memory(action="write" | "delete")` before dispatch may rely on the server for the guarantees in the first list and must not assume the second. Decision of 2026-10-16: **rely on the server; no client guard is imported** ([[2026-10-14-pi-memory-write-guard-reencodes-invalid-utf8-before-backup|the Pi guard issue]]). The server contract itself is [`memory-write-history.md`](memory-write-history.md); this page is only the line between it and a client.
 
 Verified 2026-10-16 against `src/memory/write_transaction.rs`, `src/memory/guarded.rs` and `src/tools/memory/mod.rs`, and by the tests named below.
 

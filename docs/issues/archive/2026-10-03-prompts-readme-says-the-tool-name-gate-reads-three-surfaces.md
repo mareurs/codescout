@@ -105,4 +105,4 @@ Closed on 2026-10-06 by `527fafa1`. Residual follow-ups (listed, not filed):
 - `CLAUDE.md` § *Prompt Surface Consistency*, and `0d282a94` (stage 2d, the `CLAUDE.md` side)
 - `prompt-surface-compaction-session-log:F-14`
 - `docs/trackers/issue-clusters/IC-11-doc-contradicted-by-code.md` — this README already has one
-  IC-11 member, `prompts-readme-cites-a-guide-guard-test-that-was-deleted` (2026-10-01)
+  [[ic-11-doc-contradicted-by-code:IC-11]] member, `prompts-readme-cites-a-guide-guard-test-that-was-deleted` (2026-10-01)

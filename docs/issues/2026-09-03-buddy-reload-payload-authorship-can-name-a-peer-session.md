@@ -239,3 +239,7 @@ generally.
 - Peer session report: codescout session `66523284-814b-49b8-b8f8-820dc2b00be2`, PID 2363194, profile `.claude`, 2026-09-03
 - `docs/conventions/shared-checkout-commit-sequence.md` — the general discipline this instance is a specific case of (identify authorship positively, never by inference)
 - `docs/trackers/issue-clusters.md` — candidate home once classified (see Resume step 2)
+
+## Relations
+
+**Supersedes:** [[2026-08-30-buddy-compact-banner-names-a-peers-session-as-your-own]]

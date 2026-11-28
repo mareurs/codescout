@@ -9,7 +9,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**Measured 2026-11-26 on `claim-decay` (6 entries, read-only):** `codescout trackers inventory docs/trackers/claim-decay.md` reads the 6 `## DC-n` sections from the body and finds `raw_status` only for DC-2 (`check-shipped`). The params row of the same entries holds 18 fields (`decay_kind`, `surface`, `repair_trigger`, `automatable`, `found_by`, `cost`, `status`, `asserted`, `actual`, ...). DC-1 has `status: fixed-once` in params and `raw_status: null` in the body.
+**Measured 2026-11-26 on `claim-decay` (6 entries, read-only):** `codescout trackers inventory docs/trackers/claim-decay.md` reads the 6 `## DC-n` sections from the body and finds `raw_status` only for [[2026-11-25-dc-2-bug-file-citations-written-at-a-future-archive-path-the:DC-2]] (`check-shipped`). The params row of the same entries holds 18 fields (`decay_kind`, `surface`, `repair_trigger`, `automatable`, `found_by`, `cost`, `status`, `asserted`, `actual`, ...). [[2026-11-25-dc-1-server-rs-calls-tracker-conventions-10-4-kb-it-is-33-4:DC-1]] has `status: fixed-once` in params and `raw_status: null` in the body.
 
 **Consequence:** a move by `trackers apply` keeps the text and loses the typed fields and, for most entries, the status. The same holds for the other five ledgers of E7b-3 (270 entries). The move needs both sources, joined by old id.
 

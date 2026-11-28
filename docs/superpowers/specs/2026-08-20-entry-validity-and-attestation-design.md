@@ -24,13 +24,13 @@ something nobody ever does.
 are recorded in *Design decisions* below; the rest of this document is downstream of
 them.
 
-**Relationship to CAP-8 (the "gram").** CAP-8 proposes content-addressed entry
+**Relationship to [[capability-proposals:CAP-8]] (the "gram").** [[capability-proposals:CAP-8]] proposes content-addressed entry
 identity — `hash(title + description)` — and is explicitly *not* a dependency here.
 This spec attaches validity to the entry as it is addressed **today**
-(`<slug>:<local>`, shipped by the Stage-2 entry graph). If CAP-8 later replaces that
+(`<slug>:<local>`, shipped by the Stage-2 entry graph). If [[capability-proposals:CAP-8]] later replaces that
 addressing, validity travels with it unchanged, because nothing here reads the id's
-internal structure. Decoupling was decision 1: CAP-8 is a catalog-wide migration whose
-own entry says it should land after CAP-7 and that two prior questions must be settled
+internal structure. Decoupling was decision 1: [[capability-proposals:CAP-8]] is a catalog-wide migration whose
+own entry says it should land after [[capability-proposals:CAP-7]] and that two prior questions must be settled
 before any code, and blocking a small measured win behind it is the failure mode this
 project calls the rewrite trap.
 
@@ -357,7 +357,7 @@ server-side attribution cannot.
   false. A Statement carries a validity class, a proof, and a route to re-derive that
   proof.
 
-The distinction is load-bearing, and it is why this is not a pure rename of CAP-8's
+The distinction is load-bearing, and it is why this is not a pure rename of [[capability-proposals:CAP-8]]'s
 "gram". **Not every entry is written to declare a class.** A backlog item or a proposal
 typically doesn't; an observation, a measurement, or a law typically does. What makes an
 entry a Statement in the strict sense is that it declares a `**Valid:**` class — see
@@ -368,7 +368,7 @@ rests on it until the entry is cited from outside; see Layer 1 § *Default* and 
 `entry_cited_from_outside_but_undeclared` check, which is what actually decides whether
 an undeclared entry gets flagged.
 
-"Gram" named an *identity*, which is the smaller half. CAP-8's own open decision 1
+"Gram" named an *identity*, which is the smaller half. [[capability-proposals:CAP-8]]'s own open decision 1
 already argues the point: *"`bug-fix-session-log:F-33` is legible and `gram:a3f9c2` is
 not, and this project's moat is the LLM-facing surface."* Identity is orthogonal — a
 Statement can later be content-addressed without any of this changing.
@@ -376,7 +376,7 @@ Statement can later be content-addressed without any of this changing.
 ## Design decisions (brainstorm 2026-08-20)
 
 1. **Validity attaches to the ENTRY**, not to a content-hash identity and not to the
-   edge. Ships without CAP-8. Aimed at the four-datapoint class in §1. Accepted
+   edge. Ships without [[capability-proposals:CAP-8]]. Aimed at the four-datapoint class in §1. Accepted
    limitation: it describes the claim, not the claim's bindings — see *Non-goals*.
 2. **The field carries a class plus a prose condition, adjudicated by an agent** — not
    a machine-runnable predicate for every entry. Most conditions in this corpus
@@ -408,7 +408,7 @@ Statement can later be content-addressed without any of this changing.
    ADRs against ~4000 entries** means most Statements have nothing to point at, and a
    required field with no valid target pressures authors into writing thin ADRs. Chosen
    over a pure homogeneous graph because that needs Layer 3 before it does anything.
-   This is CAP-8's own migration principle — *"Additive first … leave every existing
+   This is [[capability-proposals:CAP-8]]'s own migration principle — *"Additive first … leave every existing
    citation working. Big-bang re-keying is the rewrite trap."*
 8. **Close the read-path leaks, then trigger on `max(reads, rests-on in-degree)`.**
    Reads measure what agents consult; in-degree measures what rests on a claim. They
@@ -495,7 +495,7 @@ finding, not an edge.
   and with reading. **This direction stays human.** Layer 2 ships the *inverse* check
   instead — "cited from outside, but undeclared" — which is a real signal without
   claiming to know why.
-- **CAP-8 / content-addressed identity.** Independent; see the header note.
+- **[[capability-proposals:CAP-8]] / content-addressed identity.** Independent; see the header note.
 - **Re-keying artifact ids** (`sha256(abs_path)` → stored). Out of scope for the same
   reason the Stage-2 spec put it out of scope.
 - **Backfilling the `**Valid:**` field itself** across ~4000 existing entries. Decision
@@ -578,7 +578,7 @@ So the allocator — and only the allocator — appends `**Valid:** dated <today
 `PendingSection.body` when the caller supplies no class. New entries are born with a
 declared class the same way they are born with a `def_re`-conformant heading: by
 construction, not by convention. Callers may pass a class explicitly; they may not
-format the line themselves, for the same reason CAP-5 stopped them formatting headings.
+format the line themselves, for the same reason [[capability-proposals:CAP-5]] stopped them formatting headings.
 
 This does **not** cover hand-written entries. Decision 3 covers those.
 
@@ -656,7 +656,7 @@ The practical payoff is that the corpus can answer *"what did we believe on
 post-mortem asks and the question a record that overwrites itself can never answer.
 ## Layer 2 — three doctor checks
 
-Shaped after the three checks CAP-7 shipped on 2026-08-19, so the surface, the
+Shaped after the three checks [[capability-proposals:CAP-7]] shipped on 2026-08-19, so the surface, the
 per-check JSON report and the read-only guarantee are unchanged.
 
 | Check | Fires when | Confidence |
@@ -865,12 +865,12 @@ Excluding self-cites (n=3132): **68.3% resolve, 13.7% ambiguous, 17.8% dangling,
 0.2% cross-repo.**
 
 **These are NOT the figures the earlier draft cited, and they are not comparable to
-them.** CAP-8 reports 43% / 33% / 24% measured **umbrella-wide across 10 repos and 2
+them.** [[capability-proposals:CAP-8]] reports 43% / 33% / 24% measured **umbrella-wide across 10 repos and 2
 umbrellas** at 6321 citations; the above is **project scope** at 3985. Different
 populations, both real. Size Layer 3 off the project-scope number when the work is
 project-scoped.
 
-CAP-8's contamination caveat still applies to both: `link_scan` has no "mention" mode,
+[[capability-proposals:CAP-8]]'s contamination caveat still applies to both: `link_scan` has no "mention" mode,
 so a token written to *teach* citation syntax is extracted identically to one written
 to cite, and teaching examples land preferentially in the ambiguous and dangling
 buckets.
@@ -992,7 +992,7 @@ signal. Under-counting a whole-read is the conservative error; the `max()` with
 in-degree is what stops that under-count mattering.
 
 **Deliberately NOT reset by successful verification in the spaced-repetition sense.**
-FSRS and SM-2 *lengthen* the interval on successful retrieval, because they model
+FSRS and [[resume-tool-surface-structural-mechanisms:SM-2]] *lengthen* the interval on successful retrieval, because they model
 risk-of-being-forgotten. This models risk-of-being-wrong, so the sign is inverted: more
 exposure means sooner, not later. Stated explicitly because a reader fluent in spaced
 repetition will assume the opposite.
@@ -1618,7 +1618,7 @@ failures are all entries, and it *hid* decayed records where this spec flags the
 | **NELL** (Mitchell et al., CACM 2018) — 120M confidence-weighted, provenance-carrying beliefs under never-ending curation | existence proof at scale |
 | **PPS / monetary-unit audit sampling** (PCAOB AS 2315) — selection probability scales with exposure | decision 8 |
 | **JIT comment-code inconsistency detection** (Panthaplackel et al., AAAI 2021) | a future automated `dated` checker |
-| **FSRS / SM-2** | decision 8, **with the sign inverted** |
+| **FSRS / [[resume-tool-surface-structural-mechanisms:SM-2]]** | decision 8, **with the sign inverted** |
 | **`eslint-plugin-unicorn/expiring-todo-comments`, dbt `deprecation_date` / source `warn_after`** | the machine-runnable subset of `dated` |
 
 ### What the literature does not have
@@ -1644,7 +1644,7 @@ without erroring is the exact failure class this spec exists to detect.
 
 - `docs/superpowers/specs/2026-07-17-tracker-entry-graph-stage2-design.md` — Stage 2:
   slugs, `<slug>:<local>` ids, `entry_cite`, write-time `cites`
-- `docs/trackers/capability-proposals.md` — CAP-5 (shipped), CAP-7 (shipped), CAP-8
+- `docs/trackers/capability-proposals.md` — [[capability-proposals:CAP-5]] (shipped), [[capability-proposals:CAP-7]] (shipped), [[capability-proposals:CAP-8]]
   (the gram, proposed)
 - `docs/issues/archive/2026-08-20-doctor-comment-misnames-entry-cite-writer.md` — the comment
   correction found while writing this

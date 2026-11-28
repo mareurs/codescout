@@ -106,7 +106,7 @@ answer") states, as the project's own codescout-specific corollary: *"every buff
 response reports `buffered_bytes` and names an `@ref`; if the byte count exceeds what the
 summary could account for, the summary is not the result. That number is the cheapest
 completeness check available and it is already in the response."* This is stated as a
-universal law other reconnaissance work relies on (R-50's whole technique is "check
+universal law other reconnaissance work relies on ([[reconnaissance-patterns:R-50]]'s whole technique is "check
 `buffered_bytes` before trusting a summary").
 
 A repo-wide search for the shape that attaches a secondary buffer reference outside the

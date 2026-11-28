@@ -59,6 +59,6 @@ N/A — fixed and live-verified. Archive to `docs/issues/archive/` after `10dcfb
 ## References
 - Tracker: `docs/trackers/2026-06-09-index-freshness-signal-for-consumers.md` (286ac62b)
 - Session-log: `docs/trackers/index-freshness-session-log.md` (F-1 + W-1)
-- Recon: `docs/trackers/reconnaissance-patterns.md` R-21
+- Recon: `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-21]]
 - Snow Lion memory: `cross-cutting-side-effects-at-the-chokepoint`
 - Commits: `b5d63cb6` (incomplete placement), `10dcfb9f` (chokepoint fix)

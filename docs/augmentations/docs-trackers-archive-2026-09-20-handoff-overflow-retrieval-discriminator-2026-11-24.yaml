@@ -1,0 +1,3 @@
+schema_version: 1
+prompt: Temporary handoff tracker. Its job is to carry one design question to whichever session picks it up, with enough measured context that they need not re-derive it. Do not treat it as authorization to implement. When the question is answered, fold the answer into docs/trackers/local-semantic-evaluator-design.md (id d16552e9981f521e) and DELETE this file — it is deliberately short-lived. Preserve the distinction between what was measured, what is inferred, and what is proposed; do not promote a proposal to a finding.
+owner: docs/trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md

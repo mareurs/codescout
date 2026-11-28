@@ -68,4 +68,4 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-052** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-052]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).

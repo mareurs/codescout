@@ -23,7 +23,7 @@ status_since: 2026-11-25
 **Asserted:** Thirteen declared prefixes (measured 2026-08-19)
 **Actual:** Fourteen from 2026-08-21; fifteen once DC was added
 **Magnitude:** wrong for 5 days before anyone noticed; off by one at discovery
-**Detectable by:** a doctor check counting entry_prefix: declarations across frontmatter and comparing against the figure TAXONOMY.md states. Same check SHAPE as DC-1: a number written in prose about a corpus that grows, with no consumer that would fail
+**Detectable by:** a doctor check counting entry_prefix: declarations across frontmatter and comparing against the figure TAXONOMY.md states. Same check SHAPE as [[2026-11-25-dc-1-server-rs-calls-tracker-conventions-10-4-kb-it-is-33-4:DC-1]]: a number written in prose about a corpus that grows, with no consumer that would fail
 **First written:** measured 2026-08-19; invalidated 2026-08-21 by 711a25cf declaring entry_prefix: CTX
 
 ## DC-3 — TAXONOMY.md's "Thirteen are declared today" was exact when measured and became wrong two days later
@@ -47,7 +47,7 @@ against the figure `TAXONOMY.md` states.
 
 **Why this one matters most.** It is the second instance of a single shape, and the shape
 is narrow enough to automate: **a number written in prose about a corpus that grows, with
-no consumer that would ever fail.** DC-1 is a byte count beside an `include_str!` target;
+no consumer that would ever fail.** [[2026-11-25-dc-1-server-rs-calls-tracker-conventions-10-4-kb-it-is-33-4:DC-1]] is a byte count beside an `include_str!` target;
 DC-3 is a cardinality beside a set of frontmatter declarations. Both were *exact when
 written* — neither is an authoring error — and both were found by a human reading nearby
 text for an unrelated reason. Two instances is the threshold at which this stops being

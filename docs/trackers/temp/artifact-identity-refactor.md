@@ -17,7 +17,7 @@ topic: artifact identity refactor
 
 > **Temporary tracker.** It is the first file in `docs/trackers/temp/`. The cleanup policy
 > for that folder is parked until measured: the tracker-hygiene sweep records `temp/` data
-> per HY-34 (`tracker-hygiene-log.md`). Until a policy exists, this file leaves `temp/` by
+> per [[tracker-hygiene-log:HY-34]] (`tracker-hygiene-log.md`). Until a policy exists, this file leaves `temp/` by
 > hand under § Exit.
 
 ## Why
@@ -64,7 +64,7 @@ becomes wrong at the first move; `librarian(action="doctor")` reports it as
 
 ## Prior decisions
 
-- [`tracker-management-redesign-2026-11-24.md`](../archive/tracker-management-redesign-2026-11-24.md) TMR-4, accepted
+- [`tracker-management-redesign-2026-11-24.md`](../archive/tracker-management-redesign-2026-11-24.md) [[tracker-management-redesign-2026-11-24:TMR-4]], accepted
   2026-07-17: artifact identity is decoupled from the filesystem path, and dead references
   get a lifecycle. It binds new design; it does not mandate a retrofit.
 
@@ -109,4 +109,4 @@ fired: `doc(link, rel="supersedes")` from the spec set this tracker to `supersed
 **Superseded by:** `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`
 
 The file stays in `temp/` until the tracker-lifecycle migration moves it, because an archive
-move now would land in the legacy layout. HY-34 counts it as the first `temp/` outcome.
+move now would land in the legacy layout. [[tracker-hygiene-log:HY-34]] counts it as the first `temp/` outcome.

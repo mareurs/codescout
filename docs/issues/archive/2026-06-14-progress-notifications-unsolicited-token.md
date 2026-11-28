@@ -16,7 +16,7 @@ kind: bug
 (`req_ctx.id`) as a stand-in progress token whenever the client sent no
 `_meta.progressToken`. Any progress emission therefore became an **unsolicited**
 `notifications/progress`, which crashes Claude Code 2.x. This latent bug is why
-index-build progress had to be commented out entirely (historically "BUG-038").
+index-build progress had to be commented out entirely (historically "[[2026-03-to-2026-04-tool-misbehaviors:BUG-038]]").
 
 ## Symptom (Effect)
 Claude Code 2.x closes its stdin pipe (drops the MCP connection) when it receives
@@ -109,5 +109,5 @@ master and fill the master-side SHA in the Fix section. `N/A` once shipped.
   `src/tools/semantic/index.rs:258-293`
 - rmcp 1.3.0: `src/service.rs:658` (`RequestContext.meta`),
   `src/model/meta.rs:218` (`get_progress_token`), `src/model.rs:299` (`ProgressToken`)
-- BUG-038 (retired tracker `docs/archive/old-trackers/TODO-tool-misbehaviors.md`)
+- [[2026-03-to-2026-04-tool-misbehaviors:BUG-038]] (retired tracker `docs/archive/old-trackers/TODO-tool-misbehaviors.md`)
 - Client-identity probe context: codescout memory `claude-code-mcp-env`

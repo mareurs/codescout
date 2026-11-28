@@ -90,13 +90,13 @@ directly.
 
 ### FALSIFIED 2026-08-20 — the table below is retained as the claim that failed
 
-Re-measured against `usage.db` with `scripts/friction-probe.py` (calibrated against TU-7
+Re-measured against `usage.db` with `scripts/friction-probe.py` (calibrated against [[2026-08-15-tool-usage-investigation:TU-7]]
 first: ratios 0.9 / 0.82 / 0.63, ordering preserved). The lift below does **not** reproduce
 from the database:
 
 | Predicate (usage.db only) | NULL | classified |
 |---|---:|---:|
-| immediate repeat (TU-7's discriminator) | **2.8%** (2/71) | ~4–5% avg |
+| immediate repeat ([[2026-08-15-tool-usage-investigation:TU-7]]'s discriminator) | **2.8%** (2/71) | ~4–5% avg |
 | same tool succeeds later | 15.5% | 11.2% |
 | `calls_to_recovery` | mean **1.13**, 0% unrecovered | mean 1.0–1.67 |
 

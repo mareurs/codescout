@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** json_path: add a Segment::Wildcard arm so the overflow hint's own recovery works
 **Status:** done
 **Phase:** 1
-**Bug:** 2bd71246fc807cba
+**Bug:** [[2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint]]
 **Next:** DONE — [*] projection + shape-derived hint. Verify live, re-run the histogram, then archive
 
 ### BL-1 — json_path: add a Segment::Wildcard arm so the overflow hint's own recovery works

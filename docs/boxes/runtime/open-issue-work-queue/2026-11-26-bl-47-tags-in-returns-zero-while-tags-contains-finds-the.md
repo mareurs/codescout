@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `tags.in` returns zero while `tags.contains` finds the same row — and the librarian guide teaches the broken form
 **Status:** done
 **Status note:** **done** — `9e4e2d36`, patch-id `cfac211d…`. Both engines routed through `json_each`; `nin` was the worse half, returning EVERY row incl. those holding the tag; 3 tests. Live-verified post-rebuild: same call 0 → 11 in scope
-**Bug:** 1d085bcddf13d685
+**Bug:** [[2026-08-28-tags-in-filter-returns-zero]]
 **Phase:** 1
 
 ### BL-47 — `tags.in` returns zero while `tags.contains` finds the same row

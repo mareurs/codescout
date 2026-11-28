@@ -89,10 +89,10 @@ at `src/tools/symbol/tests.rs:2802-2827`.
 
 History:
 
-- **BUG-031:** initially extended the replace range backward to include
+- **[[2026-03-to-2026-04-tool-misbehaviors:BUG-031]]:** initially extended the replace range backward to include
   `///` doc comments above a function, so `new_body` containing doc
   comments could fully replace them without duplication.
-- **BUG-037:** added a guard preventing the walk-back when only `#[...]`
+- **[[2026-03-to-2026-04-tool-misbehaviors:BUG-037]]:** added a guard preventing the walk-back when only `#[...]`
   attributes (no doc comments) sit above. Reason: an LLM's `new_body`
   typically starts at `impl`/`fn` (matching what `symbols(name=...)`
   reports), so walking back would silently DELETE the attributes that
@@ -137,7 +137,7 @@ pain was real but the fix is documentation, not code:
 
 Future opt-in (separate ticket if needed): an explicit param like
 `include_outer_attributes: true` on `edit_code(replace)` that disables
-the BUG-037 guard for this call. Only justify if multiple sessions hit
+the [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] guard for this call. Only justify if multiple sessions hit
 this. Currently 1 datapoint (Task 4 of jsonpath fix).
 ## Tests added
 

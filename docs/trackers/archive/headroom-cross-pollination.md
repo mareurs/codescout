@@ -23,10 +23,10 @@ benchmark — *"Code search, 100 results: 17,765 → 1,408 tokens (92%)"* — is
 literally codescout's output domain.
 
 > **Provenance:** 2026-06-09 session. Every codescout-side shape claim below was
-> scouted against current code in reconnaissance **R-19**
+> scouted against current code in reconnaissance **[[reconnaissance-patterns:R-19]]**
 > (`docs/trackers/reconnaissance-patterns.md`) — file:line refs are verified,
 > not recalled. The original analysis overstated candidate **C-2** ("generic
-> summarization"); R-19 corrected it and the corrected framing is what appears
+> summarization"); [[reconnaissance-patterns:R-19]] corrected it and the corrected framing is what appears
 > here.
 
 ## The core relationship: same problem, opposite ends
@@ -73,10 +73,10 @@ codescout evidence: `src/tools/output_buffer.rs:250`.
   It would need wiring into `OutputBuffer::store_tool` / `store`, not authoring
   from scratch.
 - **Priority:** high — strongest of the four; primitive present, shape confirmed.
-- **Status:** candidate (not started). Shape re-verified 2026-06-21 against current code (R-19 datapoint 3): `@tool_*` minting still time+counter at `output_buffer.rs:251`; `content_hash` still SHA-256 at `sync.rs:34` (line cites refreshed from the stale `:29`).
+- **Status:** candidate (not started). Shape re-verified 2026-06-21 against current code ([[reconnaissance-patterns:R-19]] datapoint 3): `@tool_*` minting still time+counter at `output_buffer.rs:251`; `content_hash` still SHA-256 at `sync.rs:34` (line cites refreshed from the stale `:29`).
 
 ### C-2 — Error-keyword / path preservation in overflow truncation
-- **Verified shape (corrected by R-19):** codescout's compact summary is
+- **Verified shape (corrected by [[reconnaissance-patterns:R-19]]):** codescout's compact summary is
   **per-tool, not generic** — `Tool::format_compact(&self, result) -> Option<String>`
   at `src/tools/core/types.rs:435`, each tool overrides it (`None` → the generic
   "Result stored in @tool_xxx" fallback). `run_command` already prioritizes
@@ -92,7 +92,7 @@ codescout evidence: `src/tools/output_buffer.rs:250`.
   `MCPToolProfile` (L79), `DEFAULT_MCP_PROFILES` (L99–137; per-family `max_items`,
   `preserve_error_keywords`), `compress_tool_result()` (L352).
 - **Priority:** med — smaller surface than C-1; genuine but narrower than first stated.
-- **Status:** candidate (not started). Shape re-verified 2026-06-21 against current code (R-19 datapoint 3): `format_compact` still a per-tool trait hook at `types.rs:435` (line cite refreshed from the stale `:387`).
+- **Status:** candidate (not started). Shape re-verified 2026-06-21 against current code ([[reconnaissance-patterns:R-19]] datapoint 3): `format_compact` still a per-tool trait hook at `types.rs:435` (line cite refreshed from the stale `:387`).
 
 ### C-3 — CacheAligner-style prefix stabilization (conceptual)
 - **Observation:** Headroom's **CacheAligner** ("stabilize prefixes so provider
@@ -131,6 +131,6 @@ codescout evidence: `src/tools/output_buffer.rs:250`.
 
 ## Links
 
-- Reconnaissance: `docs/trackers/reconnaissance-patterns.md` → **R-19** (shape scout + the C-2 correction)
+- Reconnaissance: `docs/trackers/reconnaissance-patterns.md` → **[[reconnaissance-patterns:R-19]]** (shape scout + the C-2 correction)
 - codescout progressive-disclosure model: `get_guide("progressive-disclosure")`, `docs/PROGRESSIVE_DISCOVERABILITY.md`
 - Headroom repo: `/home/marius/work/claude/headroom` (branch `my_fixes`)

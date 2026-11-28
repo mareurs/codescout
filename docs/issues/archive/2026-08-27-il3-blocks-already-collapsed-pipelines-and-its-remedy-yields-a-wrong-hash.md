@@ -169,7 +169,7 @@ that was false *before* this fix — the guide listed `| wc` as a log-trimmer an
 called `wc` "forbidden as a trimmer on the RIGHT of a pipe", which
 `il3_allows_cargo_pipe_wc` had been contradicting the whole time. Nothing read both.
 
-**Measured before designing anything** (R-117 — a fix that names a population
+**Measured before designing anything** ([[reconnaissance-patterns:R-117]] — a fix that names a population
 asserts it is non-empty). Across **703 IL-3 refusals in 37 `usage.db` files**:
 
 | bucket | n | % |

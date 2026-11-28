@@ -17,7 +17,7 @@ status_since: 2026-11-25
 **Title:** Score A accepted incomplete rule sweeps and scored a partial group as a clean text
 **Outcome:** fixed
 **Fix:** 0fef5562 (patch-id 0668562a7669dcf3dac496c0d9137a5519328f0e)
-**Bug:** ad8aa199f2f5cfa5
+**Bug:** [[2026-09-24-codex-phase1-partial-sweep-scoring]]
 **Cluster:** cluster/capped-result-presented-as-complete
 **Source:** docs/evals/rule-tell-scoring-2026-09-23.md
 **Lesson home:** memory:eval-design

@@ -64,7 +64,7 @@ keep the mux as the single-owner boundary.
 - If the index lock is **held**, classify the holder by **reading process/lock
   state** (the lock file's PID line + whether a mux socket for this workspace is
   alive) — NOT by issuing a second-client probe (that recreates the contention;
-  recorded miss R-23). A holder whose mux socket is dead is an **orphan**.
+  recorded miss [[reconnaissance-patterns:R-23]]). A holder whose mux socket is dead is an **orphan**.
 - If orphan → reap it (SIGTERM, escalate to SIGKILL after a grace window), wait
   for the lock to release, then proceed to spawn.
 - If the holder is a **live** mux's child → this process should not have reached

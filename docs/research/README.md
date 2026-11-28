@@ -3,6 +3,7 @@ id: '5086e3c7c0b9d83c'
 kind: research
 status: active
 title: Research folder guide
+expects_augmentation: docs/augmentations/docs-research-README.yaml
 ---
 
 # Research

@@ -31,7 +31,7 @@ narrower silence in the replacement.
 
 ## Symptom (Effect)
 
-Observed while filling the `outcome` of ledger row A-22 in
+Observed while filling the `outcome` of ledger row [[2026-11-25-a-22-p1-held-on-a-cold-session-probe-against-the-shipped:A-22]] in
 `docs/trackers/prompt-hamsa-audit-log.md`:
 
 ```
@@ -208,7 +208,7 @@ artifact(update_entry, …, fields={"status":"done", "next":"…"})
 The first call is the exact shape that previously returned a success envelope with
 `changed_fields: []`. Both guards fire, and the working path still writes.
 
-**One loose end from § Symptom, not ours to close here:** the `outcome` on row A-22
+**One loose end from § Symptom, not ours to close here:** the `outcome` on row [[2026-11-25-a-22-p1-held-on-a-cold-session-probe-against-the-shipped:A-22]]
 of `docs/trackers/prompt-hamsa-audit-log.md` was never written by the call that
 surfaced this — it is presumably still empty and worth re-filling.
 
@@ -222,4 +222,4 @@ change if the guard proves insufficient.
 - commit `02a87a83` — introduced `update_entry`
 - `docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md`
   — the silent-write defect `update_entry` was built to fix
-- `docs/trackers/prompt-hamsa-audit-log.md` row A-22 — where this surfaced
+- `docs/trackers/prompt-hamsa-audit-log.md` row [[2026-11-25-a-22-p1-held-on-a-cold-session-probe-against-the-shipped:A-22]] — where this surfaced

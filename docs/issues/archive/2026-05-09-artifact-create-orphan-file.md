@@ -15,7 +15,7 @@ kind: bug
 
 `artifact(create)` wrote content to disk *before* the DB insert. Any subsequent DB failure (e.g. `NOT NULL constraint failed: artifact.repo` during v6 pre-migration state) left the file orphaned. The next retry tripped the `if full.exists()` gate and returned `"path exists"` even though no row existed in the DB.
 
-> Originally filed as BUG-055 on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` doc-comment-stripping BUG-055.
+> Originally filed as [[todo-tool-misbehaviors:BUG-055]] on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` doc-comment-stripping [[todo-tool-misbehaviors:BUG-055]].
 
 ## Symptom (Effect)
 
@@ -64,5 +64,5 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-058** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Renaming note: originally **BUG-055** on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` doc-comment-stripping BUG-055.
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-058]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Renaming note: originally **[[todo-tool-misbehaviors:BUG-055]]** on a parallel branch; renumbered on merge to avoid ID collision with the `edit_code` doc-comment-stripping [[todo-tool-misbehaviors:BUG-055]].

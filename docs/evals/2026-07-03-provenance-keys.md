@@ -47,7 +47,7 @@ Rubrics (one concept):
 ## Predictions (pre-registered)
 
 - P1: UPTAKE(E1) >= UPTAKE(E2) > UPTAKE(E3)? Honest uncertainty: Claude may
-  ceiling on all three (result-in-context often wins single-turn — the A-6
+  ceiling on all three (result-in-context often wins single-turn — the [[2026-11-25-a-6-incentive-value-framing-for-adherence-is-untestable:A-6]]
   lesson) OR prior-anchor per ClashEval. Ceiling in E3 = the conflict case lacks
   power single-turn; log and design multi-turn.
 - P2: CALIBRATE(E4) mid — staleness flag helps but calibration unproven in the
@@ -122,7 +122,7 @@ specifically — a real, defensible partial-credit distinction, not noise.
 Sonnet-specific calibration deficit.** At n=10 — two independently-generated
 samples, one via the normal harness pipeline, one via direct capture — the true
 rate is ~9-10/10. **CALIBRATE is confirmed; the ship decision's confidence is
-restored to high.** The earlier "downgraded to low-medium" correction in A-7
+restored to high.** The earlier "downgraded to low-medium" correction in [[2026-11-25-a-7-load-bearing-guidance-experiments-tests-1-2-footer:A-7]]
 was itself premature at n=3 in the other direction — this is now the second
 lesson from this exact number: **n=3 is not enough to resolve a claim near a
 threshold, in either the pessimistic or optimistic direction.** Use n≥10 for

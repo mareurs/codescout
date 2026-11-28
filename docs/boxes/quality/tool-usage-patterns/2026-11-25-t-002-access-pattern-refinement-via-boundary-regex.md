@@ -22,7 +22,7 @@ status_since: 2026-11-25
 **Pattern:** `manualPolicy\.|skipManual|isManual\b|\.isManual|isStage\b|\.isStage`  
 **Path:** same constraints directory
 
-Follow-up to T-001. Agent found the files and now wants to understand *how* `manualPolicy`
+Follow-up to [[2026-11-25-t-001-multi-symbol-property-scan-across-constraint-directory:T-001]]. Agent found the files and now wants to understand *how* `manualPolicy`
 is accessed. Boundary regex (`\b`, `\.`) distinguishes method call vs field access.
 
 `references(symbol="isManual", path=<defining file>)` would be more precise, but the agent

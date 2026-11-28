@@ -61,4 +61,4 @@ N/A — fixed.
 ## References
 
 - Originally tracked as **BUG-032** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
-- Related: BUG-030 (`replace_symbol` on `mod tests`), BUG-037 (adjacent impl-block over-capture).
+- Related: BUG-030 (`replace_symbol` on `mod tests`), [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] (adjacent impl-block over-capture).

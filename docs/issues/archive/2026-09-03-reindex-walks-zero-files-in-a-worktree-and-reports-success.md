@@ -123,7 +123,7 @@ out two members because they *"involve no truncation at all"*.
 
 `CLAUDE.md` § *Bug Tracking* requires the `cluster/` tag to be written **through the catalog**
 (`doc(action="update", …, patch={tags:[…]})`) because a direct frontmatter edit does not reach
-it (BL-48). In a worktree there is no row to update, so the documented path is unavailable and
+it ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]). In a worktree there is no row to update, so the documented path is unavailable and
 the fallback the instruction explicitly forbids is the only one left.
 
 ### It also hides bugs from `find`

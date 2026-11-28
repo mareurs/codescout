@@ -189,7 +189,7 @@ In `src/librarian/tools/tracker_design.rs`:
 against an empty catalog it measured 10,396 bytes; seeded with a full catalog the same code measured
 **17,456**. `existing_trackers` is populated in production and absent from a bare fixture, so the
 empty-catalog version would have passed CI while the tool still overflowed on every real call — the
-same *measuring the wrong population* error this investigation corrected in TU-5. The test now seeds
+same *measuring the wrong population* error this investigation corrected in [[2026-08-15-tool-usage-investigation:TU-5]]. The test now seeds
 `EXISTING_TRACKERS_CAP` trackers with titles sized from this repo's actual ones.
 
 Gate: **3842 passed, 0 failed**, `cargo clippy --all-targets -- -D warnings` clean.

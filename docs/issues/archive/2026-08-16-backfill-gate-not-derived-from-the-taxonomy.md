@@ -34,7 +34,7 @@ version says.
 ## Symptom (Effect)
 
 No error is emitted. The observable symptom is a *ranking that silently describes the
-wrong population* — which is exactly how TU-5's headline came to be wrong by 11
+wrong population* — which is exactly how [[2026-08-15-tool-usage-investigation:TU-5]]'s headline came to be wrong by 11
 percentage points.
 
 Measured 2026-08-15, across every `usage.db` under `~/work/claude/*`:
@@ -119,7 +119,7 @@ open those projects again.
 
 ### The 77% distortion this produced
 
-TU-5 (`docs/trackers/archive/2026-08-15-tool-usage-investigation.md`) reported *"855 of 2,751 errors
+[[2026-08-15-tool-usage-investigation:TU-5]] (`docs/trackers/archive/2026-08-15-tool-usage-investigation.md`) reported *"855 of 2,751 errors
 (31%) have `err_family IS NULL`"* and recommended extending the classifier. Splitting the
 same corpus by `user_version` shows what that number was actually measuring:
 
@@ -183,7 +183,7 @@ consult a version, so no schema decision rides on it.
 ### On the per-row `err_family_version` column
 
 The filing listed this under *Consider alongside*, as the thing that would have prevented the
-TU-5 misreading directly. **Deliberately not built**, with a reason that is checkable rather
+[[2026-08-15-tool-usage-investigation:TU-5]] misreading directly. **Deliberately not built**, with a reason that is checkable rather
 than asserted: with a derived gate, any DB that is *opened* converges — mismatch →
 re-classify → stamp — so after an open, `err_family IS NULL` unambiguously means *no arm
 exists*. The overloading the filing described survives only in DBs that are never opened
@@ -266,7 +266,7 @@ in May/June will never re-classify, because nothing will open them. Exclude them
 a comparison against a constant.
 ## References
 
-- `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` — TU-5, and the § History entry
+- `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` — [[2026-08-15-tool-usage-investigation:TU-5]], and the § History entry
   recording the corrected headline and the re-rank.
 - `docs/issues/archive/2026-06-14-usage-db-diagnostic-columns-unbackfilled.md` — the bug
   whose fix introduced this backfill and its version gate.

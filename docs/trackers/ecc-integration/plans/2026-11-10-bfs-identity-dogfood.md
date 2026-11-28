@@ -20,7 +20,7 @@ topic: ecc-integration
 
 **Tech Stack:** Rust, tree-sitter, existing LSP/SQLite completed cache and MCP transport.
 
-**Spec:** [Bounded contract](../reports/2026-11-10-bfs-identity-contract.md).
+**Spec:** [[2026-11-10-bfs-identity-contract|Bounded contract]].
 
 ## Global Constraints
 

@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** the CLI's `doctor` exposes no `--fix`, so all six repairs are MCP-only
 **Status:** done
 **Next:** CLOSED in params 2026-09-10 to match the BODY, which had said done since 2026-09-09 — `953c98f3`, patch-id `8de7522768dd6dacacd293eae5d881442470422a` (experiments), bug archived as `4692a5219854dcce`. This was `params_behind_body`, not an open task: the row was reachable by `entry_filter={status:{eq:'open'}}` while the body carried the fix SHA, the patch-id and the full account. A triage query over params alone therefore reports it as available work, and that is how it was picked up. CORRECTION TO THIS FIELD'S OWN FIRST DRAFT, recorded rather than overwritten: it claimed "the key-set coverage test this row argued for was NOT written". False — that test IS the fix. `953c98f3` reads the scanner's `struct Args` field names out of source and refuses any param neither emitted nor declared-omitted-with-a-reason (`SCANNER_PARAMS_THE_CLI_OMITS`), so it reds on ADDITION to the tool, the direction all four instances failed in. I inferred an absence from the params row, a surface that cannot show it — the same shape as this entry's original defect, whose root cause was inferred from `--help`. Independently verified at the bytes before any of that was read: `codescout doctor --fix=export_augmentations --json` against `target/release` returns `mode: dry_run`, `totals: {exported: 1, failed: 0, skipped: 23}` with the create-not-refresh reason on each skip; all six repairs are exposed with `--confirm`/`--root`/`--old-root`/`--new-root`/`--limit`/`--offset`. That verification stands and is worth keeping — a listed flag is a declaration, not an execution — but it re-derived what the body already recorded. `--scope` remains the one declared omission, pending `the id in the fenced block below`. INCIDENTAL, from the dry run: `docs/trackers/system-retrospective-improvements.md` holds an augmentation with NO committed sidecar, so its shape lives only in this catalog and a fresh clone restores nothing — one `--confirm` away, deliberately not run.
-**Bug:** 4692a5219854dcce
+**Bug:** [[2026-08-30-cli-doctor-exposes-no-fix-flag]]
 **Phase:** 1
 
 ### BL-65 — the CLI's `doctor` exposes no `--fix`, so all six repairs are MCP-only
@@ -45,21 +45,21 @@ flag lands in the same commit as the selector.
 hand-marshals into the tool's JSON; `Args` carries no `deny_unknown_fields` and every
 optional field is `#[serde(default)]`, so a param on one surface is **defaulted in
 silence** on the other rather than rejected. Preceded by the `--force` gap (`19289b1f`,
-archived) and BL-60 (`0c4931ef`).
+archived) and [[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]] (`0c4931ef`).
 
-**Why it is worth more than its size.** It strands `fix=export_augmentations` (BL-50),
+**Why it is worth more than its size.** It strands `fix=export_augmentations` ([[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]]),
 which exists specifically to be run on the machine whose catalog still HOLDS augmentations
 this one lost — and the natural interface on that machine is the shell. Still reachable
 there via MCP, so this is a usability gap and not a dead end; the file says so rather than
 overstating it.
 
 **Root cause is marked INFERRED** — read off `--help`, not from `DoctorArgs`. Reproduced by
-running the binary rather than reading the struct, on BL-60's lesson that a bug file's
+running the binary rather than reading the struct, on [[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]]'s lesson that a bug file's
 "nothing to run" is a claim rather than an instruction.
 
 **The remedy two independent findings now point at**, and it is not a fourth round of
 flags: a test asserting the CLI's marshalled key set covers the tool's `Args` field set.
-That closes the mechanism instead of its next instance. BL-60's Resume argues the same.
+That closes the mechanism instead of its next instance. [[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]]'s Resume argues the same.
 
 **done** — `953c98f3`, patch-id `8de7522768dd6dac…`. **That remedy is what shipped**, not a fourth round of flags: the guard reads the scanner's `struct Args` field names out of source and refuses any param that is neither emitted nor declared-omitted-with-a-reason, so it reds on **ADDITION to the tool** — the direction all four instances failed in. Root cause is no longer inferred from `--help`; it was `Map::new()` in the wrapper, read at the bytes.
 

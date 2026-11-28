@@ -26,7 +26,7 @@ The spec says triggers read `COALESCE((SELECT actor FROM audit_ctx), 'unknown')`
 - Errors: input-driven failures use `crate::librarian::tools::RecoverableError::new/with_hint` (`src/librarian/tools/mod.rs:69`); real failures use `anyhow`.
 - Zero results name their scope (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
 - No FK, no `REFERENCES`, on `catalog_audit` — audit rows must survive their subjects.
-- `seq` is `INTEGER PRIMARY KEY AUTOINCREMENT` (never-reused; a gap is a tamper signal). `catalog_meta` key `audit_exported_through_seq` is reserved for phase 2 (SRI-7) — do not use it here.
+- `seq` is `INTEGER PRIMARY KEY AUTOINCREMENT` (never-reused; a gap is a tamper signal). `catalog_meta` key `audit_exported_through_seq` is reserved for phase 2 ([[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]]) — do not use it here.
 - Timestamps are epoch-**ms** UTC; label the unit in any output (memory `catalog-sql-hazards`).
 
 ## File Structure
@@ -823,7 +823,7 @@ git commit -m "feat(librarian): doctor reports audit-trail health incl. unknown-
 
 **Files:**
 - Modify: the `get_guide("librarian")` action-table source — locate with `grep(pattern="merge_worktree", glob="**/*.md")` restricted to non-tracker sources plus `grep(pattern=\"merge_worktree\", glob=\"src/**\")`; the reference table that renders in `librarian(action=...)` — Reference gains one row: `audit_log | Query the catalog audit trail (who mutated what, when; actor 'unknown' = unidentified writer). prune_before_ms + confirm prunes.`
-- Modify: `docs/boxes/quality/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md` — Resume section gains: "Prospective instrument now exists: `librarian(action=\"audit_log\")` records every catalog mutation incl. foreign writers (SRI-1, this plan). The historical loss stays undeterminable; any recurrence is now answerable. Re-open trigger unchanged."
+- Modify: `docs/boxes/quality/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md` — Resume section gains: "Prospective instrument now exists: `librarian(action=\"audit_log\")` records every catalog mutation incl. foreign writers ([[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]], this plan). The historical loss stays undeterminable; any recurrence is now answerable. Re-open trigger unchanged."
 - Modify: tracker `docs/trackers/system-retrospective-improvements.md` (artifact `6f5ec09c63aef864`) — through the librarian, never by hand:
   ```
   artifact(action="update_entry", id="6f5ec09c63aef864", entry_collection="tasks",

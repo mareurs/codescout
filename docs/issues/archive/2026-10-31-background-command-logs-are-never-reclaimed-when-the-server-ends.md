@@ -25,7 +25,7 @@ unverified: 'CLEARED 2026-11-01. Was: the reclaimed amount was not measured and 
 
 ## Class fit
 
-IC-17 (a shared resource carries no owner). The log file's name has only a random tail, and the job record that names the job holds no log path. So no sweeper can link a log to an owner, and enumerating the records does not find the logs.
+[[ic-17-shared-resource-carries-no-owner:IC-17]] (a shared resource carries no owner). The log file's name has only a random tail, and the job record that names the job holds no log path. So no sweeper can link a log to an owner, and enumerating the records does not find the logs.
 
 ## Symptom (Effect)
 

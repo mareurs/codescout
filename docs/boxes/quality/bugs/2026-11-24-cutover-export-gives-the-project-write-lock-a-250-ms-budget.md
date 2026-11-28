@@ -22,7 +22,7 @@ status_since: 2026-11-28
 
 **Root cause:** Unverified. Code: `src/cli/cutover.rs:259` sets `LOCK_ATTEMPT` to 250 ms and `:328` calls `take_at(&lock_root, LOCK_ATTEMPT, "cutover export")`. `src/agent/write_guard.rs:254` refuses with "In-process queue exhausted the write-lock budget. Retry shortly." when its in-process queue used the whole budget. The test is `src/cli/cutover.rs:2263`. How long the queue took in the red run was not measured.
 
-**Evidence:** bug-fix-session-log:F-250 (part 1 only; the TMPDIR red in the same entry is fixed). One red in all recorded runs.
+**Evidence:** [[bug-fix-session-log:F-250]] (part 1 only; the TMPDIR red in the same entry is fixed). One red in all recorded runs.
 
 **Fix:** None chosen. Options: a larger budget for `cutover export`, or a retry. Not built.
 

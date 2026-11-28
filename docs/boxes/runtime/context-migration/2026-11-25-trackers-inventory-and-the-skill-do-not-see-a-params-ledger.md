@@ -9,7 +9,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**What happened (measured 2026-11-25 in claude-plugins, tracker `docs/trackers/prompt-hamsa-audit-log.md`):** the tracker is augmented (`entry_collection: audits`). `doc(get)` shows 24 rows in `augmentation.params.audits`. `codescout trackers inventory <source> --json` reports 6 records (A-1 to A-6, all `no_row`) and a `.sidecar` with a path and a prompt. It reports no count of params rows, so the 24 rows are invisible to the move.
+**What happened (measured 2026-11-25 in claude-plugins, tracker `docs/trackers/prompt-hamsa-audit-log.md`):** the tracker is augmented (`entry_collection: audits`). `doc(get)` shows 24 rows in `augmentation.params.audits`. `codescout trackers inventory <source> --json` reports 6 records ([[2026-11-25-a-1-iron-law-1-over-absolute-forbids-read-file-for-imports:A-1]] to [[2026-11-25-a-6-incentive-value-framing-for-adherence-is-untestable:A-6]], all `no_row`) and a `.sidecar` with a path and a prompt. It reports no count of params rows, so the 24 rows are invisible to the move.
 
 **Gaps in the skill (`codescout-companion/skills/migrating-trackers`):**
 - `references/mapping.md` has no mapping key and no proposal-screen part for params rows.

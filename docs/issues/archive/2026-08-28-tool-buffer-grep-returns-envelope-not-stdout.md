@@ -208,7 +208,7 @@ attempt controlled.
 - **"Infinite regress" overstates it.** The new handles are created on purpose —
   `read_file.rs:319-321` stores each oversized slice under its own handle
   because that *"keeps it greppable"*, and the comment there records that
-  BUG-026 already fixed the off-by-`(s-1)` `next` which made such chains *"look
+  [[2026-03-to-2026-04-tool-misbehaviors:BUG-026]] already fixed the off-by-`(s-1)` `next` which made such chains *"look
   like they never converged"*. What actually happens is one deliberate wrap per
   read, not an unbounded loop.
 - **The payload was reachable in ONE call the whole time.**
@@ -344,5 +344,5 @@ kind is chosen and whether the stored payload differs by kind.
 ## References
 
 - `get_guide("progressive-disclosure")` § The @ref buffer
-- `docs/trackers/tool-usage-patterns.md` T-27 — *grep -n on a @tool_\* buffer numbers the buffer, not the source* (a neighbouring quirk in the same surface)
+- `docs/trackers/tool-usage-patterns.md` [[2026-11-25-t-27-grep-n-on-a-tool-buffer-numbers-the-buffer-not-the:T-27]] — *grep -n on a @tool_\* buffer numbers the buffer, not the source* (a neighbouring quirk in the same surface)
 - Found during the 2026-08-28 cross-machine catalog repair; see `docs/conventions/cross-machine-catalog-resume.md`

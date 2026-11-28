@@ -65,7 +65,7 @@ artifact(action="get", id="1b5a080fe2efcb6b", heading="## How a cluster becomes 
 ```
 
 So there is no general "three calls to read a tracker section" defect. The 2026-09-01
-review's SR-13 item 2 claimed one; this file is the corrected, narrower form.
+review's [[2026-09-01-fable-system-review:SR-13]] item 2 claimed one; this file is the corrected, narrower form.
 
 ## Environment
 
@@ -125,10 +125,10 @@ and does not branch on it.
 > ///    headings for `get`, and a head-preview of whichever field actually holds the prose.
 > ///    Previously the body-cap warning was the *only* case, so every other response fell
 > ///    through to the generic envelope and the call returned no payload at all: 104
-> ///    `artifact` overflows in the live corpus, each a guaranteed wasted turn. BL-19.
+> ///    `artifact` overflows in the live corpus, each a guaranteed wasted turn. [[2026-11-26-bl-19-overflow-envelopes-with-no-compact-summary-waste-a:BL-19]].
 
 "The answer the action was asked for" is exactly the right principle. `heading=` changes
-what that answer is, and the mapping is fixed rather than argument-aware — which is BL-19's
+what that answer is, and the mapping is fixed rather than argument-aware — which is [[2026-11-26-bl-19-overflow-envelopes-with-no-compact-summary-waste-a:BL-19]]'s
 own failure mode (a wasted turn per overflow) surviving in a narrower form.
 
 ### Observed cost, this session
@@ -215,8 +215,8 @@ on a scoped read would *remove* calls rather than re-point them. Nothing in this
 the answer.
 ## References
 
-- `src/librarian/adapter.rs:427-488` — the compact-summary ordering rule and BL-19
+- `src/librarian/adapter.rs:427-488` — the compact-summary ordering rule and [[2026-11-26-bl-19-overflow-envelopes-with-no-compact-summary-waste-a:BL-19]]
 - `get_guide("progressive-disclosure")` — budgets, `@ref` buffers, and the
   "**Treating the summary as authoritative**" anti-pattern this hint walks the caller into
-- `docs/trackers/2026-09-01-fable-system-review.md` SR-13 item 2 — the original, overclaimed
+- `docs/trackers/2026-09-01-fable-system-review.md` [[2026-09-01-fable-system-review:SR-13]] item 2 — the original, overclaimed
   form ("three calls to read a tracker section"), corrected here

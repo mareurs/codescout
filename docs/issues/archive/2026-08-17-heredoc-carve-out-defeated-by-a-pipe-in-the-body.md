@@ -33,7 +33,7 @@ opens no file.
 
 ## Symptom (Effect)
 
-Real occurrence, 2026-08-17, committing U-44 in this repo. The message body quoted the
+Real occurrence, 2026-08-17, committing [[codescout-usage-frictions-2026-q2:U-44]] in this repo. The message body quoted the
 hook regex under discussion, which is an alternation of command names separated by `|`:
 
 ```
@@ -142,12 +142,12 @@ consults the filesystem — it is a pure string predicate.
 
 ### Third instance of one shape in this ledger
 
-- **U-22** (`fixed-verified`, `codescout-companion:d64749e`) — a literal `|` inside a
+- **[[codescout-usage-frictions-2026-q2:U-22]]** (`fixed-verified`, `codescout-companion:d64749e`) — a literal `|` inside a
   quoted `git commit -m` string, flagged by the hook's pipe detector. Fixed by stripping
   quoted substrings before the pipe regex. Its own closing note scopes out compound
   decomposition: *"the detector continues to treat compound commands as a single CMD."*
-- **U-44** — the hook's unbounded-LHS list flags bounded commands.
-- **U-45 / this bug** — the server's source gate reads shell syntax out of a heredoc body.
+- **[[codescout-usage-frictions-2026-q2:U-44]]** — the hook's unbounded-LHS list flags bounded commands.
+- **[[codescout-usage-frictions-2026-q2:U-45]] / this bug** — the server's source gate reads shell syntax out of a heredoc body.
 
 Same shape each time: shell structure inferred from text that is opaque data. Three
 instances across two implementations and two gates argues the shape needs one fix, not a
@@ -155,11 +155,11 @@ third patch.
 
 ## Hypotheses tried
 
-1. **Hypothesis:** this is U-22 recurring, so the existing de-quoting fix should be extended.
-   **Test:** read U-22's entry and its fix; compared surfaces.
-   **Verdict:** rejected. U-22's fix lives in the companion **hook** and strips **quoted**
+1. **Hypothesis:** this is [[codescout-usage-frictions-2026-q2:U-22]] recurring, so the existing de-quoting fix should be extended.
+   **Test:** read [[codescout-usage-frictions-2026-q2:U-22]]'s entry and its fix; compared surfaces.
+   **Verdict:** rejected. [[codescout-usage-frictions-2026-q2:U-22]]'s fix lives in the companion **hook** and strips **quoted**
    substrings; this is the **server's** source gate and the offending text is an *unquoted*
-   heredoc body. De-quoting cannot reach it. U-22 also explicitly deferred compound
+   heredoc body. De-quoting cannot reach it. [[codescout-usage-frictions-2026-q2:U-22]] also explicitly deferred compound
    decomposition, which is the mechanism here.
    **Evidence link:** *Third instance of one shape in this ledger*.
 
@@ -246,7 +246,7 @@ git commit -F /abs/path/to/message.txt
 ```
 
 The command string then contains neither the pipes nor any filename that looks like source.
-This is the same workaround U-22 documented; it is still required for the case U-22's fix
+This is the same workaround [[codescout-usage-frictions-2026-q2:U-22]] documented; it is still required for the case [[codescout-usage-frictions-2026-q2:U-22]]'s fix
 did not cover.
 
 For non-commit cases, `acknowledge_risk: true` bypasses the gate, but prefer the file route
@@ -283,8 +283,8 @@ One open descendant: `docs/issues/2026-08-17-source-gate-does-not-split-on-newli
 surfaced by these tests and deliberately not fixed here.
 ## References
 
-- `docs/trackers/codescout-usage-frictions.md` — U-45 (this friction), U-44 (the hook's
-  bounded-LHS list), U-22 (same shape, fixed on the hook side, compound decomposition
+- `docs/trackers/codescout-usage-frictions.md` — [[codescout-usage-frictions-2026-q2:U-45]] (this friction), [[codescout-usage-frictions-2026-q2:U-44]] (the hook's
+  bounded-LHS list), [[codescout-usage-frictions-2026-q2:U-22]] (same shape, fixed on the hook side, compound decomposition
   deferred).
 - `docs/issues/2026-08-17-source-gate-treats-relative-paths-after-cd-as-in-project.md` —
   sibling defect in the same gate, found the same session.

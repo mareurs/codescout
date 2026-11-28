@@ -35,7 +35,7 @@ This goal closes when all four acceptance_signals are met:
    decisions landed in the same session that surfaced them.
 
 3. **All I1 refactor tasks complete.** The plan's 14 tasks (C-3) reach
-   `status: done`. T-14 (Hamsa S-1+S-2) shipped 2026-05-17. T-1 through
+   `status: done`. [[2026-11-25-t-14-the-ledger-query-that-was-never-made-artifact-find-kind:T-14]] (Hamsa S-1+S-2) shipped 2026-05-17. [[codex-pilot-checks-2026-10-13:T-1]] through
    T-13 are pending — they cover Phases 1-4 of the I1 refactor.
 
 4. **Dogfood friction logged.** Manual check — the friction-log file
@@ -79,7 +79,7 @@ L1 umbrella created. Children C-1, C-2, C-3 linked.
 Initial state:
 - C-1 (audit): 11 open / 27 fixed of 38 findings.
 - C-2 (ADRs): 5 ADRs, all `decided`. Already signal-met.
-- C-3 (tasks): 1 done (T-14), 13 pending.
+- C-3 (tasks): 1 done ([[2026-11-25-t-14-the-ledger-query-that-was-never-made-artifact-find-kind:T-14]]), 13 pending.
 - Plan: `docs/superpowers/plans/2026-05-17-i1-refactor.md`.
 - Amendment: `docs/superpowers/specs/2026-05-17-goal-tracker-amendment.md`.
 - Companion-repo commit: `0b75991` (Stop hook S-1+S-2).

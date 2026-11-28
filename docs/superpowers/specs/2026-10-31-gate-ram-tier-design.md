@@ -179,7 +179,7 @@ When `CODESCOUT_GATE_RAM_CARGO_ENV=1` and a RAM slot is leased, export `CARGO_PR
 - **On every lease** (no daemon needed): the pool admission rule with LRU eviction of idle RAM slots (§4.d), and the existing lessee evictions.
 - **Idle and pressure eviction** (needs something that runs when no gate does): a committed script, for example `scripts/gate-ram-evict.sh`, that uses the functions in `slot-pool.sh`. For each RAM slot that `flock -n` proves idle, it empties the slot when the slot's last lease is older than `CODESCOUT_GATE_RAM_IDLE_MIN`, or when `MemAvailable` is below the floor. The last-lease time is the mtime of the slot's `.codescout-lessee` stamp, which `slot_evict_foreign_members` rewrites on every lease. Lock-file mtimes are not usable: every `slot_lease` scan reopens them. A machine-local systemd user timer (for example every 10 min) runs the script. The timer is not in the repo.
 
-A daemon started inside a run (sccache, measured in F-173) inherits the lock fd and pins its slot until it exits. sccache exits after its idle timeout, so a RAM slot can be pinned for that long after a run. This costs RAM for a while, never correctness.
+A daemon started inside a run (sccache, measured in [[bug-fix-session-log:F-173]]) inherits the lock fd and pins its slot until it exits. sccache exits after its idle timeout, so a RAM slot can be pinned for that long after a run. This costs RAM for a while, never correctness.
 
 ### 7. Reporting
 

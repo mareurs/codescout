@@ -38,8 +38,8 @@ the ledger. No ledger-format change and no parser change.
 
 **Why not wrap the line in the ledger.** The premise changed since the parent was filed.
 `scripts/pre-commit-ledger-counts.py:940` now says the `**Members:**` lines are frozen and
-nothing reads them for the gate, so they no longer grow. They are still huge (IC-18 81 KB,
-IC-14 73 KB, IC-6 60 KB, IC-2 53 KB). But `parse_bare_n_claims` (that script and
+nothing reads them for the gate, so they no longer grow. They are still huge ([[ic-18-selector-narrower-than-its-population:IC-18]] 81 KB,
+[[ic-14-guard-narrower-than-its-name:IC-14]] 73 KB, [[ic-6-addressing-without-an-escape-hatch:IC-6]] 60 KB, [[ic-2-gate-keyed-on-unobservable-event:IC-2]] 53 KB). But `parse_bare_n_claims` (that script and
 `tests/issue_clusters.rs`) reads only lines that START with `**Members:**`: hand-wrapping a
 line would hide any `n=` on a continuation line from the bare-n gate, unless both parsers
 were also changed, plus about 20 tracked docs rewritten.

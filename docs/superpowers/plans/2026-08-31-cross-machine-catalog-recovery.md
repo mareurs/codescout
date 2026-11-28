@@ -745,7 +745,7 @@ artifact(action="update", id="e12cd7e0060ed9b8", patch={"body_edits": [
 ]})
 ```
 
-**Correction 2026-08-31 (fix round 1) — the PV-11 edit above was wrong.** Its `new_string`
+**Correction 2026-08-31 (fix round 1) — the [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]] edit above was wrong.** Its `new_string`
 kept the 2026-08-28 approximation (*"`unrecorded` dominates only at whole-repo scope, not
 at working-diff scope"*) and labelled it "confirmed RECOVERED-VERBATIM" on the strength of
 a substance match. A substance match does not license a verbatim label — verbatim means
@@ -791,13 +791,13 @@ git commit -F $SP/msg.txt
 
 **Correction 2026-08-31 (fix round 2) — this commit message shipped with the same wrong
 claim.** `bf4b5c04`'s message (patch-id `952e7501a977c6dfe02f853f43bf3e8211619b59`;
-pre-rebase `84512bc8`, reproduced verbatim above) said *"PV-11's authored text
+pre-rebase `84512bc8`, reproduced verbatim above) said *"[[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]]'s authored text
 matched its canonical in substance, so only the AUTHORED caveat is dropped there."* That
 commit is immutable and is not being rewritten — history is history. But this plan is
 executable documentation: replayed as written, it would reinstate the claim. It was
 wrong for the reason given at Step 3's correction above — a substance match does not
 license a verbatim label. Fix round 1 (commit `1c8312a9`, patch-id
-`2d1857d89223ed3fccd62a519ad0eab494f0421d`; pre-rebase `220794b8`) installed PV-11's canonical
+`2d1857d89223ed3fccd62a519ad0eab494f0421d`; pre-rebase `220794b8`) installed [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]]'s canonical
 title byte-for-byte instead of keeping the approximation.
 
 ---
@@ -824,7 +824,7 @@ Expected: hits in `CM-1` and the `CM-2` heading — the three claims this task r
 `CM-2`'s `Status:` is `open` and `Valid: invariant`. The invariant is false, so
 both change. Note the heading itself says "permanently" and must change too.
 
-> **Annotated 2026-08-31, then corrected.** The final-review fix wave appended `— RETRACTED 2026-08-31` to the heading these selectors name, so neither `"heading"` value below matches the file's text exactly any more. **They would nonetheless still resolve.** Probed live rather than assumed: `artifact(action="get", id="ab006d43b05f72ca", heading="## CM-2 — provenance-subsystem is missing 38 rows, permanently")` — the unsuffixed text — returns the CM-2 section, because heading resolution is fuzzy and `apply_body_edits` shares `edit_markdown`'s matcher (`src/librarian/tools/update.rs:260-283`). So this is text drift, **not** an instance of the by-text-reference class that actually breaks. Kept verbatim as the record of what the plan asked for. The first draft of this note asserted the selectors were stale and would fail; that assertion was untested and wrong, and is left visible here because an annotation correcting an overclaim should not quietly become another one.
+> **Annotated 2026-08-31, then corrected.** The final-review fix wave appended `— RETRACTED 2026-08-31` to the heading these selectors name, so neither `"heading"` value below matches the file's text exactly any more. **They would nonetheless still resolve.** Probed live rather than assumed: `artifact(action="get", id="ab006d43b05f72ca", heading="## CM-2 — provenance-subsystem is missing 38 rows, permanently")` — the unsuffixed text — returns the [[resume-cross-machine-catalog-restore:CM-2]] section, because heading resolution is fuzzy and `apply_body_edits` shares `edit_markdown`'s matcher (`src/librarian/tools/update.rs:260-283`). So this is text drift, **not** an instance of the by-text-reference class that actually breaks. Kept verbatim as the record of what the plan asked for. The first draft of this note asserted the selectors were stale and would fail; that assertion was untested and wrong, and is left visible here because an annotation correcting an overclaim should not quietly become another one.
 
 ```
 artifact(action="update", id="ab006d43b05f72ca", patch={"body_edits": [

@@ -8,18 +8,19 @@ tags:
 - codex
 - evaluation
 topic: ecc-integration
+expects_augmentation: docs/augmentations/docs-trackers-ecc-integration-notes-README.yaml
 ---
 
 # ECC integration notes
-[BFS identity replay provenance — 2026-11-10](2026-11-10-bfs-identity-replay.md): frozen7f0dbba5f,12 inspected inputs, installed skill hashes and exact private host prefix. No replay ran.
+[[2026-11-10-bfs-identity-replay|BFS identity replay provenance — 2026-11-10]]: frozen7f0dbba5f,12 inspected inputs, installed skill hashes and exact private host prefix. No replay ran.
 
-[Resolver follow-up replay provenance — 2026-11-10](2026-11-10-resolver-followup-replay.md): exact5b40efc48 base, eight inspected snapshots, installed skill hashes and private pre-action host-prefix metadata. No replay ran.
-[Call graph identity replay provenance — 2026-11-09](2026-11-09-callgraph-identity-replay.md): frozen69ffdd12e tree, neutral brief, exact source/skill hashes and private host-history metadata. No replay ran.
+[[2026-11-10-resolver-followup-replay|Resolver follow-up replay provenance — 2026-11-10]]: exact5b40efc48 base, eight inspected snapshots, installed skill hashes and private pre-action host-prefix metadata. No replay ran.
+[[2026-11-09-callgraph-identity-replay|Call graph identity replay provenance — 2026-11-09]]: frozen69ffdd12e tree, neutral brief, exact source/skill hashes and private host-history metadata. No replay ran.
 
 
-[Create finalization replay provenance — 2026-11-09](2026-11-09-create-finalization-replay.md): exact038fffb3 Git pin, neutral brief/source hashes, private pre-action host history and conditioning/runtime limits. No replay ran.
+[[2026-11-09-create-finalization-replay|Create finalization replay provenance — 2026-11-09]]: exact038fffb3 Git pin, neutral brief/source hashes, private pre-action host history and conditioning/runtime limits. No replay ran.
 
-[doc(create) replay capture — 2026-11-09](2026-11-09-doc-create-replay.md): exact base commit/tree, validated source archive, task inputs, runtime/skills/server snapshots and checklist for a future no-ECC condition. No replay executed.
+[[2026-11-09-doc-create-replay|doc(create) replay capture — 2026-11-09]]: exact base commit/tree, validated source archive, task inputs, runtime/skills/server snapshots and checklist for a future no-ECC condition. No replay executed.
 
 ## Pilot provenance — 2026-11-09
 
@@ -37,6 +38,6 @@ Backup and revert instructions: /home/marius/.codex/backups/ecc-codescout-202611
 
 The adapter worktree's ecc-codescout/evidence/verification.md, native-report.json, native-retry-observed.md and docs/trackers/ecc-codex-codescout-session-log.md retain original packaging, fixture and setup observations. Treat these machine-local paths as external provenance, not files guaranteed to exist after cloning codescout elsewhere.
 
-[Retained setup history](2026-11-09-pilot-setup-history.md) preserves the former research/ecc-codex-pilot-20261109 memory in full; that memory now points to this index. The research/ecc-integration-20261109 topic retains earlier upstream research. New evaluation journals belong in this folder; memory should retain the index pointer.
+[[2026-11-09-pilot-setup-history|Retained setup history]] preserves the former research/ecc-codex-pilot-20261109 memory in full; that memory now points to this index. The research/ecc-integration-20261109 topic retains earlier upstream research. New evaluation journals belong in this folder; memory should retain the index pointer.
 
-Return to the [evaluation index](../README.md).
+Return to the [[ecc-integration|evaluation index]].

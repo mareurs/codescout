@@ -15,9 +15,9 @@ Companion to `2026-11-28-usage-analysis.md` (window 2026-11-09 .. 2026-11-28).
   The gap is the ~4 minutes between the two runs.
 - **Positive controls.** `predicate-candidates` reported `calibration_projection_matches_sql` true five times; its naive `LIKE` control for
   zero-match greps over-counted by 49 rows (91 against 42).
-- **Calibration of `friction-probe.py` against TU-7** (`--calibrate`, full 30-day corpus): ratios 1.85, 1.79, 0.37, 0.55.
+- **Calibration of `friction-probe.py` against [[2026-08-15-tool-usage-investigation:TU-7]]** (`--calibrate`, full 30-day corpus): ratios 1.85, 1.79, 0.37, 0.55.
   The order of magnitude agrees. The order does not fully agree: `write_scope_denied` (n=21) and `il3_pipe_to_trimmer` swap places
-  against TU-7. Read the probe numbers as orders of magnitude.
+  against [[2026-08-15-tool-usage-investigation:TU-7]]. Read the probe numbers as orders of magnitude.
 - A first SQL pass imported CSV columns as text, so `overflow` and `max_ms` were wrong until a `CAST` fixed them. Numbers below use the corrected pass.
 
 ## Cross-project summary (MCP calls only)

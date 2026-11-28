@@ -73,4 +73,4 @@ No operational workaround; the unmutated guards remain present.
 
 ## References
 
-[Repair contract](../../trackers/ecc-integration/reports/2026-11-10-bfs-identity-contract.md), count-instrument issue e4b663a4f2145663.
+[[2026-11-10-bfs-identity-contract|Repair contract]], count-instrument issue [[2026-11-10-mutation-probe-counts-nested-and-ignored-tests-as-executed]].

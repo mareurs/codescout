@@ -25,7 +25,7 @@ Commit `eee623216` (18:39, 2026-10-31) added `src/lsp/watch_fanout.rs` with the 
 
 ## Class fit
 
-No existing class fits cleanly, so this uses the sanctioned escape hatch. A commit added a bound that a repository test classifies, without the annotation that test demands, and the commit landed with the default test lane unrun or unread. The nearest class is IC-13 (capped result presented as complete), but that class covers the product defect, and this is a missing marker.
+No existing class fits cleanly, so this uses the sanctioned escape hatch. A commit added a bound that a repository test classifies, without the annotation that test demands, and the commit landed with the default test lane unrun or unread. The nearest class is [[ic-13-capped-result-presented-as-complete:IC-13]] (capped result presented as complete), but that class covers the product defect, and this is a missing marker.
 
 ## Symptom (Effect)
 

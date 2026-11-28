@@ -122,7 +122,7 @@ title: 'Tracker migration (Plan L-E1): the inventory, apply and check commands'
   - `a_repeated_token_under_its_own_record_nests` (`## A-38 — x` then `### A-38 — sub` → one record, `Repeat { nested: true }`).
   - `a_repeated_token_elsewhere_is_reported` (two `## F-1 — …` → `nested: false`).
   - `a_suffixed_heading_in_a_section_is_a_possible_record` (`## R-56b — Hit: …` → `Possible { token: "R-56b", enclosing: None }`; with `extra` → a `Record`).
-  - `a_possible_record_inside_a_record_is_reported` (`## SRI-15 — …` then `### T-15a — …` → `Possible { token: "T-15a", enclosing: Some("SRI-15") }`, still inside SRI-15's lines).
+  - `a_possible_record_inside_a_record_is_reported` (`## SRI-15 — …` then `### T-15a — …` → `Possible { token: "T-15a", enclosing: Some("SRI-15") }`, still inside [[2026-11-25-sri-15-wire-the-eight-unannotated-guides-into-section-grain:SRI-15]]'s lines).
   - `a_heading_with_utf_8_in_the_middle_is_not_possible` (`## Notes on UTF-8 handling` → none).
   - `a_fenced_definition_is_not_a_record`, `a_trailing_template_is_a_section`, `a_crlf_source_splits_like_lf`.
   - `sections_kind_splits_on_the_level`, `whole_kind_is_one_record`.

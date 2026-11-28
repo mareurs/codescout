@@ -37,7 +37,7 @@ free to ask for them. This follows the IRON LAW in `CLAUDE.md` (lenient; few tur
 
 - No change to markdown, JSON or TOML reads, or to `force=true` on a markdown path (it still means
   "raw lines, skip the heading route").
-- Do not re-add an overlap clause to the always-loaded IL-1 text. Prompt-hamsa A-25 measured that
+- Do not re-add an overlap clause to the always-loaded IL-1 text. Prompt-hamsa [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] measured that
   and refuted it (comment above `HEAD_END_MAX` in `src/tools/read_file.rs`).
 - Iron Law 1 stays in the prompt as advice. This change does not enforce it and does not measure
   whether agents follow it without the gate.
@@ -78,7 +78,7 @@ stays, so history keeps its family. The family drops to zero after the change, a
   the text near line 1650, and the tests that expect the refusal (`overlaps named symbol`), which
   become tests that the range is served.
 - `src/prompts/guides/iron-laws-detail.md` (lines 19-25): the section that describes the refusal.
-- `src/prompts/mod.rs` (line 743, the family text; lines 4427-4438, the A-25 test that reads the
+- `src/prompts/mod.rs` (line 743, the family text; lines 4427-4438, the [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] test that reads the
   IL-1 text): the builder reads what the test asserts before changing it.
 - Prompt surfaces follow `src/prompts/README.md`: bump `ONBOARDING_VERSION` if the
   `onboarding_prompt` slice or `builders.rs` changes. Agent-facing text states the current

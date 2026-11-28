@@ -116,7 +116,7 @@ display budget. Before it, `cap_grouped` early-returned on `budget >= total` eve
 time and `visible == matches`, which made the post-cap tally *equal* the pre-cap
 tally — so this code was correct when written and was silently invalidated by the
 commit that made the cap start binding. The comment at the collection site says as
-much about a sibling symptom (BL-31).
+much about a sibling symptom ([[2026-11-26-bl-31-grep-cap-grouped-s-file-diversity-round-robin-is:BL-31]]).
 
 Measured 2026-08-17: the two calls quoted under **Symptom**, run back to back
 against the rebuilt binary.
@@ -243,7 +243,7 @@ holding 20.
 
 One observation left deliberately unactioned: `grep_overflow_hint_names_top_files`
 remains as it was. It is now redundant with the new test on every property it
-checks, but it is also the I-5 regression guard for the hint being
+checks, but it is also the [[test-escape-hardening:I-5]] regression guard for the hint being
 copy-paste-ready at all, so it is kept rather than merged.
 ## References
 

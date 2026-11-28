@@ -24,7 +24,7 @@ and never acquires the cross-process write lock. But `action="activate"` calls
 `auto_register_deps`, which persists `.codescout/libraries.json` to disk. On a shared
 checkout two sessions activating concurrently can interleave that write with no guard.
 
-Found 2026-09-03 while classifying tools for MCP tool annotations (SM-1): the truthful
+Found 2026-09-03 while classifying tools for MCP tool annotations ([[resume-tool-surface-structural-mechanisms:SM-1]]): the truthful
 annotation (`readOnlyHint` absent — a writer) disagrees with `is_write` (`false` — a
 reader), and only one of the two can be right about the disk.
 
@@ -140,4 +140,4 @@ neither bullet covers.
 - `src/tools/core/types.rs:833-835` (`is_write` default)
 - `src/server.rs:1048-1055`, `:534-539` (the consumers)
 - `docs/issues/archive/2026-09-02-is-write-omits-five-mutating-actions-so-the-write-guard-never-fires.md`
-- `docs/trackers/resume-tool-surface-structural-mechanisms.md` — SM-1, the pass that found it
+- `docs/trackers/resume-tool-surface-structural-mechanisms.md` — [[resume-tool-surface-structural-mechanisms:SM-1]], the pass that found it

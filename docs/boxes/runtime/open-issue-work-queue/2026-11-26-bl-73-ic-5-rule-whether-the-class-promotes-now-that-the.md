@@ -11,11 +11,11 @@ status_since: 2026-11-26
 ---
 
 **Old id:** BL-73
-**Next:** Nothing owed — the ruling is in IC-5's `**Promotes to:**` field and is overturnable by showing any cited file, tag or commit wrong.
+**Next:** Nothing owed — the ruling is in [[ic-5-repro-env-diverges-from-gate-env:IC-5]]'s `**Promotes to:**` field and is overturnable by showing any cited file, tag or commit wrong.
 **Phase:** 1
 **Status:** done
 **Status note:** **done** 2026-09-12 — ruled: the class had ALREADY promoted as a rule, per-member, into `CLAUDE.md` § *Development Commands*; the `H` destination on file was drift and is repointed. Class-level sentence deliberately NOT written
-**Task:** IC-5: rule whether the class promotes to `H` — its in-lane mechanism shipped 2026-09-02 (`58d85263`, `c06ecc28`) and two sibling axes grew their own guards, so the half-mechanism premise the ruling rested on is dead
+**Task:** [[ic-5-repro-env-diverges-from-gate-env:IC-5]]: rule whether the class promotes to `H` — its in-lane mechanism shipped 2026-09-02 (`58d85263`, `c06ecc28`) and two sibling axes grew their own guards, so the half-mechanism premise the ruling rested on is dead
 
 ### BL-73 — IC-5: rule whether the class promotes, now that the blocker it named is gone
 

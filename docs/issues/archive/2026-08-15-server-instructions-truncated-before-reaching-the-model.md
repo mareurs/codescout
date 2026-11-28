@@ -129,7 +129,7 @@ rendered slice:
   `build_server_instructions(None)`. Every production call passes `Some(&status)`. Bare 2127
   (green against 2200); production 2350.
 
-That third one is R-86 reached from a second direction — *name every deployment mode the
+That third one is [[reconnaissance-patterns-archived-entries:R-86]] reached from a second direction — *name every deployment mode the
 component has and ask which one the test constructed and which one production runs*. The
 filing already spotted the cap-vs-client version of it; the `None`-vs-`Some` version was
 underneath and unnamed.
@@ -159,7 +159,7 @@ each exceed that alone. **No ordering fixes this** — which is what separates i
 tail-cut siblings this file cites.
 
 Decision (2026-08-16, explicit): ship the guarantee here and file the channel problem
-separately rather than expand this bug into a redesign. → **BL-37**,
+separately rather than expand this bug into a redesign. → **[[2026-11-26-bl-37-kotlin-warnings-workspace-table-and-custom:BL-37]]**,
 `docs/issues/2026-08-16-project-status-blocks-do-not-fit-the-instructions-channel.md`.
 
 Note what changed and what did not: those blocks were *already* being lost, cut client-side
@@ -188,7 +188,7 @@ Three pre-existing tests were **retargeted, not weakened**:
 `build_with_system_prompt_appends_custom_section` now assert on
 `build_project_status_block` — the renderer, whose behaviour is unchanged and still worth
 pinning — rather than on the delivered surface, which no longer carries them. Each carries a
-comment saying why, and together they are BL-37's standing reproduction.
+comment saying why, and together they are [[2026-11-26-bl-37-kotlin-warnings-workspace-table-and-custom:BL-37]]'s standing reproduction.
 
 The `server_instructions.md` snapshot was regenerated (`UPDATE_PROMPT_SNAPSHOTS=1`).
 
@@ -198,14 +198,14 @@ Gate: **3975 tests**, `cargo clippy --all-targets -- -D warnings`, `cargo fmt`.
 Obsolete for the pointer list — the `get_guide` topics now arrive whole, so
 `get_guide("iron-laws-detail")` no longer needs to be called blind.
 
-Still relevant for what BL-37 covers: Kotlin known issues are also in codescout memory
+Still relevant for what [[2026-11-26-bl-37-kotlin-warnings-workspace-table-and-custom:BL-37]] covers: Kotlin known issues are also in codescout memory
 `gotchas`; a project's custom instructions live in its own `system_prompt`.
 ## Resume
 
 None for this bug — the limit is measured, the cap is correct in both value and unit, the
 gate measures the production render, and the static slice is guaranteed to arrive.
 
-One successor: **BL-37** for the blocks that cannot fit at any ordering.
+One successor: **[[2026-11-26-bl-37-kotlin-warnings-workspace-table-and-custom:BL-37]]** for the blocks that cannot fit at any ordering.
 
 And one thing worth keeping. This file's own § *Tests added* said *"a green suite is positive
 evidence of nothing, and has been the whole time."* That was right, and the reason turned out
@@ -216,8 +216,8 @@ render. Both were invisible to any amount of re-reading and took one measurement
 - `docs/trackers/bistriceanu/index.md` § B-10
 - `src/prompts/README.md` — the 2200-byte slice cap and the shared-branch verify hazard
 - `docs/architecture/mcp-channel-caps.md` — cited by the cap's own comment
-- **`docs/trackers/reconnaissance-patterns.md` § R-86** — this bug is that rule,
-  independently rediscovered from outside. R-86 was written 2026-08-15 about an LSP fix
+- **`docs/trackers/reconnaissance-patterns.md` § [[reconnaissance-patterns-archived-entries:R-86]]** — this bug is that rule,
+  independently rediscovered from outside. [[reconnaissance-patterns-archived-entries:R-86]] was written 2026-08-15 about an LSP fix
   that shipped inert because *"the end-to-end test drives `LspClient::start` with
   `mux: false` — it exercised the one transport on which the defect cannot appear."*
   Its rule: **"name every transport / deployment mode the component has and ask which
@@ -227,5 +227,5 @@ render. Both were invisible to any amount of re-reading and took one measurement
   `source_md_under_cap` (`src/prompts/mod.rs:1199`) constructs the *server-side render*
   and measures it against the *server's own constant*. Production is the client
   channel, which cuts lower. Same shape, different subsystem, found on the same day by
-  an outside user who had never heard of R-86 — which is decent evidence the rule
+  an outside user who had never heard of [[reconnaissance-patterns-archived-entries:R-86]] — which is decent evidence the rule
   generalises past LSP transports to any surface with a cap on both sides of a boundary.

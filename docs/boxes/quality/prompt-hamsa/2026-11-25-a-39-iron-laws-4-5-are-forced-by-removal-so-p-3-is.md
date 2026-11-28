@@ -12,9 +12,9 @@ status_since: 2026-11-25
 **Old id:** A-39
 **Date:** 2026-09-09
 **Artifact:** `src/prompts/source.md`:14-15 — Iron Laws 4 and 5 (`read_file` on markdown → heading-addressed; `edit_file` on markdown → heading+action), served on the `server_instructions` surface and mirrored at `.codescout/system-prompt.md`:34.
-**Gap:** FORCED BY REMOVAL, which is why this row exists at all. The tool collapse folded `read_markdown` into `read_file` (`ff60dbc4`, 2026-09-02 21:15) and `edit_markdown` into `edit_file`. Those two tools were STRUCTURAL GUARANTEES: a caller reaching for `edit_markdown` could only edit by heading, because no other grammar existed. Iron Laws 4/5 are the INSTRUCTION that replaces the guarantee. P-3 is therefore unavailable — there is no base arm, because the text is not an optional addition that must prove a deficit; the tools are gone and the laws must exist. P-4 governs instead: the eval is that the cut does NOT regress what the removed tools structurally protected, measured as an observational window on real sessions (A-2's precedent: 0 dead-name calls / 4,743 post-cut).
+**Gap:** FORCED BY REMOVAL, which is why this row exists at all. The tool collapse folded `read_markdown` into `read_file` (`ff60dbc4`, 2026-09-02 21:15) and `edit_markdown` into `edit_file`. Those two tools were STRUCTURAL GUARANTEES: a caller reaching for `edit_markdown` could only edit by heading, because no other grammar existed. Iron Laws 4/5 are the INSTRUCTION that replaces the guarantee. P-3 is therefore unavailable — there is no base arm, because the text is not an optional addition that must prove a deficit; the tools are gone and the laws must exist. P-4 governs instead: the eval is that the cut does NOT regress what the removed tools structurally protected, measured as an observational window on real sessions ([[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]'s precedent: 0 dead-name calls / 4,743 post-cut).
 **Move:** No further prompt-surface change. Open a two-week observational window on `.codescout/usage.db` (`input_json` records params, so heading-addressing is trace-observable — P-5 mechanical, no judge). The comparator is specified IN SQL in the body section rather than in prose, because the prose form has two readings that point in opposite directions: `read_markdown`'s SHARE OF MARKDOWN READS (2864/2872 = 99.7%) and `read_markdown`'s SHARE CARRYING A `heading` PARAM (779/2864 = 27.2%) are different quantities, and only the second is the honest comparator — `read_markdown` returned a heading MAP by default, exactly as `read_file` on `.md` now does. The registered comparator is the param-share.
-**Prediction:** READ side (Law 4) HOLDS: post-ship share of `read_file` `.md` calls carrying `heading`/`headings` stays at or above the 27.2% pre-ship param-share; regression if it falls below 20%. EDIT side (Law 5) REGRESSES and is the live question: `edit_markdown` carried a heading on 1696/1771 = 95.8% of calls by construction, and an instruction cannot reproduce a grammar restriction. Hold threshold set deliberately low at 50%; below that, Law 5 is not doing the work the removed tool did, and the finding is that a structural guarantee was traded for an instruction at a measured cost. Dead-name observable per A-2: zero `read_markdown`/`edit_markdown` calls for the whole window.
+**Prediction:** READ side (Law 4) HOLDS: post-ship share of `read_file` `.md` calls carrying `heading`/`headings` stays at or above the 27.2% pre-ship param-share; regression if it falls below 20%. EDIT side (Law 5) REGRESSES and is the live question: `edit_markdown` carried a heading on 1696/1771 = 95.8% of calls by construction, and an instruction cannot reproduce a grammar restriction. Hold threshold set deliberately low at 50%; below that, Law 5 is not doing the work the removed tool did, and the finding is that a structural guarantee was traded for an instruction at a measured cost. Dead-name observable per [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]: zero `read_markdown`/`edit_markdown` calls for the whole window.
 **Confidence:** Read side: high that it holds — already observed above threshold in the first 6.4 days, and the law only has to preserve a behaviour the default output shape already encourages. Edit side: high that it regresses, LOW on the magnitude, and the threshold is the honest part of the guess rather than the number. One confound is declared and NOT solved: `usage.db` records only MCP calls, so markdown edited through native `Edit`/`Bash` is invisible to this window entirely — an auto-mode session (Bash-preferring, as this one is) contributes markdown edits the denominator never sees. That is a recording filter, not a sample-size problem, so a longer window does not fix it.
 
 ## A-39 — Iron Laws 4/5 are forced by removal, so P-3 is unavailable and P-4 governs; and the dead-name observable is DEAD in `usage.db` by construction
@@ -23,7 +23,7 @@ status_since: 2026-11-25
 that way until evidence lands at the close of the window (2026-09-23). Registered *after* the
 ship (`ff60dbc4`, 2026-09-02 21:15), which is why the already-observed block below is mandatory
 rather than courteous: a registration written after some measurement must say which measurements
-it does not cover, or it is backdating. That standard is A-38's, applied here to A-38's own author.
+it does not cover, or it is backdating. That standard is [[2026-11-25-a-38-the-surface-budget-baseline-s-owed-pre-registration-and:A-38]]'s, applied here to [[2026-11-25-a-38-the-surface-budget-baseline-s-owed-pre-registration-and:A-38]]'s own author.
 
 **Why this entry exists.** The tool collapse folded `read_markdown` into `read_file` and
 `edit_markdown` into `edit_file`. Iron Laws 4 and 5 are the text that replaced them, and that text
@@ -144,11 +144,11 @@ dead-name call is visible in the trace log and in the heartbeat and nowhere else
 3 is to be read at the close of the window, it must be read from the logs; a `usage.db` query
 against it is a fabricated pass.**
 
-> **This raises a question about A-2 that is NOT answered here and must not be assumed either
-> way.** A-2's outcome rests on *"0 dead-name calls / 4,743 post-cut"*. If the tools it named
-> were already unregistered at the time, that zero has this same collision and A-2's evidence is
+> **This raises a question about [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]] that is NOT answered here and must not be assumed either
+> way.** [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]'s outcome rests on *"0 dead-name calls / 4,743 post-cut"*. If the tools it named
+> were already unregistered at the time, that zero has this same collision and [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]'s evidence is
 > weaker than it reads. If they were still registered and merely undocumented, the zero is sound
-> and means what it says. Whoever closes this window should check which, and correct A-2's row or
+> and means what it says. Whoever closes this window should check which, and correct [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]'s row or
 > leave it standing on the evidence. Recording the doubt rather than the correction, because the
 > correction has not been derived.
 

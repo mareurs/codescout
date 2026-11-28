@@ -110,7 +110,7 @@ librarian `ToolContext` has few construction sites — measured 2026-09-04: **2 
 137.
 
 `ProgressReporter::report()` already throttles to 2 Hz, so a per-item call is safe and
-needs no batching of its own. Note the BUG-038 constraint recorded on the type: the token
+needs no batching of its own. Note the [[2026-03-to-2026-04-tool-misbehaviors:BUG-038]] constraint recorded on the type: the token
 comes only from `CallToolRequestParams._meta.progressToken` and is **never** synthesized —
 a reporter is `None` when the client sent no token, and every call is then a no-op. That
 is the correct behaviour and must survive the change.
@@ -121,7 +121,7 @@ The `ProgressSink` trait exists precisely so this is testable without a live ser
 (`src/tools/progress.rs:22`). The guard should be a recording sink asserting that a
 multi-item reindex emits **more than one** progress event — and, in the other direction,
 that a reindex with no progress token emits **none**, since an unsolicited notification
-is what BUG-038 was.
+is what [[2026-03-to-2026-04-tool-misbehaviors:BUG-038]] was.
 
 ## Fix
 

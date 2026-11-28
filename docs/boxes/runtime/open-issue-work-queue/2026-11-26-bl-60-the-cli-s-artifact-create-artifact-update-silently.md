@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** the CLI's `artifact create` / `artifact update` silently drop `time_scope` and `extra`
 **Status:** done-archived
 **Status note:** **done-archived** — `0c4931ef`, patch-id `a0a4a3b4…`. Both flags on both subcommands, marshalled at the depth each tool expects; `build_create_tool_args` extracted so the create half is testable without a catalog, as `19289b1f` already did for update. 8 tests, 3 mutations spent — incl. a characterization guard proving the extraction was behaviour-preserving. The bug's "nothing to run" was itself worth running: `--force` present alongside both flags absent proved the gap was current, not a stale build
-**Bug:** 64c7dab799d1bca7
+**Bug:** [[2026-08-30-cli-artifact-drops-time-scope-and-extra]]
 **Phase:** 1
 
 ### BL-60 — the CLI's `artifact create` / `artifact update` silently drop `time_scope` and `extra`

@@ -118,7 +118,7 @@ the same line measured by that peer came back **58,921**, and we both read it as
 corpus having moved between two correct readings — the line-drift tell `CLAUDE.md`
 § *Testing Discipline* names.
 
-It had not moved. IC-18 had no commit that day and its worktree and `HEAD` copies were
+It had not moved. [[ic-18-selector-narrower-than-its-population:IC-18]] had no commit that day and its worktree and `HEAD` copies were
 identical. The difference is entirely the **unit**:
 
 | reading | instrument | counts |

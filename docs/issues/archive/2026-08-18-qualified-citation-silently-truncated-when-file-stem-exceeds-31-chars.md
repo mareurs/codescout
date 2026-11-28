@@ -172,7 +172,7 @@ methods not yet written). Unrelated to this change and not swept.
 
 Cite by **rel_path** instead of a qualified entry token
 (`docs/trackers/prompt-surface-compaction-session-log.md`), which resolves and creates an
-edge. This is what A-27's *Related* line does for the surface measurement.
+edge. This is what [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]]'s *Related* line does for the surface measurement.
 
 ## Verification — 2026-08-19
 
@@ -219,7 +219,7 @@ pending-master-SHA line: there is no second SHA for a later session to hunt for.
 
 - `src/librarian/tools/link_scan/extract.rs:98` — the regex
 - `get_guide("tracker-conventions")` § *Citing an entry — bare, or qualified*
-- `docs/trackers/prompt-hamsa-audit-log.md` A-27 — the citation that surfaced it
+- `docs/trackers/prompt-hamsa-audit-log.md` [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] — the citation that surfaced it
 - `docs/trackers/prompt-surface-compaction-session-log.md` — the affected ledger
 
 ## Fix provenance

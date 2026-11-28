@@ -355,7 +355,7 @@ not chars (2127 vs 2081 on this surface), and it measured
 `build_server_instructions(None)` while every production call passes `Some(&status)` — 2127
 green versus 2350 actually shipped. `build_server_instructions` now *guarantees* the static
 slice arrives whole and announces any trim of the dynamic block. The blocks that cannot fit
-at any ordering are split out as BL-37.
+at any ordering are split out as [[2026-11-26-bl-37-kotlin-warnings-workspace-table-and-custom:BL-37]].
 
 The session that wrote this tracker received the surface cut at the identical point:
 
@@ -379,7 +379,7 @@ His own line is the exact summary: *the instruction telling the model not to tru
 truncated output was itself truncated before it arrived.*
 ## B-11 — the IL3 hook predicate is ~75% false-positive
 
-**Reported:** 2026-08-10, logged on his side as U-34 and explicitly claimed as his own
+**Reported:** 2026-08-10, logged on his side as [[codescout-usage-frictions:U-34]] and explicitly claimed as his own
 rather than codescout's. The IL3 advisory (unbounded-pipe warning) fires on commands
 that are in fact bounded. **Status: unverified here.** Note this session tripped the
 same advisory on `ls … | head -40`, which is bounded-LHS and permitted — one datapoint
@@ -420,7 +420,7 @@ didn't fix it and his 08-10 protocol did, and what to promote into our surfaces 
 analyzed in **[`agent-behavior-analysis-2026-10-30.md`](../archive/agent-behavior-analysis-2026-10-30.md)** (AB-1…AB-7),
 from the transcript, the four screenshots, and the agent's own post-mortems. Key
 cross-repo result: his three-month launchd misdiagnosis is an independent confirmation
-of R-86 (recorded as an `external_signal` event on `reconnaissance-patterns`), and the
+of [[reconnaissance-patterns-archived-entries:R-86]] (recorded as an `external_signal` event on `reconnaissance-patterns`), and the
 one intervention with a measured positive effect — claims must carry CERTAIN/UNCERTAIN
 plus justification — is the promotion candidate for our guide surfaces.
 ## Measurements worth keeping (not defects)
@@ -522,7 +522,7 @@ Updated 2026-08-16 — three fixes shipped, closing the loop this tracker opened
    started 09:28, before the 10:56 build that first compiled it — and that session's
    own auto-injected bootstrap guide arrived without the paragraph. `/mcp` reconnect
    makes it live; re-probe the injected guide text after reconnecting. Logged as the
-   fourth instance of R-89 in `docs/trackers/reconnaissance-patterns.md`, which fired
+   fourth instance of [[reconnaissance-patterns:R-89]] in `docs/trackers/reconnaissance-patterns.md`, which fired
    that entry's Promote-when.
 
 All three trace to the reporter's own two sentences — measured the best-performing

@@ -257,7 +257,7 @@ augmentation pipeline.
 **Alternatives considered:**
 
 1. **Goal-tracker stays pure-LLM (status quo).** Rejected — see
-   audit findings F5, A-1, F-B (NEVER list as architecture-upside-down).
+   audit findings F5, [[2026-11-25-a-1-iron-law-1-over-absolute-forbids-read-file-for-imports:A-1]], F-B (NEVER list as architecture-upside-down).
 
 2. **Goal-tracker becomes pure-Rust like audit-doc-refs.** Rejected
    — rule 2 (`acceptance_signals[].met` for freeform signals) is

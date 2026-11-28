@@ -31,7 +31,7 @@ observable wins:
    "this is the exact output you already have."
 
 This is candidate **C-1** from `docs/trackers/headroom-cross-pollination.md`
-(the only `high`-priority entry), shape-verified in R-19
+(the only `high`-priority entry), shape-verified in [[reconnaissance-patterns:R-19]]
 (`docs/trackers/reconnaissance-patterns.md`, datapoints 1 & 3). It is the
 *source-side* analogue of Headroom's content-addressed CCR; the two remain
 complementary (Headroom dedups on the wire, codescout dedups at the buffer).

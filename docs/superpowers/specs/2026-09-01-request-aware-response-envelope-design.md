@@ -34,10 +34,10 @@ because a cited count decays and a derived one can be re-run.
 | Bug files carrying one of 5 **envelope-shaped** cluster tags | **31** | anchored per-slug `git grep -cl` union (`^\s*-\s*cluster/<slug>\s*$`) over the IC-13/15/19/21/22 slugs, open + archive — 9+15+3+2+2, verified no cross-slug overlap; unanchored `grep -l` overcounts to 32 by also matching prose mentions |
 | Files under `docs/issues/` mentioning any of the three | 154 files / 825 matches | any mention — an upper bound, not a claim |
 
-Relevant classes in `docs/trackers/issue-clusters.md`: **IC-22**
-(`hint-composed-without-the-request`), **IC-13** (`capped-result-presented-as-complete`),
-**IC-15** (`accepted-parameter-silently-dropped`), **IC-19**
-(`truncated-window-ordered-by-the-wrong-key`), **IC-21**
+Relevant classes in `docs/trackers/issue-clusters.md`: **[[ic-22-hint-composed-without-the-request:IC-22]]**
+(`hint-composed-without-the-request`), **[[ic-13-capped-result-presented-as-complete:IC-13]]** (`capped-result-presented-as-complete`),
+**[[ic-15-accepted-parameter-silently-dropped:IC-15]]** (`accepted-parameter-silently-dropped`), **[[ic-19-truncated-window-ordered-by-the-wrong-key:IC-19]]**
+(`truncated-window-ordered-by-the-wrong-key`), **[[ic-21-instrument-omits-the-dimension-that-grows:IC-21]]**
 (`instrument-omits-the-dimension-that-grows`).
 
 ### The composition sites
@@ -51,7 +51,7 @@ Relevant classes in `docs/trackers/issue-clusters.md`: **IC-22**
 
 The last row is the strongest evidence, because it is not an implementation slip. The
 trait signature (`src/tools/core/types.rs:1453`) admits only the result, so
-request-awareness is **unrepresentable** rather than merely unimplemented. That is IC-6 —
+request-awareness is **unrepresentable** rather than merely unimplemented. That is [[ic-6-addressing-without-an-escape-hatch:IC-6]] —
 *an addressing scheme with no escape hatch* — applied to an internal API, and it predicts
 the rows above it: when the only parameter in scope is the response, every advisory field
 gets composed from the response. `src/tools/markdown/read_markdown.rs:488` returns
@@ -80,7 +80,7 @@ exists, so the deferral's own stated precondition is met.
 
 ### A correction, recorded because it changed the scope
 
-This work's first pass claimed the heading-scoped `get` reproduced IC-22 live. **It did
+This work's first pass claimed the heading-scoped `get` reproduced [[ic-22-hint-composed-without-the-request:IC-22]] live. **It did
 not.** Re-reading the response, its `hint` correctly said `$.body` — the `bb4688fd` fix
 was working. What was actually observed was the `summary` and `preview` carrying the full
 section map. Change 2 is scoped down accordingly. The distinction matters operationally: a
@@ -108,7 +108,7 @@ that computation above the preview assignment at `:536` and branches:
 ```
 
 Retaining `total_headings` is deliberate: it reports the **magnitude** withheld rather
-than merely its absence, which answers the IC-21 shape in passing.
+than merely its absence, which answers the [[ic-21-instrument-omits-the-dimension-that-grows:IC-21]] shape in passing.
 
 ### Change 1b — the compact summary, same discriminator
 
@@ -230,7 +230,7 @@ to carry a cheap projection across that boundary, and `call_content` already com
 at `src/tools/core/types.rs:827`, before `input` is consumed.
 
 **This spec's earlier framing was therefore an over-claim, corrected here.** This is *not*
-IC-6 — *no escape hatch* — applied to an internal API. There **is** an escape hatch, it is
+[[ic-6-addressing-without-an-escape-hatch:IC-6]] — *no escape hatch* — applied to an internal API. There **is** an escape hatch, it is
 documented, and it is already plumbed. The signature encodes a deliberate cost tradeoff,
 not an oversight.
 
@@ -344,7 +344,7 @@ deleted as redundant. Same rigour here.
 
 ## Open questions
 
-1. **IC-22 grain.** The claim says a *next-step hint*; the new member is advisory payload
+1. **[[ic-22-hint-composed-without-the-request:IC-22]] grain.** The claim says a *next-step hint*; the new member is advisory payload
    that is not a hint. Admitting it either widens the claim to "system-authored advisory"
    or wants a sibling class. Flagged in both the ledger and the bug file rather than
    silently widened — the ledger owner's call.
@@ -358,5 +358,5 @@ deleted as redundant. Same rigour here.
 - `docs/issues/archive/2026-09-01-a-scoped-read-is-billed-the-full-heading-map.md` — Change 1.
 - `docs/issues/archive/2026-09-01-heading-scoped-get-overflow-hint-points-at-metadata.md` — the
   shipped hint fix; its `## Tests added` is the mutation-table standard this spec adopts.
-- `docs/trackers/issue-clusters.md` § IC-22, IC-6, IC-21.
+- `docs/trackers/issue-clusters.md` § [[ic-22-hint-composed-without-the-request:IC-22]], [[ic-6-addressing-without-an-escape-hatch:IC-6]], [[ic-21-instrument-omits-the-dimension-that-grows:IC-21]].
 - `src/librarian/tools/get.rs:536`, `src/tools/core/types.rs:1453`.

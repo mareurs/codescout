@@ -9,7 +9,7 @@ title: Tracker Lifecycle Tools, Part 1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Wire the lifecycle write core into `doc(create)`, `doc(update)` and `doc(get)`, with a single-collection loader, and close the write core's gaps I-1, I-2 and I-3.
+**Goal:** Wire the lifecycle write core into `doc(create)`, `doc(update)` and `doc(get)`, with a single-collection loader, and close the write core's gaps [[test-escape-hardening:I-1]], [[test-escape-hardening:I-2]] and [[test-escape-hardening:I-3]].
 
 **Architecture:** Library first (`src/librarian/lifecycle/`: a revisit rule, a combined `update_entry`, a schema field-name guard, a loader and a readme renderer). Then one shared write helper extracted from `create::call`, and three tool branches in new modules that call the library: entry create, collection create, entry update. `doc(get)` gains a table branch.
 
@@ -98,7 +98,7 @@ Inputs the spec implies and the task tests pin, most likely first:
   plus `WriteProblem::EmptyUpdate`. Private non-validating steps `apply_status(fm, schema, new_status, revisit_by, today)` and `apply_fields(fm, schema, edits)` that mutate a `Frontmatter` and return `Result<(), Vec<WriteProblem>>`; `change_status` and `change_fields` call them and keep their one re-read (Call A and Call B of the write-core spec still hold). `revisit_by` with no `status` follows P-R4.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `one_update_repairs_a_stray_key_and_a_bad_status` (I-1): status `wip` (undeclared) plus undeclared key `bogus`; `update_entry` with `status: Some("open")` and `fields: {bogus: None}` is `Ok` and `validate_entry` on the result is empty. A twin asserts `change_status` then `change_fields` on the same document still fails at the first call (Call B).
+  - `one_update_repairs_a_stray_key_and_a_bad_status` ([[test-escape-hardening:I-1]]): status `wip` (undeclared) plus undeclared key `bogus`; `update_entry` with `status: Some("open")` and `fields: {bogus: None}` is `Ok` and `validate_entry` on the result is empty. A twin asserts `change_status` then `change_fields` on the same document still fails at the first call (Call B).
   - `update_entry_sets_title_tags_and_valid_together`: tags `[" a ", "", "b", "a"]` store as `[a, b]`; `valid: Some(Some(<declared class>))` sets; `Some(None)` removes.
   - `a_title_with_a_line_break_is_refused` (`Title`); `an_empty_spec_is_refused` (`EmptyUpdate`).
   - `entry_kind_cannot_change`: `fields: {entry_kind: Some(..)}` → refused, and the text says the kind is fixed.

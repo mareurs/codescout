@@ -15,8 +15,8 @@ status_since: 2026-11-25
 
 ## SRI-5 — Archive back-tagging sweep
 
-**Why:** 377/531 bug files (71%) carry no `cluster/` tag. IC-6 jumped 2→27 when the archive was counted once; IC-11/13/14/15 sit at "spread unadjudicated". At least one more CLAUDE.md-section-sized class is plausibly hiding in the untagged 377.
+**Why:** 377/531 bug files (71%) carry no `cluster/` tag. [[ic-6-addressing-without-an-escape-hatch:IC-6]] jumped 2→27 when the archive was counted once; IC-11/13/14/15 sit at "spread unadjudicated". At least one more CLAUDE.md-section-sized class is plausibly hiding in the untagged 377.
 
-**Shape:** batched classification sweep over `docs/issues/archive/`, tags written through the catalog (BL-48: direct frontmatter edits don't reach it). Track adjudication of the four "spread unadjudicated" clusters as part of the sweep.
+**Shape:** batched classification sweep over `docs/issues/archive/`, tags written through the catalog ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]: direct frontmatter edits don't reach it). Track adjudication of the four "spread unadjudicated" clusters as part of the sweep.
 
 **Acceptance:** archive tag coverage substantially complete (or files explicitly marked unclassifiable); each cluster's n and subsystem spread re-derived and recorded in `issue-clusters.md`.

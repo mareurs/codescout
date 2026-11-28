@@ -31,7 +31,7 @@ and leaves the committed YAML holding the old shape. Nothing fails. The next mac
 This is item (2) of `docs/issues/2026-08-28-augmentation-declaration-records-existence-not-shape.md`
 (`BL-50`), where it was recorded as a known consequence and judged non-blocking because
 "the export is idempotent". Filed separately now because it has a confirmed live instance
-and its remedy is unrelated to BL-50's remaining item — that one is blocked on another
+and its remedy is unrelated to [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]]'s remaining item — that one is blocked on another
 machine; this one is a write-path defect reproducible here.
 
 
@@ -92,7 +92,7 @@ the original symptom is still there, and now means the opposite.
 
 Not yet read at the bytes. The observable contract is that export treats a sidecar's
 **existence** as the thing to satisfy, not its **contents** — the same
-existence-vs-shape confusion BL-50 was opened about, one layer up. Confirm before fixing:
+existence-vs-shape confusion [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]] was opened about, one layer up. Confirm before fixing:
 the reproduction above is cheap and settles whether it is an existence check, a
 content-hash comparison that is wrong, or a deliberate no-clobber guard.
 
@@ -116,7 +116,7 @@ is guarded by a **byte comparison** rather than by where the call sits, so a par
 leaves the file untouched *by construction* rather than by placement.
 
 It also preserves the asymmetry this file's `## Resume` insisted on. Catalog-ahead is a defect
-and is now closed at the source; sidecar-ahead is BL-50's legitimate restore path and is
+and is now closed at the source; sidecar-ahead is [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]]'s legitimate restore path and is
 untouched, because `reindex` still attaches only when a row is **absent**.
 
 The commit's own call-site sweep found **five** production writers of augmentation shape, not
@@ -154,6 +154,6 @@ cadence exists for — and this instance had an extra layer, because the naive c
 `export_augmentations` still report 0?") returns **yes**, which reads as *not fixed*.
 ## References
 
-- `docs/issues/2026-08-28-augmentation-declaration-records-existence-not-shape.md` — BL-50, where this is item (2)
+- `docs/issues/2026-08-28-augmentation-declaration-records-existence-not-shape.md` — [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]], where this is item (2)
 - `docs/augmentations/docs-trackers-open-issue-work-queue.yaml` — the sidecar hand-repaired on 2026-08-30
 - `2a8decc5` — the widening, with the hand-edit and the reason in its message

@@ -1,0 +1,3 @@
+schema_version: 1
+prompt: Maintain this retired archive pointer only. Keep the body short and the archive URL and external custody path accurate. Research is paused. Detailed results, roadmap and caveats live on archive/effort-steering-20261118; do not recreate experiment journals in the main checkout. This pointer authorizes no runs.
+owner: docs/trackers/effort-steering/README.md

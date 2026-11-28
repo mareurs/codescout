@@ -330,7 +330,7 @@ criterion follows.
 
 **Status:** fixed-verified — the misleading ambiguity hint fixed (`c21ad73b`), and the AST-level name_collision detector removed (`919dbe5c`, ADR `docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`).
 
-**Fix idea / pointer:** R-30 in `docs/trackers/reconnaissance-patterns.md` — when a structural feature appears to block a tool, *test the tool's documented alternate addressing form* before refactoring code around it.
+**Fix idea / pointer:** [[reconnaissance-patterns-archived-entries:R-30]] in `docs/trackers/reconnaissance-patterns.md` — when a structural feature appears to block a tool, *test the tool's documented alternate addressing form* before refactoring code around it.
 
 ## W-5 — name_collision removed: "language-agnostic by subtraction"
 

@@ -46,7 +46,7 @@ undo_failed_create returns no cleanup result. artifact::delete propagates SQL er
 
 ## Evidence
 
-Both the existing-workflow baseline and explicit ECC review independently reported this same conditional defect. Controller inspection confirmed the relevant bodies and fatal-rendering policy. At the initial read-only comparison, existing cleanup assertions covered successful removal, not delete failure; the later dogfood regression below adds the missing failure case. The related issue 22ae2baefdfdd73a records the earlier filesystem-failure mitigation; it does not verify truthful reporting when rollback fails.
+Both the existing-workflow baseline and explicit ECC review independently reported this same conditional defect. Controller inspection confirmed the relevant bodies and fatal-rendering policy. At the initial read-only comparison, existing cleanup assertions covered successful removal, not delete failure; the later dogfood regression below adds the missing failure case. The related issue [[2026-10-29-artifact-create-partial-filesystem-failure]] records the earlier filesystem-failure mitigation; it does not verify truthful reporting when rollback fails.
 
 
 The later authorized [dogfood report](../../trackers/ecc-integration/reports/2026-11-09-doc-create-dogfood.md) supersedes the initial static-only verification limit. It records deterministic RED→GREEN, actual MCP responses, independent review, applied mutation verdicts and a passing standard-environment gate. The earlier nested-TMPDIR gate failure is preserved too. No actual disk exhaustion or partial-file unlink failure was injected.
@@ -76,11 +76,11 @@ After a create write failure, inspect catalog/file state rather than relying on 
 
 ## Resume — 2026-11-09
 
-Fixed and verified on experiments at `b3d02d482eaeb3cabf329f4f37a2d3649a6057b7`, patch-id `3e8ba9084781d79228efe0f163c04ce19ffdd203`. Archived after passing gate plus regression; master promotion is not required. [Replay capture](../../trackers/ecc-integration/notes/2026-11-09-doc-create-replay.md) preserves the original baseline and inputs; no replay has run.
+Fixed and verified on experiments at `b3d02d482eaeb3cabf329f4f37a2d3649a6057b7`, patch-id `3e8ba9084781d79228efe0f163c04ce19ffdd203`. Archived after passing gate plus regression; master promotion is not required. [[2026-11-09-doc-create-replay|Replay capture]] preserves the original baseline and inputs; no replay has run.
 
 ## References
 
-- [Related partial-filesystem incident](../2026-10-29-artifact-create-partial-filesystem-failure.md)
-- [ECC comparison](../../trackers/ecc-integration/reports/2026-11-09-doc-create-comparison.md)
+- [[2026-10-29-artifact-create-partial-filesystem-failure|Related partial-filesystem incident]]
+- [[2026-11-09-doc-create-comparison|ECC comparison]]
 - [Create implementation](../../../src/librarian/tools/create.rs)
 - [Fatal error rendering](../../../src/server.rs)

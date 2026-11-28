@@ -95,7 +95,7 @@ session (this one) ran `git add` on the two docs paths only.
    block, after `exit 1` is already determined. Liveness shapes what the refusal *says*
    and can never change *whether* it fires.
 
-3. **The install-time baseline** (peer lead, recorded as OB-6's second exemplar
+3. **The install-time baseline** (peer lead, recorded as [[observer-blindness:OB-6]]'s second exemplar
    `6e30e1e2`). **Verdict — RIGHT FAMILY, WRONG INSTANT.** The family is real: a pair
    with no prior row is claimed by the wrong party. But `e3c75306` had already seeded the
    log at install, and that only covers the **bootstrap**. This failure was **steady
@@ -156,6 +156,6 @@ a path is legitimately yours and its *content* gained a peer's lines, and it can
 stated in the script header. `scripts/pre-commit-unreviewed-content.sh` covers the
 add-to-commit window of the intra-path axis, verified in the same suite.
 ## References
-- `scripts/pre-commit-foreign-index.sh` (guard + its own IC-14 disclaimer for the INTRA-path axis — this incident is the CROSS-path axis it claims)
+- `scripts/pre-commit-foreign-index.sh` (guard + its own [[ic-14-guard-narrower-than-its-name:IC-14]] disclaimer for the INTRA-path axis — this incident is the CROSS-path axis it claims)
 - `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` (both capture shapes)
 - Commit `3a422b31` (`experiments`) — the sweep; peer notified via cross-session message

@@ -611,7 +611,7 @@ Registered in `eb48fe28` before any positive excerpt was read for it. No model c
 | RTD-1 | `question_asked` | **V** | "An exact shared-ID join now exists." | — | — / — |
 | RTD-2 | `scope_instant` | S* | "The Kat window contains the Codex window and is four times longer" | the window endpoints | — / — |
 | RTD-4 | `count_unit` | S | "seven times, in one scan" | that a machine-readable source exists | — / `scope_instant`, same sentence |
-| RTD-5 | `open_artifact` | S | "a leftover of the L-01 split that moved the live cache…" | the neighbouring clauses and their citations | — / — |
+| RTD-5 | `open_artifact` | S | "a leftover of the [[2026-05-13-memory-port-to-qdrant-design:L-01]] split that moved the live cache…" | the neighbouring clauses and their citations | — / — |
 | RTD-7 | `run_tool` | S | "…emit byte-identical scan output" | that the two paths' outputs differ (`mod.rs:303`) | — / — |
 | RTD-11 | `question_asked` | S | "The surface that answers all three today is the T-N ledger" | the signal type under discussion | — / `closed_population`, same sentence |
 | RTD-12 | `question_asked` | **V** | "So **id allocation already survives a catalog loss**…", against the caveat "**not exercised end-to-end…**" in the same excerpt | — | — / — |

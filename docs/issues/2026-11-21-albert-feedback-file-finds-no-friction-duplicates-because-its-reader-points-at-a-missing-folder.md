@@ -60,7 +60,7 @@ N/A. The selector and the folder were read directly.
 
 The reader searches both folders until the frictions migration runs: `FRICTIONS_DIR` (the migration target, kept by name because a horizon entry cites it) and `OLD_FRICTIONS_DIR = "docs/trackers/frictions/"`. `NOT_ENTRIES` also skips `frictions.md` (the old ledger) and `statistics.md`, which sit beside the evidence files. When the migration has run, `OLD_FRICTIONS_DIR` finds nothing and can be removed.
 
-Live check on the real catalog (2026-11-21, read-only, `candidates()` called from a `codescout py` script): the title of FR-1 finds `docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md` (7 shared words); the title of the old ledger finds nothing.
+Live check on the real catalog (2026-11-21, read-only, `candidates()` called from a `codescout py` script): the title of [[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches:FR-1]] finds `docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md` (7 shared words); the title of the old ledger finds nothing.
 
 ## Fix provenance
 

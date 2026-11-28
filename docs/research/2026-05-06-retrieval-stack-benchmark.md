@@ -158,7 +158,7 @@ Sparse leg (`naver/splade-cocondenser-ensembledistil`) shared across all cells, 
 ## Matrix v2 results (post-BUG-053 fix)
 
 > v1 first run had codescout SIGABRT mid-benchmark from a UTF-8 char-boundary panic in
-> `semantic_search` preview formatting (BUG-053; fixed in `is_char_boundary` walkdown at
+> `semantic_search` preview formatting ([[todo-tool-misbehaviors:BUG-053]]; fixed in `is_char_boundary` walkdown at
 > `src/tools/semantic/semantic_search.rs:386` and `:491`, plus `src/tools/memory/mod.rs:809`).
 > v2 below is the trustworthy comparison.
 
@@ -301,4 +301,4 @@ improves retrieval" is an unsupported claim.
 - `scripts/chunk-model-matrix.py`, `scripts/sweep-bm25-cr1200.sh` — orchestrators
 - `scripts/extract-kotlin-tcs.py` + `scripts/tc-kotlin.json` — kotlin TC mining
 - `docker-compose.matrix.yml` — 4 parallel embedder containers (8090–8093)
-- BUG-053 entry in `docs/archive/old-trackers/TODO-tool-misbehaviors.md` — the UTF-8 panic that invalidated v1
+- [[todo-tool-misbehaviors:BUG-053]] entry in `docs/archive/old-trackers/TODO-tool-misbehaviors.md` — the UTF-8 panic that invalidated v1

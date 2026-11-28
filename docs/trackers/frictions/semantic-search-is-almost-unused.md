@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `semantic_search` is almost unused
 
-Ledger entry: FR-16 in [2026-11-10-semantic-search-is-almost-unused.md](../../boxes/quality/frictions/2026-11-10-semantic-search-is-almost-unused.md). Window: 2026-10-13 to 2026-11-08 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner.
+Ledger entry: [[2026-11-10-semantic-search-is-almost-unused:FR-16]] in [[2026-11-10-semantic-search-is-almost-unused]]. Window: 2026-10-13 to 2026-11-08 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner.
 
 ## Scale
 
@@ -23,7 +23,7 @@ None of the four was followed by `index(action="build")` in the rows checked. Th
 
 ## Avoidance (hypothesis)
 
-About 4,700 of the 9,189 `grep` patterns are plain multi-word text, by a crude glob filter whose precision is not verified. So concept-shaped queries probably go to `grep`. The data cannot show why. Candidates: the tool is not on the agent's mind, worktree sessions have no index, or cost and trust (the reasons FR-4 gives for the LSP tools).
+About 4,700 of the 9,189 `grep` patterns are plain multi-word text, by a crude glob filter whose precision is not verified. So concept-shaped queries probably go to `grep`. The data cannot show why. Candidates: the tool is not on the agent's mind, worktree sessions have no index, or cost and trust (the reasons [[2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions:FR-4]] gives for the LSP tools).
 
 ## Known
 

@@ -21,12 +21,12 @@ severity: high
 The R-N ledger contains **153 entry instances under 91 distinct ids**. Nine ids
 carry more than one *different* lesson — not a summary and its body, but two
 unrelated laws recorded on different dates under the same number. The ledger's
-entries cite each other 57 times, and a citation like "kin R-57" now resolves to
+entries cite each other 57 times, and a citation like "kin [[reconnaissance-patterns-archived-entries:R-57]]" now resolves to
 two different rules depending on which instance the reader lands on.
 
 This is the collision predicted in
 `docs/issues/archive/2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand.md`
-(BL-30, mitigated and archived 2026-08-21), which argued that hand-allocated ids race when
+([[2026-11-26-bl-30-friction-adding-one-tracker-entry-costs-four:BL-30]], mitigated and archived 2026-08-21), which argued that hand-allocated ids race when
 two sessions grep for the next free number. It is no longer a prediction.
 
 ## Symptom (Effect)
@@ -54,24 +54,24 @@ ids where the index row and the body section carry DIFFERENT dates:
 *screen*, not a verdict: two of its ten hits are false positives, found by reading
 each pair rather than trusting the comparison.
 
-- **R-35 is NOT a collision.** Row and body state the same law ("a tool's own
+- **[[reconnaissance-patterns:R-35]] is NOT a collision.** Row and body state the same law ("a tool's own
   error diagnostic is a hypothesis, not ground truth"). The body's prose cites an
   archived `2026-05-29` Kotlin-backtick bug as a dead lead, and the regex read
   that citation as the entry's date.
-- **R-76 has two distinct lessons, not three.** Its row at L88 and its body at
+- **[[reconnaissance-patterns-archived-entries:R-76]] has two distinct lessons, not three.** Its row at L88 and its body at
   L1997 are the same entry ("aggregate behaviour data is a screen, not a
   verdict"); only the row at L91 ("extracting a decision creates a new seam") is
   separate.
 
-Union of genuinely affected ids: **R-55, R-56, R-57, R-58, R-59, R-72, R-73,
-R-74, R-76** — **nine**, about 10% of the ledger.
+Union of genuinely affected ids: **[[reconnaissance-patterns-archived-entries:R-55]], [[reconnaissance-patterns-archived-entries:R-56]], [[reconnaissance-patterns-archived-entries:R-57]], [[reconnaissance-patterns-archived-entries:R-58]], [[reconnaissance-patterns-archived-entries:R-59]], [[reconnaissance-patterns-archived-entries:R-72]], [[reconnaissance-patterns-archived-entries:R-73]],
+[[reconnaissance-patterns-archived-entries:R-74]], [[reconnaissance-patterns-archived-entries:R-76]]** — **nine**, about 10% of the ledger.
 
-The method error is worth keeping next to the finding, because it is R-76's own
+The method error is worth keeping next to the finding, because it is [[reconnaissance-patterns-archived-entries:R-76]]'s own
 law applied to this bug file: a date mismatch ranks *where to look*; reading the
 two texts decides *what is true*. Screening on a proxy and reporting the proxy's
-count as the finding is exactly the failure R-76 records.
+count as the finding is exactly the failure [[reconnaissance-patterns-archived-entries:R-76]] records.
 
-Worked example, R-57:
+Worked example, [[reconnaissance-patterns-archived-entries:R-57]]:
 
 - index row (2026-08-06): *"When the seam is a TOOL, the scout is one real
   invocation whose output you read — and first, a check that the artifact you
@@ -131,13 +131,13 @@ to survey 242 KB) silently gets a different corpus than one reading the bodies.
 57 entries carry `kin R-N` / `recurrence of R-N` references. Where the target id
 is one of the ten, the reference is ambiguous. Two of the largest self-declared
 recurrence chains pass through affected ids: the search-scope chain
-(R-3 → R-73 → R-77 → R-79 → R-81 → R-87) and the instrument chain
-(R-81 → R-86 → R-89 → R-91).
+([[reconnaissance-patterns:R-3]] → [[reconnaissance-patterns-archived-entries:R-73]] → [[reconnaissance-patterns-archived-entries:R-77]] → [[reconnaissance-patterns-archived-entries:R-79]] → [[reconnaissance-patterns-archived-entries:R-81]] → [[reconnaissance-patterns:R-87]]) and the instrument chain
+([[reconnaissance-patterns-archived-entries:R-81]] → [[reconnaissance-patterns-archived-entries:R-86]] → [[reconnaissance-patterns:R-89]] → [[reconnaissance-patterns:R-91]]).
 
 ## Hypotheses tried
 
 1. **Hypothesis** — the duplicates are deliberate: an entry revised in place with
-   a new date. **Test** — read both instances of R-57. **Verdict** — rejected;
+   a new date. **Test** — read both instances of [[reconnaissance-patterns-archived-entries:R-57]]. **Verdict** — rejected;
    the two state unrelated laws with no cross-reference, which is authorship of a
    new entry rather than revision of an old one.
 
@@ -158,7 +158,7 @@ that is a call for the maintainer, not an implementation detail:
    instance, and there is no record of which meant which.
 3. **Retrofit the tracker to an augmented artifact** with an `entry_collection`,
    making `append_entry(id_prefix="R")` the only way to add one. Removes the
-   cause rather than the symptom, and is BL-30's fix; the entries' long prose is
+   cause rather than the symptom, and is [[2026-11-26-bl-30-friction-adding-one-tracker-entry-costs-four:BL-30]]'s fix; the entries' long prose is
    the obstacle, since the augmented shape wants fixed fields.
 
 (1) then (3) is the sequence that loses nothing.
@@ -184,7 +184,7 @@ The heading-only grep is what produced this defect.
 
 Decide between fixes 1-3 with the user before editing — every option touches
 citations, and option 2 destroys information that no longer exists anywhere else.
-Until then, do not add new R-N entries by the heading-grep method; BL-30's
+Until then, do not add new R-N entries by the heading-grep method; [[2026-11-26-bl-30-friction-adding-one-tracker-entry-costs-four:BL-30]]'s
 workaround section carries the two-format command. The classification pass that
 found this (three subagents over R-1..R-91, 2026-08-16) produced a per-entry
 theme + canonical-law + supersession table that should be attached to whichever
@@ -226,8 +226,8 @@ instance a citation meant — but that benefit is now known to be **false at the
 resolver**, since the bare tokens resolve to nothing. The tradeoff should be
 re-decided on that basis rather than re-inherited.
 
-Prevention is tracked separately: **CAP-5** (server-assigned ids, so collisions
-stop being possible) and **HY-9** / proposed detector D12 (a sweep that sees
+Prevention is tracked separately: **[[capability-proposals:CAP-5]]** (server-assigned ids, so collisions
+stop being possible) and **[[tracker-hygiene-log:HY-9]]** / proposed detector D12 (a sweep that sees
 unresolvable citations at all). The entry-level rules are now in
 `get_guide("tracker-conventions")` § *Entry-level standard*, which states the id
 grammar and forbids suffixes.
@@ -238,7 +238,7 @@ grammar and forbids suffixes.
 
 **Re-measured before touching anything**, per this file's own Resume note and
 CLAUDE.md's "run the reproduction before reading the fix plan" rule — the file had
-grown substantially since the 2026-08-17 status (2,221 → 3,584 lines, R-91 → R-108),
+grown substantially since the 2026-08-17 status (2,221 → 3,584 lines, [[reconnaissance-patterns:R-91]] → [[reconnaissance-patterns:R-108]]),
 so the plan needed re-verifying against current state, not just re-reading. Current
 state confirmed: 4 suffixed ids still live in the main file (R-55b, R-57b, R-58b,
 R-76b) and 3 already relocated to the archive companion by the 2026-08-17 migration
@@ -246,7 +246,7 @@ without being fixed (R-72b, R-73b, R-74b) — seven total, matching "seven of ni
 survive in-file."
 
 **Applied a fourth option this file didn't originally list: renumber to FRESH ids
-(R-109–R-115), not the earlier-instance-keeps-the-bare-number suffix scheme.**
+([[reconnaissance-patterns:R-109]]–[[reconnaissance-patterns:R-115]]), not the earlier-instance-keeps-the-bare-number suffix scheme.**
 The 2026-08-17 status update had already falsified that scheme's own rationale —
 the bare-number instance usually resolved to nothing at the resolver, not to "what
 the citation most likely meant" — so preserving it further would have kept
@@ -267,13 +267,13 @@ codescout **experiments** commit: `94363d2f` (doc-only, no code changed — no S
 gate applicable beyond the standard commit).
 claude-plugins **main** commit: `2d6cdbe`.
 
-What remains open, tracked elsewhere: CAP-5 (server-assigned ids to make this class
+What remains open, tracked elsewhere: [[capability-proposals:CAP-5]] (server-assigned ids to make this class
 of collision impossible) and HY-9/D12 (a sweep detecting unresolvable citations) —
 neither attempted here.
 
 ## References
 
 - `docs/trackers/reconnaissance-patterns.md`
-- `docs/issues/archive/2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand.md` — BL-30, predicted this
+- `docs/issues/archive/2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand.md` — [[2026-11-26-bl-30-friction-adding-one-tracker-entry-costs-four:BL-30]], predicted this
 - `docs/trackers/archive/archive-cadence-policy-2026-11-24.md` § Ratified — 2026-08-16
 - `docs/TAXONOMY.md` — the seven hand-allocated id prefixes

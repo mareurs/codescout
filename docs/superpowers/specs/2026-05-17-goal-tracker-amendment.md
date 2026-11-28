@@ -8,7 +8,7 @@ status: draft
 # Goal-Tracker Archetype — Amendment 1 (2026-05-17)
 
 This amendment records decisions on behavior left undefined by the
-original design ([2026-05-16-goal-tracker-design.md](2026-05-16-goal-tracker-design.md)),
+original design ([[2026-05-16-goal-tracker-design]]),
 surfaced by:
 
 - **Hamsa prompt audit** (2026-05-17 session) — 9 high/med findings against the
@@ -30,7 +30,7 @@ Rust-kernel refactor (I1) can land cleanly.
 
 ## D1 — Empty `task_list` child → `Pending`, not `Done`
 
-**Context:** Hamsa finding H-4. The original prompt's rule 1 maps
+**Context:** Hamsa finding [[codescout-usage-hookify:H-4]]. The original prompt's rule 1 maps
 `task_list child → "done" if all tasks done, "in-progress" otherwise`. Empty
 `tasks` array trivially satisfies "all tasks done" (vacuous truth in any
 language with `.all()` semantics). A child created but not yet populated
@@ -113,7 +113,7 @@ with a `notes` line explaining the noise tolerance.
 
 **Context:** The original spec's rule 1 lists six archetypes
 (`failure_table`, `task_list`, `metric_baseline`, `audit_issues`, `reflective`,
-nested `goal`) and **omits** `deployment_state` (Hamsa H-1, Lion confirmed).
+nested `goal`) and **omits** `deployment_state` (Hamsa [[codescout-usage-hookify:H-1]], Lion confirmed).
 A `deployment_state` child today maps to `ChildStatus::Unknown` by default —
 the goal cannot auto-close even if the rollout is complete.
 
@@ -525,7 +525,7 @@ in `refresh_meta.deferred_decompositions: [str]`.
 
 **Context:** The original spec §4c proposes appending an
 `artifact_event(kind="verdict", payload={gate_passed: bool, evidence: ...})`
-after each refresh as a hallucination audit. Lion finding A-3 showed the
+after each refresh as a hallucination audit. Lion finding [[2026-11-25-a-3-tracker-augmentation-prompt-is-authored-writer-first-but:A-3]] showed the
 `verdict` event kind already exists with `outcome ∈ {confirmed, refuted, partial, abandoned}`
 and **requires** `resolves_intent_event_id`. The spec's proposed payload
 would fail validation and populate `orphan_verdicts()`.
@@ -567,17 +567,17 @@ filterable by `payload.tag == "gate_check"` for the audit trail.
 
 | ID | Decision | Implements which finding | Blocks I1 step |
 |---|---|---|---|
-| D1 | Empty `task_list` → `Pending` | Hamsa H-4 | 2 |
+| D1 | Empty `task_list` → `Pending` | Hamsa [[codescout-usage-hookify:H-4]] | 2 |
 | D2 | `wontfix` passes, `flaky` blocks | (refactor-time decision) | 2 |
-| D3 | `deployment_state` done iff all envs enabled | Hamsa H-1 | 2 |
+| D3 | `deployment_state` done iff all envs enabled | Hamsa [[codescout-usage-hookify:H-1]] | 2 |
 | D4 | Structured `acceptance_signals` with `kind` | Yak S2 | 6, 7 |
 | D5 | `refresh_meta` (Rust) + `progress_log[].note` (LLM) | Lion F-A, Hamsa S-1 | 3 |
 | D6 | NEVER list → Rust guarantees | Lion F-B | 10 (post-I1) |
 | D7 | `audit_issues` schema widened | Lion F-D | independent |
 | D8 | `metric_baseline` aggregates via signals, not status | Yak S2 | 7 |
-| D9 | `goal` requires 2+ children for closure | Hamsa H-3 | independent |
-| D10 | Scope growth capped at 1 new child/refresh | Hamsa H-6 | independent |
-| D11 | Gate-check via `note` event, not `verdict` | Lion A-3 | independent |
+| D9 | `goal` requires 2+ children for closure | Hamsa [[codescout-usage-hookify:H-3]] | independent |
+| D10 | Scope growth capped at 1 new child/refresh | Hamsa [[codescout-usage-hookify:H-6]] | independent |
+| D11 | Gate-check via `note` event, not `verdict` | Lion [[2026-11-25-a-3-tracker-augmentation-prompt-is-authored-writer-first-but:A-3]] | independent |
 
 ## What is NOT decided here (deferred to plan or future spec)
 
@@ -592,7 +592,7 @@ filterable by `payload.tag == "gate_check"` for the audit trail.
 
 ## References
 
-- Original design: [2026-05-16-goal-tracker-design.md](2026-05-16-goal-tracker-design.md)
-- Audit-doc-refs design (sibling feature): [2026-05-16-audit-doc-refs-design.md](2026-05-16-audit-doc-refs-design.md)
-- Researcher-tracker design (3rd-concrete in synth-mechanism comparison): [2026-05-08-researcher-tracker-design.md](2026-05-08-researcher-tracker-design.md)
+- Original design: [[2026-05-16-goal-tracker-design]]
+- Audit-doc-refs design (sibling feature): [[2026-05-16-audit-doc-refs-design]]
+- Researcher-tracker design (3rd-concrete in synth-mechanism comparison): [[2026-05-08-researcher-tracker-design]]
 - Implementation plan (forthcoming): `docs/superpowers/plans/2026-05-17-i1-refactor.md`

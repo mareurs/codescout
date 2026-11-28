@@ -63,7 +63,7 @@ Undo: `git remote set-head origin master`.
 
 ### baseRef=head applied and measured 2026-11-04
 
-With the operator's approval, `"worktree": {"baseRef": "head"}` was added to `settings.json` in `~/.claude-stef`, `~/.claude`, `~/.claude-sdd` and `~/.claude-kat` (operator rule OP-4: all profiles). The key and its values (`fresh` | `head`) come from the Claude Code changelog, which says the setting covers agent-isolation worktrees. All four files parse as JSON afterwards.
+With the operator's approval, `"worktree": {"baseRef": "head"}` was added to `settings.json` in `~/.claude-stef`, `~/.claude`, `~/.claude-sdd` and `~/.claude-kat` (operator rule [[operator-rules:OP-4]]: all profiles). The key and its values (`fresh` | `head`) come from the Claude Code changelog, which says the setting covers agent-isolation worktrees. All four files parse as JSON afterwards.
 
 Probe: one read-only `Agent(isolation: "worktree")` subagent, dispatched from this session on `experiments` after the `.claude-stef` edit. Its worktree `HEAD` was `10f156d705c8875745c263f2e8f77c48f302dc70`. In the main session, `git merge-base --is-ancestor 10f156d70 HEAD` is true and `git rev-parse --short HEAD` is `10f156d70`, so the base is the local `HEAD`. The tip of `origin/experiments` was `537eb2cdf` and the worktree was 4 commits ahead of it. The subagent also confirmed `e165d1016`, an unpushed commit, is an ancestor of its `HEAD`. This session's own settings were edited mid-session and the probe still used the new value, so no restart was needed in this case.
 

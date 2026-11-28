@@ -17,7 +17,7 @@ unverified: "OP-2 is NOT covered and never can be by this mechanism. It declares
 # BUG: Triggered operator rules route nothing in production — no non-librarian tool ever supplies a selector_key
 
 ## Summary
-Every `binding: triggered` operator rule currently in the ledger (OP-2, OP-3, OP-4)
+Every `binding: triggered` operator rule currently in the ledger ([[operator-rules:OP-2]], [[operator-rules:OP-3]], [[operator-rules:OP-4]])
 targets a tool that never produces a `selector_key` in production. `route()`
 (`src/operator_rules/route.rs`) is therefore never invoked with a selector that could
 match any of them on a real call. The Task 5 routing mechanism exists and is tested in
@@ -25,9 +25,9 @@ isolation, but nothing in production wires a selector to it for any tool these t
 rules `Serves`.
 
 ## Symptom (Effect)
-None user-visible — this is an absence, not a crash or error. The imperatives for OP-2
-("Sonnet is the subagent-dispatch floor"), OP-3 ("Durable facts go to codescout memory,
-never Claude Code's built-in memory"), and OP-4 ("Config changes apply to all three
+None user-visible — this is an absence, not a crash or error. The imperatives for [[operator-rules:OP-2]]
+("Sonnet is the subagent-dispatch floor"), [[operator-rules:OP-3]] ("Durable facts go to codescout memory,
+never Claude Code's built-in memory"), and [[operator-rules:OP-4]] ("Config changes apply to all three
 Claude Code profiles") are never surfaced inline by the router on the calls they are
 meant to guard, even though the ledger declares all three `status: active`.
 
@@ -118,10 +118,10 @@ trait default — plus the one `#[cfg(test)]` stub (`RoutedEchoTool`).
 `selector_key` method.
 
 **Ledger `Serves` lines, quoted verbatim (this session, 2026-08-28):**
-- `docs/trackers/operator-rules.md:63` — `**Serves:** Agent, Task` (OP-2)
-- `docs/trackers/operator-rules.md:86` — `**Serves:** memory.write` (OP-3)
+- `docs/trackers/operator-rules.md:63` — `**Serves:** Agent, Task` ([[operator-rules:OP-2]])
+- `docs/trackers/operator-rules.md:86` — `**Serves:** memory.write` ([[operator-rules:OP-3]])
 - `docs/trackers/operator-rules.md:107` — `**Serves:** edit_file(path~/.claude),
-  create_file(path~/.claude)` (OP-4)
+  create_file(path~/.claude)` ([[operator-rules:OP-4]])
 
 ## Hypotheses tried
 1. **Hypothesis:** `route()` might be called from somewhere else with a
@@ -140,16 +140,16 @@ trait default — plus the one `#[cfg(test)]` stub (`RoutedEchoTool`).
    **Evidence link:** see Evidence, second entry.
 
 ## Per-rule conclusion
-- **OP-2** (`Serves: Agent, Task`) — unreachable structurally. `Agent`/`Task` never
+- **[[operator-rules:OP-2]]** (`Serves: Agent, Task`) — unreachable structurally. `Agent`/`Task` never
   enter this process as `Tool` implementors; no in-process `selector_key` override
   could reach them regardless of how it's written.
-- **OP-3** (`Serves: memory.write`) — unreachable today, but not structurally:
+- **[[operator-rules:OP-3]]** (`Serves: memory.write`) — unreachable today, but not structurally:
   `Memory` is a real, local `Tool` impl that currently inherits the `None` default.
   Overriding `selector_key` on it would let `route()` see `Some("memory.write")` on
   the write path — see "Smallest fix" below for why this is a partial answer, not a
   full one.
-- **OP-4** (`Serves: edit_file(path~/.claude), create_file(path~/.claude)`) —
-  unreachable for the same reason as OP-3 (no `selector_key` override on
+- **[[operator-rules:OP-4]]** (`Serves: edit_file(path~/.claude), create_file(path~/.claude)`) —
+  unreachable for the same reason as [[operator-rules:OP-3]] (no `selector_key` override on
   `edit_file`/`create_file`), compounded by a second, independent blocker: even a
   synthetic `Some("edit_file")` selector cannot satisfy the `path~` predicate, because
   no write-tool response shape carries the written path. Full detail:
@@ -184,8 +184,8 @@ against `RoutedEchoTool`, a stub *named* `"memory"` projecting `{tool}.{action}`
 A green suite and a dead feature were consistent with each other for as long as the stub was
 the only caller. The two new tests assert against the real tools for that reason.
 
-**Scope — read the `unverified:` field before treating this as closed.** OP-3 routes; OP-4
-gets only its precondition and still cannot fire; OP-2 is unreachable from here for good.
+**Scope — read the `unverified:` field before treating this as closed.** [[operator-rules:OP-3]] routes; [[operator-rules:OP-4]]
+gets only its precondition and still cannot fire; [[operator-rules:OP-2]] is unreachable from here for good.
 
 *Not implemented — filing only, per this task's scope.* Any fix here is a design
 decision (which tools get selector overrides and how, whether `Agent`/`Task` need an
@@ -194,16 +194,16 @@ deserves its own task, not a fix folded into a routing-mechanics bug filing.
 
 **Smallest fix, scoped as a note only:** overriding `selector_key` on `Memory` to
 project `{tool}.{action}` (mirroring `LibrarianAdapter`'s own projection) is the
-smallest change that would let OP-3 start routing. **Caveat, stated honestly:** this
+smallest change that would let [[operator-rules:OP-3]] start routing. **Caveat, stated honestly:** this
 only reinforces compliance for an agent that already calls the real `memory` tool with
-`action: "write"` — it does not, and cannot, intercept the actual violation OP-3 exists
+`action: "write"` — it does not, and cannot, intercept the actual violation [[operator-rules:OP-3]] exists
 to prevent, which is an agent reaching for Claude Code's *built-in* memory feature
 instead of ever calling codescout's `memory` tool at all. An agent that skips
 codescout's `memory` tool entirely produces no call for `route()` to see, regardless of
 any selector-key fix on this side. The rule can only ever catch agents that are already
 halfway compliant (right tool, wrong action/target) — not the ones the imperative is
-actually worried about. No equivalent smallest fix exists for OP-2 (structurally
-unreachable) or OP-4 (two independent blockers — see the companion bug file).
+actually worried about. No equivalent smallest fix exists for [[operator-rules:OP-2]] (structurally
+unreachable) or [[operator-rules:OP-4]] (two independent blockers — see the companion bug file).
 
 *(Superseded — this pair read `N/A, no fix commit exists yet` while the file was still
 `open`, and the fix landed afterwards. The declared anchors are in § *Fix provenance*
@@ -218,7 +218,7 @@ made the N/A true at the time.)*
 - **patch-id:** `01ee708b8db35c1918f463dc0cf642c2fe5b99a9`
 
 `2447f709` is the fix; `a4968a13` corrects two comments it falsified. Scope is unchanged
-from `unverified:` — OP-3 routes, OP-4 gains only its precondition, OP-2 is structurally
+from `unverified:` — [[operator-rules:OP-3]] routes, [[operator-rules:OP-4]] gains only its precondition, [[operator-rules:OP-2]] is structurally
 unreachable from here.
 ## Tests added
 None — this is a filing-only bug report; no code changes accompany it. The existing
@@ -234,10 +234,10 @@ before Phase 2's routing work existed.
 
 ## Resume
 Decide, as its own task: (a) whether `Memory` should get a `selector_key` override
-(accepting the "reinforces, doesn't intercept" caveat above), (b) whether OP-2 needs a
+(accepting the "reinforces, doesn't intercept" caveat above), (b) whether [[operator-rules:OP-2]] needs a
 different delivery mechanism entirely since it targets tools outside this process
 (e.g. a Claude Code-side hook rather than an in-process one), and (c) whether the
-write-tool-response-shape fix in the companion OP-4 bug file should land first, after,
+write-tool-response-shape fix in the companion [[operator-rules:OP-4]] bug file should land first, after,
 or alongside any selector-key fix here. No code was touched filing this bug; `cargo
 test` is unaffected.
 

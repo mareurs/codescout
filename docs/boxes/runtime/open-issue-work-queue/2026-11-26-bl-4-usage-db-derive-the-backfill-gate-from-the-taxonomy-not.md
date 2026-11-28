@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** usage.db: derive the backfill gate from the taxonomy instead of a hand-maintained integer
 **Status:** done-archived
 **Phase:** 1
-**Bug:** fc00c33f2403ae8a
+**Bug:** [[2026-08-16-backfill-gate-not-derived-from-the-taxonomy]]
 **Next:** Done, archived. const BACKFILL_VERSION deleted; PRAGMA user_version now stores an FNV-1a fingerprint over const ERR_FAMILIES (the 38 emittable families, enumerable for the first time). Gate compares for equality, so every DB on an old sequential marker re-classifies once and is stamped. The guard that deletes the human step reads the file's own source and pins ERR_FAMILIES to the classifier in BOTH directions — mutation-verified by adding an arm without listing it, which fails by name. Fingerprint pinned against a fixed vector (an independent python3 run settled it, not my hand arithmetic). Per-row err_family_version deliberately not built: an opened DB now converges, so NULL means 'no arm exists'. Gate: 3968 tests, clippy, fmt.
 
 ### BL-4 — usage.db: derive the backfill gate from the taxonomy, not a hand-maintained integer

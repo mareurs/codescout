@@ -130,7 +130,7 @@ if parse_bool_param(&input["post_compact"]) {
    **Test:** read the flag's own doc comment, `src/server.rs:222-229`, which this file
    should have read before asserting an omission.
    **Verdict: REJECTED — a rationale is documented, and it covers this case.** It reads:
-   *"the cold-reader signal U-23 protected … is now carried by the **Active project** +
+   *"the cold-reader signal [[codescout-usage-frictions-2026-q2:U-23]] protected … is now carried by the **Active project** +
    **Worktree** lines in `build_server_instructions`, which compaction preserves as
    system-prompt content. The per-response annotation becomes redundant after the first
    eligible call."* The argument is that the banner's job is done once a persistent surface

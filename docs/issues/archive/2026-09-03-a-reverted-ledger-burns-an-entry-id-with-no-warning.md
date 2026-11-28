@@ -266,7 +266,7 @@ candidate class for the second instance. Both below.
 jointly hold one fact* — provisional slug `partial-undo-across-split-stores`. The shape
 to look for is any pair where one half is in git and the other is in the catalog,
 `usage.db`, or a cache, and a `git checkout`/`restore`/`reset` is treated as a full
-revert. **BL-48 is the same split observed in the other direction** (a raw frontmatter
+revert. **[[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] is the same split observed in the other direction** (a raw frontmatter
 edit reaching the file and not the catalog). Note that this class would be about the
 *surprise*, not about a defect — as here, the split may be deliberate on both sides.
 
@@ -276,6 +276,6 @@ edit reaching the file and not the catalog). Note that this class would be about
   (2026-09-03) — the reader-facing note that `GG-10` will never exist.
 - `docs/conventions/cross-machine-catalog-resume.md` — establishes the catalog as
   machine-local and gitignored, which is the asymmetry this bug rests on.
-- `CLAUDE.md` § *Session Intelligence Trackers* — BL-48, the same catalog/file
+- `CLAUDE.md` § *Session Intelligence Trackers* — [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]], the same catalog/file
   split observed in the opposite direction (a raw frontmatter edit not reaching
   the catalog).

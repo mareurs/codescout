@@ -14,7 +14,7 @@ topic: Architecture review of tracker archiving scaffolding
 
 # Tracker archiving architecture review
 
-Review of [the draft design](2026-10-09-tracker-archiving-scaffolding-design.md), requested on 2026-10-09. Status: recommendations for design revision; no implementation approval, archive execution, or policy ratification.
+Review of [[2026-10-09-tracker-archiving-scaffolding-design|the draft design]], requested on 2026-10-09. Status: recommendations for design revision; no implementation approval, archive execution, or policy ratification.
 
 ## Verdict
 
@@ -28,7 +28,7 @@ The draft currently combines the foundation with support for additional tracker 
 
 The draft transfers complete params rows and retains an entry_collection, but does not identify their durable on-disk representation or reconstruction path. Existing [augmentation sidecars](../../../src/librarian/augmentation_sidecar.rs), to_row at lines 132–156, deliberately restore params as an empty object. write_through at lines 246–317 projects shape rather than row data. [AugmentationRow](../../../src/librarian/catalog/augmentation.rs), lines 8–33, holds params as catalog JSON.
 
-Consequently, same-catalog row equality cannot establish preservation after catalog reconstruction. This is a gap in the proposed archive contract, not a bug in the deliberate sidecar contract. Require a committed payload and restore path before supporting structured entry transfer. Reconnaissance record: tracker-archiving-session-log:W-2.
+Consequently, same-catalog row equality cannot establish preservation after catalog reconstruction. This is a gap in the proposed archive contract, not a bug in the deliberate sidecar contract. Require a committed payload and restore path before supporting structured entry transfer. Reconnaissance record: [[tracker-archiving-session-log:W-2]].
 
 ### Recovery needs a lifecycle gate
 
@@ -48,13 +48,13 @@ A persisted opaque ID can remain stable after declaration; that does not make in
 
 The resolver imports extraction types and collections; [scanner orchestration](../../../src/librarian/tools/link_scan/mod.rs), lines 24–32, imports catalog entry citations, catalog find/links, scope and ToolContext. Share concrete parsing and family-resolution functions between scanning, planning and retrieval. Keep those functions independent of tool orchestration. The existing slug/params citation path also requires compatibility treatment; a scanner-only change is not a complete citation contract.
 
-[entry_sections](../../../src/librarian/tools/link_scan/extract.rs), lines 67–121, uses the shared fence-aware heading parser but normalizes section text with lines().join("\n"). The archive payload needs original byte spans, as already recorded in tracker-archiving-session-log:W-1.
+[entry_sections](../../../src/librarian/tools/link_scan/extract.rs), lines 67–121, uses the shared fence-aware heading parser but normalizes section text with lines().join("\n"). The archive payload needs original byte spans, as already recorded in [[tracker-archiving-session-log:W-1]].
 
 ### In-place retirement has a restart tradeoff
 
 In-place retirement preserves the physical path and avoids relocation repairs. It also keeps that path occupied when a distinct new stream wants the same name.
 
-The [ratified policy](../../trackers/archive/archive-cadence-policy-2026-11-24.md), amendment beginning at line 145, uses dated moves partly to permit repeated archival of one name. The serving hygiene recipe still expects dated relocation. The draft already acknowledges that in-place retirement amends this policy; the review does not treat that acknowledgment as approval.
+The [[archive-cadence-policy-2026-11-24|ratified policy]], amendment beginning at line 145, uses dated moves partly to permit repeated archival of one name. The serving hygiene recipe still expects dated relocation. The draft already acknowledges that in-place retirement amends this policy; the review does not treat that acknowledgment as approval.
 
 Define reopening the same ledger versus starting a new stream. Reconcile the taxonomy, ratified policy and serving recipe before releasing the changed retirement behavior. Existing documentation conflicts are already filed; no duplicate issue was created.
 

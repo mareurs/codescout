@@ -108,7 +108,7 @@ Guide bodies are compiled in, so a session receives whatever the running binary
 was built with. A binary built before `2d8c7f39` serves a `librarian.md` whose
 § *Archiving / Moving Trackers* lacks the mint-new-id block entirely — meaning
 that session gets `librarian-runtime.md`'s wrong claim with **no counterweight
-anywhere in its context**. See R-89 in `docs/trackers/reconnaissance-patterns.md`
+anywhere in its context**. See [[reconnaissance-patterns:R-89]] in `docs/trackers/reconnaissance-patterns.md`
 (build freshness and process freshness are separate facts).
 
 ### Adjacent but distinct
@@ -195,7 +195,7 @@ the next build.
 - `src/librarian/tools/mv.rs:131-134`, `:227-228`, `:429-430`
 - `src/librarian/tools/artifact.rs:104`
 - `docs/issues/archive/2026-08-15-iron-laws-detail-guide-claims-cat-on-source-is-allowed.md` (B-9, same shape)
-- `docs/trackers/reconnaissance-patterns.md` § R-89 (build/process freshness)
+- `docs/trackers/reconnaissance-patterns.md` § [[reconnaissance-patterns:R-89]] (build/process freshness)
 - commit `2d8c7f39` — the three-of-four correction that motivated this file
 
 ## Fix provenance

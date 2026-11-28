@@ -43,7 +43,7 @@ both correct:
 | reader | surface read | result |
 |---|---|---|
 | the amending session | `## F-168 — …` section | quoted phrasing **0** occurrences |
-| the citing session | `| F-168 …` Index row | quoted phrasing **1** occurrence |
+| the citing session | `| [[bug-fix-session-log:F-168]] …` Index row | quoted phrasing **1** occurrence |
 
 The citing session was one step from **retracting a true claim as fabricated**, on the basis
 that the phrase it had quoted verbatim did not appear in the entry it cited. A retraction of a
@@ -118,7 +118,7 @@ No integration test covers the path that appends to an already-present `warning`
 **Treat an entry id as naming two surfaces and check both.** After amending a section, read
 `grep '^| F-N ' <ledger>` as a separate step — a section-scoped read cannot see the row, so the
 verification must be scoped differently from the edit. When citing an entry in prose, **name the
-surface** (*"F-168's Index row reads …"*), which is what made the disagreement above resolvable.
+surface** (*"[[bug-fix-session-log:F-168]]'s Index row reads …"*), which is what made the disagreement above resolvable.
 
 ## Classification
 

@@ -1,5 +1,5 @@
 ---
-id: 0853992f4b18ea6a
+id: '0853992f4b18ea6a'
 kind: tracker
 status: archived
 title: Test-Escape Hardening — interventions from the entry-graph Stage 2 review lessons
@@ -7,7 +7,7 @@ topic: test escape hardening
 archived_on: 2026-11-24
 entry_high_water_I: 8
 entry_prefix: I
-expects_augmentation: docs/augmentations/docs-trackers-test-escape-hardening.yaml
+expects_augmentation: docs/augmentations/docs-trackers-archive-test-escape-hardening.yaml
 ---
 
 ## Overview
@@ -52,6 +52,10 @@ a tiny `parse_create_table_columns` helper is new. Cheap-and-robust; `cargo test
 
 **Valid:** dated 2026-07-17
 
+```params-entry
+{"defects":["#1"],"home":"codescout Rust (catalog tests)","layer":"static-gate","mechanical":true,"status":"done","title":"Schema-invariant #[test]: every SCHEMA_SQL column + required index survives every migration path"}
+```
+
 ### I-2 — LIKE-escape helper + gate (defect #5)
 The escape idiom is copy-pasted in ~5 inline sites across two idioms with no shared helper
 (see bug `docs/issues/archive/2026-07-17-like-escape-idiom-duplicated-no-shared-helper.md`). Extract
@@ -68,6 +72,10 @@ routed through the paired `ESCAPE '\\'` form. Gate: `like_escape_idiom_is_not_in
 intervention did not ask for. Checked because a `status: done` in params is a record asserting a
 completed action, which is `IC-8`'s whole subject.
 
+```params-entry
+{"defects":["#5"],"home":"codescout Rust (src/librarian/util.rs + gate test)","layer":"static-gate","mechanical":true,"title":"Extract escape_like_pattern + DRY gate against re-inlining the escape idiom"}
+```
+
 ### I-3 — Mutation testing at the ship boundary (defects #2/#3/#4)
 `cargo-mutants` is not yet a repo dev-dependency. Add a diff-scoped `cargo mutants --in-diff <range>`
 pass to the Standard Ship Sequence in `docs/RELEASE.md` (pre-cherry-pick to master). Surviving
@@ -81,6 +89,10 @@ guard test (#2).
 `cargo mutants --in-diff /tmp/ship.diff --package codescout` and states in the same block that it is
 *"Advisory, not a hard gate — `cargo-mutants` is not yet a workspace dev-dependency"* — which matches
 this intervention's own title rather than overstating it.
+
+```params-entry
+{"defects":["#2","#3","#4"],"home":"docs/RELEASE.md Standard Ship Sequence","layer":"mutation-at-ship","mechanical":true,"status":"done","title":"cargo-mutants --in-diff recommended in the Standard Ship Sequence (advisory, not yet a dev-dependency)"}
+```
 
 ### I-4 — Standing review-lens bullets (defects #2/#3/#4/#1)
 The superpowers `task-reviewer-prompt.md` / `code-reviewer.md` carry only a generic
@@ -116,6 +128,10 @@ is a different repo and the names there are better; what this entry owes is the 
 so the next check searches for behaviour rather than for a label. `R-3`, met inside the sweep that
 re-derives it.
 
+```params-entry
+{"defects":["#2","#3","#4","#1"],"home":"buddy testing-snow-leopard (superpowers = upstream)","layer":"standing-lens","mechanical":false,"status":"done","title":"Standing review lenses (mutation / branch / round-trip / migration-seam) — durable home is testing-snow-leopard; superpowers templates remain an upstream suggestion (cache, not owned)"}
+```
+
 ### I-5 — Durable recall (all defects)
 codescout memories: `catalog-sql-hazards` (#1, #5) and `test-design-discipline` (#2/#3/#4) —
 DONE 2026-07-17. Pending: `testing-snow-leopard` SKILL.md gains L3 (assert-on-cause), L4
@@ -137,10 +153,18 @@ table, and the label/content false negative recorded there applies identically h
 n=0, so the claim that the seam-class edit improved scout behaviour is still unmeasured. Re-dating
 this entry does not discharge that — it was not measured today either.
 
+```params-entry
+{"defects":["#1","#2","#3","#4","#5"],"home":"codescout memory + buddy + codescout-companion","layer":"durable-recall","mechanical":false,"status":"done","title":"Durable recall: codescout memories (done) + testing-snow-leopard L3-L5 (done) + reconnaissance seam classes (done, eval-baseline pending)"}
+```
+
 ### I-6 — Untested-new-symbol detector (deferred, low-yield)
 Buildable cheaply from `call_graph(direction=callers)` + a `tests/` name-path heuristic, but only
 catches wholly-orphaned new functions — the degenerate case, not the actual #3/#4 shapes. Kept
 as deferred: mutation testing (I-3) dominates it on coverage-per-value.
+
+```params-entry
+{"defects":["#3-degenerate"],"home":"codescout tool or reconnaissance step","layer":"cheap-detector","mechanical":true,"status":"deferred","title":"call_graph untested-new-symbol detector (low-yield: catches only wholly-orphaned new fns; blind to partial-branch / non-discriminating) — dominated by I-3"}
+```
 
 
 ### I-7 — Deprecated-tool-name gate over the `get_guide` bodies (gate-scope)
@@ -184,6 +208,10 @@ Reverted after the check.
 Closes **F-9** in `docs/trackers/archive/prompt-guide-refactor-session-log.md`, open
 since the prompt-guide-refactor work stream.
 
+```params-entry
+{"defects":["gate-scope"],"home":"codescout Rust (src/prompts/mod.rs guide_bodies_contain_no_deprecated_tool_names)","layer":"static-gate","mechanical":true,"status":"done","title":"Deprecated-tool-name denylist gate over all get_guide bodies — the fourth prose surface, previously ungated"}
+```
+
 ### I-8 — Mutate the whole assertion family, not just the new test (defect #6)
 
 I-3 says surviving mutants are untested behaviour, and scopes the run to the
@@ -210,7 +238,7 @@ incumbents green with the defect present. Fix `61476cb5`; bug
 `docs/issues/archive/2026-08-28-tool-buffer-grep-returns-envelope-not-stdout.md`.
 
 **A sibling instance the same afternoon — found by codescout-97 in
-`src/librarian/filter.rs` (BL-47), theirs not mine — is the worse shape.** A
+`src/librarian/filter.rs` ([[2026-11-26-bl-47-tags-in-returns-zero-while-tags-contains-finds-the:BL-47]]), theirs not mine — is the worse shape.** A
 *differential* test (`eval_matches_compile_on_fixture`, two engines required to
 agree on one AST) whose fixture table declares no array column at all, so it
 could not reach the `tags`/`owners` `in`/`nin` branch that was broken. Two-engine
@@ -254,7 +282,7 @@ wrong, and the corrected accounting is smaller and more useful:
 | Case | What it was | How found |
 |---|---|---|
 | `read_file` (mine) | blind incumbent, **distributional** (1200 short lines) | whole-family mutation, 2 passed / 1 failed |
-| `librarian::filter` (codescout-97's, BL-47) | blind incumbent, **structural** (no array column) | reading the fixture's `CREATE TABLE` |
+| `librarian::filter` (codescout-97's, [[2026-11-26-bl-47-tags-in-returns-zero-while-tags-contains-finds-the:BL-47]]) | blind incumbent, **structural** (no array column) | reading the fixture's `CREATE TABLE` |
 | `shrink_guard` (mine) | **not an instance** — a trap anticipated while writing a NEW test | reasoning about the fixture at write time |
 
 So: **two** discovered blind incumbents, not three, found by two different
@@ -268,7 +296,7 @@ goes compile-error → green has never been observed failing for a behavioural
 reason, so it too is unverified — but it is a different mechanism with a
 different trigger and a different population, and it is tracked separately in
 codescout-97's `W-73`. Its datapoints are their `guard_stale_binary` wiring test
-and this session's CM-7 test in `read_file.rs`; both were mutation-checked after
+and this session's [[resume-cross-machine-catalog-restore:CM-7]] test in `read_file.rs`; both were mutation-checked after
 the fact.
 
 The two classes were briefly summed into one three-datapoint claim, which is how
@@ -289,6 +317,10 @@ That needs a deliberate sweep neither of us has run.
 **Valid:** dated 2026-10-01
 
 *Re-checked 2026-10-01: every artifact named here resolves. The fix `61476cb5` (patch-id `f459ee93c80aba7eab5c3f922d1a6982b0b02f24`; the entry recorded the SHA only) and the archived bug file exist; both `..._chunk_fits_the_threshold_it_is_measured_against` tests are in `src/tools/read_file.rs`; `eval_matches_compile_on_fixture` is in `src/librarian/filter.rs`; `a_uniform_fixture_cannot_tell_the_arms_apart` and the `front.len() * 2 >= whole.len()` premise assertion are in `src/util/shrink_guard.rs`; the `widest > crate::tools::INLINE_BYTE_BUDGET` premise assertion is in `read_file_buffer_single_oversized_line_still_fits_the_threshold`; and `W-73` is in `bug-fix-session-log`. The 2 passed / 1 failed family run is a 2026-08-29 measurement and was not re-run.*
+
+```params-entry
+{"defects":["#6"],"home":"docs/RELEASE.md Standard Ship Sequence (amends I-3's --in-diff scoping)","layer":"mutation-at-ship","mechanical":false,"status":"proposed"}
+```
 
 ### I-9 — Standing detector for stale-after-move citations (archive-citation-forward)
 
@@ -338,6 +370,10 @@ unpushed commits and this host does not push, so the park had no scheduled end; 
 tracker is a **params** ledger and so is unguarded by that check. The `SKF-22` framing is
 theirs too: *a trigger the model must notice is a policy, not a mechanism.*
 
+```params-entry
+{"defects":["archive-citation-forward"],"home":"codescout Rust (src/librarian/tools/doctor.rs, mirror of premature_archive_citation)","mechanical":true,"title":"Standing detector for stale-after-move citations — the forward-direction repair is a guide paragraph, not code"}
+```
+
 ### I-10 — Refuse to emit an aggregate without its members (aggregate-corroborates-wrong-list)
 
 **Instance:** `bug-fix-session-log:F-133` — twice in one session an author derived a per-commit
@@ -372,7 +408,7 @@ scripts/count-with-members.sh origin/experiments..HEAD
      total: 17 commit(s) in origin/experiments..HEAD
 ```
 
-That output is the F-133 instance inverted: `cd8917ca` and `79d9493c` are the two commits the
+That output is the [[bug-fix-session-log:F-133]] instance inverted: `cd8917ca` and `79d9493c` are the two commits the
 hand-built list swapped, and here each arrives welded to its count.
 
 **Three design points that are the intervention rather than decoration.** (1) There is no
@@ -398,7 +434,7 @@ asserted nothing.
 needing no new data — every field is already in the trailers. It earns its place by
 § *Observer Blindness* position 3's preferred shape: **the correct path ends in a safe state**, so
 compliance leaves nothing armed. The alternative is a policy (*remember to resolve every column*),
-which is position 3's explicit fallback and is what F-133 records as its only remedy.
+which is position 3's explicit fallback and is what [[bug-fix-session-log:F-133]] records as its only remedy.
 
 First callers are the two sites that produced both instances: the pre-push range enumeration an
 operator decides over, and file attribution on a shared checkout.
@@ -409,6 +445,10 @@ operator decides over, and file attribution on a shared checkout.
 specified-but-unbuilt mechanism is exactly what this tracker consumes, per CLAUDE.md
 § *Observer Blindness* — *"a row reading `**Mechanism status:** none yet` is a design worklist item"*.
 Left in the session log it was a lesson; here it is a worklist item.
+
+```params-entry
+{"defects":["aggregate-corroborates-wrong-list"],"home":"codescout scripts/count-with-members.sh + tests/count-with-members.sh (19 cases) + CI job count-with-members-tests","layer":"cheap-detector","mechanical":true,"status":"done","title":"Refuse to emit an aggregate without the members it summarises — the count and the list must come from one command"}
+```
 
 ### I-11 — Isolate the mutation rather than announce it (armed-mutation-indistinguishable-from-regression)
 
@@ -456,6 +496,11 @@ rather than softened here: the marker is read through `run_command` only, so nat
 backgrounded commands see no label; `--shared` remains a real hole the marker only makes
 legible; the worktree carries only the file under test; and nothing reaps an orphaned probe
 worktree.
+
+```params-entry
+{"defects":["armed-mutation-indistinguishable-from-regression"],"home":"codescout scripts/mutation-probe.sh + scripts/attribute-red.py + tests/mutation-probe.sh (21 cases) + CI job mutation-probe-tests","mechanical":true,"title":"Isolate the mutation rather than announce it — arming cannot publish a red to peers, and the correct path ends in a safe state"}
+```
+
 ## History
 
 ### 2026-08-16 — I-7 opened and shipped same day (tracker-hygiene sweep → verify-open → fix)

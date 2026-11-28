@@ -24,7 +24,7 @@
 **Three concrete bugs (high priority):**
 
 1. **`symbols(name=..., include_body=true)` does not return the body.** It returns a stub plus the string `(N-line body — use json_path="$.symbols[0].body" to extract)`, but calling it with that exact `json_path` returns the same stub. I burned three round-trips on this before falling back to `read_file(force=true, start_line=..., end_line=...)`. Reproduced repeatedly. See §"Bug 1" below.
-2. **`edit_file` rejects entire batch on a single def-containing edit.** Useful in principle (LSP corruption risk per BUG-027) but the failure mode is harsh: the safe edits in the same batch are also rolled back. Splitting into two calls is the workaround; transparent routing of def-edits to `edit_code` would be better. See §"Bug 2".
+2. **`edit_file` rejects entire batch on a single def-containing edit.** Useful in principle (LSP corruption risk per [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]) but the failure mode is harsh: the safe edits in the same batch are also rolled back. Splitting into two calls is the workaround; transparent routing of def-edits to `edit_code` would be better. See §"Bug 2".
 3. **`edit_markdown(action="replace", heading=...)` silently merges the new section's trailing blank line into the next heading.** I lost a section break and had to recover with a separate `insert_before` for `---\n\n`. See §"Bug 3".
 
 **The biggest design observation (not a bug, but worth a conversation):**
@@ -317,9 +317,9 @@ This is the single change that would most reduce friction on bringing the F-N/W-
 
 I got, after an `edit_file` that failed:
 
-> [cs-hint] Use `replace_symbol` for structural edits — `edit_file` on definition bodies risks LSP range corruption (BUG-027).
+> [cs-hint] Use `replace_symbol` for structural edits — `edit_file` on definition bodies risks LSP range corruption ([[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]).
 
-That hint is useful. It cites a bug number (BUG-027) which signals "this is a known issue with documented context." But other tool errors don't carry the `[cs-hint]` prefix and don't link to bug numbers. The hint shape should be consistent.
+That hint is useful. It cites a bug number ([[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]) which signals "this is a known issue with documented context." But other tool errors don't carry the `[cs-hint]` prefix and don't link to bug numbers. The hint shape should be consistent.
 
 **Suggested:** every tool error includes a `[cs-hint]` line where one applies, with optional `(BUG-N)` cross-reference to the codescout issue tracker.
 

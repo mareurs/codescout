@@ -1,5 +1,5 @@
 ---
-id: 161fda7b37c928c7
+id: '161fda7b37c928c7'
 kind: tracker
 status: archived
 title: Code Duplication Backlog (code-dupes)
@@ -9,7 +9,7 @@ tags:
 - code-quality
 - duplication
 - refactor
-expects_augmentation: docs/augmentations/docs-trackers-code-dupes-backlog.yaml
+expects_augmentation: docs/augmentations/docs-trackers-archive-code-dupes-backlog-2026-10-30.yaml
 ---
 
 ## Audit scope and methodology
@@ -160,7 +160,7 @@ path and the closure was copied rather than shared.
 **Fix:** Extract `fn apply_frontmatter_patch(fm: &mut Frontmatter, patch: &UpdatePatch)` and
 call it from both normalizing-writer closures. (The primitive those closures pass through was
 named `update_in_place` at the time; renamed to `rewrite_frontmatter_normalizing` on
-2026-08-16 — BL-36 — because the old name read as *surgical* while the function re-emits the
+2026-08-16 — [[2026-11-26-bl-36-artifact-update-re-serializes-the-whole-frontmatter:BL-36]] — because the old name read as *surgical* while the function re-emits the
 whole block, and that misreading is what let a reformat ship at three call sites.)
 **Predicted impact:** ~20 duplicated lines removed inside a single function — purely
 mechanical, lowest risk of the whole backlog (both call sites are in the same function,

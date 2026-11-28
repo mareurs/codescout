@@ -10,7 +10,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**Old id:** PV-28
+**Old id:** [[provenance-subsystem-recovered-entries:PV-28]]
 **Type:** finding
 **Status:** settled
 **Priority:** med

@@ -266,7 +266,7 @@ Ledger `progress.md:68` (final review M-1..M-7). Note `progress.md:58` holds a s
 | — | Derived `delete` of a hex id whose file is gone refuses | `write_target.rs:110` → `refuse_unless_regular_file` `:174-177` ("the file `rel` is deleted in this checkout's working tree") when the index still holds the document; delete hint `delete.rs:427-435` names `librarian(action="reindex")` as the remedy | Task 12 (its remedy dies with the indexer stop; `prune_missing` cannot help, `doctor.rs:2051-2055`) and Task 11 (`missing_file` goes `not_run`, so doctor stops showing such rows) |
 | — | Derived `box end` does not follow typed events across a move | `cli/boxes/end.rs:279-288 catalog_ask`, `:574-576 TYPED_EVENTS_STEP`, `derived_answer` `:587-637`; graft refuses a missing `into_id` `graft.rs:55` | Task 7 (`ensure_old_row` can create the `into_id` row; the ledger ruling says the graft step returns then) |
 
-Also open from the I-2 fix wave (`progress.md:70`, `:72`): a vector-only orphan after a failed vector delete has no remedy (`delete.rs:438-446`): none.
+Also open from the [[test-escape-hardening:I-2]] fix wave (`progress.md:70`, `:72`): a vector-only orphan after a failed vector delete has no remedy (`delete.rs:438-446`): none.
 
 ### Latency
 

@@ -73,4 +73,4 @@ The probe also flagged a **thundering-herd duplicate-start** race: on a start *f
 Fix `shutdown_all` per Fix (drain-then-release-then-await). Separately, verify the thundering-herd lead against `manager.rs:712-753` + `133-145` and file/close accordingly.
 
 ## References
-- Provenance: n=2 shipped-hook re-eval, session 5efbda5f (A-17 follow-up). Hook-injected Phase 0 ran (memory + ledger) but the agent omitted the `Ledger checked:` receipt line — see the audit-log note event.
+- Provenance: n=2 shipped-hook re-eval, session 5efbda5f ([[2026-11-25-a-17-deploy-the-a-16-winner-to-the-real-delivery-surface-and:A-17]] follow-up). Hook-injected Phase 0 ran (memory + ledger) but the agent omitted the `Ledger checked:` receipt line — see the audit-log note event.

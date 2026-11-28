@@ -134,7 +134,7 @@ same wrong number.
 ## Fix
 
 Not applied — filed on notice, per CLAUDE.md's capture-on-notice rule, while
-working a different task (ET-9 T6).
+working a different task ([[resume-embedding-transport-stages-1-3:ET-9]] T6).
 
 Two candidate fixes, and they are not equivalent:
 

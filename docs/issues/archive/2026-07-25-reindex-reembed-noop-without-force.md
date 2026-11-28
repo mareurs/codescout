@@ -335,7 +335,7 @@ misread-the-signal trap as the original bug.
 
 - [Dependency review session log](../trackers/dependency-review-session-log.md)
   (`4232733980fe92e9`) — same session
-- [CodeRankEmbed GGUF source 401](2026-07-25-coderankembed-gguf-source-404.md)
+- [[2026-07-25-coderankembed-gguf-source-404|CodeRankEmbed GGUF source 401]]
   (`19b108e4d047d0ac`) — the sibling bug that had the embedder down in the first
   place, and why this went unnoticed
 - Catalog repair context: catalog was ~8 weeks stale on this machine

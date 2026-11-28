@@ -84,7 +84,7 @@ None beyond reading the code. Source: Task 1 review and the final review, `.supe
 
 ## Fix
 
-Fixed 2026-11-20 by the CAP-14 step-3 branch, merged into `experiments`. Both decisions the first draft of this section left to the operator were settled:
+Fixed 2026-11-20 by the [[capability-proposals:CAP-14]] step-3 branch, merged into `experiments`. Both decisions the first draft of this section left to the operator were settled:
 
 - **R2.** An `add` or `replace` of a missing section whose subject is spelled shallower than the topic's sections is refused, naming the bare form. A subject at the topic's level or deeper is still allowed. So an `add` of `## X` on a `###` topic can no longer move `topic_level`.
 - **R3.** `box_now` and `box_close` spell the shallowest level that holds `Now` or `Closed` in the entry (`entry_section` in `src/memory/intent/boxes.rs`), and the bare name when the section is absent. The `text.rs` API did not change.

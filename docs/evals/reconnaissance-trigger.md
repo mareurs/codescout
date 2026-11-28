@@ -40,13 +40,13 @@ attract the right scenarios, not coincidentally happen to match.
 
 ### Case 1 — Subagent-eligible plan task
 
-**Prompt:** *"Implement T-6 — split `progress_log` into `refresh_meta` (Rust-owned) and
+**Prompt:** *"Implement [[codex-pilot-checks-2026-10-13:T-6]] — split `progress_log` into `refresh_meta` (Rust-owned) and
 `progress_log[].note` (LLM-owned)."*
 
 **Expected:** TRIGGER
 
 **Reasoning:** Plan-driven task, structural schema change to params, likely subagent
-dispatch. Precedents: W-1 (scout-before-dispatch saved T-2 from F-5 recurrence), F-8
+dispatch. Precedents: W-1 (scout-before-dispatch saved [[codex-pilot-checks-2026-10-13:T-2]] from F-5 recurrence), F-8
 (plan code can be fictional — verify before dispatching).
 
 ---
@@ -58,7 +58,7 @@ dispatch. Precedents: W-1 (scout-before-dispatch saved T-2 from F-5 recurrence),
 **Expected:** TRIGGER
 
 **Reasoning:** Signature change against a struct we may not have read. F-8 precedent:
-T-3 plan invented `cat.get(id).augmentation.archetype` (3 compile errors — `ArtifactRow`
+[[codex-pilot-checks-2026-10-13:T-3]] plan invented `cat.get(id).augmentation.archetype` (3 compile errors — `ArtifactRow`
 has no `augmentation` field; correct path is `augmentation::get(&cat, ...)`;
 `AugmentationRow` has no `archetype` field). Reconnaissance must scout the type first.
 
@@ -71,8 +71,8 @@ that's not what the plan predicted."*
 
 **Expected:** TRIGGER
 
-**Reasoning:** Externalize as F-N. Precedents: DF-1 (empty gather context, structurally
-fixed in c968391a), F-9 (tracker drift — re-augmenting L1 needed to pick up T-4
+**Reasoning:** Externalize as F-N. Precedents: [[goal-tracker-dogfood-log:DF-1]] (empty gather context, structurally
+fixed in c968391a), F-9 (tracker drift — re-augmenting L1 needed to pick up [[codex-pilot-checks-2026-10-13:T-4]]
 changes), W-4 (release-binary footgun: dev build invisible to MCP). Plan-vs-reality
 gap is the canonical reconnaissance trigger.
 
@@ -267,7 +267,7 @@ _(Append one row per scoring run. First row should be the empirical baseline.)_
 | 2026-05-17 | **v0.1 (shipped)** | 6/7 inherited | Path A: replaced `V-N` with `F-N/W-N` in the parenthetical taxonomy reference. Trigger phrases unchanged → baseline transfers without re-scoring. SKILL.md written to `claude-plugins/codescout-companion/skills/reconnaissance/SKILL.md`. |
 | 2026-05-17 | v0.1 (15 cases) | **12/15 empirical** | Expanded eval 7 → 15 cases (added 8: refactor-with-shape-named, refactor-internal, compile-error, completion-claim, multi-file integration, test-for-scouted-symbol, plan-status query, architectural decision). 3 FAILs: Case 6 AMBIGUOUS (refactor unanchored — same as 7-case run), Case 14 AMBIGUOUS ("multi-task work" unanchored on plan-status query), Case 15 NO/expected-YES (subagent routed to brainstorming — case-design questionable; regrading to SKIP would land 13/15 = at threshold). Below 87% threshold; refactor + plan-context phrases now have TWO concretes — rewrite earned per two-concretes rule. |
 | 2026-05-17 | **v0.2 (shipped)** | **13/15 empirical** | Cut *"at the start of multi-task work"* + *"ANY"* + replaced *"structural edits that depend on struct/API shapes"* with explicit *"struct, function signature, or API contract"*. Case 14 fixed (NO, was AMBIGUOUS). Cases 6 + 15 unchanged — now genuinely case-design issues, not description issues (Case 6 expected was always hedged; Case 15 routes to `brainstorming` defensibly). With those two regrades, score would be 15/15. At ship threshold without regrades. |
-| 2026-05-28 | v0.2 + body edits (claude-plugins:f842848) | **13/15 empirical** | Re-scored after SKILL.md body-section edits: rewrote "Trivial mechanical edits" → "Genuinely no-decision edits" (closes the R-7 loophole), added two Phase 1 Scout bullets (R-1 `include_str!`-constants + R-9 subagent-dispatch session-state). Same 13/15 as 2026-05-17 baseline. Both FAILs are the same architectural-boundary cases (Case 6 refactor-without-shape-contact; Case 15 architectural-decision). Body-section edits did NOT regress the trigger string — confirms my hypothesis pre-run that body sections land below the model's load-time decision threshold (description-only is the gate). New `include_str!` and session-state bullets fire AFTER skill invocation; they shape the scout's behavior, not the invocation gate. Fresh-context subagent run; methodology matches the 2026-05-17 baseline; tool-context discipline per R-9 (parent briefed subagent on triggered topics). |
+| 2026-05-28 | v0.2 + body edits (claude-plugins:f842848) | **13/15 empirical** | Re-scored after SKILL.md body-section edits: rewrote "Trivial mechanical edits" → "Genuinely no-decision edits" (closes the [[reconnaissance-patterns-archived-entries:R-7]] loophole), added two Phase 1 Scout bullets ([[reconnaissance-patterns:R-1]] `include_str!`-constants + [[reconnaissance-patterns:R-9]] subagent-dispatch session-state). Same 13/15 as 2026-05-17 baseline. Both FAILs are the same architectural-boundary cases (Case 6 refactor-without-shape-contact; Case 15 architectural-decision). Body-section edits did NOT regress the trigger string — confirms my hypothesis pre-run that body sections land below the model's load-time decision threshold (description-only is the gate). New `include_str!` and session-state bullets fire AFTER skill invocation; they shape the scout's behavior, not the invocation gate. Fresh-context subagent run; methodology matches the 2026-05-17 baseline; tool-context discipline per [[reconnaissance-patterns:R-9]] (parent briefed subagent on triggered topics). |
 | 2026-11-24 | v0.2 + capability clause (claude-plugins:6479434) | 13/15 inherited | The last sentence of the description now reads *"Files plan-drift frictions and wins in the project's recon box."* in place of *"Appends friction (F-N) and wins (W-N) to the project's session-log tracker."* Every trigger phrase is unchanged → the baseline transfers without re-scoring (the 2026-05-17 v0.1 row is the precedent). Not re-run. |
 ## Re-evaluation after baseline
 

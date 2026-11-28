@@ -175,15 +175,15 @@ asserting the hint text is non-empty and names at least one real heading from th
 - `src/librarian/tools/get.rs:50-60` — `heading_miss_meta`, where it is dropped.
 - `docs/issues/archive/2026-09-01-a-scoped-read-is-billed-the-full-heading-map.md` — the review of
   that change surfaced this.
-- **Cluster reasoning.** Tagged `cluster/declared-not-wired` (IC-3): `with_hint` declares
+- **Cluster reasoning.** Tagged `cluster/declared-not-wired` ([[ic-3-declared-not-wired:IC-3]]): `with_hint` declares
   the capability and the absent branch never reaches it. Two alternatives were considered
-  and rejected — `cluster/hint-composed-without-the-request` (IC-22) does not fit because
+  and rejected — `cluster/hint-composed-without-the-request` ([[ic-22-hint-composed-without-the-request:IC-22]]) does not fit because
   the hint here is correctly composed and then discarded, not composed from the wrong
-  input; and `cluster/accepted-parameter-silently-dropped` (IC-15) does not fit because the
+  input; and `cluster/accepted-parameter-silently-dropped` ([[ic-15-accepted-parameter-silently-dropped:IC-15]]) does not fit because the
   `heading` parameter *was* honoured — the lookup ran and reported truthfully. **Tag settled by the ledger's own discriminator — *what fix does the defect require?*** This
 one is repaired by wiring an existing in-code declaration to a live route: the hint is
 already built by `with_hint`, and the fix adds one line to `heading_miss_meta`'s `None` arm
-so the route reaches it. Nothing new is declared at any surface. That is IC-3's remedy, so
+so the route reaches it. Nothing new is declared at any surface. That is [[ic-3-declared-not-wired:IC-3]]'s remedy, so
 the tag holds. Had the repair instead required *declaring* something at a surface that
 never declared it, that is a different remedy and would want a different class. Recorded
 because an earlier draft of this file left the tag flagged as contestable on the basis of

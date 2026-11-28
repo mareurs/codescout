@@ -13,7 +13,7 @@ status_since: 2026-11-17
 surface: symbols, grep, read_file
 ---
 
-Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-015, reported 2026-11-17. Albert filed it as `known` (class IC-15); the specific calls are not filed elsewhere.
+Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-015, reported 2026-11-17. Albert filed it as `known` (class [[ic-15-accepted-parameter-silently-dropped:IC-15]]); the specific calls are not filed elsewhere.
 
 **Did / Got** (codescout repository, home project; each call measured):
 

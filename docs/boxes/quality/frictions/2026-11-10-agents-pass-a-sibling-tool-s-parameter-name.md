@@ -26,7 +26,7 @@ tool: edit_code, edit_file, grep, doc
 
 Agents pass the parameter name of a sibling tool, 143 rows in all. `edit_code`: 34 `missing_required_param` rows (29 sessions) with `code`, `new_body`, `new_code` or `new_source` for `body`, and `name` or `name_path` for `symbol`. `edit_file`: 56 rows (26 sessions) with `body` for `new_string` and `old` for `old_string`. `grep`: 38 `param_not_applied` rows with `output_mode` (23 `count`, 9 `files_with_matches`, 6 `files`) for `mode`. `doc(update)`: 15 rows with custom patch keys (`closed`, `unverified`, `heading`, `patch_note`). Recovery is quick: 71% of the `edit_file` rows and 20 of 34 `edit_code` rows were followed by a success. The errors are actionable. The recurrence shows that the name is the agent's default.
 
-**Detail:** [agents-pass-a-sibling-tools-parameter-name.md](../../../trackers/frictions/agents-pass-a-sibling-tools-parameter-name.md)
+**Detail:** [[agents-pass-a-sibling-tools-parameter-name]]
 
 **Index row:** | FR-11 | 2026-11-11 | low | param-confusion | edit_code, edit_file, grep, doc | open | **Agents pass a sibling tool's parameter name** — 143 rows across four tools; recovery is quick |
 

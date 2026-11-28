@@ -197,7 +197,7 @@ The path layout is still the old one in this task; readmes gain `lifetime`.
   - Open view of a collection: one added line `in box <box> (key <box>-<collection>)`; its JSON gains top-level `box`, `address`, `dir`.
   - Root view: a box of one collection prints today's line; a box of several prints `"{box} (box) {n} collections  {summary}"` then `"  {collection} ({lifetime}) {hot} hot"` per live collection. JSON `collections` items gain `box` and `address`; a new top-level `boxes: [{key, title, summary, collections: [address]}]`.
   - `ROOT_LEDGER` becomes the address `"runtime/runtime"`; `codescout box add` (root form) files there.
-  - `end`: writes the line `ended: <today>` into the readme frontmatter by a byte-preserving splice (after `exit_when:`; never parse and re-emit the frontmatter: BL-34), through the catalogued write the other box writes use; the answer prints the commit line for the readme only.
+  - `end`: writes the line `ended: <today>` into the readme frontmatter by a byte-preserving splice (after `exit_when:`; never parse and re-emit the frontmatter: [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]]), through the catalogued write the other box writes use; the answer prints the commit line for the readme only.
 
 - [ ] **Step 1: Write failing tests**
   - `add_on_a_box_routes_by_kind`: box `runtime` with `runtime` (kinds `note`) and `residuals` (kinds `residual`, `measurement`); `codescout box runtime add --kind measurement --title t` files in `docs/boxes/runtime/residuals/`.

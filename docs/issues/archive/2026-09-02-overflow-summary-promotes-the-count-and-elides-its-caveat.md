@@ -135,7 +135,7 @@ surface.
 
 ### Why this is IC-13's second shape, not its headline claim
 
-`docs/trackers/issue-clusters.md` § IC-13 splits the class by the 2026-09-01 measurement:
+`docs/trackers/issue-clusters.md` § [[ic-13-capped-result-presented-as-complete:IC-13]] splits the class by the 2026-09-01 measurement:
 four members where a cap is genuinely unannounced, and **five where the signal is computed
 correctly and unreachable** — *"dropped at a buffering boundary, buried in a nested key the
 envelope never names."* This is the second shape with one wrinkle worth recording: the
@@ -319,6 +319,6 @@ assert the output contains `unindexed_files`. Confirm both callers benefit:
   — installed the hint this bug makes unreachable.
 - `docs/issues/archive/2026-08-16-content-free-overflow-envelope-costs-a-round-trip.md`
   — why `describe_payload_shape` exists at all; its doc comment cites this file.
-- `docs/trackers/issue-clusters.md` § IC-13 — the class, and the 2026-09-01 split between
+- `docs/trackers/issue-clusters.md` § [[ic-13-capped-result-presented-as-complete:IC-13]] — the class, and the 2026-09-01 split between
   "cap unannounced" and "signal computed correctly and unreachable".
 - `src/tools/format.rs:133-185` — the function.

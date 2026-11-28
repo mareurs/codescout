@@ -23,6 +23,6 @@ After 923 of 10,685 successful edits that carry a path (9%; 188 principals, 108 
 
 **Checked 2026-11-11, no change.** The acknowledgement size gives no support to a fix (see Detail). The stale-match half already has a repair path: the `edit_file` miss message names the nearest content and its line span (`not_found_msg`, in place since `857f9fc56`, 2026-06-04, so it was live for the whole window). Measured on `usage.db`, 30 days to 2026-11-11, filter `tool_name='edit_file'`, `outcome<>'success'`, `error_msg LIKE '%old_string not found%'`: 160 misses with a following call in the same session. The next call was `edit_file` for 83 (77 succeeded, 6 failed), `grep` 28, `read_file` 23, `run_command` 12, `edit_code` 8, `symbols` 5, `create_file` 1. So 48% of misses end with a successful retry in one call. A miss costs one call, not lost work. The count differs from the 147 above because the filter differs. Not shown: whether the retries used the nearest-content text.
 
-**Detail:** [edit-acknowledgements-do-not-confirm-what-is-now-in-the-file.md](../../../trackers/frictions/edit-acknowledgements-do-not-confirm-what-is-now-in-the-file.md)
+**Detail:** [[edit-acknowledgements-do-not-confirm-what-is-now-in-the-file]]
 
 **Index row:** | FR-10 | 2026-11-11 | low | other | edit_code, edit_file | open | **Edit acknowledgements do not confirm what is now in the file** — 9% of edits are re-read; hypothesis is weak |

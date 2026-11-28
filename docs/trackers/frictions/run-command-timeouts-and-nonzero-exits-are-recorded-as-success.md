@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `run_command` timeouts and failing commands are recorded as `success`
 
-Ledger entry: FR-2 in [2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md](../../boxes/quality/frictions/2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
+Ledger entry: [[2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as:FR-2]] in [[2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as]]. Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
 
 ## What the instrument does
 
@@ -31,7 +31,7 @@ Result: `success`, 314 rows, 149 of them with `timed_out: true`. No other outcom
 
 - The `runcommand` miner counted 102 rows whose output says "Command timed out after N seconds" (53 at the default 30 s). All 102 are `success`.
 - A text-pattern match for a non-zero `exit_code` in success rows finds at least 1,734 rows. The pattern is crude, so this is a floor on matches and not a count of failed commands.
-- The slowest 1% of `run_command` rows (512 rows) hold 344 wait loops. 166 of those loops ended at their timeout, and all 344 are recorded as `success`. See FR-14 for the wait loops.
+- The slowest 1% of `run_command` rows (512 rows) hold 344 wait loops. 166 of those loops ended at their timeout, and all 344 are recorded as `success`. See [[2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls:FR-14]] for the wait loops.
 
 ## Examples
 

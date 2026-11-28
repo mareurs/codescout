@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `expects_augmentation` is a boolean, so a fresh clone knows an augmentation is missing but nothing records what it was
 **Status:** done
 **Phase:** 2
-**Bug:** 11dec5e144ba0482
+**Bug:** [[2026-08-28-augmentation-declaration-records-existence-not-shape]]
 
 ### BL-50 — `expects_augmentation` records existence, not shape
 
@@ -75,7 +75,7 @@ dates a restore burst on 2026-08-28 09:16–10:11 — the CM-N stream. So 22 los
 3. ~~**The 13, and this one has a deadline.**~~ **DONE 2026-08-31** — `1ec456a4`, patch-id
    `a1967b8b671cba1c`. The deadline framing was right and the count was not: **14**, once
    `claim-decay.md` (augmented, declaring nothing) is counted. "THERE" resolved to this
-   desktop. MCP invoked it, as predicted; the CLI gap (BL-65) never bound.
+   desktop. MCP invoked it, as predicted; the CLI gap ([[2026-11-26-bl-65-the-cli-s-doctor-exposes-no-fix-so-all-six-repairs-are:BL-65]]) never bound.
 
 **Update 2026-08-30 (later) — the export ran, and two claims were verified rather than
 assumed.**

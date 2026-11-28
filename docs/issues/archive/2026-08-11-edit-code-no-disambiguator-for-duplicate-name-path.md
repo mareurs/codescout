@@ -173,7 +173,7 @@ this, and different scopes still resolve by name alone.
 This file described it as `insert`'s "end-of-symbol bound" failing. Measured, the
 split is different and worth keeping straight:
 
-- **The refusal is correct and stays.** BUG-051's residual closure refuses rather
+- **The refusal is correct and stays.** [[todo-tool-misbehaviors:BUG-051]]'s residual closure refuses rather
   than trust an LSP end that can be short and would splice new code mid-body.
 - **The message was the defect.** It asserted "AST parse failed" and hinted "the
   file likely has syntax errors" for every cause — false whenever the file parses,

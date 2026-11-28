@@ -476,7 +476,7 @@ MSG
 - Consumes: nothing (the stamp is a literal string; it does not call Task 2).
 - Produces: sections written by `allocate_entry_id` carry `**Valid:** dated <today>` unless `PendingSection.body` already declares a class.
 
-**Why the allocator and not the caller:** `PendingSection`'s own doc comment states it — a caller that wrote the section afterwards would do a second read-modify-write outside the `IMMEDIATE` transaction, and a peer session allocating in between gets its committed mark clobbered, walking the counter backwards. One file write, one transaction. Callers never format the heading; they now never format this line either, for the same reason (CAP-5 defect class 2).
+**Why the allocator and not the caller:** `PendingSection`'s own doc comment states it — a caller that wrote the section afterwards would do a second read-modify-write outside the `IMMEDIATE` transaction, and a peer session allocating in between gets its committed mark clobbered, walking the counter backwards. One file write, one transaction. Callers never format the heading; they now never format this line either, for the same reason ([[capability-proposals:CAP-5]] defect class 2).
 
 - [ ] **Step 1: Write the failing test**
 

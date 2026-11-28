@@ -95,7 +95,7 @@ Unknown — not yet measured. What is established:
   `artifact(update)` emits. That shape is documented as its own defect in
   `docs/issues/archive/2026-07-13-artifact-update-frontmatter-null-churn.md`
   (fixed) and `docs/issues/archive/2026-08-16-artifact-update-reserializes-frontmatter-on-a-field-patch.md`
-  (fixed, BL-36).
+  (fixed, [[2026-11-26-bl-36-artifact-update-re-serializes-the-whole-frontmatter:BL-36]]).
 
 So the *likely* mechanism is a writer that emitted a fresh canonical block
 without detecting the hand-authored one already present — but this is

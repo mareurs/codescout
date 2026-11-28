@@ -161,11 +161,11 @@ The denominator is exactly the eight entry sections deep-read for this brief, ac
 There is no manufactured ordinary-success row beyond S3. W-1/W-3 are successful interventions; S3 is the only deep-read real “guard fired and routine recovery made new action unnecessary” example. The capture rule must sample no-intervention decisions and verified normal completions, otherwise the new ledgers will recreate the old report-only selection bias.
 
 
-S6 and S7 describe the same incident and must remain grouped. Eight source sections are not eight independent episodes. This purposive sample supplies candidate patterns, not population rates or training labels. Canonical sources: [context delivery](../trackers/context-injection-session-log.md), [tool usage investigation](../trackers/archive/2026-08-15-tool-usage-investigation.md), [usage frictions](../trackers/codescout-usage-frictions.md), and [PR review](../trackers/archive/pr-review-session-log.md).
+S6 and S7 describe the same incident and must remain grouped. Eight source sections are not eight independent episodes. This purposive sample supplies candidate patterns, not population rates or training labels. Canonical sources: [[context-injection-session-log|context delivery]], [[2026-08-15-tool-usage-investigation|tool usage investigation]], [[codescout-usage-frictions|usage frictions]], and [[pr-review-session-log|PR review]].
 
 ## Collection before implementation
 
-Capture from 18 September until **2 October 2026 at 00:00 UTC**, with a collection-quality review on **25 September**. The [context ledger](../trackers/deep-agent-context-observations.md) records the first eligible context decision per coordinating session. The [workflow ledger](../trackers/deep-agent-workflow-observations.md) records the first eligible substantive multi-step task and session coverage receipts. Their full protocols and project [CLAUDE.md](../../CLAUDE.md) rules select ordinary cases regardless of outcome; later noteworthy cases are separate enrichment. Historical seeds remain separate from prospective observations.
+Capture from 18 September until **2 October 2026 at 00:00 UTC**, with a collection-quality review on **25 September**. The [[deep-agent-context-observations|context ledger]] records the first eligible context decision per coordinating session. The [[deep-agent-workflow-observations|workflow ledger]] records the first eligible substantive multi-step task and session coverage receipts. Their full protocols and project [[claude]] rules select ordinary cases regardless of outcome; later noteworthy cases are separate enrichment. Historical seeds remain separate from prospective observations.
 
 | Gap in current evidence | Prospective record |
 |---|---|

@@ -73,9 +73,9 @@ Two independent gaps compose, and each one alone would be harmless.
   becomes a wrong edge.
 
 - **Every ledger check enumerates *declared* ledgers.** `ledger_defines_nothing`,
-  `entry_without_definition` and BL-39's sweep all start from `entry_prefix`. This file has no
+  `entry_without_definition` and [[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]]'s sweep all start from `entry_prefix`. This file has no
   declaration, so it is outside all of them by construction — which is why it survived
-  BL-39's step-4 pass over ten ledgers without ever being considered.
+  [[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]]'s step-4 pass over ten ledgers without ever being considered.
 
 ## Evidence
 
@@ -161,6 +161,6 @@ re-verify before allocating, since this session also minted `FT`.
 ## References
 
 - `docs/issues/2026-08-18-three-ledgers-own-prefix-t-kept-apart-only-by-zero-padding.md` — the `T` collision whose investigation surfaced this
-- `docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md` (BL-39) — the row-defines-nothing rule; this is its undeclared-ledger blind spot
+- `docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md` ([[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]]) — the row-defines-nothing rule; this is its undeclared-ledger blind spot
 - `get_guide("tracker-conventions")` § *One entry format, never two*
 - `src/librarian/tools/link_scan/resolve.rs` — `prefix_conflicts` and why it stays silent here

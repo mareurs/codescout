@@ -22,7 +22,7 @@ See [`FEATURES.md`](FEATURES.md) for the full feature reference. Summary:
 - **21 tools** across 7 categories (file, workflow, symbol, semantic, memory, config/nav, knowledge) — 19 core plus `doc` and `librarian` (the librarian is compiled into every build)
 - **LSP client** — transport, lifecycle, document symbols, references, definition, hover, rename + text sweep
 - **Tree-sitter AST** — symbol extraction + docstrings for Rust, Python, TypeScript, Go, Java, Kotlin
-- **Semantic search** — Qdrant + TEI hybrid retrieval (dense + BM25 sparse, RRF fusion); see [benchmark](research/2026-05-06-retrieval-stack-benchmark.md). Memory storage and recall still run on the in-process sqlite-vec path; see [legacy-removal tracker](trackers/2026-05-07-legacy-retrieval-removal.md) ([concepts](manual/src/concepts/semantic-search.md), [backends](manual/src/configuration/embedding-backends.md))
+- **Semantic search** — Qdrant + TEI hybrid retrieval (dense + BM25 sparse, RRF fusion); see [[2026-05-06-retrieval-stack-benchmark|benchmark]]. Memory storage and recall still run on the in-process sqlite-vec path; see [[2026-05-07-legacy-retrieval-removal|legacy-removal tracker]] ([concepts](manual/src/concepts/semantic-search.md), [[embedding-backends|backends]])
 - **Library search** — navigate third-party deps via LSP-inferred discovery, scoped symbol nav + semantic search
 - **OutputBuffer** — `@cmd_*` / `@file_*` handles; large output stored, queried with Unix tools
 - **run_command** — cwd, acknowledge_risk, dangerous-cmd speed bump, smart summaries per command type
@@ -35,7 +35,7 @@ See [`FEATURES.md`](FEATURES.md) for the full feature reference. Summary:
 - **Project customization** — `.codescout/system-prompt.md` injects project-specific agent guidance
 - **Onboarding** — language-specific nav hints, system-prompt draft generation
 - **RecoverableError** — non-fatal tool failures don't abort sibling parallel calls
-- **Dashboard** — `codescout dashboard` web UI with tool stats and project health ([concept page](manual/src/concepts/dashboard.md))
+- **Dashboard** — `codescout dashboard` web UI with tool stats and project health ([[dashboard|concept page]])
 - **Companion Claude Code plugin** — `codescout-companion` for tool routing guidance (live at [mareurs/claude-plugins](https://github.com/mareurs/claude-plugins))
 - **Usage monitor** — per-tool call stats in `usage.db`, surfaced via the dashboard
 - **Semantic memories** — `remember`/`recall`/`forget` actions with sqlite-vec vector search, auto-classification into buckets (code/system/preferences/unstructured), cross-embedding of markdown memories, preferences auto-injection during onboarding
@@ -73,7 +73,7 @@ memory `research/loadbearing-mcp-guidance`.
   half: **no decay through ~20 turns / ~24k tokens / mid-context position** — once fetched,
   on-demand guidance is as authoritative as `CLAUDE.md`, so the lever is DISCOVERABILITY
   (the auto-inject trigger firing at the right moment) plus per-rule **clarity + merit**
-  (A-1 precedent: 30%→90%→100%; A-11 precedent: an "unverifiable" verdict section moved
+  ([[2026-11-25-a-1-iron-law-1-over-absolute-forbids-read-file-for-imports:A-1]] precedent: 30%→90%→100%; [[2026-11-25-a-11-the-shipped-untrusted-content-rule-lacks-an:A-11]] precedent: an "unverifiable" verdict section moved
   report calibration 1–2/5→5/5). Remaining work: Hamsa-audit each Iron-Law/guide rule as a
   stranger would + coverage-check the auto-inject triggers. Audit ledger:
   the box `prompt-hamsa` (`codescout box prompt-hamsa list --status open` lists the open audits).
@@ -213,14 +213,14 @@ stdin prompts and PostCompact hook integration.
   Note: Practical for slow-interaction CLIs (setup wizards, REPLs); unsuitable for
   high-frequency TUIs (ncurses, vim) due to MCP round-trip latency (~1–3 s).
 
-- **E-5: `PostCompact` hook integration** ✅ — Register for Claude Code's `PostCompact` hook.
+- **[[2026-08-23-subagent-activate-mutates-parent-active-project:E-5]]: `PostCompact` hook integration** ✅ — Register for Claude Code's `PostCompact` hook.
   On fire: invalidate stale LSP position caches (symbol positions shift when files change
   during compaction). Optionally re-inject fresh project status into next request's
   server instructions.
 
 - **E-6c: Auto-register Cargo dependencies** ✅ — During `activate_project`, scan `Cargo.lock`
   and auto-register top N dependencies as libraries. Eliminates manual `register_library`
-  calls; `find_symbol(scope="lib:...")` immediately available (fixes BUG-022).
+  calls; `find_symbol(scope="lib:...")` immediately available (fixes [[2026-03-to-2026-04-tool-misbehaviors:BUG-022]]).
 
 **Removed (by design):**
 
@@ -638,7 +638,7 @@ quality); here Fable is the *positive exemplar* to learn from.
 2. **Compare** — quantify tracker-tool usage per model: call frequency, *appropriateness*
    (right entry on the right surface), and over-use rate (redundant/excessive appends).
 3. **Mechanism** — form and test hypotheses for the delta; use the fable-tuning
-   subtract-and-measure method (T-11) to isolate which prompt/tool signal drives the behavior.
+   subtract-and-measure method ([[codex-pilot-checks-2026-10-13:T-11]]) to isolate which prompt/tool signal drives the behavior.
 4. **Distill** — write the validated pattern as a memory or a skill, phrased model-agnostically
    so Opus/Sonnet can adopt it; feed the excess-suppression findings back into Fable tuning.
 
@@ -698,7 +698,7 @@ hides this, and it is the part a review policy would act on.
 **Related:** `docs/evals/review-model-vs-context-2026-09-24.md` and its data directory;
 `docs/trackers/issue-clusters.md` (`1b5a080fe2efcb6b`);
 `docs/evals/phase1-local-classifier-preregistration.md` (the rule set, and the Codex
-labelling runs); DWF-10 in `docs/trackers/deep-agent-workflow-observations.md`.
+labelling runs); [[deep-agent-workflow-observations:DWF-10]] in `docs/trackers/deep-agent-workflow-observations.md`.
 
 ---
 ### Practice Rules — Injecting codescout's Own Working Rules Into Skills We Don't Own
@@ -726,12 +726,12 @@ reimplementations of a date function that already existed. One rule prevents all
 Most of the mechanism exists already. `get_guide` does just-in-time injection with a
 per-conversation ledger that survives `/mcp` reconnects; the rules exist as prose in
 `reconnaissance-patterns.md` and the Iron Rules; and the in-flight
-[Statement-validity spec](superpowers/specs/2026-08-20-entry-validity-and-attestation-design.md)
+[[2026-08-20-entry-validity-and-attestation-design|Statement-validity spec]]
 supplies the promotion metadata, since **a practice rule is exactly a promoted Statement**.
 What is missing is curation and a trigger.
 
 The open question is activity detection — explicit call, inference from the tool sequence,
-or a hook (rejected: Claude-Code-only defeats the point). See CAP-10's *Open decisions*.
+or a hook (rejected: Claude-Code-only defeats the point). See [[capability-proposals:CAP-10]]'s *Open decisions*.
 
 ### Auto-Generated Onboarding Docs & Videos
 
@@ -754,7 +754,7 @@ and how staleness is detected/flagged given the existing provenance/freshness ma
 (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`,
 `refreshed_at_commit`/`commits_behind_head`). Candidate next step: write this up as a
 `CAP-N` entry in [`docs/trackers/capability-proposals.md`](trackers/capability-proposals.md)
-alongside CAP-10, since both are about surfacing codescout's existing knowledge at the
+alongside [[capability-proposals:CAP-10]], since both are about surfacing codescout's existing knowledge at the
 right moment for an audience that isn't an LLM agent.
 
 ## Contributor Skills

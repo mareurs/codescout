@@ -80,7 +80,7 @@ Git HEAD at time of report: run `git rev-parse HEAD` in
 > DOES parse both; `read_full_file` (the real-file path) reads them via the guard. So `offset`
 > was silently ignored on BOTH paths, not just buffers (E-1/E-2's grep was scoped to
 > `read_file.rs` + `output_buffer.rs` and missed `output.rs`). See
-> `docs/trackers/bug-fix-session-log.md` F-22 and `docs/trackers/reconnaissance-patterns.md` R-31.
+> `docs/trackers/bug-fix-session-log.md` F-22 and `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns-archived-entries:R-31]].
 
 Two compounding defects, both in `src/tools/read_file.rs`:
 

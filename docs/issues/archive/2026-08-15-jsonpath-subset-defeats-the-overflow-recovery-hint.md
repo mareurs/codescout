@@ -272,7 +272,7 @@ values were writing rows in the same one-hour window**. The naive date-bounded c
 Rank an acceptance measurement on `codescout_sha`, not on `called_at`. The column exists
 precisely for this and answers it in one `GROUP BY`.
 
-> **Addendum 2026-08-16 (BL-24).** That advice is right and was incomplete. `codescout_sha`
+> **Addendum 2026-08-16 ([[2026-11-26-bl-24-usage-db-records-a-sha-that-need-not-describe-the:BL-24]]).** That advice is right and was incomplete. `codescout_sha`
 > names the commit HEAD pointed at **when `build.rs` last ran**, not the code that was
 > compiled — so a dirty build of commit X carries arbitrary uncommitted work while stamping
 > X. `build.rs` computed the dirty flag all along and it reached exactly one consumer
@@ -313,7 +313,7 @@ Worth recording precisely: **the earlier live check could not have caught a regr
 depth walk name identically. A verification both versions pass is not a verification of the
 difference between them — the discriminating payload had to be picked on purpose.
 
-Remaining caveat, and it is BL-19's territory rather than this bug's: *largest* array is a
+Remaining caveat, and it is [[2026-11-26-bl-19-overflow-envelopes-with-no-compact-summary-waste-a:BL-19]]'s territory rather than this bug's: *largest* array is a
 proxy for *most useful* array. Here it named `$.preview.headings[*]` for a call whose point
 was the section body. The hint is now shape-correct and always resolves; whether it points at
 what the caller actually wanted is a separate question, tracked in

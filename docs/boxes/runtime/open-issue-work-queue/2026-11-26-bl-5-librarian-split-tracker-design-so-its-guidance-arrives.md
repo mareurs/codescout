@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** librarian: split `tracker_design` so its guidance arrives inline
 **Status:** done
 **Phase:** 1
-**Bug:** 9ea19e403dc550b5
+**Bug:** [[2026-08-16-tracker-design-guidance-always-overflows]]
 **Next:** DONE — 41,000 → 9,358 bytes, verified live, archived
 
 ### BL-5 — librarian: split tracker_design so its guidance arrives inline

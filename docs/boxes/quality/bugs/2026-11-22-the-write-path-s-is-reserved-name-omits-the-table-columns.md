@@ -12,7 +12,7 @@ status_since: 2026-11-22
 ---
 
 ## Summary
-`write::is_reserved_name` tests `frontmatter::RESERVED_KEYS` and `entry::RESERVED`. `schema::is_reserved_field_name` also reserves the table columns `key`, `class`, `archived` and `fields` (`TABLE_COLUMNS`), and `parse_schema` refuses to declare such a field with `FieldNameReserved`. So for those four names the write path (`apply_fields`, `render_entry`) still returns `WriteProblem::FieldUndeclared`, whose remedy says to declare the name under `fields` in the collection readme. That remedy cannot work. This is the same defect as bug 0c3f2e6c9392410e, for four more names.
+`write::is_reserved_name` tests `frontmatter::RESERVED_KEYS` and `entry::RESERVED`. `schema::is_reserved_field_name` also reserves the table columns `key`, `class`, `archived` and `fields` (`TABLE_COLUMNS`), and `parse_schema` refuses to declare such a field with `FieldNameReserved`. So for those four names the write path (`apply_fields`, `render_entry`) still returns `WriteProblem::FieldUndeclared`, whose remedy says to declare the name under `fields` in the collection readme. That remedy cannot work. This is the same defect as bug [[2026-11-17-the-refusal-for-a-reserved-field-name-tells-the-agent-to-declare-it-under-fields]], for four more names.
 
 ## Symptom (Effect)
 `doc(update, id=<entry>, patch={"extra": {"archived": "x"}})` is refused with "is not a writable field of this collection ... declare it under fields in the collection readme"; following that advice makes the readme fail to parse.
@@ -52,7 +52,7 @@ Do not set these four names through `doc(update)`; they are written by the write
 none. A `field_patch` event on a lifecycle entry for `key`, `class`, `archived` or `fields` (`tools/event_create.rs:269`) still writes a stray key; that call is not changed here.
 
 ## References
-Bug 0c3f2e6c9392410e (the fix for the other reserved names, `488573762`, `927396faa`).
+Bug [[2026-11-17-the-refusal-for-a-reserved-field-name-tells-the-agent-to-declare-it-under-fields]] (the fix for the other reserved names, `488573762`, `927396faa`).
 
 ## Fix provenance
 

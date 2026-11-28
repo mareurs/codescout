@@ -238,4 +238,4 @@ by hand.
 - `docs/issues/archive/2026-07-13-artifact-create-drops-topic.md` — same file, same class, fixed.
 - `docs/issues/archive/2026-08-16-tracker-design-guidance-always-overflows.md` — the other defect in the
   same `SYSTEM_PROMPT`.
-- `docs/trackers/open-issue-work-queue.md` — BL-18.
+- `docs/trackers/open-issue-work-queue.md` — [[2026-11-26-bl-18-artifact-create-augment-silently-discarded-five-of-its:BL-18]].

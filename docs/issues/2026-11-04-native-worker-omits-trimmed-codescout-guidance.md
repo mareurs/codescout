@@ -19,7 +19,7 @@ unverified: STANDING — Private diagnostic transport workaround only; no full w
 The onboarding-generated .codescout/system-prompt.md exists, but the pinned native initialize response replaces it with a custom-instructions trim note. The recorded status/search/onboarding/memory sequence never explicitly reads it, so file presence did not establish delivery to a worker.
 
 ## Class fit
-A private bootstrap relies on a bounded automatic channel to carry unbounded onboarding content. The underlying channel limit is already documented by e3437bd1ec116dec; this issue tracks the experimental worker's missing explicit delivery step, not a new claim that the known limit has been fixed.
+A private bootstrap relies on a bounded automatic channel to carry unbounded onboarding content. The underlying channel limit is already documented by [[2026-08-16-project-status-blocks-do-not-fit-the-instructions-channel]]; this issue tracks the experimental worker's missing explicit delivery step, not a new claim that the known limit has been fixed.
 
 ## Symptom (Effect)
 The full bindgen query-bindgen-git-resumed-project MCP response population1through7 contains neither the Code Explorer Guidance title nor the inspected MonotoneFramework section anchor. Initialize explicitly says status trimmed: custom instructions. The original real-client attempt also has no guidance content, but its MCP connection failed separately.

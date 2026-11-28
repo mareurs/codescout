@@ -147,7 +147,7 @@ pinning.
 - `docs/manual/src/concepts/cross-process-write-serialization.md` (per-ActiveProject mutex)
 - `docs/manual/src/concepts/kotlin-lsp-multiplexer.md` (mux concurrency claims)
 - `src/lsp/mux/mod.rs:14,20` (per-path mux keying — drives the LSP-churn secondary effect)
-- Recon: `docs/trackers/reconnaissance-patterns.md` R-11 (doc-vs-reality gaps)
+- Recon: `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-11]] (doc-vs-reality gaps)
 
 ## Fix provenance
 

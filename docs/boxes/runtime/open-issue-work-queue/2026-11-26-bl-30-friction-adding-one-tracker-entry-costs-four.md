@@ -14,8 +14,8 @@ status_since: 2026-11-26
 **Task:** FRICTION: adding one tracker entry costs four bookkeeping sub-tasks — hand-resolve the next N, guess which of two workflows the tracker uses, copy the row format from a neighbour, re-render the snapshot
 **Status:** done
 **Phase:** 2
-**Bug:** c3f08f7cb8b386fe
+**Bug:** [[2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand]]
 **Next:** 2026-08-21: shipped — find() results now carry entry_collection for augmented rows (d073425d), exactly the fallback this entry named. The remaining piece (regenerating the rendered snapshot from render_template) needs its own render-region anchoring design pass — see the archived bug's Resume section and the sibling append-entry-leaves-the-rendered-snapshot-stale-with-no-signal bug (still mitigated, not archived).
 
 ### BL-30 — FRICTION: adding one tracker entry costs four bookkeeping sub-tasks
-**open** — the hand-allocation root cause behind BL-32.
+**open** — the hand-allocation root cause behind [[2026-11-26-bl-32-reconnaissance-patterns-md-reused-nine-ids-for:BL-32]].

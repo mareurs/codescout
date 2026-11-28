@@ -17,7 +17,7 @@ topic: cross-machine catalog integration
 
 **Date:** 2026-08-31
 **Status:** draft — design approved in conversation, not yet planned
-**Supersedes nothing.** Extends the sidecar mechanism shipped 2026-08-30 (BL-50,
+**Supersedes nothing.** Extends the sidecar mechanism shipped 2026-08-30 ([[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]],
 `c2039a16`, `e799f29d`) and the resume procedure in
 `docs/conventions/cross-machine-catalog-resume.md`.
 

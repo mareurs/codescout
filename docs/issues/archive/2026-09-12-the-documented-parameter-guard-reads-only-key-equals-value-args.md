@@ -169,7 +169,7 @@ almost all of the manual's parameter claims are unrepresentable to it.
 
 ## Why this class
 
-`cluster/guard-narrower-than-its-name` (IC-14). The guard's name and module header both state
+`cluster/guard-narrower-than-its-name` ([[ic-14-guard-narrower-than-its-name:IC-14]]). The guard's name and module header both state
 the general claim — a document naming a parameter that does not exist — and its predicate holds
 for a strict subset of the ways a document does that. A reader who sees it green concludes the
 manual's parameter claims are checked.

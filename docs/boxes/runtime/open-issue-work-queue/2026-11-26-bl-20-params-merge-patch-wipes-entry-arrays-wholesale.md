@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** params merge-patch wipes entry arrays wholesale — no guard, no report, no git backup; gave entries an update path (`update_entry`) + always-on counts
 **Status:** done-archived
 **Phase:** 1
-**Bug:** 36eda0c2634dbea9
+**Bug:** [[2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard]]
 **Next:** Fixed in 02a87a83 (fixes 2/3/4; fix 1's shrink guard deliberately skipped — an update path means nobody takes the dangerous one). This very row was flipped with update_entry, entries_total 24
 
 ### BL-20 — params merge-patch wipes entry arrays wholesale

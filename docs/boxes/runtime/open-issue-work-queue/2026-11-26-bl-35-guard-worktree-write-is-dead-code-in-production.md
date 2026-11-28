@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** guard_worktree_write is dead code in production — the startup cwd fallback sets the flag it gates on
 **Status:** done-archived
 **Phase:** 2
-**Bug:** a742a50ea6723daf
+**Bug:** [[2026-08-16-worktree-write-guard-is-dead-code-in-production]]
 **Next:** Fixed 2026-08-17: swapped the gate to is_project_chosen_this_session (option 1), per maintainer's call. Three regression tests added; bug archived.
 
 ### BL-35 — guard_worktree_write is dead code in production

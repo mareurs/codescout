@@ -115,7 +115,7 @@ Option A shipped (commit pending on `experiments`).
 - `cargo test --lib --bins` → 2383 passed, 0 failed, 7 ignored (was 2382 + 1 failed when description exceeded the 300-char budget; reverted to short description and pushed warning to long_docs)
 - `server::tests::prompt_surfaces_reference_only_real_tools` ✅
 - `server::tests::tool_descriptions_stay_under_budget` ✅ (re-tightened the budget caught the first attempt — sibling guard worked as designed)
-- BUG-043 regression tests still pass (`replace` subsection-consumption refusal unchanged).
+- [[2026-03-to-2026-04-tool-misbehaviors:BUG-043]] regression tests still pass (`replace` subsection-consumption refusal unchanged).
 
 **No `ONBOARDING_VERSION` bump.** The change is to live tool description/schema (refreshed every MCP connect via the tool registration), not to `onboarding_prompt.md` or `build_system_prompt_draft()`. Per `CLAUDE.md § Onboarding Version`, those are the only surfaces that require a version bump.
 

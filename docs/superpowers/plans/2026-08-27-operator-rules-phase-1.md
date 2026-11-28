@@ -1649,7 +1649,7 @@ artifact(action="update", id="<returned id>",
   patch={extra: {"entry_prefix": "OP"}})
 ```
 
-- [ ] **Step 2: Append OP-1 through the allocator**
+- [ ] **Step 2: Append [[operator-rules:OP-1]] through the allocator**
 
 ```
 artifact(action="append_entry", id="<ledger id>", id_prefix="OP",
@@ -1718,7 +1718,7 @@ Not tasks — the handoff.
   compile on this host ran that day. `check` reported DRIFT on all three profiles before it
   and `all 3 profiles current` after, and kept passing across a hand-edit outside the markers
   on `~/.claude-kat` — all three clauses of prediction 1, observed. Gate 1 held too: a second
-  `compile` wrote nothing. The retired OP-5 prose was deleted from all three profiles first,
+  `compile` wrote nothing. The retired [[operator-rules:OP-5]] prose was deleted from all three profiles first,
   so this host now reproduces, byte-for-byte, the deprosed state `A-33` measured as
   `s5-real-profile-deprosed` — 3845 B / md5 `9b554ef6`, the exact figures `A-33` records
   from the other host. Two hosts, one ledger, one compiler, identical bytes: the compile

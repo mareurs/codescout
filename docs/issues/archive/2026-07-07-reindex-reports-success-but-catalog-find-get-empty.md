@@ -570,7 +570,7 @@ orphan-cleanup was treating "not walked this pass" as "file deleted" — silentl
 `docs/trackers/*.md` rows on every single reindex. Fixed in codescout (`src/librarian/indexer.rs`,
 local commit `f48e50ed` on `experiments`, not pushed): the cleanup now checks `Path::exists()`
 before deleting a "not seen" row. Full write-up:
-[docs/issues/2026-07-07-orphan-cleanup-deletes-walk-excluded-existing-files.md](2026-07-07-orphan-cleanup-deletes-walk-excluded-existing-files.md).
+[[2026-07-07-orphan-cleanup-deletes-walk-excluded-existing-files|docs/issues/2026-07-07-orphan-cleanup-deletes-walk-excluded-existing-files.md]].
 
 **Remaining gap, NOT fixed by this change:** the walker still skips `.git/info/exclude`-matched
 paths, so `docs/trackers/*.md` will not be (re-)discovered by future reindexes either — this fix

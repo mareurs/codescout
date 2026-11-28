@@ -142,7 +142,7 @@ offending clause is already in hand at refusal time.
 
 Earlier framing, kept because it is still the right decomposition of the two rules: the pipe
 rule reads the left side of a pipe; the source-file rule asks whether a content reader names
-a project source file. The 2026-09-01 review's SR-13 item 3 filed both under "IL-3
+a project source file. The 2026-09-01 review's [[2026-09-01-fable-system-review:SR-13]] item 3 filed both under "IL-3
 granularity", which is why this file initially exonerated one of them. Of four gate firings
 that session, every one was a correct *predicate* verdict and every one had the wrong
 *scope*.
@@ -278,5 +278,5 @@ reopening this one — the mechanism and the fix shape both differ.
   scope; this refusal does not name its position
 - CLAUDE.md § *Parsers Over a Namespace* — the four-shell-gate heredoc tell, and why the
   splitter should be shared rather than duplicated
-- `docs/trackers/2026-09-01-fable-system-review.md` SR-13 item 3 — the original form, which
+- `docs/trackers/2026-09-01-fable-system-review.md` [[2026-09-01-fable-system-review:SR-13]] item 3 — the original form, which
   conflated this with the pipe limiter; corrected here

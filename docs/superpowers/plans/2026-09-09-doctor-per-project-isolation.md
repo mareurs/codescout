@@ -274,7 +274,7 @@ the `scope` description with:
 `reindex:scope`, `workspace_state_at:scope`, `link_scan:scope`,
 `workspace_state_at:include_archived` and every second-and-later action of any
 `.`-separated multi-action description (`limit` names four actions and is probed for
-`legibility_scan` alone today). Each red is a real IC-15 instance, not collateral —
+`legibility_scan` alone today). Each red is a real [[ic-15-accepted-parameter-silently-dropped:IC-15]] instance, not collateral —
 **do not narrow the selector to get green, and do not move a red key into
 `accepts_any_json` unless you have read its handler and confirmed it reads the param
 through an untyped accessor.** If the reds are numerous, stop and report them rather than

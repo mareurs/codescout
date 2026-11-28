@@ -550,7 +550,7 @@ The second site is not optional once the first exists. A persistent `null` becam
 | site | behaviour on `Err` | outcome |
 |---|---|---|
 | glob overview, `list_overview` | `if let Ok` dropped the file from `files`, with no entry and no mark | **fixed**: tree-sitter symbols, marked `lsp: warming` |
-| single-file overview, `list_overview` | **a regression from `e26da0b2`**. A persistent `null` used to reach the BUG-054 tree-sitter fallback; as an `Err`, `?` failed the call after up to 5 s | **fixed**: falls back to tree-sitter with `lsp_warming` when a grammar exists, and still propagates when none does |
+| single-file overview, `list_overview` | **a regression from `e26da0b2`**. A persistent `null` used to reach the [[todo-tool-misbehaviors:BUG-054]] tree-sitter fallback; as an `Err`, `?` failed the call after up to 5 s | **fixed**: falls back to tree-sitter with `lsp_warming` when a grammar exists, and still propagates when none does |
 | directory overview, `list_overview` | `.unwrap_or_default()` then tree-sitter on empty | unchanged: unmarked but not false |
 | `resolve_range_via_document_symbols` | `None`, so the caller refuses with the original range-validation error | unchanged: still a refusal (the message is imprecise) |
 | `audit_doc_refs/resolver.rs` | `Verdict::Unknown` plus `note_degraded(NoAnswerWithinBudget)` | unchanged: already claims nothing |

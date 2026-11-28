@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-21
 **Author:** 571eb3d6
-**Bug:** 9502666fed5b53a2
+**Bug:** [[2026-09-25-codex-freeze-tests-after-main]]
 **Cluster:** cluster/declared-not-wired
 **Date:** 2026-09-25
 **Fix:** f0125e0e (patch-id f57b7cf16581abab25e3ae878ee25dc8cd7fe146)

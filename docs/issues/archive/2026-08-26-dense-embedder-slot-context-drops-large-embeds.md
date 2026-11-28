@@ -524,3 +524,10 @@ them:
   suggested escape route from this bug, and why it is currently blocked
 - `docs/issues/archive/2026-08-11-memory-documents-stored-query-prefixed.md` —
   prior art on the `embed_document` vs `embed` split in this same function
+
+## Events
+
+### note — 2026-11-05T19:39:09Z — unknown
+<!-- event {"id":"01M6PKHSBGD93Z78VGYVZQTZ4G","kind":"note","created_at_ms":1793907549552,"author":null,"parent":"01M6KNHCHKHF8Q2VSNGRADWCER"} -->
+
+> 2026-11-05, Codex root01a15ca9-f939-7603-acb5-01c6b02f68e2: memory(write, topic=research/effort-steering/current-history-through-external-admission-20261105) returned status ok plus an explicit semantic-anchor warning: HTTP500 from http://127.0.0.1:48081/v1/embeddings, input is too large to process; increase the physical batch size. Known oversized-embedding string, explicitly reported; this does not establish a return of the old silent-drop regression. Durable topic write succeeded; anchor creation did not. New concise current checkpoint and detailed live-pilot memory subsequently wrote status ok. No config change/retry; independent external offline MiniLM actor caches unaffected. Exact historical topic remains readable.

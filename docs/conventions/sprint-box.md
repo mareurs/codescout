@@ -1,6 +1,6 @@
 # The sprint box: a log for one plan's implementation
 
-A heavy plan, run with subagents over many tasks, produces details that are true for a short time: a choice made in task 3, a deviation from the plan, a rule the change must keep, a thing the code taught. The `sprint` box holds them side by side while the plan runs. Agents read it most; a person may read it later. When the plan ends, what must last moves to a box that lasts, and `end` ends the sprint. Design: [spec](../superpowers/specs/2026-11-24-sprint-box-design.md).
+A heavy plan, run with subagents over many tasks, produces details that are true for a short time: a choice made in task 3, a deviation from the plan, a rule the change must keep, a thing the code taught. The `sprint` box holds them side by side while the plan runs. Agents read it most; a person may read it later. When the plan ends, what must last moves to a box that lasts, and `end` ends the sprint. Design: [[2026-11-24-sprint-box-design|spec]].
 
 ## The method
 

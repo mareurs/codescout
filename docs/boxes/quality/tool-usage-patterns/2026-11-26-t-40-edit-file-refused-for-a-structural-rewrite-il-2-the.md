@@ -20,7 +20,7 @@ status_since: 2026-11-26
 - The `edit_code` route worked in 309 of 341 cases after a single edit (9% refused by its own rules) and in 161 of 177 after a batch.
 - A refused batch loses every edit of the batch (the batch is atomic): 33% of the refusals.
 - Protection that remains if the gate goes: `edit_file` WRITES the file when the edit introduces a parse error and answers `warning: syntax error detected after edit` (`src/tools/edit_file/mod.rs:769`); `edit_code` refuses and restores (12 refusals for 5,532 successful calls). Overall, 115 of 13,422 successful `edit_file` calls carried the warning (0.86%); among the `edit_file` calls in the six calls after an IL-2 refusal, 7 carried it (about 2% of the 334 successful retries; small numbers).
-- Not measured: an edit that parses and lands in the wrong place (the BUG-050 class named in the gate's doc comment). `usage.db` cannot show it.
+- Not measured: an edit that parses and lands in the wrong place (the [[todo-tool-misbehaviors:BUG-050]] class named in the gate's doc comment). `usage.db` cannot show it.
 
 **Change merged 2026-11-27** into `experiments` as `8cd438132` (patch-id `c6805cf1c7160df2db2928881099d910e7ab4bf9`) with the fix `88a57baac` (patch-id `cbe507c574305f982df8d1c01ea41e54bf9f8e00`; `git show <sha> | git patch-id --stable`): variant 2 below. The evaluation is scheduled as [[2026-11-26-evaluate-il-2-applying-structural-edits-14-days-of-edit-file]] in `runtime/runtime` (`blocked`, `revisit_by` 2026-12-12); it checks first which binaries include the change.
 

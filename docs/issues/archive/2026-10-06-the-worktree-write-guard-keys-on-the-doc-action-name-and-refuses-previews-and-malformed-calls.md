@@ -138,4 +138,4 @@ N/A. Fixed. Archive once the gate is green on the integrated tree.
 ## References
 
 - Sibling, not a duplicate: `docs/issues/archive/2026-09-03-the-worktree-write-guard-covers-file-writes-and-no-doc-action.md`. That bug found the guard too NARROW (no `doc` action covered). Its fix added `is_mutating_doc_action`. This bug is the same list being too WIDE for two shapes of call.
-- Cluster: filed as `cluster/unclassified`. IC-14 (guard narrower than its name) is the nearest class but names the opposite direction. IC-2 (gate keyed on an event it cannot observe) fits the proxy idea, but its claim is that the proxy fails silently, and this guard fails loudly. Neither was forced.
+- Cluster: filed as `cluster/unclassified`. [[ic-14-guard-narrower-than-its-name:IC-14]] (guard narrower than its name) is the nearest class but names the opposite direction. [[ic-2-gate-keyed-on-unobservable-event:IC-2]] (gate keyed on an event it cannot observe) fits the proxy idea, but its claim is that the proxy fails silently, and this guard fails loudly. Neither was forced.

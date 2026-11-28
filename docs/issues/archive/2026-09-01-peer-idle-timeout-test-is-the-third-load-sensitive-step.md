@@ -17,7 +17,7 @@ unverified: 'STANDING — Pre-existence is NOT established — no bisect against
 
 ## Summary
 `peer::server::tests::run_exits_after_idle_timeout_with_no_connections` failed once in a full
-parallel `cargo test --workspace` during the T-7 SDD run. This is the **third** step of the
+parallel `cargo test --workspace` during the [[codex-pilot-checks-2026-10-13:T-7]] SDD run. This is the **third** step of the
 class first filed as `docs/issues/archive/2026-07-03-parallel-test-suite-peer-and-mux-lock-flakiness.md`
 (archived `fixed`), and the second recurrence — that file already records one, headed
 *"the HOLDER step flakes too; fix covered only the reclaim step."*
@@ -107,7 +107,7 @@ aggravated."*
 
 - **Where:** main checkout, `HEAD 72484f8d5817e4675191d84caaaad869abf78f71`, working tree
   carrying an unrelated `src/util/librarian_guard.rs` change and a peer's uncommitted
-  `doctor.rs` edits. **No T-7 audit-shard code in the tree** — that work is in
+  `doctor.rs` edits. **No [[codex-pilot-checks-2026-10-13:T-7]] audit-shard code in the tree** — that work is in
   `.worktrees/audit-shards-t7`. Same failure, same message.
 - **Result:** `cargo test --workspace` → 4804 passed / **1 failed**, the failure being this
   test: `run() did not exit within 10s of a 1s idle timeout`. Re-run in isolation
@@ -121,7 +121,7 @@ aggravated."*
 
 **What this does and does not settle.** It does **not** establish pre-existence: no bisect was
 run here either, so the `unverified:` field stands as written. What it adds is that the failure
-reproduces in a tree **without** the T-7 diff, which strengthens the no-call-path argument from
+reproduces in a tree **without** the [[codex-pilot-checks-2026-10-13:T-7]] diff, which strengthens the no-call-path argument from
 implausible-by-reading to not-observed-to-need-it. Attribution to load is now backed by a
 measured contention signal in at least one instance.
 
@@ -145,9 +145,9 @@ observations to arrive with a **named condition** rather than a rate:
 | the test in isolation | passes, 1.13s against a 10s budget | quiet |
 
 Their own reading: this "moved the rate from ~1-in-N to 2-of-2". They also confirm
-`src/peer/server.rs` last changed 2026-08-18, so neither the T-7 diff nor their own
+`src/peer/server.rs` last changed 2026-08-18, so neither the [[codex-pilot-checks-2026-10-13:T-7]] diff nor their own
 `src/prompts/` + `src/tools/guide.rs` change is in the call path — an independent restatement
-of § *Why it is not attributable to the T-7 change*, from a session with a different diff.
+of § *Why it is not attributable to the [[codex-pilot-checks-2026-10-13:T-7]] change*, from a session with a different diff.
 
 **Why these two matter more than the rate they add.** Every prior observation reported a
 frequency; these report a *condition*. A 2-of-2 rate under a condition someone can recreate is
@@ -883,7 +883,7 @@ classification rather than a diff.
 ## Hypotheses tried
 - *Named in a prior flake file?* No — `2026-08-26-wine-lane-flakes-under-load-on-three-tests`
   narrowed itself to one unrelated test (`run_migrations_is_safe_under_concurrent_connections`).
-- *Deterministic break from the T-7 diff?* Ruled out: 2/2 clean full runs and 5/5 isolated on
+- *Deterministic break from the [[codex-pilot-checks-2026-10-13:T-7]] diff?* Ruled out: 2/2 clean full runs and 5/5 isolated on
   the same commit.
 
 ## Fix
@@ -990,7 +990,7 @@ members are addressed; see § Fix.
   with its own 2026-07-05 recurrence note)
 - `src/peer/server.rs` `connect_with_retry`; `src/lsp/manager.rs`
   `claim_mux_lock_some_when_free_none_when_held`
-- `docs/trackers/catalog-audit-trail-session-log.md` — observed during the T-7 SDD run
+- `docs/trackers/catalog-audit-trail-session-log.md` — observed during the [[codex-pilot-checks-2026-10-13:T-7]] SDD run
 
 ## Fix provenance
 

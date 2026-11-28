@@ -13,12 +13,13 @@ time_scope: '2026-09-18_to_2026-10-02'
 entry_high_water_DCX: 5
 entry_prefix:
 - DCX
+expects_augmentation: docs/augmentations/docs-trackers-deep-agent-context-observations.yaml
 snapshot_anchor: '| ID | Date UTC | Sampling | Capture key | Observation |'
 ---
 
 # Deep-agent context timing observations
 
-**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless the user extends it. This ledger collects evidence before implementing the [codescout deep agent](../research/2026-09-18-local-semantic-evaluator-design.md). Its companion is [workflow observations and session coverage](deep-agent-workflow-observations.md). Baseline and instrument limits: [measurement report](../research/2026-09-18-deep-agent-observation-baseline.md).
+**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless the user extends it. This ledger collects evidence before implementing the [[2026-09-18-local-semantic-evaluator-design|codescout deep agent]]. Its companion is [[deep-agent-workflow-observations|workflow observations and session coverage]]. Baseline and instrument limits: [[2026-09-18-deep-agent-observation-baseline|measurement report]].
 
 ## Question and scope
 
@@ -71,7 +72,7 @@ doc(action="append_entry", id="0cc578bbc332d699", id_prefix="DCX",
 
 ## Historical examples, excluded from prospective counts
 
-[Context-injection W-3](context-injection-session-log.md) motivates recipient-specific delivery; the historical experiment measured parent redelivery and a positive control, not comprehension. [TU-7](archive/2026-08-15-tool-usage-investigation.md) is the healthy-guard counterexample: a frequent error may already supply an effective remedy. These are dated leads for sampling and adjudication; later diagnoses cannot be inserted into prospective inputs. The baseline report records the bounded seed review and its overlap.
+[[context-injection-session-log|Context-injection W-3]] motivates recipient-specific delivery; the historical experiment measured parent redelivery and a positive control, not comprehension. [[2026-08-15-tool-usage-investigation|TU-7]] is the healthy-guard counterexample: a frequent error may already supply an effective remedy. These are dated leads for sampling and adjudication; later diagnoses cannot be inserted into prospective inputs. The baseline report records the bounded seed review and its overlap.
 
 ## Review at day 7 and day 14
 
@@ -108,7 +109,7 @@ Closed 2026-11-04 without the planned day-7/day-14 reviews; this is the retrospe
 **Context decision / observed sequence:** source records parent calls before/after stamped subagent dispatch and a fresh-guide positive control. See the canonical record for experiment configuration and its historical comparison limits.
 **Outcome / basis:** good, provisional historical-source label. Source W-3 records parent redeliveries 2 to 0 while child delivery and a fresh parent guide remained available. This measures delivery precision, not comprehension or task improvement. Delivery timing for a substantive task: unknown.
 **Counterfactual / missingness:** this collection did not rerun the experiment; exact pre-decision context, actor attribution and downstream task outcome are missing.
-**Rests on:** [context-injection-session-log:W-3](context-injection-session-log.md). Group all records of that experiment together.
+**Rests on:** [[context-injection-session-log|context-injection-session-log:W-3]]. Group all records of that experiment together.
 
 ## DCX-2 — Verifier brief for the 34-bug open-issue sweep: doctor citations, the two-mode lesson, and read-only limits
 
@@ -166,7 +167,7 @@ It returned five verdicts: 1 partially fixed, 3 still live with narrowed claims,
 | Field | Record |
 |---|---|
 | Status / Valid | `observed`; dated 2026-09-26 |
-| Sampling / capture mode | `enrichment`, `retrospective`. Captured about 15:45Z, after the outcome. Session `571eb3d6`'s routine-first DCX sample is already `missed-capture` (DWF ledger DCS-5), so this is not a new routine sample |
+| Sampling / capture mode | `enrichment`, `retrospective`. Captured about 15:45Z, after the outcome. Session `571eb3d6`'s routine-first DCX sample is already `missed-capture` (DWF ledger [[deep-agent-workflow-observations:DCS-5]]), so this is not a new routine sample |
 | Identity / capture key | Key `571eb3d6/explore-brief-splade-vram`. Session `571eb3d6-c879-43f6-b3f9-5a51e744e1af`, resumed as `0cbae2f0-9c0a-40e0-bf04-7612432a3233` on `~/.claude-sdd` (codescout server env). Principal: the operator, through this coordinating session. Recipient: a background Explore subagent. Collector: the coordinating session. Model: claude-opus-5.5 per system context; the subagent's model was not recorded |
 | Time / substrate | Decision about 12:25Z; capture about 15:45Z. codescout `experiments`, shared checkout, HEAD in the `84dba2bd`–`2f9e3a2c` range during the episode. Also targeted `~/agents/llm` and `~/agents/llm-proxy`, read-only |
 | Objective / trigger | After a plain restart left SPLADE's TEI backend at 2.89 GiB on the RX 7800 XT, the operator said *"still 2.9G is a lot. you can send an codescout explorer subagent into llm-proxy or ~/agents/llm to understand what happens"* |
@@ -175,7 +176,7 @@ It returned five verdicts: 1 partially fixed, 3 still live with narrowed claims,
 | Observed sequence | **Returned in about 17 min:** a component breakdown (weights about 0.2, warmup output tensors up to 0.93, fragmentation 0.5–0.9, ROCm overhead about 1.0–1.3 GiB by subtraction), 8 levers, and 7 drift findings. It asked for two log checks it had skipped as container operations. **The coordinator ran them:** `finish rocm warmup` appeared in 276 lines (the ROCm warmup path, confirmed), but `expandable_segments not supported` appeared in **0**, against the agent's source-derived claim that the feature is compiled out with that warning. The coordinator recorded it as unresolved (gpu-tuning `docs/trackers/research.md` Q-2) and did not adopt it. It then independently re-verified each drift claim it filed (`e83e92ce`) |
 | Outcome / basis | `mixed`, delivery `on-time`. **Good:** the agent built on the measured numbers instead of re-measuring, and its drift findings became bug `2026-09-26-running-retrieval-stack-is-defined-nowhere`, each re-verified by the coordinator. **Bad:** one claim labelled VERIFIED (by source read) did not survive the one runtime check available; its label overstated its evidence class |
 | Counterfactual / missingness | `not-observed`. No briefless dispatch was tried. The subagent's own tool calls were not inspected |
-| Rests on / related | gpu-tuning `docs/trackers/research.md` R-5, Q-2 (commit `08e7acb`). codescout `docs/issues/archive/2026-09-26-running-retrieval-stack-is-defined-nowhere.md` (filed `e83e92ce`, fixed `7a51ebd1`). Companion workflow episode in the DWF ledger, key `571eb3d6/amd-second-card` |
+| Rests on / related | gpu-tuning `docs/trackers/research.md` [[reconnaissance-patterns-archived-entries:R-5]], Q-2 (commit `08e7acb`). codescout `docs/issues/archive/2026-09-26-running-retrieval-stack-is-defined-nowhere.md` (filed `e83e92ce`, fixed `7a51ebd1`). Companion workflow episode in the DWF ledger, key `571eb3d6/amd-second-card` |
 
 ## DCX-5 — Which session to warn before taking the GPU: routed on the fork notice's self-reported name, which resolved to a different process from the twin the operator identifies
 
@@ -191,10 +192,10 @@ It returned five verdicts: 1 partially fixed, 3 still live with narrowed claims,
 | Objective / trigger | About to launch six GPU runs on the machine's only A5000. The session this one was forked from shared the plan and the operator's "continue", so a duplicate launch would collide on the GPU and in the run directories |
 | Pre-action evidence | (1) The harness `<fork-source>` notice at 11:53:24Z: forked from "a session whose self-reported name is 'codescout-f8'", with history shared up to 11:52:04Z. (2) `ListAgents`: own row "Automated onboarding documentation roadmap item ⑂", no `codescout-f8` (the listing is profile-scoped). (3) Socket table at 11:54:46Z: pid 2264384, `.claude-sdd`, idle, `codescout-f8`, sid `571eb3d6`; and pid 1715810, `.claude-sdd`, busy, "Automated onboarding documentation roadmap item", sid `0cbae2f0`. Both had cwd in this checkout. (4) `git log`: `82d18742` (Steps 1–2) carries `Session-Id: 571eb3d6`. (5) GPU idle, no training process |
 | Context decision | Routed on the notice's name, corroborated by the commit trailer: messaged `uds:.../2264384.sock` that this session was taking the N/NC runs and to reply if it had started anything. The busy name-twin (1715810, `0cbae2f0`) was in the same table and was not messaged. No further candidate search. `CLAUDE.md` § *Reaching a Peer Session* ("take the sessionId, not the name") was in context |
-| Observed sequence | `SendMessage` returned success (queued; the recipient runs another permission mode). Soon after, the operator said this is the main session and "the other one is the fork … exploring whether we can run both AMD and NVIDIA at the same time", so the twin was doing GPU work too. The message was never approved: a delivery notice on 2026-09-27 reported it expired, after the operator closed that session ("a fork that I didn't know what it was doing"). The same day the operator named the other session as `0cbae2f0` (socket then 1604523), and DCS-12 records "571eb3d6, resumed as 0cbae2f0" |
-| Outcome / basis | `bad`, delivery `on-time`. The warning went to a process other than the one the operator identifies as the twin and was never read. No collision followed, because the twin did not launch N/NC runs (its recorded work was the AMD card, DWF-12) and this session had independently verified the A5000 idle. Which process was the fork's source is **not established**: the notice's name resolved to 2264384, and the operator's identification points to 1715810's session |
+| Observed sequence | `SendMessage` returned success (queued; the recipient runs another permission mode). Soon after, the operator said this is the main session and "the other one is the fork … exploring whether we can run both AMD and NVIDIA at the same time", so the twin was doing GPU work too. The message was never approved: a delivery notice on 2026-09-27 reported it expired, after the operator closed that session ("a fork that I didn't know what it was doing"). The same day the operator named the other session as `0cbae2f0` (socket then 1604523), and [[deep-agent-workflow-observations:DCS-12]] records "571eb3d6, resumed as 0cbae2f0" |
+| Outcome / basis | `bad`, delivery `on-time`. The warning went to a process other than the one the operator identifies as the twin and was never read. No collision followed, because the twin did not launch N/NC runs (its recorded work was the AMD card, [[deep-agent-workflow-observations:DWF-12]]) and this session had independently verified the A5000 idle. Which process was the fork's source is **not established**: the notice's name resolved to 2264384, and the operator's identification points to 1715810's session |
 | Counterfactual / missingness | `not-observed`: no message to 1715810 was tried. The recipient's own state was never inspected |
-| Rests on / related | `CLAUDE.md` § *Reaching a Peer Session*; IC-8's member `sendmessage-returns-success-for-a-message-held-for-approval`; DCS-12; companion DWF-14 (key `82cff72e/phase1b-s2-step3-4`) |
+| Rests on / related | `CLAUDE.md` § *Reaching a Peer Session*; [[ic-8-record-asserts-an-unchecked-completion:IC-8]]'s member `sendmessage-returns-success-for-a-message-held-for-approval`; [[deep-agent-workflow-observations:DCS-12]]; companion [[deep-agent-workflow-observations:DWF-14]] (key `82cff72e/phase1b-s2-step3-4`) |
 
 ## Template for new entries
 

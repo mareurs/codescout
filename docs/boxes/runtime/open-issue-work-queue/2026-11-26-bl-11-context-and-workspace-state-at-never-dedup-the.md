@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `context`/`workspace_state_at`/`link_scan` never dedup the worktree overlay
 **Status:** done
 **Phase:** 2
-**Bug:** d31233700ca979c2
+**Bug:** [[2026-08-15-context-and-state-at-never-dedup-the-worktree-overlay]]
 **Next:** Fixed + archived 2026-08-16. Both halves measured by mutation; C2 (foreign shadow rows leaking into a MAIN-checkout query) was not in the report. link_scan was a third undeduped caller the report never named.
 
 ### BL-11 — context and workspace_state_at never dedup the worktree overlay

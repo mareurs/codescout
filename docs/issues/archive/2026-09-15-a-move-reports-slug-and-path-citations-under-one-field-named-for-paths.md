@@ -143,7 +143,7 @@ Filed under `cluster/unclassified` after weighing three, none of which fit witho
   than its name claims; here it sees *more*, and correctly. The zero-reads-as-absent tell does
   not apply: nothing is missing from this output.
 - **`IC-20` `floor-published-under-the-name-of-a-total`** — nearest on the remedy axis (rename
-  the quantity, or refuse to print it), and still wrong on the claim: IC-20's true value is
+  the quantity, or refuse to print it), and still wrong on the claim: [[ic-20-floor-published-under-the-name-of-a-total:IC-20]]'s true value is
   **unknowable** because a walk stopped. Here every value is present and exactly right; only
   the *kind* is unpublished.
 - **`IC-21` `instrument-omits-the-dimension-that-grows`** — the omitted dimension here is

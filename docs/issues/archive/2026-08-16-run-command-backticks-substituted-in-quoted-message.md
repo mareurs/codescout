@@ -332,3 +332,7 @@ grep 8e8636d21dd2 /tmp/patch-ids.txt
 
 Each hit is `<patch-id> <commit>`. Several hits mean the change exists on several branches
 (cherry-pick) and any of them is the fix.
+
+## Relations
+
+**Relates:** [[2026-08-16-iron-law-gate-firing-audit]]

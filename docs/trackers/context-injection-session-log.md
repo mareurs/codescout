@@ -110,7 +110,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"(codescout:R-1 + codescout:R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 
@@ -1038,7 +1038,7 @@ measurement rather than a broken grep. `doc(action="move")` then returned
 `inbound_path_citations: ["docs/trackers/issue-clusters/IC-2-..."]` — a citation that was
 present in the working tree **and** in HEAD the whole time.
 
-**Cause:** IC-2 names its members by **bare slug**, without the date prefix:
+**Cause:** [[ic-2-gate-keyed-on-unobservable-event:IC-2]] names its members by **bare slug**, without the date prefix:
 `` `pre-edit-dirty-check-claims-this-session-did-not-write-its-own-rename` ``. I searched
 for the full filename. The pattern and the corpus's citation form never overlapped, so the
 zero was correct about the string I typed and silent about the question I asked.
@@ -1062,10 +1062,10 @@ one known citation, never by adding a control.
 rather than matching a pattern I composed. The standing lesson: when a tool already answers
 "who references this", prefer it over a grep — not because grep is unreliable, but because
 the tool's pattern is derived from the corpus and mine is derived from my belief about the
-corpus. This is IC-6's shape from the query side: I addressed the file by one of its names
+corpus. This is [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s shape from the query side: I addressed the file by one of its names
 and the corpus indexes it under another.
 
-**Cost if uncaught:** the rename would have orphaned IC-2's only pointer to this member,
+**Cost if uncaught:** the rename would have orphaned [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s only pointer to this member,
 leaving a cluster row naming a file that no longer exists — and `audit_doc_refs` rates an
 unresolvable backticked path `high`, so it would have reddened CI for the *next* session,
 reading as their breakage.
@@ -1627,7 +1627,7 @@ True of the `guide_ledger.rs` / `server.rs` / `guide_rearm.rs` shape at `HEAD` o
 **Observed:** A five-stream audit of the context-injection plan family (operator rules, retrieval-engine coordination, guide ledger + section grain, subagent-principal ADR, System 1 measurement) found that no status surface in the family reports what the code holds:
 - Every Layer 2a plan, both operator-rules plans and the section-grain plan read `draft` (Phase 1 operator-rules reads `active`), yet their tasks shipped; the operator-rules plans show 0 of 41 and 0 of 38 boxes ticked.
 - This log's own Index marks F-5, F-6, F-11, F-12 and F-13 `open`; their bodies, the ADR and archived bugs `bebe1b228d668b40` / `5201164f55ec16ff` show the work done. Only F-1 is really open.
-- `resume-get-guide-section-grain-phases-2-3` marks GG-1 and GG-9 open; `d34c398e8` shipped Phase 2 and the coordinator exists.
+- `resume-get-guide-section-grain-phases-2-3` marks [[resume-get-guide-section-grain-phases-2-3:GG-1]] and [[resume-get-guide-section-grain-phases-2-3:GG-9]] open; `d34c398e8` shipped Phase 2 and the coordinator exists.
 - The two deep-agent observation trackers still say "collecting" a month after their window closed with no review held.
 
 **Cost:** a reader who trusts any of these fields either re-plans shipped work or misses that 2b/2c/3/4 of the retrieval spec, Phase 3 arms of the operator spec and section-grain Phase 3 were never built *and never declined*. The audit needed a file:line / test / SHA per item to tell the two apart.
@@ -1636,12 +1636,12 @@ True of the `guide_ledger.rs` / `server.rs` / `guide_rearm.rs` shape at `HEAD` o
 
 **Fix idea:** reconcile statuses in one hygiene pass; for the unbuilt-and-undeclined steps, record an explicit decision (build / park with trigger / decline) so the gap stops being invisible.
 
-**Status:** mitigated (2026-11-04, same session) — the hygiene pass landed in `3addb3e7d` (F-1/5/6/11/12/13, GG-1/9, ten plans, two ADRs, both deep-agent trackers closed with their review), the OP-4 defect in `a80c8eaec`, and the never-built gates 1 (post half) and 5 in `4516d674c`. The unmeasured rules were measured (`prompt-hamsa-audit-log:A-44`, `:A-45`, `:A-46`). Still open, and the operator's call rather than work: build or decline retrieval steps 2b/3/2c/4 and section-grain Phase 3, so they stop reading as pending.
+**Status:** mitigated (2026-11-04, same session) — the hygiene pass landed in `3addb3e7d` (F-1/5/6/11/12/13, GG-1/9, ten plans, two ADRs, both deep-agent trackers closed with their review), the [[operator-rules:OP-4]] defect in `a80c8eaec`, and the never-built gates 1 (post half) and 5 in `4516d674c`. The unmeasured rules were measured (`prompt-hamsa-audit-log:A-44`, `:A-45`, `:A-46`). Still open, and the operator's call rather than work: build or decline retrieval steps 2b/3/2c/4 and section-grain Phase 3, so they stop reading as pending.
 
 ## F-20 — The subagent short-opener spec is silent on `_guide_hint` and on the census marker drift guard
 
 **Valid:** dated 2026-11-09
-**Status:** fixed-verified — built in `24cb43ce4` (`GuideDeliveryShape::Short`, marker built in `guide_emit.rs`, census form `subagent`); the hint is pinned end to end by `a_subagent_caller_gets_the_short_block_with_the_short_shape` and `a_subagent_opener_ships_the_short_body`, proved against a `Whole`-shape mutant in `afeb9b40b`. Residual, deferred: a later explicit `get_guide` after the short opener returns a repeat note that says the guide was "already delivered once" (see bug 7579b32b1cd2362f, "Shipped 2026-11-09").
+**Status:** fixed-verified — built in `24cb43ce4` (`GuideDeliveryShape::Short`, marker built in `guide_emit.rs`, census form `subagent`); the hint is pinned end to end by `a_subagent_caller_gets_the_short_block_with_the_short_shape` and `a_subagent_opener_ships_the_short_body`, proved against a `Whole`-shape mutant in `afeb9b40b`. Residual, deferred: a later explicit `get_guide` after the short opener returns a repeat note that says the guide was "already delivered once" (see bug [[2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63]], "Shipped 2026-11-09").
 
 **Observed:** The spec `docs/superpowers/specs/2026-11-09-subagent-bootstrap-short-variant-design.md` (commit `d16b08ec9`) names the body, the flag and the block marker for a subagent's short session opener. It is silent on two contracts that the opener path also carries:
 

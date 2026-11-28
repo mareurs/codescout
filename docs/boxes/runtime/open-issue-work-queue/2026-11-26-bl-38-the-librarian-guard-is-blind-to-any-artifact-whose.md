@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** the librarian guard is blind to any artifact whose frontmatter omits `id:` — 26 of 66 tracker/bug files unprotected, including the most-damaged ledger; fixed by teaching it the `entry_prefix` ledger declaration, and the plan's heading-scoped half was cut as unnecessary
 **Status:** done
 **Phase:** 1
-**Bug:** 388290ad0f86fe03
+**Bug:** [[2026-08-17-librarian-guard-blind-to-artifacts-with-no-frontmatter-id]]
 **Next:** DONE 2026-08-18 — `f4db4e9c` (guard arm + routing hint) and `9ac00440` (parity test), both **experiments**. Bug archived, `the id in the fenced block below` → `388290ad0f86fe03`. The plan's three-piece design turned out to stand in three states: pieces 1 and 2 were ALREADY shipped (`allocate_entry_id` is wired at `src/librarian/tools/append_entry.rs:91`; the spec's "NOT yet wired" was stale), and piece 3's goal shipped while its proposed mechanism — a heading-scoped guard — was CUT after measuring its premise false: `body_edits` already performs a section-scoped swap on any catalog row, verified on `skill-frictions.md` which has neither `id:` nor augmentation. Follow-up filed separately: `docs/issues/2026-08-18-tracker-conventions-guide-recommends-reverted-id-stamping.md`, because `get_guide("tracker-conventions")` still prescribes the id-stamping that `bb9a94d7` reverted.
 
 ### BL-38 — the librarian guard is blind to any artifact whose frontmatter omits `id:`

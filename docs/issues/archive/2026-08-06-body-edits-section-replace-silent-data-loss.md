@@ -27,7 +27,7 @@ looks healthy — whenever the replacement text is byte-for-byte larger than
 what it removes. Both of the tool's existing protections are structurally
 blind to this shape: the body-shrink guard compares whole-file aggregate
 bytes (net growth never trips it), and the per-entry `include_subsections`
-guard (BUG-043) is unconditionally skipped by the very flag needed to
+guard ([[2026-03-to-2026-04-tool-misbehaviors:BUG-043]]) is unconditionally skipped by the very flag needed to
 legitimately touch a section that has children. Severity `high`: this is the
 core surgical-edit surface the whole `body_edits[]` API (`docs/issues/archive/2026-05-25-augmented-artifact-body-overwrite.md`,
 id `6b6e71ede6fff4c2`) was built to make safe for exactly this use case —
@@ -167,7 +167,7 @@ construction, so the destructive edit is never evaluated, no matter how
 much was lost within the replaced span.
 
 The second protection, `find_consumed_subsections`
-(`src/tools/markdown/edit_markdown.rs`, the BUG-043 guard), detects exactly
+(`src/tools/markdown/edit_markdown.rs`, the [[2026-03-to-2026-04-tool-misbehaviors:BUG-043]] guard), detects exactly
 this heading-nesting shape (`## Wins` containing `### W-1`) — but
 `apply_body_edits` only calls it here:
 
@@ -243,7 +243,7 @@ confirming zero residual diff.
    **Verdict** — confirmed.
    **Evidence link** — *Reproduction*, *Evidence → Live reproduction*.
 
-3. **Hypothesis** — the BUG-043 `include_subsections` guard already covers
+3. **Hypothesis** — the [[2026-03-to-2026-04-tool-misbehaviors:BUG-043]] `include_subsections` guard already covers
    this; it's a documented, working protection, not a gap.
    **Test** — read `apply_body_edits` (`update.rs:124-198`), specifically
    the conditional at line 164.
@@ -272,7 +272,7 @@ confirming zero residual diff.
    guard) and the `include_subsections` opt-in's basic behavior. None
    mentions that a `body_edits` `replace` + `include_subsections:true`
    whose replacement is net-larger evades both the shrink guard and the
-   BUG-043 guard simultaneously. This is not a "warned about, ignored"
+   [[2026-03-to-2026-04-tool-misbehaviors:BUG-043]] guard simultaneously. This is not a "warned about, ignored"
    case — it's a genuinely undocumented gap in the Layer-3 surgical
    surface that the 2026-05-25 fix introduced as the *safe alternative* to
    the failure mode it was fixing.
@@ -318,7 +318,7 @@ Surfaced in two places, both named in this filing's option 2:
 In `src/librarian/tools/update.rs` tests:
 
 - `body_edits_include_subsections_reports_what_it_destroyed` — two `### W-N` children under `## Wins`, replaced with one larger `### W-3`. Asserts the replace applied, that `W-1` is gone (this test exists *because* it is), that both destroyed headings are named in `consumed`, and — the load-bearing assertion — that `out.len() > body.len()`, pinning the precondition that the whole-file shrink guard could never have fired.
-- `body_edits_replace_still_refuses_without_include_subsections` — the BUG-043 guard is unchanged by moving the victim computation out of its branch, and a refused edit reports an empty `consumed`.
+- `body_edits_replace_still_refuses_without_include_subsections` — the [[2026-03-to-2026-04-tool-misbehaviors:BUG-043]] guard is unchanged by moving the victim computation out of its branch, and a refused edit reports an empty `consumed`.
 - `body_edits_leaf_replace_reports_nothing_consumed` — the list means "content was destroyed", not "a replace happened".
 
 37/37 in `librarian::tools::update`.
@@ -415,7 +415,7 @@ signal being present in the response.
   `apply_body_edits` (`update.rs:124-198`), `SHRINK_GUARD_MIN_BYTES`
   (`update.rs:70`).
 - `src/tools/markdown/edit_markdown.rs` — `find_consumed_subsections`,
-  `subsection_guard_error` (the BUG-043 guard `apply_body_edits` reuses).
+  `subsection_guard_error` (the [[2026-03-to-2026-04-tool-misbehaviors:BUG-043]] guard `apply_body_edits` reuses).
 - `docs/architecture/augmented-artifacts.md` § "Body editing surfaces —
   `body_edits` vs. `body`".
 - `src/prompts/guides/librarian.md` § "Body Editing Surfaces" (served via

@@ -82,7 +82,7 @@ This section is an additional reading surface. It was written when the log was a
 | F-5 | mitigated | Its `Valid:` condition is unresolved: the shell-mode eval's outcome and a settled `security.shell_command_mode`. The setting still exists, with default "warn" (`src/util/path_security.rs`). |
 | W-1, W-2, W-3 | validated, unfired | Criteria below. |
 
-**Where the work stream ended.** SRI-1 (the catalog audit trail) merged: `docs/trackers/system-retrospective-improvements.md` line 510 records the fast-forward to `10972335`. SRI-13 is the fix for F-1. SRI-7 (committed audit shards) appears shipped, because commits to `.codescout/audit` run from 2026-10-01 to 2026-10-16. The SRI-7 status row was not located, so its own status is not verified.
+**Where the work stream ended.** [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] (the catalog audit trail) merged: `docs/trackers/system-retrospective-improvements.md` line 510 records the fast-forward to `10972335`. [[2026-11-25-sri-13-audit-volume-prerequisites-for-sri-7:SRI-13]] is the fix for F-1. [[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]] (committed audit shards) appears shipped, because commits to `.codescout/audit` run from 2026-10-01 to 2026-10-16. The [[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]] status row was not located, so its own status is not verified.
 
 **Unfired Promote-when criteria (verbatim).**
 
@@ -152,7 +152,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"(codescout:R-1 + codescout:R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 
@@ -283,11 +283,11 @@ Codified so the Index column means the same thing across sessions.
 
 ## F-1 — Spec's Phase 2 volume analysis named the 0.4% term and missed the 98.5% one
 
-**Observed:** 2026-09-01, scoping SRI-7 (committed audit shards). Before reading the spec's
+**Observed:** 2026-09-01, scoping [[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]] (committed audit shards). Before reading the spec's
 Phase 2 bullets I histogrammed the live `catalog_audit` table, per CLAUDE.md's *"run the
 reproduction before reading the fix plan — the plan is a hypothesis about the reproduction."*
 
-**When:** Immediately before writing the SRI-7 implementation plan. No code written yet.
+**When:** Immediately before writing the [[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]] implementation plan. No code written yet.
 
 **Expected (spec):** `docs/superpowers/specs/2026-09-01-catalog-audit-trail-design.md`
 § Phase 2: *"exports filter pure reindex churn by default (update rows whose changed-set ⊆
@@ -339,11 +339,11 @@ tracker append wrote **441 chars** where it would have written 7,364.
 catalog exercises at that scale.
 
 **Fix idea / Pointer:** `docs/issues/archive/2026-09-01-audit-records-the-statement-not-the-change-so-98-percent-is-empty.md`,
-`docs/trackers/system-retrospective-improvements.md` SRI-13.
+`docs/trackers/system-retrospective-improvements.md` [[2026-11-25-sri-13-audit-volume-prerequisites-for-sri-7:SRI-13]].
 
 ## F-2 — Spec prescribed a stamp line inside a file it also declared merge=union
 
-**Observed:** 2026-09-01, writing the SRI-7 plan's shard-format section.
+**Observed:** 2026-09-01, writing the [[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]] plan's shard-format section.
 
 **When:** Drafting Task 2, deciding what a shard file's first line is.
 
@@ -360,7 +360,7 @@ in one file, with no rule saying which is current. The spec's two bullets are in
 sensible and jointly unimplementable.
 
 **Probable cause:** the honesty-marker bullet and the merge-strategy bullet were written for
-different concerns (IC-13 and conflict handling) and never checked against each other. This
+different concerns ([[ic-13-capped-result-presented-as-complete:IC-13]] and conflict handling) and never checked against each other. This
 is the plan-internal-consistency check the writing-plans skill prescribes, applied to a spec
 rather than a plan.
 
@@ -436,7 +436,7 @@ observed directly via `symbols()` output, not inferred.
 
 ## W-1 — Histogram the substrate before reading a design whose central claim is a volume
 
-**Observed:** 2026-09-01, at the start of SRI-7 scoping, before reading the spec's Phase 2
+**Observed:** 2026-09-01, at the start of [[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]] scoping, before reading the spec's Phase 2
 section in detail and before writing any plan text.
 
 **Pattern:** When a design's central claim is a **volume, rate, or population** — "filter
@@ -662,7 +662,7 @@ Commands if a second instance appears.
 
 ## W-3 — Pre-flight scan as a row-per-pair table caught 3 of 5 tasks' inherited defects
 
-**Observed:** 2026-09-01, immediately before dispatching Task 1 of the SRI-7 SDD run — a plan I
+**Observed:** 2026-09-01, immediately before dispatching Task 1 of the [[2026-11-25-sri-7-committed-audit-shards-phase-2-of-sri-1:SRI-7]] SDD run — a plan I
 had written myself 40 minutes earlier, after scouting each seam it names.
 
 **Pattern:** **Run the pre-flight scan against your own plan as if a stranger wrote it, and
@@ -686,13 +686,13 @@ exist (`catalog-audit-trail-session-log:F-4`). Without it:
 - Task 2 ships a second copy of the shard-filename convention, and Task 1's round-trip test
   guards a function the export never calls. Green, and covering nothing.
 
-Concretely: **3 of 5 tasks carried a defect**, matching the SRI-1 run's 5-of-10 rate for the
+Concretely: **3 of 5 tasks carried a defect**, matching the [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] run's 5-of-10 rate for the
 same cause. Cost of the scan: ~8 minutes and four symbol reads.
 
 **Confirming data points:**
 1. This session — 6 gaps, 4 of them non-existent interfaces, in a plan whose author had
    scouted those very files while writing it.
-2. The SRI-1 SDD run (2026-09-01, same day) — *"A plan's reference code is a sketch — 5 of 10
+2. The [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] SDD run (2026-09-01, same day) — *"A plan's reference code is a sketch — 5 of 10
    tasks carried a defect inherited from the plan, none caught by its author"*, already
    promoted into CLAUDE.md § SDD Rulings.
 3. `codescout:R-49` — three session-authored artifacts failing later scrutiny in one sitting,

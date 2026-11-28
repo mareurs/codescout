@@ -169,5 +169,5 @@ N/A — fixed and verified. Gate green in the documented order at `dcd4b1d0`: fm
   `annot_chars` comment explaining why the field is counted there
 - `docs/PROBES.md` — names both as measuring this surface
 - `docs/trackers/issue-clusters/IC-18-selector-narrower-than-its-population.md`
-- `docs/trackers/resume-tool-surface-structural-mechanisms.md` — SM-1 shipped the
+- `docs/trackers/resume-tool-surface-structural-mechanisms.md` — [[resume-tool-surface-structural-mechanisms:SM-1]] shipped the
   annotations this failed to count

@@ -13,7 +13,7 @@ Agents are the main users of every surface here: MCP tools, `codescout box`, scr
 3. **Known patterns.** Prefer what git, the shell, markdown and common CLIs already teach over a codescout-only invention.
 4. **Token economy.** Every byte an agent reads costs: output, hints, guides.
 5. **Few turns.** One call that answers beats a call and a follow-up.
-6. **Lenient.** Do what the agent meant, and say in one line what you understood. Refuse only what you cannot read or undo ([adr](docs/boxes/knowledge/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md)).
+6. **Lenient.** Do what the agent meant, and say in one line what you understood. Refuse only what you cannot read or undo ([[2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it|adr]]).
 7. **Known by name.** Name the pattern a modern model knows (progressive disclosure, JSON Merge Patch, a MongoDB-style filter), then state only where codescout differs. Give the goal and the done-condition, not the steps.
 
 A design that adds a surface, a mode, a format or a guide names which of these it costs, and why the cost is worth it.
@@ -24,7 +24,7 @@ A line earns residency here only if a session that never opens another doc would
 
 ## Development Commands
 
-**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [context/modes](docs/conventions/harness-neutral-session-context.md). Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once at integration ([RELEASE.md](docs/RELEASE.md)). [Order and limits](docs/conventions/gate-ordering.md). Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
+**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [[harness-neutral-session-context|context/modes]]. Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once at integration ([[release]]). [[gate-ordering|Order and limits]]. Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
 
 ## Testing Discipline — what a green suite is evidence for
 

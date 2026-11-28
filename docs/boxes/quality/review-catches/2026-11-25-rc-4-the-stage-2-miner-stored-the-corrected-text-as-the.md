@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-4
 **Author:** 571eb3d6
-**Bug:** 4a5626cd73b50b14
+**Bug:** [[2026-09-24-stage2-miner-positive-context-is-the-corrected-text]]
 **Cluster:** cluster/value-correct-in-a-frame-its-name-does-not-state
 **Date:** 2026-09-24
 **Fix:** a63adc78 (patch-id 2c568203f402597d7f6958b8dd616225a1646772)

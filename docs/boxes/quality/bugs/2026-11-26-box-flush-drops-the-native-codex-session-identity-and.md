@@ -31,7 +31,7 @@ From a native Codex session in the main checkout, observe that `CODEX_SESSION_ID
 
 ## Root cause
 
-`Session::from_env` in `src/cli/boxes/core.rs` reads `CLAUDE_CODE_SESSION_ID` as its only identity source. `flush_run_at` in `src/cli/boxes/flush.rs` passes `session.id` to `flush_command`, and `session_for` refuses the missing identity with a Claude-only remedy. [Harness-neutral session context](../../../conventions/harness-neutral-session-context.md) describes the two native root identities and the commit guards which accept them.
+`Session::from_env` in `src/cli/boxes/core.rs` reads `CLAUDE_CODE_SESSION_ID` as its only identity source. `flush_run_at` in `src/cli/boxes/flush.rs` passes `session.id` to `flush_command`, and `session_for` refuses the missing identity with a Claude-only remedy. [[harness-neutral-session-context|Harness-neutral session context]] describes the two native root identities and the commit guards which accept them.
 
 ## Evidence
 

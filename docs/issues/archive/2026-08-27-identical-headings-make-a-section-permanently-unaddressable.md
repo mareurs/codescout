@@ -330,7 +330,7 @@ before and after the repair reports `ambiguous: 539` / `dangling: 587`, byte-ide
 the duplicate definition contributed **zero** to citation ambiguity. The mechanism:
 `link_scan` reports ambiguity when *two artifacts* define one token, because an edge needs
 a single target artifact; two definitions inside **one** artifact both point at that same
-artifact and resolve fine. BL-43 was an addressability and document-structure defect, not a
+artifact and resolve fine. [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]] was an addressability and document-structure defect, not a
 link-graph one. (Caveat kept: the corpus grew 1176 → 1177 between runs because this bug
 file was added, so it is not a perfectly controlled A/B — both counts being *exactly*
 unchanged is what carries it.)
@@ -352,7 +352,7 @@ unchanged is what carries it.)
 
 2. **`artifact(action="get", heading=X)` reports a doubly-defined heading as `heading_missing:
    true`** — the opposite diagnosis, sending the caller to look for a heading that is
-   present twice. Found while repairing BL-43 and confirmed with two positive controls
+   present twice. Found while repairing [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]] and confirmed with two positive controls
    (`### BL-44 — …`, unique, resolves; `### BL-1 — …`, unique *and* containing an
    apostrophe, resolves), so it is duplication and not a character-encoding mismatch. That
    read surface never received `occurrence`; this fix only reached the write surfaces.

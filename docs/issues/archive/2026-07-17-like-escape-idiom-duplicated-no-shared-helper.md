@@ -62,7 +62,7 @@ N/A — static duplication confirmed by grep at filing time.
 
 ## Fix
 
-**Mitigated 2026-07-17 (intervention I-2, commit `14bd8b55` on `experiments`).** Extracted
+**Mitigated 2026-07-17 (intervention [[test-escape-hardening:I-2]], commit `14bd8b55` on `experiments`).** Extracted
 `pub(crate) fn escape_like_pattern` into `src/librarian/util.rs` and routed the two Rust-side
 needle-escaping sites (`filter.rs`, `augmentation.rs::resolve_cite_ref`) through it. Added the
 DRY gate `#[test] like_escape_idiom_is_not_inlined_outside_helper`, which fails CI if the

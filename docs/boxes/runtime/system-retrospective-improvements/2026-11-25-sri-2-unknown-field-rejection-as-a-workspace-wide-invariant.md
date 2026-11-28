@@ -12,11 +12,11 @@ status_since: 2026-11-25
 **Old id:** SRI-2
 **Task:** Unknown-field rejection invariant + Args enumeration test
 **Status:** open
-**Notes:** IC-15, 15 instances; enumerate the class, don't fix instances
+**Notes:** [[ic-15-accepted-parameter-silently-dropped:IC-15]], 15 instances; enumerate the class, don't fix instances
 
 ## SRI-2 — Unknown-field rejection as a workspace-wide invariant
 
-**Why:** IC-15 (accepted-parameter-silently-dropped) has 15 instances; archetype is `find::Args` lacking `deny_unknown_fields`, returning page 1 as `count: 50`. The SDD lesson "an instance fixed is not a class enumerated" prescribes the fix shape: one deliberate enumeration, settled for good.
+**Why:** [[ic-15-accepted-parameter-silently-dropped:IC-15]] (accepted-parameter-silently-dropped) has 15 instances; archetype is `find::Args` lacking `deny_unknown_fields`, returning page 1 as `count: 50`. The SDD lesson "an instance fixed is not a class enumerated" prescribes the fix shape: one deliberate enumeration, settled for good.
 
 **Shape:** `deny_unknown_fields` (or an equivalent unknown-key `corrections` report, per repair-and-continue ADR 2026-07-10) on every tool Args struct, gated by a test that *enumerates* every Args type so a new tool cannot opt out silently.
 

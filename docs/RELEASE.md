@@ -230,7 +230,7 @@ cargo mutants --in-diff /tmp/ship.diff --package codescout
 
 Advisory, not a hard gate — `cargo-mutants` is not yet a workspace dev-dependency and mutation
 runs are minutes-scale. Skip for docs-only or trivial mechanical diffs. Rationale + the
-per-defect analysis: tracker `test-escape-hardening` (intervention I-3) and memory
+per-defect analysis: tracker `test-escape-hardening` (intervention [[test-escape-hardening:I-3]]) and memory
 `test-design-discipline`.
 
 ### Citing a fix: SHA + patch-id (the SHA alone does not survive)
@@ -474,4 +474,4 @@ hook teaches `--no-verify`.*
   honest, and a guessed session id would be worse than none.
 
 Why the guard exists at all, and the class it belongs to:
-[`docs/trackers/observer-blindness.md`](trackers/observer-blindness.md) § *OB-20*.
+[`docs/trackers/observer-blindness.md`](trackers/observer-blindness.md) § *[[observer-blindness:OB-20]]*.

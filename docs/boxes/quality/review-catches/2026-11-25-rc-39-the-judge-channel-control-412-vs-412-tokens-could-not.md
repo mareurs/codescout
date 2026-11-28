@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-39
 **Author:** 571eb3d6
-**Bug:** ed9cfbc46f8d9a9e
+**Bug:** [[2026-09-25-the-judge-channel-check-does-not-see-synced-claude-ai-skills]]
 **Date:** 2026-09-26
 **Fix:** 90e0965d (patch-id b8b24b99bf25fca1c21248b02772c064a7a71ce5)
 **Lesson home:** memory:eval-design

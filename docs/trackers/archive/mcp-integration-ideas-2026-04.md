@@ -57,7 +57,7 @@ to simplify the client context. Hung `callTool()` promises after `onerror`
 (`client.ts:1340`) are a known fragility.
 
 **Codescout implication:** every codescout dev cycle pays a
-rebuild → `/mcp` → re-onboard tax. BUG-021 (parallel write crashes from rmcp
+rebuild → `/mcp` → re-onboard tax. [[todo-tool-misbehaviors:BUG-021]] (parallel write crashes from rmcp
 0.1.5 cancellation race) is adjacent — it also kills the server and forces a
 manual reconnect.
 
@@ -67,7 +67,7 @@ manual reconnect.
 - **B.** PID file + graceful restart: the old binary, on receiving SIGUSR1 from
   a hook in the build script, drains in-flight requests and re-execs.
 - **C.** Skip the supervisor; add explicit cancellation checkpoints inside
-  spawned tool tasks so BUG-021 stops producing phantom responses even on the
+  spawned tool tasks so [[todo-tool-misbehaviors:BUG-021]] stops producing phantom responses even on the
   current rmcp. Smaller, lower-risk, partial fix.
 
 **Trigger to revisit:** if we add a feature that requires frequent rebuilds
@@ -80,7 +80,7 @@ during a single session (e.g. live-configurable prompt templates).
 **CC finding:** Claude Code dispatches tool calls concurrently when both sides
 are marked `isConcurrencySafe`
 (`src/services/tools/StreamingToolExecutor.ts:127–160`). Our write tools are
-*not* concurrency-safe in practice — see BUG-021 and the memory entry "never
+*not* concurrency-safe in practice — see [[todo-tool-misbehaviors:BUG-021]] and the memory entry "never
 dispatch parallel write tool calls."
 
 **Codescout implication:** we currently defend against parallel writes via a

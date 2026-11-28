@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `edit_file`'s frontmatter write never touches the catalog, so `find(kind="bug", status=…)` reports the pre-edit status indefinitely
 **Status:** done
 **Status note:** **done** — `518549d6`, patch-id `c424f89f…`. Installed hook mirroring `librarian_guard`'s oracle; never creates a row; 8 tests, wiring mutation-checked both ways. Residual: the server-side install is covered by nothing. Bug file archived 2026-08-30 — the status flip reproduced the bug on itself, the fix not being live in this server
-**Bug:** 013458f0acdb88b8
+**Bug:** [[2026-08-29-edit-markdown-frontmatter-desyncs-catalog-status]]
 **Phase:** 1
 
 ### BL-48 — `edit_markdown`'s frontmatter write never touches the catalog

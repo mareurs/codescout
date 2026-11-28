@@ -29,7 +29,7 @@ This is the third instance today of one mechanism: the CLI keeps its own clap
 structs and hand-marshals into the MCP tool's JSON, so a param exists on one
 surface and silently not the other. See
 `docs/issues/archive/2026-08-30-cli-artifact-update-has-no-force-escape-for-the-shrink-guard.md`
-(`--force`) and BL-60 (`--time-scope` / `--extra`).
+(`--force`) and [[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]] (`--time-scope` / `--extra`).
 
 ## Symptom (Effect)
 
@@ -49,7 +49,7 @@ describes only half of what `doctor` is.
 ## Reproduction
 
 `codescout doctor --help` against the debug binary at `e799f29d`. Measured
-2026-08-30 — run rather than read off the clap struct, on the BL-60 lesson that
+2026-08-30 — run rather than read off the clap struct, on the [[2026-11-26-bl-60-the-cli-s-artifact-create-artifact-update-silently:BL-60]] lesson that
 "nothing to run" in a bug file is a claim rather than an instruction.
 
 ## Environment
@@ -73,7 +73,7 @@ None of those names appears in `codescout doctor --help`.
 
 ## Hypotheses tried
 
-None — noticed while verifying `export_augmentations` (BL-50), not investigated.
+None — noticed while verifying `export_augmentations` ([[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]]), not investigated.
 
 ## Fix
 
@@ -138,7 +138,7 @@ Use the MCP tool: `librarian(action="doctor", fix=…, root=…, confirm=true)`.
 
 ## Why it matters more than a normal parity gap
 
-`export_augmentations` (BL-50, `e799f29d`) exists to be run **on a different
+`export_augmentations` ([[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]], `e799f29d`) exists to be run **on a different
 machine** — the one whose catalog still holds augmentations this one lost. The
 natural interface there is the shell. It is still reachable, because that
 machine runs codescout as an MCP server too, so this is a usability gap and not
@@ -155,6 +155,6 @@ under **Fix** — they are different bets and the test is the one that scales.
 
 - `docs/issues/archive/2026-08-30-cli-artifact-update-has-no-force-escape-for-the-shrink-guard.md`
   — same mechanism, fixed at `19289b1f`; its `build_update_tool_args` is the seam to copy
-- `docs/issues/archive/2026-08-28-augmentation-declaration-records-existence-not-shape.md` — BL-50,
+- `docs/issues/archive/2026-08-28-augmentation-declaration-records-existence-not-shape.md` — [[2026-11-26-bl-50-expects-augmentation-records-existence-not-shape:BL-50]],
   whose `export_augmentations` is the fix this gap strands
 - `src/librarian/tools/librarian.rs` — the `fix` enum the CLI does not expose

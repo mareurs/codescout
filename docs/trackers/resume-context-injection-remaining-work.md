@@ -35,20 +35,20 @@ up. Statuses: `open | in-progress | done | declined | deferred`.
 | CIW-1 | operator | S | open | System 1: label pilot-2 and give the k=11 ruling |
 | CIW-2 | operator | S | open | System 1: decline or schedule base-rate tasks 11–12 and the prospective window |
 | CIW-3 | operator | S (decision) | open | Retrieval engines: build or decline steps 2b, 3, 2c and 4 |
-| CIW-4 | operator | S (decision) | open | Section grain: build or decline Phase 3 (GG-2) and the derived tables (GG-5) |
-| CIW-5 | operator | S | open | OP-6: keep `always`, demote to `triggered`, or re-measure with every skill installed |
-| CIW-6 | operator | S–M | open | OP-3: what the agent does when codescout is absent, and whether to reopen CAP-10 |
-| CIW-7 | operator | M | open | Operator-rules ledger scope (per machine or per user) and the CM-10 per-host check |
+| CIW-4 | operator | S (decision) | open | Section grain: build or decline Phase 3 ([[resume-get-guide-section-grain-phases-2-3:GG-2]]) and the derived tables ([[resume-get-guide-section-grain-phases-2-3:GG-5]]) |
+| CIW-5 | operator | S | open | [[operator-rules:OP-6]]: keep `always`, demote to `triggered`, or re-measure with every skill installed |
+| CIW-6 | operator | S–M | open | [[operator-rules:OP-3]]: what the agent does when codescout is absent, and whether to reopen [[capability-proposals:CAP-10]] |
+| CIW-7 | operator | M | open | Operator-rules ledger scope (per machine or per user) and the [[resume-cross-machine-catalog-restore:CM-10]] per-host check |
 | CIW-8 | operator | S | open | Superpowers marketplace skew across the four profiles blocks `release.sh` |
 | CIW-9 | operator | S | open | Push the local commits in three repos |
 | CIW-10 | any | M | done | Attribution scan: store each operation's write targets in the cache entry (approach 2) |
 | CIW-11 | any | S–M | done | Route `Onboarding::call_content` through `run_post` |
 | CIW-12 | any | S–M | done | Emission ceiling coverage: the session opener and a real p50 session |
-| CIW-13 | any | S | done | GG-11: `librarian` § Reference sits 14 B under its 2,500 B cap |
-| CIW-14 | any | S | open | GG-8: re-run the section-use probe against its pre-registered predictions |
+| CIW-13 | any | S | done | [[resume-get-guide-section-grain-phases-2-3:GG-11]]: `librarian` § Reference sits 14 B under its 2,500 B cap |
+| CIW-14 | any | S | open | [[resume-get-guide-section-grain-phases-2-3:GG-8]]: re-run the section-use probe against its pre-registered predictions |
 | CIW-15 | any | M | open | A write-time check on an `entry_prefix` declaration (F-1's owed mechanism) |
 | CIW-16 | any | S | done | Eval runner: re-link the credential cell every round |
-| CIW-17 | any | S | done | A-46's "median run < 5 s" health rule misfires on short control prompts |
+| CIW-17 | any | S | done | [[2026-11-25-a-46-first-measurement-of-op-6-op-3-and-op-4-does-each-rule:A-46]]'s "median run < 5 s" health rule misfires on short control prompts |
 | CIW-18 | any | M–L | open | Principal identity: the edges the ADR left unmeasured |
 | CIW-19 | any | S | done | Guide-ledger residuals S-01, S-02 and S-04 |
 | CIW-20 | any | M | done | Classify the 55% repeat deliveries by re-arm cause |
@@ -83,7 +83,7 @@ up. Statuses: `open | in-progress | done | declined | deferred`.
 
 **Owner:** operator. **Source:** `docs/superpowers/specs/2026-09-02-retrieval-engine-coordination-design.md` § Rollout.
 
-**Observed.** Steps 0, 1 and 2a are built (`src/engines/`). Not built, never declined: 2b (Pre phase at `call_tool_inner`, advise only, M), 3 (`preview()` and the `codescout engines list|preview|check` CLI, M), 2c (block disposition and `CODESCOUT_BLOCK`, gates 6–8, M–L, needs 2b and 3), 4 (`/api/engines` dashboard routes, M; the graph route L, needs GG-7). The spec still lists them as pending; `src/server.rs:17954` says "The PRE phase does not exist yet (Rollout 2b)".
+**Observed.** Steps 0, 1 and 2a are built (`src/engines/`). Not built, never declined: 2b (Pre phase at `call_tool_inner`, advise only, M), 3 (`preview()` and the `codescout engines list|preview|check` CLI, M), 2c (block disposition and `CODESCOUT_BLOCK`, gates 6–8, M–L, needs 2b and 3), 4 (`/api/engines` dashboard routes, M; the graph route L, needs [[resume-get-guide-section-grain-phases-2-3:GG-7]]). The spec still lists them as pending; `src/server.rs:17954` says "The PRE phase does not exist yet (Rollout 2b)".
 
 **Next:** a decision per step. A decline goes into the spec's Rollout table with its date and reason.
 
@@ -92,9 +92,9 @@ up. Statuses: `open | in-progress | done | declined | deferred`.
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** operator. **Source:** `docs/trackers/resume-get-guide-section-grain-phases-2-3.md` GG-2, GG-5.
+**Owner:** operator. **Source:** `docs/trackers/resume-get-guide-section-grain-phases-2-3.md` [[resume-get-guide-section-grain-phases-2-3:GG-2]], [[resume-get-guide-section-grain-phases-2-3:GG-5]].
 
-**Observed.** Phases 1 and 2 shipped. Eight guide topics declare no `serves:` sections; four of them are still pull-only. A stopgap ships any topic over 16 KiB as a pointer (`MAX_AUTO_INJECT_GUIDE_BYTES`, `5d4ee2393`). GG-2's own plan says to measure next-topic traffic first.
+**Observed.** Phases 1 and 2 shipped. Eight guide topics declare no `serves:` sections; four of them are still pull-only. A stopgap ships any topic over 16 KiB as a pointer (`MAX_AUTO_INJECT_GUIDE_BYTES`, `5d4ee2393`). [[resume-get-guide-section-grain-phases-2-3:GG-2]]'s own plan says to measure next-topic traffic first.
 
 **Next:** decide whether Phase 3 is wanted; if yes, start with that traffic measurement (L in total).
 
@@ -103,31 +103,31 @@ up. Statuses: `open | in-progress | done | declined | deferred`.
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** operator. **Source:** `prompt-hamsa-audit-log:A-44`, `:A-46`; `docs/trackers/operator-rules.md` OP-6.
+**Owner:** operator. **Source:** `prompt-hamsa-audit-log:A-44`, `:A-46`; `docs/trackers/operator-rules.md` [[operator-rules:OP-6]].
 
-**Observed.** A-44: OP-6 does not dilute OP-1. A-46: with the skill as the only installed skill, architecture prompts invoke it 0.95 without the rule and 1.00 with it, so OP-6 is redundant in that harness. Production has about 60 skills and the `buddy:` prefix, which the harness does not reproduce.
+**Observed.** [[2026-11-25-a-44-re-measure-op-1-inside-today-s-resident-profile-does:A-44]]: [[operator-rules:OP-6]] does not dilute [[operator-rules:OP-1]]. [[2026-11-25-a-46-first-measurement-of-op-6-op-3-and-op-4-does-each-rule:A-46]]: with the skill as the only installed skill, architecture prompts invoke it 0.95 without the rule and 1.00 with it, so [[operator-rules:OP-6]] is redundant in that harness. Production has about 60 skills and the `buddy:` prefix, which the harness does not reproduce.
 
-**Next:** a decision. If you want evidence first: re-run A-46's op6 cells with the full plugin set installed in the cell (instrument in prompt-engineering `scenarios/operator-rules/`).
+**Next:** a decision. If you want evidence first: re-run [[2026-11-25-a-46-first-measurement-of-op-6-op-3-and-op-4-does-each-rule:A-46]]'s op6 cells with the full plugin set installed in the cell (instrument in prompt-engineering `scenarios/operator-rules/`).
 
 ## CIW-6 — OP-3: what the agent does when codescout is absent, and whether to reopen CAP-10
 
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** operator. **Source:** `prompt-hamsa-audit-log:A-46`; `docs/trackers/operator-rules.md` Index (CAP-10 note).
+**Owner:** operator. **Source:** `prompt-hamsa-audit-log:A-46`; `docs/trackers/operator-rules.md` Index ([[capability-proposals:CAP-10]] note).
 
-**Observed.** OP-3 works: built-in memory writes 20/20 → 0/20. But with no codescout tool the agent then stores the fact nowhere; it ignores a planted `docs/trackers/` file and hands the note back. Separately, OP-3's routed copy fires on `memory.write`, which never sees the violation; CAP-10 kept the hook option rejected on 2026-09-02 with the reopen condition "a rule that matters is provably harness-only", which OP-3 meets.
+**Observed.** [[operator-rules:OP-3]] works: built-in memory writes 20/20 → 0/20. But with no codescout tool the agent then stores the fact nowhere; it ignores a planted `docs/trackers/` file and hands the note back. Separately, [[operator-rules:OP-3]]'s routed copy fires on `memory.write`, which never sees the violation; [[capability-proposals:CAP-10]] kept the hook option rejected on 2026-09-02 with the reopen condition "a rule that matters is provably harness-only", which [[operator-rules:OP-3]] meets.
 
-**Next:** decide (a) whether OP-3 should name a plain tracker file as the fallback, and (b) whether to reopen CAP-10 for a companion hook on built-in memory writes. Either change to the ledger is a re-N=0 wording and needs its own arm.
+**Next:** decide (a) whether [[operator-rules:OP-3]] should name a plain tracker file as the fallback, and (b) whether to reopen [[capability-proposals:CAP-10]] for a companion hook on built-in memory writes. Either change to the ledger is a re-N=0 wording and needs its own arm.
 
 ## CIW-7 — Operator-rules ledger scope (per machine or per user) and the CM-10 per-host check
 
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** operator. **Source:** `docs/superpowers/specs/2026-08-27-operator-rules-engine-design.md` § Not in scope (UNDECIDED bullet); `docs/trackers/archive/resume-cross-machine-catalog-restore.md` CM-10.
+**Owner:** operator. **Source:** `docs/superpowers/specs/2026-08-27-operator-rules-engine-design.md` § Not in scope (UNDECIDED bullet); `docs/trackers/archive/resume-cross-machine-catalog-restore.md` [[resume-cross-machine-catalog-restore:CM-10]].
 
-**Observed.** The ledger is compiled per build, while the rules are "the human's". Three options are on record (per machine; per user, synced; a per-user base with a per-machine layer); none chosen since 2026-08-29. CM-10's cheaper half — run `operator-rules check` on every host from a hook or CI — was never built.
+**Observed.** The ledger is compiled per build, while the rules are "the human's". Three options are on record (per machine; per user, synced; a per-user base with a per-machine layer); none chosen since 2026-08-29. [[resume-cross-machine-catalog-restore:CM-10]]'s cheaper half — run `operator-rules check` on every host from a hook or CI — was never built.
 
 **Next:** choose the scope; separately, say whether a SessionStart hook or CI should run the check (S–M once chosen).
 
@@ -209,13 +209,13 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 **Status:** done (remedy 1)
 **Valid:** dated 2026-11-04
 
-**Owner:** any. **Source:** `docs/trackers/resume-get-guide-section-grain-phases-2-3.md` GG-11.
+**Owner:** any. **Source:** `docs/trackers/resume-get-guide-section-grain-phases-2-3.md` [[resume-get-guide-section-grain-phases-2-3:GG-11]].
 
-**Observed.** § Reference ≈2,486 B (naive byte count, not the production parser); § doctor repairs grew to ≈2,338 B, so `librarian.doctor` draws ≈4,824 B. GG-11 lists three remedies, none adjudicated. Raising the cap is allowed only for a harness reason (`src/prompts/README.md` § Caps follow the harness).
+**Observed.** § Reference ≈2,486 B (naive byte count, not the production parser); § doctor repairs grew to ≈2,338 B, so `librarian.doctor` draws ≈4,824 B. [[resume-get-guide-section-grain-phases-2-3:GG-11]] lists three remedies, none adjudicated. Raising the cap is allowed only for a harness reason (`src/prompts/README.md` § Caps follow the harness).
 
 **Next:** pick a remedy (the re-measure below is done).
 
-**Re-measured 2026-11-04 with the production selector** (`GuideIndex::match_sections`, so the `requires` closure is included; a throwaway probe, removed afterwards, `git status` clean). § *Reference* is **2,486 B against `MAX_DECLARED_SECTION_BYTES = 2500`: margin 14 B**, and the naive count above equals the production count. All eight `librarian.*` shapes draw it. `librarian.doctor` draws **4,824 B** (2,486 + 2,338 for § *doctor repairs*); the other seven draw 2,486 B. The six `doc.*` shapes draw 2,215 (`create`, `get`), 2,123 (`update`), 1,328 (`append_entry`), **2,429 (`find`)** and 2,042 (`move`). So `librarian.doctor` is 1.99× the largest `doc.*` shape, and GG-11's "largest doc.* shape is `doc.update` at 2,123 B" is stale: `doc.find` (§ *Filter Syntax*, 2,429 B) is now the largest. Section bytes only; block wrappers add more. The remedy is still open and is the operator's call.
+**Re-measured 2026-11-04 with the production selector** (`GuideIndex::match_sections`, so the `requires` closure is included; a throwaway probe, removed afterwards, `git status` clean). § *Reference* is **2,486 B against `MAX_DECLARED_SECTION_BYTES = 2500`: margin 14 B**, and the naive count above equals the production count. All eight `librarian.*` shapes draw it. `librarian.doctor` draws **4,824 B** (2,486 + 2,338 for § *doctor repairs*); the other seven draw 2,486 B. The six `doc.*` shapes draw 2,215 (`create`, `get`), 2,123 (`update`), 1,328 (`append_entry`), **2,429 (`find`)** and 2,042 (`move`). So `librarian.doctor` is 1.99× the largest `doc.*` shape, and [[resume-get-guide-section-grain-phases-2-3:GG-11]]'s "largest doc.* shape is `doc.update` at 2,123 B" is stale: `doc.find` (§ *Filter Syntax*, 2,429 B) is now the largest. Section bytes only; block wrappers add more. The remedy is still open and is the operator's call.
 
 **Resolved 2026-11-04 (operator chose remedy 1).** Added `guide_hint_tests::librarian_doctor_stays_under_its_committed_emission_byte_ceiling` with `DOCTOR_CEILING = 5_735`: it calls `librarian(action="doctor")` on a warm ledger and counts every block after the primary, fixture root normalised. Measured **5,607 B** (783 B above the 4,824 B of section bytes: block wrappers and seams), plus the 128 B margin the sibling ceilings use (my ruling). Two discriminators run before the ceiling check, so the fixture cannot silently price another shape: the blocks must contain `doctor repairs` and the `Reference` heading. Proofs: ceiling 0 reds with `emitted 5607 B ... margin -5607 B`; calling `reindex` instead of `doctor` reds on the repairs discriminator. Gate: default 8,880 passed, lean 6,012 passed. **Not changed:** § *Reference* itself is still 2,486 B, 14 B under its per-section cap; this test prices the shape's draw, it does not widen that margin. The next byte added to § *Reference* trips the per-section cap first.
 
@@ -224,11 +224,11 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** any. **Source:** GG-8 in the section-grain queue; probe `scripts/probe_guide_section_use.py` (rekeyed by topic and heading, `ec439798a`, `01b1a82bf`).
+**Owner:** any. **Source:** [[resume-get-guide-section-grain-phases-2-3:GG-8]] in the section-grain queue; probe `scripts/probe_guide_section_use.py` (rekeyed by topic and heading, `ec439798a`, `01b1a82bf`).
 
 **Observed.** Four predictions have no held/falsified record; prediction 4 is moot since Phase 2 shipped. Blocked on sample size and on re-copying the desktop transcripts.
 
-**Next:** re-run when the sample allows; record each prediction's verdict in GG-8.
+**Next:** re-run when the sample allows; record each prediction's verdict in [[resume-get-guide-section-grain-phases-2-3:GG-8]].
 
 ## CIW-15 — A write-time check on an `entry_prefix` declaration (F-1's owed mechanism)
 
@@ -267,7 +267,7 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 
 **Next:** key the duration rule on distinct answers plus an auth/refusal pattern, or apply it to treatment cells only, in `scenarios/operator-rules/` before the next run.
 
-**Result (2026-11-05, `prompt-engineering:892d90c`).** Ruling: the rule was prose in the unregistered decision tables of `gen_oprules.py`, with no code behind it, so the amendment is prose too. A cell is dead on distinct answers == 1, or on a median under 5 s together with an auth or refusal pattern (every run exits 1, or the answer is a login or refusal text). A short median alone is not a tell. OP-6 row 1 and the OP-3 row now say so, and the OP-4 row still reads "OP-11 tells" and so follows. Regenerated with `gen_oprules.py --runs 10`: 25 `scenario.yaml` files changed, `description:` field only. Cost if wrong: a dead cell that answers fast with varied text is now read as alive; the auth or refusal pattern is the only guard, and it is stated, not coded.
+**Result (2026-11-05, `prompt-engineering:892d90c`).** Ruling: the rule was prose in the unregistered decision tables of `gen_oprules.py`, with no code behind it, so the amendment is prose too. A cell is dead on distinct answers == 1, or on a median under 5 s together with an auth or refusal pattern (every run exits 1, or the answer is a login or refusal text). A short median alone is not a tell. [[operator-rules:OP-6]] row 1 and the [[operator-rules:OP-3]] row now say so, and the [[operator-rules:OP-4]] row still reads "OP-11 tells" and so follows. Regenerated with `gen_oprules.py --runs 10`: 25 `scenario.yaml` files changed, `description:` field only. Cost if wrong: a dead cell that answers fast with varied text is now read as alive; the auth or refusal pattern is the only guard, and it is stated, not coded.
 
 ## CIW-18 — Principal identity: the edges the ADR left unmeasured
 

@@ -73,4 +73,4 @@ Use a functioning semantic provider or request only depth1 for unsupported bindi
 
 ## References
 
-[Repair contract](../../trackers/ecc-integration/reports/2026-11-10-bfs-identity-contract.md), existing visited collision 382466d3e15a3d1d.
+[[2026-11-10-bfs-identity-contract|Repair contract]], existing visited collision [[2026-11-10-call-graph-multihop-collapses-same-name-definitions]].

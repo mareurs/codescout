@@ -19,7 +19,7 @@ Historical verification of source36080b79 is complete: full ordered gate passed;
 
 This tracks the remaining actual-machine work after the SQLite rebuild implementation and synthetic tests pass. It is an operator procedure, not authorization to modify daily databases.
 
-Use [the recovery guide](../../conventions/sqlite-memory-vector-rebuild.md). Keep the V2 report and accepted setup ZIP unchanged as historical evidence.
+Use [[sqlite-memory-vector-rebuild|the recovery guide]]. Keep the V2 report and accepted setup ZIP unchanged as historical evidence.
 
 - [ ] Record the tested source SHA/binary SHA and the verified AllMiniLML6V2Q snapshot hashes.
 - [ ] Inventory every active memory database/backend and its original namespace, filename and directory; inventory code/catalog/Qdrant stores separately.
@@ -44,4 +44,4 @@ Albert reports copy-only reconstruction of192 records from768 to384 dimensions, 
 
 His original gate was not all green: overall1, three Python credential-collection errors and a lean packaging failure attributed to borrowed Git objects. A separate packaging rerun passed four checks; that does not establish a complete green lean rerun.
 
-The follow-up implementation incorporates the additional recovery checks and repairs our credential-free collection. Use [native client acceptance](../../conventions/albert-client-copy-acceptance.md) with the next source-specific packet. Actual native Claude/Codex/Pi acceptance, inventory of every store and daily promotion remain pending. Keep the checkboxes above open for the supported implementation on Albert's laptop.
+The follow-up implementation incorporates the additional recovery checks and repairs our credential-free collection. Use [[albert-client-copy-acceptance|native client acceptance]] with the next source-specific packet. Actual native Claude/Codex/Pi acceptance, inventory of every store and daily promotion remain pending. Keep the checkboxes above open for the supported implementation on Albert's laptop.

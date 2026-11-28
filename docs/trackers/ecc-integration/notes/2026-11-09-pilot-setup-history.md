@@ -11,7 +11,7 @@ topic: ecc-integration
 
 # Historical pilot setup notes — captured 2026-11-09
 
-This is a retained snapshot of project memory before moving ongoing evaluation to this folder. Earlier pending/no-install statements describe their historical stage; the [current evaluation index](../README.md) and dated reports supersede them. The original text follows without dropping its setup/mutation/provenance history.
+This is a retained snapshot of project memory before moving ongoing evaluation to this folder. Earlier pending/no-install statements describe their historical stage; the [[ecc-integration|current evaluation index]] and dated reports supersede them. The original text follows without dropping its setup/mutation/provenance history.
 
 # ECC Codex pilot — implemented 2026-11-09
 

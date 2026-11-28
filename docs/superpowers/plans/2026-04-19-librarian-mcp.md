@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2021, rmcp 1.3 (stdio transport), rusqlite 0.39 (bundled), sqlite-vec 0.1, serde_yaml for frontmatter, globset for classification rules, ignore/walkdir for workspace walking, sha2 for content hashing, anyhow + thiserror for errors, tokio for async.
 
-**Spec:** [2026-04-19-librarian-mcp-design.md](../specs/2026-04-19-librarian-mcp-design.md)
+**Spec:** [[2026-04-19-librarian-mcp-design]]
 
 ---
 

@@ -334,5 +334,5 @@ pending-master-SHA to record: the `experiments` SHA above already is the eventua
   persisted ledger
 - `docs/issues/archive/2026-08-16-usage-db-attributes-calls-to-a-shared-session-id-file.md`
   — same class, different route
-- `docs/trackers/bug-fix-session-log.md` — F-52, F-53, W-45 from the same design session
-- `docs/trackers/reconnaissance-patterns.md` — R-105 (derived keys and lifecycle events)
+- `docs/trackers/bug-fix-session-log.md` — F-52, [[bug-fix-session-log:F-53]], [[bug-fix-session-log:W-45]] from the same design session
+- `docs/trackers/reconnaissance-patterns.md` — [[reconnaissance-patterns:R-105]] (derived keys and lifecycle events)

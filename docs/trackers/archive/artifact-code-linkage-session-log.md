@@ -125,16 +125,16 @@ rule 1 would have to instruct the LLM to make N `artifact(action=get)`
 calls (one per child), parse each child's body / params manually, and
 synthesize a status. That's N+1 round trips per refresh plus N LLM
 interpretations of free-form text — observed pre-Phase-1 in the
-dogfood-log DF-1 entry ("Each goal-tracker refresh is N+1 round trips").
+dogfood-log [[goal-tracker-dogfood-log:DF-1]] entry ("Each goal-tracker refresh is N+1 round trips").
 Today's measurement: **3/3 children resolved deterministically in a
 single gather pass** with `basis: "deterministic"` for all three.
 
 **Confirming data points:**
 1. Demo 2 output — 3 children, all `basis: deterministic`, statuses
    match the artifacts' actual params.
-2. DF-1 in `goal-tracker-dogfood-log.md` documents the pre-Phase-1 N+1
+2. [[goal-tracker-dogfood-log:DF-1]] in `goal-tracker-dogfood-log.md` documents the pre-Phase-1 N+1
    shape that this pattern eliminated.
-3. T-3 in `2026-05-17-i1-refactor.md` shipped the kernel and gather-time
+3. [[codex-pilot-checks-2026-10-13:T-3]] in `2026-05-17-i1-refactor.md` shipped the kernel and gather-time
    injection — observed in production for this artifact.
 
 **Impact:** med. Eliminates per-refresh round-trip cost; makes
@@ -212,7 +212,7 @@ Meanwhile the codebase ships full gather machinery: `gather_all`, `gather_git_lo
 
 **Expected:** A SHA stored in an artifact's params is verifiable against the repo whose state the artifact tracks.
 
-**Got:** `git show 0b75991` → *"fatal: ambiguous argument '0b75991': unknown revision or path not in the working tree."* The note on the same row reveals the SHA belongs to `codescout-companion` (a sibling repo), not codescout. The artifact stored the SHA as a plain string with **no `repo` field, no qualified ref**. The same pattern appears in `64f10cc45d802a11.augmentation.params.tasks[].notes` — T-14's note says "Shipped 0b75991 in codescout-companion" but T-1's `71ea2fa7` has no qualifier; reader has to assume in-repo by default.
+**Got:** `git show 0b75991` → *"fatal: ambiguous argument '0b75991': unknown revision or path not in the working tree."* The note on the same row reveals the SHA belongs to `codescout-companion` (a sibling repo), not codescout. The artifact stored the SHA as a plain string with **no `repo` field, no qualified ref**. The same pattern appears in `64f10cc45d802a11.augmentation.params.tasks[].notes` — [[2026-11-25-t-14-the-ledger-query-that-was-never-made-artifact-find-kind:T-14]]'s note says "Shipped 0b75991 in codescout-companion" but [[codex-pilot-checks-2026-10-13:T-1]]'s `71ea2fa7` has no qualifier; reader has to assume in-repo by default.
 
 **Probable cause:** The `evidence_commits` schema is a `string[]` of short hashes, deliberately free-form (per the dont-fabricate-commit-rationale memory's note: "journal entry, not link"). The schema makes no provision for cross-repo references because the original use case was single-repo.
 

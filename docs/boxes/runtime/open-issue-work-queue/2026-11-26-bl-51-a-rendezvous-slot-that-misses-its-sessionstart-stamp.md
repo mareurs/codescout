@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** a rendezvous slot that misses its SessionStart stamp can never be stamped again — Phase C inactive for that server's life
 **Status:** dropped
 **Status note:** **dropped** — both claims refuted by their own author 90 min after filing; self-heals at next SessionStart; severity `informational`; code is JS in `claude-plugins`, not this repo
-**Bug:** d91e96485308ee2f
+**Bug:** [[2026-08-28-rendezvous-slot-never-stamped-leaves-phase-c-inactive]]
 **Phase:** 2
 
 ### BL-51 — A rendezvous slot that misses its SessionStart stamp can never be stamped again
@@ -24,7 +24,7 @@ status_since: 2026-11-26
 **Valid:** dated 2026-08-29
 
 `docs/issues/archive/2026-08-28-rendezvous-slot-never-stamped-leaves-phase-c-inactive.md`. Phase C stays
-inactive for the life of that server. Sibling of BL-52; both are rendezvous lifecycle and the two
+inactive for the life of that server. Sibling of [[2026-11-26-bl-52-the-rendezvous-gate-latches-open:BL-52]]; both are rendezvous lifecycle and the two
 failure modes are complementary (never-entered vs never-left), so fixing one without the other
 leaves the gate wrong in the opposite direction.
 
@@ -40,6 +40,6 @@ What remains is a frequency question with no known harm — the file's own words
 with a fix"* — plus one unexplained instance that served calls for ~8 hours with a null slot. The
 code is JavaScript in `claude-plugins`, so it is not a codescout-repo change in any case.
 
-**Pairing BL-51 with BL-52 as one piece of work was my error, corrected by the scout.** They are
+**Pairing BL-51 with [[2026-11-26-bl-52-the-rendezvous-gate-latches-open:BL-52]] as one piece of work was my error, corrected by the scout.** They are
 opposite polarities of one mechanism, which made them look like a single fix; neither is a fix at
 all.

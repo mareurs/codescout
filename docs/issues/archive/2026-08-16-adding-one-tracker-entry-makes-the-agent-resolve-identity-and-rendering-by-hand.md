@@ -45,7 +45,7 @@ grep(pattern="R-90|R-91", glob="docs/trackers/*.md")        -> 0 (collision chec
 
 Four calls, one of them tripping the IL3 pipe advisory, to learn a single
 integer. And the check was necessary: commit `ebdff151`'s subject claims it added
-"R-90", which does not exist in any tracker — so the obvious `tail -1` answer
+"[[reconnaissance-patterns:R-90]]", which does not exist in any tracker — so the obvious `tail -1` answer
 would have been contradicted by a commit message, and only the fourth call
 settled it.
 
@@ -98,8 +98,8 @@ within the same minute both compute `R-90`. Nothing detects the collision — th
 second write is a valid markdown heading. `id_prefix` is race-free because the
 catalog allocates under a transaction; the prose path has no equivalent.
 
-measured 2026-08-16: the four-call id lookup above; the `ebdff151` R-90
-discrepancy; `grep -o 'BL-[0-9]*' … | tail` to find BL-24 before appending.
+measured 2026-08-16: the four-call id lookup above; the `ebdff151` [[reconnaissance-patterns:R-90]]
+discrepancy; `grep -o 'BL-[0-9]*' … | tail` to find [[2026-11-26-bl-24-usage-db-records-a-sha-that-need-not-describe-the:BL-24]] before appending.
 
 ## Evidence
 
@@ -113,7 +113,7 @@ rather than a design position.
 ### The collision check was not paranoia
 
 `git log` shows `ebdff151` subject: *"docs: external-user bug reports, six
-tool-quirk findings, and R-90"*. `grep(pattern="R-90|R-91", glob="docs/trackers/*.md")`
+tool-quirk findings, and [[reconnaissance-patterns:R-90]]"*. `grep(pattern="R-90|R-91", glob="docs/trackers/*.md")`
 returns nothing. A commit message asserts an id that no tracker holds; an agent
 trusting either the commit log or a bare `tail -1` gets a different answer than
 the one that is correct.
@@ -167,7 +167,7 @@ but does not *report* which workflow a row needs, so a caller still probes with
 `docs/issues/2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal.md`
 is `status: mitigated`: `update_entry` now *reports* `snapshot_stale` naming the row whose
 rendered values are behind, which removes the silence but not the hand-work. Confirmed
-first-hand 2026-08-18 while closing BL-38 in `docs/trackers/open-issue-work-queue.md` —
+first-hand 2026-08-18 while closing [[2026-11-26-bl-38-the-librarian-guard-is-blind-to-any-artifact-whose:BL-38]] in `docs/trackers/open-issue-work-queue.md` —
 `update_entry` for the params row, then a separate `artifact(update, patch={body_edits})`
 for the rendered table, with the tool's own warning as the only thing preventing a half-write.
 
@@ -178,16 +178,16 @@ heading is `## Queue — rendered snapshot (2026-08-18)`. **The template's headi
 already drifted from the file's**, so regeneration cannot render-and-splice by heading match
 — something must declare where the rendered region begins and ends (an explicit target
 heading on the augmentation, or marker comments in the body). That decision is unmade, and
-CAP-5 does **not** settle it: CAP-5 is about *writing new entries*, not re-rendering an
+[[capability-proposals:CAP-5]] does **not** settle it: [[capability-proposals:CAP-5]] is about *writing new entries*, not re-rendering an
 existing params-driven snapshot.
 
-**What actually remains, in recommended order.** CAP-5's own defect class 2 is the live one:
+**What actually remains, in recommended order.** [[capability-proposals:CAP-5]]'s own defect class 2 is the live one:
 `allocate_entry_id` reserves an id and hands back a hint saying "then write the section
 yourself", and **nothing validates the heading the agent then writes**. `link_scan`'s
 `def_re` is `^\s*([A-Z]{1,3}-\d+)\s+[—–-]\s+`, so `## R-105` without ` — title` defines no
 token and every citation of it dangles — the mechanism that produced ~30 of 39 sampled
 dangling tokens in this repo. **→ SHIPPED 2026-08-18 09:42 in `5d5ed457`; see the CORRECTION at the top of § Resume.** The remaining gap is that it is unadvertised, not that it is unbuilt. Original text: So: **a server-side body writer** (extend `append_entry`
-rather than add `append_section`, per CAP-5's storage-vs-API argument) closes that class,
+rather than add `append_section`, per [[capability-proposals:CAP-5]]'s storage-vs-API argument) closes that class,
 and is the next piece of work. (2) is small and independent. (3) needs its own design pass
 for the anchoring question above.
 
@@ -210,16 +210,16 @@ Do not trust a commit message's claim that an id exists.
 
 ## Resume
 
-**CORRECTION, 2026-08-18 (later the same day) — the next action below had already shipped when it was written.** `5d5ed457` ("feat(librarian): the server writes the prose entry, so it cannot be born undefined") landed at **09:42**; this file's last commit `32e8bf51` is **09:32**. Ten minutes, and nothing re-read the bug afterwards — the fix-then-forget pattern CLAUDE.md's verify-open cadence describes. `append_entry` now accepts `title` + `body` + `anchor_heading` as a set and writes a `def_re`-conformant `## <ID> — <title>` heading itself, atomically with the id assignment; a partial set is refused naming the missing field, and a bad anchor writes nothing at all. **CAP-5 defect class 2 is closed.** Verified first-hand: three entries (`prompt-surface-compaction-session-log:F-1`, `:F-2`, `:W-1`) were written through it, each returning `"section_written": true`.
+**CORRECTION, 2026-08-18 (later the same day) — the next action below had already shipped when it was written.** `5d5ed457` ("feat(librarian): the server writes the prose entry, so it cannot be born undefined") landed at **09:42**; this file's last commit `32e8bf51` is **09:32**. Ten minutes, and nothing re-read the bug afterwards — the fix-then-forget pattern CLAUDE.md's verify-open cadence describes. `append_entry` now accepts `title` + `body` + `anchor_heading` as a set and writes a `def_re`-conformant `## <ID> — <title>` heading itself, atomically with the id assignment; a partial set is refused naming the missing field, and a bad anchor writes nothing at all. **[[capability-proposals:CAP-5]] defect class 2 is closed.** Verified first-hand: three entries (`prompt-surface-compaction-session-log:F-1`, `:F-2`, `:W-1`) were written through it, each returning `"section_written": true`.
 
 **Actual current next action:** the capability is undeclared in the `artifact` tool's advertised schema — `anchor_heading` is not among its 51 properties, and `title`/`body` are documented `create`-only — so the one path that cannot produce an uncitable entry is unreachable without first doing it the fallible way. Filed, fixed in `01194e21`, and archived at `docs/issues/archive/2026-08-18-append-entry-body-writer-undeclared-in-artifact-schema.md`. After that: option (2) (surface the archetype in `find`) is small and independent; option (3) still needs its render-region anchoring design pass.
 
 ---
 
 **Superseded next action, 2026-08-18 09:32:** build the server-side body writer — extend
-`append_entry` so the call that assigns an id also writes `## <ID> — <title>`, per CAP-5's
+`append_entry` so the call that assigns an id also writes `## <ID> — <title>`, per [[capability-proposals:CAP-5]]'s
 argument that a second `append_section` action would encode a storage distinction as an API
-one. That closes CAP-5 defect class 2, which is the only one of its four still live:
+one. That closes [[capability-proposals:CAP-5]] defect class 2, which is the only one of its four still live:
 `allocate_entry_id` hands back an id and trusts the agent to format the heading, so an entry
 can still be born undefined and dangling. See § *Status of each option, verified 2026-08-18*
 in the Fix section for what shipped and what did not; option (2) is small and independent,
@@ -265,20 +265,20 @@ so a prose tracker cannot reach an allocator that would otherwise serve it.
 **One correction to Fix (1)'s shape.** It says an action that "returns the next
 free number". A lookup that returns an id for the caller to then write is still
 read-then-write, and a peer can take the id in between — measured on 2026-08-17
-with a four-minute margin (R-98). Atomicity is the property, not the lookup: the
+with a four-minute margin ([[reconnaissance-patterns:R-98]]). Atomicity is the property, not the lookup: the
 id must be assigned by the call that writes the entry.
 
 **One requirement Fix (1) does not yet name.** `link_scan`'s `def_re` is
 `^\s*([A-Z]{1,3}-\d+)\s+[—–-]\s+` — a heading defines its token *only* as
 `R-N — title`. So a server-side writer that formats the heading itself removes a
-second defect class: an entry can never be born undefined. See HY-9 in
+second defect class: an entry can never be born undefined. See [[tracker-hygiene-log:HY-9]] in
 `docs/trackers/tracker-hygiene-log.md`.
 
-Design now lives in **CAP-5** (`docs/trackers/capability-proposals.md`), which
+Design now lives in **[[capability-proposals:CAP-5]]** (`docs/trackers/capability-proposals.md`), which
 carries the revised proposal: invert the dependency and extract the allocator so
 both a params writer and a body writer depend on it, rather than adding an
 `append_section` sibling that would encode a storage distinction as an API one.
-This bug remains the friction evidence; CAP-5 is the design.
+This bug remains the friction evidence; [[capability-proposals:CAP-5]] is the design.
 
 **2026-08-21: option (2) shipped (`d073425d`).** `artifact(action="find")` result rows
 now carry `entry_collection` for augmented artifacts — the collection name, or `null`
@@ -303,4 +303,4 @@ patch-id: `3720f2da7b75ee4d43e2aeff5242e18fb1c5a260`
 - `docs/TAXONOMY.md` — the seven id prefixes, none machine-allocated
 - `src/librarian/catalog/augmentation.rs` — `append_entry` / `id_prefix` allocation
 - `docs/issues/2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal.md` — sibling; fix (3) covers both
-- commit `ebdff151` — the commit message asserting an R-90 that no tracker holds
+- commit `ebdff151` — the commit message asserting an [[reconnaissance-patterns:R-90]] that no tracker holds

@@ -32,7 +32,7 @@ severity: med
 patch-id**, on measured grounds: 10 of 63 archived files had already lost their SHA to a
 rebase of `experiments`, and subject-keyword recovery returned 2–153 ambiguous candidates.
 
-Nothing checks it. `doctor` gained `archived_fix_sha_unresolvable` (CAP-7), which verifies a
+Nothing checks it. `doctor` gained `archived_fix_sha_unresolvable` ([[capability-proposals:CAP-7]]), which verifies a
 SHA that **is** recorded still resolves. It cannot fire on the worse case: a terminal record
 with **no** fix SHA at all, or one whose only hex string is the commit the bug was *observed*
 at.

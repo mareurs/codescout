@@ -13,7 +13,7 @@ status_since: 2026-11-25
 **Old id:** T-20
 **Tool:** run_command
 **Verdict:** wrong-tool
-**Summary:** Asking whether a just-committed fix was live, ran `strings target/release/codescout`, found the new response fields, and took that as confirmation. The conclusion was right; the evidence was not — strings reads the on-disk binary, which is not the image a long-lived server process is running, and that is the same reason codescout_sha is the recommended discriminator, so the check reached for exactly the artifact the recommendation exists to replace. Three signals measured in one minute all disagreed: `codescout version` (on-disk) said 8ad83c42 with git_dirty true, the running server's usage.db rows said 536b9581, and the code actually executing contained neither (2d8c7f39). What settled it was calling the changed behaviour and reading the response — only a tool call interrogates the process serving the call; every other signal is a correlate. The dirty-build half is filed as BL-24. NOTE: no **Verdict:** line in the section.
+**Summary:** Asking whether a just-committed fix was live, ran `strings target/release/codescout`, found the new response fields, and took that as confirmation. The conclusion was right; the evidence was not — strings reads the on-disk binary, which is not the image a long-lived server process is running, and that is the same reason codescout_sha is the recommended discriminator, so the check reached for exactly the artifact the recommendation exists to replace. Three signals measured in one minute all disagreed: `codescout version` (on-disk) said 8ad83c42 with git_dirty true, the running server's usage.db rows said 536b9581, and the code actually executing contained neither (2d8c7f39). What settled it was calling the changed behaviour and reading the response — only a tool call interrogates the process serving the call; every other signal is a correlate. The dirty-build half is filed as [[2026-11-26-bl-24-usage-db-records-a-sha-that-need-not-describe-the:BL-24]]. NOTE: no **Verdict:** line in the section.
 
 ### T-20 — Three proxies for "what code is running", none of them the process
 
@@ -34,4 +34,4 @@ Measured in one minute, all disagreeing:
 
 What settled it was **calling the changed behaviour** and reading the response. Only a
 tool call interrogates the process serving the call; every other signal is a correlate.
-(The dirty-build half is filed as BL-24.)
+(The dirty-build half is filed as [[2026-11-26-bl-24-usage-db-records-a-sha-that-need-not-describe-the:BL-24]].)

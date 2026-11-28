@@ -118,4 +118,4 @@ leaves the script wrong.
 ## References
 
 - CI run 34825264309 — three `windows-latest` jobs, same two tests
-- `.github/workflows/ci.yml` § `windows-gnu` — the lane comment already names IC-5 for wine
+- `.github/workflows/ci.yml` § `windows-gnu` — the lane comment already names [[ic-5-repro-env-diverges-from-gate-env:IC-5]] for wine

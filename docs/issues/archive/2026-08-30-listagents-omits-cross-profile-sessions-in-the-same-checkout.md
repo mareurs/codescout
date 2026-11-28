@@ -162,9 +162,9 @@ directory the tool already reads. A session you cannot see is one you can still 
 **Independent confirmation by a second method.** `codescout-3b` parsed session JSONL
 `tool_use` payloads for a distinctive symbol from the diff. `2f584bf5` shows 8 writes
 containing `Network-free stubs`, 7 containing `NoCodeSearch`, 11 containing
-`set_memory_embedder_for_test`, and the W-75 write itself —
+`set_memory_embedder_for_test`, and the [[bug-fix-session-log:W-75]] write itself —
 `artifact(action="update", id="2dd9d90bc83f9f49")` at 09:04:31Z.
-`fix-embedding-transport-stage-1`'s only W-75 call is a `get` five minutes later.
+`fix-embedding-transport-stage-1`'s only [[bug-fix-session-log:W-75]] call is a `get` five minutes later.
 
 The two methods answer different questions and are worth keeping as a pair:
 `/proc` + socket dir identifies **who is live**; payload-grep identifies **who wrote
@@ -240,7 +240,7 @@ surface both sides can read.
 #### The population, MEASURED — five in this checkout, two invisible to everyone
 
 Everything above reasons from `ListAgents` output compared across observers. This
-section does not: it enumerates the sockets directly, which is **BL-58's own
+section does not: it enumerates the sockets directly, which is **[[2026-11-26-bl-58-listagents-omits-live-cross-profile-sessions-and-the:BL-58]]'s own
 documented mitigation, sitting in the bug file and working the whole time.** Run
 2026-08-30 by `codescout-ae` and reproduced independently here — for each socket in
 `/run/user/1000/cc-socks/`, read the pid's `comm`, `cwd` and start time:
@@ -262,7 +262,7 @@ which is *before any two of the visible sessions had exchanged a message*. It wa
 present for the entire day's work, including every authorship question.
 
 **This retroactively re-scopes every attribution made today.** Each one — the 16:56
-transient mutation, the F-80 misattribution, the bench-worktree file — was an
+transient mutation, the [[bug-fix-session-log:F-80]] misattribution, the bench-worktree file — was an
 elimination over a set of three or four when the real set was five. The invisible
 sessions outnumber the gap those investigations were worried about. Where a question
 ended in "unidentified", that is now the *correct* answer rather than a shrug.
@@ -465,7 +465,7 @@ of care applied to one observer's data would have produced the answer.
 
 `codescout-f0`'s compression is the durable lesson, and it is better than the claim it
 replaces: **"arbitrary is what two irreconcilable single-observer views look like from
-inside."** That is R-136's *sampling* row, whose prescribed check is literally *second
+inside."** That is [[reconnaissance-patterns:R-136]]'s *sampling* row, whose prescribed check is literally *second
 observer* — the taxonomy named the resolving instrument before anyone reached for it.
 
 **The remedy improves rather than merely changing.** "Arbitrary" implied the population
@@ -722,7 +722,7 @@ staging decision rests on.
 
 - `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the principle, stated for
   zeros; this is the same defect in a positive count
-- `docs/trackers/bug-fix-session-log.md` — W-69 (explicit-path staging, and its
-  `--stat` amendment), F-79 (an all-clear is a claim with an expiry only its sender can see)
+- `docs/trackers/bug-fix-session-log.md` — [[bug-fix-session-log:W-69]] (explicit-path staging, and its
+  `--stat` amendment), [[bug-fix-session-log:F-79]] (an all-clear is a claim with an expiry only its sender can see)
 - `docs/architecture/companion-plugin.md` — the multi-profile setup whose boundary this
   crosses

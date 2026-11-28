@@ -6,15 +6,15 @@ Whole-state quality + security audit of codescout, run in 9 phases. Each phase =
 
 | # | Phase | Scope | Status | File |
 |---|-------|-------|--------|------|
-| 1 | Core / server / agent | `lib.rs`, `main.rs`, `server.rs`, `workspace.rs`, `agent/`, `config/` | done | [phase-1-core-server-agent.md](phase-1-core-server-agent.md) |
-| 2 | Tools layer | `tools/` (29 tools, ex `tools/symbol/`) | done | [phase-2-tools.md](phase-2-tools.md) |
-| 3 | LSP integration | `lsp/`, `lsp/mux/`, `lsp/servers/` | done | [phase-3-lsp.md](phase-3-lsp.md) |
-| 4 | AST + symbols | `ast/`, `symbol/`, `tools/symbol/` | done | [phase-4-ast-symbols.md](phase-4-ast-symbols.md) |
-| 5 | Embeddings + memory + library | `embed/`, `memory/`, `library/` | done | [phase-5-embed-memory-library.md](phase-5-embed-memory-library.md) |
-| 6 | Git | `git/` (gh CLI tools covered in Phase 2) | done | [phase-6-git.md](phase-6-git.md) |
-| 7 | Dashboard | `dashboard/` (web UI) | done | [phase-7-dashboard.md](phase-7-dashboard.md) |
-| 8 | Prompts + MCP resources | `prompts/`, `mcp_resources/` | done | [phase-8-prompts-mcp-resources.md](phase-8-prompts-mcp-resources.md) |
-| 9 | Cross-cutting | `platform/`, `util/`, `usage/`, `logging.rs`, `hardware.rs` | done | [phase-9-cross-cutting.md](phase-9-cross-cutting.md) |
+| 1 | Core / server / agent | `lib.rs`, `main.rs`, `server.rs`, `workspace.rs`, `agent/`, `config/` | done | [[phase-1-core-server-agent]] |
+| 2 | Tools layer | `tools/` (29 tools, ex `tools/symbol/`) | done | [[phase-2-tools]] |
+| 3 | LSP integration | `lsp/`, `lsp/mux/`, `lsp/servers/` | done | [[phase-3-lsp]] |
+| 4 | AST + symbols | `ast/`, `symbol/`, `tools/symbol/` | done | [[phase-4-ast-symbols]] |
+| 5 | Embeddings + memory + library | `embed/`, `memory/`, `library/` | done | [[phase-5-embed-memory-library]] |
+| 6 | Git | `git/` (gh CLI tools covered in Phase 2) | done | [[phase-6-git]] |
+| 7 | Dashboard | `dashboard/` (web UI) | done | [[phase-7-dashboard]] |
+| 8 | Prompts + MCP resources | `prompts/`, `mcp_resources/` | done | [[phase-8-prompts-mcp-resources]] |
+| 9 | Cross-cutting | `platform/`, `util/`, `usage/`, `logging.rs`, `hardware.rs` | done | [[phase-9-cross-cutting]] |
 
 ---
 
@@ -23,7 +23,7 @@ Whole-state quality + security audit of codescout, run in 9 phases. Each phase =
 All nine phase audits are complete; the tracker below shows **fix progress**,
 not review progress. Fixes landed on branch `review/2026-04-24` as one commit
 per phase. Items that were deferred are captured in
-[review-residuals.md](review-residuals.md) with per-item unblock checklists.
+[[review-residuals]] with per-item unblock checklists.
 
 | # | Phase | Fix Commit | Landed | Deferred |
 |---|-------|------------|--------|----------|
@@ -38,14 +38,14 @@ per phase. Items that were deferred are captured in
 | 9 | Cross-cutting | `b0da313` | S9-1 denylist expand, I9-3 canon, I9-2 cfg | S9-3, C9-2, I9-1, I9-2 sig, minors (S9-2, C9-1 already done) |
 
 **All 9 phases shipped.** Remaining work lives in
-[review-residuals.md](review-residuals.md).
+[[review-residuals]].
 
 ### Resuming work in a new session
 
 All 9 phases have landed on `review/2026-04-24`. Next session picks up with:
 
 1. Checkout the branch: `git checkout review/2026-04-24`
-2. Skim this README + [review-residuals.md](review-residuals.md) for context.
+2. Skim this README + [[review-residuals]] for context.
 3. Decide priority from the residuals buckets:
    - **Needs user decision before code:** phase-7 S1 (auth), phase-8 S1
      (repo-prompt trust), phase-8 S2 (preferences gating), C9-2

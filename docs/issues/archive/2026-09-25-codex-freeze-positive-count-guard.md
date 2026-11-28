@@ -33,7 +33,7 @@ Count emitted positive rows after segmentation and assert the minimum per menu r
 
 ## Scope
 
-Found by the review, whose probe was reproduced by the registering session (session `571eb3d6`). Class: IC-24, `value-correct-in-a-frame-its-name-does-not-state`: correct as an item count, published as a row count. Related review: `docs/research/2026-09-25-codex-stage2-freeze-review.md`.
+Found by the review, whose probe was reproduced by the registering session (session `571eb3d6`). Class: [[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]], `value-correct-in-a-frame-its-name-does-not-state`: correct as an item count, published as a row count. Related review: `docs/research/2026-09-25-codex-stage2-freeze-review.md`.
 
 ## Fix
 

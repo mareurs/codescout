@@ -20,7 +20,7 @@ unverified: STANDING How a Windows target behaves was not run. That two sessions
 `doc(action="create")` refuses a path that exists (`src/librarian/tools/create.rs:412`). It then writes the new document with `std::fs::write` (`src/librarian/tools/create.rs:569`). That call does not go through `atomic_write` or `write_catalogued_file`. A file that appears at the path after the check is truncated and replaced. The write itself is also not atomic.
 
 ## Class fit
-cluster/unclassified: the writer sits outside the atomic write door that `write_catalogued_file` now uses (`atomic_write` in `src/util/fs.rs`). No existing class names a file writer that bypasses the door or that checks and then writes. This bug differs from a806db1ec4ea162b: that writer used the door and the door was weak. This writer never used the door, and it has a second weakness, a check-then-write race.
+cluster/unclassified: the writer sits outside the atomic write door that `write_catalogued_file` now uses (`atomic_write` in `src/util/fs.rs`). No existing class names a file writer that bypasses the door or that checks and then writes. This bug differs from [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]]: that writer used the door and the door was weak. This writer never used the door, and it has a second weakness, a check-then-write race.
 
 ## Symptom (Effect)
 Two sessions create the same `rel_path` at the same time. Both pass the exists check. The second `fs::write` truncates the first document and writes its own content. The first caller got `ok` and its document is gone. The same happens when a person or a tool writes the file in the window.
@@ -70,4 +70,4 @@ Fixed by `4a8b2fcff`, built after `integration/identity-lifecycle-20261114` reac
 ## References
 - `src/librarian/tools/create.rs:412`, `src/librarian/tools/create.rs:569`, `src/librarian/tools/create.rs:330`
 - `src/librarian/util.rs` (`write_catalogued_file`), `src/util/fs.rs` (`atomic_write`)
-- a806db1ec4ea162b (the door itself)
+- [[2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger]] (the door itself)

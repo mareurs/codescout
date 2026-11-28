@@ -113,7 +113,7 @@ Counts above. Both trackers have ~100% id coverage; only one has a table.
 
 ### 2. The convention makes the false positive the default
 
-BL-39 (`docs/trackers/open-issue-work-queue.md`, done/archived) moved the project
+[[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]] (`docs/trackers/open-issue-work-queue.md`, done/archived) moved the project
 to headings-as-index precisely because *"a table row defines no citable token"*.
 Its backfills gave many trackers a heading per entry. Every tracker that complied
 now trips this predicate. The better the corpus conforms, the more this fires.
@@ -123,7 +123,7 @@ now trips this predicate. The better the corpus conforms, the more this fires.
 The hint instructs the reader to fix a table via `body_edits`. On a table-less
 tracker there is nothing to edit, and a maintainer who takes the advice literally
 would **add** a hand-maintained table — reintroducing the "two entry formats" defect
-BL-39 spent its whole life removing.
+[[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]] spent its whole life removing.
 
 
 ### 4. The same root cause ALSO produces the opposite error — a false negative
@@ -139,7 +139,7 @@ $ grep -c '^## A-' docs/trackers/prompt-hamsa-audit-log.md   # 34  entry heading
 $ grep -c '^| A-3[1-4] ' docs/trackers/prompt-hamsa-audit-log.md   # 0
 ```
 
-A-31 … A-34 exist as `## A-N — <title>` headings with **no index row**. That table
+[[2026-11-25-a-31-does-the-compiler-s-wrapper-preserve-the-rule-two:A-31]] … [[2026-11-25-a-34-position-or-competition-decomposing-the-residual-gap-a:A-34]] exist as `## A-N — <title>` headings with **no index row**. That table
 is not decorative: the tracker's own body calls it *"its **git-durable snapshot**"*.
 So four rows live only in a machine-local catalog — precisely the defect
 `snapshot_drift` was built for
@@ -271,7 +271,7 @@ grep -c '^| *<PREFIX>-' <tracker path>
 ```
 
 Zero rows means the hint is spurious. **Do not add a table to satisfy it** — that
-reintroduces the two-formats defect BL-39 removed.
+reintroduces the two-formats defect [[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]] removed.
 
 ## Resume
 

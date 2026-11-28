@@ -106,10 +106,10 @@ rather than as a letter, on both surfaces.
 **What shipped is broader than what this section originally planned, and the reason is
 worth recording.** The plan below fixed staged-ness only. Running the reproduction first
 surfaced a sibling defect in the *same sentence*, failing the opposite way, already filed
-as `docs/trackers/bug-fix-session-log.md` § F-111: a destination holding a **stale** copy
+as `docs/trackers/bug-fix-session-log.md` § [[bug-fix-session-log:F-111]]: a destination holding a **stale** copy
 of its source is similar enough to pair, so a broken move renders `R` identically to a
 good one — and one session cited that `R` as proof the destination carried fresh bytes,
-twice in a day. F-111 had already named the natural home for its own fix: *"the
+twice in a day. [[bug-fix-session-log:F-111]] had already named the natural home for its own fix: *"the
 `stage_hint` itself, which could name a content check beside the `R` check it already
 names."*
 
@@ -118,13 +118,13 @@ So one sentence misled two sessions in **opposite directions**:
 | | what the archiver sees | what they conclude | the truth |
 |---|---|---|---|
 | this bug | correct archive, body rewritten → **no `R`** | "something is wrong" | the archive is fine |
-| F-111 | broken archive, stale destination → **`R` appears** | "verified" | the destination is stale |
+| [[bug-fix-session-log:F-111]] | broken archive, stale destination → **`R` appears** | "verified" | the destination is stale |
 
 `R` is monotone in both directions and blind in each: it vanishes when the archive is most
 correct and appears when it is most broken. **A fix for staged-ness alone would have left
 the false-positive half live** — which is why the shipped wording names the stale case too,
 and why `--find-renames=25%` was the wrong shape of answer from the start: a lowered
-threshold makes the letter appear *more* often, which is precisely the failure F-111 paid
+threshold makes the letter appear *more* often, which is precisely the failure [[bug-fix-session-log:F-111]] paid
 for.
 
 Shipped on both surfaces — `src/librarian/tools/mv.rs`'s `stage_hint` and
@@ -185,7 +185,7 @@ rename line at all. Replaced with an assertion that the hint still names `git st
 
 Considered and rejected: passing `--find-renames=25%` in the instruction. It makes the `R`
 appear, but it teaches a threshold with no principled value, the next archiver whose body
-rewrite is larger falls under 25% too, and — per F-111 above — it strengthens exactly the
+rewrite is larger falls under 25% too, and — per [[bug-fix-session-log:F-111]] above — it strengthens exactly the
 signal that produced the false positive.
 
 Fix SHA: `e1d0b333` — *fix(librarian): the archive confirmation names staged-ness and

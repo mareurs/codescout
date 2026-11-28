@@ -195,6 +195,6 @@ regression test `every_required_param_is_advertised` in place and shown able to 
 
 - `docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md` (`0e0316e9036d7f16`) —
   § *Rejected* / § *Revisit-when*, whose instance count this bug corrects.
-- `docs/trackers/system-retrospective-improvements.md` (`6f5ec09c63aef864`) — T-8, T-9, T-10.
+- `docs/trackers/system-retrospective-improvements.md` (`6f5ec09c63aef864`) — [[codex-pilot-checks-2026-10-13:T-8]], [[codex-pilot-checks-2026-10-13:T-9]], [[codex-pilot-checks-2026-10-13:T-10]].
 - `docs/trackers/prompt-surface-compaction-session-log.md` (`03464a8808345846`) — F-1, the first
   confirmed instance of this class.

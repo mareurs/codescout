@@ -13,7 +13,7 @@ status_since: 2026-11-25
 **Old id:** A-50
 **Date:** 2026-11-11
 **Artifact:** `src/prompts/guides/tracker-conventions.md`: its bug-file sections (seven) and the bug query, plus the routing of `docs/issues/` paths to it
-**Gap:** After A-49 the guide still described one repo's bug-file pattern (directory, frontmatter, status vocabulary, claim call, triggers, fix provenance, archive timing). Every session that fetches the guide reads it, including a session with no bug in front of it, and another repo keeps bugs elsewhere or in another shape. Most of it was already in `docs/issues/_TEMPLATE.md`
+**Gap:** After [[2026-11-25-a-49-tracker-conventions-guide-a-direct-get-guide-overflowed:A-49]] the guide still described one repo's bug-file pattern (directory, frontmatter, status vocabulary, claim call, triggers, fix provenance, archive timing). Every session that fetches the guide reads it, including a session with no bug in front of it, and another repo keeps bugs elsewhere or in another shape. Most of it was already in `docs/issues/_TEMPLATE.md`
 **Move:** Delete the seven bug-file sections and the bug query: 21,928 B to 16,545 B. Move what the template lacked into it (the `## Fix provenance` block, the claim release call, a pointer to the generic sweep rules). Stop routing `docs/issues/` paths to the guide. Doctor findings cite the template. A test fails if the guide names a repo-specific artifact kind. Removed text kept verbatim in the derivations doc
 **Prediction:** Sessions that close or claim a bug still write a valid `## Fix provenance` record, because the template they copy states it and the doctor advisory states the shape inline. The share of `fixed`/`mitigated` closings with no anchor stays at or below its 2026-10-17 to 2026-11-03 level (95 of 165)
 **Confidence:** low (N=0)
@@ -25,7 +25,7 @@ status_since: 2026-11-25
 
 **Status:** shipped; live-checked in part (2026-11-11, rebuilt server). A direct `get_guide("tracker-conventions")` returned the full 16,545 B inline with no issue path in it. A bug `find` shipped only `librarian` § Filter Syntax and nothing from this guide. The tracker side was NOT checked live: a tracker `get` overflowed to the progressive-disclosure guide, and a tracker `find` shipped nothing because this session already held the whole guide; the server tests cover it. The behaviour claim is UNVERIFIED (N=0).
 
-**Symptom:** none observed in a failing run. The user read the 21,928 B guide after A-49 and ruled that documentation for issues belongs in `docs/issues/_TEMPLATE.md` only, because other repos use other patterns and a session with no interest in issues should not be shown them.
+**Symptom:** none observed in a failing run. The user read the 21,928 B guide after [[2026-11-25-a-49-tracker-conventions-guide-a-direct-get-guide-overflowed:A-49]] and ruled that documentation for issues belongs in `docs/issues/_TEMPLATE.md` only, because other repos use other patterns and a session with no interest in issues should not be shown them.
 
 **Read-as-stranger gap:** the guide named `docs/issues/`, `kind: bug`, `experiments` as the fix-SHA label, a claim call and a trigger list. None of it applies outside this repo, and most of it was already in the template.
 

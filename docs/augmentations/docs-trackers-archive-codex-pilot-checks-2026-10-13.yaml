@@ -1,0 +1,76 @@
+schema_version: 1
+prompt: |-
+  COMPLETED RECORD — all T-1..T-12 tasks and all phases are done. Retain their measured results; the disposable pilot directory has been removed. The safety rules and commands describe the historical isolated pilot. Production fixes and source verification were separately authorized and recorded in the follow-up results. There is no open pilot work; use a new approved task before repeating checks. Readers do not edit frontmatter or params.
+
+  MAINTAINER RULES. Keep one params row per task, ids T-1..T-12, and keep each row's status and evidence aligned with its body section. Do not delete finished tasks; they are the record. Retain status done while every phase is done or dropped. Body under 400 lines; params under 20 rows.
+entry_collection: tasks
+params_schema:
+  type: object
+  required:
+  - tasks
+  properties:
+    phases:
+      type: array
+      items:
+        type: object
+        required:
+        - 'n'
+        - title
+        - status
+        properties:
+          'n':
+            type: integer
+            minimum: 0
+          title:
+            type: string
+          status:
+            type: string
+            enum:
+            - open
+            - in-progress
+            - done
+            - done-unexpected
+            - blocked
+            - dropped
+    tasks:
+      type: array
+      items:
+        type: object
+        required:
+        - id
+        - task
+        - status
+        properties:
+          id:
+            type: string
+            pattern: ^T-\d+$
+          task:
+            type: string
+          status:
+            type: string
+            enum:
+            - open
+            - in-progress
+            - done
+            - done-unexpected
+            - blocked
+            - dropped
+          phase:
+            type: integer
+            minimum: 0
+          notes:
+            type: string
+render_template: |-
+  ## Phases
+
+  | Phase | Title | Status |
+  |------:|-------|--------|
+  {% for p in phases %}| {{ p.n }} | {{ p.title }} | {{ p.status }} |
+  {% endfor %}
+  ## Tasks
+
+  | ID | Task | Status | Phase | Notes |
+  |---:|------|--------|------:|-------|
+  {% for t in tasks %}| {{ t.id }} | {{ t.task }} | {{ t.status }} | {{ t.phase if t.phase is defined else "—" }} | {{ t.notes or "—" }} |
+  {% endfor %}
+owner: docs/trackers/archive/codex-pilot-checks-2026-10-13.md

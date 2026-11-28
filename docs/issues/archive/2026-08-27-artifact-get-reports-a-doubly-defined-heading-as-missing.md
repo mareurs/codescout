@@ -51,7 +51,7 @@ artifact(action="get", id="01291679a5ee4707", heading="### The ask")
 ```
 
 `docs/trackers/capability-proposals.md` defines `### The ask` once per CAP entry
-(CAP-7, CAP-8, CAP-10, CAP-11) — correct per-entry template structure, not a defect in
+([[capability-proposals:CAP-7]], [[capability-proposals:CAP-8]], [[capability-proposals:CAP-10]], [[capability-proposals:CAP-11]]) — correct per-entry template structure, not a defect in
 that file. Any artifact with a repeated heading reproduces it.
 
 ## Environment
@@ -223,7 +223,7 @@ Was `heading_missing: true`. Two things beyond the fix as specified:
   two — that array truncates at 40 of this file's 51 headings (`headings_truncated:
   true`). The error is now *more* complete than the preview that made the original
   diagnosis confusing.
-- `occurrence=2` returns CAP-8's section (648 bytes, 13 lines, no ambiguity flag),
+- `occurrence=2` returns [[capability-proposals:CAP-8]]'s section (648 bytes, 13 lines, no ambiguity flag),
   confirming the selector reaches a specific match rather than merely reporting that
   several exist.
 ## References

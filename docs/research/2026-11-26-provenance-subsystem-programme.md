@@ -23,7 +23,7 @@ sessions (63,574 requests, 2026-06-19 to 2026-07-22). Do not re-open a metric
 without reading its PV entry: several were measured, reversed, and re-measured,
 and the entry holds the final reading.
 
-> **ROUNDS 14 AND 15 EACH CHANGED THE ANSWER. Read PV-61, PV-65, PV-66 first.**
+> **ROUNDS 14 AND 15 EACH CHANGED THE ANSWER. Read [[2026-11-25-pv-61-base64-image-data-was-counted-as-text-60-of-the-sample:PV-61]], [[2026-11-25-pv-65-the-langfuse-arm-sampled-64-requests-from-63-574-and:PV-65]], [[2026-11-25-pv-66-full-population-re-run-what-actually-changed-and-what:PV-66]] first.**
 >
 > **Round 14** found the corpus contained the wrong *kind* of bytes.
 > `flatten()` is `json.dumps`, so chrome-devtools screenshot payloads were
@@ -42,23 +42,23 @@ and the entry holds the final reading.
 
 | | outcome |
 |---|---|
-| Tier 4 (clustering) | **KILLED** — M2's pre-registered condition fired cleanly (PV-3) |
-| Tier 1 (the gate) | **CLOSED AS A CLASS** — measured as opportunity, not signal (PV-26) |
-| Confabulation detection | **DESCOPED** — addressable floor is 0.20% of references (PV-12) |
-| Stale-drift (M6) | **weak NO**, repo-gated and self-administered (PV-24) |
-| Retrieval granularity | **REFUTED** — a domain mismatch, not an effect (PV-7, PV-57) |
-| PV-29 (the buffering hook) | **KILLED** — 2 qualifying calls in 444 sessions (PV-29, PV-66) |
+| Tier 4 (clustering) | **KILLED** — M2's pre-registered condition fired cleanly ([[provenance-subsystem-recovered-entries:PV-3]]) |
+| Tier 1 (the gate) | **CLOSED AS A CLASS** — measured as opportunity, not signal ([[2026-11-25-pv-26-closed-as-a-class-measured-on-the-corrected-target-and:PV-26]]) |
+| Confabulation detection | **DESCOPED** — addressable floor is 0.20% of references ([[provenance-subsystem-recovered-entries:PV-12]]) |
+| Stale-drift (M6) | **weak NO**, repo-gated and self-administered ([[provenance-subsystem-recovered-entries:PV-24]]) |
+| Retrieval granularity | **REFUTED** — a domain mismatch, not an effect ([[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]], [[provenance-subsystem-recovered-entries:PV-57]]) |
+| [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]] (the buffering hook) | **KILLED** — 2 qualifying calls in 444 sessions ([[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]], [[2026-11-25-pv-66-full-population-re-run-what-actually-changed-and-what:PV-66]]) |
 
-**There is nothing left to build (PV-63).** PV-29 was the sole survivor. A
+**There is nothing left to build ([[2026-11-25-pv-63-the-programme-now-yields-zero-buildable-interventions:PV-63]]).** [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]] was the sole survivor. A
 PostToolUse hook matching `mcp__.*` at 32 KB, chrome-devtools excluded, would
 intercept **2 calls / 0.07 MB / 0.11%** of the corpus's 62.5 MB of tool-result
 bytes. Round 14 said "zero, empty" from a 34-session sample; that was an
-overreach, corrected in PV-29. Complete ≥32 KB inventory: `take_screenshot`
+overreach, corrected in [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]. Complete ≥32 KB inventory: `take_screenshot`
 57 calls / 17.00 MB, native `Read` 53 / 6.90 MB, WebFetch 3, Skill 1,
 TaskOutput 3, chrome snapshot+eval 3, `execute_sql` 1, `research` 1. The largest
-non-browser producer is native `Read` at median 151 KB — protected by PV-59.
+non-browser producer is native `Read` at median 151 KB — protected by [[provenance-subsystem-recovered-entries:PV-59]].
 
-**Population figures — quote these, not the round 8–14 ones (PV-66):**
+**Population figures — quote these, not the round 8–14 ones ([[2026-11-25-pv-66-full-population-re-run-what-actually-changed-and-what:PV-66]]):**
 
 | | round 8–14 (34 sessions) | round 15 (444 sessions) |
 |---|---|---|
@@ -66,20 +66,20 @@ non-browser producer is native `Read` at median 151 KB — protected by PV-59.
 | sessions taking screenshots | 18.8% | **2.9%** (13 of 444) |
 | pooled M1, browser excluded | 29.1% | **32.3%** |
 | ≥32 KB after exclusion | 63 calls / 24.9% | **141 calls / 21.2%** |
-| PV-29 trigger population | "empty" | **2 calls** |
+| [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]] trigger population | "empty" | **2 calls** |
 
 **What held at 4× the n.** M1's >60% kill condition does not fire. The ≥32 KB
 residual is protected or unbufferable: file_read 40.2%, user_prompt 34.3%,
 system_prompt 25.0%, mcp_other 0.6%. No `mcp__codescout__*` call reaches 32 KB
 anywhere in 444 sessions — codescout's own buffer is confirmed healthy by absence
-(PV-64).
+([[2026-11-25-pv-64-codescout-s-own-output-discipline-is-confirmed-healthy:PV-64]]).
 
 **What reversed and stayed reversed.** Utilisation **rises** with session size:
 S 4.9% (n=8), M 21.5% (n=13), L 34.4% (n=32), XL 35.2% (n=75), XXL 13.8% (n=6).
 The "context decays as it grows" premise behind the whole context-economy strand
 is not merely unsupported — it is backwards over the range where n is real.
 
-**Coverage limit on every M1 figure ever quoted (PV-67).** Utilisation is
+**Coverage limit on every M1 figure ever quoted ([[2026-11-25-pv-67-m1-is-undefined-for-70-of-the-corpus-and:PV-67]]).** Utilisation is
 computable for **134 of 444** sessions; the other 310 have no detectable repo, so
 the symbol vocabulary — and therefore the classifier — is undefined. The gap is
 not random: measurable/total by band is S 8/304, M 13/15, L 32/36, XL 75/79,
@@ -87,14 +87,14 @@ XXL 6/10. Every M1 number describes **coding sessions in eight indexed
 repositories**, skewed large. Say that, not "sessions".
 
 **If you are tempted to re-run something,** each of these is a conclusion that got
-reversed, and the reversal is the current state: PV-7 (refuted), PV-26
-(reversed), PV-42 (reversed **twice** — labelling, then sampling), PV-36
-(corrected), PV-28 (settled), PV-32 (amended), PV-2 (corrected r14), PV-29
-(killed r14, **figure corrected r15**), PV-48 (superseded r14), PV-61 (magnitude
-corrected r15), PV-62 (deepened r15).
+reversed, and the reversal is the current state: [[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]] (refuted), [[2026-11-25-pv-26-closed-as-a-class-measured-on-the-corrected-target-and:PV-26]]
+(reversed), [[provenance-subsystem-recovered-entries:PV-42]] (reversed **twice** — labelling, then sampling), [[provenance-subsystem-recovered-entries:PV-36]]
+(corrected), [[provenance-subsystem-recovered-entries:PV-28]] (settled), [[provenance-subsystem-recovered-entries:PV-32]] (amended), [[2026-11-25-pv-2-m1-s-verdict-rests-on-a-biased-sample:PV-2]] (corrected r14), [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]
+(killed r14, **figure corrected r15**), [[provenance-subsystem-recovered-entries:PV-48]] (superseded r14), [[2026-11-25-pv-61-base64-image-data-was-counted-as-text-60-of-the-sample:PV-61]] (magnitude
+corrected r15), [[2026-11-25-pv-62-stratifying-by-size-selected-for-the-artifact-that:PV-62]] (deepened r15).
 
 **Artifacts.** The pipeline lives at `~/.local/share/provenance-probe` —
-**outside this repo, deliberately** (R-52). It holds ~19 MB of symbol
+**outside this repo, deliberately** ([[reconnaissance-patterns:R-52]]). It holds ~19 MB of symbol
 vocabularies from eight repositories including client work; never move it back
 inside an input repo. `/scratch/` is gitignored as defence-in-depth. Round 14:
 `round14_names.py`, `round14_probe.py`, `round14.py`, `round14_bands.py`,
@@ -105,8 +105,8 @@ Every figure cited here is inline in its PV entry; the pipeline is for
 rebuilding, not for reading results.
 
 **Sibling trackers.** `docs/trackers/provenance-probe-session-log.md`
-(F-1..14 / W-1..10); `docs/trackers/reconnaissance-patterns.md` R-51, R-52, R-53;
-`docs/trackers/codescout-usage-frictions.md` U-29.
+(F-1..14 / W-1..10); `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-51]], [[reconnaissance-patterns:R-52]], [[reconnaissance-patterns:R-53]];
+`docs/trackers/codescout-usage-frictions.md` [[codescout-usage-frictions:U-29]].
 
 **Cross-session context.** The design counterpart lives in a claude.ai project
 ("AI thoughts") that cannot read this repo. `HANDOFF.md` in the artifact
@@ -176,7 +176,7 @@ vendored dependency symbol → not. **Weight by rarity (IDF-style)**; common
 identifiers (`new`, `id`, `config`, `value`) otherwise dominate and produce false
 matches.
 
-> **Empirically load-bearing (PV-16).** The probe measured this: an
+> **Empirically load-bearing ([[provenance-subsystem-recovered-entries:PV-16]]).** The probe measured this: an
 > identifier-overlap proxy *without* the symbol-index filter reports M1 = 85% and
 > trips the >60% kill condition; the filtered classifier reports 46.7% and does
 > not. The classifier is not a refinement — it decides the verdict.
@@ -189,24 +189,24 @@ the one below says it is worth it.
 
 | Tier | What | Status after measurement |
 |---|---|---|
-| **0** | Structural bookkeeping — result IDs, content hashes, span tagging. Free, no model, always on. Produces a superset ("could have influenced"), not attribution proper | **Validated** — join key exact (PV-1) |
+| **0** | Structural bookkeeping — result IDs, content hashes, span tagging. Free, no model, always on. Produces a superset ("could have influenced"), not attribution proper | **Validated** — join key exact ([[provenance-subsystem-recovered-entries:PV-1]]) |
 | **1** | **The gate.** Small/cheap. Fires on blast radius, low lexical overlap, codebase claims absent from context, spec in candidate set, imminent commit. **The gate is the entire design** — badly tuned, attribution costs more than the work it audits | Unmeasured |
-| **2** | Lexical then embedding matching. ~200 candidates → ~5 | Constraint found (PV-4) |
+| **2** | Lexical then embedding matching. ~200 candidates → ~5 | Constraint found ([[2026-11-25-pv-4-exact-match-attribution-structurally-undercounts-path:PV-4]]) |
 | **3** | Leave-one-out ablation. The real counterfactual. Feasible here precisely because the candidate set is already small | Hazards PV-19/PV-20 |
-| **4** | Cluster and name, by Librarian graph locality (human-meaningful clusters), never raw chunk lists | **Descoped** — M2 kill fired (PV-3) |
+| **4** | Cluster and name, by Librarian graph locality (human-meaningful clusters), never raw chunk lists | **Descoped** — M2 kill fired ([[provenance-subsystem-recovered-entries:PV-3]]) |
 
 **Out-of-band.** Must **not** consume the agent's context window or add loop
 latency. Sidecar consumes the session tool-call log, writes to SQLite alongside
 the existing index. Surfaces only via hooks, a `/provenance` command, and
 commit/PR artifacts.
 
-**~~Three states, never two~~ — FOUR states. Amended 2026-08-04 (PV-30, PV-11).**
+**~~Three states, never two~~ — FOUR states. Amended 2026-08-04 ([[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]], [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]]).**
 
 | state | meaning | measured? |
 |---|---|---|
 | `attributed` | a context source contains the reference | yes |
-| `unsourced` | in the repo, but nothing in context carried it | yes — but see PV-5 |
-| `unrecorded` | human-written, or predates the system | yes (PV-11) |
+| `unsourced` | in the repo, but nothing in context carried it | yes — but see [[2026-11-25-pv-5-m3-passes-its-threshold-but-does-not-measure:PV-5]] |
+| `unrecorded` | human-written, or predates the system | yes ([[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]]) |
 | `invented` | names nothing that exists — confabulation | **NO — excluded by construction** |
 
 Two corrections the measurement forced:
@@ -214,15 +214,15 @@ Two corrections the measurement forced:
 1. **A fourth state exists and the instrument cannot see it.** A confabulated
    symbol resolves nowhere, so the codebase-specific-reference unit filters it
    out *before* it can be counted. `invented` was silently collapsed into
-   `unsourced` and nobody checked whether the two were separable (PV-30).
+   `unsourced` and nobody checked whether the two were separable ([[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]]).
    Consequence for the architecture: **confabulation detection must not return
    as a tier** — as a tier it inherits the unit definition that made it
-   unmeasurable. Separate project, separate unit (PV-12).
+   unmeasurable. Separate project, separate unit ([[provenance-subsystem-recovered-entries:PV-12]]).
 
 2. **"`unrecorded` will dominate early" is scope-dependent, not universal.**
    True at whole-repo scope (72–99% of lines); false at working-diff scope
    (9–17% in the primary repos). The claim was load-bearing for the default UX
-   and it only holds for one of the two candidate scopes (PV-11 → PV-17).
+   and it only holds for one of the two candidate scopes ([[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]] → [[provenance-subsystem-recovered-entries:PV-17]]).
 
 Collapsing `unsourced` and `unrecorded` would still poison the feature. The
 newer risk is collapsing `unsourced` and `invented`, which the current unit does
@@ -247,10 +247,10 @@ without the originating session existing.
 
 | Metric | Kill condition | Measured | Verdict |
 |---|---|---|---|
-| **M1** context utilisation | > 60% → context economics not a win | 48.3% line / 21.1% identifier (median) | **SURVIVES** — on a biased sample (PV-2); exploratory bucket alone is 67.6% |
-| **M2** attribution density | median 1–2 → skip clustering | median **2**, 67.7% ≤ 2 | **KILL FIRED** — skip clustering (PV-3) |
-| **M3** unsourced rate | > 40% → confabulation detection is noise | 18.7% nominal, ≈8.5% corrected | **number passes, premise void** (PV-5) |
-| **M5** cluster cardinality | median > 10 after collapse → presentation fails | median **7** (p75 11, p90 13) | **SURVIVES, marginally** (PV-6) |
+| **M1** context utilisation | > 60% → context economics not a win | 48.3% line / 21.1% identifier (median) | **SURVIVES** — on a biased sample ([[2026-11-25-pv-2-m1-s-verdict-rests-on-a-biased-sample:PV-2]]); exploratory bucket alone is 67.6% |
+| **M2** attribution density | median 1–2 → skip clustering | median **2**, 67.7% ≤ 2 | **KILL FIRED** — skip clustering ([[provenance-subsystem-recovered-entries:PV-3]]) |
+| **M3** unsourced rate | > 40% → confabulation detection is noise | 18.7% nominal, ≈8.5% corrected | **number passes, premise void** ([[2026-11-25-pv-5-m3-passes-its-threshold-but-does-not-measure:PV-5]]) |
+| **M5** cluster cardinality | median > 10 after collapse → presentation fails | median **7** (p75 11, p90 13) | **SURVIVES, marginally** ([[provenance-subsystem-recovered-entries:PV-6]]) |
 
 **The honest reading, stated plainly.** The failure mode for exploratory
 measurement is a report that finds the numbers encouraging because everyone
@@ -258,7 +258,7 @@ involved wants to build the thing. Guarding against that: **M2's kill condition
 fired cleanly and Tier 4 is descoped.** M3 passes its threshold but does not
 measure what it was meant to measure. M1 survives only on the small/medium
 session regime. The one robust, decision-relevant result is about **retrieval
-shape**, not provenance (PV-7) — and it is actionable without building any
+shape**, not provenance ([[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]]) — and it is actionable without building any
 attribution machinery.
 
 Current position: **Tier 0 is a review aid, not yet a system.** That is a useful
@@ -272,10 +272,10 @@ Four measurements the first probe left open. Method and numbers:
 
 | Item | Question | Answer |
 |---|---|---|
-| **PV-8 / PV-2** | Does M1 survive in the compacted large-context regime? | **Yes, and it strengthens.** M1-line collapses 24.1% → **9.9%** small→large |
-| **PV-9 / M6** | Do specs change after code derives from them? | **Rarely, at any horizon that matters.** 5.7% at >30d, 2.1% at >90d |
-| **PV-11** | Does `unrecorded` really dominate? | **Only at whole-repo scope.** 72–99% all-history vs **9–17%** agent-era |
-| **PV-26** | Is Tier 1 tunable? | **Not as specified.** Default config: 78.8% fire rate, 1.12× lift, 25.5% overhead |
+| **[[2026-11-25-pv-8-large-context-regime-reconstructed-from-langfuse:PV-8]] / [[2026-11-25-pv-2-m1-s-verdict-rests-on-a-biased-sample:PV-2]]** | Does M1 survive in the compacted large-context regime? | **Yes, and it strengthens.** M1-line collapses 24.1% → **9.9%** small→large |
+| **[[2026-11-25-pv-9-done-m6-measured-spec-churn-is-same-session-not-long:PV-9]] / M6** | Do specs change after code derives from them? | **Rarely, at any horizon that matters.** 5.7% at >30d, 2.1% at >90d |
+| **[[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]]** | Does `unrecorded` really dominate? | **Only at whole-repo scope.** 72–99% all-history vs **9–17%** agent-era |
+| **[[2026-11-25-pv-26-closed-as-a-class-measured-on-the-corrected-target-and:PV-26]]** | Is Tier 1 tunable? | **Not as specified.** Default config: 78.8% fire rate, 1.12× lift, 25.5% overhead |
 
 **M1 by context size** (64 sessions reconstructed from Langfuse payloads,
 11.4 M injected tokens, large-vs-small compared *within* the same instrument):
@@ -291,9 +291,9 @@ Four measurements the first probe left open. Method and numbers:
 Utilisation **falls** as context grows while identifier reuse **rises** — huge
 contexts recycle a denser vocabulary while leaving far more lines untouched. The
 >60% kill condition is nowhere near in the regime the transcript probe could not
-see, so **PV-2's caveat on M1 is discharged in the programme's favour**. M3 moves
-the other way and approaches its threshold (PV-28), though its premise remains
-void (PV-5).
+see, so **[[2026-11-25-pv-2-m1-s-verdict-rests-on-a-biased-sample:PV-2]]'s caveat on M1 is discharged in the programme's favour**. M3 moves
+the other way and approaches its threshold ([[provenance-subsystem-recovered-entries:PV-28]]), though its premise remains
+void ([[2026-11-25-pv-5-m3-passes-its-threshold-but-does-not-measure:PV-5]]).
 
 **Tier 1 gate simulation** (1,093 patches, 16,871 assistant turns; target =
 patch contains ≥1 unsourced reference, base rate 30.1%):
@@ -322,7 +322,7 @@ error — per the 577-reference audit only ~46% of "unsourced" is genuine.
 External review challenged the round-2 gate result. **The challenge was correct
 and the round-2 conclusion is reversed.**
 
-**Tier 1 — the 2.15× was a measurement artifact (PV-26, PV-31).** The target was
+**Tier 1 — the 2.15× was a measurement artifact ([[2026-11-25-pv-26-closed-as-a-class-measured-on-the-corrected-target-and:PV-26]], [[2026-11-25-pv-31-a-count-threshold-target-inflates-any-count-correlated:PV-31]]).** The target was
 a *count* threshold ("patch has ≥1 unsourced ref") over a label carrying ~54%
 per-reference artifact rate, so a count-correlated trigger accumulates false
 flags and gains precision with no predictive content.
@@ -341,15 +341,15 @@ target (base 11.4%) no named trigger clears ~1.4×. **Tier 1 as specified is not
 tunable, and the round-2 reading was measuring the matcher.**
 
 This is the definitional twin of W-5 one level out: W-5 caught triggers that were
-*subsets* of the target; PV-31 catches triggers merely *correlated with the
+*subsets* of the target; [[2026-11-25-pv-31-a-count-threshold-target-inflates-any-count-correlated:PV-31]] catches triggers merely *correlated with the
 count* the target thresholds.
 
-**PV-4 shipped (composition-aware matching).** Source-side segment/stem indexing
+**[[2026-11-25-pv-4-exact-match-attribution-structurally-undercounts-path:PV-4]] shipped (composition-aware matching).** Source-side segment/stem indexing
 plus output-side basename/stem/parent probing cut unsourced references from 1,090
 to 784 over 1,093 patches — **28.1% recovered**. Tier 2's prerequisite is
 satisfied.
 
-**PV-32 — the granularity reading is confirmed.** Round 1's source taxonomy
+**[[provenance-subsystem-recovered-entries:PV-32]] — the granularity reading is confirmed.** Round 1's source taxonomy
 crossed with round 2's size bands, run inside the Langfuse instrument per W-4:
 
 | source type | M (242 KB) | XXL (3.6 MB) | decay | share M → XXL |
@@ -367,7 +367,7 @@ less" is not.
 The unpredicted result is the share inversion: in the largest sessions **77.6% of
 context is shell output at ~2% utilisation**, while symbol lookup and search have
 nearly vanished (1.1% and 1.4%). The dominant waste in the large regime is tool
-output, not file reads — which redirects PV-29.
+output, not file reads — which redirects [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]].
 
 ### Round 4 — 2026-08-04 (corrected matcher applied to everything)
 
@@ -391,13 +391,13 @@ revive clustering or rescue the presentation model. Per bucket, corrected M3:
 refactor 17.6%, greenfield 6.2%, exploratory 4.2%, bugfix 3.6%. The exploratory
 bucket's M1-line moves to **73.1%**, further above the 60% kill.
 
-**PV-34 — unsourced-ness is a symbol phenomenon.** Per-session medians with the
+**[[provenance-subsystem-recovered-entries:PV-34]] — unsourced-ness is a symbol phenomenon.** Per-session medians with the
 corrected matcher: path-unsourced **0.0%** (p75 3.8%), symbol-unsourced **8.6%**
 (p75 18.8%), with paths making up 26% of all references. Attribution for path
 references is solved bookkeeping needing no model; symbol references are the only
 hard part. A design that treats both alike will spend its budget on the easy half.
 
-**PV-28 — the M3-rises-with-size trend is real, and the challenge to it fails on
+**[[provenance-subsystem-recovered-entries:PV-28]] — the M3-rises-with-size trend is real, and the challenge to it fails on
 its own mechanism.** The proposed explanation was that large contexts carry more
 path-shaped references. They do not — path fraction shows no trend across bands
 (13.0 / 20.0 / 30.1 / 19.9 / 22.8%).
@@ -417,7 +417,7 @@ artifact rate is **not** stable across bands — recovery runs 20–44% and
 path-unsourced climbs to 13.3% at the top, so composition-aware matching itself
 degrades in very large contexts.
 
-**PV-24 — the M6 outlier is structural, and yields the feature's predicate.**
+**[[provenance-subsystem-recovered-entries:PV-24]] — the M6 outlier is structural, and yields the feature's predicate.**
 41% of that repo's long-lag events (29 of 71) originate in a single agent-owned
 design-system documentation tree, the rest concentrated in ADR subtrees.
 Revisions-per-spec is 1 there and 1 in the comparison repo — specs do not churn
@@ -445,7 +445,7 @@ level*, not *far below*. Reference-count correlation as a trigger class is
 closed. Reopening requires a trigger uncorrelated with reference count **and** a
 rate-based target.
 
-**The symbol residual is 43% irreducible (PV-36).** Review proposed splitting
+**The symbol residual is 43% irreducible ([[provenance-subsystem-recovered-entries:PV-36]]).** Review proposed splitting
 qualified symbols on the language separator. The tokeniser already did that —
 `IDENT_RE` matches maximal `[A-Za-z0-9_]` runs, so `::`, `.`, `->` and `#` have
 always been separators and `SessionStore::rotate` has always been two
@@ -465,13 +465,13 @@ address from **10.4% → 7.6%** of all references, of which **4.5pp is atomic**.
 That answers the fork the review posed. Recovery is real but partial — so the
 residual is not simply accumulated matcher debt. **The atomic 42.7% cannot be
 compositional matcher error even in principle**, which is the first positive
-evidence that genuine unsourced-ness exists. That is the prerequisite PV-12 was
+evidence that genuine unsourced-ness exists. That is the prerequisite [[provenance-subsystem-recovered-entries:PV-12]] was
 waiting on: a confabulation instrument now has something to measure.
 
-**PV-35 — the synthesis that makes the product argument.** As context grows,
+**[[provenance-subsystem-recovered-entries:PV-35]] — the synthesis that makes the product argument.** As context grows,
 M1-line falls 38.1% → 6.6% while symbol-unsourced rises 3.6% → 23.8%. More of
 what is injected goes untouched, *and* more of what gets used was never injected.
-Retrieval precision and recall degrade **together**. PV-7 alone measures waste;
+Retrieval precision and recall degrade **together**. [[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]] alone measures waste;
 the pair measures waste and failure moving in opposite directions at once.
 
 ### Round 6 — 2026-08-04 (the floor was not a floor)
@@ -487,7 +487,7 @@ small cannot have a gate specified around it. That closes the class on
 decision-relevance rather than significance, which is more durable and avoids a
 1,922-session sampling exercise.
 
-**2. The cost model erred in a direction correlated with the trigger (PV-37).**
+**2. The cost model erred in a direction correlated with the trigger ([[provenance-subsystem-recovered-entries:PV-37]]).**
 
 | patch set | n | mean Tier-2 candidates |
 |---|---:|---:|
@@ -499,11 +499,11 @@ decision-relevance rather than significance, which is more durable and avoids a
 than averaging out. Scope: this understates Tier 2's **input** cost; Tier 3's
 ablation is unaffected if the narrowing target stays at ~5 survivors.
 
-**3. The atomic floor is not a floor (PV-38) — round 5's claim was wrong.**
+**3. The atomic floor is not a floor ([[2026-11-25-pv-38-the-atomic-residual-carries-a-convergent-naming:PV-38]]) — round 5's claim was wrong.**
 
 Atomic identifiers cannot shrink by better *matching*. They can shrink by better
 *classification*, which is the axis this programme has now been burned on three
-times (PV-30, F-5, and here). A single-morpheme PascalCase identifier receives the
+times ([[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]], F-5, and here). A single-morpheme PascalCase identifier receives the
 loose bound from the F-5 fix, so ordinary vocabulary that also resolves in the
 repo index is admitted.
 
@@ -526,17 +526,17 @@ The enrichment is real but partial (68.8% of the population does not carry it),
 so this **lowers the floor without eliminating it**. The honest position is that
 no lower bound on genuine unsourced-ness has been established yet.
 
-**PV-12's labelling population is now defined**: 221 distinct (token, repo) pairs
+**[[provenance-subsystem-recovered-entries:PV-12]]'s labelling population is now defined**: 221 distinct (token, repo) pairs
 — tractable. Round 5's 294 counted per-session occurrences; 221 is the
 deduplicated set. Label into four buckets — *convergent naming | instrumentation
 gap | cross-session recall | genuine unsourced* — because only the fourth is what
-a confabulation instrument detects. If the fourth comes back small, PV-12's unit
+a confabulation instrument detects. If the fourth comes back small, [[provenance-subsystem-recovered-entries:PV-12]]'s unit
 must be something other than the resolving-reference population: the same lesson
-as PV-30, one level further in.
+as [[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]], one level further in.
 
 ### Round 7 — 2026-08-04 (a floor at last, and the answer on PV-12)
 
-**Breadth beats prose rate, and reveals the mechanism the proxy missed (PV-39).**
+**Breadth beats prose rate, and reveals the mechanism the proxy missed ([[provenance-subsystem-recovered-entries:PV-39]]).**
 Cross-repo breadth needs no external wordlist — it comes from the eight symbol
 indexes already built — and separates the populations twice as cleanly.
 
@@ -565,10 +565,10 @@ direction is favourable: contamination inflates the convergent count, so the
 genuine fraction is understated, and the round-6 finding survives its own
 limitation rather than depending on it.
 
-**A floor, at last (PV-40).** Every population so far was defined by *survival*
+**A floor, at last ([[2026-11-25-pv-40-when-every-result-is-a-ceiling-build-the-population:PV-40]]).** Every population so far was defined by *survival*
 through filters, and a survival-defined population can only yield a ceiling —
 each admission criterion is an untested source of false members and there is
-always one more filter unchecked. That is the shape of PV-30, F-5 and PV-38. A
+always one more filter unchecked. That is the shape of [[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]], F-5 and [[2026-11-25-pv-38-the-atomic-residual-carries-a-convergent-naming:PV-38]]. A
 floor requires the opposite: admit only on positive evidence, and accept
 undercounting, because undercounting by construction is what makes a lower bound
 sound.
@@ -583,10 +583,10 @@ exactly one of eight repos:
 | relaxed (≤ 2 repos) | 28 | 12.7% | 0.42% |
 
 **This is the first lower bound produced in seven rounds.** Every previous number
-was a ceiling. The genuine rate lies in **[0.20%, 7.6%]**, and PV-39 places it
+was a ceiling. The genuine rate lies in **[0.20%, 7.6%]**, and [[provenance-subsystem-recovered-entries:PV-39]] places it
 near the floor.
 
-**PV-12 — do not build.** A confabulation instrument would be built to detect
+**[[provenance-subsystem-recovered-entries:PV-12]] — do not build.** A confabulation instrument would be built to detect
 something occurring in roughly **1 in 500** codebase-specific references. The
 pre-agreed rule was that a near-zero intersection is itself the answer. It is not
 literally zero; it is close enough.
@@ -617,23 +617,23 @@ The decomposition confirms it: across the four upper bands **non-shell
 utilisation falls only 37.3% → 24.0%**, while overall collapses 35.7% → 7.3%.
 The collapse is shell *share* growth, not non-shell degradation.
 
-**PV-29 is restated (and was understated).** "~28% of context at ≤26%
+**[[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]] is restated (and was understated).** "~28% of context at ≤26%
 utilisation" is an efficiency trim. "77.6% of context at 2.5% utilisation, and it
 is what drives sessions into saturation" is the dominant term in the entire
 measurement. It is also a *different subsystem* from retrieval granularity, with
 a different fix.
 
-**PV-43 — the fix, and the third flat-constant.** `shell_output_limit_bytes` was
+**[[provenance-subsystem-recovered-entries:PV-43]] — the fix, and the third flat-constant.** `shell_output_limit_bytes` was
 never retired functionality: it was accepted, documented, and a **silent no-op**,
 removed as vestigial (archived bug 2026-06-28). Nothing was lost. The mechanism
 that *does* exist is the progressive-disclosure buffer —
 `TOOL_OUTPUT_BUFFER_THRESHOLD = 10,000` / `INLINE_BYTE_BUDGET = 9,000`
 (`src/tools/core/types.rs:22`) — applied **per call**, with no accounting of
 accumulated session context. 500 calls each just under the threshold reach ~4.5 MB
-inline: precisely the top band. What PV-42 supports is a threshold **conditional
+inline: precisely the top band. What [[provenance-subsystem-recovered-entries:PV-42]] supports is a threshold **conditional
 on accumulated context size**, which is a policy change on when output goes to a
 `@tool_*` buffer — not new machinery. Third instance of the flat-constant
-mistake, after PV-37 (cost per firing) and PV-41 (Tier-2 narrowing).
+mistake, after [[provenance-subsystem-recovered-entries:PV-37]] (cost per firing) and [[provenance-subsystem-recovered-entries:PV-41]] (Tier-2 narrowing).
 
 ### Round 9–10 — 2026-08-04 (round 8 was wrong: it was never shell)
 
@@ -645,9 +645,9 @@ already-run command 3.1 / 8.4 / 4.3 / 7.2 / 9.6%. The top/mid *ratio* is 2.1× b
 the absolute level is ~2% — 97.8% of top-band shell bytes are novel lines. (The
 script's verdict rule tested the ratio and printed "REDUNDANCY"; the magnitude
 refutes it. A relative threshold on a tiny base is its own small instance of the
-PV-44 family.)
+[[2026-11-25-pv-44-a-classifier-s-default-return-value-masquerading-as-a:PV-44]] family.)
 
-**Round 10 — the bucket was a catch-all (PV-44), and PV-42 reverses.**
+**Round 10 — the bucket was a catch-all ([[2026-11-25-pv-44-a-classifier-s-default-return-value-masquerading-as-a:PV-44]]), and [[provenance-subsystem-recovered-entries:PV-42]] reverses.**
 `tool_source_type()` ends with `return "tool_output"`, so every unrecognised tool
 joined a bucket whose *name* implied shell. Split properly:
 
@@ -667,7 +667,7 @@ Scope caveat, stated plainly: 11 of 13 top-band sessions carry >1 MB of it,
 across 2 repos, 57.8% concentrated in one. Distributed enough not to be a single
 project's anomaly; narrow enough that it is one tool *class*, not a general law.
 
-**What this does to the shippable item (PV-29).** The dominant saturating term is
+**What this does to the shippable item ([[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]).** The dominant saturating term is
 not codescout's to fix — **codescout cannot buffer what it does not emit**; the
 progressive-disclosure threshold governs codescout's own tool results, not another
 server's. What survives in scope: the granularity result is intact (file_read
@@ -678,7 +678,7 @@ item is smaller than round 8 claimed.
 
 ### Round 11 — 2026-08-04 (not one law — but a size ceiling worth shipping)
 
-**The single-law hypothesis is refuted (PV-47).** Tested on 12,335 per-call
+**The single-law hypothesis is refuted ([[provenance-subsystem-recovered-entries:PV-47]]).** Tested on 12,335 per-call
 records: is utilisation a function of per-call payload size regardless of source?
 
 The pooled curve is an **inverted U, not a decay**:
@@ -699,7 +699,7 @@ rule in three rounds, after round 9's ratio test. Both printed the opposite of
 what their own numbers showed.)*
 
 **But there IS a ceiling effect in the tail, and it is the shippable item
-(PV-48).**
+([[provenance-subsystem-recovered-entries:PV-48]]).**
 
 | threshold | calls | share of info-bearing tokens | utilisation |
 |---|---:|---:|---:|
@@ -716,11 +716,11 @@ predicts unmeasured tools, and it puts codescout's own `file_read` back in scope
 which a rule scoped to a third-party MCP server would not. A threshold near 32 KB
 removes ~61% of injected context at a cost of 0.8% of referenced content.
 
-Below the tail, source still dominates, so granularity work (PV-32) remains the
+Below the tail, source still dominates, so granularity work ([[provenance-subsystem-recovered-entries:PV-32]]) remains the
 second lever rather than being replaced.
 
-**PV-51 — one unresolved question that decides ownership.** If a PostToolUse hook
-can rewrite a tool *result*, PV-48's ceiling is enforceable in the companion. The
+**[[provenance-subsystem-recovered-entries:PV-51]] — one unresolved question that decides ownership.** If a PostToolUse hook
+can rewrite a tool *result*, [[provenance-subsystem-recovered-entries:PV-48]]'s ceiling is enforceable in the companion. The
 companion declares PostToolUse for exactly two matchers (`EnterWorktree`,
 `mcp__.*__workspace`) and both only act on session state — no precedent for
 result rewriting exists in the plugin. Whether Claude Code's hook contract
@@ -729,7 +729,7 @@ assumed either way.
 
 ### Round 12 — 2026-08-04 (the cost side is a lower bound; the fix is ours)
 
-**PV-51 resolved — the dominant term is ours, not upstream.** A Claude Code
+**[[provenance-subsystem-recovered-entries:PV-51]] resolved — the dominant term is ours, not upstream.** A Claude Code
 hook-documentation check (performed in the design-review session; **not**
 independently verified here — no local copy of the hook schema exists and the
 companion has no precedent) establishes both halves: PostToolUse returns
@@ -743,10 +743,10 @@ construction.
 **Architecture, using machinery that already exists on both sides:** a PostToolUse
 hook matching `mcp__.*` writes the full payload into codescout's existing
 `@tool_*` buffer and returns a summary plus handle via `updatedToolOutput`.
-Retrieval stays available; inline cost collapses. PV-43's policy, applied at the
+Retrieval stays available; inline cost collapses. [[provenance-subsystem-recovered-entries:PV-43]]'s policy, applied at the
 layer that can enforce it.
 
-**PV-52 — the 0.0% is largely the metric, not the content.** Utilisation counts
+**[[provenance-subsystem-recovered-entries:PV-52]] — the 0.0% is largely the metric, not the content.** Utilisation counts
 codebase-specific reference reuse, and a browser page dump contains essentially
 nothing that resolves in a repo symbol index:
 
@@ -761,8 +761,8 @@ By source above 128 KB: mcp_other 81.7% zero-spec, **file_read 100%** zero-spec.
 Exactly-zero across 74 payloads is what a **blind metric** looks like, not what
 unused content looks like.
 
-This is the **fifth** instance of the exclude-by-construction family (PV-30, F-5,
-PV-38, PV-44, now this) and the first to land on the *benefit* side of the only
+This is the **fifth** instance of the exclude-by-construction family ([[2026-11-25-pv-30-there-is-a-fourth-state-invented-and-the-unit:PV-30]], F-5,
+[[2026-11-25-pv-38-the-atomic-residual-carries-a-convergent-naming:PV-38]], [[2026-11-25-pv-44-a-classifier-s-default-return-value-masquerading-as-a:PV-44]], now this) and the first to land on the *benefit* side of the only
 shippable item. Consequence: the benefit figure (61% of injected tokens) is
 solid; **the cost figure (0.8%) is a lower bound** by an unknown amount, and the
 true ratio is below 76:1.
@@ -772,24 +772,24 @@ truncate.** When a metric cannot price content, dropping it bets on a number the
 metric was never able to produce; buffering makes the bet recoverable for one
 retrieval call.
 
-**PV-47 amended — the left arm of the U is composition.** In the <500 B bin,
+**[[provenance-subsystem-recovered-entries:PV-47]] amended — the left arm of the U is composition.** In the <500 B bin,
 low-utilisation sources supply **82.5%** of tokens (shell 29.2%, user_prompt
 27.8%, system_prompt 19.1%, mcp_other 6.4%) while symbol_lookup and search sit at
 47.2% and 51.4% *in that same bin*. Small payloads are not intrinsically badly
 used. So the size rule is justified as **robustness** — the safe variable when
 sources cannot be enumerated — and explicitly **not** as mechanism.
 
-**PV-46 gains a fourth instance, the first outside codescout.** Claude Code's
+**[[2026-11-25-pv-46-a-per-event-budget-in-a-system-with-an-unbounded-event:PV-46]] gains a fourth instance, the first outside codescout.** Claude Code's
 `MAX_MCP_OUTPUT_TOKENS` defaults to 25,000 tokens per call (warning at 10,000).
 The guard works exactly as specified and is irrelevant at session scale — a
 top-band session carries ~2.7 MB of MCP output, ~670,000 tokens, i.e. 27+ fully
 compliant calls. Per-event budget, unbounded event count. Because it sits
-upstream of this codebase entirely, PV-46 is not a codescout code-quality
+upstream of this codebase entirely, [[2026-11-25-pv-46-a-per-event-budget-in-a-system-with-an-unbounded-event:PV-46]] is not a codescout code-quality
 observation but a pattern in how agent tooling is specified generally.
 
 ### Round 13 — 2026-08-04 (final: the check eliminates the second lever)
 
-PV-53's check — *what would be invisible to this metric even if it were happening
+[[2026-11-25-pv-53-the-check-what-would-be-invisible-to-this-metric-even:PV-53]]'s check — *what would be invisible to this metric even if it were happening
 constantly?* — applied to the surviving granularity finding. It eliminated it.
 
 **file_read, split by path class per band:**
@@ -805,9 +805,9 @@ constantly?* — applied to the surviving granularity finding. It eliminated it.
 **Source-file utilisation RISES with context size** (58.9% → 84.4%). The apparent
 decay was entirely composition — large sessions read progressively more
 non-repo content, and a 128 KB "file" is a lockfile, a bundle, a fixture or a
-log, which is why file_read was 100% zero-spec above 128 KB (PV-52).
+log, which is why file_read was 100% zero-spec above 128 KB ([[provenance-subsystem-recovered-entries:PV-52]]).
 
-**PV-7 falls with it.** Pooled, file_read is 35.0% across all paths but **77.0%**
+**[[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]] falls with it.** Pooled, file_read is 35.0% across all paths but **77.0%**
 across repo source — which is only 18.4% of its token volume. Like-for-like
 against symbol_lookup (72.3%) and search (71.6%), **file reads of repo source are
 at or above structured retrieval**. The programme's supposedly most robust result
@@ -815,12 +815,12 @@ at or above structured retrieval**. The programme's supposedly most robust resul
 populations. The correct statement is that retrieval of repo source is uniformly
 well-utilised (72–77%) regardless of tool, and everything else is not.
 
-Second instance of composition masquerading as a size effect (after PV-47's left
+Second instance of composition masquerading as a size effect (after [[provenance-subsystem-recovered-entries:PV-47]]'s left
 arm); third time overall a pooled average concealed a changing mix.
 
 **Consequence — the programme converges to ONE intervention.** Granularity work
 on file_read is not supported: codescout's source reads are already excellent and
-*improve* under context pressure. Every strand now points at PV-29 alone — buffer
+*improve* under context pressure. Every strand now points at [[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]] alone — buffer
 oversized tool results at the companion layer, triggered on per-call size,
 targeting large non-repo / non-source payloads.
 
@@ -831,33 +831,33 @@ and three of them are answerable **before any data exists**.
 
 | | rule | when |
 |---|---|---|
-| **PV-25** | Pin the unit before the threshold — a threshold on an unpinned unit is not pre-registered. | design time |
-| **PV-53** | Ask what would be invisible to this metric even if it were happening constantly. | design time |
-| **PV-58** | Ask whether the things compared can even have the same mix, given what they are. | design time |
-| **PV-40** | When every result is a ceiling, build the population from evidence of *belonging* and accept undercounting. Check first whether data in hand supports an inverted admission rule. | mid-measurement |
-| **PV-46** | A per-event budget in a system with an unbounded event count is statically detectable — ask what bounds the events. | code review |
+| **[[2026-11-25-pv-25-metric-granularity-is-a-free-parameter-so-pre-register:PV-25]]** | Pin the unit before the threshold — a threshold on an unpinned unit is not pre-registered. | design time |
+| **[[2026-11-25-pv-53-the-check-what-would-be-invisible-to-this-metric-even:PV-53]]** | Ask what would be invisible to this metric even if it were happening constantly. | design time |
+| **[[2026-11-25-pv-58-the-domain-test-can-the-things-compared-even-have-the:PV-58]]** | Ask whether the things compared can even have the same mix, given what they are. | design time |
+| **[[2026-11-25-pv-40-when-every-result-is-a-ceiling-build-the-population:PV-40]]** | When every result is a ceiling, build the population from evidence of *belonging* and accept undercounting. Check first whether data in hand supports an inverted admission rule. | mid-measurement |
+| **[[2026-11-25-pv-46-a-per-event-budget-in-a-system-with-an-unbounded-event:PV-46]]** | A per-event budget in a system with an unbounded event count is statically detectable — ask what bounds the events. | code review |
 
-**PV-55** puts the three design-time rules into the measurement-plan template as
+**[[2026-11-25-pv-55-pre-registration-needs-three-lines-unit-per-metric:PV-55]]** puts the three design-time rules into the measurement-plan template as
 three lines: *state the unit for each metric, state what each metric cannot see,
 and state whether the things compared share a domain.*
 
-PV-58 is the one that would have been cheapest of all. `symbol_lookup` can only
-return repo source; `file_read` can return anything — so PV-7 was comparing a
+[[2026-11-25-pv-58-the-domain-test-can-the-things-compared-even-have-the:PV-58]] is the one that would have been cheapest of all. `symbol_lookup` can only
+return repo source; `file_read` can return anything — so [[2026-11-25-pv-7-the-one-robust-result-is-about-retrieval-shape-not:PV-7]] was comparing a
 specialist against a generalist over the generalist's whole caseload, 81.6% of
 which the specialist cannot touch. No measurement was needed to see it. The
-empirical mix check (PV-57's method) stays necessary for comparisons that PASS
+empirical mix check ([[provenance-subsystem-recovered-entries:PV-57]]'s method) stays necessary for comparisons that PASS
 the domain test, such as file_read across context bands where the domain is
 constant and only the mix moved.
 
 ### Two things recorded so they survive
 
-**Buffer-not-truncate is load-bearing, not prudent (PV-29).** The intervention
+**Buffer-not-truncate is load-bearing, not prudent ([[2026-11-25-pv-29-killed-the-buffering-hook-s-trigger-population-is:PV-29]]).** The intervention
 targets external files, MCP output, logs and docs — exactly the population
-PV-54's three blind spots cover. The metric prices all three at zero, so
+[[provenance-subsystem-recovered-entries:PV-54]]'s three blind spots cover. The metric prices all three at zero, so
 truncating drops content whose value the evidence base was never able to
 measure. The efficiency numbers do not license truncation and never did.
 
-**Repo-source reads improve under pressure — do not cap them (PV-59).** Recorded
+**Repo-source reads improve under pressure — do not cap them ([[provenance-subsystem-recovered-entries:PV-59]]).** Recorded
 as a constraint precisely because it has no intervention attached and would not
 otherwise survive. Source-file utilisation rises 58.9% → 84.4% across context
 bands, ending above symbol_lookup (72.3%) and search (71.6%). "Large sessions
@@ -870,19 +870,19 @@ Carried from the design exploration, plus two the probe added. Each is a PV-N
 entry with its full statement; summarised here so a future session sees them
 before proposing anything.
 
-- **Sufficiency vs. necessity** (PV-19) — if two sources are each independently
+- **Sufficiency vs. necessity** ([[provenance-subsystem-recovered-entries:PV-19]]) — if two sources are each independently
   sufficient, single leave-one-out marks both irrelevant. Common where a symbol
   is reachable by several retrieval paths. Needs **group ablation designed in
   from the start**; Shapley-style is principled but combinatorial.
-- **Nondeterminism** (PV-20) — ablation compares two sampled generations. Needs
+- **Nondeterminism** ([[provenance-subsystem-recovered-entries:PV-20]]) — ablation compares two sampled generations. Needs
   greedy decoding or multi-sample comparison.
-- **"Influenced" ≠ "should have influenced"** (PV-21) — attribution answers the
+- **"Influenced" ≠ "should have influenced"** ([[provenance-subsystem-recovered-entries:PV-21]]) — attribution answers the
   first; review usually wants the second. Do not let the feature over-promise.
-- **No model internals** (PV-22) — attention/gradient attribution is unavailable
+- **No model internals** ([[provenance-subsystem-recovered-entries:PV-22]]) — attention/gradient attribution is unavailable
   through the API. Behavioral methods only — a hard precision ceiling.
-- **Exact-match attribution undercounts paths** (PV-4) — probe-discovered.
-- **The instrument must not write into its own corpus** (PV-23) — probe-discovered;
-  see R-51.
+- **Exact-match attribution undercounts paths** ([[2026-11-25-pv-4-exact-match-attribution-structurally-undercounts-path:PV-4]]) — probe-discovered.
+- **The instrument must not write into its own corpus** ([[provenance-subsystem-recovered-entries:PV-23]]) — probe-discovered;
+  see [[reconnaissance-patterns:R-51]].
 
 ## Related artifacts
 
@@ -894,12 +894,12 @@ Code**; copy across when needed:
 | `provenance-clusters-agentic-coding-design.md` | full design exploration |
 | `provenance-measurement-plan.md` | the six metrics in detail |
 | `provenance-probe-brief.md` | paste-ready task brief for the measurement run |
-| `probe-sessions.py` | schema-discovery prototype — parsing scaffolding only; no symbol-index filter, numbers directional at best (and see PV-16) |
+| `probe-sessions.py` | schema-discovery prototype — parsing scaffolding only; no symbol-index filter, numbers directional at best (and see [[provenance-subsystem-recovered-entries:PV-16]]) |
 | `lanier-there-is-no-ai-essay-reading.md` | source material |
 | `jaron-lanier-lecture-breakdown.md` | source material |
 
 In-repo: `scratch/provenance-probe/` (probe pipeline + `RESULTS.md` +
 `results.json`), `docs/trackers/provenance-probe-session-log.md` (F-N/W-N),
-`docs/trackers/reconnaissance-patterns.md` R-51.
+`docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-51]].
 
 ---

@@ -90,13 +90,13 @@ the fourth, and the default it falls into is destructive.
 The doc comment names the property — *may still be writing* — and everything downstream
 reasons with that name. The implementation covers a **subset** of it (`Running` only). The
 uncovered remainder is exactly the state whose name (`unobservable`) says the property
-cannot be established, and it is protected by nothing. That is IC-14's claim without
+cannot be established, and it is protected by nothing. That is [[ic-14-guard-narrower-than-its-name:IC-14]]'s claim without
 modification.
 
-Deliberately **not** `cluster/record-asserts-an-unchecked-completion` (IC-8), which was
+Deliberately **not** `cluster/record-asserts-an-unchecked-completion` ([[ic-8-record-asserts-an-unchecked-completion:IC-8]]), which was
 weighed: `Failed` does assert a completion nothing re-checked, but the defect here is not
 that the record goes unverified — it is that a named property covers less than its name.
-The IC-8 reading would send a fixer toward re-checking job state; the IC-14 reading sends
+The [[ic-8-record-asserts-an-unchecked-completion:IC-8]] reading would send a fixer toward re-checking job state; the [[ic-14-guard-narrower-than-its-name:IC-14]] reading sends
 them to the predicate, which is where the three-line fix is.
 
 ## Fix

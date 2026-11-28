@@ -299,11 +299,11 @@ is correctly derived from the gate's own model of the corpus.
 
 Two things the reader should decide rather than inherit:
 
-- **This is the class's third filed member, so it crosses the ≥3 file bar** that IC-22's
+- **This is the class's third filed member, so it crosses the ≥3 file bar** that [[ic-22-hint-composed-without-the-request:IC-22]]'s
   § *Promotes to* names — and by recurrence, not by the re-partitioning that section explicitly
   declined. It is also the only member reproducible at `HEAD`. The promotion judgement is the
   ledger's, not this file's; recorded here so it is not made by accident.
-- **Grain.** IC-22's claim says *request*; here the hint is blind to the caller's **tree state**
+- **Grain.** [[ic-22-hint-composed-without-the-request:IC-22]]'s claim says *request*; here the hint is blind to the caller's **tree state**
   rather than to their arguments. That is the same widening its § *Promotes to* already flags as
   unresolved for member 2. Flagged rather than silently widened.
 
@@ -311,7 +311,7 @@ Two things the reader should decide rather than inherit:
 
 Edit the two panic messages in `tests/issue_clusters.rs` (~`:941`, ~`:1144`) per § *Fix* 1–2; decide
 3 separately. Do not touch `docs/trackers/issue-clusters.md` counts as part of this — this file is
-untracked at time of writing precisely to avoid moving IC-22's count, and staging it requires the
+untracked at time of writing precisely to avoid moving [[ic-22-hint-composed-without-the-request:IC-22]]'s count, and staging it requires the
 paired cell bump described in § *Root cause* defect 2.
 
 ## References

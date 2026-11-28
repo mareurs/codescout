@@ -11,7 +11,7 @@ status_since: 2026-11-25
 ---
 
 **Old id:** SRI-11
-**Notes:** RESCOPED then DONE 2026-09-01. Premise was stale: 'missing field patch' was already fixed at 60df0d76 (2026-08-27 18:46) and my 29-day count straddled the fix - 11 occurrences, ALL before it, 0 after. Live population re-derived post-fix: 9 of 15 are bare serde messages from the remaining bare `?` sites. Fixed augment.rs + state_at.rs; workspace_state_at/context/find/reindex have no required params so their bare `?` cannot fire. Prose cut dropped - the paragraph it would remove documents a defect that no longer exists in that form, so no A-35 needed
+**Notes:** RESCOPED then DONE 2026-09-01. Premise was stale: 'missing field patch' was already fixed at 60df0d76 (2026-08-27 18:46) and my 29-day count straddled the fix - 11 occurrences, ALL before it, 0 after. Live population re-derived post-fix: 9 of 15 are bare serde messages from the remaining bare `?` sites. Fixed augment.rs + state_at.rs; workspace_state_at/context/find/reindex have no required params so their bare `?` cannot fire. Prose cut dropped - the paragraph it would remove documents a defect that no longer exists in that form, so no [[2026-11-25-a-35-cap-10-s-first-practice-rule-does-open-the-function:A-35]] needed
 **Status:** done
 **Task:** Make artifact(update)'s missing-patch error name its action, then cut the prose compensating for it
 
@@ -21,4 +21,4 @@ status_since: 2026-11-25
 
 **Shape:** bring `update` (and any other bare-message action) up to the sibling pattern via `RecoverableError::with_hint`. **Then** cut the compensating paragraph from the description.
 
-**Acceptance:** gate green; the cut is the **only** change in this cohort that removes prose the model reads, so it ships behind pre-registered `A-35` with an observational window on `err_family` (P-4, precedent A-2).
+**Acceptance:** gate green; the cut is the **only** change in this cohort that removes prose the model reads, so it ships behind pre-registered `A-35` with an observational window on `err_family` (P-4, precedent [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]).

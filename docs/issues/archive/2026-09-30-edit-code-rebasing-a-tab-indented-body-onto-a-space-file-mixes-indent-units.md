@@ -99,3 +99,15 @@ Indent the body with the file's own unit.
 - **patch-id:** `106ada024d50605aca0f90aa38236c74776f611e`
 
 Gate: `FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0` on 2026-09-30 for each, on the committed bytes. The change is not librarian, `server-stack` or ONNX code, so the gate's blind lanes do not apply to it.
+
+## Events
+
+### note — 2026-09-30T06:18:16Z — e41af068-cf07-4c83-867f-71be1ba7f586
+<!-- event {"id":"01M3RFDEW69HGFC9XEH0CMY60P","kind":"note","created_at_ms":1790749096838,"author":"e41af068-cf07-4c83-867f-71be1ba7f586"} -->
+
+> OPERATOR RULING 2026-09-30: CONVERT, not refuse. When a tab-indented body is re-based onto a space-indented file (or the reverse), convert the caller's indentation unit to the file's, so the written block uses one unit. Relayed by session e41af068 from the operator's own instruction in that session. Open for the implementer, not decided by this ruling: how many spaces a tab stands for, how to treat a file that already mixes units, and multi-line string literal interiors, which must stay untouched (literal_continuation_mask). If one of those cannot be answered from the file itself, put that single question back to the operator.
+
+### note — 2026-09-30T08:35:54Z — unknown
+<!-- event {"id":"01M3RQ9F9CS1RAXJ901Z2DH49R","kind":"note","created_at_ms":1790757354796,"author":null,"parent":"01M3RQ95PP8A3Y1CR9NZ1J0B38"} -->
+
+> RULING IMPLEMENTED 2026-09-30 in ad707cd2 (patch-id 106ada024d50605aca0f90aa38236c74776f611e): a tab-indented body re-based onto a space-indented file, or the reverse, is now CONVERTED to the file's unit and reported as indent_converted. The three points the ruling left open were answered from the file: tab width is read from the file (common divisor of its space-indent widths, at least 2, at least two lines at that width); a file that mixes units or shows no firm width is refused with the reason, since there is nothing to convert to; string-literal interiors and whitespace-only lines are untouched. reindent=false still splices as written. The operator confirmed 'both' (convert where the file settles the unit, refuse where it does not). The earlier refusal, 86a52ee1, was shipped before the ruling reached the fixing session and is superseded.

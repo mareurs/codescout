@@ -45,4 +45,4 @@ Exactly 10 applied candidates: 8 killed, 2 survived before closure. Both survivo
 
 No deferred minors. The one storage ruling changes the initially proposed codex ref directory to _codex: underscore is outside the legacy ID grammar, preventing collision with a legacy ID literally named codex. Both format and explicit-release migration rules are documented in the spec and shared-checkout convention.
 
-Ledger checked: original subject d9d291b44775e50d and active-state ledger; separate coauthor issue5a25de31ae4a8af3 and corrupt-Codex issuef0e6a45fb0eeabf1 were recorded during this work. Phase 0 completed.
+Ledger checked: original subject [[2026-09-06-a-push-publishes-commits-their-author-was-withholding]] and active-state ledger; separate coauthor issue5a25de31ae4a8af3 and corrupt-Codex issuef0e6a45fb0eeabf1 were recorded during this work. Phase 0 completed.

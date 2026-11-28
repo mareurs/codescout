@@ -64,4 +64,4 @@ Not changed while the six Stage 1 runs are in flight, so all six are measured by
 
 ## Scope
 
-Introduced in `02511d99` by the registering session (session `571eb3d6`), and found by it while reading the first two Stage 1 diagnose outputs. Class: IC-24. The count is correct as "validation negatives at or above a threshold chosen on validation", and it is published under a name that reads as out-of-sample firing.
+Introduced in `02511d99` by the registering session (session `571eb3d6`), and found by it while reading the first two Stage 1 diagnose outputs. Class: [[ic-24-value-correct-in-a-frame-its-name-does-not-state:IC-24]]. The count is correct as "validation negatives at or above a threshold chosen on validation", and it is published under a name that reads as out-of-sample firing.

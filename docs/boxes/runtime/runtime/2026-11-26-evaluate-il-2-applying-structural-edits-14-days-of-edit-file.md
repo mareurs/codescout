@@ -23,6 +23,6 @@ topics:
 - `edit_file` successes whose answer carries `syntax error detected after edit`: baseline 115 of 13,422 (0.86%). Review if the rate doubles (above 1.7%).
 - `run_command` calls that write a source file (`sed`, `python3`, `perl`, `cd … &&`) within 3 calls after an `edit_file` call: baseline 32 of 643 refusals (5%). Expected to fall. `il2_analyze.py` in the T-40 folder prints it.
 - `edit_code` calls per day: baseline 297 in 16 days right after a refusal. A fall is expected and is not a defect: the retry turn is gone.
-- Blind spots: `usage.db` cannot show an edit that parses and lands in the wrong place (BUG-050); `input_json` is empty for rows of a server without `--debug`; the scripts group by day, not by binary, so they mix regimes until adoption is near complete.
+- Blind spots: `usage.db` cannot show an edit that parses and lands in the wrong place ([[todo-tool-misbehaviors:BUG-050]]); `input_json` is empty for rows of a server without `--debug`; the scripts group by day, not by binary, so they mix regimes until adoption is near complete.
 
 **Done when:** the figures are written in T-40 (`codescout box quality/tool-usage-patterns edit <T-40> ...`), T-40 is closed `recorded` with the verdict, and this entry is closed `done` with the figures. If a threshold is crossed, file a decision here that names the review.

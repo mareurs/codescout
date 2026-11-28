@@ -10,7 +10,7 @@ tags:
 
 # Frictions — the first mining pass, 2026-11-11
 
-This tracker holds the record of the first mining pass behind the friction ledger ([the frictions ledger](../../boxes/quality/frictions/readme.md)). This file has no entry prefix, so you can edit it directly. Add a dated section when a pass is repeated.
+This tracker holds the record of the first mining pass behind the friction ledger ([[quality-frictions|the frictions ledger]]). This file has no entry prefix, so you can edit it directly. Add a dated section when a pass is repeated.
 
 **Method.** Three Sonnet investigators (transcripts, `usage.db` adoption, a code and LSP-capability audit) and ten Haiku miners, one per slice of `usage.db`: `replace`, other `edit_code`, `edit_file`, `read_file`, `run_command`, search tools, `doc`/`memory`/`create_file`, LSP tools with `lsp_events`, hint follow-through, refactor sequences. Instruments: `scripts/friction-probe.py` and direct SQL, read-only. Corpus: 117,391 calls from 2026-10-12 to 2026-11-10 UTC, 462 sessions. Transcripts: 1,487 files from 4 profiles, 2026-09-19 to 2026-11-10.
 
@@ -28,4 +28,4 @@ This tracker holds the record of the first mining pass behind the friction ledge
 **Capability audit.** The code-level LSP audit (what the client wires, what each server offers, rename's limits, candidate features with sizes) is in `docs/research/2026-11-11-lsp-capability-audit.md`. It is supply, not demand: no friction entry rests on it.
 
 
-**Measurements.** The statistics behind these entries (latency, `grep`, `rg` and `git grep`, the git library) are in [statistics.md](statistics.md). The analyst reports are in `docs/research/2026-11-11-usage-stats-*.md`.
+**Measurements.** The statistics behind these entries (latency, `grep`, `rg` and `git grep`, the git library) are in [[statistics]]. The analyst reports are in `docs/research/2026-11-11-usage-stats-*.md`.

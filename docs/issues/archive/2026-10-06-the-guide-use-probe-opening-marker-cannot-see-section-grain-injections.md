@@ -69,7 +69,7 @@ Inferred from the two source lines above and the live injection text; the probe'
 - `guide_emit.rs` gained a second wording when `librarian` began to declare sections. A topic that declares sections now ships `§ <heading>` blocks, not one whole block.
 - The probe's docstring names three traps it honours. A format added after it was written is not among them.
 
-The consequence is the failure class of IC-18: the selector is narrower than the population it names, the unseen members are not counted, and the answer is well-formed.
+The consequence is the failure class of [[ic-18-selector-narrower-than-its-population:IC-18]]: the selector is narrower than the population it names, the unseen members are not counted, and the answer is well-formed.
 
 ## Evidence
 

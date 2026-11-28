@@ -23,7 +23,7 @@ severity: low
 
 ## Class fit
 
-A rename (`read_markdown` → `read_file`) landed in the tool surface, but the classifier kept keying on the old name, so the update propagated and the rename did not. It differs from other IC-4 members because the stale key is a tool name inside telemetry, and the failure mode is silent re-labelling to NULL rather than a broken call.
+A rename (`read_markdown` → `read_file`) landed in the tool surface, but the classifier kept keying on the old name, so the update propagated and the rename did not. It differs from other [[ic-4-config-propagation-is-additive:IC-4]] members because the stale key is a tool name inside telemetry, and the failure mode is silent re-labelling to NULL rather than a broken call.
 
 ## Symptom (Effect)
 

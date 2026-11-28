@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-44
 **Author:** 82cff72e
-**Bug:** e76b043bbdd97622
+**Bug:** [[2026-09-27-codex-phase1b-shell-failures-return-success]]
 **Cluster:** cluster/record-asserts-an-unchecked-completion
 **Date:** 2026-09-27
 **Fix:** c991f226 (patch-id f0bd8c00dafbb5ece2e7e98a445af9f9d7f9559a)

@@ -29,7 +29,7 @@ and the data suggests a fourth nobody proposed.
 
 One `mode=ro` connection, one deferred read transaction, one frozen `max_id`,
 following the precedent of the
-[2026-09-18 baseline](2026-09-18-deep-agent-observation-baseline.md). Every
+[[2026-09-18-deep-agent-observation-baseline|2026-09-18 baseline]]. Every
 aggregate is calibrated against direct SQL over the same cutoff; all five
 calibration booleans returned true.
 

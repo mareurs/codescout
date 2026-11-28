@@ -14,7 +14,7 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): three emi
 
 **Spec:** [`../specs/2026-09-02-retrieval-engine-coordination-design.md`](../specs/2026-09-02-retrieval-engine-coordination-design.md) — Rollout step 2a, § *Layer 2 — Coordinator: two phases, one of them total*.
 
-**Plan sequence:** [1 — coordinator](2026-09-02-layer-2a-1-coordinator.md) → **2 — emitters (this)** → [3 — wiring and one budget](2026-09-02-layer-2a-3-wiring-and-one-budget.md). **Plan 1 must be complete and committed first** — this plan's emitters have `Emitted` in their signature.
+**Plan sequence:** [[2026-09-02-layer-2a-1-coordinator|1 — coordinator]] → **2 — emitters (this)** → [[2026-09-02-layer-2a-3-wiring-and-one-budget|3 — wiring and one budget]]. **Plan 1 must be complete and committed first** — this plan's emitters have `Emitted` in their signature.
 ## Global Constraints
 
 - **The gate, all four, in this order** — the order is load-bearing and the two test lanes are chained with `;`, **never** `&&`:
@@ -373,7 +373,7 @@ mod tests {
 Run: `cargo test --lib engines::`
 Expected: Plan 1's 5 + these 7 + `registry_order_is_delivery_precedence` + the 6 pre-existing registry tests, all passing.
 
-If `operator_rules_delivers_a_matching_rule_once_then_dedups` reports 0 blocks, OP-3 has been retired or its `Serves:` changed — read `docs/trackers/operator-rules.md`, pick a live `triggered` rule and its selector, and update the test's comment to name the rule you used. Do not delete the assertion.
+If `operator_rules_delivers_a_matching_rule_once_then_dedups` reports 0 blocks, [[operator-rules:OP-3]] has been retired or its `Serves:` changed — read `docs/trackers/operator-rules.md`, pick a live `triggered` rule and its selector, and update the test's comment to name the rule you used. Do not delete the assertion.
 
 - [ ] **Step 7: Confirm the emitters are not yet reachable from production**
 

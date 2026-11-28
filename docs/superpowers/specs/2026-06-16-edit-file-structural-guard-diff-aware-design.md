@@ -56,7 +56,7 @@ Two non-obvious facts about the current guard (confirmed by reading the code
 - Genuine structural rewrites stay blocked:
   - **rename** — the def line differs between old and new, so the keyword is on a
     changed line;
-  - **new-symbol introduction (BUG-050)** — a new def line in `new_string` is, by
+  - **new-symbol introduction ([[todo-tool-misbehaviors:BUG-050]])** — a new def line in `new_string` is, by
     definition, an *added* line absent from `old_string`.
 - **Relaxation-only.** The change can only *allow* edits the current guard blocks; it
   never blocks an edit the current guard allows.
@@ -104,7 +104,7 @@ early returns, the multi-line gate, the error message, and the hint.
   identical to today.
 - **Comment skipping** stays (the extracted predicate carries it).
 - **`def_keywords_for_lang`** is untouched.
-- **BUG-050** protection holds: a new symbol in `new_string` is an added line → still blocked.
+- **[[todo-tool-misbehaviors:BUG-050]]** protection holds: a new symbol in `new_string` is an added line → still blocked.
 - **Rename detection** holds: a changed def line appears in both `lines_only_in(old,new)`
   and `lines_only_in(new,old)` → still blocked.
 - **`is_structural_edit` (line 239)** calls `guard_structural_rewrite`, so the
@@ -135,7 +135,7 @@ separately if it becomes a real friction.
    `new` = `…val …()\n\n            fun coveredFlat`. Assert `guard_structural_rewrite(...).is_ok()`.
 2. **Rename still blocked.** `old` = `fun foo() {\n  body\n}`, `new` = `fun bar() {\n  body\n}`
    (multi-line). Assert `Err` and that the reported keyword is `fun `.
-3. **BUG-050 still blocked.** `old` = `anchorA\nanchorB`, `new` = `anchorA\nfun newFn() {}\nanchorB`
+3. **[[todo-tool-misbehaviors:BUG-050]] still blocked.** `old` = `anchorA\nanchorB`, `new` = `anchorA\nfun newFn() {}\nanchorB`
    (new symbol introduced in `new_string`). Assert `Err`.
 4. **Comment-before-fun now allowed.** `old` = `val x\n    fun foo`, `new` = `val x\n    // helper\n    fun foo`.
    Assert `Ok` (the only added line is the comment; the `fun` line is unchanged).

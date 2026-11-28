@@ -90,3 +90,10 @@ The commit is an ancestor of `origin/experiments`. Also relevant: `4bc4b0960`, p
 
 - `src/tools/run_command/attribution.rs`, `src/tools/run_command/tests.rs`.
 - Bug `20927ccfe293c34e` and duplicate `87cfa556ce471ef7`.
+
+## Events
+
+### note — 2026-11-10T21:59:58Z — codex:01a15ca9-f939-7603-acb5-01c6b02f68e2
+<!-- event {"id":"01M73QK6WF9KZVT8SG90VPHM34","kind":"note","created_at_ms":1794347998095,"author":"codex:01a15ca9-f939-7603-acb5-01c6b02f68e2","parent":"01M6KHJ37VDDZ7YWZNYGNQC0R6"} -->
+
+> 2026-11-10: cf66 Task1 gate @bg_0000012c reports a_red_naming_many_dirty_files_carries_a_bounded_wip_authors FAILED. Current cf66 source still uses handle_successful_output with real history, not the documented experiments no_history fix. Same research-branch symptom; current child-timeout causation not directly traced. No Rust edit or reopening fixed-main status. Final gates FMT0/CLIPPY0/LEAN0/DEFAULT101/PYTHON_LIGHT0. Evidence: /home/marius/.codex/worktrees/cf66/codescout/.superpowers/sdd/2026-11-10-campaign-integration/task1-gate.log

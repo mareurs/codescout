@@ -125,7 +125,7 @@ That omission mattered twice over:
   `docs/issues/archive/2026-08-21-selfcite-is-file-grain-so-intra-ledger-entry-edges-never-materialize.md`.
   The two-options survey read as exhaustive and was not.
 
-This is the R-95 shape: a deferral rationale is written at the moment someone decides to
+This is the [[reconnaissance-patterns:R-95]] shape: a deferral rationale is written at the moment someone decides to
 stop, so nothing in it argues the work is cheaper than the decision to stop implies.
 
 ### The estimate, replaced by a measurement

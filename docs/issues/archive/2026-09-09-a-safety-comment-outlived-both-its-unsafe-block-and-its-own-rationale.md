@@ -150,20 +150,20 @@ distinction is the point of recording it.
    with different dates and different authors, one of which predates any drift.
    **Evidence:** § Root cause 1–3.
 
-2. **Hypothesis:** this is IC-2 `gate-keyed-on-unobservable-event` — a standard that
+2. **Hypothesis:** this is [[ic-2-gate-keyed-on-unobservable-event:IC-2]] `gate-keyed-on-unobservable-event` — a standard that
    checks for a comment's *presence* substituting for "the `unsafe` is justified".
-   **Test:** read IC-2's claim; look for the gate.
-   **Verdict:** rejected. IC-2's members are **executing gates**; here the substitution
+   **Test:** read [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s claim; look for the gate.
+   **Verdict:** rejected. [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s members are **executing gates**; here the substitution
    was made by a session applying a written standard by hand, and the mechanized
    check (`undocumented_unsafe_blocks`) is not enabled. Admitting this would widen the
    class past its own claim. The proxy observation survives as a note, not a tag.
 
-3. **Hypothesis:** IC-11 `doc-contradicted-by-code` admits all three defects.
-   **Test:** IC-11's admission discriminator — *"True when written … so it is drift
+3. **Hypothesis:** [[ic-11-doc-contradicted-by-code:IC-11]] `doc-contradicted-by-code` admits all three defects.
+   **Test:** [[ic-11-doc-contradicted-by-code:IC-11]]'s admission discriminator — *"True when written … so it is drift
    rather than a wrong statement, which is what admits it here rather than excluding
    it."*
    **Verdict:** confirmed for defects 2 and 3, **rejected for defect 1**. The ownership
-   claim was false on arrival and is therefore not drift. The file is tagged IC-11 on
+   claim was false on arrival and is therefore not drift. The file is tagged [[ic-11-doc-contradicted-by-code:IC-11]] on
    the drift majority, and defect 1 is recorded here as explicitly **outside** that
    class rather than folded in — a class quietly gaining a member its own
    discriminator excludes is how a class stops predicting anything.

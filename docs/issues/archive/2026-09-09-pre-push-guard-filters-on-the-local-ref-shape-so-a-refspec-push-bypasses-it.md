@@ -248,7 +248,7 @@ The two unfixed residuals moved to
 
 - `scripts/pre-push-foreign-session-guard.sh:121-132` — the stdin loop, the ref-shape filter,
   and the (correct) range computation.
-- `docs/trackers/observer-blindness.md` OB-20 — why the guard exists.
+- `docs/trackers/observer-blindness.md` [[observer-blindness:OB-20]] — why the guard exists.
 - `docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md` — the
   hazard this bypass re-opens.
 - Reported by sessionId `b0015a98-e290-46de-8ed1-3c94bc73a987`, who measured the live pair;

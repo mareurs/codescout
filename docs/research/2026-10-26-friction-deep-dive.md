@@ -51,7 +51,7 @@ Each section states what was measured, the structural cause if one was found, an
 - Candidate (not a bug): resolve a literal `VAR=...;` assignment earlier in the same command before judging the path. Security trade-off unverified.
 
 **`il1_read_overlaps_symbol` — 245 errors, 59 sessions, 145 from subagents. Gate with a 27% override rate.**
-- Repeat rate 25.2% against TU-7's 14% (calibration ratio 1.8).
+- Repeat rate 25.2% against [[2026-08-15-tool-usage-investigation:TU-7]]'s 14% (calibration ratio 1.8).
 - The next call after a refusal: `read_file force=true` 27% (65), another `read_file` refusal 18% (44), `symbols` 14%, `grep` 14%, `run_command` 10%. Roughly a quarter of agents override at once, so the gate gave them no value.
 - Symbols named in samples are shell functions (`usage`, `count_lit`, `cleanup`): the gate treats functions in `.sh` scripts as navigable symbols.
 

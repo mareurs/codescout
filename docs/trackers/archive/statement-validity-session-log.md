@@ -891,7 +891,7 @@ question *"is this consistent with its sibling?"*, which answers **yes**:
 - the missing preview meant neighbours packed at full section length; **26% of anchors were
   short-served**, and `reconnaissance-patterns:R-3` served 3 of 25;
 - the missing ordering meant selection was lexicographic, so the two neighbours that survived
-  came from one ledger and the breadth that made R-3 load-bearing was invisible;
+  came from one ledger and the breadth that made [[reconnaissance-patterns:R-3]] load-bearing was invisible;
 - the reserve I *did* copy was itself untested here — disabling it left all 19 context tests
   green (`W-3`'s exact shape, third instance this session).
 
@@ -945,7 +945,7 @@ the premise. Neither had been opened.
 gets checked, because nobody trusts their memory of someone else's contract. *"The server
 knows X"* is a claim about code the author owns, so it gets **recalled instead of looked
 up** — and it arrives in the grammar of an implementation detail rather than of an
-assumption. This is `reconnaissance-patterns:R-95` with the sign inverted: R-95's rationales
+assumption. This is `reconnaissance-patterns:R-95` with the sign inverted: [[reconnaissance-patterns:R-95]]'s rationales
 run *inflated* because they justify stopping, and nobody drafts an estimate that makes the
 work sound easier at the moment they decide to stop. This one runs *deflated*, because it
 justifies building.
@@ -1183,7 +1183,7 @@ project is active, which memories exist, and whether the index is built.
    user-authored after onboarding, so it is plausibly trusted, but that is an ASSUMPTION:
    the evals measured CLAUDE.md and MCP server instructions, not this.
 4. Re-measure `CLIENT_INSTRUCTIONS_CHAR_LIMIT`. It was measured once, on one client build,
-   on 2026-08-16. If the real cliff has moved the arithmetic changes — but per R-89 that
+   on 2026-08-16. If the real cliff has moved the arithmetic changes — but per [[reconnaissance-patterns:R-89]] that
    is a probe to run, not a hope to budget against.
 5. **Move `## Project Status` off the `instructions` channel entirely.** This is not a new
    idea and this entry should not have presented four options as if it were the first look
@@ -1195,7 +1195,7 @@ project is active, which memories exist, and whether the index is built.
 
 **A SCOUTING MISS, recorded because the process failure is the reusable part.** That bug
 file is this constraint's canonical account: it carries the 2048 measurement's provenance
-(BL-9), the `Substitutable`/`UserAuthored`/`Anchor` tier design, the standing reproduction,
+([[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]), the `Substitutable`/`UserAuthored`/`Anchor` tier design, the standing reproduction,
 and option 5. It was found only AFTER the work, by reading `git log` for an unrelated
 reason. The activation bootstrap guide prescribes
 `artifact(action="find", kind="bug", filter={"status": {"in": ["open", "investigating"]}})`
@@ -1256,7 +1256,7 @@ final 40 characters", it returned 40 clean ruler chars — is consistent: it rep
 final 40 of the RULER, which is what the question named. The 2048 figure does not rest on
 any of this; the contiguous ruler was built to avoid the question, and it stands alone.
 
-**This falsifies a premise BL-9's design rests on, and it is worth someone re-reading.**
+**This falsifies a premise [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]'s design rests on, and it is worth someone re-reading.**
 Both `fit_dynamic_block`'s doc comment and bug `e3437bd1ec116dec` justify producer-side
 trimming with *"the client cuts from the tail at a fixed char count, mid-token, and says
 nothing — so anything not fitted here vanishes silently"*. On this client build it does
@@ -1427,7 +1427,7 @@ worse than no note.
 budget, and the exchange would have published the assertion into the cluster
 ledger.
 
-**Severity:** med. **Status:** promoted-to-bug-tracker — handed off to `test-escape-hardening:I-9` (§ *I-9 — Standing detector for stale-after-move citations*, `docs/trackers/archive/test-escape-hardening.md`), which owns the mechanism half (2026-11-24).
+**Severity:** med. **Status:** promoted-to-bug-tracker — handed off to `test-escape-hardening:I-9` (§ *[[test-escape-hardening:I-9]] — Standing detector for stale-after-move citations*, `docs/trackers/archive/test-escape-hardening.md`), which owns the mechanism half (2026-11-24).
 
 *Status before the 2026-11-24 sweep:* open — filed by the peer as
 `test-escape-hardening:I-9`, which owns the mechanism half.

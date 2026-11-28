@@ -119,7 +119,7 @@ let cc_session_id = env.cc_session_id.clone()          // CLAUDE_CODE_SESSION_ID
 Retention is 30 days, and any prior analysis that grouped by `cc_session_id` over
 a window with concurrent sessions inherited the same defect — including
 per-session counts, "sessions affected" figures, and any friction rate expressed
-per session. The tool-usage investigation tracker (TU-N) and CAP-1's own
+per session. The tool-usage investigation tracker (TU-N) and [[capability-proposals:CAP-1]]'s own
 substrate check both lean on this column.
 
 ## Hypotheses tried
@@ -190,10 +190,10 @@ Nothing. The fix (`06498ed2`) is landed and verified; this file is archived.
   (`src/usage/mod.rs`) writes a decoy id into the shared per-project file and asserts the
   id passed by the server wins. It discriminates: it fails against the old file-reading
   implementation.
-- **Historical rows** (was item 2) — **relocated to CAP-4** in
+- **Historical rows** (was item 2) — **relocated to [[capability-proposals:CAP-4]]** in
   `docs/trackers/capability-proposals.md`, which is the surface that consumes the column.
   Rows written before `06498ed2` under concurrent-session windows are mis-attributed and
-  cannot be repaired — the correct id was never written — so CAP-4 now states the cutoff
+  cannot be repaired — the correct id was never written — so [[capability-proposals:CAP-4]] now states the cutoff
   and warns that any window reaching back past that commit under-reports. Moving it was the
   point: nothing re-reads `archive/`.
 
@@ -208,4 +208,4 @@ for a commit that will never exist.
 - `src/server.rs:228-247` — the env-preferring resolution and the comment naming the collision
 - `docs/issues/archive/2026-06-14-get-guide-reinjects-on-mcp-restart.md`
 - memory `claude-code-mcp-env`
-- `docs/trackers/capability-proposals.md` CAP-1 — its substrate check reads this column
+- `docs/trackers/capability-proposals.md` [[capability-proposals:CAP-1]] — its substrate check reads this column

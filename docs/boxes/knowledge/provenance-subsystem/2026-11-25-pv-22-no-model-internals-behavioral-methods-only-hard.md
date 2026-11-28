@@ -9,7 +9,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**Old id:** PV-22
+**Old id:** [[provenance-subsystem-recovered-entries:PV-22]]
 **Type:** hazard
 **Status:** carried
 **Priority:** med

@@ -168,7 +168,7 @@ Schema fixes carried in the rewrite, each already filed as a bug on 2026-09-02:
 - `include_observations`, `include_archived`, `limit`, `offset` described and labelled.
 - `patch`'s opening rewritten to the contract since `60df0d76`: top-level scalars are lifted
   into `patch` and reported under `corrections`; an update that changes nothing is refused.
-- The merge rule is stated once, on `merge` (hamsa A-27: per-field restatement was measured
+- The merge rule is stated once, on `merge` (hamsa [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]]: per-field restatement was measured
   inert).
 
 Description: names all 17 actions, under the 1,800-char cap now expressed as

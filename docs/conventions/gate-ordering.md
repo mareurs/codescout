@@ -12,7 +12,7 @@ tags:
 
 # Gate ordering — why the four commands run in that order
 
-Read-only verification uses `./scripts/gate.sh --check` without identity. Authored mode resolves a harness-neutral root context; an unavailable context reports a blocked formatter and still runs all other lanes under the lease. Default remains last after earlier failures. Options, numeric outcomes and evidence limits are in [harness-neutral-session-context.md](harness-neutral-session-context.md).
+Read-only verification uses `./scripts/gate.sh --check` without identity. Authored mode resolves a harness-neutral root context; an unavailable context reports a blocked formatter and still runs all other lanes under the lease. Default remains last after earlier failures. Options, numeric outcomes and evidence limits are in [[harness-neutral-session-context]].
 
 **Audience:** anyone about to change the pre-commit gate, shorten it, reorder it, or argue that one
 of its commands is redundant. The gate itself lives in [`CLAUDE.md`](../../CLAUDE.md) §
@@ -287,7 +287,7 @@ The consequence is that a new file is invisible to those guards until it is trac
 
 **The rule for the author of a new file.** Stage the file by explicit path before the gate run you will cite as evidence. `git add -N <file>` is enough to make `git ls-files` list it. Checked 2026-11-09 in a scratch repository: `git ls-files src` did not list an untracked file, and listed it after `git add -N`. That check did not run the guards themselves.
 
-**The price.** A staged file is visible in the shared index, so a peer's gate reads it too, and a red guard on your file is then red for them as well. Stage a new file only when you are ready for that, and name it in the commit by pathspec as [the commit sequence](shared-checkout-commit-sequence.md) says.
+**The price.** A staged file is visible in the shared index, so a peer's gate reads it too, and a red guard on your file is then red for them as well. Stage a new file only when you are ready for that, and name it in the commit by pathspec as [[shared-checkout-commit-sequence|the commit sequence]] says.
 
 **What this does not do.** It does not change the selector. Reading untracked files (`--others`) would remove the protection the selector gives.
 

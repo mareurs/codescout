@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** update_entry's entry-param guard only fires when fields is absent — send both and `entry` is silently dropped again
 **Status:** done-archived
 **Phase:** 3
-**Bug:** d082f963f57bd76b
+**Bug:** [[2026-08-16-update-entry-drops-entry-silently-when-fields-is-also-present]]
 **Next:** Fixed and archived. Verified live with the byte-identical both-present call from the bug's Symptom section: now refused, was a success envelope discarding entry's payload
 
 ### BL-27 — update_entry's entry-param guard only fires when fields is absent

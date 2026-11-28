@@ -108,7 +108,7 @@ for a *pipeline*.
 
 ### Why the sibling bug did not cover this
 
-`docs/issues/archive/2026-08-28-memory-write-has-no-shrink-guard.md` (CM-6, fixed
+`docs/issues/archive/2026-08-28-memory-write-has-no-shrink-guard.md` ([[resume-cross-machine-catalog-restore:CM-6]], fixed
 `5b7b82cc`) ported this same guard to `memory(write)`. Both guards share the
 byte-ratio predicate, so both share this blind spot — the port was faithful,
 and faithful to the gap.
@@ -206,7 +206,7 @@ codescout artifact update <id> --body @/tmp/body.md
 ```
 
 This is what `docs/issues/archive/2026-08-28-duplicate-frontmatter-block-in-hamsa-log.md`
-(CM-8) did, and why it was safe: its new body was an `awk` line-drop taken from
+([[resume-cross-machine-catalog-restore:CM-8]]) did, and why it was safe: its new body was an `awk` line-drop taken from
 the **file**, never from `.body`.
 
 If a `get` response must be used, check `body_meta.line_count` against
@@ -226,6 +226,6 @@ N/A — fixed and verified. Gate green on `45a88531`: `cargo fmt`, `cargo clippy
 - `src/librarian/tools/get.rs:16,72-85` — `SOFT_CAP_LINES`, `apply_soft_cap`
 - `src/librarian/tools/get.rs:1170-1177` — the test pinning capped-under-`--full`
 - `src/librarian/tools/update.rs:565-580` — the byte-only shrink guard
-- `src/memory/mod.rs` — `shrink_check`, same predicate (CM-6)
-- `docs/trackers/archive/resume-cross-machine-catalog-restore.md` — CM-5, the write that hit this
+- `src/memory/mod.rs` — `shrink_check`, same predicate ([[resume-cross-machine-catalog-restore:CM-6]])
+- `docs/trackers/archive/resume-cross-machine-catalog-restore.md` — [[resume-cross-machine-catalog-restore:CM-5]], the write that hit this
 - `get_guide("progressive-disclosure")` — the ≳9 KB round-trip guidance this sits beside

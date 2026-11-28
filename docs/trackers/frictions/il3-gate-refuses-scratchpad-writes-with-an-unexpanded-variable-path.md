@@ -10,7 +10,7 @@ tags:
 
 # Evidence — the `il3` gate refuses scratchpad writes with an unexpanded `$VAR` path
 
-Ledger entry: FR-15 in [2026-11-10-the-il3-gate-refuses-scratchpad-writes-with-an-unexpanded.md](../../boxes/quality/frictions/2026-11-10-the-il3-gate-refuses-scratchpad-writes-with-an-unexpanded.md). Window: 2026-10-13 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `runcommand` miner; the count was re-checked by the lead (96).
+Ledger entry: [[2026-11-10-the-il3-gate-refuses-scratchpad-writes-with-an-unexpanded:FR-15]] in [[2026-11-10-the-il3-gate-refuses-scratchpad-writes-with-an-unexpanded]]. Window: 2026-10-13 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `runcommand` miner; the count was re-checked by the lead (96).
 
 ## Scale
 

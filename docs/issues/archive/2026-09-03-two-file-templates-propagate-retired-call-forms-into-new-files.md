@@ -205,7 +205,7 @@ picking the same shape a fourth time. If structural, the actual work is classify
 out-of-scope files into record vs instruction surface — needed once either way.
 
 **Catalog note:** the `cluster/` tag is in frontmatter, which for a *new* file is the catalog's
-source — the classifier reads it on first index, as it does `kind: bug`. This is not the BL-48
+source — the classifier reads it on first index, as it does `kind: bug`. This is not the [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]
 hazard, which concerns editing a file that already has a row. **Verified landed** — row
 `192b99619018ed2c`, returned by
 `doc(action="find", filter={"tags": {"contains": "cluster/selector-narrower-than-its-population"}})`

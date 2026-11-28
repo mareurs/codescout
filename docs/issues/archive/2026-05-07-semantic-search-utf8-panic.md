@@ -61,5 +61,5 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-053** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-053]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
 - Audit suggestion in original entry: scan other `[..N]` usages in formatter code paths.

@@ -24,7 +24,7 @@ severity: low
 "suspicious range" guard error: the LSP returned a single-line range for the symbol
 while the AST knew the true extent. The guard (correctly) refused to edit, but the
 tool is unusable for that symbol — the workaround is a manual `edit_file`, which the
-companion hooks then warn about (BUG-027 risk).
+companion hooks then warn about ([[2026-03-to-2026-04-tool-misbehaviors:BUG-027]] risk).
 
 ## Resolution (2026-07-13) — repair instead of refuse
 
@@ -38,7 +38,7 @@ companion hooks then warn about (BUG-027 risk).
 **Still standing:** hypothesis #2 from the original filing — foreign-workspace / detached-file degraded rust-analyzer state. Not reproducible without the original llm-proxy conditions.
 
 ### Root cause of the *failure mode* (what was actually fixed)
-The suspicious-range guard (`validate_symbol_range`) **refused** the edit. That refusal was self-defeating: its own hint said *"Try edit_file for this symbol"* — and `edit_file` on a definition body is flagged by the companion hooks as **BUG-027** (LSP range-corruption risk). The "safe" refusal therefore steered callers to the *more dangerous* path, while leaving `edit_code` unusable for the symbol.
+The suspicious-range guard (`validate_symbol_range`) **refused** the edit. That refusal was self-defeating: its own hint said *"Try edit_file for this symbol"* — and `edit_file` on a definition body is flagged by the companion hooks as **[[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]** (LSP range-corruption risk). The "safe" refusal therefore steered callers to the *more dangerous* path, while leaving `edit_code` unusable for the symbol.
 
 ### Fix
 New `repair_symbol_range()` + `RangeRepair` in `src/symbol/query.rs`. On the **edit** path only (`fetch_validated_symbol`), once `validate_symbol_position` has confirmed the symbol's **start** is correct, a too-small `end_line` is a *truncated* range (not staleness — retrying cannot fix it). We then widen `end_line` to the tree-sitter AST extent, which is authoritative for the file **as it exists on disk** (tree-sitter re-parses; the LSP index may lag).
@@ -120,7 +120,7 @@ N/A — no fix yet.
 ## Workarounds
 `edit_file` with exact old/new strings on the method body (used successfully on
 2026-07-07); or restructure the edit as smaller string replacements. Note the
-companion hook flags `edit_file` on definition bodies (BUG-027 LSP range corruption
+companion hook flags `edit_file` on definition bodies ([[2026-03-to-2026-04-tool-misbehaviors:BUG-027]] LSP range corruption
 risk) — keep such edits minimal.
 
 ## Resume
@@ -133,4 +133,4 @@ sibling functions; then `edit_code(action="replace")` on it. Check whether
 ## References
 - Session `9175beae-a3ed-482a-8a76-06b6f40406ea` (2026-07-07), llm-proxy served-model work.
 - Related guard text: "suspicious range" in edit_code implementation.
-- Companion hook cross-ref: BUG-027 (edit_file on definition bodies).
+- Companion hook cross-ref: [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]] (edit_file on definition bodies).

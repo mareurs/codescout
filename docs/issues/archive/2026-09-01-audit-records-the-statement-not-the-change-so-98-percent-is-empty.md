@@ -19,13 +19,13 @@ anyway. Measured on the live catalog over a **1.74-hour** window: **27,505 of 27
 (98.5%)** are `commits` updates whose payload is exactly `{}`. They carry no forensic
 information, and they dilute `seq` — whose gaps the design names as the tamper signal.
 
-This was flagged as deferred "Minor 5" in the T-1 final review and left unfiled; the number
-below is the first measurement of it, taken while scoping T-7 (committed shards).
+This was flagged as deferred "Minor 5" in the [[codex-pilot-checks-2026-10-13:T-1]] final review and left unfiled; the number
+below is the first measurement of it, taken while scoping [[codex-pilot-checks-2026-10-13:T-7]] (committed shards).
 
 ## Symptom (Effect)
 No error. `librarian(action="audit_log")` with no filter returns `commits/update/{}` rows
 almost exclusively, so the default view of the trail is noise. `table_total` reads 27,914
-where the informative population is ~409. For T-7 the same rows would be exported into a
+where the informative population is ~409. For [[codex-pilot-checks-2026-10-13:T-7]] the same rows would be exported into a
 git-committed shard at roughly **380k rows/day**.
 
 ## Reproduction
@@ -38,7 +38,7 @@ sqlite3 -readonly ~/.local/share/librarian/catalog.db \
 adds another full sweep of the `commits` table.
 
 ## Environment
-codescout `experiments` @ `33fb28c9`; audit trail landed at `10972335` (T-1).
+codescout `experiments` @ `33fb28c9`; audit trail landed at `10972335` ([[codex-pilot-checks-2026-10-13:T-1]]).
 
 ## Root cause
 `CREATE TRIGGER audit_{name}_update AFTER UPDATE ON "{name}" BEGIN … END` is unconditional.
@@ -68,7 +68,7 @@ should move it rather than re-file it.
 | `artifact_link` update | 18 | 900 |
 
 Of the 147 `artifact` updates, **107** carry exactly `{updated_at, file_mtime, file_sha256}`
-— the reindex-churn key set the T-1 spec already names. So after suppressing no-ops and
+— the reindex-churn key set the [[codex-pilot-checks-2026-10-13:T-1]] spec already names. So after suppressing no-ops and
 churn, the informative population over that window is **~279 rows**, or 1.0%.
 
 ## Hypotheses tried
@@ -127,5 +127,5 @@ in the Evidence table should fall to the count of genuine commit-metadata change
 ## References
 - `src/librarian/catalog/audit.rs` — `install_in_txn`, `update_diff_expr`
 - `docs/superpowers/specs/2026-09-01-catalog-audit-trail-design.md` § Phase 1 Capture
-- `docs/trackers/system-retrospective-improvements.md` T-7 (this blocks the shard export)
+- `docs/trackers/system-retrospective-improvements.md` [[codex-pilot-checks-2026-10-13:T-7]] (this blocks the shard export)
 - Sibling volume bug: `docs/issues/archive/2026-09-01-audit-growth-concentrates-in-augmentation-params-health-blind-to-bytes.md`

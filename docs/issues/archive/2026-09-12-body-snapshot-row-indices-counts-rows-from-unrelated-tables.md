@@ -57,17 +57,17 @@ all 76. The other **11 lines** sit at lines 2020–2279, inside two-column prose
 
 | id | snapshot row | unrelated row |
 |---|---|---|
-| BL-1 | 45 | 2197 |
-| BL-2 | 46 | 2229 |
-| BL-20 | 66 | 2198 |
-| BL-21 | 67 | 2199 |
-| BL-22 | 68 | 2200 |
-| BL-26 | 72 | 2201 |
-| BL-27 | 73 | 2202 |
-| BL-31 | 77 | 2230 |
-| BL-33 | 79 | 2279 |
-| BL-42 | 84 | 2020 |
-| BL-43 | 86 | 2021 |
+| [[2026-11-26-bl-1-json-path-add-a-segment-wildcard-arm-so-the-overflow:BL-1]] | 45 | 2197 |
+| [[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] | 46 | 2229 |
+| [[2026-11-26-bl-20-params-merge-patch-wipes-entry-arrays-wholesale:BL-20]] | 66 | 2198 |
+| [[2026-11-26-bl-21-edit-file-s-replace-all-and-batch-paths-write-managed:BL-21]] | 67 | 2199 |
+| [[2026-11-26-bl-22-reindex-re-keys-moved-artifacts-and-cascade-deletes:BL-22]] | 68 | 2200 |
+| [[2026-11-26-bl-26-get-guide-librarian-runtime-said-a-move-preserves-the:BL-26]] | 72 | 2201 |
+| [[2026-11-26-bl-27-update-entry-s-entry-param-guard-only-fires-when:BL-27]] | 73 | 2202 |
+| [[2026-11-26-bl-31-grep-cap-grouped-s-file-diversity-round-robin-is:BL-31]] | 77 | 2230 |
+| [[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]] | 79 | 2279 |
+| [[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]] | 84 | 2020 |
+| [[2026-11-26-bl-43-complete-bl-41-s-coverage-an-undeclared-undefined:BL-43]] | 86 | 2021 |
 
 Because the result is a `BTreeSet`, the duplicates collapse and coverage reads 76/76.
 Delete any of those 11 rows from the snapshot block and `snapshot_missing` stays empty.
@@ -290,5 +290,5 @@ move is its own act with its own checklist — not a tail of the fix.
 
 - `docs/issues/archive/2026-08-28-body-keeps-snapshot-counts-headings-as-a-table.md` —
   the previous narrowing of this same input.
-- `docs/trackers/open-issue-work-queue.md` § BL-29.
+- `docs/trackers/open-issue-work-queue.md` § [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]].
 - `CLAUDE.md` § *Parsers Over a Namespace — owe an escape and a disambiguator*.

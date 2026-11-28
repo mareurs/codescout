@@ -328,7 +328,7 @@ showing that would refuse `docs/RELEASE.md` and the whole documentation set.
 
 - `src/util/librarian_guard.rs:31-45` — `is_librarian_artifact`
 - `docs/issues/archive/2026-08-16-edit-file-replace-all-bypasses-the-librarian-guard.md` — the coverage measurement this reframes
-- `docs/trackers/tool-usage-patterns.md` § T-22 — the session observation that surfaced it
+- `docs/trackers/tool-usage-patterns.md` § [[2026-11-25-t-22-a-gate-that-approves-the-tool-name-is-not-a-gate-on-the:T-22]] — the session observation that surfaced it
 
 ## Fix provenance
 

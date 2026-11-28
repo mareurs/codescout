@@ -14,7 +14,7 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): coordinat
 
 **Spec:** [`../specs/2026-09-02-retrieval-engine-coordination-design.md`](../specs/2026-09-02-retrieval-engine-coordination-design.md) — Rollout step 2a, § *Layer 2 — Coordinator: two phases, one of them total*.
 
-**Plan sequence:** **1 — coordinator (this)** → [2 — emitters](2026-09-02-layer-2a-2-emitters.md) → [3 — wiring and one budget](2026-09-02-layer-2a-3-wiring-and-one-budget.md)
+**Plan sequence:** **1 — coordinator (this)** → [[2026-09-02-layer-2a-2-emitters|2 — emitters]] → [[2026-09-02-layer-2a-3-wiring-and-one-budget|3 — wiring and one budget]]
 ## Global Constraints
 
 - **The gate, all four, in this order** — the order is load-bearing and the two test lanes are chained with `;`, **never** `&&`:

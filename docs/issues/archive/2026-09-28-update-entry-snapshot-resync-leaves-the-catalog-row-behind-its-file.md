@@ -23,7 +23,7 @@ Observed 2026-09-28 on `docs/trackers/review-catches.md` (artifact `3fc46942aafb
 1. `librarian(action="reindex")`. Afterwards the catalog row and the file both hash to `5531994b33f8`.
 2. `doc(action="update_entry", id="3fc46942aafb886e", entry_collection="catches", entry_id="RC-2", fields={"promoted_to": "<value> [repro-probe]"})` returned `row_resynced: true`.
 3. `librarian(action="doctor")` then reported, for this artifact only: `row_behind_file` — *catalog holds 5531994b33f8 but the file hashes to 4d5acb0d278b*.
-4. Reverting RC-2's field re-rendered the row back, and the file hashed to `5531994b33f8` again.
+4. Reverting [[2026-11-25-rc-2-a-verbatim-quote-was-treated-as-locating-the-claim:RC-2]]'s field re-rendered the row back, and the file hashed to `5531994b33f8` again.
 
 The same state had followed 54 `update_entry` calls earlier the same day (catalog `a43d697b8d84`, file `5531994b33f8`).
 

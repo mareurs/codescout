@@ -184,7 +184,7 @@ audited as part of this fix.
 is literal — the function answers *"does this ledger have unpushed commits"* and
 on two of three platforms always answered no.
 
-**A second IC-14 instance filed by one session in one day**, after
+**A second [[ic-14-guard-narrower-than-its-name:IC-14]] instance filed by one session in one day**, after
 `42769b490e11f106`. Stated because it is either a coincidence or a signal, and
 the reader should get to decide: both were a **fallback arm swallowing a case it
 was not designed for** — there, an unreachable store; here, an uncomparable

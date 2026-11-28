@@ -10,6 +10,7 @@ tags:
 - progressive-disclosure
 - deep-agent
 topic: deep-agent-observation
+expects_augmentation: docs/augmentations/docs-trackers-archive-2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.yaml
 ---
 
 # Handoff — how do we tell whether an elided result was needed?

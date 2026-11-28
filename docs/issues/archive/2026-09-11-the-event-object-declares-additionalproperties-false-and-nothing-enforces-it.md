@@ -128,3 +128,10 @@ caller meets. Then add the attribute and the test.
   than folded in because the mechanism differs — A closes a *guard's* coverage at test time,
   this closes a *runtime* contradiction between schema and code.
 - `docs/trackers/issue-clusters.md` § `IC-15` (`accepted-parameter-silently-dropped`).
+
+## Events
+
+### note — 2026-09-12T07:17:25Z — unknown
+<!-- event {"id":"01M2A7MTEVVZ14STCRZ7Z77NA1","kind":"note","created_at_ms":1789197445595,"author":null} -->
+
+> Reproduction of this bug, run against the bug's own artifact: this event object carries a typo key `athor` (for `author`). The doc schema declares additionalProperties:false on `event`, so a caller has been told in writing that this call fails.

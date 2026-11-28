@@ -473,7 +473,7 @@ long-lived server process is running, which is the very reason the json_path bug
 archive recommends ranking on `codescout_sha`. What actually settled it was the
 **behavioural** check — calling `move` and reading `previous_id` /
 `history_grafted` out of the response. The build had been made from a dirty tree
-containing the fix, seconds before the commit that named it. Filed as BL-24
+containing the fix, seconds before the commit that named it. Filed as [[2026-11-26-bl-24-usage-db-records-a-sha-that-need-not-describe-the:BL-24]]
 (`docs/issues/2026-08-16-usage-db-records-a-sha-that-need-not-describe-the-built-code.md`):
 `build.rs` already computes a dirty flag and `usage.db` never records it.
 
@@ -483,7 +483,7 @@ the measured call, plus whatever the 348 previously-archived bug files and the
 of 1845), so there is nothing to re-point. The bodies are in git; the event logs
 are gone.
 
-**Follow-up, filed separately:** BL-23 — a moved file's frontmatter still asserts
+**Follow-up, filed separately:** [[2026-11-26-bl-23-a-moved-artifact-s-frontmatter-still-asserts-its-pre:BL-23]] — a moved file's frontmatter still asserts
 its pre-move id
 (`docs/issues/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md`).
 
@@ -496,9 +496,9 @@ SHA is the master SHA — no second SHA to record.
 - `src/librarian/tools/mv.rs:15-106` — `move`, which preserves the id
 - `get_guide("tracker-conventions")` § Bug files — the archive flow this breaks
 - `get_guide("librarian")` § Archiving / Moving Trackers — states `move` is "the safe path"
-- `docs/issues/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md` — BL-20
-- `docs/issues/2026-08-16-edit-file-replace-all-bypasses-the-librarian-guard.md` — BL-21
-- `docs/trackers/open-issue-work-queue.md` — BL-22
+- `docs/issues/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md` — [[2026-11-26-bl-20-params-merge-patch-wipes-entry-arrays-wholesale:BL-20]]
+- `docs/issues/2026-08-16-edit-file-replace-all-bypasses-the-librarian-guard.md` — [[2026-11-26-bl-21-edit-file-s-replace-all-and-batch-paths-write-managed:BL-21]]
+- `docs/trackers/open-issue-work-queue.md` — [[2026-11-26-bl-22-reindex-re-keys-moved-artifacts-and-cascade-deletes:BL-22]]
 
 ## Fix provenance
 

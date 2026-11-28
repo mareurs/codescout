@@ -270,7 +270,7 @@ lands verbatim under `**Got:**` in the report.
 |---|---|---|
 | H1 — Zero SILENT_WRONG | All silent-wrong → fail | The whole point |
 | H2 — Zero HUNG | 30 s ceiling per case | BUG-048/049 class |
-| H3 — Zero PANIC | `catch_unwind` empty | BUG-053 class |
+| H3 — Zero PANIC | `catch_unwind` empty | [[todo-tool-misbehaviors:BUG-053]] class |
 | H4 — Every CLEAN_ERROR is `NoResult`-expected | Case rationale must justify | Catches regressions where a tool that *used* to resolve now errors out |
 | H5 — Verdict file committed | One `*-nav-eval-round-N.md` per run | History of regressions is load-bearing |
 

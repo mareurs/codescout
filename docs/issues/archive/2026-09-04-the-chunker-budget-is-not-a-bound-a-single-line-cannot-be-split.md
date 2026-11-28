@@ -188,8 +188,8 @@ a time by whoever next hit the failure.
 1. **The population is 7, not 3 — and this file predicted it.** § *Evidence* listed six
    cluster files over 8 KB and said the other three were *"on the same trajectory, and
    nothing reports the distance to it."* All six now fail, plus `IC-13`. Three of the
-   original chunks also grew 1.5–2.2 KB since filing (IC-18 24,382→25,859; IC-2
-   16,451→18,432; IC-11 15,390→17,595). **`IC-17` is byte-identical at 10,468 and now
+   original chunks also grew 1.5–2.2 KB since filing ([[ic-18-selector-narrower-than-its-population:IC-18]] 24,382→25,859; [[ic-2-gate-keyed-on-unobservable-event:IC-2]]
+   16,451→18,432; [[ic-11-doc-contradicted-by-code:IC-11]] 15,390→17,595). **`IC-17` is byte-identical at 10,468 and now
    fails anyway**, so growth alone does not explain 3→7 — see correction 2.
 2. **The binding limit is `n_ctx = 2048`, not the 4096 physical batch, and Hypothesis 3
    is wrong about which failures it would address.** This file only ever observed HTTP 500
@@ -200,7 +200,7 @@ a time by whoever next hit the failure.
    message names a remedy that is not the fix — and it is the remedy this file recorded,
    on the server's authority.
 3. **The mechanism is exact rather than statistical.** All 7 failures are `chunk_ix = 2`,
-   `entry_part = 2` of N, with `start_line == end_line`. IC-18's parts 1 and 3–7 are
+   `entry_part = 2` of N, with `start_line == end_line`. [[ic-18-selector-narrower-than-its-population:IC-18]]'s parts 1 and 3–7 are
    205–1889 bytes; part 2 is 25,859 and is one line. So it is not "chunks that happen to
    be large" but *always the part the splitter dumps the unbreakable line into*, which is
    a sharper statement of this file's own 68-of-68 finding.
@@ -209,7 +209,7 @@ a time by whoever next hit the failure.
 
 `embed_artifact` reaches the embedder through `embed_query` — the **query** seam — for
 stored content, and the librarian's constructor path lands on `QueryPrefix::Derive`, the
-state ET-9 D1 rules out. Every artifact vector on a CodeRankEmbed deployment therefore
+state [[resume-embedding-transport-stages-1-3:ET-9]] D1 rules out. Every artifact vector on a CodeRankEmbed deployment therefore
 carries the query prefix.
 `docs/issues/2026-09-04-librarian-embeds-stored-artifacts-through-the-query-seam.md`.
 

@@ -25,11 +25,11 @@ topic: rule-tell-detection
 
 ## The prior that constrains this, and why this is not a duplicate of it
 
-`prompt-hamsa-audit-log` A-10 (2026-07-05) measured adherence at distance and found **no decay** across turn-count (~20), token-volume (~24k of input bulk) and context-position (mid-context, primacy-free): xbulk F 2/2 V 2/2, xmid F 2/2. Its recorded conclusion is that the lever is **discoverability, not re-injection**.
+`prompt-hamsa-audit-log` [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] (2026-07-05) measured adherence at distance and found **no decay** across turn-count (~20), token-volume (~24k of input bulk) and context-position (mid-context, primacy-free): xbulk F 2/2 V 2/2, xmid F 2/2. Its recorded conclusion is that the lever is **discoverability, not re-injection**.
 
-A-10 tested *"one clean, unambiguous rule"* — a **directive** whose trigger is syntactically self-evident (am I writing a code block?) and whose compliance is a mechanical token. Every case in `rule-tell-detection` (`d8ea32b5e46c326c`) is a **recognition** failure instead: the author did not notice that the sentence being written instantiated the rule. `CLAUDE.md` § *Observer Blindness* records the same thing independently — *"every one was committed by an author actively writing about that class."*
+[[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] tested *"one clean, unambiguous rule"* — a **directive** whose trigger is syntactically self-evident (am I writing a code block?) and whose compliance is a mechanical token. Every case in `rule-tell-detection` (`d8ea32b5e46c326c`) is a **recognition** failure instead: the author did not notice that the sentence being written instantiated the rule. `CLAUDE.md` § *Observer Blindness* records the same thing independently — *"every one was committed by an author actively writing about that class."*
 
-So A-10 predicts **arm 1a shows no effect**. If it does show one, A-10's null does not generalise to this rule class, which is itself a result worth the run.
+So [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] predicts **arm 1a shows no effect**. If it does show one, [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]]'s null does not generalise to this rule class, which is itself a result worth the run.
 
 ## Arms
 
@@ -58,7 +58,7 @@ Arm 2 is not optional. If arm 2 performs as well as 1b, the mechanism is the **i
 
 If the partition lands as predicted, the **predictor** is validated too, and a future rule can be classified by reading its shape rather than by spending 40 samples on it. If it lands scrambled, the predictor is dead and four expensive facts remain.
 
-This table is **inspection, N=0**. It is derived from A-10's rule shape against this corpus's rule shape and nothing has been run.
+This table is **inspection, N=0**. It is derived from [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]]'s rule shape against this corpus's rule shape and nothing has been run.
 
 ## Sample size and stopping rules — fixed now
 
@@ -92,7 +92,7 @@ The worked example shows why this is not a global truncation rule: the *proximat
 - **The replay mechanism exists and is the intended one.** `prompt-engineering:src/prompt_tdd/adapters/claude_code.py` `ClaudeCodeRegistry/_run_history_turns` replays a multi-turn conversation in ONE persisted session — turn 1 opens it via `--output-format json` to capture `session_id`, turns 2..N `--resume` in the same `work_dir`, assertions target the final turn. Its docstring states the purpose verbatim: *"this is how long-horizon adherence (does a rule given early survive to turn N) becomes measurable."* The model **is** pinned per turn (`cmd.extend(["--model", self._session.model])`).
 - **The pin goes in `claude_code.session.model`, never `defaults.model`.** OP-17's dead-key trap is closed as of 2026-08-26 — `defaults.model` is now *rejected at load* rather than silently ignored — but the live location is the session block, not the one the pinning lesson points at.
 - **Bind by arm and observable, never by turn index.** `--resume` logs stray empty and duplicate user turns (`codescout:A-10`: an 18-turn design recorded 11+ user events). Sending turns in order is reliable; *reading back from the transcript where the injection landed* is not. Arm 3 is what establishes arrival.
-- **A per-turn timeout is fatal to the whole replay.** `_run_history_turns` wraps each turn in `subprocess.run(..., timeout=self._session.timeout)`, and a single expiry returns an `EvaluationResult` carrying `error` — the remaining turns never run. A resumed session re-reads the whole prefix each turn (which is why the adapter keeps the *last* turn's usage rather than summing it), so at 400–500k the per-turn wall clock grows with turn index. A-10 hit the 300 s cap at ~24k on heavy-output cells; this regime is roughly 20× that volume, and is the residue A-10 explicitly left untested.
+- **A per-turn timeout is fatal to the whole replay.** `_run_history_turns` wraps each turn in `subprocess.run(..., timeout=self._session.timeout)`, and a single expiry returns an `EvaluationResult` carrying `error` — the remaining turns never run. A resumed session re-reads the whole prefix each turn (which is why the adapter keeps the *last* turn's usage rather than summing it), so at 400–500k the per-turn wall clock grows with turn index. [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] hit the 300 s cap at ~24k on heavy-output cells; this regime is roughly 20× that volume, and is the residue [[2026-11-25-a-10-channel-is-inert-over-distance-too-a-once-fetched:A-10]] explicitly left untested.
 
 **Scoring the blind corpus — the judge is not a dispatched fork.**
 
@@ -105,8 +105,8 @@ The worked example shows why this is not a global truncation rule: the *proximat
 
 - **OP-15.** A scenario errors only if *every* run errors. Three timeouts in ten deduct 0.30 from that arm's rate, **indistinguishable from three genuine failures**, with no error count printed. The long-context arm is the most timeout-prone — it would read as *"the rule decayed."*
 - **OP-11.** A spend-limited subscription returns the refusal as the response; every arm scores a clean `0/N` and the table reads as a tie. Tells: wall-clock in seconds, `distinct == 1`.
-- **OP-6 / OP-16.** The cost cap short-circuits mid-arm and returns a real-looking partial rate; it resets between arms, so the suite total is unguarded.
-- **OP-4 residual.** Response text is not persisted unless the checker writes it. Without it you cannot tell a violation from a compaction artifact — the one distinction this experiment lives on.
+- **[[operator-rules:OP-6]] / OP-16.** The cost cap short-circuits mid-arm and returns a real-looking partial rate; it resets between arms, so the suite total is unguarded.
+- **[[operator-rules:OP-4]] residual.** Response text is not persisted unless the checker writes it. Without it you cannot tell a violation from a compaction artifact — the one distinction this experiment lives on.
 
 ## What this cannot establish
 

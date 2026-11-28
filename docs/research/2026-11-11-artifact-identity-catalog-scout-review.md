@@ -9,7 +9,7 @@ tags:
   - plan-b
 ---
 
-> Written on 2026-11-11 by an independent reviewing agent, given the [scout report](2026-11-11-artifact-identity-catalog-scout.md), the spec and the code, and no conclusions of the controller. The controller re-checked three of its corrections in the code (a third guard signal, four guard call sites, `reindex_cli` is test-only). The remaining findings are reported, not re-run. The findings and their status are recorded in the artifact identity session log (F-11, W-6).
+> Written on 2026-11-11 by an independent reviewing agent, given the [[2026-11-11-artifact-identity-catalog-scout|scout report]], the spec and the code, and no conclusions of the controller. The controller re-checked three of its corrections in the code (a third guard signal, four guard call sites, `reindex_cli` is test-only). The remaining findings are reported, not re-run. The findings and their status are recorded in the artifact identity session log (F-11, W-6).
 
 # Review of plan-b-scout.md (independent, read-only)
 

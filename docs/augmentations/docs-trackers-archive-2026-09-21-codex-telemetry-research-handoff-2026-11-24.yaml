@@ -1,0 +1,3 @@
+schema_version: 1
+prompt: Codex-authored research handoff for synchronization with a parallel agent. Preserve dated measurements, provenance and unknowns. Do not automatically rewrite the research or promote proposals into verified findings. Append peer comparisons and explicit decisions only when supported by new evidence; link peer artifacts when supplied. This handoff does not authorize implementation and is not a new friction ledger.
+owner: docs/trackers/archive/2026-09-21-codex-telemetry-research-handoff-2026-11-24.md

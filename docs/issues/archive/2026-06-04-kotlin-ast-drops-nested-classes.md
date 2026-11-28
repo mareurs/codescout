@@ -71,7 +71,7 @@ Downstream chain (`src/tools/symbol/edit_code.rs::do_insert`):
 `fetch_validated_symbol` resolves `sym` from the **LSP** (`document_symbols`, which DOES nest) →
 `editing_end_line_strict(&sym)` → `ast_confirmed_end_line` → `extract_symbols_from_source` →
 `extract_kotlin_symbols` (missing the nested sym) → `find_ast_end_line_in` finds 0 candidates →
-`None` → `do_insert` refuses (the BUG-051 anti-corruption guard, working as designed; the bad
+`None` → `do_insert` refuses (the [[todo-tool-misbehaviors:BUG-051]] anti-corruption guard, working as designed; the bad
 input is the empty AST). The misleading "AST parse failed" text is from that guard.
 
 The top-level `class_declaration` arm in `extract_kotlin_symbols` extracts correctly (builds the
@@ -99,7 +99,7 @@ SymbolInfo, recurses `class_body` via `extract_kotlin_class_members`); the sibli
 - **Kotlin** — added `extract_kotlin_type_decl(node, …)`; routed both the top-level arms of `extract_kotlin_symbols` and the nested arm of `extract_kotlin_class_members` through it. The nested arm previously called `extract_kotlin_symbols(child)` on the *declaration* node (a container-expecting fn) → it matched no declaration children and **dropped** the nested type entirely.
 - **Java (twin, confirmed during audit)** — added `extract_java_type_decl(node, …)`; the nested arm of `extract_java_class_members` previously called `extract_java_symbols(body)` on the **parent** body, re-scanning it once per nested type → **duplicated** every nested type (N nested → each ×N). The duplicates then tripped `find_ast_end_line_in`'s ambiguity guard (`matches.len() > 1 → None`), same `edit_code` symptom via a different mechanism. Now extracts the `child` node exactly once.
 
-The `do_insert` "AST parse failed" hint is unchanged — the BUG-051 refusal guard is correct; the bad input was the empty/duplicated AST. Softening that hint (when the LSP found a symbol the AST didn't) is a noted follow-up.
+The `do_insert` "AST parse failed" hint is unchanged — the [[todo-tool-misbehaviors:BUG-051]] refusal guard is correct; the bad input was the empty/duplicated AST. Softening that hint (when the LSP found a symbol the AST didn't) is a noted follow-up.
 
 **Verification (2026-06-04):** the 3 tests below; `cargo clippy --all-targets -- -D warnings` clean; full lib suite green (2637 pass, 0 fail); release rebuilt. Live `edit_code`-on-nested confirmation needs a `/mcp` restart to load the new binary.
 ## Tests added

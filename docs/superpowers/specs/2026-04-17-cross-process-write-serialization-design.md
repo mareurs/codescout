@@ -5,7 +5,7 @@
 
 ## Problem
 
-Multiple codescout MCP server instances running against the same project (e.g., two Claude Code sessions in different terminal windows on the same repo) can race on writes. Each instance holds its own `Arc<Mutex>`, which only protects writes within that process. Two instances calling `replace_symbol` or `edit_file` on the same file at nearly the same time can produce torn writes, lost updates, or — combined with the rmcp 0.1.5 cancellation race documented as **BUG-021** — crash the server.
+Multiple codescout MCP server instances running against the same project (e.g., two Claude Code sessions in different terminal windows on the same repo) can race on writes. Each instance holds its own `Arc<Mutex>`, which only protects writes within that process. Two instances calling `replace_symbol` or `edit_file` on the same file at nearly the same time can produce torn writes, lost updates, or — combined with the rmcp 0.1.5 cancellation race documented as **[[todo-tool-misbehaviors:BUG-021]]** — crash the server.
 
 Writes originating inside a single stdio session already serialize correctly via the existing in-process guard and the LLM's sequential tool calls. The gap is cross-process.
 

@@ -59,5 +59,5 @@ Sequence writes. If a multi-file change must be transactional, batch via `edit_f
 If MCP / rmcp ever ships transactional write semantics, reopen this file: revisit the partial-state mode and decide whether to wire codescout's write tools to the new primitive. Concrete next action: monitor rmcp's release notes for "transaction" / "write barrier" keywords. Current status as of 2026-05-17 is no such proposal exists. If parallel-write violations start recurring in practice (i.e. tracked occurrences in tool-usage-patterns.md), promote the rule to a `codescout-companion` PreToolUse hook that blocks parallel write batches.
 ## References
 
-- Originally tracked as **BUG-021** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-021]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
 - Crash-mode fix: rmcp 1.2.0 cancellation-race fix.

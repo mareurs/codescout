@@ -84,16 +84,16 @@ the ids its body line-anchors. Buckets partition the corpus, so they reconcile:
 | missing | rows | tracker |
 |---|---|---|
 | **54** | 68 | `provenance-subsystem.md` — 79% of its rows exist only in the catalog |
-| 9 | 23 | `prompt-hamsa-audit-log.md` — A-15 … A-23 |
+| 9 | 23 | `prompt-hamsa-audit-log.md` — [[2026-11-25-a-15-same-repo-subagents-never-learn-project-memories-exist:A-15]] … [[2026-11-25-a-23-the-r-n-ledger-is-seven-laws-restated-both-predictions:A-23]] |
 | 3 | 6 | `innovaplan-export-tracker.md` |
 
 **The consequence worth naming.** `grep 'A-2[0-3]'` on `prompt-hamsa-audit-log.md`
 returns **zero matches** — not a heading, not a table row, not even prose. Yet:
 
-- the machine's `CLAUDE.md` cites **A-21** as the measurement behind the Conclude
+- the machine's `CLAUDE.md` cites **[[2026-11-25-a-21-the-active-ingredient-is-an-unconditional-imperative:A-21]]** as the measurement behind the Conclude
   Last iron rule (*"13.3% → 73.3% verify-before-assert under planted-belief
-  traps; ledger A-21"*), and
-- **A-22** is cited by R-90 in `docs/trackers/reconnaissance-patterns.md`.
+  traps; ledger [[2026-11-25-a-21-the-active-ingredient-is-an-unconditional-imperative:A-21]]"*), and
+- **[[2026-11-25-a-22-p1-held-on-a-cold-session-probe-against-the-shipped:A-22]]** is cited by [[reconnaissance-patterns:R-90]] in `docs/trackers/reconnaissance-patterns.md`.
 
 Both citations currently resolve only against
 `~/.local/share/librarian/catalog.db` — machine-local, git-ignored, and one of
@@ -159,7 +159,7 @@ state. A stale snapshot is a stale backup.
 ### Third instance, same day — `update_entry`, and a worse sub-shape
 
 2026-08-16, ~5h after this file was opened, on `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`
-(`9869d2de2e0f77ff`). Two `update_entry` calls flipped GF-5 and GF-8:
+(`9869d2de2e0f77ff`). Two `update_entry` calls flipped [[2026-08-16-iron-law-gate-firing-audit:GF-5]] and [[2026-08-16-iron-law-gate-firing-audit:GF-8]]:
 
 ```
 artifact(update_entry, entry_id="GF-8", fields={...})
@@ -261,7 +261,7 @@ distinguish that case from a prose-only tracker.
 
 ### Option 2 (re-render on write) — still open, and still the real fix
 
-Overlaps BL-30; scope them together.
+Overlaps [[2026-11-26-bl-30-friction-adding-one-tracker-entry-costs-four:BL-30]]; scope them together.
 ## Tests added
 
 Eleven, in `99aaf83f`.
@@ -333,9 +333,9 @@ the two passes below **no tracker on this machine is currently drifted**.
 ### Closed since filing
 
 - `prompt-hamsa-audit-log.md` — reconciled in `6ff00eee`, 11 rows → 23,
-  regenerated mechanically from params. A-21 (cited by `CLAUDE.md` for the
-  Conclude Last iron rule) and A-22 (cited by R-90) now resolve in git. That
-  pass also caught A-2 rendering `pending measurement` while params said
+  regenerated mechanically from params. [[2026-11-25-a-21-the-active-ingredient-is-an-unconditional-imperative:A-21]] (cited by `CLAUDE.md` for the
+  Conclude Last iron rule) and [[2026-11-25-a-22-p1-held-on-a-cold-session-probe-against-the-shipped:A-22]] (cited by [[reconnaissance-patterns:R-90]]) now resolve in git. That
+  pass also caught [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]] rendering `pending measurement` while params said
   MEASURED / HELD / CLOSED — the `update_entry` sub-shape, live, weeks stale.
 - `provenance-subsystem.md` — **not drifted. It was a false positive**, and
   fixing the gate is `0dbfd0ee`. That tracker is params-canonical by design; its
@@ -351,7 +351,7 @@ the two passes below **no tracker on this machine is currently drifted**.
 ### Remaining
 
 1. **Option 4** — create-time, for artifacts born with entries invisible to git.
-2. **Option 2** — re-render on write. The real fix; overlaps BL-30, scope together.
+2. **Option 2** — re-render on write. The real fix; overlaps [[2026-11-26-bl-30-friction-adding-one-tracker-entry-costs-four:BL-30]], scope together.
 
 Do not re-derive the gate. `render_template` is **not** the signal (it means the
 opposite); mere presence of an anchored id is **not** the signal either (that was

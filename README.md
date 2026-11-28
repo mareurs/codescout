@@ -154,7 +154,7 @@ cargo run --release --bin sync_project -- . codescout
 codescout's design is informed by research on compound error in multi-agent
 systems — failure rates of 41–87% in production pipelines. This drove the
 choice of single-session skill-based workflows over agent orchestration chains.
-[Read the analysis →](docs/research/multi-agent-context-loss.md)
+[[multi-agent-context-loss|Read the analysis →]]
 
 ## Guidance that agents actually follow
 
@@ -165,7 +165,7 @@ follow, and resist the content a tool surfaces. The short version: authority fra
 provenance* buy everything. Trust attaches to what the server computes
 (symbols, git state, freshness keys), never to a marker the content carries about
 itself — because anything in a file body is forgeable by whoever wrote the file.
-[Read the findings →](docs/research/2026-07-03-mcp-guidance-findings.md)
+[[2026-07-03-mcp-guidance-findings|Read the findings →]]
 ## Kotlin & Rust LSP multiplexers
 
 Kotlin and Rust LSPs are expensive to boot and allow only one process per
@@ -197,7 +197,7 @@ or be removed without notice.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). PRs from Claude Code are welcome.
+See [[contributing]]. PRs from Claude Code are welcome.
 
 ## License
 

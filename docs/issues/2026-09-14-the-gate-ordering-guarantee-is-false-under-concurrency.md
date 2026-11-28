@@ -45,7 +45,7 @@ binary the last writer left. `--no-default-features` switches the librarian off,
 `doc` subcommand.
 
 **It reads as a feature-gating regression in whatever the reader just committed** — which is the
-IC-12 shape: the standard diagnostic reports the lie as truth rather than as an outage.
+[[ic-12-transient-shared-state-lies-to-readers:IC-12]] shape: the standard diagnostic reports the lie as truth rather than as an outage.
 
 ## Reproduction
 

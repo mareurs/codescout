@@ -34,7 +34,7 @@ further down, holds its blind spots. Read it before you quote a number.
 | Is the semantic index complete? | `index(action="verify")` |
 | What did a past session cost or do? | the `claude-traces` and `analyze-usage` skills |
 | How fast are the derived-index readers, and how many cold checkouts fit in one umbrella call? | `CODESCOUT_MEASURE_REPO=<scratch clone> cargo test --release --lib measure_reader_timings -- --ignored` (see *Built-in `librarian` scans*) |
-| Can a background-job result wake Codex or Copilot after idle? | [Dated live-host and synthetic-provider measurements](research/2026-10-29-background-wake-codex-copilot.md), with historical source snapshots and their limits |
+| Can a background-job result wake Codex or Copilot after idle? | [[2026-10-29-background-wake-codex-copilot\|Dated live-host and synthetic-provider measurements]], with historical source snapshots and their limits |
 
 A gate change has its own order of work: `docs/conventions/changing-an-enforcement-gate.md`.
 

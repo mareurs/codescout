@@ -75,7 +75,7 @@ a command list, and it is half the gate. The quoted repro is two segments joined
 on the list at all.
 
 Of the three commands in this bug's title, only `wc` was ever blocked, and it came off the
-list on 2026-08-16 (GF-3, `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`) with
+list on 2026-08-16 ([[2026-08-16-iron-law-gate-firing-audit:GF-3]], `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`) with
 the reasoning this bug argued for: it returns a measurement *of* the content, and
 codescout ships no tool that returns a line count, so the refusal named an alternative
 that does not exist.
@@ -122,7 +122,7 @@ shows going wrong.
 Both outcomes landed, a day apart and by different routes.
 
 **A — carve out read-only metadata: already shipped, 2026-08-16.** `wc` was removed from
-`SOURCE_ACCESS_COMMANDS` under GF-3. `ls`, `stat`, `du` and `file` needed no carve-out;
+`SOURCE_ACCESS_COMMANDS` under [[2026-08-16-iron-law-gate-firing-audit:GF-3]]. `ls`, `stat`, `du` and `file` needed no carve-out;
 they were never on the list. Nothing in this bug was actioned to make that happen, and
 nothing closed this file when it did — the fix arrived from a gate-firing audit that was
 not reading this queue.

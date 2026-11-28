@@ -65,7 +65,7 @@ this gap is documented to skip precisely this class.
 mishandled YAML quoting. That fix works — `id: '7e49…'` is now correctly guarded, as
 demonstrated above. This is a **distinct and larger class**: not a mis-parsed id, but no
 id at all. The earlier fix was validated against the corpus that produced it (files that
-*had* ids, quoted) and did not reach the adjacent case (files with none). Kin R-97.
+*had* ids, quoted) and did not reach the adjacent case (files with none). Kin [[reconnaissance-patterns:R-97]].
 
 ## Fix options
 
@@ -219,7 +219,7 @@ In `src/util/librarian_guard.rs` (commit `f4db4e9c`, **experiments**):
   guarded: ()`.
 - `every_yaml_form_of_entry_prefix_is_recognised` — scalar, quoted scalar, inline flow,
   block sequence. Protection must not depend on which writer last emitted the file — the
-  same reasoning as BL-33's quoted-id fix.
+  same reasoning as [[2026-11-26-bl-33-the-librarian-guard-keys-on-yaml-quoting-leaving:BL-33]]'s quoted-id fix.
 - `entry_prefix_outside_frontmatter_declares_nothing` — a doc that *discusses*
   `entry_prefix` in prose owns no namespace; otherwise every convention doc in `docs/`
   becomes a ledger.

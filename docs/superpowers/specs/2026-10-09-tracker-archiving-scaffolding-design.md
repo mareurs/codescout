@@ -186,7 +186,7 @@ The scout inspected entry_sections, citation resolve and entry-edge attribution,
 The existing gate exits before testing in this Codex session because CLAUDE_CODE_SESSION_ID is unset. This draft does not claim tests passed. Resolve the execution environment before implementing and validating the scaffolding.
 
 Two existing documentation conflicts are tracked in:
-- [Taxonomy destination conflict](../../issues/2026-10-08-taxonomy-archive-cadence-conflicts-with-ratified-policy.md)
-- [Retirement compaction conflict](../../issues/archive/2026-10-08-tracker-hygiene-compaction-drops-citable-entry-headings.md)
+- [[2026-10-08-taxonomy-archive-cadence-conflicts-with-ratified-policy|Taxonomy destination conflict]]
+- [[2026-10-08-tracker-hygiene-compaction-drops-citable-entry-headings|Retirement compaction conflict]]
 
-[Work-stream reconnaissance log](../../trackers/archive/tracker-archiving-session-log.md).
+[[tracker-archiving-session-log|Work-stream reconnaissance log]].

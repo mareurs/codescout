@@ -10,7 +10,7 @@ tags:
 
 # Frictions — healthy gates
 
-This tracker lists the gates that the friction ledger ([the frictions ledger](../../boxes/quality/frictions/readme.md)) judges healthy, so nobody re-litigates them. This file has no entry prefix, so you can edit it directly. Add a row when a re-measurement judges another gate.
+This tracker lists the gates that the friction ledger ([[quality-frictions|the frictions ledger]]) judges healthy, so nobody re-litigates them. This file has no entry prefix, so you can edit it directly. Add a row when a re-measurement judges another gate.
 
 These gates fire often and the agent recovers on the next call. Do not rank them by count (`2026-08-15-tool-usage-investigation:TU-7`). Counts are from `usage.db`, 2026-10-12 to 2026-11-10 UTC, re-counted where marked in the entry's detail file.
 

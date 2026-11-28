@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, `std::fs`, the existing `util::fs::atomic_write` (exclusive staging file, mode kept, setuid and setgid dropped, staging file removed on failure).
 
-**Spec:** bug `a806db1ec4ea162b` (`docs/issues/2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger.md`) and the identity spec `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md` (v5: committed files are the only store, so a write must not lose a file). Precondition of Plan D (scout `489339eef5f9e93b`, finding D-8; execution state `bf5a4e67591b53e0`, decision I-4).
+**Spec:** bug `a806db1ec4ea162b` (`docs/issues/2026-11-13-write-catalogued-file-truncates-in-place-so-a-failed-write-loses-the-ledger.md`) and the identity spec `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md` (v5: committed files are the only store, so a write must not lose a file). Precondition of Plan D (scout `489339eef5f9e93b`, finding D-8; execution state `bf5a4e67591b53e0`, decision [[test-escape-hardening:I-4]]).
 
 ## Global Constraints
 

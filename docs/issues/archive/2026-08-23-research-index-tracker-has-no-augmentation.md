@@ -123,7 +123,7 @@ presuppose an augmentation that E-1 shows is absent.
 
 `head -12` of `docs/research/2026-07-03-mcp-guidance-findings.md` and
 `docs/research/2026-07-02-lite-vs-hybrid-benchmark.md` (2026-08-23): neither file
-opens with the five-key YAML block that § C-7 declares mandatory. So even with an
+opens with the five-key YAML block that § [[research:C-7]] declares mandatory. So even with an
 augmentation attached, a gather pass would find nothing to render for those entries.
 This suggests the augmentation may never have been attached, rather than lost.
 
@@ -195,7 +195,7 @@ same lesson as § Root cause.
 
 What shipped:
 
-- Five-key C-7 frontmatter backfilled onto the 6 files that lacked it. All 15
+- Five-key [[research:C-7]] frontmatter backfilled onto the 6 files that lacked it. All 15
   entry files now verify as `title, date, topic, summary, status`, in order.
   The two `*-brief.md` files are indexed as `topic: research-brief`, because
   C-1 counts a *finding* as research and a brief is a request for one — the
@@ -203,7 +203,7 @@ What shipped:
   step 5 reserves for an explicit user request.
 - An augmentation with `entry_collection: "entries"`, a `params_schema`
   (six required keys, `status` enum, `summary` maxLength 200), and a
-  `render_template` that renders `superseded` entries last per C-6.
+  `render_template` that renders `superseded` entries last per [[research:C-6]].
 - The body now states where the index lives, because the absence of a table in
   this file is what was misread as loss in the first place.
 
@@ -234,7 +234,7 @@ None — bug is filed, not fixed.
 
 ## Workarounds
 
-Save research files by writing them directly with the § C-7 frontmatter (the
+Save research files by writing them directly with the § [[research:C-7]] frontmatter (the
 procedure's steps 1–3), and skip step 4. The body already states that a file saved
 without the refresh is still saved correctly. Discovery still works via
 `artifact(action="find", …)` after a `librarian(action="reindex")`.

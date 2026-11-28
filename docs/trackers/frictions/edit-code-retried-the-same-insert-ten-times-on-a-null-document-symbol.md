@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `edit_code` was retried ten times on a null `documentSymbol`
 
-Ledger entry: FR-12 in [2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol.md](../../boxes/quality/frictions/2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol.md). Window: 2026-10-24 to 2026-11-01 UTC. Corpus: `.codescout/usage.db`. Source: the `editcode_other` miner.
+Ledger entry: [[2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol:FR-12]] in [[2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol]]. Window: 2026-10-24 to 2026-11-01 UTC. Corpus: `.codescout/usage.db`. Source: the `editcode_other` miner.
 
 ## Scale
 
@@ -31,7 +31,7 @@ Row 240585, verbatim: "the language server answered textDocument/documentSymbol 
 - `docs/issues/archive/2026-10-23-documentsymbol-null-window-outlasts-the-5s-cold-budget-because-rust-analyzer-scans-the-nested-worktrees.md` (fixed).
 - `docs/issues/2026-10-31-rust-analyzer-watcher-walks-the-directory-symlinks-in-resident-private-without-end-so-documentsymbol-stays-null.md` (mitigated). Same date window.
 
-The cause is therefore handled. What this entry records is that the advice does not change after repeats. It is FR-5's sibling on the write side.
+The cause is therefore handled. What this entry records is that the advice does not change after repeats. It is [[2026-11-10-symbols-answers-0-matches-as-success-when-the-language:FR-5]]'s sibling on the write side.
 
 ## Idea (hypothesis, not tested)
 

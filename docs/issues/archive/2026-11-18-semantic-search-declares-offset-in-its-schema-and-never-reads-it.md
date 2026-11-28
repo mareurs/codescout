@@ -49,7 +49,7 @@ Linux, Claude Code, server build `f5f6dc19b`, embedder `CodeRankEmbed` over a re
 ## Evidence
 
 - The two calls above, 2026-11-18.
-- `bug-fix-session-log` F-241: how this was found, and why the `limit_note` of the A-014 fix does not mention `offset`.
+- `bug-fix-session-log` [[bug-fix-session-log:F-241]]: how this was found, and why the `limit_note` of the A-014 fix does not mention `offset`.
 
 ## Hypotheses tried
 

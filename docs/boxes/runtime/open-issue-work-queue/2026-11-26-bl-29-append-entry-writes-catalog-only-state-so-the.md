@@ -14,8 +14,8 @@ status_since: 2026-11-26
 **Task:** append_entry writes catalog-only state, so a tracker's committed rendered snapshot silently drifts from its live rows — tool says success, git says clean, row is in neither
 **Status:** done-archived
 **Phase:** 1
-**Bug:** 879b1b18243f20b2
-**Next:** CLOSED — bug 879b1b18243f20b2 is `mitigated` and archived (2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal.md). Row was `partial`; the bug file is authoritative. Four commits on origin per the session that did the work.
+**Bug:** [[2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal]]
+**Next:** CLOSED — bug [[2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal]] is `mitigated` and archived (2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal.md). Row was `partial`; the bug file is authoritative. Four commits on origin per the session that did the work.
 **Status note:** **done-archived** 2026-09-13 — bug `879b1b18243f20b2` is `mitigated` + archived. Prior detail retained: **partial** (`99aaf83f` + `6ff00eee` + `0dbfd0ee`): drift reported at write time and by `doctor`; hamsa reconciled; gate discriminates by **majority coverage** (`body_keeps_snapshot`); **0 trackers adrift**. `a1ca3baa` made the row-splice path reachable on params-backed ledgers at all; option 2 (re-render) now measured **unsafe** — 42 of 76 rows would lose 6,878 characters of hand-written status prose
 
 ### BL-29 — append_entry writes catalog-only state, so the committed snapshot drifts
@@ -61,7 +61,7 @@ the committed snapshot goes stale on every unaccompanied append, which is this e
 verbatim. Declared 2026-09-01, re-declared 2026-09-12.
 **open** — partial: drift is reported at write time and by `doctor`, and no tracker on this machine is adrift.
 
-**The gate HAS majority coverage.** `body_keeps_snapshot` (`src/librarian/catalog/augmentation.rs`) implements it — `claimed.intersection(in_body).count() * 2 > claimed.len()` — shipped in `0dbfd0ee` (2026-08-16), with its input narrowed from `body_claimed_indices` to `body_snapshot_row_indices` on 2026-08-28. The previous wording of this line, *"the gate still needs majority coverage"*, described what the gate **requires** and reads as an outstanding requirement. It is the exact sentence `40c53197` transcribed into the conditional BL-74 withdrew, so it is **replaced rather than re-worded**: leaving it in place leaves the generator, and the next reader re-transcribes it identically.
+**The gate HAS majority coverage.** `body_keeps_snapshot` (`src/librarian/catalog/augmentation.rs`) implements it — `claimed.intersection(in_body).count() * 2 > claimed.len()` — shipped in `0dbfd0ee` (2026-08-16), with its input narrowed from `body_claimed_indices` to `body_snapshot_row_indices` on 2026-08-28. The previous wording of this line, *"the gate still needs majority coverage"*, described what the gate **requires** and reads as an outstanding requirement. It is the exact sentence `40c53197` transcribed into the conditional [[2026-11-26-bl-74-bl-29-s-validity-condition-names-an-event-no-reader:BL-74]] withdrew, so it is **replaced rather than re-worded**: leaving it in place leaves the generator, and the next reader re-transcribes it identically.
 
 #### What `a1ca3baa` discharged, and what is still owed
 
@@ -83,7 +83,7 @@ Measured 2026-09-12 against tree `408709ea`. Params figures are from the catalog
 
 The Task column diverges as well but costs far less — 39 of 76 rows differ, 303 characters lost — so the damage is concentrated in Status, where **48 rows carry no `status_note` field at all** for the body's text to live in. This row's own cells were reconciled on 2026-09-12 as a worked demonstration: `update_entry` set `status_note`, which returned `snapshot_stale` naming this very row, and the body was then brought to match.
 
-Worst single row is BL-44 at 2,038 → 7 characters (`dropped`); BL-29's own row goes from four clauses and three commit citations to `partial`. **So for the Status column the canonical store is currently the BODY, and params is 6,878 characters behind — the drift runs opposite to this entry's claim.** Re-rendering today would execute the BL-42 data-loss class (body-only content with no params field to hold it) deliberately, on 42 rows.
+Worst single row is [[2026-11-26-bl-44-a-params-row-can-drift-out-of-sync-with-its-body:BL-44]] at 2,038 → 7 characters (`dropped`); BL-29's own row goes from four clauses and three commit citations to `partial`. **So for the Status column the canonical store is currently the BODY, and params is 6,878 characters behind — the drift runs opposite to this entry's claim.** Re-rendering today would execute the [[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]] data-loss class (body-only content with no params field to hold it) deliberately, on 42 rows.
 
 **Sequencing that follows.** Option 2 needs a backfill first — every rendered cell into `status_note`, verified by a render-and-diff reaching zero differing rows — before any re-render is wired. That backfill is precisely the wholesale-params-write hazard `CLAUDE.md` names, so it goes through `update_entry` per row, never a rebuilt array.
 

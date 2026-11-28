@@ -13,7 +13,7 @@ status_since: 2026-11-26
 **Task:** guide topics are atomic nodes in an unmodelled graph — also `GG-7`, sequenced there; do not fix from here
 **Status:** open
 **Status note:** open (cross-ref)
-**Bug:** 7579b32b1cd2362f
+**Bug:** [[2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63]]
 **Phase:** 3
 
 ### BL-53 — Guide topics are atomic nodes in an unmodelled graph
@@ -24,6 +24,6 @@ status_since: 2026-11-26
 
 `docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`. 63% of the
 guide corpus auto-injected in one session, and three guides cite sections the API cannot serve.
-Also tracked as `resume-get-guide-section-grain-phases-2-3:GG-7`, which sequences it behind GG-1
-and GG-2. Check that queue before starting; this row exists so the bug is not invisible to a
+Also tracked as `resume-get-guide-section-grain-phases-2-3:GG-7`, which sequences it behind [[resume-get-guide-section-grain-phases-2-3:GG-1]]
+and [[resume-get-guide-section-grain-phases-2-3:GG-2]]. Check that queue before starting; this row exists so the bug is not invisible to a
 bug-first triage.

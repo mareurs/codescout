@@ -286,5 +286,5 @@ change (free) and widening the guard at
 
 - `scripts/prepare-commit-msg-session-id.sh:76-85` — the guard and its stated reasoning.
 - `docs/trackers/issue-clusters/IC-14-guard-narrower-than-its-name.md` — the class.
-- `docs/trackers/observer-blindness.md` OB-20 — where the trailer's read-side gap is
+- `docs/trackers/observer-blindness.md` [[observer-blindness:OB-20]] — where the trailer's read-side gap is
   recorded; this bug is the write side and is much smaller.

@@ -1,0 +1,3 @@
+schema_version: 1
+prompt: 'Reflective architecture tracker for a lightweight codescout deep agent integrating timely context delivery and selected autonomous investigations, tests, fixes and multi-step tool use. Preserve user scope: local models or explicitly configured external LLM APIs are valid options. Keep current implementation, existing planned work and proposed extensions distinct. Maintain evidence, alternatives, explicit user decisions, workflow contracts and independent outcome criteria. Do not silently select models, change execution grants, or start implementation when refreshing this design. The body is canonical; retain rejected assumptions and reasons when they affect future decisions.'
+owner: docs/research/2026-09-18-local-semantic-evaluator-design.md

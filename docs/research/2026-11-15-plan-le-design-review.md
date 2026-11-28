@@ -184,7 +184,7 @@ Counts: Critical 2, Important 9, Minor 11.
 - **M-3.** `write_catalogued_file` (util.rs:131-141) is a guarded, atomic, single-file write: symlink, outside-repo and unwritable refusals, then `atomic_write`. It writes no catalog row and no audit row, it is not a delete, and it gives no multi-file atomicity. The design should state the catalog stance: rely on the watcher, reindex, or the derived catalog after the E-flip.
 - **M-4.** Byte-for-byte needs a stated normalisation. `frontmatter::render_body` trims leading and trailing `\n` (frontmatter.rs:245-247). `entry_sections` builds text with `str::lines()` (extract.rs:85-91), which also drops a CRLF `\r`.
 - **M-5.** Dated stems built from `created` can collide repo-wide (with `docs/issues/<date>-<slug>`, or across trackers). `new_entry` is pure and does no uniqueness check. Only the target collection key is checked (design L199). The `key-space` commit hook would catch a collision late; apply should check every entry key against the key space.
-- **M-6.** `closed` = the latest blame date is often a bulk-sweep date (parent HY-35 cause 1). It feeds `cited_target_closed`: `bug-fix-session-log` holds 162 `**Rests on:**`/`**Depends on:**` lines, and `reconnaissance-patterns` holds 49. The result is review noise, not a silent error.
+- **M-6.** `closed` = the latest blame date is often a bulk-sweep date (parent [[tracker-hygiene-log:HY-35]] cause 1). It feeds `cited_target_closed`: `bug-fix-session-log` holds 162 `**Rests on:**`/`**Depends on:**` lines, and `reconnaissance-patterns` holds 49. The result is review noise, not a silent error.
 - **M-7.** Blame in a shallow clone gives every line the boundary date. Refuse when `git rev-parse --is-shallow-repository` is true.
 - **M-8.** On day one, with `stale_after` set, almost every old open record is stale. That is honest, but the flag carries no ranking signal until records are re-confirmed. Say so in the skill.
 - **M-9.** `issue-clusters/IC-*.md` stems are uppercase. `key_of` lowercases them (identity/key.rs:132-135), and the parent D1 example shows `declared-not-wired.md`. The design does not say whether `files` entries keep or rename their stem. A rename is a key change that needs the rewrite.
@@ -202,7 +202,7 @@ Counts: Critical 2, Important 9, Minor 11.
 | 55 with `PREFIX-N` definition headings; 26 without | **verified**: grep `^#{1,6}\s+[A-Z]{1,3}-[0-9]+\s+[—–-]\s+` gives 55 files; 26 listed by `grep -L` |
 | 47 with `**Status:**` lines | **verified**: 47 |
 | 35 with an index-table status column | **not reproduced**: 23 (an exact `Status` header cell), 32 (a cell containing the word `Status`), 43 (case-insensitive, any table line). The method is unstated |
-| `bug-fix-session-log` fixed-verified 119, open 59, mitigated 32 | **close**: index column 121 / 62 / 33 at `02a19eca8` (F-240 landed in `ee19a47ef`). Body lines: 99 / 48 / 28 |
+| `bug-fix-session-log` fixed-verified 119, open 59, mitigated 32 | **close**: index column 121 / 62 / 33 at `02a19eca8` ([[bug-fix-session-log:F-240]] landed in `ee19a47ef`). Body lines: 99 / 48 / 28 |
 | `bug-fix-session-log` 398 records | **close**: 399 definition headings now |
 | `observer-blindness` status in sentences | **verified**: index rows L277-280 ("wrong instrument — …") |
 | 66 legacy archive files | **verified**: 66, all `.md` |

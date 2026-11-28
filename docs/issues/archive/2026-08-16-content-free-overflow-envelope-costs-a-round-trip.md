@@ -136,7 +136,7 @@ straight back as `artifact(get, heading="…")`.
 
 The sequencing constraint this file recorded was honoured: the truncation warning is now an
 **additional line, not a precondition**, and it leads — `truncate_compact` cuts from the tail
-(BL-8), so a correctness signal placed after a long summary can be cut off.
+([[2026-11-26-bl-8-truncate-compact-cuts-from-the-tail-destroying-the:BL-8]]), so a correctness signal placed after a long summary can be cut off.
 
 **The trap in fix 2, worth recording:** `format_compact` *replaces* the generic fallback
 (`unwrap_or_else` in `ToolContext::call_content`). Returning `Some` here would have silently

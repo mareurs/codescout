@@ -300,7 +300,7 @@ All code goes in scripts/measure. Every module is importable by path and exposes
 - [ ] **Step 1: Write the failing tests.**
   - `test_utc_orders_mixed_formats_correctly`: `"2026-09-26 05:22:48"` sorts before `"2026-09-26T05:22:48.812Z"`, which sorts before `"2026-09-26 05:22:49.001"`.
   - `test_an_exact_join_wins_over_a_heuristic_candidate`.
-  - `test_the_operator_rule_marker_parses_to_a_delivery_row`: the fixture is the literal OP-4 block text.
+  - `test_the_operator_rule_marker_parses_to_a_delivery_row`: the fixture is the literal [[operator-rules:OP-4]] block text.
   - `test_every_session_is_in_events_or_in_exclusions`: the completeness check; build over a fixture corpus and assert that events plus excluded sessions equals all sessions.
   - `test_tokens_are_counted_once_per_message_id`: three JSONL lines sharing one `message.id` and usage dict give one `tokens` value, not three.
 - [ ] **Step 2: Run them to verify they fail.**

@@ -17,10 +17,10 @@ status_since: 2026-11-25
 
 ## SRI-9 — Action→schema guard: required params must be advertised
 
-**Why:** `every_action_labelled_schema_key_is_honored_by_that_action` (`src/librarian/tools/artifact.rs:350`) iterates `schema["properties"]` — it checks **schema→action** only. Nothing checks the reverse, which is why SRI-8's defect survived. Sharper: that test's own `required()` helper **hardcodes** `from_id`/`into_id` for `graft` (`artifact.rs:386-389`), so the knowledge that would have caught the bug was written down, out-of-band, inside the test that missed it — § *Two-representations-one-truth* (SRI-6) occurring inside the guard.
+**Why:** `every_action_labelled_schema_key_is_honored_by_that_action` (`src/librarian/tools/artifact.rs:350`) iterates `schema["properties"]` — it checks **schema→action** only. Nothing checks the reverse, which is why [[2026-11-25-sri-8-advertise-graft-s-required-params:SRI-8]]'s defect survived. Sharper: that test's own `required()` helper **hardcodes** `from_id`/`into_id` for `graft` (`artifact.rs:386-389`), so the knowledge that would have caught the bug was written down, out-of-band, inside the test that missed it — § *Two-representations-one-truth* ([[2026-11-25-sri-6-two-representations-one-truth-seams:SRI-6]]) occurring inside the guard.
 
 **Shape:** assert the reverse direction — every required (non-`Option`, no `serde(default)`) field of each action's `Args` appears in `schema["properties"]`. Derive one list from the other rather than maintaining a second hand-written table.
 
 **This is worth MORE because the structural fix is deferred.** `docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md` gates `schemars`-derived schemas on a third instance of *advertised ≠ accepted*. Until that fires, this guard is what **detects** instance 3 rather than waiting for someone to trip over it — CLAUDE.md § *Observer Blindness*'s "check that runs when nobody is worried".
 
-**Acceptance:** written **before** SRI-8 so it goes red on `graft` naturally — that is the deliberate break, earned rather than staged. Then green after SRI-8, with a param deletion re-reddening it.
+**Acceptance:** written **before** [[2026-11-25-sri-8-advertise-graft-s-required-params:SRI-8]] so it goes red on `graft` naturally — that is the deliberate break, earned rather than staged. Then green after [[2026-11-25-sri-8-advertise-graft-s-required-params:SRI-8]], with a param deletion re-reddening it.

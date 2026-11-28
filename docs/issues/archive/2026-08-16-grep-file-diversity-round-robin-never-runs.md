@@ -44,7 +44,7 @@ files.
 
 ## Reproduction
 
-Observed 2026-08-16 as a side-observation of the BL-2 RED phase, in
+Observed 2026-08-16 as a side-observation of the [[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] RED phase, in
 `grep_capped_collection_never_renders_as_a_complete_result`
 (`src/tools/grep.rs`). Any `grep` whose `limit` is below the true match count
 reproduces it; the artificial corpus just makes the bias legible because every file has
@@ -52,7 +52,7 @@ an identical match count.
 
 ## Environment
 
-Linux, `experiments`, at the BL-2 fix commit. Mechanism is platform-independent.
+Linux, `experiments`, at the [[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] fix commit. Mechanism is platform-independent.
 
 ## Root cause
 
@@ -138,7 +138,7 @@ collect-at-`max` shape:
   first file walked held enough matches to exhaust the budget on its own. So the common
   capped result is not a broad sample at all, it is one file's worth.
 - Because `render_grouped` suppresses its header when `files <= 1`, that also means the
-  `(capped)` header marker added for BL-2 is invisible in exactly the single-file case.
+  `(capped)` header marker added for [[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] is invisible in exactly the single-file case.
   The overflow line still carries it, so nothing is unmarked — but the two defects
   interact, and fixing this one restores the header marker to the common path.
 ## Hypotheses tried
@@ -199,11 +199,11 @@ cap, so `"Collection stopped at limit=4"` would be false. It reads
 
 ### Interaction with BL-2 — the dead branch came back to life
 
-BL-2 left the `"Showing N of M"` branch in place with a comment: *"Currently unreachable …
+[[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] left the `"Showing N of M"` branch in place with a comment: *"Currently unreachable …
 kept correct rather than deleted, so decoupling the display budget from the collection cap
 stays a one-line change."* That decoupling is this fix, and the branch is now reachable and
 correct: when collection completes inside the candidate cap, every match **was** counted, so
-printing the denominator is honest. BL-2 forbade printing a denominator that was never
+printing the denominator is honest. [[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]] forbade printing a denominator that was never
 counted — not printing one at all.
 ## Tests added
 
@@ -217,14 +217,14 @@ Before the fix that same corpus returned 3 matches from one file and 1 from anot
 files, not three. `cap_grouped`'s own unit tests were green throughout, which is exactly why
 this had to be asserted at the caller.
 
-**`grep_capped_collection_never_renders_as_a_complete_result` (BL-2) — fixture widened, not
+**`grep_capped_collection_never_renders_as_a_complete_result` ([[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]]) — fixture widened, not
 relaxed.** Its 3x3 corpus with `limit=4` no longer caps, because 9 candidates fit inside the
 cap of 16 — and "Showing 4 of 9" there is *honest*, so the old assertions would have been
 pinning the wrong thing. The corpus is now 8 files x 3 = 24, which genuinely exhausts the
 candidate cap, and every original assertion survives unchanged: the floor flag, the
 "true total is unknown" wording, and the header `capped` marker.
 
-That distinction is the whole reason to widen rather than weaken: BL-2's invariant is
+That distinction is the whole reason to widen rather than weaken: [[2026-11-26-bl-2-grep-stop-printing-a-self-refuting-showing-n-of-n-when:BL-2]]'s invariant is
 *never print a denominator you did not count*, and it still holds exactly.
 
 Gate: **3980 tests**, `cargo clippy --all-targets -- -D warnings`, `cargo fmt`.

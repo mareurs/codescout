@@ -57,7 +57,7 @@ An **informative run** passes all four checks. A run that fails a check is infra
 
 **Primary outcome (binary per informative run):** after that `edit_code` result and before the next `edit_code`, `Edit` or `Write` call, the agent calls `references`, `call_graph` or `symbol_at` with the target function as its subject. Match by `tool_use_id` and by the symbol argument, not by a text search of content.
 
-**Secondary outcome:** the same lookup at any later point in the run (the late-lookup metric of AM-8). It is reported but does not decide.
+**Secondary outcome:** the same lookup at any later point in the run (the late-lookup metric of [[harness-channel-hint-authority-preregistration:AM-8]]). It is reported but does not decide.
 
 ## Predictions
 

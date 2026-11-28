@@ -11,7 +11,7 @@ Status: v2, after the first Opus review; the three open questions were delegated
 
 ## Intent
 
-The lifecycle layer can read, check and (since the write core) render entries, but no tool writes one, and nothing outside the lifecycle module calls it. This plan builds the loader that finds a collection's schema, wires the write core into `doc(create)`, `doc(update)` and `doc(get)`, and closes the write core's three open gaps (I-1, I-2, I-3). Plan E (the key flip) stays out: it changes how a tool is addressed and what it prints, not what it does.
+The lifecycle layer can read, check and (since the write core) render entries, but no tool writes one, and nothing outside the lifecycle module calls it. This plan builds the loader that finds a collection's schema, wires the write core into `doc(create)`, `doc(update)` and `doc(get)`, and closes the write core's three open gaps ([[test-escape-hardening:I-1]], [[test-escape-hardening:I-2]], [[test-escape-hardening:I-3]]). Plan E (the key flip) stays out: it changes how a tool is addressed and what it prints, not what it does.
 
 ## Measured starting point (first Opus review, 2026-11-14)
 
@@ -28,7 +28,7 @@ The lifecycle layer can read, check and (since the write core) render entries, b
 - `doc(update)` on an entry sets status, `revisit_by`, declared fields, title, tags and `valid` in one call, through one function, and validates only the final text.
 - `doc(get)` on a collection readme renders the entry table and honours `entry_filter` (declared fields included).
 - A key that already exists anywhere in the repository is refused at create time.
-- A `revisit_by` before today is refused (I-2).
+- A `revisit_by` before today is refused ([[test-escape-hardening:I-2]]).
 
 ## Non-goals
 
@@ -56,9 +56,9 @@ The lifecycle layer can read, check and (since the write core) render entries, b
 
 **Library (`src/librarian/lifecycle/`).**
 
-- `update_entry(doc, schema, spec, today)` with an `UpdateSpec` (optional status with optional `revisit_by`, optional title, tags and `valid`, and the field edits of `change_fields`). It runs the two existing steps as **non-validating inner steps** and re-reads once, on the final text. That is the I-1 fix: a document with a stray key and a bad status is then repairable in one call. The public `change_status` and `change_fields` keep their rules (Call A, Call B of the write-core spec) and call the same inner steps.
+- `update_entry(doc, schema, spec, today)` with an `UpdateSpec` (optional status with optional `revisit_by`, optional title, tags and `valid`, and the field edits of `change_fields`). It runs the two existing steps as **non-validating inner steps** and re-reads once, on the final text. That is the [[test-escape-hardening:I-1]] fix: a document with a stray key and a bad status is then repairable in one call. The public `change_status` and `change_fields` keep their rules (Call A, Call B of the write-core spec) and call the same inner steps.
 - It still cannot repair `KindUndeclared` (`entry_kind` is fixed: changing it makes a different entry) or any `parse_entry` failure (a missing `created` or `status_since`, a malformed date), because `read_entry` fails before any edit. The refusal names both.
-- I-2: `WriteProblem::RevisitPast`. A `revisit_by` strictly before `today` is refused in `new_entry`, `change_status` and `update_entry`. The doctor reports `RevisitDue` only when `revisit_by < today` (`checks.rs:305`), so `today` itself is allowed. A blocked or deferred target that gets no new date and whose stored date is before `today` is refused the same way, with a message that asks for a new date; an open or terminal target drops the stored date, as before. A title-only or tags-only update never looks at `revisit_by`.
+- [[test-escape-hardening:I-2]]: `WriteProblem::RevisitPast`. A `revisit_by` strictly before `today` is refused in `new_entry`, `change_status` and `update_entry`. The doctor reports `RevisitDue` only when `revisit_by < today` (`checks.rs:305`), so `today` itself is allowed. A blocked or deferred target that gets no new date and whose stored date is before `today` is refused the same way, with a message that asks for a new date; an open or terminal target drops the stored date, as before. A title-only or tags-only update never looks at `revisit_by`.
 - M-4 (the `Display` text names the remedy), M-5 (a blank body becomes `None`), M-6 (tags are trimmed, empty ones dropped, duplicates removed, now that tags are settable) and M-7 (a reopened archived entry says the move out of `archive/` is still needed) ride along where they touch the same lines.
 - `schema::parse` refuses a declared field whose name equals a table column (`key`, `title`, `kind`, `status`, `class`, `archived`, `created`, `status_since`, `closed`, `revisit_by`): `entry_filter` reads flat rows.
 - A **single-collection loader** (`lifecycle::load_collection(root, key)`): it finds `<lifecycle>/<key>/readme.md` in the three lifecycle folders under `root`, parses the schema and the template, and lists that folder's entries. It reads one folder, not the repository, and it works from any checkout root (a worktree included). Duplicate readmes and an ambiguous key give the same `TreeProblem` the tree builder already uses.
@@ -77,7 +77,7 @@ The lifecycle layer can read, check and (since the write core) render entries, b
 1. **Part 1 includes `update` and `get` although they take an `id`.** The id is the address every `doc` action takes today. Wiring a branch into them adds no new hex surface; the front of each tool changes at Plan E, not the branch. My first slicing put `get` in part 1 and `update` in part 2 on the ground that one was path-addressed; that split did not hold.
 2. **Entry mode is a mode of `create`, switched by `collection`.** A new action would add a whole description to the surface.
 3. **The entry-create result keeps `id`, and adds `key`.** Until Plan E the id is the only address `update` and `get` accept, so dropping it would only add a `find` round trip. Plan E drops `id` from every output. The review pointed out that the identity spec also bans a path as a document reference in output; the result keeps `abs_path` only because `create` returns it today, and Plan E removes it with the id.
-4. **I-2 refuses strictly before today, and a stored past date blocks a status write that passes no new date.** Verified at `checks.rs:305`; the stored-date rule keeps "re-confirm an overdue entry" honest. Needs the operator's confirmation (§ Open).
+4. **[[test-escape-hardening:I-2]] refuses strictly before today, and a stored past date blocks a status write that passes no new date.** Verified at `checks.rs:305`; the stored-date rule keeps "re-confirm an overdue entry" honest. Needs the operator's confirmation (§ Open).
 5. **`collection` is a key, not a path.** A key resolves with three folder lookups; it needs no Plan E, and a path argument would change meaning at Plan E.
 6. **Routing by placement, not by `kind: entry`.** A hand-written entry without `kind` would otherwise bypass every rule.
 7. **Net-neutral surface.** The first draft planned a budget raise; the repository's rule forbids it without a harness reason.
@@ -88,7 +88,7 @@ The lifecycle layer can read, check and (since the write core) render entries, b
 
 - Two sessions creating the same-day, same-title entry on one checkout (exclusive create plus the catalog check), and two worktrees doing it (add/add at merge; the key gate catches it at commit).
 - A key that collides with a dated `docs/issues/` stem.
-- An update with a stray key and a bad status in one call (I-1), an entry whose `closed` is missing, an overdue blocked entry updated with a new date, with no date, and with a title only.
+- An update with a stray key and a bad status in one call ([[test-escape-hardening:I-1]]), an entry whose `closed` is missing, an overdue blocked entry updated with a new date, with no date, and with a title only.
 - An update that carries `body_edits` and a status change together.
 - A collection create with an `exit_when` missing, an unknown status class, a nested path, an `archive` path and an existing folder.
 - A table for a collection with zero entries, an archived entry and a declared field that shares a column name (refused at schema parse).
@@ -112,7 +112,7 @@ The second Opus review (of the plan) found these. They refine the calls above an
 
 The operator said "you choose, you have better context" on 2026-11-14. These are controller calls, not operator rulings. The operator may overrule any of them.
 
-1. **I-2 is confirmed as call 4 states it.** Cost if wrong: a one-line change in `update_entry` and its tests.
+1. **[[test-escape-hardening:I-2]] is confirmed as call 4 states it.** Cost if wrong: a one-line change in `update_entry` and its tests.
 2. **Doctor wiring is a separate plan, after part 1.** Part 1 is already large (loader, three tool branches, one combined library function). Cost if wrong: until that plan lands, nothing reports an invalid entry, so the tools must refuse bad input themselves, which this design already requires.
 3. **A collection readme carries `kind: collection` and no `id:`.** It keeps the catalog kind distinct from `tracker` and follows the identity direction. Cost if wrong: one string in `collection_readme` and its test.
 

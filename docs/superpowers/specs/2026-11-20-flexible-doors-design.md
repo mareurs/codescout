@@ -40,7 +40,7 @@ Measured 2026-11-20 on this checkout's `usage.db` (14 days), release binary buil
 
 | Class | Calls | Root sessions | Repair in this design |
 |---|---|---|---|
-| Worktree write block | 42 | 21 | none: CAP-15, an operator decision |
+| Worktree write block | 42 | 21 | none: [[capability-proposals:CAP-15]], an operator decision |
 | `body_edits` item without `heading` | 14 | 10 | D2 covers 10 of the 14 (below) |
 | `old_string` not found in the section | 12 | 9 | none in this step (H1 dropped, see the model) |
 | `insert_after` without a body | 9 | 4 | none (missing input) |
@@ -73,7 +73,7 @@ Measured 2026-11-20 on this checkout's `usage.db` (14 days), release binary buil
 
 - A model call (Haiku). A later plan.
 - Repairs of document identity in `src/librarian/tools/doc_ref.rs` (a key with `.md`, a repository path, an uppercase key). That file has more than 1100 changed lines on `integration/identity-e4-e8-20261117` and more than 1500 on `feat/e4c2-contract-20261120`; these repairs wait until E4c reaches `experiments`.
-- The worktree write block: CAP-15 in `docs/trackers/capability-proposals.md`.
+- The worktree write block: [[capability-proposals:CAP-15]] in `docs/trackers/capability-proposals.md`.
 - D3 (filter shapes) and D4 (frontmatter keys sent as `patch` fields), until E4c reaches `experiments`, which is at the cutover window. Agreed 2026-11-20 with the E4c-2 controller session (`codescout-91`, `71d13fb6`, through a read-only fork): `find.rs` conflicts with its Task 3; `doc_ref.rs`, `artifact.rs` and `cite_text.rs` change under its Task 6 and fix wave; and on MCP, D4 is unreachable without a change to `artifact::preflight`, which runs before the worktree guard (`LibrarianAdapter::call`, `src/librarian/adapter.rs`; `update::preflight` is `parse_args`, and `UpdatePatch` has `deny_unknown_fields`). Their rules stay in the catalogue below, marked deferred.
 - A whitespace-tolerant match for `old_string` (H1 of the first draft). `diagnose_scoped_miss` already shows the closest match, and in 14 days no miss was a whitespace-only miss (Evidence).
 - Guide delivery through the door (`_guide_hint`). The door answers carry none today. It is a separate gap; the `corrections` note is the teaching this design adds.
@@ -114,7 +114,7 @@ MCP client ──► Server ──► Tool::call_content ──┐
 codescout call / py / box verbs ──► call_tool ─┘          (G1, G2)                               (D1, D2 inside doc)
 ```
 
-- **One function, two callers.** A new function (name and module left to the builder; the natural home is beside `normalize_params` in `src/tools/core/`) takes the callable schema and the input, mutates the input in place and returns the list of repairs. `Tool::call_content` calls it right after `normalize_params`; `call_tool` calls it right after its own `normalize_params`. It is a function, not a trait: there are exactly two callers, and a third (a `codescout mem` CLI of CAP-14 step 2) would call the same function.
+- **One function, two callers.** A new function (name and module left to the builder; the natural home is beside `normalize_params` in `src/tools/core/`) takes the callable schema and the input, mutates the input in place and returns the list of repairs. `Tool::call_content` calls it right after `normalize_params`; `call_tool` calls it right after its own `normalize_params`. It is a function, not a trait: there are exactly two callers, and a third (a `codescout mem` CLI of [[capability-proposals:CAP-14]] step 2) would call the same function.
 - **Reporting.** The repairs go under `corrections` in the answer, merged by `merge_param_corrections` (`src/tools/core/types.rs`) beside the `param_aliases` key, so one call can carry both. Each repair names the parameter, the value received, the value used and the rule (G1, G2, D1, D2). The domain repairs D1 and D2 run in `update.rs`, whose `corrections` is a `Vec<String>` of prose notes today (`call`, `let mut corrections: Vec<String>`), not an object; D1 and D2 add their notes to that array as text that names the rule, and the array keeps its shape (its `is_array()` tests stay). Only `find.rs` writes an object (`{filter, hint}`). `merge_param_corrections` already has an arm for the bare-array shape. *(Session's call: reshaping the array is churn for the deferred step to decide.)*
 - **The door reports.** `call_tool` keeps the corrections of `normalize_params` and of the new function and merges them into the tool's answer. When the answer is not a JSON object (a tool that answers `"ok"`), the door writes the corrections as one line on stderr, `codescout call: repaired input: ...`, and leaves stdout unchanged. *(Session's call: the ADR lets `"ok"` tools repair silently on MCP; on the door, stderr carries it without changing the answer that scripts parse.)*
 - **The door adopts Ruling 6.** `Tool::call_content` refuses a write when two aliases compete for one canonical key and the canonical was not sent (`superseded_by`, the ADR's Ruling 6). `call_tool` today keeps the first alias without a word. With this step the door refuses the same writes with the same message, because Goal 2 forbids drift between the two entry points. A script that sent two aliases for one key was already writing a value it could not choose. *(Session's call.)*

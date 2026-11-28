@@ -38,7 +38,7 @@ This section is an additional reading surface. It was written when the log was a
 
 **W-2** fired by the entry's own words ("Already load-bearing. Promote into the reviewer-prompt boilerplate."). The target lives outside this repository, in the superpowers and SDD skills, and was not checked. **W-5** also fired ("Already twice-used. Candidate for `docs/RELEASE.md`'s cross-repo section."). `docs/RELEASE.md` has no such rule. The owner chose on 2026-10-30 to carry both, not to apply them in the archive pass.
 
-**Unfired criteria (verbatim).** W-1: "A second work stream uses it and catches anything. At two datapoints, promote to the implementer-brief boilerplate." W-4: "A second independent use. Recorded in R-76 alongside W-3."
+**Unfired criteria (verbatim).** W-1: "A second work stream uses it and catches anything. At two datapoints, promote to the implementer-brief boilerplate." W-4: "A second independent use. Recorded in [[reconnaissance-patterns-archived-entries:R-76]] alongside W-3."
 
 **Correction to this log's preamble.** It says the originating bug is "still investigating, halves 1 and 3 open". `docs/issues/archive/2026-08-13-enter-worktree-desyncs-codescout-and-strands-semantic-search.md` is `fixed` and was closed 2026-08-15.
 
@@ -107,7 +107,7 @@ This archive also deleted this file's name from `TEMPLATE_EXEMPT` in `src/librar
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** `03bcc54b`. Recurred at the trait layer in F-3; see `docs/trackers/reconnaissance-patterns.md` R-76 and its parent R-73.
+**Fix idea / Pointer:** `03bcc54b`. Recurred at the trait layer in F-3; see `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns-archived-entries:R-76]] and its parent [[reconnaissance-patterns-archived-entries:R-73]].
 
 ---
 
@@ -130,7 +130,7 @@ This archive also deleted this file's name from `TEMPLATE_EXEMPT` in `src/librar
 
 **Status:** fixed-verified
 
-**Fix idea / Pointer:** `9eb1de6b`, `1a662a5a`, closing pass `c284786c`. The lesson that generalizes is in R-76.
+**Fix idea / Pointer:** `9eb1de6b`, `1a662a5a`, closing pass `c284786c`. The lesson that generalizes is in [[reconnaissance-patterns-archived-entries:R-76]].
 
 ---
 
@@ -148,7 +148,7 @@ This archive also deleted this file's name from `TEMPLATE_EXEMPT` in `src/librar
 
 **Status:** mitigated — the reviewer instruction works; nothing prevents the overstatement at the source.
 
-**Fix idea / Pointer:** Candidate for the standing implementer-brief text alongside R-74's two sentences.
+**Fix idea / Pointer:** Candidate for the standing implementer-brief text alongside [[reconnaissance-patterns-archived-entries:R-74]]'s two sentences.
 
 ---
 
@@ -240,7 +240,7 @@ This archive also deleted this file's name from `TEMPLATE_EXEMPT` in `src/librar
 
 **Impact:** high
 
-**Promote-when:** Pairs with R-76. Promote together.
+**Promote-when:** Pairs with [[reconnaissance-patterns-archived-entries:R-76]]. Promote together.
 
 **Status:** validated
 
@@ -258,7 +258,7 @@ This archive also deleted this file's name from `TEMPLATE_EXEMPT` in `src/librar
 
 **Impact:** med
 
-**Promote-when:** A second independent use. Recorded in R-76 alongside W-3.
+**Promote-when:** A second independent use. Recorded in [[reconnaissance-patterns-archived-entries:R-76]] alongside W-3.
 
 **Status:** validated
 

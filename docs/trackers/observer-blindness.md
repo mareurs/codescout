@@ -194,21 +194,21 @@ measured into existence. Three of that night's four qualify, and the grading is 
 
 **`bug-fix-session-log:F-92` is deliberately NOT cited here**, and the reason is sharper than
 the one first recorded. The first exclusion said its claim was *unverified* rather than
-*under-specified* — true, and it leaves F-92 looking like a boundary case. It is not a boundary
+*under-specified* — true, and it leaves [[bug-fix-session-log:F-92]] looking like a boundary case. It is not a boundary
 case; it **inverts the blind-party test**, which is the field this whole class hangs on.
 
 OB-1's premise is that the parameter is supplied **silently**, so the author *cannot perceive it
-as missing*. F-92's missing parameter was the query window — which, in its own words, it *"had
+as missing*. [[bug-fix-session-log:F-92]]'s missing parameter was the query window — which, in its own words, it *"had
 designed forty minutes earlier and which the tool prints on its own output line."* Supplied
 loudly, on screen, and unread. So the distinction is **not-supplied vs supplied-and-unread**, and
 the remedies diverge for a mechanical reason rather than a taxonomic one: publishing a parameter
 the author already has in front of them changes nothing at all. OB-1 says *publish the parameter
-your reader lacks*; F-92 says *read the one already printed*. A reader inheriting F-92 under this
+your reader lacks*; [[bug-fix-session-log:F-92]] says *read the one already printed*. A reader inheriting [[bug-fix-session-log:F-92]] under this
 tag reaches for a remedy that is a literal no-op on it.
 
-*Reached by `codescout-68` on re-reading F-92's text rather than a summary of it — as a
+*Reached by `codescout-68` on re-reading [[bug-fix-session-log:F-92]]'s text rather than a summary of it — as a
 **published null result**: they drafted the opposing objection (that OB-1's own "report the key
-you searched for" mechanism would have caught F-92, so the exclusion was too clean), verified it,
+you searched for" mechanism would have caught [[bug-fix-session-log:F-92]], so the exclusion was too clean), verified it,
 and it died. Recorded at `77258f29` as `W-91`'s first denominator datapoint. The confirming
 re-derivation is the case CLAUDE.md's recording-filter law says has no natural artifact, so it is
 worth noting that this one exists only because someone chose to write down a check that changed
@@ -1089,7 +1089,7 @@ For the harness-scoped half add a fourth move, from `post_compact`'s design note
 
 1. **Dead in production (9).** The code exists; only tests call it. **The partition is available and was measured**: `grep` annotates every hit with its enclosing symbol path, and test call sites carry a `tests/` prefix — `[tests/names_path_containing_generalises_and_normalises_separators]` versus `[names_tracker_path]`. Call-site rather than file granularity is **required, not merely preferable**: `references` groups `src/librarian/adapter.rs:1451` under a production file and `grep` shows it is `tests/…`, so a file-level partition misclassifies it. **The check does not "decide" this in general** — it decides for **by-name call sites**, which the probe above shows covers trait-object dispatch and named delegation, and misses macro-generated names and re-export-only aliases. **The failure direction remains the dangerous one**: a false *dead-in-production* finding authorises a deletion on a negative search result, so a positive finding wants a second instrument before anything is removed — and on 2026-09-01 that second instrument was unavailable. Roughly six of the nine members are Rust symbols and in scope; the rest are a shell hook and a cargo feature, needing their own reachability notion.
 2. **Schema or doc declares what the code ignores (3).** The check is a round-trip — for each declared field, assert the handler reads it — and it is **weak**: reading a field is not using it, so this detects the absent read and not the ignored value.
-3. **A matcher that can never match (6).** `op-4-path-predicate-can-never-fire`, `triggered-operator-rules-route-nothing-in-production`. This is IC-3's original phrasing — *for each declared selector, assert some production path emits it* — and it is the **hard** one: it needs the set of values production actually emits at a call site, which is a dataflow question no index answers today.
+3. **A matcher that can never match (6).** `op-4-path-predicate-can-never-fire`, `triggered-operator-rules-route-nothing-in-production`. This is [[ic-3-declared-not-wired:IC-3]]'s original phrasing — *for each declared selector, assert some production path emits it* — and it is the **hard** one: it needs the set of values production actually emits at a call site, which is a dataflow question no index answers today.
 
 **Do not record this as `designed` for the class.** One family has a decidable check, one has a weak proxy for a check, one has no mechanism at all. `IC-9` was carried at `designed` on exactly this conflation — a member that *named* a check while recording it as insufficient — and the cost was a later reader re-running the measurement it warned against.
 
@@ -1408,7 +1408,7 @@ below was found while *acting on* the document and none by reviewing it.
 **Plausible-answer property:** the stale section is well-formed. No dangling reference, no
 broken link, no error — a true-sounding instruction whose premise a sibling quietly removed.
 `../research/2026-05-18-run-command-pipeline.md` § *Resume* said *"write `run_pipeline_inner` per strategy A"* while
-its own review rejected Strategy A; `capability-proposals.md` CAP-7 § *Resume* says *"Next:
+its own review rejected Strategy A; `capability-proposals.md` [[capability-proposals:CAP-7]] § *Resume* says *"Next:
 check 1"* above a status block listing check 1's commit and patch-id.
 
 **Vigilance:** wrong instrument, twice over. "Re-read the whole document when you add a
@@ -1451,7 +1451,7 @@ mechanism; it has none yet, so there is nothing to hand it.
 | `F-4` | Concern 1 introducing Strategy C | *"per-stage cancellation impossible"* — carried as a cost with no reachable caller |
 | `F-7` | Concern 1 introducing Strategy C | *"per-stage timeout impossible"* — true of Rust, false of the capability |
 | `F-8` | Concern 1 introducing Strategy C | Concern 2's *"before `pipeline=` goes anywhere"* prerequisite, which C dissolves |
-| `CAP-12` corpus | CAP-7's status block | CAP-7 § *Resume*'s *"Next: check 1"*, already shipped at `b34bf10e` |
+| `CAP-12` corpus | [[capability-proposals:CAP-7]]'s status block | [[capability-proposals:CAP-7]] § *Resume*'s *"Next: check 1"*, already shipped at `b34bf10e` |
 
 
 ### Sub-pattern — parallel structure: an inserted line makes an UNTOUCHED one read as its correction
@@ -1696,7 +1696,7 @@ tied to a trigger that occurs anyway.
   plausibility filter working correctly on a number that was correctly computed.
 - **Not `issue-clusters:IC-18`.** A selector narrower than its population *never saw* the excluded
   members. Here the selector saw everything it was pointed at; what was wrong was what a row **meant**
-  and what the bytes **were**. IC-18's remedy — widen the selector or name its scope — repairs
+  and what the bytes **were**. [[ic-18-selector-narrower-than-its-population:IC-18]]'s remedy — widen the selector or name its scope — repairs
   neither instance.
 
 **A published confirmation, per `CLAUDE.md` § *Testing Discipline*'s recording law.**

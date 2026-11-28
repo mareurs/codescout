@@ -169,7 +169,7 @@ Good:
 
 This pattern is already established in the codebase (`RecoverableError::with_hint`). Extend it to
 every recoverable failure. Which constructor to use, and when to return `anyhow::bail!` instead,
-is in [Tool error responses](conventions/error-handling-derivations.md). Put the recovery step
+is in [[error-handling-derivations|Tool error responses]]. Put the recovery step
 in the response that reports the error so callers can act on it immediately.
 
 ### Pattern 5a: Severity-Tagged Guidance — `hint` / `warning` / `must_follow`

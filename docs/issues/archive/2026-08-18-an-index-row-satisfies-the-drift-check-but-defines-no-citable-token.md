@@ -131,7 +131,7 @@ predicates disagree". `append_entry` has **two** paths, ~65 lines apart in one f
   already fully correct. `append_entry.rs:23` documents the heading as `<level> <ID> — <title>`;
   `:201` and `:210` tell the caller *"the shape link_scan defines an entry token only…"*; `:136`
   says a section written that way **"cannot be born undefined"**. It even derives the ledger's own
-  heading level so a `###`-level ledger is told `### U-40 — <title>` rather than `##` (the U-40
+  heading level so a `###`-level ledger is told `### U-40 — <title>` rather than `##` (the [[codescout-usage-frictions:U-40]]
   fix).
 - **Params ledgers** (`entry_collection`, rows in the catalog) — says *"Add the row(s) to the
   body's table/section"* and never mentions a heading at all.
@@ -176,7 +176,7 @@ and the recovery showed up instead as **22 new artifact→artifact edges** and `
    in both directions. Measure with `doctor` (the ledger disappears from the report) and with
    `edges_added` on a `link_scan(write=true)`, which enumerates exactly which files recovered a
    link. That is what was used here.
-2. **The A-25 measurement recorded above is still valid, and now explains itself.** Prefix `A`
+2. **The [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] measurement recorded above is still valid, and now explains itself.** Prefix `A`
    already had definers (`A-1`…`A-14`), so the gate was open and A-15…A-24's citations *were*
    counted — which is why one heading moved 625 → 618. It was never evidence about the
    `ledger_defines_nothing` half, and this file should not be read as if it were.
@@ -239,7 +239,7 @@ them and two stale hex ids removed:
 | `dangling` | 625 | 618 |
 | `self_cites` | 640 | 641 |
 
-Four of the seven recovered danglings are the A-25 citers; the `self_cites` +1 is the audit
+Four of the seven recovered danglings are the [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] citers; the `self_cites` +1 is the audit
 log's own Index row, which became a resolvable self-reference the moment the heading existed.
 
 ### The bigger population: a params-rendered index defines NOTHING, and that is the blessed design
@@ -310,7 +310,7 @@ evidence available here that `body_defined_indices` means what it claims to.
 
 Every surface this bug touches was re-checked through the live MCP server on the rebuilt
 binary. Recorded here rather than in the queue's `next` field, because that field lives only
-in the machine-local catalog — BL-29's defect — so a note written there is in no repo.
+in the machine-local catalog — [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]]'s defect — so a note written there is in no repo.
 
 | surface | result |
 |---|---|
@@ -434,7 +434,7 @@ Then, whichever branch:
    now ships on both `AppendOutcome` and `UpdateEntryOutcome` and is emitted by both tools.
    Three-way (`definition_gap`, pure and separately tested) rather than a bool, because
    `EntryUndefined` and `LedgerDefinesNothing` need different remedies — collapsing them would
-   tell a queue maintainer to "add a heading for BL-39" while the other 38 stay equally
+   tell a queue maintainer to "add a heading for [[2026-11-26-bl-39-the-two-sanctioned-entry-formats-are-not-equivalent:BL-39]]" while the other 38 stay equally
    uncitable.
 
    **Not gated on `body_keeps_snapshot`, deliberately — the one real design call in step 2.**
@@ -478,7 +478,7 @@ Then, whichever branch:
    Original plan text follows. Ten `## A-N — <title>` sections in `docs/trackers/prompt-hamsa-audit-log.md`,
    promoting each Index row's content per the compaction ladder in
    `get_guide("tracker-conventions")` § *Compaction and archival*; plus whatever branch (a) or (b)
-   implies for the rendered ledgers. Expected effect, extrapolating from the A-25 measurement: on
+   implies for the rendered ledgers. Expected effect, extrapolating from the [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] measurement: on
    the order of 25 dangling citations recovered for A-N and up to 117 for BL-N. **Do this after
    (1)-(3) land**, so the new check confirms the backfill rather than the backfill hiding the
    absence of a check.
@@ -519,7 +519,7 @@ Then, whichever branch:
 
 Deliberately out of scope: the wider "one entry format, never two" question for the hamsa tracker
 (its Index table is hand-maintained alongside body sections). That is a design change for the
-tracker, tracked as BL-30 / `63d36f5da3b200a7`, and it does not need to be settled before the
+tracker, tracked as [[2026-11-26-bl-30-friction-adding-one-tracker-entry-costs-four:BL-30]] / `63d36f5da3b200a7`, and it does not need to be settled before the
 predicate is fixed.
 ## Tests added
 
@@ -616,7 +616,7 @@ not a heading."* Checked rather than re-reasoned, and it is false.
 its later ones unpadded (`T-14`…`T-24`). The resolver matches **token strings**, and `T-001` is
 not `T-1`. So `fable-tuning-tasks.md`'s `T-1`…`T-12` occupy a disjoint space, the backfill was
 safe, and it resolved four live `prompt-hamsa-audit-log` citations that had been dangling — the
-prose already read "fable-tuning T-7", so the bare tokens now bind to their sole definer.
+prose already read "fable-tuning [[codex-pilot-checks-2026-10-13:T-7]]", so the bare tokens now bind to their sole definer.
 
 The wrong version of this belief nearly blocked correct work for a second session. The real
 hazard — that the disjointness is a formatting accident nothing records or enforces, and that two
@@ -627,9 +627,9 @@ ordinary edits would break it — is filed as
 
 | follow-up | state |
 |---|---|
-| `docs/issues/archive/2026-08-18-no-check-detects-a-body-that-has-run-ahead-of-params.md` (BL-40) | fixed `87f3b936`, corrected `8084f0ea`, archived — id `0808a5251625e6db` |
-| `docs/issues/archive/2026-08-18-link-scan-dangling-count-is-prefix-gated-so-a-whole-namespace-reads-as-healthy.md` (BL-41) | fixed `ff088630`, archived — id `e891b7c6a5b1dbe7` |
-| BL-42 — the 6 WIN rows `params` never saw | open, codescout half only |
+| `docs/issues/archive/2026-08-18-no-check-detects-a-body-that-has-run-ahead-of-params.md` ([[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]]) | fixed `87f3b936`, corrected `8084f0ea`, archived — id `0808a5251625e6db` |
+| `docs/issues/archive/2026-08-18-link-scan-dangling-count-is-prefix-gated-so-a-whole-namespace-reads-as-healthy.md` ([[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]]) | fixed `ff088630`, archived — id `e891b7c6a5b1dbe7` |
+| [[2026-11-26-bl-42-data-repair-rows-live-in-a-body-and-in-no-params-row:BL-42]] — the 6 WIN rows `params` never saw | open, codescout half only |
 | the prefix-`T` hazard | open, `51c76e8c6289350b` |
 
 ### Two things learned in step 4, worth carrying
@@ -638,7 +638,7 @@ ordinary edits would break it — is filed as
   `windows-platform-support.md` params lagged the body by six entries and two statuses, so
   generating from params would have published `WIN-28`/`WIN-29` as `open` when both are fixed and
   emitted nothing at all for `WIN-30`, `32`–`36`. Nothing watched that direction — which is what
-  BL-40 now fixes, and its first live run found a second instance in another repo.
+  [[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]] now fixes, and its first live run found a second instance in another repo.
 - **A backfill can raise `dangling`, and that is correct.** Opening a prefix gate exposes
   citations that were suppressed while the prefix had no definer at all; 4b moved it 621 → 622.
   The clean progress metric is `edges_added` — and `edges_missing` is its dry-run twin, since
@@ -656,7 +656,7 @@ session's **untracked, in-flight** bug file, which cites this path twice.
 
 Re-pointing it would mean editing another session's uncommitted work; not re-pointing it would
 knowingly break their document. Neither is acceptable, so the move waits until that file lands.
-BL-40 and BL-41 were archived in the same pass precisely because they carry no such citation.
+[[2026-11-26-bl-40-every-drift-check-asks-whether-the-body-kept-up-with:BL-40]] and [[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]] were archived in the same pass precisely because they carry no such citation.
 
 **RESOLVED 2026-08-18 (later the same day) — the blocker cleared, and more cleanly than expected.**
 That file landed in `01194e21`, was fixed in the same commit, and is now archived at

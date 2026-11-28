@@ -140,7 +140,7 @@ It chose exclusion, and documented it.
 another session** on 2026-09-02 without being released to anyone and without being asked. The
 cause is verified, and it is compliance rather than intrusion: `codescout-05` staged it, said so
 directly and unprompted, and gave its reason — it was following **this ledger's own written
-instruction**, `docs/trackers/issue-clusters.md:872`, the last clause of IC-11's `**Members:**`
+instruction**, `docs/trackers/issue-clusters.md:872`, the last clause of [[ic-11-doc-contradicted-by-code:IC-11]]'s `**Members:**`
 field:
 
 ```
@@ -357,7 +357,7 @@ and `the_count_scan_reaches_the_archive`, and each assumes one file. Any split m
 three.
 
 **This file is deliberately untracked at time of writing.** Staging it adds a member to
-`cluster/shared-resource-carries-no-owner`, taking IC-17 from n=19 to n=20, which requires
+`cluster/shared-resource-carries-no-owner`, taking [[ic-17-shared-resource-carries-no-owner:IC-17]] from n=19 to n=20, which requires
 editing three surfaces in `docs/trackers/issue-clusters.md`: the Index row, the
 `**Members:**` bare `n=`, and `**Promotes to:**` if it quotes the count. Stage the pair
 together and let `cargo test --test issue_clusters` name any shortfall — do not hand-derive
@@ -365,9 +365,9 @@ the number.
 
 ## References
 
-- `docs/trackers/issue-clusters.md` — IC-17, the class this instantiates.
+- `docs/trackers/issue-clusters.md` — [[ic-17-shared-resource-carries-no-owner:IC-17]], the class this instantiates.
 - `docs/issues/archive/2026-09-02-tracked-only-staging-commits-half-an-archive-move.md` (`781633e4`) —
-  IC-18's sixth member; the same ledger, one step earlier in the same procedure.
+  [[ic-18-selector-narrower-than-its-population:IC-18]]'s sixth member; the same ledger, one step earlier in the same procedure.
 - `docs/issues/archive/2026-09-02-cluster-gate-failure-text-prescribes-the-blindness-that-caused-it.md` —
   `codescout-69`'s file on the gate's re-derivation hint reproducing its own blind spot.
 - `a24c93a7` — the untangle; its message carries `codescout-5e`'s release condition verbatim

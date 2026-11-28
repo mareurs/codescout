@@ -10,7 +10,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**Old id:** PV-3
+**Old id:** [[provenance-subsystem-recovered-entries:PV-3]]
 **Type:** finding
 **Status:** descoped
 **Priority:** -

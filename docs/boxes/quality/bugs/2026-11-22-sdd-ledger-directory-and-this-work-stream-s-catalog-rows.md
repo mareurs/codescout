@@ -474,7 +474,7 @@ recording the writing process on `artifact` mutations. Propose that first; inves
 again without it repeats a search whose outcome is already known.
 
 Prospective instrument now exists: `librarian(action="audit_log")` records every catalog
-mutation incl. foreign writers (T-1, this plan). The historical loss stays
+mutation incl. foreign writers ([[codex-pilot-checks-2026-10-13:T-1]], this plan). The historical loss stays
 undeterminable; any recurrence is now answerable. Re-open trigger unchanged.
 ## References
 

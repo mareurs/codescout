@@ -58,7 +58,7 @@ Per-project SQLite, reusing the existing `.codescout/usage.db` codescout already
 | Block on promoted patterns? | No — audit-only; `/hookify` remains the promotion path |
 | Real-time vs audit | Two paths: chat whistle (ephemeral) + DB scan (deliberate, user-asked) |
 | Schema migration | Lazy SQL bootstrap from skill dir, idempotent (`CREATE TABLE IF NOT EXISTS`) |
-| Slash commands | Deferred until two-concretes rule (Snow Lion OP-4) earns them |
+| Slash commands | Deferred until two-concretes rule (Snow Lion [[operator-rules:OP-4]]) earns them |
 
 ### Why `.codescout/usage.db` instead of a sibling DB
 
@@ -136,10 +136,10 @@ INSERT OR IGNORE INTO pika_schema_version (version) VALUES (1);
 | Column | Why it earns its keep |
 |---|---|
 | `tool_call_id` non-null FK | Snow Lion's "cite the import, not the diagram." Every observation must point at a real call. No floating notes. |
-| `kind` + `subkind` | Two-concretes rule (Snow Lion OP-4): four `kind`s justify the discriminator; `subkind` further routes within `kind` without inventing a fourth table. |
+| `kind` + `subkind` | Two-concretes rule (Snow Lion [[operator-rules:OP-4]]): four `kind`s justify the discriminator; `subkind` further routes within `kind` without inventing a fourth table. |
 | `predicate` | Replay/audit — given a `predicate='iron_law_1: read_file on .rs'`, future code can re-run it against `tool_calls` and detect drift in the predicate definition itself. |
 | `verdict` nullable | Pika usually writes with verdict (`slip`/`habit`), but an exploratory "noted, not adjudicated" state is legal (NULL = open). |
-| `recurrence` | Encodes Pika OP-4's "first slip → habit → promote" lifecycle as a number, not mixed into verdict. |
+| `recurrence` | Encodes Pika [[operator-rules:OP-4]]'s "first slip → habit → promote" lifecycle as a number, not mixed into verdict. |
 | `u_id` / `h_id` / `t_id` / `bug_id` | Four typed cross-refs, one per `kind`. Empty stays NULL. Cleaner than a polymorphic `tracker_ref`. |
 | `cc_session_id` denormalized | Already on `tool_calls`. Duplicating it lets `WHERE cc_session_id=?` skip the JOIN for the most common query (per-session inspection). Three bytes per row, one indexed seek per query saved. |
 | `created_at` vs `reviewed_at` | Lets future automation distinguish "candidate at T1, adjudicated at T2" from "final verdict at T1". Today equal; when cs-judge gets re-enabled they diverge. |
@@ -431,8 +431,8 @@ None at design time. Implementation may surface follow-ups about:
 - Companion hook (the source of the hard-block on native source reads): `/home/marius/work/claude/claude-plugins/codescout-companion/hooks/pre-tool-guard.sh`
 - usage.db schema: `tool_calls`, `lsp_events`, `call_edges` (queried during brainstorm)
 - Buddy state protocol (judges, currently disabled): `docs/state-protocol.md` §"plan-judge / cs-judge"
-- Snow Lion OP-4 (two-concretes rule) — applied to defer slash commands
-- Hamsa OP-1 (read-as-stranger) — applied mid-brainstorm to catch native-tool detection drift
+- Snow Lion [[operator-rules:OP-4]] (two-concretes rule) — applied to defer slash commands
+- Hamsa [[operator-rules:OP-1]] (read-as-stranger) — applied mid-brainstorm to catch native-tool detection drift
 
 ## Stale-when
 

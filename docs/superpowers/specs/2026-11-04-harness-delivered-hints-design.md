@@ -132,4 +132,4 @@ A fresh reader raised five questions. These are my answers; each can be overridd
 - A symbol with no outside callers, and a body-only edit, get no advice.
 - A cannot-tell outcome yields `advice` with `verified: false`, and the hook leaves it in the result.
 - A mutation that makes the hook move an unverified or protocol hint fails a test.
-- The slice-4 measurement is registered before its data, as AM-8, AM-10 and AM-12 were.
+- The slice-4 measurement is registered before its data, as [[harness-channel-hint-authority-preregistration:AM-8]], [[harness-channel-hint-authority-preregistration:AM-10]] and [[harness-channel-hint-authority-preregistration:AM-12]] were.

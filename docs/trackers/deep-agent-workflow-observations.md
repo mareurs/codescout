@@ -10,17 +10,18 @@ tags:
 - workflow
 topic: deep-agent-observation
 time_scope: '2026-09-18_to_2026-10-02'
+entry_high_water_DCS: 15
+entry_high_water_DWF: 15
 entry_prefix:
 - DWF
 - DCS
+expects_augmentation: docs/augmentations/docs-trackers-deep-agent-workflow-observations.yaml
 snapshot_anchor: '| ID | Date UTC | Kind | Sampling | Capture key |'
-entry_high_water_DWF: 15
-entry_high_water_DCS: 15
 ---
 
 # Deep-agent workflow observations and session coverage
 
-**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless extended by the user. Companion: [context timing observations](deep-agent-context-observations.md). Design: [codescout deep agent](../research/2026-09-18-local-semantic-evaluator-design.md). Starting evidence: [baseline measurement](../research/2026-09-18-deep-agent-observation-baseline.md).
+**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless extended by the user. Companion: [[deep-agent-context-observations|context timing observations]]. Design: [[2026-09-18-local-semantic-evaluator-design|codescout deep agent]]. Starting evidence: [[2026-09-18-deep-agent-observation-baseline|baseline measurement]].
 
 ## Question and scope
 
@@ -75,7 +76,7 @@ For a session receipt use the same call with `id_prefix="DCS"`, a title identify
 
 ## Historical examples, excluded from prospective counts
 
-[U-40](codescout-usage-frictions.md) records a discriminating edit-miss investigation; [PR-review F-4 and W-3](archive/pr-review-session-log.md) are two accounts of the same adversarial review and belong to one incident group. [W-1](archive/pr-review-session-log.md) shows a scope comparison changing a review path. These seeds identify data worth capturing; their later explanations are not pre-action training input. Neither repeated citations nor multiple records of one incident create independent examples.
+[[codescout-usage-frictions|U-40]] records a discriminating edit-miss investigation; [[pr-review-session-log|PR-review F-4 and W-3]] are two accounts of the same adversarial review and belong to one incident group. [[pr-review-session-log|W-1]] shows a scope comparison changing a review path. These seeds identify data worth capturing; their later explanations are not pre-action training input. Neither repeated citations nor multiple records of one incident create independent examples.
 
 ## Review at day 7 and day 14
 
@@ -144,11 +145,11 @@ Closed 2026-11-04; found owed in the `context-injection-session-log:F-19` audit.
 **Task / authority / substrate:** investigate a scoped multiline edit miss; original grants, HEAD and worktree state not reconstructed.
 **Pre-action evidence:** no frozen packet. The original request bytes and later diagnosis would need separate reconstruction; do not insert the diagnosis into a training prefix.
 **Initial next action / completion check:** source reports a scratch multiline probe distinguishing unsupported multiline behavior from literal escape corruption; exact initial plan is not reconstructed.
-**Trajectory:** the canonical U-40 record describes repeated reads, a scratch two-line edit with actual newlines, and a subsequent successful single-line anchor edit. Complete ordered raw calls are not preserved here.
+**Trajectory:** the canonical [[codescout-usage-frictions:U-40]] record describes repeated reads, a scratch two-line edit with actual newlines, and a subsequent successful single-line anchor edit. Complete ordered raw calls are not preserved here.
 **Effects / recovery:** successful scratch probe refuted the broad multiline-unsupported hypothesis; the original edit recovered through a single-line anchor. No claim of a newly fixed tool or autonomous worker run.
 **Outcome / basis:** good, provisional historical-source label; reported recovery with a discriminating probe, not independently rerun in this collection. Task disposition: partial evidence of completion.
 **Delegation candidate:** bounded reproduce-and-discriminate investigation; missing raw inputs, revision and independent terminal evidence must be addressed before evaluation.
-**Rests on / grouping:** [codescout-usage-frictions:U-40](codescout-usage-frictions.md). All later summaries of U-40 remain one incident group.
+**Rests on / grouping:** [[codescout-usage-frictions|codescout-usage-frictions:U-40]]. All later summaries of [[codescout-usage-frictions:U-40]] remain one incident group.
 **Overhead:** not measured.
 
 ## DCS-1 — Collection setup — partial-session coverage
@@ -165,9 +166,9 @@ Closed 2026-11-04; found owed in the `context-injection-session-log:F-19` audit.
 
 **Routine workflow sample:** unknown — no contemporaneous selection under this protocol before setup.
 
-**Historical seeds only:** DCX-1 and DWF-1; excluded from routine denominators.
+**Historical seeds only:** [[deep-agent-context-observations:DCX-1]] and DWF-1; excluded from routine denominators.
 
-**Observed work:** reproduced frozen usage aggregates and created collection ledgers and project rules. See [baseline](../research/2026-09-18-deep-agent-observation-baseline.md).
+**Observed work:** reproduced frozen usage aggregates and created collection ledgers and project rules. See [[2026-09-18-deep-agent-observation-baseline|baseline]].
 
 **Capture gaps:** pre-rule work and native-tool activity cannot be reconstructed as complete prospective coverage. Missing receipt or missing sample must not be interpreted as zero eligible work.
 
@@ -259,7 +260,7 @@ Closed 2026-11-04; found owed in the `context-injection-session-log:F-19` audit.
 
 **Outcome 2026-09-24:** `good` / `verified-complete` for the stated completion check. Committed `45d49a10`. What the check established, separately: (1) each refusal observed RED before its fix -- 12 tests; (2) 17 guarded sites mutated via `scripts/mutation-probe.sh`, all KILLED at the end, with FOUR surviving on the first pass (alternatives-free, rival-excludes-self, repo grouping, per-artifact dedupe), each read as `untested` and closed by a fixture detail; (3) gate `FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0`, the 12 test names read out of the default lane; (4) live corpus: the new doctor check reports 0, agreeing with an independent `git ls-files` scan (only `F`/`W` shared), so no existing ledger is refused. NOT established: the write-time guard is not live in any running MCP server until a rebuild; the unindexed-sibling and linked-worktree cases are false accepts by design, covered only by doctor after reindex/merge.
 
-**Trajectory notes worth keeping:** one mid-task compile break reached the shared tree (a replaced stub left a duplicate definition for ~2 minutes; the tool's own compile check reported it and it was removed before any peer build was observed). A gate run exited 1 on `fmt-mine` refusing a LIVE peer's uncommitted files -- the guard working, not a defect of this change. A fixture edit silently failed to apply because `fmt-mine` had reformatted the bytes between read and write, leaving two new assertions checking rows that did not exist -- caught only because the corresponding mutations still SURVIVED. Mid-task a peer (sessionId `3b4fae98-500a-4fa9-8127-b16642a8c23d`) independently hit the same side-bug this session filed and handed over its IC-6 member entry.
+**Trajectory notes worth keeping:** one mid-task compile break reached the shared tree (a replaced stub left a duplicate definition for ~2 minutes; the tool's own compile check reported it and it was removed before any peer build was observed). A gate run exited 1 on `fmt-mine` refusing a LIVE peer's uncommitted files -- the guard working, not a defect of this change. A fixture edit silently failed to apply because `fmt-mine` had reformatted the bytes between read and write, leaving two new assertions checking rows that did not exist -- caught only because the corresponding mutations still SURVIVED. Mid-task a peer (sessionId `3b4fae98-500a-4fa9-8127-b16642a8c23d`) independently hit the same side-bug this session filed and handed over its [[ic-6-addressing-without-an-escape-hatch:IC-6]] member entry.
 
 ## DCS-2 — Session 571eb3d6 — rule-tell eval campaign, post-compaction interval
 
@@ -400,7 +401,7 @@ Closed 2026-11-04; found owed in the `context-injection-session-log:F-19` audit.
 
 **Coverage:**
 - **Missed captures, declared rather than backfilled:** (1) the first context decision of the session, whether to trust a peer's slot-file claim and what to put in the fork brief for the a5054d13 live-check, was not captured before acting; (2) the first substantive multi-step episode, closing `2fc50a3d`, ran before selection, so it appears in DWF-7 only as retrospective context.
-- **Enrichment:** the concurrent guide-ledger race filed as `c161cc27ddff5672` was found during the DWF-7 dispatch. It is recorded in DWF-7's outcome update and in DCX-2's delivery outcome, not as a separate DCX entry.
+- **Enrichment:** the concurrent guide-ledger race filed as `c161cc27ddff5672` was found during the DWF-7 dispatch. It is recorded in DWF-7's outcome update and in [[deep-agent-context-observations:DCX-2]]'s delivery outcome, not as a separate DCX entry.
 - **Delegates:** 1 fork (the a5054d13 diagnostic) and 4 verifier subagents (DWF-7). Their principals are observable only as CC agent ids.
 
 **Capture gaps:** the verifier transcripts are process-local task files and are not retained. The durable evidence is the per-bug notes written into each bug file, the ledger-vs-transcript injection table in `c161cc27ddff5672`, and the `usage.db` row ids cited there. The fork's report was relayed to the peer, and its one error (which ledger `post_compact` cleared) was corrected on the peer's prompt.
@@ -452,7 +453,7 @@ Closed 2026-11-04; found owed in the `context-injection-session-log:F-19` audit.
 
 **Pre-action (fix):**
 
-- **Evidence available:** `scripts/gate.sh:61` keys `CARGO_TARGET_DIR` on the session id, with no teardown. F-173's probe results. The pinning test covers only START/END/order.
+- **Evidence available:** `scripts/gate.sh:61` keys `CARGO_TARGET_DIR` on the session id, with no teardown. [[bug-fix-session-log:F-173]]'s probe results. The pinning test covers only START/END/order.
 - **Intended next action:** write `tests/gate-slot.sh`, which drives the real `gate.sh` with stub `cargo` and `fmt-mine.sh` and temp `HOME` and pool. Observe it RED against the current script. Then implement a pool of slots leased by a non-blocking `flock` held on an inherited fd, without `-o`.
 - **Completion check:**
   - the new suite goes GREEN;
@@ -571,10 +572,10 @@ the mechanism stays an untested hypothesis with its test named in the bug file.
 | Workspace | `/home/marius/work/claude/codescout`, branch `experiments`, a shared checkout with 6+ live sessions. Also `claude-plugins` for the peer-table skill (`91b3205`, `aa5efd7`) |
 | Coverage | `complete-observed-session` for the interval above: selection and capture happened in real time, before compaction. It is not complete at the machine level; see gaps |
 | DWF routine / enrichment | routine-first **DWF-9** (re-verify the six high-severity bugs before choosing any fix), captured prospectively at 19:20Z and now `observed`. **No enrichment opened.** The later substantive episodes live in DWF-9's outcome updates and their canonical bug files, not in new DWF rows. They are: the commit-my-subset helper `d859d04b`; the red-commit and LAUNCH-CWD rulings `052a099b`; the MCP env-deletion experiment `1c5e106ee122f582`; the lingering-server filing `177695780d080014`; and the medium-tier sweep `3db91b2e` |
-| DCX routine / enrichment | **DCX-3** (the medium-tier verifier brief), captured prospectively at 21:30Z. **Missed capture, declared rather than backfilled:** the session's first eligible context decision, which sections of the six high-severity bug files to read before re-verifying them, was acted on without a snapshot. So DCX-3 is the first *captured* decision, not the first eligible one, and says so itself. The batch A re-brief, revised where the first run failed, is recorded inside DCX-3 rather than as an enrichment |
+| DCX routine / enrichment | **[[deep-agent-context-observations:DCX-3]]** (the medium-tier verifier brief), captured prospectively at 21:30Z. **Missed capture, declared rather than backfilled:** the session's first eligible context decision, which sections of the six high-severity bug files to read before re-verifying them, was acted on without a snapshot. So [[deep-agent-context-observations:DCX-3]] is the first *captured* decision, not the first eligible one, and says so itself. The batch A re-brief, revised where the first run failed, is recorded inside [[deep-agent-context-observations:DCX-3]] rather than as an enrichment |
 | Native / delegated / unobserved gaps | **5 dispatches**, all `general-purpose` on Opus: 4 parallel verifiers at 21:31Z, and 1 re-dispatch at 04:21Z. Principals are observable only as CC agent ids, and task transcripts are process-local and not retained. **Batch A's first run died on an API 429 with no return**, so its actions are unobserved. At the notes commit the index held exactly the 13 files the coordinator wrote, and `git worktree list` showed only the pooled `mutation-slot-0`. **MCP respawns** (a peer's `cargo rb` and the operator's `/mcp` during the env experiment) dropped activation and every `@cmd_*` or `@tool_*` handle several times. One ledger write was refused, the first DWF-9 append ("activate not called"), before any id was allocated, and lost buffers were re-queried. The operator's `/mcp` reconnects are harness actions and do not appear in usage.db. All shell went through `run_command` |
 | Collection overhead | From the transcript at about 04:23Z: DWF ledger 3 gets, 2 appends (1 refused) and 3 updates; DCX ledger 4 gets, 1 append and 2 updates; 4 bounded transcript extractions for this receipt; plus this append. About 20 of roughly 385 tool calls. Not measured in time |
-| Unresolved pending | **none**, as of about 04:50Z. The interval now extends past the first write of this receipt. DCX-3's batch A outcome is recorded and DCX-3 is `observed`. Batch A's `git commit -a` finding was reproduced by the coordinator with a control arm and filed as `ecb8e59d7be06c01` (its id since it was fixed and archived the same day), which is its canonical record; no DWF enrichment was opened. Batch A's re-verification added about 25 tool calls: spot-checks, one repro script, one bug filing, the notes, and 3 ledger updates. **Extended to about 05:55Z.** At the operator's request (*fix them all*) the session did five follow-on tasks:
+| Unresolved pending | **none**, as of about 04:50Z. The interval now extends past the first write of this receipt. [[deep-agent-context-observations:DCX-3]]'s batch A outcome is recorded and [[deep-agent-context-observations:DCX-3]] is `observed`. Batch A's `git commit -a` finding was reproduced by the coordinator with a control arm and filed as `ecb8e59d7be06c01` (its id since it was fixed and archived the same day), which is its canonical record; no DWF enrichment was opened. Batch A's re-verification added about 25 tool calls: spot-checks, one repro script, one bug filing, the notes, and 3 ledger updates. **Extended to about 05:55Z.** At the operator's request (*fix them all*) the session did five follow-on tasks:
 - the `commit -a` guard fix, `93bc8c59`;
 - the peer-sessions liveness column, `4025b965`;
 - the superseded-server axis, `59c10059`;
@@ -666,7 +667,7 @@ No failed attempts beyond one refused pipe, which recovered on the next call.
 - `context-injection-session-log:F-17`: the Part A live check found `tool_use_id` NULL on every row;
 - `context-injection-session-log:F-18`: a harness-rendered CLAUDE.md is not the file;
 - bugs `922981c9afdd2a42`, `99aec62455e993b8` and `7cbdfa27e198287e`;
-- the controller's own ruling errors, which are ledgered in the plan's SDD workspace: R53's pairing key, and the misplaced R-104 sub-section.
+- the controller's own ruling errors, which are ledgered in the plan's SDD workspace: R53's pairing key, and the misplaced [[reconnaissance-patterns:R-104]] sub-section.
 
 **Native / delegated / unobserved gaps:**
 - Native tool calls are absent from `usage.db`.
@@ -691,11 +692,11 @@ No failed attempts beyond one refused pipe, which recovered on the next call.
 | Task / authority / substrate | **Objective:** could the RX 7800 XT run the Qwen training arm, so runs parallelise across both cards. **Instructed, in order:** *"first check if AMD can run our tests"* (vendor noise accepted); *"shrink SPLADE's batch budget and run a smoke test on AMD"*; then, mid-task, *"the other session already started the training on NVIDIA. we don't disturb it. our work is separate, for future runs"*. **Substrate:** codescout `experiments`, shared checkout; the A5000 was running a peer's two training jobs |
 | Pre-action evidence | The CUDA venv's torch was `2.14.0+cu130`, with no HIP. `rocm-smi` showed the 7800 XT with 7.7 GB used by three root containers, and `gpu_busy_percent` at 100 while drawing 62 W. Stage 1's logs gave a peak of 8.55–8.68 GiB on the A5000. A ROCm venv existed (named in `train_arm.py`'s docstring) with `torch 2.14.0+rocm7.2` but no `fla` |
 | Initial next action / completion check | **Next action:** lower SPLADE's `--max-batch-tokens`. **Check:** VRAM freed, and the smoke run reaching `smoke-done` without an out-of-memory error |
-| Trajectory | 1. **Read the router cmdline:** it already had `--max-batch-tokens 2048 --max-client-batch-size 8`. The instructed premise, and the coordinator's own earlier "batch buffers" guess, were falsified, and **no config change was made**. 2. **Confirmed the service idle** (`te_embed_count` stable over 5 s), then did a plain `docker restart`: the backend fell from 5.30 to 2.89 GiB. The health-poll loop mis-read readiness (the endpoint returns 200 with an empty body); serving was confirmed through `/embed_sparse`. 3. **Read transformers' kernel dispatch** (Hub, then `fla`, then torch) and installed `fla` 0.5.2 and `einops` with `--no-deps`; torch was unchanged. 4. **First smoke** at `nice 19`, `OMP_NUM_THREADS=4`: 309 s to 200 rows, 8.72 GiB. The operator asked why AMD use looked low; sampling showed the autograd thread at 100% CPU, 84 new Triton cache entries, 93 W. 5. **Read `fla`'s source:** `do_not_specialize=['T']`, and no `T` in any autotune key. 6. **Warm rerun:** 125 s, cache 293 → 293, bit-identical loss. The linked DCX-4 covers the SPLADE Explore brief and its partly failed VERIFIED claim |
+| Trajectory | 1. **Read the router cmdline:** it already had `--max-batch-tokens 2048 --max-client-batch-size 8`. The instructed premise, and the coordinator's own earlier "batch buffers" guess, were falsified, and **no config change was made**. 2. **Confirmed the service idle** (`te_embed_count` stable over 5 s), then did a plain `docker restart`: the backend fell from 5.30 to 2.89 GiB. The health-poll loop mis-read readiness (the endpoint returns 200 with an empty body); serving was confirmed through `/embed_sparse`. 3. **Read transformers' kernel dispatch** (Hub, then `fla`, then torch) and installed `fla` 0.5.2 and `einops` with `--no-deps`; torch was unchanged. 4. **First smoke** at `nice 19`, `OMP_NUM_THREADS=4`: 309 s to 200 rows, 8.72 GiB. The operator asked why AMD use looked low; sampling showed the autograd thread at 100% CPU, 84 new Triton cache entries, 93 W. 5. **Read `fla`'s source:** `do_not_specialize=['T']`, and no `T` in any autotune key. 6. **Warm rerun:** 125 s, cache 293 → 293, bit-identical loss. The linked [[deep-agent-context-observations:DCX-4]] covers the SPLADE Explore brief and its partly failed VERIFIED claim |
 | Effects / recovery | SPLADE container restarted once, an action of the class the operator authorised. ROCm venv gained 3 packages. Outputs in `~/work/claude/rule-tell-runs/amd-smoke/`. New repo `~/work/claude/gpu-tuning` (`08e7acb`, `e5ec7af`). codescout bug `e83e92ce`. No rollback needed |
 | Outcome / basis | `good`, `verified-complete` for "AMD can run it": `smoke-done` with exit 0 twice; warm time 1.3× the A5000's (125 s against 95 s); 0 recompiles; bit-identical loss. The peak on the longest rows is unmeasured (gpu-tuning Q-7) |
 | Delegation candidate | A "can card X run workload Y" probe: a fixed-row smoke run cold then warm, logging time, `max_memory_allocated`, KFD VRAM, compile-cache delta and power. It's a deterministic script needing no judgement. Missing input: choosing the longest rows |
-| Rests on / grouping / overhead | gpu-tuning `docs/trackers/research.md` R-1 and R-5. codescout `docs/issues/archive/2026-09-26-running-retrieval-stack-is-defined-nowhere.md` (fixed `7a51ebd1`). Linked DCX-4. Capture about 12 min, estimated |
+| Rests on / grouping / overhead | gpu-tuning `docs/trackers/research.md` [[reconnaissance-patterns:R-1]] and [[reconnaissance-patterns-archived-entries:R-5]]. codescout `docs/issues/archive/2026-09-26-running-retrieval-stack-is-defined-nowhere.md` (fixed `7a51ebd1`). Linked [[deep-agent-context-observations:DCX-4]]. Capture about 12 min, estimated |
 
 ## DCS-12 — Session 571eb3d6 (resumed as 0cbae2f0): Stage 2 Steps 1–2, the AMD card as a second training device, the research fan-out, sixth post-compaction interval
 
@@ -707,11 +708,11 @@ No failed attempts beyond one refused pipe, which recovered on the next call.
 | Observed interval (UTC) | From DCS-10's end, 2026-09-26 04:49 (`91221154`), to about 15:50, the time of this receipt. It spans a compaction at about 11:20. The stretch before the compaction is known only from its compaction summary |
 | Workspace | `/home/marius/work/claude/codescout`, branch `experiments`, shared checkout. Also `~/work/claude/gpu-tuning`, a new local repo created in this interval (`08e7acb`, `e5ec7af`). Peers: `3c5b02df` (System 1/2 instrumentation, per the operator), and a peer session training phase-1b N and NC on the A5000 |
 | Coverage | `partial`, `retrospective` |
-| DCX routine / enrichment | Routine: none new. This session's routine-first sample was already `missed-capture` in DCS-5, and the first-sample rule doesn't restart on resume. Enrichment: **DCX-4** (the Explore brief on SPLADE's VRAM) |
+| DCX routine / enrichment | Routine: none new. This session's routine-first sample was already `missed-capture` in DCS-5, and the first-sample rule doesn't restart on resume. Enrichment: **[[deep-agent-context-observations:DCX-4]]** (the Explore brief on SPLADE's VRAM) |
 | DWF routine / enrichment | Routine: none new, same reason. Enrichment: **DWF-12** (the RX 7800 XT as a second training card) |
 | Native / delegated / unobserved gaps | **Delegated:** 1 Explore subagent and 5 general-purpose web-research subagents, which reported findings only; their tool calls weren't inspected. **Outside `usage.db`:** the phase-1b labelling run (1 `codex exec` call, 132,783 tokens; 21 Opus 5.5 `claude -p` judge batches), and two AMD smoke trainings run through a background `run_command`. **Pre-compaction work** from 04:49 to about 11:20 (Stage 2 registration, Step 1/2 scripts, Codex texts, the preflight-review integration, the judge-channel control) has no episode entries; it is recorded in the phase-1b prereg and commits `4606a129` to `90e0965d` |
 | Unresolved pending entries | None in these ledgers. Open work continues in gpu-tuning `docs/trackers/research.md` (Q-7 in progress: AMD peak memory on the longest rows) |
-| Collection overhead | About 25 min for DCX-4, DWF-12 and this receipt, estimated |
+| Collection overhead | About 25 min for [[deep-agent-context-observations:DCX-4]], DWF-12 and this receipt, estimated |
 
 ## DWF-13 — TAXONOMY append_entry recipe gate — pre-action packet
 
@@ -744,7 +745,7 @@ No failed attempts beyond one refused pipe, which recovered on the next call.
 
 **Coverage:** `partial`.
 
-**DWF:** routine-first `missed-capture` — the first eligible task (IC-11 residual `52926c4f251df5c2`, `long_docs()` gate extension, commits `b990f177`, `a43b467e`) was done without a pre-action snapshot. Enrichment: `DWF-13` (TAXONOMY recipe gate), captured prospectively.
+**DWF:** routine-first `missed-capture` — the first eligible task ([[ic-11-doc-contradicted-by-code:IC-11]] residual `52926c4f251df5c2`, `long_docs()` gate extension, commits `b990f177`, `a43b467e`) was done without a pre-action snapshot. Enrichment: `DWF-13` (TAXONOMY recipe gate), captured prospectively.
 
 **DCX:** routine `missed-capture`, enrichment none — no context-timing decision was recorded this session.
 
@@ -789,7 +790,7 @@ No failed attempts beyond one refused pipe, which recovered on the next call.
 
 **Gaps:** child agents' own tool calls were not inspected. `usage.db` was not read for this receipt; native Bash, Write and Edit are denied in this profile, so the session's shell work went through `run_command`. Commits in the interval: `58076d5a`, `08a5544e`, `5a477c51`, `a5372e00`, `c991f226`, `65a1df15`, `2a67a654`, `8254d636`, `fd6291a2`, `34189aeb`, `e099eafe`.
 
-**Overhead:** about 12 tool calls for DWF-14, DCX-5 and this receipt, most of them transcript reads. Estimated from the transcript, not timed.
+**Overhead:** about 12 tool calls for DWF-14, [[deep-agent-context-observations:DCX-5]] and this receipt, most of them transcript reads. Estimated from the transcript, not timed.
 
 **Pending:** none.
 

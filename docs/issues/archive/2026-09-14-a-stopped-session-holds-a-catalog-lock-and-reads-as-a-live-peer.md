@@ -136,7 +136,7 @@ a stopped session is its operator's call, not a peer's. The state is parsed afte
 **The lock hold itself is NOT addressed, and this file is `mitigated`, not `fixed`, for that reason.** A stopped
 holder still holds its SHARED lock. On this WAL catalog that costs a busy_timeout stall and blocked checkpoints
 rather than a wedge (see the 2026-09-25 re-verification above). The class-level remedy is isolation, which `IC-17`
-names and which this change does not attempt: IC-17's own reading is *isolate the resource, do not improve the
+names and which this change does not attempt: [[ic-17-shared-resource-carries-no-owner:IC-17]]'s own reading is *isolate the resource, do not improve the
 listing*, and this change improves the listing. What it buys is that the listing no longer tells a reader that a
 party who cannot answer is askable.
 

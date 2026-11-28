@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-36
 **Author:** 571eb3d6
-**Bug:** 5099ff75b5574f28
+**Bug:** [[2026-09-26-codex-labeller-stop-ordering]]
 **Cluster:** cluster/guard-narrower-than-its-name
 **Date:** 2026-09-26
 **Fix:** 14346eb4 (patch-id c453deb0228aff223e47e6346ee778cdcab66d6f)

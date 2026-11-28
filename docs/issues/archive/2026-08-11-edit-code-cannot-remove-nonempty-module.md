@@ -41,7 +41,7 @@ working this file should read `guard_structural_rewrite`
 **Correction 2 — § Fix candidate (3) is too broad as written, and is downstream of
 (2).** It proposes making the filter "check only `new_string`". But the
 old-string route exists to block *rewriting an existing symbol via raw text
-replacement*, which is BUG-027's LSP-range-corruption case; dropping it would
+replacement*, which is [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]]'s LSP-range-corruption case; dropping it would
 permit far more than deletions. The narrow version is to exempt
 `new_string.is_empty()` specifically — a pure deletion splices nothing.
 
@@ -244,7 +244,7 @@ Three lessons, all about how this file reasoned rather than what it found:
    derived from watching `insert` fail against a *nested* anchor and
    generalising to all anchors. One read of `find_parent_symbol`'s doc comment —
    which states the top-level case in plain English — would have bounded it. Same
-   shape as R-82: the observed behaviour was real, the explanation invented.
+   shape as [[reconnaissance-patterns-archived-entries:R-82]]: the observed behaviour was real, the explanation invented.
 3. **A refusal described as an oversight deserves a search for its test.** Gap 3
    read as an unnoticed side effect. It had a dedicated test *and* dedicated hint
    machinery. Both were one `grep` away, and finding them would have turned a

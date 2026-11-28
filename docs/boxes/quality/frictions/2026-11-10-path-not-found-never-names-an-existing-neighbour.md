@@ -26,7 +26,7 @@ tool: read_file, symbols, edit_file
 
 `path_not_found` errors never name an existing neighbour. 309 rows: `read_file` 224, `symbols` 65, `edit_file` 7, `run_command` 7, `doc` 5, `references` 1. The causes are guessed doc slugs (82 `read_file` rows), a file that became a directory (`src/tools/run_command.rs` is now `src/tools/run_command/`), and paths under removed worktrees (17 `read_file` rows). The hint says "Check the path with tree" or "Use tree to explore". Of 7 `symbols` rows with a visible input, 0 show a corrected path next; all 7 went to `read_file`, `grep` or `run_command`. Agents recover, but by routing around, not by following the hint.
 
-**Detail:** [path-not-found-errors-name-no-existing-neighbour.md](../../../trackers/frictions/path-not-found-errors-name-no-existing-neighbour.md)
+**Detail:** [[path-not-found-errors-name-no-existing-neighbour]]
 
 **Index row:** | FR-7 | 2026-11-11 | med | discoverability | read_file, symbols, edit_file | open | **`path_not_found` never names an existing neighbour** — 309 rows; agents route around the hint |
 

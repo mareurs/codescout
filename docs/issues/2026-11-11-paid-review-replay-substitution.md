@@ -55,3 +55,10 @@ None yet. Add negative consuming regressions for same-file mutation substitution
 ## Resume
 
 Paid admission stays closed. Await the completed ONE review, then correct and replay once; no re-review loop, merge or push.
+
+## Events
+
+### note — 2026-11-11T12:55:16Z — unknown
+<!-- event {"id":"01M75ATJFQ5F4YG2FZYBZY6ZJX","kind":"note","created_at_ms":1794401716727,"author":null} -->
+
+> ONE review completed. Canonical bounded correction /var/tmp/ep11-01a15/bounded-correction-v1/final/resolution.json preserves exact M01/M03/M04 hashes; all three assertion-level replays fail as expected with syntax0/no timeouts. Expanded corrected baseline216tests/29optional skips. Real replay-substitution counterexample now specifically rejects the original survivor mutation mismatch. Preliminary wrong-mock errors are retained separately and not used for admission. Final current-source verification v3 running.

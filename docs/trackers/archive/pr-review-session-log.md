@@ -343,7 +343,7 @@ The scout produced the one shape that satisfies both (`Arc<Mutex<…>>` +
 
 **Confirming data points:**
 1. This session — two candidate fixes eliminated by reading one sibling file.
-2. Kin: R-17 (spot-check sibling callers of a just-fixed shared helper).
+2. Kin: [[reconnaissance-patterns:R-17]] (spot-check sibling callers of a just-fixed shared helper).
 
 **Impact:** high — replaces two build-and-fail cycles on the slowest-to-compile
 feature config with one grep.

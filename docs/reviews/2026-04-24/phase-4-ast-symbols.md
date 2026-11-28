@@ -70,7 +70,7 @@
 
 ### I7 — `is_lead_in_line` accepts `*` continuation but BUG-027 walk-back requires `/**`/`/*`
 - **Location:** `src/symbol/query.rs:251-273` vs `src/symbol/edit.rs:46-107`.
-- **Evidence:** Validator accepts bare `*` line as lead-in (validation passes), but BUG-027 walk-back may fail to land on `/**` and discard, returning LSP start as-is. End: `editing_start_line` returns line with just `*`, write begins inside comment, leaves orphan `/**` above. Reproducible Kotlin/Java with kotlin-language-server.
+- **Evidence:** Validator accepts bare `*` line as lead-in (validation passes), but [[2026-03-to-2026-04-tool-misbehaviors:BUG-027]] walk-back may fail to land on `/**` and discard, returning LSP start as-is. End: `editing_start_line` returns line with just `*`, write begins inside comment, leaves orphan `/**` above. Reproducible Kotlin/Java with kotlin-language-server.
 - **Fix:** `validate_symbol_position` rejection when start_line is `*` continuation AND walk-back failed.
 
 ---

@@ -24,7 +24,7 @@ With the audit log (80 KB body) carrying 3 outgoing `cites` edges (verified via
 `artifact(graph)`), `context(anchor_id="59ebeebb6ed05c89")` returned
 `included_ids=["59ebeebb6ed05c89"]` and 17,906 bytes of markdown — identical at
 `max_tokens=800` and at the default. Neighbors (f2ecdd76a6189efb,
-e522954737601d13, c43df94e69ca915f) absent.
+[[codescout-usage-hookify]], [[codescout-usage-frictions]]) absent.
 
 ## Reproduction
 Seed edges (`librarian(action="link_scan", write=true)`), then

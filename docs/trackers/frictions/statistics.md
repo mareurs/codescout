@@ -12,11 +12,11 @@ tags:
 
 # Frictions — usage statistics
 
-This tracker holds the measured facts behind the friction ledger. The ledger is in [the frictions ledger](../../boxes/quality/frictions/readme.md). This file has no entry prefix, so you can edit it directly. Add a dated section when you re-measure.
+This tracker holds the measured facts behind the friction ledger. The ledger is in [[quality-frictions|the frictions ledger]]. This file has no entry prefix, so you can edit it directly. Add a dated section when you re-measure.
 
 First pass: 2026-11-11. Five analysts measured one topic each: baseline, latency, `grep`, a `grep` versus `rg` versus `git grep` benchmark, and the git library. I re-ran thirteen of the headline queries myself (section 13). Every other number is an analyst count, and its source file is named. The full reports are in `docs/research/` (section 14).
 
-**Read this first.** Frequency is not friction (TU-7). A large count shows that a gate fired or that a tool is popular. It does not show that an agent struggled. Where this file talks about friction, it uses recovery shape: what the agent did next.
+**Read this first.** Frequency is not friction ([[2026-08-15-tool-usage-investigation:TU-7]]). A large count shows that a gate fired or that a tool is popular. It does not show that an agent struggled. Where this file talks about friction, it uses recovery shape: what the agent did next.
 
 ## 1. Headline findings
 
@@ -168,7 +168,7 @@ Wait loops:
 | `workspace` | `activate` mean 372 ms (430 rows, p50 132 ms). `status` mean 9.4 s. 30 rows of 20 s or more, all between 2026-10-14 and 2026-10-30. | No row above 6 s since 2026-11-01. |
 | `index` | `status` p50 30 s. | No slow row after 2026-10-30. |
 | `memory` | `write` p50 1,015 ms (209 calls). `read` p50 0 ms. | Cause not investigated. The spike runs from 2026-10-29 to 2026-11-10. |
-| `edit_code` | 7 rows of 15 to 19 s with error family `lsp_document_symbol_null`. `rename` p50 988 ms. | The 5 s null window repeats. See FR-12. |
+| `edit_code` | 7 rows of 15 to 19 s with error family `lsp_document_symbol_null`. `rename` p50 988 ms. | The 5 s null window repeats. See [[2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol:FR-12]]. |
 | `read_file` | 98.4% under 33 ms. | Nothing else is slow. |
 | `grep` | Section 5.5. | |
 
@@ -220,7 +220,7 @@ Of 507 slow LSP-tool calls (5 s or more), 74.0% began within five minutes of a r
 ### 4.5 Timeouts and budget spikes
 
 - Spikes sit at constants in the code: 20 s (`grep` budget), 30 s (`run_command` default and LSP request), 45 s, 60 s, 120 s, 300 s. At 30 s there are 223 `run_command` rows against 32 in the control windows.
-- 208 `run_command` rows ended at their own timeout (32,859 s, 4.2% of `run_command` time). Only 111 carry `"timed_out": true` in `output_json`. All are recorded as `success`. See FR-2.
+- 208 `run_command` rows ended at their own timeout (32,859 s, 4.2% of `run_command` time). Only 111 carry `"timed_out": true` in `output_json`. All are recorded as `success`. See [[2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as:FR-2]].
 - No row has error family `tool_timeout`. Outside `run_command`, only `librarian` (6 rows) and `grep` (3 rows) exceed 57.6 s.
 - 14 `write_lock_unavailable` rows sit at 5.0 to 5.03 s, the 5 s write-lock timeout. 13 of them are on 2026-11-09.
 
@@ -317,7 +317,7 @@ The shape "relative glob repeats the path prefix" caused 61 zeros. All 61 were w
 - Next call: `grep` 30.6%, `run_command` 22.4%, `read_file` 21.6%, `symbols` 9.1%, `edit_file` 7.0%.
 - 38.3% of non-zero results have a hit file read, edited, or opened with `symbols` within three calls.
 - 28.2% of identifier greps are followed by an edit that names the same identifier within 20 calls. A random-identifier control gives 1.4%.
-- Only 2 of 765 identifier greps are followed by `references` or `call_graph`. This repeats the finding in FR-4: agents do not move from text search to the LSP tools.
+- Only 2 of 765 identifier greps are followed by `references` or `call_graph`. This repeats the finding in [[2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions:FR-4]]: agents do not move from text search to the LSP tools.
 - 0 of 9,047 calls repeat the previous call byte for byte. That may be real or a recorder artifact. It is not verified.
 
 ### 5.7 Findings about the `grep` tool
@@ -332,7 +332,7 @@ The shape "relative glob repeats the path prefix" caused 61 zeros. All 61 were w
 
 ## 6. Shell search, and `grep` against `rg` and `git grep`
 
-Source: [the benchmark report](../../research/2026-11-11-usage-stats-search-bench.md) and the shell section of the `grep` report.
+Source: [[2026-11-11-usage-stats-search-bench|the benchmark report]] and the shell section of the `grep` report.
 
 ### 6.1 How agents search through the shell
 
@@ -427,7 +427,7 @@ Do not conclude that `grep` is faster in general. It is faster only when its cap
 
 ## 7. The git library
 
-Source: [the git library report](../../research/2026-11-11-usage-stats-git-library.md).
+Source: [[2026-11-11-usage-stats-git-library|the git library report]].
 
 **Decision: keep `git2`.** Do not drop it for the CLI. Do not move to `gix` now.
 
@@ -647,11 +647,11 @@ Wait-loop, shell-search, zero-result and parity analyses are Python, not SQL. Th
 
 | File | Content |
 |---|---|
-| [baseline report](../../research/2026-11-11-usage-stats-baseline.md) | call mix, sessions, output size, errors, time series, builds, recording health, hints |
-| [latency report](../../research/2026-11-11-usage-stats-latency.md) | definition of `latency_ms`, tails, cold start, timeouts, budgets, raw tables |
+| [[2026-11-11-usage-stats-baseline\|baseline report]] | call mix, sessions, output size, errors, time series, builds, recording health, hints |
+| [[2026-11-11-usage-stats-latency\|latency report]] | definition of `latency_ms`, tails, cold start, timeouts, budgets, raw tables |
 | [`grep` report](../../research/2026-11-11-usage-stats-grep.md) | parameters, patterns, zeros, latency, chains, shell substitution |
-| [benchmark report](../../research/2026-11-11-usage-stats-search-bench.md) | `grep` against `rg` against `git grep`: timing, CPU, parity, tokens, gates |
-| [git library report](../../research/2026-11-11-usage-stats-git-library.md) | inventory, benchmark, semantics, build cost, removal cost |
+| [[2026-11-11-usage-stats-search-bench\|benchmark report]] | `grep` against `rg` against `git grep`: timing, CPU, parity, tokens, gates |
+| [[2026-11-11-usage-stats-git-library\|git library report]] | inventory, benchmark, semantics, build cost, removal cost |
 | `docs/research/data/2026-11-11-usage-stats-scripts.tar.gz` | the analysts' scripts, the `git2` and `gix` benchmark crates, and the SQL recipes. The scripts read scratch pickles that no longer exist. |
 
-The ledger entries that these statistics support: FR-2 (timeouts as success), FR-3 (recording gaps), FR-4 (LSP tools used rarely), FR-14 (wait loops), FR-16 (`semantic_search`).
+The ledger entries that these statistics support: [[2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as:FR-2]] (timeouts as success), [[2026-11-10-usage-db-cannot-show-what-the-agent-saw:FR-3]] (recording gaps), [[2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions:FR-4]] (LSP tools used rarely), [[2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls:FR-14]] (wait loops), [[2026-11-10-semantic-search-is-almost-unused:FR-16]] (`semantic_search`).

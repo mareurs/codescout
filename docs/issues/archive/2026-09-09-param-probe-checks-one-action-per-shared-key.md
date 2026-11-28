@@ -71,7 +71,7 @@ clean · six call sites (`librarian`, `artifact`, `library`, `workspace`, `index
 
 `sweep` was extended to understand shared keys — the comment at `:104-107` says the slash
 split is *"load-bearing — without it a shared key matches no action and is skipped
-SILENTLY, which is how `librarian`'s `scope` sat unprobed while an archived IC-15 member
+SILENTLY, which is how `librarian`'s `scope` sat unprobed while an archived [[ic-15-accepted-parameter-silently-dropped:IC-15]] member
 was that exact key on that exact tool."*
 
 **Read that sentence's grammar carefully, because it is the most interesting thing in this
@@ -192,7 +192,7 @@ Then **raise every `floor` at all six call sites to the new pair counts.** A flo
 its key-count value still passes after the widening and would tell you nothing — the same
 monotonicity the floor exists to defend against.
 
-Expect this to red real pairs. Each is an IC-15 instance in its own right and wants its own
+Expect this to red real pairs. Each is an [[ic-15-accepted-parameter-silently-dropped:IC-15]] instance in its own right and wants its own
 bug file; **do not narrow the selector back to get green, and do not move a red key into
 `accepts_any_json` without first reading its handler** and confirming it reads that param
 through an untyped accessor.
@@ -217,7 +217,7 @@ and count is exactly how many labels can lose their prefix in silence.
 `unhonored` on any of the three. Recorded as a result rather than a silence, because the
 instrument was watched failing first on the synthetic fixture below. What it establishes
 is narrow: no shared-key action on these three tools drops a key it advertises. It says
-nothing about IC-15 elsewhere.
+nothing about [[ic-15-accepted-parameter-silently-dropped:IC-15]] elsewhere.
 
 Both follow-ups above remain unfixed and out of scope — the multi-clause `:` form and the
 `.`-separated form. The slash loop reaches neither.
@@ -228,7 +228,7 @@ Both follow-ups above remain unfixed and out of scope — the multi-clause `:` f
 ## Tests added
 
 Both in `src/tools/param_probe.rs`'s own `tests` module — which did not exist before this
-fix. That is the finding underneath the bug: `param_probe` is the shared IC-15 detector
+fix. That is the finding underneath the bug: `param_probe` is the shared [[ic-15-accepted-parameter-silently-dropped:IC-15]] detector
 for four tools and nothing tested the detector, which is how a one-token selector bug
 survived in it.
 

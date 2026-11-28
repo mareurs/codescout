@@ -114,21 +114,21 @@ defect direction: closing the recorder said nothing about the comparator.
 `cluster/guard-narrower-than-its-name`. The guard's name — and its only reason to exist — is *"a
 different BUILD wrote this sidecar"*. Its implementation covers *"a different COMMIT wrote this
 sidecar"*, a strict subset. The uncovered remainder (same commit, different uncommitted content) is
-protected by nothing, and the guard's silence is what conceals it — which is IC-14's claim clause
+protected by nothing, and the guard's silence is what conceals it — which is [[ic-14-guard-narrower-than-its-name:IC-14]]'s claim clause
 for clause.
 
-**Not `cluster/assertion-satisfiable-by-accident` (IC-9), and the near-miss is recorded because the
-next reader will reach for it too.** IC-9 reads as the obvious home — a check that passes when it
+**Not `cluster/assertion-satisfiable-by-accident` ([[ic-9-assertion-satisfiable-by-accident:IC-9]]), and the near-miss is recorded because the
+next reader will reach for it too.** [[ic-9-assertion-satisfiable-by-accident:IC-9]] reads as the obvious home — a check that passes when it
 shouldn't — but its Claim requires the haystack to embed **environment-controlled text** (a path, a
 tempdir name, a hostname, a timestamp) so the pass is a *coincidence*. Nothing here is coincidental:
 two shas are equal because the commit genuinely is the same, and the predicate is simply weaker than
-the proposition it stands for. IC-9's own file records **two tags already withdrawn** for exactly
+the proposition it stands for. [[ic-9-assertion-satisfiable-by-accident:IC-9]]'s own file records **two tags already withdrawn** for exactly
 this substitution, matched from titles that read *"a test that passes when it shouldn't"* — *"true of
-this class and true of a wider one"*. This file was tagged IC-9 on creation and retagged before it
+this class and true of a wider one"*. This file was tagged [[ic-9-assertion-satisfiable-by-accident:IC-9]] on creation and retagged before it
 landed; had it stayed, it would have been the third withdrawal in the file that documents the first
 two.
 
-**Not `cluster/assertion-that-cannot-fail` (IC-16) either**, which is where IC-9's two withdrawn
+**Not `cluster/assertion-that-cannot-fail` ([[ic-16-assertion-that-cannot-fail:IC-16]]) either**, which is where [[ic-9-assertion-satisfiable-by-accident:IC-9]]'s two withdrawn
 tags went: that claim requires *no input* to exist that would make the assertion fail. This one
 fails correctly whenever the shas differ — it is narrow, not vacuous.
 ## Impact

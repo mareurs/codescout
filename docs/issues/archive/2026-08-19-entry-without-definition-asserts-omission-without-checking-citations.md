@@ -110,8 +110,8 @@ Measured 2026-08-19 on `docs/trackers/provenance-subsystem.md` (68 `items` entri
 
 | set | n | ids |
 |---|---:|---|
-| defined by a heading | 26 | PV-2 4 5 7 8 25 26 27 29 30 31 38 44 53 55 56 58 60 61 62 63 64 65 66 67 68 |
-| cited by any other file | 25 | the same, minus PV-5 |
+| defined by a heading | 26 | [[2026-11-25-pv-2-m1-s-verdict-rests-on-a-biased-sample:PV-2]] 4 5 7 8 25 26 27 29 30 31 38 44 53 55 56 58 60 61 62 63 64 65 66 67 68 |
+| cited by any other file | 25 | the same, minus [[2026-11-25-pv-5-m3-passes-its-threshold-but-does-not-measure:PV-5]] |
 | **cited but undefined** | **0** | — |
 
 `librarian(action="link_scan")` over 1075 artifacts and 3883 citations reports 538
@@ -243,7 +243,7 @@ the SAMPLE's count as the population's — W-4's exact failure, on the third pas
 same question. Run live against the corpus:
 
 > 42 of 68 `items` entries have no `## <ID> — <title>` heading. **Cited despite that: 33**
-> — PV-1, PV-3, PV-6, PV-9, PV-11, PV-12, PV-16, PV-17 … (+25 more) … **Uncited: 9**
+> — [[provenance-subsystem-recovered-entries:PV-1]], [[provenance-subsystem-recovered-entries:PV-3]], [[provenance-subsystem-recovered-entries:PV-6]], [[2026-11-25-pv-9-done-m6-measured-spec-churn-is-same-session-not-long:PV-9]], [[2026-11-25-pv-11-resolved-unrecorded-dominates-only-at-whole-repo-scope:PV-11]], [[provenance-subsystem-recovered-entries:PV-12]], [[provenance-subsystem-recovered-entries:PV-16]], [[provenance-subsystem-recovered-entries:PV-17]] … (+25 more) … **Uncited: 9**
 
 So the ledger has **33 dangling references**, not five, and only 9 of the 42 are the
 define-on-citation convention working as intended. The convention is real and documented;

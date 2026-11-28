@@ -20,8 +20,8 @@ out-of-band via the hook; the main agent's in-process guide channel was never
 given an equivalent.
 
 Provenance for the protocol's value: codescout
-`docs/trackers/prompt-hamsa-audit-log.md` A-16 (3-arm bug-hunt A/B, sonnet,
-n=3/arm) and A-15 (0/10 memory-blind subagents — subagents that never loaded
+`docs/trackers/prompt-hamsa-audit-log.md` [[2026-11-25-a-16-recon-and-protocol-arms-vs-control-known-marking-held:A-16]] (3-arm bug-hunt A/B, sonnet,
+n=3/arm) and [[2026-11-25-a-15-same-repo-subagents-never-learn-project-memories-exist:A-15]] (0/10 memory-blind subagents — subagents that never loaded
 project memory). Phase 0 is the direct fix for that 0/10 failure mode.
 
 ## Goal
@@ -166,7 +166,7 @@ surfaces, enumerate and run their budget/count gates *first*.
   choice is finalized during implementation against the measured budget.
 - **Hardcoded topic counts.** grep the guide-surface tests for `len() == N` /
   literal topic-count assertions; convert any to derive from `GUIDE_TOPICS.len()`
-  while here (R-37), rather than bumping a magic number.
+  while here ([[reconnaissance-patterns-archived-entries:R-37]]), rather than bumping a magic number.
 
 ## Tests
 

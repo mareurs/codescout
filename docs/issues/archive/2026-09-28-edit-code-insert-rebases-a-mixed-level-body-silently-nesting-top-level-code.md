@@ -24,7 +24,7 @@ the method.
 
 In Python that is still VALID syntax, so nothing fails: the new classes are
 simply not collected as tests. The caller has no way to write "these lines are
-top-level" in an insert body. That is the no-escape half of IC-6.
+top-level" in an insert body. That is the no-escape half of [[ic-6-addressing-without-an-escape-hatch:IC-6]].
 
 ## Symptom (Effect)
 

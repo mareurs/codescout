@@ -70,7 +70,7 @@
 
 6. **Recoverable vs fatal errors** (unchanged from nav-eval). `RecoverableError` via `err.downcast_ref::<RecoverableError>()`. Transient LSP "content modified" / `-32801` → retryable SilentWrong, not Panic.
 
-7. **R-02 is the BUG-054 sentinel.** Until the trait-method stray-brace bug is fixed in `src/tools/symbol/edit_code.rs`, R-02 grades SILENT_WRONG and the matcher exempts it from H1 hard-gate. The exemption lives in `matchers.rs` with a `// LIMIT: BUG-054` comment so it can't drift.
+7. **R-02 is the [[todo-tool-misbehaviors:BUG-054]] sentinel.** Until the trait-method stray-brace bug is fixed in `src/tools/symbol/edit_code.rs`, R-02 grades SILENT_WRONG and the matcher exempts it from H1 hard-gate. The exemption lives in `matchers.rs` with a `// LIMIT: BUG-054` comment so it can't drift.
 
 8. **`#[ignore]` is mandatory.** Cargo target warm-up + 14 cases ≈ 30-60s. Run explicitly: `cargo test --test e2e_tests edit_eval_harness -- --ignored --nocapture`.
 
@@ -1566,7 +1566,7 @@ pub fn all() -> &'static [EditCase] {
 - [ ] **Step 5: Run the harness**
 
 Run: `cargo test --test e2e_tests edit_eval_harness -- --ignored --nocapture`
-Expected: 8 cases run, round file appears in `docs/superpowers/specs/`. Verdicts may include unexpected SILENT_WRONG / CORRUPT — that's the point. R-02 may grade SILENT_WRONG (BUG-054 sentinel) and the H1 exemption should keep the harness from panicking on it.
+Expected: 8 cases run, round file appears in `docs/superpowers/specs/`. Verdicts may include unexpected SILENT_WRONG / CORRUPT — that's the point. R-02 may grade SILENT_WRONG ([[todo-tool-misbehaviors:BUG-054]] sentinel) and the H1 exemption should keep the harness from panicking on it.
 
 - [ ] **Step 6: Inspect the round file**
 

@@ -19,7 +19,7 @@ for a call without a filter or shortcut, which is the most common shape, so ever
 goes unreported.
 
 ## Class fit
-This is IC-13: the page leaves out rows by a default rule (the archived-hide), and the signal that
+This is [[ic-13-capped-result-presented-as-complete:IC-13]]: the page leaves out rows by a default rule (the archived-hide), and the signal that
 tells the reader more rows exist is missing, so the page reads as complete. Unlike the
 `more_in_scope` members of the class, the rows are left out by a status rule, not by `limit`.
 The hint is computed, but from a filter that never loses its hide clause.

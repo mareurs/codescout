@@ -36,7 +36,7 @@ topic: bug claim liveness
 - **`claimed_at` is informational only.** It is never an input to the liveness decision. Do not add a TTL.
 - **Three buckets, never two.** `claim_unresolvable_here` is a first-class outcome, not an error — on any second machine every claim made elsewhere lands there, and folding it into "dead" is a confident wrong answer at scale.
 - **Report-only.** No `fix=` for this check. Releasing a claim is a judgement about whether the work stands.
-- **Every new bug file needs exactly one `cluster/<slug>` tag** written through the catalog (`artifact(action="update", …, patch={tags:[…]})`), never a raw frontmatter edit — a direct edit does not reach the catalog (BL-48).
+- **Every new bug file needs exactly one `cluster/<slug>` tag** written through the catalog (`artifact(action="update", …, patch={tags:[…]})`), never a raw frontmatter edit — a direct edit does not reach the catalog ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]]).
 
 ---
 
@@ -56,7 +56,7 @@ topic: bug claim liveness
 | `src/librarian/tools/librarian.rs:30` | **Modify.** `Librarian/description` — name the new check. Reach it with `edit_code`, not `edit_file`. |
 | `docs/PROBES.md:173` | **Modify.** The `doctor` row. |
 
-**Task order rationale:** Task 1 is pure and has no dependents' risk. Task 2 makes `taken` *representable and reachable* — the IC-3 failure mode — before anything writes one. Task 3 is the prose half of Task 2 and is split only because a reviewer could reject the wording while accepting the code. Task 4 consumes Tasks 1+2. Task 5 makes Task 4 discoverable.
+**Task order rationale:** Task 1 is pure and has no dependents' risk. Task 2 makes `taken` *representable and reachable* — the [[ic-3-declared-not-wired:IC-3]] failure mode — before anything writes one. Task 3 is the prose half of Task 2 and is split only because a reviewer could reject the wording while accepting the code. Task 4 consumes Tasks 1+2. Task 5 makes Task 4 discoverable.
 
 ---
 

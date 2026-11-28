@@ -13,7 +13,7 @@ kind: bug
 
 ## Summary
 
-`edit_code(action="replace")` against a trait-method body whose end was near the surrounding `impl` block boundary appended one extra `}` because the symbol range computation included the impl-block's trailing closer. Silently fixed by `ea2f314f` (the narrow-forward fix for BUG-055) — same range-computation path.
+`edit_code(action="replace")` against a trait-method body whose end was near the surrounding `impl` block boundary appended one extra `}` because the symbol range computation included the impl-block's trailing closer. Silently fixed by `ea2f314f` (the narrow-forward fix for [[todo-tool-misbehaviors:BUG-055]]) — same range-computation path.
 
 ## Symptom (Effect)
 
@@ -44,7 +44,7 @@ Phase 1 reproduction across three variants (single-branch, nested-block, middle-
 
 ## Fix
 
-Silently fixed by commit `ea2f314f` (the narrow-forward fix for BUG-055) — same range-computation path. Confirmed by Phase 1 reproduction across three variants.
+Silently fixed by commit `ea2f314f` (the narrow-forward fix for [[todo-tool-misbehaviors:BUG-055]]) — same range-computation path. Confirmed by Phase 1 reproduction across three variants.
 
 ## Tests added
 
@@ -62,7 +62,7 @@ N/A — fixed.
 
 ## References
 
-- Originally tracked as **BUG-054** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
+- Originally tracked as **[[todo-tool-misbehaviors:BUG-054]]** in `docs/TODO-tool-misbehaviors.md` (deprecated 2026-05-09; superseded by per-file system).
 - Fix commit: `ea2f314f`.
-- Related: BUG-030, BUG-032 (range over-capture), BUG-055 (stripped doc comment).
+- Related: BUG-030, BUG-032 (range over-capture), [[todo-tool-misbehaviors:BUG-055]] (stripped doc comment).
 - Edit-eval recommendation: R-09 (promote bug054 fixture into edit-eval regression suite).

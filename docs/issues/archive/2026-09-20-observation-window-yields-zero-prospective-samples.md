@@ -35,9 +35,9 @@ Unit: **entry sections per ledger**, counted at that instant against that tree. 
 
 | Entry | Heading | Self-declared sampling mode |
 |---|---|---|
-| DCX-1 | Historical seed — recipient-specific guide delivery | `historical-seed / retrospective; excluded from prospective collection counts` |
-| DWF-1 | Historical seed — discriminate an edit-miss hypothesis | `historical-seed / retrospective; excluded from prospective collection counts` |
-| DCS-1 | Collection setup — partial-session coverage | setup |
+| [[deep-agent-context-observations:DCX-1]] | Historical seed — recipient-specific guide delivery | `historical-seed / retrospective; excluded from prospective collection counts` |
+| [[deep-agent-workflow-observations:DWF-1]] | Historical seed — discriminate an edit-miss hypothesis | `historical-seed / retrospective; excluded from prospective collection counts` |
+| [[deep-agent-workflow-observations:DCS-1]] | Collection setup — partial-session coverage | setup |
 
 **Prospective sample count: 0.** Coverage receipts beyond the setup one: 0.
 
@@ -63,7 +63,7 @@ codescout `experiments` @ `4098ad3e`, Linux, MCP over the codescout server, prof
 
 **The protocol has no call site.** `CLAUDE.md` § *Deep-agent observation window* declares what to capture, when, and in what shape, and both ledgers carry correct, detailed append recipes. Nothing dispatches any of it. There is no `PreToolUse`/`Stop` hook, no gate, no tool, and no scheduled job that either performs the capture or refuses to proceed without it. The sole execution path is a coordinating session noticing that the current moment is "the first eligible context decision" and choosing to spend a turn on it — and noticing competes directly with the task the session was actually asked to do.
 
-That is `issue-clusters:IC-3` (`cluster/declared-not-wired`), promoted as `observer-blindness:OB-7` — *a declaration is well-formed, and nothing in production reaches it*. OB-7's own discriminator is the **remedy**, not the description: the remedy here is *find a caller*, which is IC-3's, not IC-15's round-trip-or-refuse. It is also the standing lesson `CLAUDE.md` attributes to `skill-frictions:SKF-22` — *a trigger the model must notice is a policy, not a mechanism* — applied to the very tracker built to study how context reaches a decision in time.
+That is `issue-clusters:IC-3` (`cluster/declared-not-wired`), promoted as `observer-blindness:OB-7` — *a declaration is well-formed, and nothing in production reaches it*. [[observer-blindness:OB-7]]'s own discriminator is the **remedy**, not the description: the remedy here is *find a caller*, which is [[ic-3-declared-not-wired:IC-3]]'s, not [[ic-15-accepted-parameter-silently-dropped:IC-15]]'s round-trip-or-refuse. It is also the standing lesson `CLAUDE.md` attributes to `skill-frictions:SKF-22` — *a trigger the model must notice is a policy, not a mechanism* — applied to the very tracker built to study how context reaches a decision in time.
 
 Measured 2026-09-20: the three counts above. The blind party is structural — the sessions that failed to sample are exactly the sessions that would have had to notice, and each of them read the instruction at session start.
 

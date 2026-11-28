@@ -13,7 +13,7 @@ status_since: 2026-11-26
 **Task:** the rendezvous gate latches open, so a hook going quiet mid-process leaves `/clear` invisible again
 **Status:** blocked
 **Status note:** **blocked** — sketched fix refuted (`hook_at` ages 0.6–25h, so no window discriminates); viable fix is cross-repo + a design decision; next step is measurement, not code
-**Bug:** 54a70b49f6f26681
+**Bug:** [[2026-08-19-rendezvous-gate-latches-open-when-the-hook-goes-quiet]]
 **Phase:** 2
 
 ### BL-52 — The rendezvous gate latches open
@@ -23,7 +23,7 @@ status_since: 2026-11-26
 **Valid:** dated 2026-08-29
 
 `docs/issues/archive/2026-08-19-rendezvous-gate-latches-open-when-the-hook-goes-quiet.md`. A companion
-hook that goes quiet mid-process leaves `/clear` invisible again. See BL-51 — treat as one piece
+hook that goes quiet mid-process leaves `/clear` invisible again. See [[2026-11-26-bl-51-a-rendezvous-slot-that-misses-its-sessionstart-stamp:BL-51]] — treat as one piece
 of work.
 
 **Blocked, not open — established on a pre-work scout 2026-08-29.** Three findings, all already

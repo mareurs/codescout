@@ -59,7 +59,7 @@ Use a controlled coherent trial and the follow-up recovery guide; keep all write
 
 ## Resume
 
-Fixed and archived after source `c773a2ca5b5225010c06b5784a13470319bc4617` landed on experiments and the final ordered gate passed. See [the implementation evidence and rulings](../../superpowers/plans/2026-10-14-albert-recovery-hardening.md). Operator native/corpus acceptance is tracked separately.
+Fixed and archived after source `c773a2ca5b5225010c06b5784a13470319bc4617` landed on experiments and the final ordered gate passed. See [[2026-10-14-albert-recovery-hardening|the implementation evidence and rulings]]. Operator native/corpus acceptance is tracked separately.
 
 ## References
 

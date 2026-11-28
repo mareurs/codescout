@@ -29,7 +29,7 @@ compounded. Settling it rather than re-deriving it.
 aggressive — promote-when criteria are often legitimately deferred for good
 reasons."* That judgement was made when `reconnaissance-patterns.md` held **5**
 R-N entries; it now holds **90** (2,221 lines, 242 KB), and the deferral turns
-out not to be deliberate. On 2026-08-16, R-89's promote-when criterion — *"one
+out not to be deliberate. On 2026-08-16, [[reconnaissance-patterns:R-89]]'s promote-when criterion — *"one
 more instance where a stale-build assumption reaches a committed claim"* — had
 already **fired**, and nothing had noticed; it was found by a session reading the
 entry for an unrelated reason, which then supplied the fourth instance itself.
@@ -61,7 +61,7 @@ named it and was never applied.
 Trackers (U-N, F-N, H-N, R-N, T-N) accumulate without a rhythm. `codescout-usage-frictions.md` reached **18 entries / 528 lines** by 2026-05-23; **13 of 18 are closed** but none have been archived. The pattern is the same across the other trackers. Two problems compound:
 
 1. **Bloat without triage** — every reader (human or agent) loads the full 528 lines of history every time they look at the file. Closed-and-cited entries earn their place historically, but their cost lives in present-tense context budgets.
-2. **"Shipped" is ambiguous** — T7 (2026-05-24) discovered that `Status: fixed-shipped` in U-N has been used to mean "shipped to experiments" silently, never "shipped to master." Four entries (U-7, U-8, U-15, U-17) had citations to orphaned experiments-side SHAs for fixes that never reached master users. T11 reconciled the citations; the semantic ambiguity remains.
+2. **"Shipped" is ambiguous** — T7 (2026-05-24) discovered that `Status: fixed-shipped` in U-N has been used to mean "shipped to experiments" silently, never "shipped to master." Four entries ([[codescout-usage-frictions-2026-q2:U-7]], [[codescout-usage-frictions-2026-q2:U-8]], [[codescout-usage-frictions-2026-q2:U-15]], [[codescout-usage-frictions-2026-q2:U-17]]) had citations to orphaned experiments-side SHAs for fixes that never reached master users. T11 reconciled the citations; the semantic ambiguity remains.
 3. **Citation drift on long-lived branches** — T11's reconciliation itself demonstrated the deeper problem: every rebase of `experiments` reassigns SHAs, so any non-master citation is a moving target. Within the same session, my own 8 commits were re-SHA'd by a concurrent agent's rebase. The U-N tracker's "fixed-shipped" claim is honest only at the instant it's written.
 
 The proposal — define a policy that addresses **all three** dimensions:
@@ -189,7 +189,7 @@ so a prefix would move the qualifier to a leading date and make every qualified 
 unreadable.
 
 **And the rename is not the whole operation.** A whole-file archival changes the path, which
-changes `id = sha256(abs_path)`, which breaks every prose citation of both. HY-5 §1 already
+changes `id = sha256(abs_path)`, which breaks every prose citation of both. [[tracker-hygiene-log:HY-5]] §1 already
 proposes the repair step and measured its cost — 24 moves broke 8 path references in 7 live
 surfaces, none caught by `link_scan`. The hygiene skill's D10 step 5 is currently
 `update(status)` + `move(…)` and **stops there**, omitting the repoint that
@@ -218,7 +218,7 @@ And the move is not the whole operation. Whole-file archival changes the path, w
    rounds alone — those are historical snapshots, and `apply_drops`' `archive_drop` exists so
    a retired document citing a moved path does not gate.
 
-Step 3 is the half that gets skipped: HY-5 §1 measured 24 moves breaking 8 path references
+Step 3 is the half that gets skipped: [[tracker-hygiene-log:HY-5]] §1 measured 24 moves breaking 8 path references
 across 7 live surfaces, none caught by `link_scan`, one of them failing CI on a release tip.
 The hygiene skill's D10 step 5 has been updated to carry all three.
 ### 4. Recovery — how do archived entries get found?

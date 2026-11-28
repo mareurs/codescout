@@ -8,6 +8,7 @@ owners:
 tags:
 - codex-pilot
 topic: Completed Codex integration pilot and follow-up verification
+expects_augmentation: docs/augmentations/docs-trackers-archive-codex-pilot-checks-2026-10-13.yaml
 ---
 
 ## READ THIS FIRST — what this is and the rules
@@ -86,6 +87,10 @@ ls -l ~/.local/share/librarian/ | head
 
 Ran the T-1 version/path commands and saved `t1.out`/`t1.err` under `PILOT_DIR=/tmp/codescout-codex-pilot.20261013.u2n727` (chosen before execution for sandbox write access); `PILOT_PROJECT=$PILOT_DIR/project`, `PILOT_BIN=$PILOT_DIR/target/release/codescout`, `REAL_CHECKOUT=/home/marius/work/claude/codescout`. Output: `codex-cli 0.160.0`, `/bin/sh -> bash`, Python `3.14.7`, git `2.56.0`, cargo/rustc `1.97.1`; HEAD `b336e43ff0687e115ef589928c012f4ce9d51af0`; `3fb612b9` resolves. Codex warning: `could not create PATH aliases: Read-only file system (os error 30)`. Config hash baseline and checkout status saved; catalog directory filenames listed only.
 
+```params-entry
+{"notes":"codex-cli 0.160.0; /bin/sh -> bash; HEAD b336e43f; config hash baseline saved","phase":0,"task":"Record the environment and the starting state"}
+```
+
 ## T-2 — Build a pilot binary in a separate worktree
 
 **Status:** done
@@ -110,6 +115,10 @@ The build is long. Run it in the background if your tool allows.
 `git worktree add "$PILOT_DIR/wt" 3fb612b9` created detached HEAD `3fb612b9`; `CARGO_TARGET_DIR="$PILOT_DIR/target" cargo build --release` and `"$PILOT_BIN" --version` returned `Finished release profile in 1m 28s` and `codescout 0.15.0` (exit 0). Initial sandbox build: `sccache: error: Operation not permitted (os error 1)` (exit 101, `build.log`); higher-priority sandbox instructions required an approved retry (`build-elevated.log`). No build output went to the real target directory.
 
 Measured in T-8: this build indexes with `local:AllMiniLML6V2Q`; the pinned manifest includes `local-embed` in default features.
+
+```params-entry
+{"notes":"worktree at 3fb612b9, release build 1m28s, codescout 0.15.0; sccache needed an approved retry","phase":0,"task":"Build a pilot binary in a separate worktree"}
+```
 
 ## T-3 — Make a throwaway project
 
@@ -150,6 +159,10 @@ git -C "$PILOT_PROJECT" init -q && git -C "$PILOT_PROJECT" add -A && git -C "$PI
 
 Ran the fixture creation commands; `git -C "$PILOT_PROJECT" log --oneline` → `5fa242d seed`; `ls -Ra` shows `README.md`, `src/lib.rs`, `.codescout/project.toml`. Initial commit failed: `gpg: can't connect to the gpg-agent: Read-only file system`; higher-priority sandbox instructions required an approved retry, which exited 0. Only the throwaway repository was committed.
 
+```params-entry
+{"notes":"seed commit 5fa242d in the pilot repo only; shell_command_mode=disabled","phase":0,"task":"Make a throwaway project"}
+```
+
 ## T-4 — Write the explicit-environment launcher
 
 **Status:** done
@@ -183,6 +196,10 @@ cat "$PILOT_DIR/launcher.sh"
 
 **Result:** `bash -n` and sentinel-environment `bash -x launcher.sh --version` exited 0 (`codescout 0.15.0`, `t4.trace`); `exec env -i` discards inherited variables. T-6 exposed writes to the home server registry/heartbeat cache and a failed home Hugging Face token lookup. Revised the script above to isolate `HOME` and XDG state/cache/config, and created a minimal isolated librarian workspace file (otherwise librarian is disabled and no catalog opens). Only the pilot launcher/configuration changed; final file-access evidence is in T-6.
 
+```params-entry
+{"notes":"first launcher kept HOME and leaked registry/heartbeat writes; fixed to isolate HOME and 4 XDG vars; needs config/librarian/workspace.toml","phase":0,"task":"Write the explicit-environment launcher"}
+```
+
 ## T-5 — Drive the server by hand over stdio
 
 **Status:** done
@@ -215,6 +232,10 @@ PY
 
 **Result:** Ran the exact stdio pipeline and JSON parser; server/parser exits `0/0`, protocol `2025-06-18`, `Retired: []`. `Tools: read_file, tree, grep, create_file, edit_file, onboarding, approve_write, symbols, edit_code, memory, semantic_search, index, workspace, library, get_guide, doc, librarian`. `smoke.err`: `codescout MCP server ready (stdio)`; active project is `$PILOT_DIR/project`; service quits `Closed`. It also reads the home librarian workspace configuration (deprecation warning); catalog/index isolation remains for T-6 to establish.
 
+```params-entry
+{"notes":"protocol 2025-06-18; 17 tools; no retired names","phase":1,"task":"Drive the server by hand over stdio"}
+```
+
 ## T-6 — Prove the pilot touches none of the real data
 
 **Status:** done
@@ -239,6 +260,10 @@ If any syscall targets the real catalog directory or `$REAL_CHECKOUT/.codescout`
 **Result:** Initial sandbox trace exit `1`: `PTRACE_TRACEME: Operation not permitted`; `ptrace(PTRACE_SEIZE, 21): Operation not permitted` (`t6.err`); higher-priority sandbox instructions required approved retries. Original launcher wrote home registry/heartbeat files (`t6-elevated.trace`) and empty stdin caused `connection closed: initialize request`. Corrected T-4's HOME/XDG paths and T-6's handshake input. Final `bash "$PILOT_DIR/t6-fixed.sh"`: tracer/server exit `0`, healthy `Closed` shutdown; complete review processed 811 trace lines/614 completed file-path syscalls, including relative operands and symlink/dirfd targets, with no unresolved events. Successful pilot catalog opens at lines 491/507 (see `t6-fixed.trace` and `.review.json`); no real catalog/index paths or successful writes outside the pilot, and no home Hugging Face token lookup. A no-catalog control and the original home writes both failed the review's acceptance checks.
 
 Not measured: whether `XDG_DATA_HOME` alone isolates the catalog (`LIBRARIAN_DB` is set), other runs, or access mechanisms outside the traced file-path syscalls.
+
+```params-entry
+{"notes":"811 trace lines, 614 path syscalls; no real catalog path; XDG_DATA_HOME alone not measured","phase":1,"task":"Prove the pilot touches none of the real data"}
+```
 
 ## T-7 — Register the pilot in an isolated Codex home
 
@@ -270,6 +295,10 @@ The key names above come from Codex documentation and were not verified. If `cod
 
 Linked the credential file by name (`auth.json`) without reading or copying its contents; wrote the config block above using T-1's actual `/tmp` paths. `CODEX_HOME="$PILOT_DIR/codex-home" codex mcp list` exited `0`: `codescout-pilot`, correct launcher/args/cwd, status `enabled`, auth `Unsupported` (stdio). Adding `--strict-config` was rejected (`not supported for codex mcp`), so the final command uses no extra flag. Warning: `Refusing to create helper binaries under temporary dir /tmp`; listing still succeeds (`t7.out`/`t7.err`).
 
+```params-entry
+{"notes":"codex mcp list shows codescout-pilot enabled; --strict-config unsupported by codex mcp","phase":2,"task":"Register the pilot in an isolated Codex home"}
+```
+
 ## T-8 — Acceptance probes through Codex
 
 **Status:** done
@@ -294,6 +323,10 @@ If probe 5 fails for a missing model, do not fix it by pointing at a network URL
 Ran isolated `codex exec` tasks (`t8-read.jsonl`, `t8-index.jsonl`): (1) exposed `codescout-pilot` names match T-5, no retired names; (2) `read_file(path="src/lib.rs")` returns the two-line Rust file; (3) whole README returns inline content and `9 lines, 3 sections`, rather than a separate heading map, while `heading="## Usage"` returns `Call add`; (4) initial `memory(action="list")` was blocked by `approval policy is never`, then `--approve-for-me` reviewed the explicitly requested call and it returned `0 topics`; (5) `index(build)`→`started`, `index(status)`→`queryable: true`, model `local:AllMiniLML6V2Q`, then `semantic_search(query="add two numbers")` returns `src/lib.rs`; (6) weights existed in the pilot's `.fastembed_cache` before indexing, and the full MCP-server `connect` trace has 390 physical lines, 0 connect entries, 0 unclassified lines (`t8-connect.trace`). The observation wrapper traces only connect syscalls, not payloads; restored the normal launcher after measurement.
 
 Not measured: cold-start offline behavior (earlier startup populated the cache), network mechanisms outside connect syscalls, or index coverage (status reports unchecked). Maintainer follow-up: the heading-map expectation was incorrect for this tiny fixture and is now corrected; all requested tool calls completed.
+
+```params-entry
+{"notes":"Tiny README inline content is expected; Usage section and all acceptance calls completed; cold offline start not measured","phase":2,"task":"Acceptance probes through Codex"}
+```
 
 ## T-9 — Identity: what Codex sends
 
@@ -325,6 +358,10 @@ Ran `codex exec --json --approve-for-me` in `project-shell`, using a whitelisted
 
 If the variables are absent: the metadata did not arrive. Record the Codex version and stop this task as `done-unexpected`.
 
+```params-entry
+{"notes":"CODEX_SESSION_ID shared with child, CODEX_THREAD_ID differs; ephemeral run could not spawn child","phase":2,"task":"Identity: what Codex sends"}
+```
+
 ## T-10 — Does the Linux CI failure reproduce under `dash`?
 
 **Status:** done
@@ -343,6 +380,10 @@ CARGO_TARGET_DIR="$PILOT_DIR/target" cargo test --lib the_wrapped_own_stderr_rou
 **Expect:** with `bash`: pass (it passed in the maintainer's gate). With `dash`: fail with the CI message, or pass, which would clear the hypothesis.
 
 **Result:** Operator approved optional checks on 2026-10-13. The verified helpers `shell_truth`/`shell_stderr` invoke `Command::new("sh")`; no source edit was needed. Private [Debian dash 0.5.12-2](https://deb.debian.org/debian/pool/main/d/dash/) was extracted under `$PILOT_DIR` (package SHA256 `33ea40061da2f1a861ec46212b2b6a34f0776a049b1a3f0abce2fb8cb994258f`); `dash-bin/sh` resolves to that binary. `cargo test --release --lib the_wrapped_own_stderr_route_matches_the_cut_stream -- --nocapture` with the ordinary bash-backed `sh` passed: `87 rows compared, 42 write to stderr`, 1 passed, exit 0 (`t10-bash-release.log`). The same compiled test binary, with only `PATH` prefixed by `dash-bin`, failed: `"(grep -n \"\" {A}) >&2": the wrapped route read 0 B, the stream is 63786 B`, 1 failed, exit 101 (`t10-dash.log`); syntax-rejected `|&`/`<(` rows were skipped. This reproduces the CI assertion under dash. Initial sandbox attempts reported `sccache: error: Operation not permitted (os error 1)`; approved retries followed the higher-priority sandbox rule. The debug test compile then reported `rustc-LLVM ERROR: IO failure on output stream: Disk quota exceeded`, so the completed release artifacts were reused instead. A quota-failed old-binary copy was followed mistakenly by cleanup; the repeated old build subsequently succeeded (T-11). Generated intermediates were removed only after preserving completed binaries by checked hard links. At the pilot baseline, a production fix and the full dash suite were not measured. Follow-up: the actual-marker regression failed with empty output under dash, then all 7 own-stderr tests passed under both bash and dash after changing the outer wrapper to `( QUERY; )`; adversarial rows 87/42 and 83/40 respectively. Independent review caught all 3 applied mutations, restored the exact diff and reran 7/7 dash tests; the required full gate passed (FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0; Python light=0), including default integrations; the full dash suite remains unmeasured.
+
+```params-entry
+{"notes":"Fix committed on experiments at 77d8f40e; 7/7 under bash and dash; 3/3 mutations killed; fresh full gate green","task":"Does the Linux CI failure reproduce under dash"}
+```
 
 ## T-11 — Catalog migration rehearsal on a synthetic old catalog
 
@@ -366,6 +407,10 @@ CARGO_TARGET_DIR="$PILOT_DIR/target" cargo test --lib the_wrapped_own_stderr_rou
 **Result:** Operator explicitly approved phase 3 on 2026-10-13. Full chronological `git log --reverse -Sartifact_vec_v2` located v11 at `a3d2aba3`; old parent `ad2a58e1d3471bb120be404d5210795091e3439a` was built with `CARGO_TARGET_DIR="$PILOT_DIR/target-old" cargo build --release --features local-embed` (exit 0; `build-old-retry.log`). The initial sandbox build reported `sccache: error: Operation not permitted (os error 1)`; the localhost fixture initially reported `PermissionError: [Errno 1] Operation not permitted`; approved retries followed the higher-priority sandbox rule. `migration-seed.py` records the actual old CLI `artifact create`/`artifact-event create` commands, private HOME/XDG/catalog environment, and a localhost-only synthetic 768-dimensional embedding fixture (no credential or external embedding endpoint). Artifact creation alone produced no vectors; this preliminary vectorless copy is retained separately. After changing synthetic bodies, old MCP `librarian(action="reindex", scope="project", force=false)` embedded 3 artifacts with 0 embed errors; old semantic query `adding two numbers` returned 3 artifact hits. With all old processes stopped, DB/WAL/SHM were copied together and hash-equality checked (`t11-copy-hashes.json`; DB `fca409d38a11ac1bddc913fa09a5e7dd9d1acf7627b53767a04bf3d3060cfba0`, WAL empty, SHM `fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb`). New commands ran from the throwaway project using `launcher.sh --migration-copy doc find --project "$PILOT_PROJECT" --json`: schema 10→13; `artifact_vec` removed; `artifact_vec_v2` created at FLOAT[768]. Counts before→migrated→backfilled: artifact 3→3→3 (one doc, one tracker, one README), augmentation 1→1→1, events 1→1→1; chunk table absent→0→7. Every pre-existing field survived migration; v12 additionally added null `embedded_sha256`. Contrary to the original empty-search expectation (corrected in this follow-up), a 384-dimensional query failed before backfill (exit 1): `Dimension mismatch for query vector for the "embedding" column. Expected 768 dimensions but received 384.` `launcher.sh --migration-copy --allow-vec-migrate backfill-chunks --project "$PILOT_PROJECT" --json` exited 0: 3 artifacts, 5 embeddings, 0 missing/unreadable files; created the 294912-byte schema-13 backup `migrate-copy.db.pre-vec-v2-dim-bak.1791895765` with FLOAT[768], then rebuilt FLOAT[384]. Search exited 0 afterwards: 4 chunk hits covering the same 3 distinct artifact IDs, arithmetic document first. The 5 vector-rowid shadow records corroborated the backfill output; 7 chunk metadata rows is a separate count. Augmentation/event rows remained identical and the original old DB SHA256 stayed unchanged (`t11-verification.json`).
 
 Not measured: the old binary on a v13 catalog; semantic quality/parity across models (the old 768 vectors were a synthetic fixture); migration of the real/shared catalog or other histories.
+
+```params-entry
+{"notes":"Synthetic 10→13 retained rows; expected 768/384 mismatch resolved by backed-up 384 backfill","task":"Catalog migration rehearsal on a synthetic old catalog"}
+```
 
 ## T-12 — Roll back and summarise
 
@@ -397,6 +442,10 @@ Not measured: the old binary on a v13 catalog; semantic quality/parity across mo
 | The migration keeps documents, augmentations and events; search needs a backfill | T-11 | Synthetic v10→v13 retained all old fields and 3 artifacts/1 augmentation/1 event. Search initially raised a 768/384 dimension error; backed-up 384 backfill restored 4 chunk hits across the same 3 artifacts. |
 
 **Result (initial pilot rollback):** Removed the isolated `codex-home` (auth symlink unlinked without reading/following it), both throwaway worktrees (`git worktree remove --force`, each exit 0), and completed build intermediates; retained measured logs, synthetic catalogs, binaries and sanitized child identity proof under `$PILOT_DIR`. `sha256sum --check codex-config.before.sha256` printed `/home/marius/.codex/config.toml: OK`, exit 0. Exact pilot executable `pgrep` returned 1 (no matches); T-1/final git status entry sets matched. Verified initial-probe PID 1080105 was gone; its stale registry was already absent, and its remaining heartbeat was removed with approved outside-workspace cleanup. All rollback checks passed (`t12-verification.json`). The earlier full gate remains a recorded failure: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=101; default tests 6755 passed, 1 failed, 8 ignored, because the separate peer tracker `docs/trackers/archive/tracker-archiving-session-log.md:118` has an append_entry recipe missing id_prefix (`@bg_0000000b`, exited 1); no peer file was changed. No production source changes or real-config writes were made by these checks. Not measured during that initial run: the limitations listed in T-6/T-8/T-10/T-11, including cold-start offline operation, XDG_DATA_HOME alone, a production dash fix, or real-catalog migration. The initial rollback retained evidence for maintainer review. Follow-up corrected the T-8/T-11 expectations and synced all task/phase params to done; source review caught 3/3 applied mutations and the reviewed diff is integrated. Selected evidence and hashes are preserved under `.codescout/resident-private/codex-pilot-fix-20261013/`; the disposable pilot directory was removed after a no-match process check and successful config-baseline check. The first source-fix gate finished with only the peer's missing `index_row` recipe failing. The operator approved that one-field correction, and its focused test passed. The fresh `./scripts/gate.sh --check` passed: Python light=0; FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0 FMT_STATE=passed; root library tests 4476 lean and 6757 default passed, with integrations and doc-tests completed. Logs and structured results are preserved in `gate-final.log` and `gate-final-verification.json`. Source fix committed on experiments as `77d8f40e55a4ffe33a828fc0778543dd9cc6d57b` (stable patch-id `3a155423c92d078651c935054d52578718cd03ca`), matching the reviewed patch. The fresh pre-commit full gate also passed all lanes (`gate-commit.log`); the normal gate's heavy Python, server-stack and local ONNX coverage limits still apply. The approved recipe correction remains in its author's pending archiving tracker.
+
+```params-entry
+{"notes":"Completed record retained; source fix 77d8f40e committed; pilot retired; evidence preserved; fresh full gate green; peer tracker left pending","phase":4,"task":"Roll back and summarise"}
+```
 
 ## History
 

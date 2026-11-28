@@ -162,7 +162,7 @@ counting all sessions. `read_file`'s share of all calls fell only 14.4% → 11.0
 so a change in tool mix accounts for a minority of the drop; the rest is unexplained by this data.
 
 **What this does not establish.** No cause. `input_json` is `--debug`-gated (see
-`docs/trackers/capability-proposals.md` CAP-1), so the requested ranges are not recorded and it is
+`docs/trackers/capability-proposals.md` [[capability-proposals:CAP-1]]), so the requested ranges are not recorded and it is
 impossible to tell from usage.db whether agents changed what they asked for, or the guard's
 classification changed underneath them. Do not read the August improvement as a fix having landed —
 nothing in the repo claims one, and the rate is still above May's.
@@ -245,7 +245,7 @@ rather than a re-edit.
 bytes of headroom, and that rule is now known to have been wrong twice over: the
 unit was bytes where the client cuts characters, and 2200 sat *above* the measured
 2048-char cliff it existed to protect (`CLIENT_INSTRUCTIONS_CHAR_LIMIT`,
-`src/prompts/mod.rs:39`; BL-9). Do not re-derive anything from that table.
+`src/prompts/mod.rs:39`; [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:BL-9]]). Do not re-derive anything from that table.
 
 The real accounting, measured 2026-08-17:
 
@@ -304,7 +304,7 @@ leaves the dynamic block 289 — more room than it had before this change.
 > reverted.** `32b34efa`.
 >
 > The subtract-and-measure protocol was the only thing this bug stayed open on. It ran as
-> hamsa **A-25**, 10 runs per arm, sonnet pinned, ship rule pre-registered at `e2fbefe2`
+> hamsa **[[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]]**, 10 runs per arm, sonnet pinned, ship rule pre-registered at `e2fbefe2`
 > **before either arm ran**. Result:
 >
 > | Arm | Planned the refused shape |
@@ -473,11 +473,11 @@ session to go looking for. What is **not** yet true is the promotion itself —
 line claimed the fast-forward had already happened; it had not.
 
 What shipped: steps 1-2 (code, with tests). What did not: step 3's wording, measured and
-refuted as hamsa A-25 and reverted in the same commit that closes this.
+refuted as hamsa [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] and reverted in the same commit that closes this.
 
-**The live successor is a different intervention, not a re-reading of A-25.** A *directive*
+**The live successor is a different intervention, not a re-reading of [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]].** A *directive*
 wording — something of the shape "on a mid-file range, pass `force=true` or fetch the symbol
-by name" — addresses what A-25 found lacking, because it supplies a procedure rather than a
+by name" — addresses what [[2026-11-25-a-25-il1-s-overlap-condition-the-deficit-is-real-10-10-and:A-25]] found lacking, because it supplies a procedure rather than a
 fact. It needs its own base arm and its own pre-registered A-N row. The scenario to fork is
 `prompt-engineering/scenarios/il1-overlap-condition/` (`prompt-engineering:f2f7958`); the
 base arm is already measured at 10/10, so a successor only needs its own treatment arm

@@ -143,7 +143,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"(codescout:R-1 + codescout:R-7 in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 
@@ -540,7 +540,7 @@ around a table with zero production traffic in either direction.
 
 `wal_checkpoint` reports `busy = 1` *in its result row* rather than failing. `catalog.db` is shared by every codescout process on the machine — 6 sessions in this checkout at the time — so busy is the ORDINARY case here, not the edge one. Shipped `VACUUM INTO`, whose failure is an error rather than a discarded row.
 
-**Counterfactual — and it is worse than "the fix would not have worked".** A caller runs `wal_checkpoint` through `execute_batch`, which **discards result rows**. The approved fix would therefore have produced the *same stale backup* as the bare `fs::copy`, while adding a step that reads as diligence — a `PRAGMA` call sitting above the copy, which any later reader would take as the WAL problem already being handled. The bug file for this defect is tagged `cluster/record-asserts-an-unchecked-completion` (IC-8), so the approved remedy would have reproduced the exact class it was fixing, one level down, inside its own fix. That is recorded on IC-8's `**Members:**` field, because the next person will reach for `wal_checkpoint` too.
+**Counterfactual — and it is worse than "the fix would not have worked".** A caller runs `wal_checkpoint` through `execute_batch`, which **discards result rows**. The approved fix would therefore have produced the *same stale backup* as the bare `fs::copy`, while adding a step that reads as diligence — a `PRAGMA` call sitting above the copy, which any later reader would take as the WAL problem already being handled. The bug file for this defect is tagged `cluster/record-asserts-an-unchecked-completion` ([[ic-8-record-asserts-an-unchecked-completion:IC-8]]), so the approved remedy would have reproduced the exact class it was fixing, one level down, inside its own fix. That is recorded on [[ic-8-record-asserts-an-unchecked-completion:IC-8]]'s `**Members:**` field, because the next person will reach for `wal_checkpoint` too.
 
 **Confirming data points:**
 1. The backup staleness itself was measured, not reasoned: 51 rows visible to the live connection, **1** row in the `fs::copy`. The live catalog at the time was 420 MB with a 4.2 MB `-wal` written seconds earlier, so the exposure was real rather than theoretical.

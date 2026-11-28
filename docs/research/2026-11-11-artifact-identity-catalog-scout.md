@@ -9,7 +9,7 @@ tags:
   - plan-b
 ---
 
-> Written on 2026-11-11 by a read-only scouting agent, as input to Plan B (the derived catalog). An independent review is in [the review](2026-11-11-artifact-identity-catalog-scout-review.md).
+> Written on 2026-11-11 by a read-only scouting agent, as input to Plan B (the derived catalog). An independent review is in [[2026-11-11-artifact-identity-catalog-scout-review|the review]].
 >
 > **Corrections from the review.** These items are wrong as written below:
 > - M-3: the guard has a third signal, a declared `entry_prefix` (`librarian_guard.rs:141`), and four call sites, not three (`edit_markdown.rs:1572` was missed).
@@ -109,7 +109,7 @@ Entry points (all manual):
 - Classification each pass (indexer.rs:576-622): frontmatter -> else `classify(rules, rel)` rules from `.codescout/librarian.toml` -> kind/status/time_scope/confidence; title = frontmatter or first H1; tags = frontmatter union rule tags.
 - Content-hash incremental indexing EXISTS: `file_sha256` vs stored (:625), metadata equality (:629-641), early `unchanged` return (:662) unless `force_rewalk`. Embedding has its own stamp `artifact.embedded_sha256` (`needs_embed`, :656) written only by the code that embeds (artifact.rs:211-233; the 2026-09-02 bug). Chunk grain: `replace_chunks` reuses rows by content hash and `embedded_input_hash` (v14) skips a re-embed (chunk.rs:416, 643-690; indexer.rs:236-350).
 - Slugs are minted in the same pass: `artifact::upsert_and_mint_slug` at indexer.rs:710. Mint sites overall: indexer.rs:710, create.rs:511, update.rs:898, adapter.rs:162, augmentation.rs:981 (lazy, for write-time cites), doctor `fix=mint_slugs` (doctor.rs:2391-2436 -> artifact.rs:449). Algorithm: `ensure_slug` (artifact.rs:268-325): `slugify(title)` else file stem else "tracker", truncated to 50, `-2`, `-3` dedup against `ux_artifact_slug`, never 16-hex-shaped, immutable once set.
-- Reclamation (indexer.rs:~740-880): rows under the walk root not seen AND (file gone OR duplicate OR escaping) are deleted (`DELETE FROM artifact WHERE id`, :852) after a `has_history` check (:800-807: augmentation or events exist). That delete cascades 7 tables (M-14): the cause of bug 99a4d0be1318c3c1.
+- Reclamation (indexer.rs:~740-880): rows under the walk root not seen AND (file gone OR duplicate OR escaping) are deleted (`DELETE FROM artifact WHERE id`, :852) after a `has_history` check (:800-807: augmentation or events exist). That delete cascades 7 tables (M-14): the cause of bug [[2026-11-11-reindex-deletes-local-history-of-a-file-moved-outside-this-catalog]].
 - Audit coupling inside the indexer: `clear_escaping_row`, `elide_escaping_audit`, `slug_lineage`, `plan_risky_audit`, `elide_risky_audit`, `in_savepoint` (indexer.rs:1004-1260, about 250 lines) exist only to keep file text out of `catalog_audit`.
 - Linked worktree guard: indexer.rs:385-402 (M-7).
 - Vector write: sqlite-vec (`write_embeddings_v2*`) or Qdrant (`upsert_in_batches`, indexer.rs:2068-2077, `ArtifactVectorStore` in artifact_store.rs); removed ids are told to the store by the async caller via `report.removed_ids`.

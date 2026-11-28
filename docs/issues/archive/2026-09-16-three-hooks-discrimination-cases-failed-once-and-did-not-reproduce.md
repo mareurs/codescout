@@ -206,7 +206,7 @@ Closed on 2026-10-06 (status was `open`; the old text here that called it `zombi
 - `tests/hooks-discrimination.sh` lines 344-346 have the same shape with no `touch` and no `log_recreated` precondition: `rm -f .git/session-stage-log`, `git -C "$PWD" status --short`, then `eq "-C <path> status is NOT a staging op" "$(owner_of formC.txt)" "-"`. Whether it flakes the same way is unmeasured; a miss would read as `want '-' got 'NO-LOG'`.
 - Direction 2 (a suite that re-runs a failing case once and reports "failed 1 of 2 attempts") was never built.
 - No post-fix measurement of the CI Shell suites lane exists in this file; the 8 failures in 177 jobs it records are all pre-fix.
-- Cluster bookkeeping: this bug is a member of IC-2 (`cluster/gate-keyed-on-unobservable-event`); the integrator must update that class's `**Members:**` line when archiving.
+- Cluster bookkeeping: this bug is a member of [[ic-2-gate-keyed-on-unobservable-event:IC-2]] (`cluster/gate-keyed-on-unobservable-event`); the integrator must update that class's `**Members:**` line when archiving.
 
 ## Absorbed duplicate — 2026-09-24
 
@@ -215,3 +215,7 @@ Closed on 2026-10-06 (status was `open`; the old text here that called it `zombi
 ## CI instance — 2026-09-24T20:25:44Z, the first CI sighting of the precondition message
 
 Run `36054775540`, job `107818878436` (Shell suites), head `51edbf86`: `passed=143 failed=4`, and the four are exactly the post-`aa831668` shape — `precondition: peer status recreated the stage log` first, then the three downstream cases (`want '-' got 'NO-LOG'`, `missing: EXIT=1`, `missing: del.txt`). The same job was green at the previous tip `16c7ed4f` (run `36046104949`). In the pushed range `16c7ed4f..51edbf86`, the only changes under `scripts/`, `tests/*.sh` and `.github/` are the `ci.yml` wine-install step and `scripts/commit-sequence-tail.txt`, and neither is on the `post-index-change` / `git status` path this case exercises. So the precondition message did its job on first contact: it named its own cause, and the red took one read to attribute instead of a debug pass. The rate is unchanged, as the Fix section predicted. Observed by session `ebf651ec-5ab7-42d9-a526-dcf9758692e1`.
+
+## Relations
+
+**Supersedes:** [[2026-09-08-the-shell-suites-lane-is-flaky-and-ci-endpoint-sampling-misattributes-it]]

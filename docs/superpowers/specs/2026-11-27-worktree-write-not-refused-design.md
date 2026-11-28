@@ -26,7 +26,7 @@ Costs 6 (lenient) in the agent's favour and 1 (simplicity): one guard, two funct
 
 ## What stays unmeasured
 
-- Writes that land in the main checkout when the agent meant a worktree and the path parses either way. The first cost is one visible `wrote_to`. No probe counts them (BUG-050 class).
+- Writes that land in the main checkout when the agent meant a worktree and the path parses either way. The first cost is one visible `wrote_to`. No probe counts them ([[todo-tool-misbehaviors:BUG-050]] class).
 - A subagent that activates another project changes "current" for the whole server. That risk exists today and this change does not touch it.
 
 ## Evaluation

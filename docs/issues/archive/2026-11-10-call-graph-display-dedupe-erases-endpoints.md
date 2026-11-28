@@ -73,4 +73,4 @@ Request the concrete target graphs separately.
 
 ## References
 
-[Repair contract](../../trackers/ecc-integration/reports/2026-11-10-bfs-identity-contract.md), original visited-key bug 382466d3e15a3d1d.
+[[2026-11-10-bfs-identity-contract|Repair contract]], original visited-key bug [[2026-11-10-call-graph-multihop-collapses-same-name-definitions]].

@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-37
 **Author:** 571eb3d6
-**Bug:** e26fe2d011bb2d0f
+**Bug:** [[2026-09-26-codex-labeller-run-overwrite]]
 **Cluster:** cluster/declared-not-wired
 **Date:** 2026-09-26
 **Fix:** 14346eb4 (patch-id c453deb0228aff223e47e6346ee778cdcab66d6f)

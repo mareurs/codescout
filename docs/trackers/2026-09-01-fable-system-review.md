@@ -36,14 +36,14 @@ frictions, SR-14 ranked recommendations, SR-15 the standing question only the op
 **The sibling review — found on a second pass (2026-09-01):**
 `docs/trackers/system-retrospective-improvements.md` ("System Retrospective 2026-09 —
 Improvement Tasks", artifact `6f5ec09c63aef864`), committed in `3a422b31` — the same commit that
-added the catalog-audit-trail design its SRI-1 prescribed, exactly as Marius remembered it: the
+added the catalog-audit-trail design its [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] prescribed, exactly as Marius remembered it: the
 review created the design. The first search missed it because the file's name and title contain
 neither "review" nor "fable"; the semantic search's TOP hit was the design spec the review
 produced, and the lineage was not chased one commit further — title-matching found the output,
 not the source, the same error shape the IC ledger records for title-matched tag assignment.
 
 The two documents are complementary units over one subject. The retrospective is TASK-shaped —
-what to build; its SRI-1 audit trail went design → implementation → close-out within a day
+what to build; its [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] audit trail went design → implementation → close-out within a day
 (`3a422b31` → `40ab56f6` → `33fb28c9`), a same-day capture→mechanism loop that is itself
 evidence for SR-1. This tracker is FINDING-shaped — what is true. Convergences, recorded so
 neither document re-derives the other:
@@ -79,7 +79,7 @@ neither document re-derives the other:
 | SR-7 | Autoimmune skew: many healed wounds are inflicted by the recording machinery itself | open |
 | SR-8 | Prevention is unmeasured — no per-class recurrence rate exists | open |
 | SR-9 | The independence is synthetic: Claude audits Claude | open |
-| SR-10 | Path-derived identity is the strongest wrong-architecture candidate (convergent with TMR-4) | validated |
+| SR-10 | Path-derived identity is the strongest wrong-architecture candidate (convergent with [[tracker-management-redesign-2026-11-24:TMR-4]]) | validated |
 | SR-11 | Declare the catalog a rebuildable cache; every durable fix already moves that way | open |
 | SR-12 | Register co-evolution: shared taste selects for ornament the eval measured as worthless | open |
 | SR-13 | Live-session friction inventory — all five probed; 2 overclaimed, 1 rediscovery, 3 filed | probed |
@@ -98,13 +98,13 @@ its documentation:
   `archive/`) — ~95% of captured defects reach a terminal state.
 - Classify: 17 claim-shaped defect classes in the IC ledger; membership is a re-runnable
   `git ls-files docs/issues` query, not a cell.
-- Threshold: n≥3 across ≥2 subsystems, applied mechanically. IC-6 sat at n=2 until the archive
+- Threshold: n≥3 across ≥2 subsystems, applied mechanically. [[ic-6-addressing-without-an-escape-hatch:IC-6]] sat at n=2 until the archive
   was counted; the true count of 30 across five subsystems is what forced the rule.
-- Promote: fixed routing table (OB / H / OP / CLAUDE.md / DC); IC-6 landed as CLAUDE.md
-  § *Parsers Over a Namespace* (2026-08-31); IC-2, IC-3, IC-17 became OB-6, OB-7, OB-8
+- Promote: fixed routing table (OB / H / OP / CLAUDE.md / DC); [[ic-6-addressing-without-an-escape-hatch:IC-6]] landed as CLAUDE.md
+  § *Parsers Over a Namespace* (2026-08-31); [[ic-2-gate-keyed-on-unobservable-event:IC-2]], [[ic-3-declared-not-wired:IC-3]], [[ic-17-shared-resource-carries-no-owner:IC-17]] became [[observer-blindness:OB-6]], [[observer-blindness:OB-7]], [[observer-blindness:OB-8]]
   (2026-09-01).
 - Mechanize: `tests/issue_clusters.rs` gates the classification discipline in CI and caught two
-  files within an hour of shipping; `tests/tool_reachability.rs` gates IC-3's largest family.
+  files within an hour of shipping; `tests/tool_reachability.rs` gates [[ic-3-declared-not-wired:IC-3]]'s largest family.
 
 ## SR-2 — The emergent part is meta-closure — the system catches defects in its own defect-catching layer
 
@@ -168,7 +168,7 @@ both directions (memory `research/loadbearing-mcp-guidance`, audit log A-3→A-7
 Limits the harness itself records: single-turn ceiling (decay/persistence escape it), small N,
 pinned-model sensitivity, and coverage — the big CLAUDE.md laws are not under arms. The
 harness's own construction re-derived the Testing Discipline laws independently for a prose
-substrate (prompt-surface-measurement-session-log:F-29, prompt-surface-measurement-session-log:W-19 and prompt-surface-measurement-session-log:W-24), which is evidence the
+substrate ([[prompt-surface-measurement-session-log:F-29]], [[prompt-surface-measurement-session-log:W-19]] and [[prompt-surface-measurement-session-log:W-24]]), which is evidence the
 method transfers.
 
 ## SR-5 — The metabolism: ~74% of commits touch docs; corpus ~1.4M words
@@ -209,8 +209,8 @@ own Testing Discipline section documents for assertions. Nothing budgets the fil
 
 A visible (unquantified) share of the defect corpus is about citation grammars, ledger
 addressing, catalog/disk seams, id allocation, augmentation loss, gate proxies — injuries of
-being the kind of system it is. IC-6's 30 members are mostly the librarian's own addressing
-machinery. Genuine product-bug classes (IC-13, IC-15, parts of IC-3 and IC-14) share the corpus
+being the kind of system it is. [[ic-6-addressing-without-an-escape-hatch:IC-6]]'s 30 members are mostly the librarian's own addressing
+machinery. Genuine product-bug classes ([[ic-13-capped-result-presented-as-complete:IC-13]], [[ic-15-accepted-parameter-silently-dropped:IC-15]], parts of [[ic-3-declared-not-wired:IC-3]] and [[ic-14-guard-narrower-than-its-name:IC-14]]) share the corpus
 with a large meta-fraction. **Nobody has run the meta-vs-product classification pass; the ratio
 is one tagging sweep away and this entry is falsifiable by it.** The 2026-09 retrospective
 prescribes exactly that sweep as system-retrospective-improvements:SRI-5; when it runs, this
@@ -225,7 +225,7 @@ is partly the point, but only partly, and only here.
 
 What is measured: capture rate, classification agreement, promotion throughput, mechanism
 shipping. What is not measured anywhere: whether a class's instance rate drops after its
-mechanism ships. IC-16 noticed this for one rule ("the third instance buys measurability, not a
+mechanism ships. [[ic-16-assertion-that-cannot-fail:IC-16]] noticed this for one rule ("the third instance buys measurability, not a
 rule"); the observation generalizes to every promoted rule. Given the cluster tags, the metric is
 one query away: instances per class per month, split at mechanism-ship date. Until it exists,
 "self-healing" is a well-instrumented hypothesis — the headline claim rests on the
@@ -256,7 +256,7 @@ failing CI on a release tip), the `--include` filter that silently missed shell 
 rule not to cite 16-hex ids for anything likely to move. A minted immutable id in frontmatter
 deletes the class.
 
-**Convergence:** TMR-4 in `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` accepted exactly this on
+**Convergence:** [[tracker-management-redesign-2026-11-24:TMR-4]] in `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` accepted exactly this on
 2026-07-17 ("identity decoupled from path", binding on new design) from independent survey
 evidence. This review adds one thing TMR does not say: **the compensating machinery is good
 enough that it masks the pressure to do the migration** — every seam bug gets caught, filed,
@@ -275,7 +275,7 @@ gone). Every fix that stuck moved authority from catalog to repo: `entry_prefix`
 high-water counters → frontmatter, augmentation shape → committed sidecars. The trend line has an
 undeclared endpoint: **the catalog holds nothing authoritative that isn't derivable from the
 repo.** Name the target explicitly, enumerate the remaining violations as a burn-down list, and
-stop discovering them one bug file at a time. (TMR-3's push-based-maintenance evidence —
+stop discovering them one bug file at a time. ([[tracker-management-redesign-2026-11-24:TMR-3]]'s push-based-maintenance evidence —
 `refresh_count=0` on 21/23 augmented trackers — also lives on this axis: `freshness: unknown` on
 every artifact this review touched.)
 
@@ -318,7 +318,7 @@ that records it is not the pass that establishes it.
 | 2 | "3 calls to read a tracker section" | **overclaimed** — 1 call when the section fits; the real defect is the hint | filed |
 | 3 | "IL-3 granularity" | **misattributed, then twice corrected** — two gates, both defective | filed |
 | 4 | "read-refusal is paternalistic" | **understated** — a real bug with a documented contradiction | filed, high |
-| 5 | freshness unpopulated | **confirmed, not new** — it is TMR-3 | no new file |
+| 5 | freshness unpopulated | **confirmed, not new** — it is [[tracker-management-redesign-2026-11-24:TMR-3]] | no new file |
 
 **1 — Guide injection grain: REDISCOVERY.** Filed as
 `docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
@@ -398,7 +398,7 @@ one `head -4` answered it.
 
 **5 — Freshness machinery live but unpopulated: CONFIRMED, and NOT new.** `freshness:
 "unknown"` and `refreshed_at_commit: null` on every artifact this session touched. Already
-owned by TMR-3 in `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` (accepted 2026-07-17:
+owned by [[tracker-management-redesign-2026-11-24:TMR-3]] in `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` (accepted 2026-07-17:
 push-based maintenance, evidenced by `refresh_count=0` on 21 of 23 augmented trackers
 ecosystem-wide). No new bug file; the observation is a datapoint on an accepted requirement.
 
@@ -420,7 +420,7 @@ the table is what put a reader in front of them.
 1. **Put CLAUDE.md under the selection pressure everything else gets**: a size budget with a
    gate, eval arms for its two largest sections (does Testing Discipline's prose steer behavior
    better than a table a third its size?), compaction of measured-inert style into structure.
-2. **Migrate to minted ids** (execute TMR-4). One-time cost; kills the largest recurring defect
+2. **Migrate to minted ids** (execute [[tracker-management-redesign-2026-11-24:TMR-4]]). One-time cost; kills the largest recurring defect
    seam permanently. The corpus has paid the price of not doing it several times over.
 3. **Declare the catalog a cache** (SR-11) and burn down remaining authoritative state.
 4. **Measure recurrence per class** (SR-8) — the one number that would tell everyone whether the
@@ -444,9 +444,9 @@ installment of the write-up.
 
 ## References
 
-- IC ledger: `docs/trackers/issue-clusters.md` (IC-6, IC-16, the blind second read)
-- Observer blindness: `docs/trackers/observer-blindness.md` (OB-6, OB-7, OB-8)
-- Redesign requirements: `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` (TMR-3, TMR-4)
+- IC ledger: `docs/trackers/issue-clusters.md` ([[ic-6-addressing-without-an-escape-hatch:IC-6]], [[ic-16-assertion-that-cannot-fail:IC-16]], the blind second read)
+- Observer blindness: `docs/trackers/observer-blindness.md` ([[observer-blindness:OB-6]], [[observer-blindness:OB-7]], [[observer-blindness:OB-8]])
+- Redesign requirements: `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` ([[tracker-management-redesign-2026-11-24:TMR-3]], [[tracker-management-redesign-2026-11-24:TMR-4]])
 - Eval evidence: memory `research/loadbearing-mcp-guidance`;
   `docs/trackers/prompt-surface-measurement-session-log.md`;
   `docs/research/2026-07-03-mcp-guidance-findings.md`

@@ -1,5 +1,5 @@
 ---
-id: 5bf38ea64b5d5c94
+id: '5bf38ea64b5d5c94'
 kind: tracker
 status: draft
 title: Kat — telemetry findings for synchronization with the Codex exploration
@@ -11,6 +11,7 @@ tags:
 - telemetry
 - peer-sync
 topic: deep-agent-telemetry
+expects_augmentation: docs/augmentations/docs-research-2026-09-21-kat-telemetry-findings-for-codex-sync.yaml
 ---
 
 # Kat — telemetry findings for synchronization with the Codex exploration
@@ -66,7 +67,7 @@ Stated first because the Codex file is right to insist on it, and the two sets o
 
 ## What this session measured
 
-Source: [predicate candidates for the observer phase](2026-09-20-predicate-candidates-for-the-observer-phase.md), artifact `555135b94c321741`; instrument `scripts/probe-predicate-candidates.py`, indexed in [`docs/PROBES.md`](../PROBES.md).
+Source: [[2026-09-20-predicate-candidates-for-the-observer-phase|predicate candidates for the observer phase]], artifact `555135b94c321741`; instrument `scripts/probe-predicate-candidates.py`, indexed in [`docs/PROBES.md`](../PROBES.md).
 
 - **Zero-match `grep`:** 790 of 9,291 = 8.50%. Pattern shape is a weak discriminator — 13.9% → 20.9%, a 1.5× lift. **444 of the 790 (56%) already carry codescout's scope warning**, so the predicate's subject is the other 44%. *(Codex: 64 exact first-block zero-match of 943 with output, 47 with a scope warning = 73.4%. Different windows and a different zero-detector; see the positive-control note below.)*
 - **Repeat reads:** 7,380 calls name a path; 56.7% are repeats, but **91.3% of those narrow** — heading map then section, the designed path. Only **326 (4.4%)** repeat with byte-identical arguments. *(Codex: 917 non-buffer path reads, 33 repeated normalized signatures.)*
@@ -111,7 +112,7 @@ Code — verify at the bytes rather than from this list:
 
 Bug files: `e75093da225ba1ce` and `90d32f37ef2d8fc8` (both fixed, archived); `a8f384cc0052d7b9` (investigating); `46260d66a62aecf1`, `3cee1969ae4e9d57` (`run_command` overrides `is_write` nowhere), `57c2f7282386d052` (the observation window's zero yield) — all open.
 
-Design: [the deep-agent design](2026-09-18-local-semantic-evaluator-design.md) (`414c02bfe0bf456d`) was amended in `a1055e47`.
+Design: [[2026-09-18-local-semantic-evaluator-design|the deep-agent design]] (`414c02bfe0bf456d`) was amended in `a1055e47`.
 
 **A live caveat for any current measurement.** The new columns only populate for a session that has reconnected to the rebuilt binary. Measured after our own reconnect: **6 of the last 50 rows** carried `started_at`. So *"how many rows have a start instant"* currently measures **how many sessions have reconnected**, not anything about behaviour. The Codex figures of 67 and 54 are consistent with this and should be read the same way.
 
@@ -199,7 +200,7 @@ It is no longer true. The operator reconnected the MCP server twice, the migrati
 
 **Two claims from the reader-map audit failed verification and are recorded as failures.** It reported that `call_edges` is not a table in `usage.db` — false: `src/usage/db.rs:34-47` creates it plus three indexes on every open. It reported `lsp_failures` as a table — it does not exist; `write_lsp_failure` (`src/usage/db.rs:821`) inserts into `lsp_events` with `outcome='failed'`. Both errors have the same shape: a function name and a sibling database file were read as evidence of a schema, and **both returned a plausible answer rather than an error**. The real finding underneath is smaller — the `call_edges` table in `usage.db` is vestigial, filed as `dd1dfa31622030d5`.
 
-**And this session's first reading of WHY it is vestigial was also wrong, corrected by the filing fork and verified here.** It is not a leftover of the L-01 split. `9053f2ea` (2026-05-01 18:12) added the DDL to `src/usage/db.rs`, its message saying "adds call_edges table to the project DB (usage.db)"; `db4ec198` **ten minutes later** (18:22) wired production into the project **embed** DB instead. L-01 step 7.5 (`6ccab48f`, 2026-05-13) then moved the cache from `.codescout/embeddings/project.db` to `.codescout/call_edges.db` — it touches only `cache.rs` and never mentions `usage.db`. So the table was dead within ten minutes of being created and has never held a production row; L-01 is a third file, not this one's origin. The consequence worth keeping: `analyze-usage`'s `DELETE FROM call_edges` (`7105b839`, 2026-05-03) was added **two days after** the production path had already moved, so that line was never true — which is why the defect is not doc-contradicted-by-code.
+**And this session's first reading of WHY it is vestigial was also wrong, corrected by the filing fork and verified here.** It is not a leftover of the [[2026-05-13-memory-port-to-qdrant-design:L-01]] split. `9053f2ea` (2026-05-01 18:12) added the DDL to `src/usage/db.rs`, its message saying "adds call_edges table to the project DB (usage.db)"; `db4ec198` **ten minutes later** (18:22) wired production into the project **embed** DB instead. [[2026-05-13-memory-port-to-qdrant-design:L-01]] step 7.5 (`6ccab48f`, 2026-05-13) then moved the cache from `.codescout/embeddings/project.db` to `.codescout/call_edges.db` — it touches only `cache.rs` and never mentions `usage.db`. So the table was dead within ten minutes of being created and has never held a production row; [[2026-05-13-memory-port-to-qdrant-design:L-01]] is a third file, not this one's origin. The consequence worth keeping: `analyze-usage`'s `DELETE FROM call_edges` (`7105b839`, 2026-05-03) was added **two days after** the production path had already moved, so that line was never true — which is why the defect is not doc-contradicted-by-code.
 
 **Standing limit on every consumer named above:** open bug `dd576a520be29aba` — the recorder selects MCP calls only, so anything keyed on `usage.db` is blind to native `Bash`, `Read` and `Edit` with no marker distinguishing absence from non-use.
 
@@ -221,4 +222,4 @@ Peer review of the section above, 2026-09-21. Three were over-statements of mine
 
 ## Handling
 
-Temporary. When reconciliation completes, fold the agreements into [the deep-agent design](2026-09-18-local-semantic-evaluator-design.md) and delete both this file and the Codex handoff. Neither file authorizes implementation; the observation window's deferral still stands until 2026-10-02.
+Temporary. When reconciliation completes, fold the agreements into [[2026-09-18-local-semantic-evaluator-design|the deep-agent design]] and delete both this file and the Codex handoff. Neither file authorizes implementation; the observation window's deferral still stands until 2026-10-02.

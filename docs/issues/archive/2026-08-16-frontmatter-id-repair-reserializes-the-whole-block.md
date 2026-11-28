@@ -65,7 +65,7 @@ Same class, less severe, across the same sweep:
 
 ## Reproduction
 
-2026-08-16, repairing the BL-23 backlog across five repos. Churn per file separates
+2026-08-16, repairing the [[2026-11-26-bl-23-a-moved-artifact-s-frontmatter-still-asserts-its-pre:BL-23]] backlog across five repos. Churn per file separates
 librarian-written corpora from hand-authored ones cleanly:
 
 | repo | files | diff | lines/file |
@@ -178,7 +178,7 @@ Four in `src/librarian/frontmatter.rs`, all watched fail against a stub returnin
 
 One caller test in `src/librarian/tools/mv.rs`:
 `move_preserves_hand_authored_frontmatter_outside_the_id_line`. **Mutation-verified** by
-temporarily restoring the `update_in_place` round-trip, which reproduced BL-34 exactly
+temporarily restoring the `update_in_place` round-trip, which reproduced [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] exactly
 (`tags` exploded to block style, `created: {YYYY-MM-DD}` → `created:\n  YYYY-MM-DD: null`),
 then restoring the real implementation.
 
@@ -222,7 +222,7 @@ did *not* flag (ADR-0023, ADR-0024, and the READMEs) have no `id:` at all — th
 branch, behaving as designed.
 ## References
 
-- `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md` — BL-23, the repair this is a defect in
+- `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md` — [[2026-11-26-bl-23-a-moved-artifact-s-frontmatter-still-asserts-its-pre:BL-23]], the repair this is a defect in
 - `src/librarian/frontmatter.rs:180-185` — `update_in_place`
 - `src/librarian/tools/mv.rs` — `repair_frontmatter_id`, the shared helper both callers use
 

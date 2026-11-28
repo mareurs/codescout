@@ -282,13 +282,13 @@ and has taken the catalog half as a live input to its own plan.
 
 - Instance of `OB-22` — *a self-written filter makes an enumeration a fixed point of its author's beliefs*
   (`docs/trackers/observer-blindness.md:2310`). **Not a new class.** The addendum it earns: *the remedy that
-  widens the filter while keeping the predicate leaves the fixed point intact* — the author who wrote OB-22's
+  widens the filter while keeping the predicate leaves the fixed point intact* — the author who wrote [[observer-blindness:OB-22]]'s
   lesson applied it an hour later and the blind spot survived the fix.
 - **Separate hygiene defect, two rows not one, and its mechanism is worse than it first reads.**
   `observer-blindness.md` carries body sections for OB-1…OB-23 complete, but its index table covers
-  OB-1…OB-20 plus OB-23 — **both `OB-21` and `OB-22` are unindexed** (`## OB-21` line 2222, `## OB-22`
+  OB-1…OB-20 plus [[observer-blindness:OB-23]] — **both `OB-21` and `OB-22` are unindexed** (`## OB-21` line 2222, `## OB-22`
   line 2310; index rows 141–161 skip both). Verified 2026-09-09 by two sessions independently.
-  **A fix that adds only OB-22 leaves the index still jumping OB-20 → OB-23 and reads as closed** — this
+  **A fix that adds only [[observer-blindness:OB-22]] leaves the index still jumping [[observer-blindness:OB-20]] → [[observer-blindness:OB-23]] and reads as closed** — this
   bug's own class applied to its own filing, since the repair would be scoped to the row its author was
   looking at.
   **The gap is at the TOP of the table, not buried in it.** The index sorts by **descending OB id, not by

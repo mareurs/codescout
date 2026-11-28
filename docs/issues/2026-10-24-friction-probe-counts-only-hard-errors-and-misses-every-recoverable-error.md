@@ -21,11 +21,11 @@ severity: medium
 
 ## Class fit
 
-The probe's selector (`outcome = 'error'`) is narrower than the population its name and docstring claim ("error" = every error, "codescout's RecoverableErrors ARE counted here"). The members it never saw (99.6% of errors) cannot be counted from its own output; it differs from other IC-18 members because the population grew under it when a sibling fix made a third outcome value reachable.
+The probe's selector (`outcome = 'error'`) is narrower than the population its name and docstring claim ("error" = every error, "codescout's RecoverableErrors ARE counted here"). The members it never saw (99.6% of errors) cannot be counted from its own output; it differs from other [[ic-18-selector-narrower-than-its-population:IC-18]] members because the population grew under it when a sibling fix made a third outcome value reachable.
 
 ## Symptom (Effect)
 
-`python3 -I scripts/friction-probe.py --days 21 --calibrate` on 2026-10-24 printed `corpus: 52756 calls, 8 errors (0.02%), 6 unclassified` and an empty family table. The calibration section printed `—` for every TU-7 family. Nothing in the output says the selector excludes a population.
+`python3 -I scripts/friction-probe.py --days 21 --calibrate` on 2026-10-24 printed `corpus: 52756 calls, 8 errors (0.02%), 6 unclassified` and an empty family table. The calibration section printed `—` for every [[2026-08-15-tool-usage-investigation:TU-7]] family. Nothing in the output says the selector excludes a population.
 
 ## Reproduction
 

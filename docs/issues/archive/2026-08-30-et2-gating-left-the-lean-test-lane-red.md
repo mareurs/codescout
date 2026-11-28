@@ -19,7 +19,7 @@ severity: high
 
 ## Summary
 
-`2c6f2677` (ET-2) made the HTTP embed transport optional behind `remote-embed`.
+`2c6f2677` ([[resume-embedding-transport-stages-1-3:ET-2]]) made the HTTP embed transport optional behind `remote-embed`.
 **Three** pre-existing, ungated tests assert that a call a lean build can no
 longer satisfy **succeeds**, so `cargo test --workspace --no-default-features`
 had failed since 2026-08-29 — exactly the command CI's `no-features` lane runs,
@@ -109,7 +109,7 @@ with `embedder_url: Some(...)` and assert `.is_ok()`. The third,
 `agent::tests::memory_embedder_is_built_from_the_shared_code_embedder`, asserts
 `Arc::ptr_eq` on an `EmbedderHttp` instance. None carried
 `#[cfg(feature = "remote-embed")]`, unlike the five sibling `selection_tests`
-ET-2 did gate.
+[[resume-embedding-transport-stages-1-3:ET-2]] did gate.
 
 **measured 2026-08-30**, by running the suite at both commits rather than
 reading the diff:
@@ -118,8 +118,8 @@ reading the diff:
   **24 passed, 0 failed**.
 - at `16dc28a5`, unfiltered → **3210 passed, 3 failed**.
 
-So the regression is `2c6f2677`, not something older ET-2 merely exposed. (The
-drop in collected `selection_tests` is ET-2 correctly gating five others; that
+So the regression is `2c6f2677`, not something older [[resume-embedding-transport-stages-1-3:ET-2]] merely exposed. (The
+drop in collected `selection_tests` is [[resume-embedding-transport-stages-1-3:ET-2]] correctly gating five others; that
 part is intended.)
 
 **Ambient environment ruled out**, which mattered because this host carries 14
@@ -151,8 +151,8 @@ cannot reach:
 
 | Instance | Failure kind | Reached by |
 |---|---|---|
-| `ET-7` — `rendezvous_poll_for_test` dead lean | compile-time warning | `--all-targets` (fixed, `141b69a3`, ET-9 T12) |
-| ET-9 T12 generally | compile-time | `--all-targets` |
+| `ET-7` — `rendezvous_poll_for_test` dead lean | compile-time warning | `--all-targets` (fixed, `141b69a3`, [[resume-embedding-transport-stages-1-3:ET-9]] T12) |
+| [[resume-embedding-transport-stages-1-3:ET-9]] T12 generally | compile-time | `--all-targets` |
 | **this one** | **runtime** | **only actually running the lean tests** |
 
 Compiling is not running, so `--all-targets` was green and stays green whichever
@@ -189,7 +189,7 @@ across `ubuntu-latest`, `macos-latest`, `windows-latest`.
    **Test:** re-ran with all 14 ambient `CODESCOUT_*` vars stripped (`env -u` ×14).
    **Verdict:** rejected — identical failures, identical messages.
 
-3. **Hypothesis:** long-standing breakage ET-2 merely surfaced.
+3. **Hypothesis:** long-standing breakage [[resume-embedding-transport-stages-1-3:ET-2]] merely surfaced.
    **Test:** ran the filtered suite in a detached worktree at `2c6f2677^`.
    **Verdict:** rejected — 24 passed / 0 failed there. `2c6f2677` is the
    regressing commit.
@@ -200,7 +200,7 @@ across `ubuntu-latest`, `macos-latest`, `windows-latest`.
    `16dc28a5`.
    **Verdict:** rejected — 3 failures. See § *A correction this file owes*.
 
-5. **Hypothesis:** all three should be gated, matching ET-2's five siblings.
+5. **Hypothesis:** all three should be gated, matching [[resume-embedding-transport-stages-1-3:ET-2]]'s five siblings.
    **Test:** determine empirically whether `guard_local_model_with_url` runs
    before or after the transport bail —
    `build_embedder_rejects_a_url_combined_with_a_local_dir_model` is among the

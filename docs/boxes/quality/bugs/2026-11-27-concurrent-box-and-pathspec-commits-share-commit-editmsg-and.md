@@ -41,7 +41,7 @@ The observed collision also means a nonce in the message alone cannot establish 
 ## Evidence
 
 - Historical control: the preceding queue commits `7e44b4f98` and `8386aaa49` each contain their own queue entry. The reflog records `b021ad53c` as a normal commit, with no intervening amend.
-- Local `.codescout/usage.db` on 2026-11-26 UTC: row 463744 is the BL-5 box add, exit 1, with start 00:03:09.551 and end 00:03:12.185. Row 463745 is the peer's pathspec commit, with start 00:03:11.210. Its capture starts with `git log` showing `b021ad53c`, and its stderr lists the commit hooks as passed. The row's shell command continues afterwards, so its overall exit is not the Git commit's exit. Both rows precede the historical frictions report.
+- Local `.codescout/usage.db` on 2026-11-26 UTC: row 463744 is the [[2026-11-26-bl-5-librarian-split-tracker-design-so-its-guidance-arrives:BL-5]] box add, exit 1, with start 00:03:09.551 and end 00:03:12.185. Row 463745 is the peer's pathspec commit, with start 00:03:11.210. Its capture starts with `git log` showing `b021ad53c`, and its stderr lists the commit hooks as passed. The row's shell command continues afterwards, so its overall exit is not the Git commit's exit. Both rows precede the historical frictions report.
 - Scratch reproduction landed `567b3f8b4e5ec907a1f2a3ad2fe7d508c49ca105` with only `peer.txt` and the box trailer. Box stderr: `fatal: cannot lock ref 'HEAD': is at 567b3f8b4e5ec907a1f2a3ad2fe7d508c49ca105 but expected 854224232ade2764b689b0957593857654f0c74b`. Sequential control with a peer file already staged committed only the box entry and left the peer file staged.
 - Friction: [[2026-11-26-a-peer-s-box-add-commit-swept-my-staged-file-into-its-commit]].
 

@@ -26,7 +26,7 @@ produced it. Derived cost on one real call: **~2,611 bytes of preview against th
 3,210-byte section asked for, ≈81%**.
 
 This is the sibling of `2026-09-01-heading-scoped-get-overflow-hint-points-at-metadata.md`
-(IC-22). That file reports the *hint* being composed without the request; this one reports
+([[ic-22-hint-composed-without-the-request:IC-22]]). That file reports the *hint* being composed without the request; this one reports
 the *preview* being composed without the request. Same cause, different field.
 
 ## Symptom (Effect)
@@ -85,7 +85,7 @@ consulted after the preview has already been built and inserted. The `Args` stru
 Measured 2026-09-01: observed directly in a live MCP response (quoted above), and the
 ordering confirmed by reading `src/librarian/tools/get.rs:489–540`.
 
-The class-level cause is shared with IC-22 and is worth stating separately because it
+The class-level cause is shared with [[ic-22-hint-composed-without-the-request:IC-22]] and is worth stating separately because it
 predicts further instances: **codescout composes advisory payload at the response layer,
 where the request is out of scope.** The strongest evidence is not in this file's code path
 at all but in a trait signature — `fn relevant_guide_topic(&self, result: &Value) ->
@@ -131,7 +131,7 @@ here is that the array is sent **at all** on a narrowed request.
 
 ## Hypotheses tried
 
-1. **Hypothesis:** this is IC-13 (*a capped result presented as complete*).
+1. **Hypothesis:** this is [[ic-13-capped-result-presented-as-complete:IC-13]] (*a capped result presented as complete*).
    **Test:** read the returned `preview` for truncation signalling.
    **Verdict:** rejected — `headings_truncated: true` and `total_headings: 32` are both
    present and honest. Nothing is presented as complete.
@@ -146,9 +146,9 @@ here is that the array is sent **at all** on a narrowed request.
    quoting it would have published a fabricated number: this is `IC-5` (*the reproduction
    environment is not the gating environment*) caught mid-flight.
 
-3. **Hypothesis:** the selector is being dropped (IC-15).
+3. **Hypothesis:** the selector is being dropped ([[ic-15-accepted-parameter-silently-dropped:IC-15]]).
    **Verdict:** rejected — the `heading=` argument was honoured and the correct section
-   returned. IC-15's own *Falsified by* clause excludes a parameter that was honoured.
+   returned. [[ic-15-accepted-parameter-silently-dropped:IC-15]]'s own *Falsified by* clause excludes a parameter that was honoured.
 
 ## Fix
 
@@ -274,11 +274,11 @@ behaviour" claim holds by coincidence of key naming rather than by construction.
 ## References
 
 - `docs/issues/2026-09-01-heading-scoped-get-overflow-hint-points-at-metadata.md` — the
-  hint-side sibling; seed of IC-22.
-- `docs/trackers/issue-clusters.md` § IC-22 — the class. **Grain question, unresolved:**
-  IC-22's claim says "a system-authored *next-step hint*". A `preview` block is advisory
+  hint-side sibling; seed of [[ic-22-hint-composed-without-the-request:IC-22]].
+- `docs/trackers/issue-clusters.md` § [[ic-22-hint-composed-without-the-request:IC-22]] — the class. **Grain question, unresolved:**
+  [[ic-22-hint-composed-without-the-request:IC-22]]'s claim says "a system-authored *next-step hint*". A `preview` block is advisory
   payload but not a next-step hint, so admitting this file either widens the claim to
-  "system-authored advisory" or wants a sibling class. Tagged IC-22 because the mechanism,
+  "system-authored advisory" or wants a sibling class. Tagged [[ic-22-hint-composed-without-the-request:IC-22]] because the mechanism,
   the blind party, and the *Falsified by* clause all match exactly; flagged here rather
   than silently widening the class, which is the ledger owner's call.
 - `docs/superpowers/specs/2026-09-01-request-aware-response-envelope-design.md` — the design.

@@ -14,7 +14,7 @@ status_since: 2026-11-26
 **Task:** `artifact(create)`: `augment` silently discarded five of its seven fields
 **Status:** done
 **Phase:** 1
-**Bug:** c75dbf6291fc5876
+**Bug:** [[2026-08-16-artifact-create-augment-drops-template-and-schema]]
 **Next:** DONE — all 7 accepted, unknown keys rejected, verified live, archived
 
 ### BL-18 — artifact(create): augment silently discarded five of its seven fields

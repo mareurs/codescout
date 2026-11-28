@@ -5,7 +5,7 @@ title: Artifact augmentation - followups and enhancement roadmap
 archived_on: 2026-11-24
 entry_high_water_AA: 21
 entry_prefix: AA
-expects_augmentation: docs/augmentations/docs-trackers-artifact-augmentation-followups.yaml
+expects_augmentation: docs/augmentations/docs-trackers-archive-artifact-augmentation-followups.yaml
 ---
 
 # Artifact augmentation — followups

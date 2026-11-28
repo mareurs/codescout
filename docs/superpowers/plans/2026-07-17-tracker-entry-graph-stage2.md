@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make tracker entries globally addressable (`<slug>:<local>`) and let `append_entry` record `cites` edges at write time into a new `entry_cite` table — implementing TMR-1 + TMR-7 per `docs/superpowers/specs/2026-07-17-tracker-entry-graph-stage2-design.md`.
+**Goal:** Make tracker entries globally addressable (`<slug>:<local>`) and let `append_entry` record `cites` edges at write time into a new `entry_cite` table — implementing [[tracker-management-redesign-2026-11-24:TMR-1]] + [[tracker-management-redesign-2026-11-24:TMR-7]] per `docs/superpowers/specs/2026-07-17-tracker-entry-graph-stage2-design.md`.
 
 **Architecture:** Additive, no catalog re-key. New nullable `artifact.slug` (UNIQUE) + new `entry_cite` table keyed on `artifact(slug)` (FK, ON DELETE CASCADE, move-durable). `append_entry` mints the slug on first append and, when given `cites`, resolves each ref to a stable `dst_ref` and inserts `entry_cite` rows atomically inside its existing `IMMEDIATE` transaction. `artifact_link` and `link_scan` are untouched (table separation).
 

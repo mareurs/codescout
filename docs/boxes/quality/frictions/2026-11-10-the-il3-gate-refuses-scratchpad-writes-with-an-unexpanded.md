@@ -26,7 +26,7 @@ tool: run_command
 
 The `il3_shell_on_source` gate refuses scratchpad writes whose path starts with an unexpanded `$VAR`. 96 rows, 36 sessions, 2026-10-13 to 2026-11-09, which is after the closing of the bug of 2026-09-10 that covered the same mechanism. Example: row 291458, `cat > $S/opt.sh <<EOF`, refused with "this clause contains an unexpanded shell expansion … blocked conservatively". Of 5 sampled rows, 5 recovered on the next call; only 8 of 96 were followed by an `acknowledge_risk` rerun. Whether this is a regression of the fixed bug or a heredoc-only gap is not verified, because no code was read.
 
-**Detail:** [il3-gate-refuses-scratchpad-writes-with-an-unexpanded-variable-path.md](../../../trackers/frictions/il3-gate-refuses-scratchpad-writes-with-an-unexpanded-variable-path.md)
+**Detail:** [[il3-gate-refuses-scratchpad-writes-with-an-unexpanded-variable-path]]
 
 **Index row:** | FR-15 | 2026-11-11 | low | gate-too-strict | run_command | open | **The `il3` gate refuses scratchpad writes with an unexpanded `$VAR` path** — 96 rows; possible regression of a fixed bug |
 

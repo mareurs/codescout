@@ -244,7 +244,7 @@ engine 3 exists rather than after.
 
 **Precondition: `GG-3`.** `guide_blocks_for`, `inject_hint`, `GuideDeliveryShape` and
 `guide_block` are ~190 lines nested inside a ~408-line trait method and touch neither `self`
-nor `ctx`. You cannot register what is inlined. GG-3 is already the queue's
+nor `ctx`. You cannot register what is inlined. [[resume-get-guide-section-grain-phases-2-3:GG-3]] is already the queue's
 *"highest-value item on the deferred list"* on testability grounds alone; it is also this
 spec's first task.
 
@@ -444,7 +444,7 @@ codescout engines preview --selector artifact.update
 codescout engines check                  # drift across every engine, one exit code
 ```
 
-Preview is also a **test** primitive. GG-3's stated win — *"turns three end-to-end tests
+Preview is also a **test** primitive. [[resume-get-guide-section-grain-phases-2-3:GG-3]]'s stated win — *"turns three end-to-end tests
 into unit tests"* — is the same lever pulled once for the whole family.
 
 ### Layer 4 — Operator surface: the dashboard already exists
@@ -462,7 +462,7 @@ Three routes:
 | `GET /api/engines/graph` | nodes = sections + rules; edges = `serves:` (shape→node) and `requires:` (node→node) |
 
 The graph route is the one worth naming carefully: **it is the graph `GG-7` says is
-unmodelled.** GG-7's finding is that guide topics are atomic nodes in a graph nobody
+unmodelled.** [[resume-get-guide-section-grain-phases-2-3:GG-7]]'s finding is that guide topics are atomic nodes in a graph nobody
 modelled, and that three guides already cite sections the API cannot serve. Rendering it is
 how those three become visible instead of inferred.
 
@@ -603,7 +603,7 @@ control surface is not priced in bytes:
 
 | step | content | blocked on |
 |---|---|---|
-| 0 | **GG-3** — extract the delivery helpers out of the 408-line trait method. Pure refactor. | — **done** `d0065423` |
+| 0 | **[[resume-get-guide-section-grain-phases-2-3:GG-3]]** — extract the delivery helpers out of the 408-line trait method. Pure refactor. | — **done** `d0065423` |
 | 1 | Layer 1 registry + gates 1 and 2 | — **done** `src/engines/mod.rs` |
 | 2a | Layer 2 coordinator, **Post phase only**, byte-identical + gate 3 | Layer 1 |
 | 2b | **Pre phase** at `call_tool_inner`, `advise` only + gate 1 | 2a |

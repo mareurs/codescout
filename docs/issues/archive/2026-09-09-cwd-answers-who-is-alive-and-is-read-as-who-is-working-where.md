@@ -151,7 +151,7 @@ objection.
 
 **Not settled here.** Routed to `bf6a6925` for overrule, since they hold the reproduction
 and the four-process finding, which is the load-bearing half under either tag. If confirmed,
-`IC-18`'s `**Members:**` should name this and say *"considered, routed to IC-2, deliberately
+`IC-18`'s `**Members:**` should name this and say *"considered, routed to [[ic-2-gate-keyed-on-unobservable-event:IC-2]], deliberately
 NOT counted here"* — the emitter/consumer split (the table that PRINTS cwd versus the gate
 that DECIDES on it) is real and worth preserving, but as one instance with a cross-reference
 rather than two counts. **Whoever resolves this: record the outcome in both files.** A
@@ -256,6 +256,6 @@ table there is what sessions actually follow.
 - `docs/issues/archive/2026-08-30-listagents-omits-cross-profile-sessions-in-the-same-checkout.md`
   — the adjacent defect one layer up: `ListAgents` cannot see the sessions at all, this one
   sees them and mislabels where they are
-- `docs/trackers/observer-blindness.md` § OB-23
+- `docs/trackers/observer-blindness.md` § [[observer-blindness:OB-23]]
 - Mechanism supplied by sessionId `bf6a6925-f207-4a2f-8135-95e7563e859f`, whose worktree
   was the one at risk

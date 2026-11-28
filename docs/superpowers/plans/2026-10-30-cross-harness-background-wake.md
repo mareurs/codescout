@@ -8,7 +8,7 @@
 
 **Tech Stack:** Node ESM and `node:test`; Python stdlib locking and JSON files; `ws` 8.22.0 for the Codex WebSocket transport (published version checked with `npm view ws@8 version --json` on 2026-10-30); existing Claude hooks and Codex app-server JSON-RPC. New-engine runtime target: Node 24+ and Python 3.13+ (planner's choices; probe both before activation). The existing legacy hook keeps its current runtime requirements.
 
-**Spec:** [Approved design](../specs/2026-10-30-cross-harness-background-wake-design.md), approved 2026-10-30. Read it alongside this plan.
+**Spec:** [[2026-10-30-cross-harness-background-wake-design|Approved design]], approved 2026-10-30. Read it alongside this plan.
 
 ## Global Constraints
 

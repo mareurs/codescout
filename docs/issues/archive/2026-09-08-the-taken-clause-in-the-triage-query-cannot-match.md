@@ -214,7 +214,7 @@ writer told?"* rather than as the finding being closed.
 the clause *cannot match*, which is the class's claim exactly.
 
 `IC-2` (`gate-keyed-on-unobservable-event`) was considered and rejected — **do not retag it
-there without addressing this.** IC-2's claim is that a gate substitutes a proxy *because
+there without addressing this.** [[ic-2-gate-keyed-on-unobservable-event:IC-2]]'s claim is that a gate substitutes a proxy *because
 the event is unobservable*. Here the event is perfectly observable: the socket enumeration
 in `CLAUDE.md` § *Reaching a Peer Session* answers "who holds this checkout right now" in
 one call, and is what actually prevented the collision above. The proxy is not standing in

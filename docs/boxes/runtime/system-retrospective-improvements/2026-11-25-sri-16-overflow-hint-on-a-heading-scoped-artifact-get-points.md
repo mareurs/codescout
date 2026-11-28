@@ -26,7 +26,7 @@ re-verified 2026-09-11 against the live tree.
 `json_path="$.preview.headings[*]"` — the heading map — though the caller passed `heading=`
 and wants `$.body`. Following the hint costs a wasted call. `src/librarian/adapter.rs:471`
 states the right principle already ("the answer the action was asked for"); the mapping is
-fixed rather than argument-aware, which is BL-19's own failure mode in a narrower form.
+fixed rather than argument-aware, which is [[2026-11-26-bl-19-overflow-envelopes-with-no-compact-summary-waste-a:BL-19]]'s own failure mode in a narrower form.
 
 **Shape:** branch the hint on the arguments — `heading` / `headings` / `start_line` present
 → lead with `$.body`, and where the body will itself overflow, name the line-slice form

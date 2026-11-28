@@ -41,7 +41,7 @@ Corrected 2026-11-07 (the line that stood here said "Not yet established"; the f
 
 ## Fix
 
-Same change as 25e203757f888d3d (docs/issues/archive/2026-11-04-doc-write-provenance-conflicts-with-own-codex-thread.md, formerly 421ed73df25f795d before it was archived): one fix closes both bug files.
+Same change as [[2026-11-04-doc-write-provenance-conflicts-with-own-codex-thread]] (docs/issues/archive/2026-11-04-doc-write-provenance-conflicts-with-own-codex-thread.md, formerly 421ed73df25f795d before it was archived): one fix closes both bug files.
 
 Where it lives: src/server.rs (call_tool_inner and refuse_pin); src/usage/mod.rs (doc comment on UsageRecorder.cc_session_id).
 
@@ -78,4 +78,4 @@ Defer the commit, preserve exact staged diff and byte-bound source snapshot. Nat
 
 ## Resume
 
-The fix landed on experiments (tip 143c1941f, reached by fast-forward from fix/open-issues-batch-20261107-r2) and ./scripts/gate.sh --check on that tree was green: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0, PYTHON_LIGHT=0 (it does not cover the heavy Python suites, server-stack, librarian code in the lean lane, the ONNX weight tests). This file was archived with doc(action="move"), carrying the fix SHA labelled experiments in ## Fix provenance and the patch-ids in ## Fix; 421ed73df25f795d (now 25e203757f888d3d) was archived with it. Open follow-ups, not part of this fix: historical usage.db rows stay misattributed (no ledger surgery); re-keying the 'caller' value is a separate undecided behaviour change; ClientIdentity is now built inline in call_tool_inner as a near copy of ToolContext::client_identity (a shared ClientIdentity::from_peer helper would stop drift). Historical related records: 8f5ac4b6951bee9d and ed0b34a03c389a3e are prior fixed incidents, not proven recurrence of their cause.
+The fix landed on experiments (tip 143c1941f, reached by fast-forward from fix/open-issues-batch-20261107-r2) and ./scripts/gate.sh --check on that tree was green: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0, PYTHON_LIGHT=0 (it does not cover the heavy Python suites, server-stack, librarian code in the lean lane, the ONNX weight tests). This file was archived with doc(action="move"), carrying the fix SHA labelled experiments in ## Fix provenance and the patch-ids in ## Fix; 421ed73df25f795d (now [[2026-11-04-doc-write-provenance-conflicts-with-own-codex-thread]]) was archived with it. Open follow-ups, not part of this fix: historical usage.db rows stay misattributed (no ledger surgery); re-keying the 'caller' value is a separate undecided behaviour change; ClientIdentity is now built inline in call_tool_inner as a near copy of ToolContext::client_identity (a shared ClientIdentity::from_peer helper would stop drift). Historical related records: [[2026-08-20-telemetry-session-id-frozen-while-the-ledger-re-keys-per-call]] and [[2026-08-16-usage-db-attributes-calls-to-a-shared-session-id-file]] are prior fixed incidents, not proven recurrence of their cause.

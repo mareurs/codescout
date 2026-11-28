@@ -149,7 +149,7 @@ pairwise diff would never have found it.
 
 **It also runs counter to `resume-embedding-transport-stages-1-3:ET-4`'s stated
 direction**, which reads *"root's copy is the one missing the guard, both times."* That
-held for ET-4's two samples and does not generalise: the three instances found on
+held for [[resume-embedding-transport-stages-1-3:ET-4]]'s two samples and does not generalise: the three instances found on
 2026-08-30 all have the crate as the deficient side.
 
 ## Reproduction

@@ -12,7 +12,7 @@ status_since: 2026-11-25
 
 **Old id:** RC-9
 **Author:** 571eb3d6
-**Bug:** 745a98bc8d36c770
+**Bug:** [[2026-09-24-codex-phase1-missing-case-groups]]
 **Cluster:** cluster/capped-result-presented-as-complete
 **Date:** 2026-09-24
 **Fix:** 138bdb60 (patch-id a9a38c62218952de6ad091a08a9fb2ff318af434)
@@ -26,6 +26,6 @@ status_since: 2026-11-25
 
 ### RC-9 — Score A accepted rows files missing whole case/side texts and reported zero incomplete groups
 
-**Missed:** after RC-1's fix, `report_corpus` still checked only the groups present, never the corpus's expected list of texts. An empty file returned 0.
+**Missed:** after [[2026-11-25-rc-1-score-a-accepted-incomplete-rule-sweeps-and-scored-a:RC-1]]'s fix, `report_corpus` still checked only the groups present, never the corpus's expected list of texts. An empty file returned 0.
 **Found by:** running the extracted function on an empty input and on a single complete text.
 **Lesson:** check the expected set of groups, not only the rule grid of the groups that are present.

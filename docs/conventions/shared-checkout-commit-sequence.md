@@ -411,3 +411,7 @@ per-session worktree does that, which is what
 - `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md`
 - `docs/trackers/archive/response-envelope-session-log.md` — `F-2`, `F-3`, `F-4`, `F-5`
 - `CLAUDE.md` § *Reaching a Peer Session*
+
+## Relations
+
+**Supersedes:** [[2026-09-01-shared-checkout-commit-sequence-guide]]

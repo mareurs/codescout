@@ -13,7 +13,7 @@ status_since: 2026-11-28
 
 **Symptom** — Claude Code recorded one semantic search in 5,156 MCP calls in the fixed window from 2026-11-27 12:48:15 UTC to 2026-11-28 00:48:15 UTC.
 
-**Prompt under audit** — The semantic search routing rule in [server instructions](../../../../src/prompts/source.md), the description and input schema in [SemanticSearch](../../../../src/tools/semantic/semantic_search.rs), and Claude Code's delivery of those surfaces.
+**Prompt under audit** — The semantic search routing rule in [[source|server instructions]], the description and input schema in [SemanticSearch](../../../../src/tools/semantic/semantic_search.rs), and Claude Code's delivery of those surfaces.
 
 **Read-as-stranger gap** — The agent sees the rule and tool name before it can invoke the search. The default first request asks it to load a separate tool schema through ToolSearch. The description is available after that step and describes the operation. The startup rule supplies the choice between semantic and lexical search.
 

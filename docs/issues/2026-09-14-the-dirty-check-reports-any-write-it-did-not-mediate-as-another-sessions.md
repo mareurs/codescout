@@ -76,7 +76,7 @@ update / append_entry)` because the server writes the file itself. Enumerating r
 useful for reproduction and misleading as a cause: the hook is not failing to track two
 specific paths, it is tracking none.
 
-That is `cluster/gate-keyed-on-unobservable-event` (IC-2): a gate keyed on an event it
+That is `cluster/gate-keyed-on-unobservable-event` ([[ic-2-gate-keyed-on-unobservable-event:IC-2]]): a gate keyed on an event it
 cannot observe substitutes a proxy. Dirtiness is the proxy; authorship is the event.
 
 **Why it is more than cosmetic.** The advisory's suggested next step is to run

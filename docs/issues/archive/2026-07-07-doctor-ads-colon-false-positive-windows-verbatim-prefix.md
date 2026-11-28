@@ -87,4 +87,4 @@ N/A — fixed, `cargo test --lib -- doctor`: 14 passed, 0 failed.
 
 ## References
 - [src/librarian/tools/doctor.rs:249-273](../../src/librarian/tools/doctor.rs#L249-L273) — the fixed check
-- [docs/issues/2026-07-07-upstream-try-build-runtime-stray-arg-compile-break.md](2026-07-07-upstream-try-build-runtime-stray-arg-compile-break.md) — sibling defect found in the same debugging pass (stray `lsp:` field in `src/librarian/tools/mv.rs` test fixture, also fixed this session)
+- [[2026-07-07-upstream-try-build-runtime-stray-arg-compile-break|docs/issues/2026-07-07-upstream-try-build-runtime-stray-arg-compile-break.md]] — sibling defect found in the same debugging pass (stray `lsp:` field in `src/librarian/tools/mv.rs` test fixture, also fixed this session)

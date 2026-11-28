@@ -35,7 +35,7 @@ Unchanged-source full retry also failed the same parent assertion in both lanes:
 
 ## Root cause
 
-Independently confirmed consumer assumption: subprocess_producer unwraps every append, but the store intentionally returns unavailable after a100ms lock budget. The held-quota-lock regression actually produced child panic at append.unwrap(), Err("unavailable"), status101; the parent observed1pass/1fail before the fixture fix. The sibling threaded-producer case c052a7c89e3b4a4d documents the same bounded store contract. The individual earlier gate child's panic was not captured, so do not retrospectively claim its exact internal cause. Production store behavior is unchanged.
+Independently confirmed consumer assumption: subprocess_producer unwraps every append, but the store intentionally returns unavailable after a100ms lock budget. The held-quota-lock regression actually produced child panic at append.unwrap(), Err("unavailable"), status101; the parent observed1pass/1fail before the fixture fix. The sibling threaded-producer case [[2026-11-10-concurrent-producers-test-starves-on-the-100-ms-observation-lock-budget]] documents the same bounded store contract. The individual earlier gate child's panic was not captured, so do not retrospectively claim its exact internal cause. Production store behavior is unchanged.
 
 ## Evidence
 

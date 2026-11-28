@@ -70,7 +70,7 @@ because its wrongness is instructive.
 
 `src/tools/symbol/edit_code.rs`, the `replace` path. `editing_start_line` deliberately
 walks *back* past preceding doc comments and attributes, so that a `new_body` containing
-doc-comment + signature replaces them cleanly instead of duplicating them (BUG-031). To
+doc-comment + signature replaces them cleanly instead of duplicating them ([[2026-03-to-2026-04-tool-misbehaviors:BUG-031]]). To
 avoid dropping documentation when the caller passes a body that omits decorators, the code
 then narrows `start` forward again — but only under one all-or-nothing test:
 
@@ -192,7 +192,7 @@ now delegates to; the path itself needs a live LSP, which the suite does not sta
   the slice, which must not panic.
 
 Full gate: 18 binaries, 3458 passed, 0 failed, 44 ignored; clippy
-`--all-targets -D warnings` clean. The BUG-031 / BUG-037 / U-19 / U-21 tests that guard
+`--all-targets -D warnings` clean. The [[2026-03-to-2026-04-tool-misbehaviors:BUG-031]] / [[2026-03-to-2026-04-tool-misbehaviors:BUG-037]] / [[codescout-usage-frictions-2026-q2:U-19]] / [[codescout-usage-frictions-2026-q2:U-21]] tests that guard
 this exact lead-region behaviour are untouched and green — which is the evidence that the
 split is behaviour-preserving everywhere except the case it fixes.
 ## Workarounds

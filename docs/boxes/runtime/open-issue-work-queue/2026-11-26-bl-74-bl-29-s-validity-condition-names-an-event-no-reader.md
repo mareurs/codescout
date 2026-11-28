@@ -11,11 +11,11 @@ status_since: 2026-11-26
 ---
 
 **Old id:** BL-74
-**Next:** Nothing owed — BL-29's own section carries the chain and the re-declaration.
+**Next:** Nothing owed — [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]]'s own section carries the chain and the re-declaration.
 **Phase:** 2
 **Status:** done
 **Status note:** **done** 2026-09-12 — intent recovered from the record: the condition was a TRANSCRIPTION ARTIFACT, not an open requirement. `0dbfd0ee` shipped majority coverage 2026-08-16; the status line describing what the gate *requires* was transcribed into an event the entry *awaited*, inverting the verb. Re-declared on what is still owed
-**Task:** BL-29: its `**Valid:**` conditional names an unobservable event ("until the snapshot gate reaches majority coverage") — the discriminator already existed when the entry was declared, so re-declare on a checkable condition
+**Task:** [[2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the:BL-29]]: its `**Valid:**` conditional names an unobservable event ("until the snapshot gate reaches majority coverage") — the discriminator already existed when the entry was declared, so re-declare on a checkable condition
 
 ### BL-74 — BL-29's validity condition names an event no reader can check
 

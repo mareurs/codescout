@@ -23,6 +23,6 @@ tool: edit_file, read_file
 
 Librarian-managed refusals cost 200 rows: `edit_file` 90 (40 sessions) and `read_file` 110 (68 sessions). The `edit_file` message opens with "Reads and BODY edits are allowed directly, but only via a call that can prove it stays in the body", then refuses the plain `old_string`/`new_string` form the agent just used. 14 of the `edit_file` refusals were immediately retried as `edit_file`. For the 110 `read_file` refusals, the next call was `doc(get)` 36 times, the same `read_file` 21 times and a shell read 25 times (for example `sed -n '60,300p' docs/trackers/…`, row 182655). The shell route makes the guard advisory. This session met the same refusal when it read `docs/trackers/frictions/index.md`.
 
-**Detail:** [managed-artifact-refusals-lead-with-what-is-allowed-and-end-in-shell-reads.md](../../../trackers/frictions/managed-artifact-refusals-lead-with-what-is-allowed-and-end-in-shell-reads.md)
+**Detail:** [[managed-artifact-refusals-lead-with-what-is-allowed-and-end-in-shell-reads]]
 
 **Index row:** | FR-8 | 2026-11-11 | med | wrong-guidance | edit_file, read_file | open | **Managed-artifact refusals lead with what is allowed and end in shell reads** — 200 rows |
