@@ -831,6 +831,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // (`derived_checkout_for_read`), come before anything reads the old catalog or embeds a query:
     // a structured and a semantic `find` at scope `project` or `repo` read this checkout's derived
     // index and its vector store.
+    super::refuse_no_project(ctx)?;
     let (effective_scope, scope_fallback) = resolve_scope(
         a.scope,
         ctx.current_project.as_deref(),

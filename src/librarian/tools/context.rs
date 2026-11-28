@@ -624,6 +624,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `Scope::Project` is the default here too. `context` differs from `find` on
     // what an explicit `all` MEANS (`Literal`, not `Require` — see the comment
     // above), not on where an unspecified query starts.
+    // No project is refused first, at every scope: `resolve_scope` would widen `project` and
+    // `repo` to `all`.
+    crate::librarian::tools::refuse_no_project(ctx)?;
     let (effective_scope, scope_fallback) =
         resolve_scope(a.scope, current, UmbrellaPolicy::Literal, Scope::Project)?;
     // A checkout that has not opted in is refused here, before any read of the old catalog

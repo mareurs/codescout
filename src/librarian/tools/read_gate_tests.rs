@@ -121,6 +121,31 @@ const EXCLUDED: [(&str, &str); 4] = [
     ),
 ];
 
+/// Drop every table of the context's old catalog, so a read that touches the catalog before it
+/// refuses fails with "no such table" instead of refusing.
+fn drop_every_table(ctx: &ToolContext) {
+    let cat = ctx.catalog.lock();
+    let tables: Vec<String> = cat
+        .conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        tables.len() > 5,
+        "the catalog has tables to drop: {tables:?}"
+    );
+    cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    for table in &tables {
+        // A virtual table's shadow tables go with it; a failed drop of one of those is fine.
+        let _ = cat
+            .conn
+            .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
+    }
+}
+
 async fn run(ctx: &ToolContext, key: &str, args: Value) -> anyhow::Result<Value> {
     match key.split_once('.').unwrap().0 {
         "doc" => super::artifact::Artifact.call(ctx, args).await,
@@ -355,19 +380,20 @@ async fn a_checkout_with_the_line_still_answers() {
     let _ = id;
 }
 
-/// A context that does not read derived (`Absent`) or has no project is no refusal: the caller
-/// keeps its own handling.
+/// A context that does not read derived (`Absent`) is no refusal, with a project or with none: the
+/// caller keeps its own handling. A Checkout context with no project is refused
+/// (`a_read_with_no_project_is_refused`).
 #[test]
-fn a_context_without_derived_reads_or_without_a_project_is_not_refused() {
+fn a_context_without_derived_reads_is_not_refused() {
     let (_tmp, root, _ctx, _id) = not_opted_in();
     let absent = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_current_project(Arc::new(plain(&root)))
         .build();
     assert!(derived_checkout_for_read(&absent).unwrap().is_none());
-    let no_project = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_derived_reads()
-        .build();
-    assert!(derived_checkout_for_read(&no_project).unwrap().is_none());
+    let absent_no_project = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+    assert!(derived_checkout_for_read(&absent_no_project)
+        .unwrap()
+        .is_none());
 }
 
 /// The table of read verbs against what the code exposes, as `write_guard_tests.rs` pins the
@@ -510,30 +536,7 @@ async fn find_refuses_before_it_touches_the_old_catalog() {
 #[tokio::test]
 async fn every_gated_read_refuses_before_it_touches_the_old_catalog() {
     let (_tmp, _root, ctx, id) = not_opted_in();
-    {
-        let cat = ctx.catalog.lock();
-        let tables: Vec<String> = cat
-            .conn
-            .prepare(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-            )
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert!(
-            tables.len() > 5,
-            "the catalog has tables to drop: {tables:?}"
-        );
-        cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-        for table in &tables {
-            // A virtual table's shadow tables go with it; a failed drop of one of those is fine.
-            let _ = cat
-                .conn
-                .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
-        }
-    }
+    drop_every_table(&ctx);
 
     let refused = refusals(&ctx, &id).await;
 
@@ -569,4 +572,177 @@ fn a_project_with_no_repository_is_named_so_and_told_git_init_and_a_checkout_get
             assert!(!msg.contains('\n'), "{msg}");
         }
     }
+}
+
+/// A Checkout context that reads derived and has no current project, its old catalog seeded with
+/// the row of `docs/plan.md` under [`OLD_ONLY`] and every table then dropped on request.
+fn no_project_ctx() -> (tempfile::TempDir, ToolContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
+    let cat = Catalog::open_in_memory().unwrap();
+    artifact::upsert(
+        &cat,
+        &super::find_derived::find_derived_tests::old_row(&root, "docs/plan.md", OLD_ONLY),
+    )
+    .unwrap();
+    let ctx = TestToolContextBuilder::new(cat)
+        .with_derived_reads()
+        .build();
+    assert!(ctx.current_project.is_none(), "precondition: no project");
+    (tmp, ctx)
+}
+
+/// The refusal text of a read with no project: what, where instead, one line, no path, not the
+/// opt-in text.
+fn assert_no_project_refusal(what: &str, msg: &str) {
+    assert!(msg.contains("no project"), "{what} what: {msg}");
+    assert!(msg.contains("workspace"), "{what} where instead: {msg}");
+    assert!(msg.contains("repeat the call"), "{what}: {msg}");
+    assert!(
+        !msg.contains(IGNORE_LINE),
+        "{what} no project is not an opt-in problem: {msg}"
+    );
+    assert!(!msg.contains('\n'), "{what} one line: {msg}");
+    assert!(!msg.contains('/'), "{what} names a path: {msg}");
+    assert!(
+        !msg.contains(OLD_ONLY),
+        "{what} read the old catalog: {msg}"
+    );
+    assert!(
+        !msg.contains("no such table"),
+        "{what} read the catalog: {msg}"
+    );
+}
+
+/// A read with no project is refused at the door, as the write is, with the write's text but for
+/// the verb.
+#[test]
+fn a_read_with_no_project_is_refused() {
+    let (_tmp, ctx) = no_project_ctx();
+
+    let read = message(derived_checkout_for_read(&ctx).unwrap_err(), "read");
+    let write = message(derived_checkout_for_write(&ctx).unwrap_err(), "write");
+
+    assert_no_project_refusal("read", &read);
+    assert_eq!(write.replace("`doc` write", "`doc` read"), read);
+    assert_ne!(write, read);
+}
+
+/// Every gated verb refuses a Checkout context with no project before it touches the old catalog:
+/// every table is dropped, so a catalog read first would fail with "no such table".
+/// Mutation: make the door return `Ok(None)` for no project; or move one verb's gate below its
+/// first catalog read.
+#[tokio::test]
+async fn every_gated_read_refuses_with_no_project_before_it_touches_the_old_catalog() {
+    let (_tmp, ctx) = no_project_ctx();
+    drop_every_table(&ctx);
+
+    let mut n = 0;
+    for (key, args) in gated_reads("0123456789abcdef") {
+        let err = run(&ctx, key, args)
+            .await
+            .expect_err(&format!("{key}: a read with no project is refused"));
+        assert_no_project_refusal(key, &message(err, key));
+        n += 1;
+    }
+    assert!(n >= 12, "the table is not vacuous");
+}
+
+/// The scopes that reach no door of their own (`all`, and `project`/`repo`, which `resolve_scope`
+/// widens to `all` with no project) refuse too.
+/// Mutation: call the door after `resolve_scope` in `find`, `workspace_state_at`, `context` or
+/// `refresh_stale`, or only at scope `project` and `repo`.
+#[tokio::test]
+async fn an_umbrella_find_and_workspace_state_at_with_no_project_refuse() {
+    let (_tmp, ctx) = no_project_ctx();
+    drop_every_table(&ctx);
+    let mut calls: Vec<(&str, Value)> = Vec::new();
+    for scope in ["all", "project", "repo", "umbrella"] {
+        calls.push(("doc", json!({"action": "find", "scope": scope})));
+        calls.push((
+            "doc",
+            json!({"action": "find", "scope": scope, "semantic": "plan"}),
+        ));
+        calls.push(("doc", json!({"action": "list_stale", "scope": scope})));
+        calls.push((
+            "librarian",
+            json!({"action": "workspace_state_at", "scope": scope, "timestamp": 9_999_999_999_999i64}),
+        ));
+        calls.push((
+            "librarian",
+            json!({"action": "workspace_state_at", "scope": scope, "commit": "HEAD"}),
+        ));
+        calls.push(("librarian", json!({"action": "context", "scope": scope})));
+    }
+    for (tool, args) in calls {
+        let key = format!("{tool}.x");
+        let err = run(&ctx, &key, args.clone())
+            .await
+            .expect_err(&format!("{args}: refused"));
+        assert_no_project_refusal(&args.to_string(), &message(err, &key));
+    }
+}
+
+/// `link_scan write=true` with no project is refused and writes no old `cites` edge.
+/// Mutation: let `link_scan` fall to its old scanner for a Checkout context with no project.
+#[tokio::test]
+async fn link_scan_write_true_with_no_project_writes_no_old_edge() {
+    let (tmp, ctx) = no_project_ctx();
+    let snapshot = catalog_snapshot(&ctx, tmp.path());
+
+    for args in [
+        json!({"action": "link_scan", "write": true}),
+        json!({"action": "link_scan", "write": true, "scope": "all"}),
+        json!({"action": "link_scan", "write": true, "scope": "repo"}),
+    ] {
+        let err = run(&ctx, "librarian.link_scan", args.clone())
+            .await
+            .expect_err("refused");
+        assert_no_project_refusal(&args.to_string(), &message(err, "link_scan"));
+    }
+    assert_eq!(catalog_snapshot(&ctx, tmp.path()), snapshot, "the catalog");
+}
+
+/// `doctor`, `status`, `reindex` and `audit_log` report the state: a Checkout context with no
+/// project does not get the no-project read refusal from any of them.
+#[tokio::test]
+async fn doctor_status_and_reindex_with_no_project_are_not_gated() {
+    let (_tmp, ctx) = no_project_ctx();
+
+    for action in ["doctor", "status", "reindex", "audit_log"] {
+        let result = super::librarian::Librarian
+            .call(&ctx, json!({"action": action}))
+            .await;
+        let text = match result {
+            Ok(v) => v.to_string(),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(
+            !text.contains("no project is active, so there is no checkout"),
+            "{action} is gated: {text}"
+        );
+    }
+}
+
+/// A context that does not read derived (`Absent`) keeps every old arm with no project: the door
+/// is no refusal and `find` answers from the old catalog.
+#[tokio::test]
+async fn an_absent_context_with_no_project_still_answers_from_the_old_arm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
+    let cat = Catalog::open_in_memory().unwrap();
+    artifact::upsert(
+        &cat,
+        &super::find_derived::find_derived_tests::old_row(&root, "docs/plan.md", OLD_ONLY),
+    )
+    .unwrap();
+    let ctx = TestToolContextBuilder::new(cat).build();
+    assert!(ctx.current_project.is_none());
+
+    assert!(derived_checkout_for_read(&ctx).unwrap().is_none());
+    let found = super::artifact::Artifact
+        .call(&ctx, json!({"action": "find", "scope": "all"}))
+        .await
+        .unwrap();
+    assert!(found.to_string().contains(OLD_ONLY), "{found}");
 }

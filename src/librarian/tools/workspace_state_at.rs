@@ -121,6 +121,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // in the call is refused. A context that does not read derived replays the old catalog's
     // events.
     if ctx.derived == DerivedSource::Checkout {
+        super::refuse_no_project(ctx)?;
         let (scope, scope_fallback) = resolve_scope(
             a.scope,
             ctx.current_project.as_deref(),

@@ -805,9 +805,10 @@ fn usage_rows(fx: &Fixture) -> Vec<(String, String, Option<String>, String)> {
 
 // mutation: replace the `if let Some(project)` in `call_tool` by an unwrap, or record into the
 // fixture's database when no project resolved. `--project` naming a directory that does not exist
-// resolves no project: the door answers workspace-wide and has nowhere to write a row.
+// resolves no project: a read is refused with the no-project text (E7e-1b) and the door has
+// nowhere to write a row.
 #[test]
-fn a_call_with_no_resolved_project_answers_and_writes_no_row() {
+fn a_call_with_no_resolved_project_is_refused_and_writes_no_row() {
     let fx = fixture(1);
     with_usage_db(&fx);
     let missing = fx.state.path().join("no-such-project");
@@ -823,13 +824,13 @@ fn a_call_with_no_resolved_project_answers_and_writes_no_row() {
     )
     .output()
     .unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "stderr: {}",
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(printed(&out).get("count").is_some(), "{}", printed(&out));
+    assert_ne!(out.status.code(), Some(0), "{said}");
+    assert!(said.contains("no project is active"), "{said}");
     assert!(!missing.exists(), "the door must not create the project");
     assert_eq!(usage_rows(&fx), vec![], "no project, so no row anywhere");
 }

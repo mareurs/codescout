@@ -645,6 +645,7 @@ async fn call_with_index_cap(
         }
     }
 
+    super::refuse_no_project(ctx)?;
     let repo_root = ctx
         .current_project
         .as_ref()

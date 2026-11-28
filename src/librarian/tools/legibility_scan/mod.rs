@@ -31,6 +31,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "see librarian(action=\"legibility_scan\") input schema",
         )
     })?;
+    crate::librarian::tools::refuse_no_project(ctx)?;
     let repo_root = ctx
         .current_project
         .as_ref()

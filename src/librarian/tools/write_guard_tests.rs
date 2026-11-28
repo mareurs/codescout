@@ -69,6 +69,12 @@ fn a_write_with_no_project_is_refused() {
         "no project is not an opt-in problem: {msg}"
     );
     assert!(!msg.contains('\n'), "one line: {msg}");
+    assert_eq!(
+        msg,
+        "no project is active, so there is no checkout for this `doc` write; run it in a project \
+         (activate one, or pass `workspace=<repository>`), then repeat the call",
+        "the write text is the one the read door shares"
+    );
 }
 
 #[test]

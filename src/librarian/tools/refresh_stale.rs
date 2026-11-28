@@ -24,8 +24,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let threshold_hours = a.threshold_hours.unwrap_or(DEFAULT_THRESHOLD_HOURS);
     let limit = a.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
     let scope = a.scope.unwrap_or(Scope::Project);
-    // A checkout that has not opted in is refused before the old catalog is read, at the scopes
-    // that name it (`project`, `repo`).
+    // No project is refused at every scope; a checkout that has not opted in is refused before
+    // the old catalog is read, at the scopes that name it (`project`, `repo`).
+    super::refuse_no_project(ctx)?;
     if matches!(scope, Scope::Project | Scope::Repo) {
         super::derived_checkout_for_read(ctx)?;
     }

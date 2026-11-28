@@ -686,9 +686,7 @@ pub(crate) fn derived_checkout_for_write(
     }
     Err(LibrarianRecoverableError::new(
         if ctx.current_project.is_none() {
-            "no project is active, so there is no checkout for this `doc` write; run it in a project \
-         (activate one, or pass `workspace=<repository>`), then repeat the call"
-            .to_string()
+            no_project_refusal("write")
         } else {
             not_opted_in_refusal(
                 project_has_no_repository(ctx),
@@ -698,26 +696,49 @@ pub(crate) fn derived_checkout_for_write(
     ))
 }
 
+/// The refusal of a `doc` call (`what`: "write" or "read") of a context with no current project:
+/// the one text the write door ([`derived_checkout_for_write`]) and the read door
+/// ([`refuse_no_project`]) share. One line, no absolute path, ending with what to do.
+fn no_project_refusal(what: &str) -> String {
+    format!(
+        "no project is active, so there is no checkout for this `doc` {what}; run it in a project \
+         (activate one, or pass `workspace=<repository>`), then repeat the call"
+    )
+}
+
+/// The refusal of a read of a context that reads derived and has no current project; `Ok(())`
+/// for every other context. Takes no catalog lock. A verb that resolves a scope before it calls
+/// [`derived_checkout_for_read`] calls this first, so no scope (`all`, or a `project`/`repo` that
+/// `resolve_scope` widens to `all`) reads the old catalog or a wider set with no project.
+pub(crate) fn refuse_no_project(ctx: &ToolContext) -> Result<()> {
+    if ctx.derived == DerivedSource::Checkout && ctx.current_project.is_none() {
+        return Err(LibrarianRecoverableError::new(no_project_refusal("read")));
+    }
+    Ok(())
+}
+
 /// The project a librarian read of `ctx` takes its answer from, and the one place a read learns
 /// that its checkout has not opted in:
 ///
 /// - `Ok(Some(project))`: the context reads derived and the checkout has opted in
 ///   ([`derived_checkout`]).
-/// - `Ok(None)`: the context does not read the derived index (`DerivedSource::Absent`, a test's)
-///   or there is no current project; the caller keeps its own handling of both.
-/// - `Err`: the context reads derived, a project exists and its checkout has not opted in; a
-///   recoverable refusal that names the line to commit and no absolute path, returned before the
-///   call reads the old catalog. A git error while reading the opt-in is [`derived_checkout`]'s own
+/// - `Ok(None)`: the context does not read the derived index (`DerivedSource::Absent`, a test's);
+///   the caller keeps its own handling.
+/// - `Err`: the context reads derived and there is no current project ([`refuse_no_project`]), or
+///   a project exists and its checkout has not opted in; a recoverable refusal that names no
+///   absolute path (the line to commit, for the opt-in), returned before the call reads the old
+///   catalog. A git error while reading the opt-in is [`derived_checkout`]'s own
 ///   refusal, unchanged.
 ///
 /// Its refusal and [`derived_checkout_for_write`]'s share one text ([`not_opted_in_refusal`]).
 pub(crate) fn derived_checkout_for_read(
     ctx: &ToolContext,
 ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+    refuse_no_project(ctx)?;
     if let Some(project) = derived_checkout(ctx)? {
         return Ok(Some(project));
     }
-    if ctx.derived == DerivedSource::Checkout && ctx.current_project.is_some() {
+    if ctx.derived == DerivedSource::Checkout {
         return Err(read_refusal(ctx));
     }
     Ok(None)

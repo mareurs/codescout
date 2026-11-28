@@ -154,16 +154,17 @@ at `project` scope are refused with that line to commit (no repository: `git ini
 `tracker_design` is refused when it lists. `doctor` and `status` report the state, and
 `reindex` refuses when no target has opted in. `context` and `list_stale` at `all` scope are not.
 At `umbrella` and `all` scope `find` and `workspace_state_at` read the opted-in members, name
-the others in `hints.not_opted_in`, and refuse when none has opted in.
+the others in `hints.not_opted_in`, and refuse when none has opted in. With no project, every read
+above is refused at every scope.
 
 | Action | What it does |
 |--------|-------------|
 | `context` | A bundle around a `topic`, or the link-graph neighbourhood of `anchor_id`; call it before artifact work. An augmented artifact arrives under a `<!-- [LIVE] -->` header with its prompt as a blockquote: a standing instruction. |
-| `reindex` | Re-scans and classifies markdown. Nothing watches files, so run it after files change outside `doc`, and at session start on a busy workspace. |
+| `reindex` | Re-scans and classifies markdown. Nothing watches files, so run it after files change outside `doc`. |
 | `link_scan` | Reports prose citations (dangling, ambiguous, cross-repo); `write=true` writes and prunes `cites` edges. On a derived-index checkout it reports edges by kind, `malformed` and `legacy_forms`, and refuses `write=true`. |
 | `tracker_design` | Archetypes for a new tracker; call it before you create one. |
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
-| `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker; run it before a doc-heavy merge. |
+| `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index into the `legibility-backlog` tracker, closing the refactored ones. |
 | `doctor` | Read-only checks: catalog drift, statement validity, bug records, augmentation drift and, on a derived-index checkout, keys. `fix=` repairs. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
