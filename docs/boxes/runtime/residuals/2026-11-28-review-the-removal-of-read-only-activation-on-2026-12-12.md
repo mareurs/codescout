@@ -16,6 +16,8 @@ Commit `bf8c92f64` on branch `fix/no-read-only-20261128` (not yet on `experiment
 
 **Why.** `write_blocked_read_only` refused 127 writes in 28 sessions over 2026-11-09 .. 2026-11-28, none with a `workspace=` pin: 68 with the main checkout active (61 explicit `read_only=true` activations from 32 sessions), 59 with a worktree active (the foreign-root default). 42 of the 127 fell on 11-26 or later. The ruling BL-46 (2026-09-14) keeps refusing an unpinned write under a read-only activation; this change does not overturn it, it makes the state unreachable.
 
+**Day 0 found (2026-11-28):** `target/release/codescout` was built at 11:32:13 (+0200), after the merge (patch-id commit `99651c3fb`, now on `experiments` at `5ba962285`). Checked by behaviour at home only: `workspace(activate, read_only=true)` answered `read_only: false`. A session that started before 11:32 or has not run `/mcp` since still runs the old code. Count rows from 2026-11-28 11:32 on. The first sentence's `bf8c92f64` was the pre-rebase SHA.
+
 **Clock.** Day 0 is the first release binary that holds the commit (after `./scripts/rb.sh` and `/mcp`). `revisit_by` 2026-12-12 is 14 days from the decision. If day 0 is later than 2026-11-28, move `revisit_by` to day 0 + 14.
 
 **What to measure, after day 0**

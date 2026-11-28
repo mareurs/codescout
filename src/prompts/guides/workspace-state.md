@@ -18,9 +18,8 @@ session: the parent and its subagents. `workspace(action="activate", path=…)` 
 
 ## The home/foreign distinction
 
-The first project activated in a session is home; any other is foreign. `read_only` defaults
-to false at home and true elsewhere, and an explicit value wins at either. A read-only
-refusal names `ack="@ack_…"`: replay the refused call with it to make that one write.
+The first project activated in a session is home; any other is foreign. Every activation is
+read-write: `read_only` is accepted and ignored, at home and elsewhere.
 
 Activation is per MCP server process: one process serves one client session and its subagents,
 and a peer session runs its own. After activating a foreign root, activate home again before
@@ -42,8 +41,7 @@ moves the parent's default too, so brief subagents to pin, not to activate.
 
 Pass `workspace=<absolute path>` on a call to resolve it against that root, whatever the
 active project is. Concurrent pins never collide. Prefer it over `activate` for parallel
-multi-workspace work, and when a peer activated read-only: re-activating with
-`read_only=false` would flip the root under them.
+multi-workspace work: re-activating moves the root under a peer.
 
 ## Unpinned concurrent use is unsupported
 

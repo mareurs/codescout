@@ -14,6 +14,8 @@ status_since: 2026-11-28
 
 `e5ca4843d` (the rebased commit; its SHA before the rebase was `8730d3109`) makes `read_file` read lines 1..=`end_line` when `end_line` comes with no `start_line` key (or a null one). Before it, the call was refused with `end_line provided without start_line` (on `.md`: `both start_line and end_line are required`). The repair is silent, like `offset` and `limit`: no `corrections` note. Whether to add the note is still open (operator has not answered).
 
+**Day 0 found (2026-11-28):** `target/release/codescout` was built at 11:32:13 (+0200), after the fix reached `experiments` (`e5ca4843d`, 11:26 +0200 with the later commits). Checked by behaviour: `read_file` with `end_line=3` and no `start_line` was no longer refused. A session that started before 11:32 or has not run `/mcp` since still runs the old code. Count rows from 2026-11-28 11:32 on.
+
 **Clock.** The fix is on `experiments` but not in any release binary yet. Day 0 is the mtime of the first `target/release/codescout` that contains `e5ca4843d` (after `./scripts/rb.sh`), and a session needs `/mcp` to load it. `revisit_by` 2026-12-05 is 7 days from the merge (2026-11-28), a date the session chose on the operator's word "after a week". If no binary was built by then, move `revisit_by` to day 0 + 7; a count taken before day 0 measures the old code.
 
 **Baseline.** 25 refusals in 3 sessions since 2026-11-09 in the codescout project (`docs/usage-reports/2026-11-28-usage-analysis.md`, "Recoverable-error families"). Earlier: 89 (usage.db) in the 2026-10-24 report. The count is of distinct message prefixes, so it can undercount.
