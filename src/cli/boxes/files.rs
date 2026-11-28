@@ -326,26 +326,27 @@ pub(super) fn check_destinations(
     plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
 }
 
-/// Whether HEAD holds the repo-relative `rel` with the bytes of the working copy, and the index
-/// holds no other version of it (a staged file is not committed, a modified one is not unchanged, and
-/// a plain `git commit` would record another staged version). Read-only and lock-free: nothing here
-/// refreshes the stat cache, so no `.git/index.lock` is taken (a porcelain `git diff` does, and a
-/// peer's `git add` fails meanwhile). Where git cannot answer (no repository, no git) it is taken as
-/// held: the file is then left alone, as it was before git was asked. A repository with no commit
-/// holds nothing, and a check that fails after git answered counts as changed (the safe side).
-fn git_tracks(root: &Path, rel: &str) -> bool {
+/// Whether `root` lies in a git repository. Where git cannot answer (no repository, no git) a file
+/// is taken as held: it is then left alone, as it was before git was asked.
+fn in_git_repo(root: &Path) -> bool {
+    super::batch::git(root)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Whether HEAD holds `rel` (relative to `root`, inside a repository) with the bytes of the working
+/// copy, and the index holds no other version of it (a staged file is not committed, a modified one
+/// is not unchanged, and a plain `git commit` would record another staged version). Read-only and
+/// lock-free: nothing here refreshes the stat cache, so no `.git/index.lock` is taken (a porcelain
+/// `git diff` does, and a peer's `git add` fails meanwhile). A repository with no commit holds
+/// nothing, and a check that fails after git answered counts as changed (the safe side).
+fn head_holds_unchanged(root: &Path, rel: &str) -> bool {
     let git = || {
         let mut c = super::batch::git(root);
         c.env("GIT_LITERAL_PATHSPECS", "1");
         c
     };
-    let in_repo = git()
-        .args(["rev-parse", "--git-dir"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if !in_repo {
-        return true;
-    }
     let out = |args: &[&str]| {
         git()
             .args(args)
@@ -382,6 +383,8 @@ fn plan_attach<'a>(
         if hidden { HIDDEN_DIR } else { FILES_DIR }
     );
     let mut plan: Vec<(&PathBuf, Attached)> = Vec::new();
+    // Asked once per call, and only when a file of these bytes is already there.
+    let in_repo = std::cell::OnceCell::new();
     for src in sources {
         let name = src.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
             Refusal::new(format!(
@@ -418,7 +421,9 @@ fn plan_attach<'a>(
                 // `unchanged` only when git holds it: an untracked file of these bytes is not
                 // written again (`copy_planned` skips an existing destination), but it is not
                 // `unchanged` either, so that it counts among the files the commit line takes.
-                hidden || git_tracks(root, &rel)
+                hidden
+                    || !*in_repo.get_or_init(|| in_git_repo(root))
+                    || head_holds_unchanged(root, &rel)
             }
             Ok(_) => return Err(other()),
         };
@@ -1241,7 +1246,8 @@ fn markdown_dests(text: &str) -> (Vec<String>, String) {
 ///
 /// A link is the destination of a markdown link (taken whole, `<…>` may hold spaces, `%20` decoded),
 /// or a run of text that ends at whitespace, `( ) [ ] < >`, a quote or a backtick. Trailing
-/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped, and leading `*` of markdown bold too. It begins with `files/` or `.hidden/` (or
+/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped, and leading `*` of markdown bold too.
+/// It begins with `files/` or `.hidden/` (or
 /// `<dir>/files/`, `<dir>/.hidden/`), its second segment is the key of an entry of this box (`keys`),
 /// a third names a path below it, and no segment is empty or `..`; a token with `* { }` or `…` is a
 /// pattern and not a link. When the token is not on disk, up to [`JOINED_WORDS`] following words are
@@ -1498,6 +1504,10 @@ mod tests {
                 "user.name=t",
                 "-c",
                 "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
                 "commit",
                 "-q",
                 "-m",
@@ -1977,7 +1987,7 @@ mod tests {
     // pre-check must not write `.git/index` (a refresh of a stale stat cache does, through
     // `index.lock`, and a peer's `git add` fails meanwhile).
     #[test]
-    fn git_tracks_does_not_write_the_index_of_a_stale_stat_file() {
+    fn head_holds_unchanged_does_not_write_the_index_of_a_stale_stat_file() {
         let (_s, src) = sources(&[("a.pdf", "A")]);
         let root = tempfile::tempdir().unwrap();
         git_in(root.path(), &["init", "-q", "."]);
@@ -1995,7 +2005,7 @@ mod tests {
         drop(file);
         let index = root.path().join(".git/index");
         let before = std::fs::read(&index).unwrap();
-        assert!(git_tracks(root.path(), &first[0].rel));
+        assert!(head_holds_unchanged(root.path(), &first[0].rel));
         assert_eq!(before, std::fs::read(&index).unwrap(), "index was written");
     }
 
@@ -2019,16 +2029,47 @@ mod tests {
 
     // A tracked file under a clean filter is compared as git stores it (CRLF to LF here).
     #[test]
-    fn git_tracks_honours_eol_normalisation() {
+    fn head_holds_unchanged_honours_eol_normalisation() {
         let root = tempfile::tempdir().unwrap();
         git_in(root.path(), &["init", "-q", "."]);
         std::fs::write(root.path().join(".gitattributes"), "*.txt text eol=lf\n").unwrap();
         std::fs::write(root.path().join("a.txt"), "x\r\ny\r\n").unwrap();
         git_in(root.path(), &["add", "--", ".gitattributes", "a.txt"]);
         commit_in(root.path());
-        assert!(git_tracks(root.path(), "a.txt"));
+        assert!(head_holds_unchanged(root.path(), "a.txt"));
         std::fs::write(root.path().join("a.txt"), "x\r\nz\r\n").unwrap();
-        assert!(!git_tracks(root.path(), "a.txt"));
+        assert!(!head_holds_unchanged(root.path(), "a.txt"));
+    }
+
+    // The repository check runs in `plan_attach`: where git cannot answer, a file of the bytes
+    // already there is taken as held (`unchanged`), as before git was asked.
+    #[test]
+    fn attach_outside_a_repository_takes_a_file_of_the_same_bytes_as_unchanged() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        assert!(!in_git_repo(root.path()));
+        let paths = check_sources(root.path(), &src).unwrap();
+        let first = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!first[0].unchanged, "new file: {first:?}");
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(again[0].unchanged, "no repository: {again:?}");
+    }
+
+    // `rel` is relative to `root`, which may lie below the top of the repository: HEAD is read as
+    // `HEAD:./<rel>`, not `HEAD:<rel>`.
+    #[test]
+    fn head_holds_unchanged_reads_rel_from_a_root_below_the_repository_top() {
+        let top = tempfile::tempdir().unwrap();
+        git_in(top.path(), &["init", "-q", "."]);
+        let sub = top.path().join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("a.txt"), "A").unwrap();
+        git_in(top.path(), &["add", "--", "sub/a.txt"]);
+        commit_in(top.path());
+        assert!(in_git_repo(&sub));
+        assert!(head_holds_unchanged(&sub, "a.txt"));
+        std::fs::write(sub.join("a.txt"), "B").unwrap();
+        assert!(!head_holds_unchanged(&sub, "a.txt"));
     }
 
     // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
@@ -2250,6 +2291,39 @@ mod tests {
             out,
             "**files/n/a.txt** and ***.hidden/n/b*** and x**files/k/c** and **files/k-2/d**"
         );
+    }
+
+    // What `rewrite_file_links` turns is what `check` reads: the output read back through
+    // `unresolved_links` names no link of the old key, and every link of the new key.
+    #[test]
+    fn rewritten_links_are_read_back_by_check_as_links_of_the_new_key() {
+        let body = "files/k/a.txt **files/k/b.txt** **docs/boxes/a/a/files/k/x** \
+                    (**files/k/c**) and ***.hidden/k/d***";
+        let both: HashSet<String> = ["k", "n"].map(String::from).into();
+        let new_only: HashSet<String> = ["n"].map(String::from).into();
+        let empty = tempfile::tempdir().unwrap();
+        // The same text, unrewritten, names five links of the old key that are not on disk.
+        let before = unresolved_links(body, "docs/boxes/a/a", &both, empty.path());
+        assert_eq!(before.len(), 5, "{before:?}");
+
+        let out = rewrite_file_links(body, "docs/boxes/a/a", "k", "docs/boxes/b/b", "n");
+        // Nothing of the old key is left; the five links of the new key are read, and unresolved.
+        let after = unresolved_links(&out, "docs/boxes/b/b", &both, empty.path());
+        assert!(after.iter().all(|l| l.contains("/n/")), "{after:?}");
+        assert_eq!(after.len(), 5, "{after:?}");
+        // With the files there, every one resolves.
+        let base = tempfile::tempdir().unwrap();
+        for f in [
+            "files/n/a.txt",
+            "files/n/b.txt",
+            "files/n/x",
+            "files/n/c",
+            ".hidden/n/d",
+        ] {
+            w(base.path(), f, "");
+        }
+        let resolved = unresolved_links(&out, "docs/boxes/b/b", &new_only, base.path());
+        assert!(resolved.is_empty(), "{resolved:?}");
     }
 
     #[test]
