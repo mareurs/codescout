@@ -2954,10 +2954,8 @@ async fn a_huge_stdout_line_is_summarized_inline_not_rebuffered() {
     let hint = response["hint"]
         .as_str()
         .expect("a standalone buffer recovery hint");
-    assert!(
-        hint.contains(&format!("read_file(\"{output_id}\",")),
-        "{hint}"
-    );
+    let read_call = format!("read_file(\"{output_id}\", start_line=1, end_line=20)");
+    assert!(hint.contains(&read_call), "{hint}");
     assert!(
         hint.contains(&format!("jq '<filter>' {output_id}")),
         "{hint}"
