@@ -890,6 +890,12 @@ pub(crate) fn door_checkpoint_if_wal_large(
 /// can re-classify historical `error_msg` values with the same logic
 /// `write_content` applies to new rows.
 pub(crate) fn normalize_err_family(tool_name: &str, msg: &str) -> Option<&'static str> {
+    // A `box` or `py` run holds a script's `exit code N: <stderr>`, not an MCP tool error: the rules
+    // below would read its text as one. The exit and the reason are stored in `command_exit` and
+    // `error_msg`.
+    if matches!(tool_name, "box" | "py") {
+        return None;
+    }
     // FIRST, before any substring scan below: the `[*]` shape error's hint lists the object's
     // KEYS, and key names are data this function does not control. A key like `heading Fix`
     // beside `x not found` used to satisfy the `heading_not_found` rule (and `index is locked`
@@ -3389,12 +3395,16 @@ mod tests {
             assert!(rows < 200, "the log never passed 8 KiB");
         }
 
+        // A 5 s busy timeout makes a checkpoint that waits take about 5 s, so the 2 s bound tells
+        // waiting from giving up at once and holds under CPU load, where a bound of 100 ms flaked.
+        door.busy_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         let started = std::time::Instant::now();
         let finished = door_checkpoint_if_wal_large(&door, &wal_path(&dir), 8 * 1024);
         let elapsed = started.elapsed();
         assert!(!finished, "a checkpoint cannot finish under a reader");
         assert!(
-            elapsed < std::time::Duration::from_millis(100),
+            elapsed < std::time::Duration::from_secs(2),
             "the checkpoint waited {elapsed:?} for the reader"
         );
 
@@ -3418,13 +3428,16 @@ mod tests {
         let (dir, door, _rows) = door_with_a_log_over(8 * 1024);
         let other = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
         other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        // As in the reader test: a waiting checkpoint takes about 5 s, one that gives up under 2 s.
+        door.busy_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         let started = std::time::Instant::now();
         let finished = door_checkpoint_if_wal_large(&door, &wal_path(&dir), 8 * 1024);
         let elapsed = started.elapsed();
         other.execute_batch("ROLLBACK;").unwrap();
         assert!(!finished, "a checkpoint cannot finish under a writer");
         assert!(
-            elapsed < std::time::Duration::from_millis(100),
+            elapsed < std::time::Duration::from_secs(2),
             "the checkpoint waited {elapsed:?} for the writer"
         );
     }
@@ -4633,6 +4646,19 @@ mod tests {
             !RECORDER_SRC.contains(bare_sha),
             "a bare sha routes through `From<&str>` and is recorded as CLEAN whatever the \
              tree actually was — that is BL-24 exactly, and it compiles without complaint"
+        );
+    }
+
+    // mutation: delete the early return for `box` / `py` in `normalize_err_family`.
+    #[test]
+    fn normalize_err_family_gives_a_script_run_no_mcp_family() {
+        let text = "exit code 1: FileNotFoundError: [Errno 2] No such file or directory: 'x'";
+        assert_eq!(normalize_err_family("box", text), None);
+        assert_eq!(normalize_err_family("py", text), None);
+        // Control: the same text under an MCP tool is still a path error.
+        assert_eq!(
+            normalize_err_family("read_file", text),
+            Some("path_not_found")
         );
     }
 

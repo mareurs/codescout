@@ -830,6 +830,35 @@ mod tests {
         assert_eq!(rows[2].error_msg, None);
     }
 
+    // mutation: derive a run's `err_family` from the MCP error classifier again.
+    #[test]
+    fn a_run_whose_reason_reads_like_an_mcp_error_stores_no_err_family() {
+        let dir = git_fixture();
+        for tool in ["box", "py"] {
+            record_run(
+                dir.path(),
+                tool,
+                &json!({}),
+                "2026-11-21 10:00:00.000",
+                1,
+                None,
+                &run_result(1, "FileNotFoundError: No such file or directory: 'x'"),
+            )
+            .unwrap();
+        }
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for row in &rows {
+            assert!(
+                row.error_msg
+                    .as_deref()
+                    .is_some_and(|m| m.contains("No such file or directory")),
+                "{row:?}"
+            );
+            assert_eq!(row.err_family, None, "{row:?}");
+        }
+    }
+
     // mutation: store 0 for every error, or NULL for a success.
     // mutation: store 0 for a success of a `call` row, or an exit for its error.
     #[test]
@@ -994,8 +1023,10 @@ mod tests {
             format!("{err:#}").contains("locked"),
             "the error says the database is locked: {err:#}"
         );
+        // The door waits 250 ms; `open_db` would wait 5 s. The bound sits between them, far above
+        // scheduling jitter under load (one full run measured 2.19 s) and below the 5 s wait.
         assert!(
-            elapsed < std::time::Duration::from_millis(1500),
+            elapsed < std::time::Duration::from_secs(4),
             "the door waited {elapsed:?}"
         );
         assert_eq!(count_rows(dir.path()), 0, "no row after the lock is gone");
