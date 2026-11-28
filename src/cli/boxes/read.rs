@@ -154,6 +154,37 @@ fn unread_refusal(wanted: &str, file: &Unread) -> String {
     )
 }
 
+/// `wanted` with a surrounding `[[ ]]` (a citation) dropped.
+fn unbracketed(wanted: &str) -> &str {
+    wanted
+        .trim()
+        .strip_prefix("[[")
+        .and_then(|inner| inner.strip_suffix("]]"))
+        .map_or(wanted, str::trim)
+}
+
+/// The live collections other than the root ledger that hold an entry `wanted` names, each with
+/// the number of entries that fit: the address and the count. A collection that cannot be loaded
+/// holds none.
+fn other_collections_holding(root: &Path, wanted: &str) -> Vec<(String, usize)> {
+    let wanted = unbracketed(wanted);
+    let mut held = Vec::new();
+    for (_, address) in collection_targets(root) {
+        let address = address.to_string();
+        if address == super::root::ROOT_LEDGER {
+            continue;
+        }
+        let Ok(loaded) = load_collection_lenient(root, &address) else {
+            continue;
+        };
+        let all = rows(&loaded);
+        if let Some(pool) = matching_pool(&all, wanted) {
+            held.push((address, pool.len()));
+        }
+    }
+    held
+}
+
 /// The entry that `wanted` names, with a surrounding `[[ ]]` dropped first. The first of four rules with a match decides: the key equal to
 /// it; the key holding it; the normalised title equal to it normalised; the normalised title
 /// holding it normalised. Under the deciding rule one live match wins over archived and terminal
@@ -163,11 +194,7 @@ fn unread_refusal(wanted: &str, file: &Unread) -> String {
 pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str, key: &str) -> Result<&'a Row<'a>, String> {
     // A key copied from a citation or the hot view arrives as `[[key]]`: the entry it names is the
     // one the bare key names. The answer of every verb names the entry it found.
-    let wanted = wanted
-        .trim()
-        .strip_prefix("[[")
-        .and_then(|inner| inner.strip_suffix("]]"))
-        .map_or(wanted, str::trim);
+    let wanted = unbracketed(wanted);
     if wanted.trim().is_empty() {
         return Err(format!(
             "name an entry: a key, or a fragment of a key or a title; the box has {} entries, \
@@ -592,6 +619,35 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 }
                 if key == super::root::ROOT_LEDGER && !opts.entry.trim().is_empty() {
                     let wanted = &opts.entry;
+                    // One entry of one other collection is the one meant: show it, say where.
+                    let held = other_collections_holding(root, wanted);
+                    if let [(address, 1)] = held.as_slice() {
+                        let mut out = show(root, address, &args, json)?;
+                        if out.code == 0 {
+                            if json {
+                                if let Ok(serde_json::Value::Object(mut object)) =
+                                    serde_json::from_str::<serde_json::Value>(out.stdout.trim())
+                                {
+                                    object.insert("understood".to_string(), json!(address));
+                                    out.stdout = format!("{}\n", serde_json::Value::Object(object));
+                                }
+                            } else {
+                                out.stdout = format!("understood: {address}\n{}", out.stdout);
+                            }
+                        }
+                        return Ok(out);
+                    }
+                    if !held.is_empty() {
+                        let addresses: Vec<&str> = held.iter().map(|(a, _)| a.as_str()).collect();
+                        return Ok(not_done(
+                            json,
+                            &format!(
+                                "{wanted:?} fits entries of several collections: {}; \
+                                 name one: `codescout box <box>/<collection> show <entry>`",
+                                addresses.join(", ")
+                            ),
+                        ));
+                    }
                     return Ok(not_done(
                         json,
                         &format!(

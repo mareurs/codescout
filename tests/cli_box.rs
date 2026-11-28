@@ -9717,7 +9717,21 @@ fn regression_box_show_root_miss_teaches_the_scoped_read_after_find() {
     assert_eq!(found.status.code(), Some(0), "{}", text(&found.stderr));
     assert!(text(&found.stdout).contains("aa  2026-11-10-lock"));
 
-    let missed = boxed(&fx, &["show", "2026-11-10-lock"]);
+    // One entry of one other collection fits: the keyless show opens it and says which.
+    let shown = boxed(&fx, &["show", "2026-11-10-lock"]);
+    let opened = text(&shown.stdout);
+    assert_eq!(shown.status.code(), Some(0), "{opened}");
+    assert_eq!(opened.lines().next(), Some("understood: aa/aa"), "{opened}");
+    assert!(opened.contains("2026-11-10-lock"), "{opened}");
+    let scoped = boxed(&fx, &["aa/aa", "show", "2026-11-10-lock"]);
+    assert_eq!(scoped.status.code(), Some(0), "{}", text(&scoped.stdout));
+    assert_eq!(
+        opened.lines().skip(1).collect::<Vec<_>>(),
+        text(&scoped.stdout).lines().collect::<Vec<_>>()
+    );
+
+    // No collection holds it: the miss still teaches the scoped read.
+    let missed = boxed(&fx, &["show", "2026-11-10-nowhere"]);
     let hint = text(&missed.stdout);
     assert_eq!(missed.status.code(), Some(2), "{hint}");
     assert!(hint.contains("runtime/runtime"), "{hint}");
@@ -9726,9 +9740,30 @@ fn regression_box_show_root_miss_teaches_the_scoped_read_after_find() {
         hint.contains("codescout box <box>/<collection> show"),
         "{hint}"
     );
+}
 
-    let shown = boxed(&fx, &["aa/aa", "show", "2026-11-10-lock"]);
-    assert_eq!(shown.status.code(), Some(0), "{}", text(&shown.stdout));
+#[test]
+fn a_keyless_show_of_a_key_two_collections_hold_is_refused_with_both_addresses() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+    let dir = fx.root.join("docs/boxes/bb/bb");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: B\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBox bb.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("2026-11-10-lock.md"),
+        "---\nentry_kind: f\ntitle: lock wait again\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
+    )
+    .unwrap();
+
+    let out = boxed(&fx, &["show", "2026-11-10-lock"]);
+    let hint = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{hint}");
+    assert!(hint.contains("aa/aa"), "{hint}");
+    assert!(hint.contains("bb/bb"), "{hint}");
 }
 
 #[test]
