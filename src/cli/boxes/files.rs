@@ -1244,16 +1244,15 @@ fn markdown_dests(text: &str) -> (Vec<String>, String) {
 /// The links of an entry body that name no file on disk, as `files/<key>/…` or `.hidden/<key>/…`
 /// (relative to the box folder `base`, whose repo-relative path is `dir`), each once.
 ///
-/// A link is the destination of a markdown link (taken whole, `<…>` may hold spaces, `%20` decoded),
-/// or a run of text that ends at whitespace, `( ) [ ] < >`, a quote or a backtick. Trailing
-/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped, and leading `*` of markdown bold too.
-/// It begins with `files/` or `.hidden/` (or
-/// `<dir>/files/`, `<dir>/.hidden/`), its second segment is the key of an entry of this box (`keys`),
-/// a third names a path below it, and no segment is empty or `..`; a token with `* { }` or `…` is a
-/// pattern and not a link. When the token is not on disk, up to [`JOINED_WORDS`] following words are
-/// joined onto it (a name with spaces, as `show` prints it) and the link stands if any such name
-/// exists. Anything else (`profiles/…`, `other/files/…`, `files/<key>` alone, a key of no entry) is
-/// not a link.
+/// A link is the destination of a markdown link (taken whole, `<…>` may hold spaces, `%20`
+/// decoded), or a run of text that ends at whitespace, `( ) [ ] < >`, a quote or a backtick.
+/// Trailing `. , ; : ? ! *` and a `:<digits>` suffix are stripped, and leading `*` of markdown
+/// bold too. It begins with `files/` or `.hidden/` (or `<dir>/files/`, `<dir>/.hidden/`), its
+/// second segment is the key of an entry of this box (`keys`), a third names a path below it, and
+/// no segment is empty or `..`; a token with `* { }` or `…` is a pattern and not a link. When the
+/// token is not on disk, up to [`JOINED_WORDS`] following words are joined onto it (a name with
+/// spaces, as `show` prints it) and the link stands if any such name exists. Anything else
+/// (`profiles/…`, `other/files/…`, `files/<key>` alone, a key of no entry) is not a link.
 fn unresolved_links(text: &str, dir: &str, keys: &HashSet<String>, base: &Path) -> Vec<String> {
     let prefix = format!("{}/", dir.trim_matches('/'));
     let rel_of = |t: &str| {
@@ -1735,6 +1734,12 @@ mod tests {
         let git_in = |d: &tempfile::TempDir, args: &[&str]| {
             let out = std::process::Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
                 .args(args)
                 .current_dir(d.path())
                 .env_remove("GIT_DIR")
