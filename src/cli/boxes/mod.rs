@@ -56,6 +56,7 @@
 pub mod batch;
 pub mod check;
 pub mod commit;
+mod contract;
 pub mod core;
 pub mod door;
 pub mod end;

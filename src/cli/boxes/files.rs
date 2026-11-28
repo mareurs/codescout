@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::batch::git;
+use super::contract::evaluate;
 use super::hashes;
 use super::record::commit_line;
 use super::write::Refusal;
@@ -1529,6 +1530,38 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
         }
     }
 
+    // The file contract of the readme: a live entry of a kind with a contract, in a status it binds.
+    let (mut absent_files, mut absent_entries) = (0usize, 0usize);
+    for entry in node.entries.iter().filter(|e| !e.archived) {
+        let Some(contract) = schema.files.get(entry.meta.entry_kind.as_str()) else {
+            continue;
+        };
+        if !contract.statuses.is_empty() && !contract.statuses.contains(&entry.meta.status) {
+            continue;
+        }
+        let verdict = evaluate(root, dir, Some(&entry.key.to_string()), contract, &[]);
+        report.findings.extend(verdict.problems);
+        if !verdict.absent_hidden.is_empty() {
+            absent_files += verdict.absent_hidden.len();
+            absent_entries += 1;
+        }
+    }
+    if absent_files > 0 {
+        let (f, fs) = if absent_files == 1 {
+            ("file", "is")
+        } else {
+            ("files", "are")
+        };
+        let e = if absent_entries == 1 {
+            "entry"
+        } else {
+            "entries"
+        };
+        report.notes.push(format!(
+            "{absent_files} hidden {f} of {absent_entries} {e} {fs} not on this clone; their hashes were not verified"
+        ));
+    }
+
     if base.join(HIDDEN_DIR).is_dir() && !hidden_is_ignored(root, dir) {
         let has_line = std::fs::read_to_string(root.join(".gitignore"))
             .is_ok_and(|t| t.lines().any(|l| l.trim() == HIDDEN_LINE));
@@ -2956,5 +2989,162 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(60))
             .expect("refuse_ignored finishes on 20000 paths");
         assert_eq!(got, Err(20_000));
+    }
+
+    // ---- the file contract of the readme, through `check` ----
+
+    fn contract_readme(statuses: &str, required: &str, hidden: &str) -> String {
+        format!(
+            "---\ntitle: C\nlifetime: ledger\nentry_kinds: [case]\nstatuses: {{new: open, labelled: deferred, gone: terminal}}\ninitial_status: new\nfiles:\n  case:\n{statuses}    required: [{required}]\n    hidden: [{hidden}]\n---\nBody.\n"
+        )
+    }
+
+    fn put(d: &tempfile::TempDir, rel: &str, text: &str) {
+        let p = d.path().join("docs/boxes/c/c").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    /// A box `c` whose readme is `readme`, and a `.gitignore` that ignores `.hidden/`.
+    fn contract_box(readme: &str) -> tempfile::TempDir {
+        let d = repo();
+        std::fs::write(d.path().join(".gitignore"), ".hidden/\n").unwrap();
+        put(&d, "readme.md", readme);
+        d
+    }
+
+    fn case_entry(d: &tempfile::TempDir, name: &str, status: &str, extra: &str) {
+        let closed = if status == "gone" {
+            "closed: 2026-11-10\n"
+        } else {
+            ""
+        };
+        put(
+            d,
+            &format!("{name}.md"),
+            &format!(
+                "---\nentry_kind: case\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{closed}{extra}---\n"
+            ),
+        );
+    }
+
+    fn hashed(d: &tempfile::TempDir, key: &str, lines: &[(&str, &str)]) {
+        let text: String = lines
+            .iter()
+            .map(|(n, c)| format!("{}  {n}\n", hashes::sha256_hex(c.as_bytes())))
+            .collect();
+        put(d, &format!("files/{key}/hidden.sha256"), &text);
+    }
+
+    fn report(d: &tempfile::TempDir) -> FileReport {
+        let loaded = crate::librarian::lifecycle::collection::load_collection_dir(
+            d.path(),
+            "docs/boxes/c/c",
+        )
+        .unwrap();
+        file_report(d.path(), &loaded)
+    }
+
+    const LABELLED: &str = "    statuses: [labelled]\n";
+
+    #[test]
+    fn check_reports_one_finding_per_broken_entry_and_exits_1() {
+        let d = contract_box(&contract_readme(LABELLED, "a.json, v.txt", "a.json"));
+        for k in ["k1", "k2", "k3"] {
+            case_entry(&d, k, "labelled", "");
+        }
+        // k1 lacks the visible file; k2 has a hidden file nobody hashed; k3 is whole.
+        put(&d, ".hidden/k1/a.json", "[]");
+        hashed(&d, "k1", &[("a.json", "[]")]);
+        put(&d, "files/k2/v.txt", "v");
+        put(&d, ".hidden/k2/a.json", "[]");
+        put(&d, "files/k3/v.txt", "v");
+        put(&d, ".hidden/k3/a.json", "[]");
+        hashed(&d, "k3", &[("a.json", "[]")]);
+        let mut out = Vec::new();
+        let o =
+            crate::cli::boxes::check::check_box(Err("none"), d.path(), "c", false, &[], &mut out)
+                .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(o.code, 1, "{text}");
+        let f = report(&d).findings;
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert!(f.iter().any(|l| l.contains("files/k1/v.txt")), "{f:?}");
+        assert!(
+            f.iter()
+                .any(|l| l.contains("k2/a.json") && l.contains("no line")),
+            "{f:?}"
+        );
+        assert!(!f.iter().any(|l| l.contains("k3")), "{f:?}");
+        assert!(text.contains("files/k1/v.txt"), "check prints it: {text}");
+    }
+
+    #[test]
+    fn check_notes_the_hidden_files_it_could_not_verify() {
+        let d = contract_box(&contract_readme(
+            LABELLED,
+            "a.json, b.json",
+            "a.json, b.json",
+        ));
+        for k in ["e1", "e2"] {
+            case_entry(&d, k, "labelled", "");
+        }
+        put(&d, ".hidden/e2/a.json", "[]");
+        hashed(&d, "e2", &[("a.json", "[]")]);
+        let r = report(&d);
+        assert_eq!(r.findings, Vec::<String>::new());
+        assert_eq!(
+            r.notes,
+            ["3 hidden files of 2 entries are not on this clone; their hashes were not verified"]
+        );
+        let mut out = Vec::new();
+        let o =
+            crate::cli::boxes::check::check_box(Err("none"), d.path(), "c", false, &[], &mut out)
+                .unwrap();
+        assert_eq!(o.code, 0, "{}", String::from_utf8_lossy(&out));
+        // Singular.
+        std::fs::remove_dir_all(d.path().join("docs/boxes/c/c/.hidden/e2")).unwrap();
+        std::fs::remove_file(d.path().join("docs/boxes/c/c/e2.md")).unwrap();
+        std::fs::remove_dir_all(d.path().join("docs/boxes/c/c/files/e2")).unwrap();
+        put(
+            &d,
+            "readme.md",
+            &contract_readme(LABELLED, "a.json", "a.json"),
+        );
+        assert_eq!(
+            report(&d).notes,
+            ["1 hidden file of 1 entry is not on this clone; their hashes were not verified"]
+        );
+    }
+
+    #[test]
+    fn a_hidden_sha256_file_is_not_reported_as_an_unknown_file() {
+        let d = contract_box(&contract_readme(LABELLED, "v.txt", ""));
+        case_entry(&d, "k", "labelled", "");
+        put(&d, "files/k/v.txt", "v");
+        put(&d, "files/k/hidden.sha256", "");
+        assert_eq!(report(&d), FileReport::default());
+    }
+
+    #[test]
+    fn an_entry_whose_status_is_not_in_statuses_is_not_checked() {
+        let d = contract_box(&contract_readme(LABELLED, "v.txt", ""));
+        case_entry(&d, "k", "new", "");
+        assert_eq!(report(&d), FileReport::default());
+        case_entry(&d, "k", "labelled", "");
+        assert_eq!(report(&d).findings.len(), 1);
+        // No `statuses` key: every status is checked.
+        put(&d, "readme.md", &contract_readme("", "v.txt", ""));
+        case_entry(&d, "k", "new", "");
+        assert_eq!(report(&d).findings.len(), 1);
+    }
+
+    #[test]
+    fn an_archived_entry_is_not_checked() {
+        let d = contract_box(&contract_readme("", "v.txt", ""));
+        case_entry(&d, "k", "gone", "archived: 2026-11-11\n");
+        assert_eq!(report(&d), FileReport::default());
+        case_entry(&d, "k", "gone", "");
+        assert_eq!(report(&d).findings.len(), 1);
     }
 }
