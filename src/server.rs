@@ -2902,6 +2902,15 @@ impl ServerHandler for CodeScoutServer {
         ))
     }
 
+    /// A request rmcp could not match to a typed one: see `custom_request_error`.
+    async fn on_custom_request(
+        &self,
+        request: rmcp::model::CustomRequest,
+        _ctx: RequestContext<RoleServer>,
+    ) -> std::result::Result<rmcp::model::CustomResult, McpError> {
+        Err(custom_request_error(&request.method))
+    }
+
     async fn list_resources(
         &self,
         _req: Option<PaginatedRequestParams>,
@@ -3573,6 +3582,35 @@ fn invalid_request(id: Option<&serde_json::Value>) -> LineVerdict {
         JSONRPC_INVALID_REQUEST,
         "Invalid Request",
     ))
+}
+
+/// The MCP methods this server answers: tools and resources, the two capabilities `get_info`
+/// advertises. A request for one of them whose params rmcp cannot decode reaches
+/// `on_custom_request`.
+const ADVERTISED_MCP_METHODS: &[&str] = &[
+    "tools/call",
+    "tools/list",
+    "resources/list",
+    "resources/templates/list",
+    "resources/read",
+];
+
+/// The JSON-RPC error for a request that rmcp could not match to a typed MCP request.
+///
+/// rmcp's `ClientRequest` ends in a catch-all `CustomRequest`. A known method with params that do
+/// not decode falls through to it, and rmcp's default reply is `-32601` with the method name, so
+/// the client reads a bad call as an unsupported method. JSON-RPC 2.0 gives `-32602` to invalid
+/// params. A method this server does not advertise keeps rmcp's reply: `-32601`, message = method.
+fn custom_request_error(method: &str) -> McpError {
+    if ADVERTISED_MCP_METHODS.contains(&method) {
+        McpError::invalid_params(format!("Invalid params for {method}"), None)
+    } else {
+        McpError::new(
+            rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+            method.to_owned(),
+            None,
+        )
+    }
 }
 
 /// Decide what to do with one line from the client, before rmcp sees it.
@@ -19817,6 +19855,29 @@ mod stdio_guard_tests {
     }
 
     // --- guard_stdio ---------------------------------------------------------------------
+
+    // --- custom_request_error ------------------------------------------------------------
+
+    /// A known method whose params did not decode is invalid params, not an unknown method.
+    #[test]
+    fn an_advertised_method_with_bad_params_gets_invalid_params() {
+        for method in ADVERTISED_MCP_METHODS {
+            let error = custom_request_error(method);
+            assert_eq!(error.code.0, -32602, "method: {method}");
+            assert!(error.message.contains(method), "method: {method}");
+        }
+    }
+
+    /// An unknown method, and a spec method this server does not advertise, stay `-32601`
+    /// with the method name as the message, as rmcp's default reply has it.
+    #[test]
+    fn any_other_method_gets_method_not_found_with_its_name() {
+        for method in ["foo/bar", "prompts/get", "completion/complete", ""] {
+            let error = custom_request_error(method);
+            assert_eq!(error.code.0, -32601, "method: {method}");
+            assert_eq!(error.message, method, "method: {method}");
+        }
+    }
 
     /// Run the guard with `client_input` as the client's stdin and `rmcp_output` as what rmcp
     /// writes. Return what rmcp read and what the client received.
