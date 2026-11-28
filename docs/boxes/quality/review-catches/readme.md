@@ -38,7 +38,7 @@ A correction recorded only in a review document, a bug file or a commit message 
 - `pending`: the lesson waits for its home. `Lesson home` names it.
 - `promoted`: the lesson is in its home. The close reason cites it as `<path>@<sha>`.
 - `duplicate`: the home already held the lesson in other words.
-- `not-promotable`: the lesson cannot move to a home. The close reason says why.
+- `not-promotable`: the lesson cannot move to a home.
 
 ## How to distribute a lesson
 

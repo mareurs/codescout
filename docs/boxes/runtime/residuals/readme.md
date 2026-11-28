@@ -55,7 +55,7 @@ One entry per fact.
 
 ## Statuses
 
-`blocked` waits on something the entry names and needs a `revisit_by` date. `wontfix` says why. `dropped` withdraws a decision that no successor replaces; the body says why.
+`blocked` waits on something the entry names and needs a `revisit_by` date. `dropped` withdraws a decision that no successor replaces.
 
 ## Verbs
 

@@ -43,7 +43,7 @@ The state of the provenance and attribution programme: measurement verdicts agai
 - `carried`: inherited from the design exploration and not yet acted on.
 - `blocked`: the entry names what it waits on, in its `Gated on` line.
 - `settled`: the result or the decision stands.
-- `descoped`: taken out of the programme. The entry says why.
+- `descoped`: taken out of the programme.
 - `killed`: a pre-registered kill condition fired. The entry cites the measurement.
 - `superseded`: another entry replaces it. The entry names that entry.
 

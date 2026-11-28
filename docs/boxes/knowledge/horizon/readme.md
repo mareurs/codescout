@@ -51,7 +51,7 @@ The direction of the box and ledger system: ideas not started, the experiments t
 ## Fields and statuses
 
 - `when` (`now`, `next`, `later`) is an order of attention, not a date. `source` is where the entry came from. Both go inside `fields` of the `add` JSON.
-- `parked` needs a `revisit_by` date and returns to the hot view then. `adopted` names the spec, plan or rule it became. `dropped` says why.
+- `parked` needs a `revisit_by` date and returns to the hot view then. `adopted` names the spec, plan or rule it became.
 
 ## Rules
 

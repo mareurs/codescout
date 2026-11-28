@@ -33,7 +33,7 @@ Other sections are free. Change one with `edit`; do not send the whole entry aga
 
 ## Statuses
 
-`blocked` waits on something the entry names and needs a `revisit_by` date. `done`: the stream reached its end. `dropped`: it was stopped without reaching its end, and the entry says why.
+`blocked` waits on something the entry names and needs a `revisit_by` date. `done`: the stream reached its end. `dropped`: it was stopped without reaching its end.
 
 ## Rules
 

@@ -39,7 +39,7 @@ This is the one box for the migration of trackers to boxes. Every repository fil
 
 ## Statuses
 
-`blocked` names what it waits on and needs a `revisit_by` date. `done` means dealt with. `promoted` means the lesson went to a box that lasts or to a file; the entry names it in a `**Promoted to:**` line. `dropped` means nobody will act on it; the entry says why in one line.
+`blocked` names what it waits on and needs a `revisit_by` date. `done` means dealt with. `promoted` means the lesson went to a box that lasts or to a file; the entry names it in a `**Promoted to:**` line. `dropped` means nobody will act on it.
 
 ## Rules
 

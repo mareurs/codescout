@@ -50,7 +50,7 @@ Take entries that share a root shape together, so that one fix gives one consist
 - `zombie`: not seen again, cause unconfirmed.
 - `done`: the bug is fixed.
 - `done-archived`: the bug is fixed and archived.
-- `dropped`: taken out of the queue. The entry says why.
+- `dropped`: taken out of the queue.
 
 ## How to add
 

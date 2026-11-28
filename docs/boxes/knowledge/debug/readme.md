@@ -58,7 +58,7 @@ Put them inside `fields` of the `add` JSON.
 - `current`: runs as written at `verified_at`.
 - `stale`: it failed, or its inputs changed. Say what changed; the entry stays hot until it is repaired or dropped.
 - `promoted`: it became a file in `scripts/` with a `--help` and a row in `docs/PROBES.md`. Name both. Promote a recipe the second time someone runs it.
-- `dropped`: say why.
+- `dropped`: abandoned.
 
 ## Rules
 

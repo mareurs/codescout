@@ -32,7 +32,7 @@ The improvement tasks that the birds-eye retrospective of 2026-09-01 produced, a
 - `open`: defined, not started.
 - `in-progress`: worked in part. The entry says what is done and what remains.
 - `done`: shipped. The entry cites the commit (SHA and patch-id).
-- `dropped`: abandoned. The entry says why.
+- `dropped`: abandoned.
 
 Move an entry with `codescout box system-retrospective-improvements close <entry> done|dropped --text reason -`.
 
