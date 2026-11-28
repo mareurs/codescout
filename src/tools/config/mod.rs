@@ -99,8 +99,10 @@ impl Tool for Workspace {
     }
 
     async fn call(&self, mut input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        // `action="post_compact"` is the flag spelled as an action: do what the agent meant.
-        if is_post_compact_action(&input) {
+        // `action="post_compact"` is the flag spelled as an action: do what the agent meant,
+        // and say so in the response (`corrections`) so the documented form is learned.
+        let read_as_flag = is_post_compact_action(&input);
+        if read_as_flag {
             if let Some(obj) = input.as_object_mut() {
                 obj.remove("action");
                 obj.insert("post_compact".into(), json!(true));
@@ -123,7 +125,18 @@ impl Tool for Workspace {
         };
         match action {
             "activate" => ActivateProject.call(input, ctx).await,
-            "status" => ProjectStatus.call(input, ctx).await,
+            "status" => {
+                let mut out = ProjectStatus.call(input, ctx).await?;
+                if read_as_flag {
+                    if let Some(obj) = out.as_object_mut() {
+                        obj.insert(
+                            "corrections".into(),
+                            json!({ "action": "read action='post_compact' as post_compact=true; pass post_compact=true, no action, next time" }),
+                        );
+                    }
+                }
+                Ok(out)
+            }
             "libraries" => ListLibraries.call(input, ctx).await,
             "register_library" => RegisterLibrary.call(input, ctx).await,
             "list_projects" => {

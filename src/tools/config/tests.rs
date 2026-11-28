@@ -3047,6 +3047,41 @@ async fn workspace_action_post_compact_means_the_flag() {
         result.get("project_root").is_none(),
         "compact flush must not include status fields"
     );
+    // The call says what it understood, so the agent learns the documented form.
+    let note = result["corrections"]["action"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected corrections.action note: {result}"));
+    assert!(
+        note.contains("post_compact=true"),
+        "the note must name the documented form: {note}"
+    );
+
+    // ... and the note survives the render path the agent actually reads.
+    let blocks = Workspace
+        .call_content(json!({ "action": "post_compact" }), &ctx)
+        .await
+        .unwrap();
+    let first = blocks[0]
+        .as_text()
+        .expect("first block is text")
+        .text
+        .clone();
+    let v: Value = serde_json::from_str(&first)
+        .unwrap_or_else(|e| panic!("workspace post_compact renders as JSON: {e}: {first}"));
+    assert!(
+        v["corrections"]["action"].is_string(),
+        "corrections.action must reach the caller: {first}"
+    );
+
+    // The documented form carries no correction.
+    let plain = Workspace
+        .call(json!({ "post_compact": true }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        plain.get("corrections").is_none(),
+        "no correction for the documented form: {plain}"
+    );
 }
 
 #[tokio::test]
