@@ -1628,5 +1628,30 @@ has   "activating the root by relative path does not make a subagent's writes un
       "$(run_in "$MAIN/docs" "$MAIN/src/dot_sub.rs")" "b5b5b5b5"
 
 echo
+echo "== staging is a separate fact from writing =="
+# `written by` names an author. On a shared index the stager can be another session, so the
+# output carries one `staged by` line read from <git-dir>/session-stage-log.
+G="$T/gitrepo"
+mkdir -p "$G/src"
+git -C "$G" init -q
+git -C "$G" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+printf 'x\n' > "$G/src/staged.rs"; printf 'x\n' > "$G/src/unstaged.rs"
+git -C "$G" add src/staged.rs src/unstaged.rs
+STAGER="33333333-aaaa-bbbb-cccc-000000000003"
+printf '%s\t%s\t%s\t%s\n' "$STAGER" "abcdef1234567" "src/staged.rs" "named" \
+    > "$G/.git/session-stage-log"
+tool_use "$B" mcp__codescout__create_file '{"path":"src/staged.rs","content":"x"}'
+tool_use "$B" mcp__codescout__create_file '{"path":"src/unstaged.rs","content":"x"}'
+runv() { (cd "$G" && REPO_ROOT="$G" FILE_PROVENANCE_ROOTS="$ROOTS" \
+          CLAUDE_CODE_SESSION_ID="$ME" python3 "$TOOL" "$@" 2>&1); }
+out="$(runv src/staged.rs)"
+has "a writer line is still printed" "$out" "written by"
+has "a path with a log row names its stager" "$out" "staged by $STAGER (blob abcdef123)"
+out="$(runv src/unstaged.rs)"
+has "a path with no log row says nobody on record" "$out" "staged by: nobody on record"
+rm "$G/.git/session-stage-log"
+has "a missing log says it cannot tell" "$(runv src/staged.rs)" "staged by: unknown"
+
+echo
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = "0" ]

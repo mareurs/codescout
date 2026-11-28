@@ -1112,6 +1112,45 @@ def worktree_is_dirty(path: str, root: Path) -> bool | None:
         return None
     return bool(out.stdout.strip())
 
+def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
+    """Who STAGED this path, a separate fact from who wrote it.
+
+    Reads `<git-dir>/session-stage-log` (tab rows: owner, blob, path, route), which
+    scripts/post-index-change-stage-log.sh keeps. A `written by` line names an author;
+    on a shared index the stager can be another session, so without this line a reader
+    takes the writer for the stager. One line per row; `nobody on record` when the log
+    has no row for the path, and says so when the log cannot be read at all.
+    """
+    out = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--path-format=absolute",
+         "--git-path", "session-stage-log"],
+        capture_output=True, text=True)
+    log = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    try:
+        text = log.read_text(errors="replace") if log else None
+    except OSError:
+        text = None
+    if text is None:
+        return [f"{indent}staged by: unknown (no readable session-stage-log)"]
+    lines = []
+    for row in text.splitlines():
+        cols = row.split("\t")
+        if len(cols) < 3 or cols[2] != path:
+            continue
+        owner, blob = cols[0], cols[1][:9]
+        route = cols[3] if len(cols) > 3 else ""
+        if owner == "-":
+            lines.append(f"{indent}staged by: unrecorded (owner `-`, blob {blob}, "
+                         f"route {route or '-'})")
+        elif route == "named-foreign":
+            lines.append(f"{indent}staged by {owner} (blob {blob}, route {route}: "
+                         f"attributed from a recorded write, not from observed staging)")
+        else:
+            lines.append(f"{indent}staged by {owner} (blob {blob})")
+    return lines or [f"{indent}staged by: nobody on record (no row in session-stage-log)"]
+
+
+
 
 def _key(iso: str) -> str:
     """Sortable UTC key. Tolerates 'Z', '+03:00' and naive forms alike."""
@@ -1385,6 +1424,8 @@ def main(argv: list[str]) -> int:
             if hidden:
                 print(f"          ({hidden} write(s) exist but predate the window; "
                       f"re-run with --all to see them)")
+            for line in staged_by_lines(rel, root, " " * 10):
+                print(line)
             continue
 
         mine = bool(me) and me in who_set
@@ -1464,6 +1505,8 @@ def main(argv: list[str]) -> int:
                 print(note)
             for line in extra:
                 print(line)
+        for line in staged_by_lines(rel, root, " " * 10):
+            print(line)
 
     if named_sids:
         # Unit, scope and INSTANT, all three. The instant reads as decoration and is
