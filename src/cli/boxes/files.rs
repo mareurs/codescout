@@ -587,6 +587,49 @@ fn write_hash_lines(
     }))
 }
 
+/// The hash file of the entry `entry_key` after `promote` moved its files into the collection
+/// `collection_dir`, set from the contract of the target kind (`hashed`, the hidden names it lists): a
+/// fresh line for each of those hidden files that stands in `.hidden/<entry_key>/`, the line of the
+/// moved hash file for one that does not (a file that lives on another clone), and no other line. No
+/// line at all leaves no hash file. The file is read, parsed and refused if git ignores it as for a
+/// hidden attach ([`read_hash_file`], [`refuse_ignored_hash`]).
+pub(super) fn rewrite_moved_hashes(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    hashed: &[String],
+) -> Result<(), Refusal> {
+    let rel = hash_file_rel(collection_dir, entry_key);
+    let before = read_hash_file(root, &rel)?;
+    let old = hashes::parse(&before).map_err(|why| Refusal::new(format!("{rel}: {why}")))?;
+    let dir = collection_dir.trim_matches('/');
+    let mut lines = std::collections::BTreeMap::new();
+    for name in hashed {
+        let held = root.join(format!("{dir}/{HIDDEN_DIR}/{entry_key}/{name}"));
+        if let Ok(bytes) = std::fs::read(&held) {
+            lines.insert(name.clone(), hashes::sha256_hex(&bytes));
+        } else if let Some(hex) = old.get(name) {
+            lines.insert(name.clone(), hex.clone());
+        }
+    }
+    let dest = root.join(&rel);
+    if lines.is_empty() {
+        if dest.exists() {
+            std::fs::remove_file(&dest)
+                .map_err(|e| Refusal::new(format!("cannot remove {rel}: {e}")))?;
+        }
+        return Ok(());
+    }
+    if dest.exists() && old == lines {
+        return Ok(());
+    }
+    refuse_ignored_hash(root, collection_dir, entry_key)?;
+    dest.parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&dest, hashes::render(&lines)))
+        .map_err(|e| Refusal::new(format!("cannot write {rel}: {e}")))
+}
+
 /// The stand-in key of a destination checked before the entry has its key (`add`, `promote`): an
 /// ignore rule names a file name or a folder, not the key of one entry.
 pub(super) const ANY_KEY: &str = "<entry-key>";

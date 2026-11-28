@@ -1382,6 +1382,37 @@ mod tests {
         );
     }
 
+    /// A supersede files its new decision through the add, which the file contract of the new box
+    /// gates: a contract that binds the initial status refuses it before any write.
+    // mutation: remove the gate from `file_entry_in`.
+    #[tokio::test]
+    async fn supersede_into_a_box_whose_decision_contract_binds_the_initial_status_is_refused() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (old, _) = add_decision(&door, "a", "Old decision").await;
+        put(
+            &c.root,
+            "docs/boxes/b/b/readme.md",
+            &readme(true).replace(
+                "---\nA box.\n",
+                "files:\n  decision:\n    required: [why.txt]\n    hidden: []\n---\nA box.\n",
+            ),
+        );
+        reindex(&c);
+        let before = snapshot(&c.root);
+        let err = box_supersede(
+            &door,
+            "b",
+            &[old.as_str()],
+            &new_entry("A new decision", "Because.\n"),
+            &[],
+        )
+        .await
+        .expect_err("the contract of the new box is not kept");
+        assert!(refusal_text(&err).contains("why.txt"), "{err:#}");
+        assert_eq!(snapshot(&c.root), before, "nothing was filed or closed");
+    }
+
     #[tokio::test]
     async fn supersede_takes_two_olds_and_closes_both() {
         let c = checkout();

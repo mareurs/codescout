@@ -607,6 +607,21 @@ fn moved_files_as_planned(
         .collect()
 }
 
+/// The hidden names the contract of the kind the new entry takes in the target box `to` lists, when
+/// that kind has a contract: the files whose hash lines the target entry holds ([`rewrite_moved_hashes`]).
+/// `None` for a kind without a contract, a kind that is not settled, or a target that cannot be read.
+fn target_hashed(root: &Path, to: &str, args: &PromoteArgs) -> Option<Vec<String>> {
+    let target = load_collection_lenient(root, to).ok()?;
+    let schema = target.schema();
+    let kind = match (args.kind.as_deref(), schema.entry_kinds.as_slice()) {
+        (Some(kind), _) => kind,
+        (None, [only]) => only.as_str(),
+        (None, _) => return None,
+    };
+    schema.files.get(kind)?;
+    Some(super::contract::hashed_names(schema, kind).to_vec())
+}
+
 /// The file contract of the target box, asked before anything is filed or moved: the entry is filed in
 /// the `initial_status` of the target readme, and a kind whose contract binds that status takes it only
 /// with the files it requires. The files of the source count, as they will stand under the target
@@ -877,6 +892,26 @@ async fn deliver(
                     &e.to_string(),
                 ))
             })?;
+            // The target entry holds the hash lines its own contract wants (a source without a
+            // contract wrote none, a source with another one wrote others).
+            if let Some(hashed) = target_hashed(root, box_key, args) {
+                let dir = parent_of(rel);
+                super::files::rewrite_moved_hashes(root, dir, target_key, &hashed).map_err(
+                    |e| {
+                        let failed = FailedMove {
+                            placed: &placed,
+                            filed: &filed,
+                            files: &files,
+                        };
+                        Stop::Failed(files_failed(root, key, &source, &line, &failed, &e.reason))
+                    },
+                )?;
+                use crate::librarian::lifecycle::file_contract::hash_file_rel;
+                let new_hash = hash_file_rel(dir, target_key);
+                if root.join(&new_hash).exists() && !moved.iter().any(|(_, new)| *new == new_hash) {
+                    moved.push((hash_file_rel(parent_of(&source.rel), &source.key), new_hash));
+                }
+            }
             if !moved.is_empty() {
                 for entry in &filed {
                     if let Some(why) = point_links(
@@ -1040,7 +1075,10 @@ fn committed_paths(root: &Path, moved: &[(String, String)], dir: &str) -> Vec<St
         if tracked.contains(old) {
             paths.push(old.clone());
         }
-        paths.push(new.clone());
+        // A hash file rewritten to no line is gone from both paths: its old path is the deletion.
+        if root.join(new).exists() || root.join(old).exists() {
+            paths.push(new.clone());
+        }
     }
     paths
 }
@@ -1831,6 +1869,105 @@ mod tests {
         );
     }
 
+    /// A hidden file the target contract hashes, moved from a source whose box has no contract (so no
+    /// hash file stands beside it): the target entry gets the hash line the contract wants, and the
+    /// move into a bound status that follows is not refused for a missing line.
+    // mutation: skip `rewrite_moved_hashes` in `deliver`.
+    #[tokio::test]
+    async fn promote_writes_the_hash_line_a_target_contract_wants_for_a_moved_hidden_file() {
+        let r = boxes();
+        contract_readme_t(&r, "b.pdf", "b.pdf");
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &[], &["b.pdf"]);
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let hex = crate::librarian::lifecycle::hashes::sha256_hex(b"b.pdf");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/hidden.sha256")),
+            format!("{hex}  b.pdf\n")
+        );
+        use crate::librarian::lifecycle::file_contract::{gate_status, StatusWrite};
+        let target = load_collection_lenient(r.path(), "t").unwrap();
+        let write = StatusWrite {
+            box_key: "t",
+            verb: "edit",
+            dir: &target.dir,
+            entry: NEW_KEY,
+            entry_key: Some(NEW_KEY),
+            kind: "lesson",
+            status: "done",
+        };
+        let verdict = gate_status(r.path(), target.schema(), &write, &[]);
+        assert!(verdict.is_ok(), "a later move is not refused: {verdict:?}");
+    }
+
+    /// The moved hash file of the source holds a line for a name the target contract does not hide:
+    /// the target keeps no such line.
+    // mutation: keep every line of the moved hash file.
+    #[tokio::test]
+    async fn promote_drops_the_hash_lines_the_target_contract_does_not_hide() {
+        let r = boxes();
+        contract_readme_t(&r, "b.pdf", "b.pdf");
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &[], &["b.pdf", "c.pdf"]);
+        let lines = ["b.pdf", "c.pdf"]
+            .into_iter()
+            .map(|n| {
+                (
+                    n.to_string(),
+                    crate::librarian::lifecycle::hashes::sha256_hex(n.as_bytes()),
+                )
+            })
+            .collect();
+        r.write(
+            &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
+            &crate::librarian::lifecycle::hashes::render(&lines),
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let hex = crate::librarian::lifecycle::hashes::sha256_hex(b"b.pdf");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/hidden.sha256")),
+            format!("{hex}  b.pdf\n"),
+            "no line for c.pdf"
+        );
+    }
+
+    /// A line for a hidden file that is not on this clone and that the target contract hashes is kept.
+    // mutation: write only the lines of the files that moved.
+    #[tokio::test]
+    async fn promote_keeps_the_hash_line_of_a_hidden_file_that_is_not_on_this_clone() {
+        let r = boxes();
+        // The contract binds `done` alone, so the `open` the entry is filed in needs no file.
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfiles:\n  lesson:\n    statuses: [done]\n    required: [b.pdf]\n    hidden: [b.pdf]\n---\nThe readme body.\n",
+        );
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &["a.py"], &[]);
+        let hex = crate::librarian::lifecycle::hashes::sha256_hex(b"b.pdf");
+        let lines = [("b.pdf".to_string(), hex.clone())].into_iter().collect();
+        r.write(
+            &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
+            &crate::librarian::lifecycle::hashes::render(&lines),
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/hidden.sha256")),
+            format!("{hex}  b.pdf\n")
+        );
+    }
+
     /// A source that keeps the contract is promoted, and its files that move to the target still
     /// count at the close: the committed one, and a hidden one with its hash line.
     // mutation: pass no planned files to the close of `deliver`.
@@ -1879,11 +2016,11 @@ mod tests {
 
     /// The readme of the target box `t` with a contract on `lesson`: it requires `required` and binds
     /// every status, the `open` the target is filed in among them.
-    fn contract_readme_t(r: &Repo, required: &str) {
+    fn contract_readme_t(r: &Repo, required: &str, hidden: &str) {
         r.write(
             "docs/boxes/t/t/readme.md",
             &format!(
-                "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\nfiles:\n  lesson:\n    required: [{required}]\n    hidden: []\n---\nThe readme body.\n"
+                "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\nfiles:\n  lesson:\n    required: [{required}]\n    hidden: [{hidden}]\n---\nThe readme body.\n"
             ),
         );
     }
@@ -1894,7 +2031,7 @@ mod tests {
     #[tokio::test]
     async fn promote_into_a_target_whose_contract_the_moved_files_keep_files_and_moves_them() {
         let r = boxes();
-        contract_readme_t(&r, "a.py");
+        contract_readme_t(&r, "a.py", "");
         r.write(".gitignore", ".hidden/\n");
         with_files(&r, &["a.py"], &[]);
         git(r.path(), &["add", "-A"]);
@@ -1916,7 +2053,7 @@ mod tests {
     async fn promote_into_a_target_whose_contract_the_source_files_break_is_refused_and_writes_nothing(
     ) {
         let r = boxes();
-        contract_readme_t(&r, "scan.pdf");
+        contract_readme_t(&r, "scan.pdf", "");
         // A local file makes the filing prepare `.gitignore`: the pre-flight comes before that.
         with_files(&r, &["a.py"], &["b.pdf"]);
         let before = text_of(&r, SRC);

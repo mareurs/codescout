@@ -219,7 +219,9 @@ impl std::error::Error for LiveDuplicate {}
 /// Files `entry` in the box `box_key`, the one implementation of `add` for both routes. Opens the
 /// box to write (every entry file must be readable, so the duplicate check sees every title),
 /// takes the box's one entry kind when `entry.kind` is `None` (and refuses, naming the kinds,
-/// when it declares several), refuses a title a live entry has with a [`LiveDuplicate`], then
+/// when it declares several), refuses a title a live entry has with a [`LiveDuplicate`], asks the
+/// file contract of the readme (an add into a status its kind binds needs the required files; the
+/// memory route plans none), then
 /// calls `doc(create)`. A refusal of `doc` passes through with what the box declares
 /// ([`naming_the_declared`]), or names the closed entry that holds the key
 /// ([`naming_the_key_holder`]). Returns the answer of `doc(create)`: `{"id", "abs_path", "key",
@@ -238,7 +240,9 @@ pub(crate) async fn file_entry(
 /// keys of the live entries it declares different from itself ([`AddContext`]). After the exact-title
 /// check it refuses an anchor that a live entry already holds, with a [`NearDuplicate`] that names the
 /// entry and the file (unless the kind of the new entry is in the box's `shared_anchor_kinds`: then
-/// the holder is listed as `related`); then it files the entry. The answer lists the live entries a
+/// the holder is listed as `related`); then it asks the file contract of the readme for the status the
+/// entry is filed in, counting the files of [`AddContext::planned`] (a refusal comes before
+/// `doc(create)`, so nothing is written); then it files the entry. The answer lists the live entries a
 /// person might want to merge with as `related` (`{key, title, why}`, at most [`RELATED_SHOWN`]): an
 /// anchor match declared distinct or shared, or a title that shares words with the new one.
 pub(crate) async fn file_entry_in(
