@@ -558,9 +558,9 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     gate(root, &source.schema, &write, &[])?;
     let files = entry_files(root, parent_of(&source.rel), &source.key);
     // The target is filed in its initial status: its contract is asked before `.gitignore` changes.
-    let target_files = match &args.target {
+    let target = match &args.target {
         Target::Box(to) => target_planned(root, to, args, &source, &files)?,
-        Target::File(_) => Vec::new(),
+        Target::File(_) => TargetPlan::default(),
     };
     let gitignore = match &args.target {
         Target::Box(to) => {
@@ -569,7 +569,7 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
         }
         Target::File(_) => false,
     };
-    deliver(door, key, args, source, files, &target_files, gitignore)
+    deliver(door, key, args, source, files, &target, gitignore)
         .await
         .map_err(|stop| {
             stop.map(|r| with_gitignore_note(r, key, gitignore, gitignore_dirty(root, gitignore)))
@@ -607,42 +607,38 @@ fn moved_files_as_planned(
         .collect()
 }
 
-/// The hidden names the contract of the kind the new entry takes in the target box `to` lists, when
-/// that kind has a contract: the files whose hash lines the target entry holds ([`rewrite_moved_hashes`]).
-/// `None` for a kind without a contract, a kind that is not settled, or a target that cannot be read.
-fn target_hashed(root: &Path, to: &str, args: &PromoteArgs) -> Option<Vec<String>> {
-    let target = load_collection_lenient(root, to).ok()?;
-    let schema = target.schema();
-    let kind = match (args.kind.as_deref(), schema.entry_kinds.as_slice()) {
-        (Some(kind), _) => kind,
-        (None, [only]) => only.as_str(),
-        (None, _) => return None,
-    };
-    schema.files.get(kind)?;
-    Some(super::contract::hashed_names(schema, kind).to_vec())
+/// What the filing in the target box needs, planned before anything is filed ([`target_planned`]): the
+/// files that move with the entry as the target contract counts them, and, when the target kind has a
+/// contract, the hash lines the target entry will hold.
+#[derive(Default)]
+struct TargetPlan {
+    planned: Vec<PlannedFile>,
+    hashes: Option<super::files::HashPlan>,
 }
 
 /// The file contract of the target box, asked before anything is filed or moved: the entry is filed in
 /// the `initial_status` of the target readme, and a kind whose contract binds that status takes it only
 /// with the files it requires. The files of the source count, as they will stand under the target
-/// ([`moved_files_as_planned`], by the contract of the target kind). Answers those files, which the
-/// filing counts again at its seam. A target box that cannot be read, or a kind that is not settled, is
-/// left to the filing, which words its refusal.
+/// ([`moved_files_as_planned`], by the contract of the target kind). A kind with a contract also gets
+/// its hash lines planned ([`plan_moved_hashes`]: the source hash file is read, an ignored target hash
+/// file refused), so everything `deliver` reads or checks afterwards is read or checked here. A target
+/// box that cannot be read, or a kind that is not settled, is left to the filing, which words its
+/// refusal.
 fn target_planned(
     root: &Path,
     to: &str,
     args: &PromoteArgs,
     source: &Source,
     files: &[EntryFile],
-) -> Result<Vec<PlannedFile>, Refusal> {
+) -> Result<TargetPlan, Refusal> {
     let Ok(target) = load_collection_lenient(root, to) else {
-        return Ok(Vec::new());
+        return Ok(TargetPlan::default());
     };
     let schema = target.schema();
     let kind = match (args.kind.as_deref(), schema.entry_kinds.as_slice()) {
         (Some(kind), _) => kind,
         (None, [only]) => only.as_str(),
-        (None, _) => return Ok(Vec::new()),
+        (None, _) => return Ok(TargetPlan::default()),
     };
     let planned =
         moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));
@@ -657,23 +653,23 @@ fn target_planned(
         status: &schema.initial_status,
     };
     gate(root, schema, &write, &planned)?;
-    // The hash file the target entry will hold ([`rewrite_moved_hashes`]) is read and checked now: a
-    // source hash file that does not parse, or a hash file that git ignores, is refused before
-    // anything is filed, as `attach_step` does before a hidden attach.
-    let hashed = super::contract::hashed_names(schema, kind);
-    let source_hash = crate::librarian::lifecycle::file_contract::hash_file_rel(
-        parent_of(&source.rel),
-        &source.key,
-    );
-    let hides_a_moved_file = planned.iter().any(|f| f.hidden && hashed.contains(&f.name));
-    if schema.files.contains_key(kind)
-        && !hashed.is_empty()
-        && (hides_a_moved_file || root.join(&source_hash).exists())
-    {
-        super::files::read_hash_file(root, &source_hash)?;
-        super::files::refuse_ignored_hash(root, &target.dir, ANY_KEY)?;
-    }
-    Ok(planned)
+    let hashes = if schema.files.contains_key(kind) {
+        let source_hash = crate::librarian::lifecycle::file_contract::hash_file_rel(
+            parent_of(&source.rel),
+            &source.key,
+        );
+        let hashed = super::contract::hashed_names(schema, kind);
+        Some(super::files::plan_moved_hashes(
+            root,
+            &target.dir,
+            &source_hash,
+            hashed,
+            &planned,
+        )?)
+    } else {
+        None
+    };
+    Ok(TargetPlan { planned, hashes })
 }
 
 /// The folder of the repo-relative file `rel`.
@@ -789,7 +785,7 @@ async fn deliver(
     args: &PromoteArgs,
     source: Source,
     files: Vec<EntryFile>,
-    target_files: &[PlannedFile],
+    target: &TargetPlan,
     gitignore: bool,
 ) -> Result<Done, Stop> {
     let root = door.root();
@@ -810,7 +806,7 @@ async fn deliver(
                 tags: &[],
             };
             let ctx = AddContext {
-                planned: target_files,
+                planned: &target.planned,
                 ..AddContext::default()
             };
             let (created, used) = match file_entry_in(door, to, &new, &ctx).await {
@@ -909,35 +905,45 @@ async fn deliver(
                     &e.to_string(),
                 ))
             })?;
-            // The target entry holds the hash lines its own contract wants (a source without a
-            // contract wrote none, a source with another one wrote others).
-            if let Some(hashed) = target_hashed(root, box_key, args) {
+            // The target entry holds the hash lines its own contract wants, planned before anything
+            // was filed (`target_planned`); only an error of the file system can remain here.
+            let any_moved = !moved.is_empty();
+            if let Some(plan) = &target.hashes {
                 let dir = parent_of(rel);
-                super::files::rewrite_moved_hashes(root, dir, target_key, &hashed).map_err(
-                    |e| {
-                        // The files moved already, and only the hash file is missing.
-                        let mut hint: Vec<String> = e.hint.into_iter().collect();
-                        hint.push("close the source:".to_string());
-                        hint.push(close_command(key, &source.key, &line));
-                        Stop::Failed(Refusal {
-                            reason: format!(
-                                "the entry {target_key} was filed in box `{box_key}` ({rel}) and the \
-                                 files of {} moved, but its hash file could not be set: {}; box \
-                                 `{key}` is not closed",
-                                source.key, e.reason
-                            ),
-                            hint: Some(hint.join("\n")),
-                        })
-                    },
-                )?;
-                // The hash file is not one of the moved files: the answer names it as written (or
-                // as gone), and the commit line names its paths.
+                super::files::apply_hash_plan(root, dir, target_key, plan).map_err(|e| {
+                    // The files moved already, and only the hash file is missing.
+                    let failed = FailedMove {
+                        placed: &placed,
+                        filed: &filed,
+                        files: &files,
+                    };
+                    let mut hint: Vec<String> = e.hint.into_iter().collect();
+                    hint.extend(way_on(root, key, &source, &line, &failed));
+                    Stop::Failed(Refusal {
+                        reason: format!(
+                            "the entry {target_key} was filed in box `{box_key}` ({rel}) and the \
+                             files of {} moved, but its hash file could not be set: {}; box \
+                             `{key}` is not closed",
+                            source.key, e.reason
+                        ),
+                        hint: Some(hint.join("\n")),
+                    })
+                })?;
+                // A hash file that came along and stands is one of the moved files; one the plan
+                // created, or removed, is named to the commit line and not to the answer.
                 use crate::librarian::lifecycle::file_contract::hash_file_rel;
                 let new_hash = hash_file_rel(dir, target_key);
-                moved.retain(|(_, new)| *new != new_hash);
-                hash_pair = Some((hash_file_rel(parent_of(&source.rel), &source.key), new_hash));
+                let in_moved = moved.iter().any(|(_, new)| *new == new_hash);
+                let stands = root.join(&new_hash).exists();
+                if !stands {
+                    moved.retain(|(_, new)| *new != new_hash);
+                }
+                if in_moved != stands {
+                    hash_pair =
+                        Some((hash_file_rel(parent_of(&source.rel), &source.key), new_hash));
+                }
             }
-            if !moved.is_empty() {
+            if any_moved {
                 for entry in &filed {
                     if let Some(why) = point_links(
                         door,
@@ -1265,6 +1271,37 @@ fn files_failed(
             to_move.join(" && ")
         ));
     }
+    hint.extend(way_on(root, key, source, line, failed));
+    Refusal {
+        reason: format!(
+            "the entry {new} was filed in box `{box_key}` ({rel}), but the files of {old} could not \
+             move: {why}; {state}"
+        ),
+        hint: Some(hint.join("\n")),
+    }
+}
+
+/// The lines of a hint that finish a promotion whose target is filed and whose files stand under it:
+/// one `edit` per line of a filed entry that links the old folders, the command that closes the
+/// source, and the line that commits the promotion, which names the committed files at their new
+/// paths and never a local one.
+fn way_on(
+    root: &Path,
+    key: &str,
+    source: &Source,
+    line: &str,
+    failed: &FailedMove<'_>,
+) -> Vec<String> {
+    let Placed::Entry {
+        box_key,
+        key: new,
+        rel,
+    } = failed.placed
+    else {
+        return Vec::new();
+    };
+    let (from, to, old) = (parent_of(&source.rel), parent_of(rel), source.key.as_str());
+    let mut hint = Vec::new();
     let edits: Vec<String> = failed
         .filed
         .iter()
@@ -1303,13 +1340,7 @@ fn files_failed(
         }
         Err(why) => hint.push(format!("no commit line: {why}")),
     }
-    Refusal {
-        reason: format!(
-            "the entry {new} was filed in box `{box_key}` ({rel}), but the files of {old} could not \
-             move: {why}; {state}"
-        ),
-        hint: Some(hint.join("\n")),
-    }
+    hint
 }
 
 /// The answer of a promotion that wrote: the key of the new entry (the path of a file target), one
@@ -1911,7 +1942,7 @@ mod tests {
     async fn promote_into_a_target_whose_hash_file_git_ignores_is_refused_and_files_nothing() {
         let r = boxes();
         contract_readme_t(&r, "b.pdf", "b.pdf");
-        r.write(".gitignore", "*.sha256\n.hidden/\n");
+        r.write(".gitignore", &format!("*.sha256\n{S_DIR}/.hidden/\n"));
         with_files(&r, &[], &["b.pdf"]);
         git(r.path(), &["add", "-A"]);
         git(r.path(), &["commit", "-q", "-m", "first"]);
@@ -1947,7 +1978,7 @@ mod tests {
             "docs/boxes/s/s/readme.md",
             "---\ntitle: s\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\nfiles:\n  finding:\n    statuses: [done]\n    required: [a.py]\n    hidden: []\n---\nThe readme body.\n",
         );
-        r.write(".gitignore", ".hidden/\n");
+        r.write(".gitignore", &format!("{S_DIR}/.hidden/\n"));
         with_files(&r, &[], &["b.pdf"]);
         r.write(
             &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
@@ -1955,6 +1986,7 @@ mod tests {
         );
         git(r.path(), &["add", "-A"]);
         git(r.path(), &["commit", "-q", "-m", "first"]);
+        let ignore = text_of(&r, ".gitignore");
         let src = text_of(&r, SRC);
         let target_before = files_of(&r, "t");
         let door = PromoteDoor::new(&r);
@@ -1965,8 +1997,92 @@ mod tests {
             "the fix is named: {out:?}"
         );
         assert_eq!(files_of(&r, "t"), target_before, "nothing was filed");
+        assert_eq!(text_of(&r, ".gitignore"), ignore, "no .gitignore change");
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256")),
+            "garbage\n",
+            "the source files folder is as it was"
+        );
         assert_eq!(text_of(&r, SRC), src, "the source is byte identical");
         assert_eq!(door.actions(), Vec::<String>::new(), "no door call");
+    }
+
+    /// The rewrite reads the source hash file whenever the target kind has a contract, even one that
+    /// hides nothing: the corrupt file is refused before anything is filed.
+    // mutation: the pre-flight does not plan the hash file.
+    #[tokio::test]
+    async fn promote_with_a_corrupt_source_hash_file_into_a_target_that_hides_nothing_is_refused_first(
+    ) {
+        let r = boxes();
+        contract_readme_t(&r, "a.py", "");
+        r.write(".gitignore", &format!("{S_DIR}/.hidden/\n"));
+        with_files(&r, &["a.py"], &[]);
+        r.write(
+            &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
+            "garbage\n",
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let (src, ignore) = (text_of(&r, SRC), text_of(&r, ".gitignore"));
+        let target_before = files_of(&r, "t");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("and attach again"), "{out:?}");
+        assert_eq!(files_of(&r, "t"), target_before, "nothing was filed");
+        assert_eq!(text_of(&r, ".gitignore"), ignore);
+        assert_eq!(text_of(&r, SRC), src, "the source is byte identical");
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/a.py")),
+            "a.py",
+            "the source files folder is as it was"
+        );
+        assert_eq!(door.actions(), Vec::<String>::new(), "no door call");
+    }
+
+    /// An entry whose only file is its hash file (its hidden file lives on another clone) still has
+    /// its links repointed, and the answer says the folder moved.
+    // mutation: decide `any_moved` after the hash pair is taken out of `moved`.
+    #[tokio::test]
+    async fn promote_of_an_entry_holding_only_its_hash_file_repoints_its_links() {
+        let r = boxes();
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfiles:\n  lesson:\n    statuses: [done]\n    required: [b.pdf]\n    hidden: [b.pdf]\n---\nThe readme body.\n",
+        );
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &[], &[]);
+        r.write(
+            SRC,
+            &format!(
+                "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything. See files/{SRC_KEY}/hidden.sha256.\n"
+            ),
+        );
+        let hex = crate::librarian::lifecycle::hashes::sha256_hex(b"b.pdf");
+        let lines = [("b.pdf".to_string(), hex.clone())].into_iter().collect();
+        r.write(
+            &format!("{S_DIR}/files/{SRC_KEY}/hidden.sha256"),
+            &crate::librarian::lifecycle::hashes::render(&lines),
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/hidden.sha256")),
+            format!("{hex}  b.pdf\n")
+        );
+        assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
+        let target = text_of(&r, TGT);
+        assert!(
+            target.contains(&format!("files/{NEW_KEY}/hidden.sha256")),
+            "{target}"
+        );
+        assert!(
+            out.stdout.contains("moved"),
+            "the answer says it moved: {out:?}"
+        );
     }
 
     /// A relative link below `files/` that resolves at the source and dangles at the target still
@@ -1998,7 +2114,7 @@ mod tests {
     /// A hidden file the target contract hashes, moved from a source whose box has no contract (so no
     /// hash file stands beside it): the target entry gets the hash line the contract wants, and the
     /// move into a bound status that follows is not refused for a missing line.
-    // mutation: skip `rewrite_moved_hashes` in `deliver`.
+    // mutation: skip `apply_hash_plan` in `deliver`.
     #[tokio::test]
     async fn promote_writes_the_hash_line_a_target_contract_wants_for_a_moved_hidden_file() {
         let r = boxes();

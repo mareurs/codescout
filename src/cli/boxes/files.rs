@@ -587,46 +587,69 @@ fn write_hash_lines(
     }))
 }
 
-/// The hash file of the entry `entry_key` after `promote` moved its files into the collection
-/// `collection_dir`, set from the contract of the target kind (`hashed`, the hidden names it lists): a
-/// fresh line for each of those hidden files that stands in `.hidden/<entry_key>/`, the line of the
-/// moved hash file for one that does not (a file that lives on another clone), and no other line. No
-/// line at all leaves no hash file. The file is read, parsed and refused if git ignores it as for a
-/// hidden attach ([`read_hash_file`], [`refuse_ignored_hash`]).
-pub(super) fn rewrite_moved_hashes(
+/// The hash lines the target entry of a `promote` holds, planned before anything is filed and applied
+/// ([`apply_hash_plan`]) after the files moved.
+pub(super) struct HashPlan {
+    lines: std::collections::BTreeMap<String, String>,
+}
+
+/// Plan the hash file of the entry `promote` files in the collection `target_dir`, from the contract of
+/// the target kind (`hashed`, the hidden names it lists): a fresh line, from the bytes in `planned`, for
+/// each hidden file the entry brings that the contract lists; the line of the source hash file
+/// (`source_hash_rel`) for a listed name whose file is not on this clone; no other line. The source
+/// hash file is read and parsed ([`read_hash_file`]), and a target hash file that git ignores is
+/// refused ([`refuse_ignored_hash`]) when lines would be written. Writes nothing.
+pub(super) fn plan_moved_hashes(
     root: &Path,
-    collection_dir: &str,
-    entry_key: &str,
+    target_dir: &str,
+    source_hash_rel: &str,
     hashed: &[String],
-) -> Result<(), Refusal> {
-    let rel = hash_file_rel(collection_dir, entry_key);
-    let before = read_hash_file(root, &rel)?;
-    let old = hashes::parse(&before).map_err(|why| Refusal::new(format!("{rel}: {why}")))?;
-    let dir = collection_dir.trim_matches('/');
+    planned: &[file_contract::PlannedFile],
+) -> Result<HashPlan, Refusal> {
+    let before = read_hash_file(root, source_hash_rel)?;
+    let old =
+        hashes::parse(&before).map_err(|why| Refusal::new(format!("{source_hash_rel}: {why}")))?;
     let mut lines = std::collections::BTreeMap::new();
     for name in hashed {
-        let held = root.join(format!("{dir}/{HIDDEN_DIR}/{entry_key}/{name}"));
-        if let Ok(bytes) = std::fs::read(&held) {
-            lines.insert(name.clone(), hashes::sha256_hex(&bytes));
+        if let Some(f) = planned.iter().find(|f| f.hidden && f.name == *name) {
+            lines.insert(name.clone(), hashes::sha256_hex(&f.bytes));
         } else if let Some(hex) = old.get(name) {
             lines.insert(name.clone(), hex.clone());
         }
     }
+    if !lines.is_empty() {
+        refuse_ignored_hash(root, target_dir, ANY_KEY)?;
+    }
+    Ok(HashPlan { lines })
+}
+
+/// Set the hash file of the entry `entry_key` of `collection_dir` to `plan`: written, or removed when
+/// the plan has no line. Only an error of the file system is left.
+pub(super) fn apply_hash_plan(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    plan: &HashPlan,
+) -> Result<(), Refusal> {
+    let rel = hash_file_rel(collection_dir, entry_key);
     let dest = root.join(&rel);
-    if lines.is_empty() {
+    if plan.lines.is_empty() {
         if dest.exists() {
             std::fs::remove_file(&dest)
                 .map_err(|e| Refusal::new(format!("cannot remove {rel}: {e}")))?;
         }
         return Ok(());
     }
-    if dest.exists() && old == lines {
+    let same = std::fs::read_to_string(&dest)
+        .ok()
+        .and_then(|text| hashes::parse(&text).ok())
+        .is_some_and(|lines| lines == plan.lines);
+    if same {
         return Ok(());
     }
-    refuse_ignored_hash(root, collection_dir, entry_key)?;
     dest.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&dest, hashes::render(&lines)))
+        .and_then(|()| std::fs::write(&dest, hashes::render(&plan.lines)))
         .map_err(|e| Refusal::new(format!("cannot write {rel}: {e}")))
 }
 
