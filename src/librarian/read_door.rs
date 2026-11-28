@@ -1075,6 +1075,13 @@ mod tests {
             1,
             "an fsync of the worktree's .codescout directory after the seed is linked; no content",
         ),
+        (
+            "derived/old_catalog.rs",
+            "std::fs::File::open(path)",
+            1,
+            "the first 20 bytes of the machine-global old catalog (~/.local/share/librarian/\
+             catalog.db or LIBRARIAN_DB), to tell a WAL database; no repository names that file",
+        ),
     ];
 
     /// Production code of a Rust source: every `#[cfg(test)]` item blanked, and every string,

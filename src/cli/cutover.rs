@@ -40,7 +40,7 @@ use crate::librarian::derived::diff::{
 use crate::librarian::derived::guard::{
     open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path, CATALOG_NAMES,
 };
-use crate::librarian::derived::old_catalog::resolve_old_catalog;
+use crate::librarian::derived::old_catalog::{held_open, open_old_snapshot, resolve_old_catalog};
 use crate::librarian::derived::scan::open_commit;
 use crate::librarian::derived::schema::{self, derived_catalog_in, DERIVED_CATALOG_REL};
 use crate::librarian::util::write_catalogued_file;
@@ -97,14 +97,17 @@ pub struct Loaded {
     pub start: PathBuf,
     pub git_root: PathBuf,
     pub old_db: PathBuf,
-    /// Length and modification time of the old catalog when it was opened, for `export`'s last
-    /// re-check before it writes.
-    pub stamp: (u64, std::time::SystemTime),
+    /// Length and modification time of the old catalog when it was opened immutable, for
+    /// `export`'s last re-check before it writes. `None` when it was read through a snapshot
+    /// ([`open_old_snapshot`]): the snapshot is one consistent read, and a server writes to the
+    /// live file all the time.
+    pub stamp: Option<(u64, std::time::SystemTime)>,
     pub plan: ExportPlan,
 }
 
-/// Resolve, refuse on side files, open, load rows, plan `HEAD`, then re-check side files and the
-/// stamp.
+/// Resolve, open (through a snapshot when a server holds the catalog open, else immutable after
+/// the side-file refusal), load rows, plan `HEAD`, then re-check side files and the stamp of an
+/// immutable open.
 pub(crate) fn load_and_plan(
     args: &CommonArgs,
     cwd: &Path,
@@ -139,8 +142,20 @@ pub(crate) fn load_and_plan_between(
         .map_err(|_| anyhow!("the path of the old catalog cannot be resolved"))?;
     // SQLite keeps its side files beside the target of a symlink: look and stamp there.
     let old_db = std::fs::canonicalize(&absolute).unwrap_or(absolute);
-    let old = open_old_immutable(&old_db)?;
-    let stamp = file_stamp(&old_db).map_err(|_| anyhow!("the old catalog cannot be inspected"))?;
+    // A catalog that a running server holds open is read through a snapshot, one consistent read
+    // that the server's writes do not disturb. Any other catalog is opened immutable, which
+    // refuses side files, and the re-check below catches a writer that started after the open.
+    let snapshot;
+    let immutable;
+    let (old, stamp) = if held_open(&old_db) {
+        snapshot = open_old_snapshot(&old_db)?;
+        (&snapshot.catalog, None)
+    } else {
+        immutable = open_old_immutable(&old_db)?;
+        let stamp =
+            file_stamp(&old_db).map_err(|_| anyhow!("the old catalog cannot be inspected"))?;
+        (&immutable, Some(stamp))
+    };
 
     let start = args.project.clone().unwrap_or_else(|| cwd.to_path_buf());
     let start =
@@ -152,7 +167,7 @@ pub(crate) fn load_and_plan_between(
         .map_err(|_| anyhow!("the git repository cannot be opened"))?;
     let commit = open_commit(&repo, "HEAD")?;
 
-    let rows = old_rows::load(&old, &roots)?;
+    let rows = old_rows::load(old, &roots)?;
     // Rows exist and none lies under the root: the root is probably spelled another way on the
     // old side, and a plan would move nothing from no evidence.
     if rows.documents.is_empty() && rows.out_of_scope.other_roots > 0 {
@@ -167,11 +182,10 @@ pub(crate) fn load_and_plan_between(
     // An immutable open cannot see a writer that started after the side-file check. A side file,
     // or a file that grew, shrank or was touched since the open, means the rows are out of date.
     between(&old_db);
-    if side_files_present(&old_db) || file_stamp(&old_db).ok() != Some(stamp) {
-        bail!(
-            "the old catalog changed while it was read; stop every codescout process and run \
-             this again"
-        );
+    if stamp
+        .is_some_and(|stamp| side_files_present(&old_db) || file_stamp(&old_db).ok() != Some(stamp))
+    {
+        bail!(OLD_CATALOG_CHANGED);
     }
     Ok(Loaded {
         start,
@@ -257,6 +271,10 @@ const DERIVED_DELETED: &str = "deleted .codescout/derived.db: a cache that the b
 /// The last line of an `export` report: what the operator does next.
 const NEXT_STEP: &str = "Commit the changed files, then run: codescout cutover build";
 
+/// The re-check of an immutable open failed: a process opened or wrote the catalog after the
+/// open. A second run reads it through a snapshot when a server now holds it open.
+const OLD_CATALOG_CHANGED: &str = "the old catalog changed while it was read; run this again";
+
 /// How long `export` tries for the project write lock before it refuses. D-R30 names timeout 0;
 /// `write_guard::acquire` tries the lock once even with a zero budget, and retries every 50 ms
 /// until the budget is spent, so a held lock is a refusal after a quarter of a second, not a wait.
@@ -332,11 +350,10 @@ async fn export_run(
         .await
         .map_err(|e| lock_refusal(&e))?;
     before_writes(&loaded.old_db);
-    if side_files_present(&loaded.old_db) || file_stamp(&loaded.old_db).ok() != Some(loaded.stamp) {
-        bail!(
-            "the old catalog changed while it was read; stop every codescout process and run \
-             this again"
-        );
+    if loaded.stamp.is_some_and(|stamp| {
+        side_files_present(&loaded.old_db) || file_stamp(&loaded.old_db).ok() != Some(stamp)
+    }) {
+        bail!(OLD_CATALOG_CHANGED);
     }
     // The names are inspected again now that the lock is held: a link or a directory put there
     // since the first inspection is refused, as it was then, and nothing is deleted.
@@ -928,6 +945,99 @@ mod tests {
             out.stdout
                 .contains("the old catalog changed while it was read"),
             "{}",
+            out.stdout
+        );
+    }
+
+    /// Turn the fixture's catalog into the WAL catalog a running server holds: the header says
+    /// WAL, the returned connection keeps `-wal` and `-shm` beside it, and its event `e3` (a second
+    /// `field_patch` on `a`) lies only in the `-wal`.
+    fn held_by_a_server(f: &Fixture) -> rusqlite::Connection {
+        {
+            let conn = rusqlite::Connection::open(&f.db).unwrap();
+            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        }
+        let holder = rusqlite::Connection::open(&f.db).unwrap();
+        holder.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        server_writes(&holder, "e3");
+        for suffix in ["-wal", "-shm"] {
+            let mut side = f.db.as_os_str().to_owned();
+            side.push(suffix);
+            assert!(PathBuf::from(side).exists(), "{suffix}");
+        }
+        holder
+    }
+
+    /// The server commits a `field_patch` event `id` on `a`.
+    fn server_writes(holder: &rusqlite::Connection, id: &str) {
+        use crate::librarian::catalog::events::{insert_with, EventRow};
+        insert_with(
+            holder,
+            &EventRow {
+                id: id.to_owned(),
+                artifact_id: "a".to_owned(),
+                kind: "field_patch".to_owned(),
+                payload: "{}".to_owned(),
+                anchor_commit: None,
+                head_commit: None,
+                author: None,
+                created_at: 2_000,
+            },
+        )
+        .unwrap();
+    }
+
+    /// Every file under the catalog's directory except the `-shm`, whose read marks every reader
+    /// updates.
+    fn catalog_files_but_shm(f: &Fixture) -> BTreeMap<String, Vec<u8>> {
+        let mut files = snapshot(&f.catalog_dir);
+        files.remove("catalog.db-shm");
+        files
+    }
+
+    // mutation: open a held catalog immutable (the side-file refusal returns); leave the snapshot
+    // directory beside the catalog.
+    #[test]
+    fn plan_reads_a_catalog_a_server_holds_open_through_a_snapshot() {
+        let f = fixture();
+        let holder = held_by_a_server(&f);
+        let before = catalog_files_but_shm(&f);
+
+        let out = evaluate_plan(&args(&f), &f.root, None, None);
+
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("| event:field_patch | 2 |"),
+            "the event only the -wal holds is read:\n{}",
+            out.stdout
+        );
+        no_absolute_path(&f, &out.stdout);
+        assert_eq!(
+            catalog_files_but_shm(&f),
+            before,
+            "the catalog and its -wal are unchanged, and no snapshot is left beside them"
+        );
+        drop(holder);
+    }
+
+    // mutation: keep the side-file and stamp re-check for a snapshot read (the server's write
+    // refuses the run).
+    #[tokio::test]
+    async fn export_runs_from_the_snapshot_while_a_server_writes() {
+        let f = fixture();
+        let holder = held_by_a_server(&f);
+        let c_before = read(&f, "c.md");
+        let writes = |_: &Path| server_writes(&holder, "e4");
+
+        let out = export_with(&args(&f), &f.root, None, None, &writes, &|_| {}).await;
+
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_ne!(read(&f, "c.md"), c_before, "export wrote its plan");
+        let (md, json) = report_files(&f);
+        assert_eq!((md.len(), json.len()), (1, 1), "{md:?} {json:?}");
+        assert!(
+            out.stdout.contains("| event:field_patch | 2 |"),
+            "the plan is the snapshot's; e4 came after it:\n{}",
             out.stdout
         );
     }

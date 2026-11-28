@@ -1,8 +1,9 @@
 //! The old catalog: how it is opened and how its rows are scoped to one repository.
 //!
 //! The old catalog is the machine-global `catalog.db` of the librarian before the repo-relative
-//! key. Nothing here writes to it. [`open_old_immutable`] and [`open_old_read_only`] are the two
-//! opens, [`RootMap`] judges where an old `abs_path` lies ([`scope_of`]), and
+//! key. Nothing here writes to it. [`open_old_immutable`], [`open_old_read_only`] and
+//! [`open_old_snapshot`] are the three opens ([`held_open`] says when a running server holds the
+//! catalog, the case the snapshot is for), [`RootMap`] judges where an old `abs_path` lies ([`scope_of`]), and
 //! [`resolve_old_catalog`] names the file. `derived::diff` re-exports the public items, so its
 //! callers do not change.
 //!
@@ -238,10 +239,7 @@ pub fn open_old_immutable(path: &Path) -> anyhow::Result<OldCatalog> {
     )
     .map_err(|e| {
         // SQLite's own message for a failed open repeats the URL, an absolute path.
-        let why = match &e {
-            rusqlite::Error::SqliteFailure(code, _) => code.to_string(),
-            other => other.to_string(),
-        };
+        let why = sqlite_reason(&e);
         anyhow!(
             "the old catalog cannot be opened read-only{}: {why}",
             if path.exists() {
@@ -276,6 +274,98 @@ pub fn open_old_read_only(path: &Path) -> anyhow::Result<OldCatalog> {
         )
     })?;
     OldCatalog::from_connection(conn).with_context(|| format!("old catalog {}", path.display()))
+}
+
+/// Does the SQLite file at `path` say it is a WAL database? Bytes 18 and 19 of the header are
+/// the file format's write and read versions; `2` is WAL. `None` when the file cannot be read
+/// that far (absent, short, not readable): the open reports that by itself.
+fn is_wal_database(path: &Path) -> Option<bool> {
+    use std::io::Read;
+    let mut header = [0u8; 20];
+    // The old catalog is a machine-global SQLite file that no repository names, so this read
+    // does not go through a repository's read door. It reads twenty bytes and writes nothing.
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .ok()?;
+    Some(header[18] == 2 || header[19] == 2)
+}
+
+/// Is the catalog at `path` a WAL database that a running process holds open? The header says
+/// WAL, `-wal` and `-shm` both lie beside it, and no `-journal` with bytes does. A process that
+/// stopped without closing it leaves the same files, and SQLite recovers them on the next open.
+/// `path` must be resolved (see [`side_files_present`]).
+pub fn held_open(path: &Path) -> bool {
+    is_wal_database(path) == Some(true)
+        && side_file_present(path, "-wal")
+        && side_file_present(path, "-shm")
+        && !side_file_present(path, "-journal")
+}
+
+/// SQLite's reason for a failure, without the file name that some of its messages repeat.
+fn sqlite_reason(e: &rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(code, _) => code.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// The old catalog read from a snapshot. The snapshot file lies in a temporary directory beside
+/// the catalog, and that directory is removed when this value drops. `catalog` is declared
+/// first, so its connection closes before the directory goes.
+pub struct OldSnapshot {
+    pub catalog: OldCatalog,
+    _dir: tempfile::TempDir,
+}
+
+/// Read a catalog that a running process holds open ([`held_open`]) through a snapshot.
+///
+/// A read-only connection to the live file writes the snapshot with `VACUUM INTO`
+/// ([`snapshot_catalog`](crate::librarian::catalog::snapshot_catalog)). That takes one read
+/// transaction, so the snapshot holds every row committed when it began, the rows in the `-wal`
+/// included, and a server that writes meanwhile is not blocked. The snapshot is then opened with
+/// [`open_old_immutable`]. Rows that a server commits after the snapshot began are not in the
+/// answer. That is the same cut an immutable open of an idle catalog makes at its open.
+///
+/// The snapshot is as large as the catalog, so it is written in the catalog's own directory, on
+/// the catalog's file system. Nothing is written to the catalog or its `-wal`; SQLite updates read
+/// marks in the `-shm`. The error text names no path.
+pub fn open_old_snapshot(path: &Path) -> anyhow::Result<OldSnapshot> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow!("the old catalog has no directory to write its snapshot in"))?;
+    let dir = tempfile::Builder::new()
+        .prefix(".old-catalog-snapshot-")
+        .tempdir_in(parent)
+        .map_err(|e| {
+            anyhow!(
+                "a directory for the snapshot of the old catalog cannot be made beside it: {}",
+                e.kind()
+            )
+        })?;
+    let dest = dir.path().join("catalog.db");
+    {
+        let live = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| {
+            anyhow!(
+                "the old catalog cannot be opened read-only: {}",
+                sqlite_reason(&e)
+            )
+        })?;
+        live.busy_timeout(BUSY_TIMEOUT)
+            .map_err(|e| anyhow!("the old catalog cannot be read: {}", sqlite_reason(&e)))?;
+        crate::librarian::catalog::snapshot_catalog(&live, &dest).map_err(|e| {
+            // The context of `snapshot_catalog` names the destination, an absolute path.
+            let why = e
+                .downcast_ref::<rusqlite::Error>()
+                .map_or_else(|| "the write failed".to_owned(), sqlite_reason);
+            anyhow!("the snapshot of the old catalog cannot be written: {why}")
+        })?;
+    }
+    let catalog = open_old_immutable(&dest)?;
+    Ok(OldSnapshot { catalog, _dir: dir })
 }
 
 /// Where an old `abs_path` lies relative to the git root.

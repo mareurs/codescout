@@ -428,16 +428,20 @@ enum Commands {
     /// `info/exclude`. The tool never commits, stages or moves anything in git: commit the
     /// exported files yourself.
     /// The old catalog is `--old-db`, else `LIBRARIAN_DB`, else `librarian/catalog.db` in the
-    /// local data directory. It is opened read-only and never changed. A `derived.db` beside the
+    /// local data directory. It is opened read-only and never changed. While a codescout server
+    /// holds it open (its `-wal` and `-shm` beside it), the run reads a snapshot of it, written
+    /// with `VACUUM INTO` into a temporary directory beside it and removed at the end; the
+    /// snapshot is as large as the catalog. A `derived.db` beside the
     /// old catalog is unused: delete it. Give `--old-root <path>` (repeatable, absolute) for each
     /// other spelling of this repository's root that old rows carry. The plan reads `HEAD`, not
     /// the working tree: commit or stash first. `export` refuses a file that changed since
     /// `HEAD`, and refuses the whole run while another process holds the project write lock, or
     /// once `.codescout/derived.db` exists, because export runs before the build. Exits 0 when
     /// the run did what it was asked, 1 when `export` refused some files or could not write its
-    /// report files, 2 and prints the reason when it did not run: no old catalog, a `-wal`,
-    /// `-shm` or non-empty `-journal` file beside it (stop every codescout process and
-    /// checkpoint it), a catalog that changed while it was read, no git repository, a `HEAD`
+    /// report files, 2 and prints the reason when it did not run: no old catalog, a lone `-wal`
+    /// or `-shm` file or a non-empty `-journal` file beside it (stop every codescout process and
+    /// checkpoint it), a snapshot that cannot be written, a catalog that a process opened or
+    /// wrote while it was read without a snapshot, no git repository, a `HEAD`
     /// whose `.codescout/repo.toml` or `key-space.toml` does not parse, or, for `export`, a new
     /// catalog that already exists or a project write lock that is held (or whose file cannot be
     /// opened); or, for `build`, an export that is not committed yet, a `HEAD` that moved after

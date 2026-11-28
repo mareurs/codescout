@@ -30,7 +30,6 @@
 //! The old catalog is never created or migrated; see `derived::diff` for what SQLite does beside
 //! a WAL database.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -44,7 +43,7 @@ use crate::librarian::derived::diff::{
     diff_with_rules, open_old_immutable, open_old_read_only, DiffCause, DiffRow, OldCatalog,
     RootMap, ShadowDiff, Subject,
 };
-use crate::librarian::derived::old_catalog::{resolve_old_catalog, side_file_present};
+use crate::librarian::derived::old_catalog::{held_open, resolve_old_catalog};
 use crate::librarian::derived::scan::open_commit;
 use crate::librarian::derived::schema;
 
@@ -84,19 +83,6 @@ pub struct Outcome {
 // cap-class: NOT_A_CAP — a printed sample of a report whose full counts are printed beside it; the omitted rows are counted in the text and `--json` lists every one, so nothing is presented as complete
 const MAX_PRINTED_ROWS_PER_CAUSE: usize = 20;
 
-/// Does the SQLite file at `path` say it is a WAL database? Bytes 18 and 19 of the header are
-/// the file format's write and read versions; `2` is WAL. `None` when the file cannot be read
-/// that far (absent, short, not readable): the open reports that by itself.
-fn is_wal_database(path: &Path) -> Option<bool> {
-    let mut header = [0u8; 20];
-    // The old catalog is a machine-global SQLite file that no repository names, so this read
-    // does not go through a repository's read door. It reads twenty bytes and writes nothing.
-    std::fs::File::open(path)
-        .and_then(|mut file| file.read_exact(&mut header))
-        .ok()?;
-    Some(header[18] == 2 || header[19] == 2)
-}
-
 /// Open the old catalog without creating or writing a file beside it.
 ///
 /// The path is resolved through symlinks first, because SQLite keeps `-wal` and `-shm` beside the
@@ -114,11 +100,7 @@ fn open_old(path: &Path) -> Result<OldCatalog> {
     let absolute =
         std::path::absolute(path).with_context(|| format!("cannot resolve {}", path.display()))?;
     let resolved = std::fs::canonicalize(&absolute).unwrap_or(absolute);
-    let held = is_wal_database(&resolved) == Some(true)
-        && side_file_present(&resolved, "-wal")
-        && side_file_present(&resolved, "-shm")
-        && !side_file_present(&resolved, "-journal");
-    if held {
+    if held_open(&resolved) {
         return open_old_read_only(&resolved);
     }
     open_old_immutable(&resolved).with_context(|| format!("old catalog {}", path.display()))
