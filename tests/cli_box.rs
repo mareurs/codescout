@@ -14020,16 +14020,19 @@ const REF_CASES: &str = "---\ntitle: Cases\nlifetime: ledger\nentry_kinds: [f]\n
 /// The collection `work/runs`, whose field `case` is a `ref` to `cases`.
 const REF_RUNS: &str = "---\ntitle: Runs\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  case: {type: ref, to: cases}\n---\nBody.\n";
 
-/// `work/cases` with its one entry and `work/runs`, committed in a repository with an identity.
+/// `work/cases` with its entries `2026-11-01-a` and `2026-11-02-b`, and `work/runs`, committed in a
+/// repository with an identity.
 fn ref_collections(fx: &Fixture) {
     opt_in(fx);
     identity_repo(fx);
     collection_at(fx, "work/cases", REF_CASES);
-    std::fs::write(
-        fx.root.join("docs/boxes/work/cases/2026-11-01-a.md"),
-        "---\nentry_kind: f\ntitle: A\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n",
-    )
-    .unwrap();
+    for (name, title) in [("2026-11-01-a", "A"), ("2026-11-02-b", "B")] {
+        std::fs::write(
+            fx.root.join(format!("docs/boxes/work/cases/{name}.md")),
+            format!("---\nentry_kind: f\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n"),
+        )
+        .unwrap();
+    }
     collection_at(fx, "work/runs", REF_RUNS);
     commit_all(fx);
 }
@@ -14067,6 +14070,96 @@ fn the_real_binary_refuses_a_ref_that_names_no_entry() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     assert_eq!(entry_files(&fx, "work/runs").len(), 1, "{stdout}");
+}
+
+// mutation: leave `understood` out of the text or the `--json` answer of `add` or `edit`, or print
+// it for a bare key.
+#[test]
+fn the_real_binary_says_which_ref_it_read_as_a_bare_key() {
+    let fx = fixture();
+    ref_collections(&fx);
+    let add_input = |title: &str, case: &str| {
+        format!(
+            r#"{{"entry_kind":"f","title":"{title}","body":"Ran.\n","fields":{{"case":"{case}"}}}}"#
+        )
+    };
+    let json_of = |out: &Output| -> serde_json::Value {
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{e}: {stdout}"))
+    };
+
+    // A bare key: no `understood`, in text or in `--json`.
+    let out = boxed_stdin(&fx, &["runs", "add"], &add_input("Run one", "2026-11-01-a"));
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(!stdout.contains("understood"), "{stdout}");
+    let one = stdout.lines().next().unwrap().to_string();
+    let v = json_of(&boxed_stdin(
+        &fx,
+        &["--json", "runs", "add"],
+        &add_input("Run two", "2026-11-01-a"),
+    ));
+    assert!(v.get("understood").is_none(), "{v}");
+
+    // A wrapped key: one line in text, the array in `--json`.
+    let out = boxed_stdin(
+        &fx,
+        &["runs", "add"],
+        &add_input("Run three", "[[2026-11-01-a]]"),
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l == "understood: case: [[2026-11-01-a]] read as 2026-11-01-a"),
+        "{stdout}"
+    );
+    let v = json_of(&boxed_stdin(
+        &fx,
+        &["--json", "runs", "add"],
+        &add_input("Run four", "[[2026-11-01-a]]"),
+    ));
+    assert_eq!(
+        v["understood"],
+        serde_json::json!(["case: [[2026-11-01-a]] read as 2026-11-01-a"]),
+        "{v}"
+    );
+
+    // `edit` says it the same way.
+    let out = boxed(
+        &fx,
+        &[
+            "runs",
+            "edit",
+            &one,
+            r#"{"fields":{"case":"[[2026-11-02-b]]"}}"#,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l == "understood: case: [[2026-11-02-b]] read as 2026-11-02-b"),
+        "{stdout}"
+    );
+    let v = json_of(&boxed(
+        &fx,
+        &[
+            "--json",
+            "runs",
+            "edit",
+            &one,
+            r#"{"fields":{"case":"[[2026-11-01-a]]"}}"#,
+        ],
+    ));
+    assert_eq!(
+        v["understood"],
+        serde_json::json!(["case: [[2026-11-01-a]] read as 2026-11-01-a"]),
+        "{v}"
+    );
 }
 
 /// [`LESSONS`] with a `ref` field whose `to` names no collection.

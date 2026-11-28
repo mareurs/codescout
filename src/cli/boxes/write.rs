@@ -670,6 +670,18 @@ fn size_line(answer: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// One `understood: <line>` line for each value of `answer["understood"]` (a `ref` value the write
+/// read as a bare key), or nothing when it has none. Under `--json` the array itself is the answer's.
+fn understood_lines(answer: &Value) -> String {
+    answer["understood"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|line| format!("understood: {line}\n"))
+        .collect()
+}
+
 /// The JSON fields `bytes` and `entry_cap` of `answer`, or `Null` for a box without a cap: the `extra`
 /// of [`changed`] and [`pending_answer_with`].
 fn size_fields(answer: &Value) -> Value {
@@ -697,7 +709,11 @@ fn pending_answer_with(
         }
         format!("{v}\n")
     } else {
-        format!("{entry_key}\n{}{PENDING}\n", size_line(extra))
+        format!(
+            "{entry_key}\n{}{}{PENDING}\n",
+            size_line(extra),
+            understood_lines(extra)
+        )
     };
     Outcome { code: 0, stdout }
 }
@@ -1283,6 +1299,9 @@ async fn file(
     if !created["related"].is_null() {
         done["related"] = created["related"].clone();
     }
+    if !created["understood"].is_null() {
+        done["understood"] = created["understood"].clone();
+    }
     let attach_lines = attach.as_ref().map(|a| {
         let (lines, fields) = a.answer(key, &entry_key, batched);
         if let Value::Object(done) = &mut done {
@@ -1359,6 +1378,7 @@ async fn file(
                 named.join(", ")
             ));
         }
+        text.push_str(&understood_lines(&created));
         if pending {
             text.push_str(&format!("{PENDING}\n"));
         }
@@ -1437,8 +1457,16 @@ fn changed(
                 json!({"done": true, "box": key, "key": entry_key, "path": path, "commit": null, "commit_not_printed": why})
             )
         ),
-        (false, Ok(line)) => format!("{first}\n{}{line}\n", size_line(&extra)),
-        (false, Err(why)) => format!("{first}\n{}no commit line: {why}\n", size_line(&extra)),
+        (false, Ok(line)) => format!(
+            "{first}\n{}{}{line}\n",
+            size_line(&extra),
+            understood_lines(&extra)
+        ),
+        (false, Err(why)) => format!(
+            "{first}\n{}{}no commit line: {why}\n",
+            size_line(&extra),
+            understood_lines(&extra)
+        ),
     };
     Outcome { code: 0, stdout }
 }

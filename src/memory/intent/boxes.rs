@@ -160,7 +160,14 @@ pub(crate) async fn box_add(
              git like any other file, by this repository's commit rule"
         ),
     });
-    for field in ["bytes", "entry_cap", "children", "split", "related"] {
+    for field in [
+        "bytes",
+        "entry_cap",
+        "children",
+        "split",
+        "related",
+        "understood",
+    ] {
         if !created[field].is_null() {
             answer[field] = created[field].clone();
         }
@@ -1274,12 +1281,17 @@ pub(crate) async fn box_set(
     if let Some(status) = status {
         patch["status"] = json!(status);
     }
-    door.call(json!({ "action": "update", "id": entry.id, "patch": patch }))
+    let updated = door
+        .call(json!({ "action": "update", "id": entry.id, "patch": patch }))
         .await
         .map_err(|e| naming_the_declared(&bx, e))?;
     let mut answer = written(&bx, &entry, None);
     if let Some(status) = status {
         answer["status"] = json!(status);
+    }
+    // A `ref` value read as a bare key, as `doc(update)` names it.
+    if !updated["understood"].is_null() {
+        answer["understood"] = updated["understood"].clone();
     }
     Ok(answer)
 }
@@ -4351,6 +4363,62 @@ mod tests {
             .unwrap_or_else(|| panic!("a refusal the agent can read: {err:#}"));
         assert_eq!(refusal.message, NO_ENTRY);
         assert_eq!(read(&path), before, "the set wrote nothing");
+    }
+
+    // mutation: leave `understood` out of the copy list of `box_add`, or out of the answer of
+    // `box_set`.
+    #[tokio::test]
+    async fn the_memory_route_says_which_ref_it_read_as_a_bare_key() {
+        let fx = derived_fixture().await;
+        let a = ref_boxes(&fx).await;
+        let a = a["entry"]["key"].as_str().unwrap().to_string();
+        let b = add(&fx, "cases", "Case B", "Another case.\n").await;
+        let b = b["entry"]["key"].as_str().unwrap().to_string();
+
+        // A bare key holds and the answer says nothing more.
+        let answer = box_add(
+            &door(&fx).await,
+            "runs",
+            "finding",
+            "Run one",
+            SECTIONS,
+            Some(&json!({"case": a})),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("an add with a bare key: {e:#}"));
+        assert!(answer.get("understood").is_none(), "{answer}");
+
+        let answer = box_add(
+            &door(&fx).await,
+            "runs",
+            "finding",
+            "Run two",
+            SECTIONS,
+            Some(&json!({"case": format!("[[{a}]]")})),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("an add with a wrapped key: {e:#}"));
+        assert_eq!(
+            answer["understood"],
+            json!([format!("case: [[{a}]] read as {a}")]),
+            "{answer}"
+        );
+
+        let answer = box_set(
+            &door(&fx).await,
+            "runs",
+            "Run one",
+            None,
+            &field_map(json!({"case": format!("[[{b}]]")})),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a set with a wrapped key: {e:#}"));
+        assert_eq!(
+            answer["understood"],
+            json!([format!("case: [[{b}]] read as {b}")]),
+            "{answer}"
+        );
     }
 
     // mutation: let `naming_the_declared` append the statuses of the writing box to every refusal

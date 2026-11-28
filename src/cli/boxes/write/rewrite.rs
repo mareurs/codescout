@@ -674,9 +674,19 @@ pub(super) async fn rewrite(
             if matches!(change, Change::Now { .. } | Change::Edit { .. }) {
                 size = size_fields(&answer);
             }
-            // A set that moved the status says so after the key, as `provenance` does.
-            if let (Change::Set { .. }, Some(s)) = (&change, answer["status"].as_str()) {
-                size = json!({ "status": s });
+            // A set that moved the status says so after the key, as `provenance` does; a `ref`
+            // value it read as a bare key is named on a line of its own.
+            if let Change::Set { .. } = &change {
+                let mut said = Map::new();
+                if let Some(s) = answer["status"].as_str() {
+                    said.insert("status".to_string(), json!(s));
+                }
+                if !answer["understood"].is_null() {
+                    said.insert("understood".to_string(), answer["understood"].clone());
+                }
+                if !said.is_empty() {
+                    size = Value::Object(said);
+                }
             }
             // The key and the path are the resolved entry's. The box functions refuse a box that
             // cannot be read whole, so an answer without a resolved entry is not expected; its path
