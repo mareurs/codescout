@@ -163,12 +163,14 @@ fn unbracketed(wanted: &str) -> &str {
         .map_or(wanted, str::trim)
 }
 
-/// The live collections other than the root ledger that hold an entry `wanted` names, each with
-/// the number of entries that fit: the address and the count. A collection that cannot be loaded
-/// holds none.
+/// The live collections other than the root ledger that hold the entry `wanted` names, each with
+/// the number of entries that fit: the address and the count. Collections are ranked as `resolve`
+/// ranks entries (the deciding rule first, a live pool over a terminal one), and only those at the
+/// best rank are returned, so an exact key is not tied with a longer key that holds it. A
+/// collection that cannot be loaded holds none.
 fn other_collections_holding(root: &Path, wanted: &str) -> Vec<(String, usize)> {
     let wanted = unbracketed(wanted);
-    let mut held = Vec::new();
+    let mut held: Vec<((usize, bool), String, usize)> = Vec::new();
     for (_, address) in collection_targets(root) {
         let address = address.to_string();
         if address == super::root::ROOT_LEDGER {
@@ -178,11 +180,17 @@ fn other_collections_holding(root: &Path, wanted: &str) -> Vec<(String, usize)> 
             continue;
         };
         let all = rows(&loaded);
-        if let Some(pool) = matching_pool(&all, wanted) {
-            held.push((address, pool.len()));
+        if let Some((rank, pool)) = ranked_pool(&all, wanted) {
+            held.push((rank, address, pool.len()));
         }
     }
-    held
+    let Some(best) = held.iter().map(|(rank, _, _)| *rank).min() else {
+        return Vec::new();
+    };
+    held.into_iter()
+        .filter(|(rank, _, _)| *rank == best)
+        .map(|(_, address, count)| (address, count))
+        .collect()
 }
 
 /// The entry that `wanted` names, with a surrounding `[[ ]]` dropped first. The first of four rules with a match decides: the key equal to
@@ -219,6 +227,13 @@ pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str, key: &str) -> Result<&'a R
 /// there is one: `None` when no rule matches (or `wanted` is empty). One entry is the answer, more
 /// are a tie.
 pub(super) fn matching_pool<'a>(rows: &'a [Row<'a>], wanted: &str) -> Option<Vec<&'a Row<'a>>> {
+    ranked_pool(rows, wanted).map(|(_, pool)| pool)
+}
+
+/// [`matching_pool`] with the rank that decided it: the index of the deciding rule and whether the
+/// pool is terminal or archived only. A lower rank is a better match, so a rank compares across
+/// collections as `resolve` compares within one.
+fn ranked_pool<'a>(rows: &'a [Row<'a>], wanted: &str) -> Option<((usize, bool), Vec<&'a Row<'a>>)> {
     // A key is lowercase letters, digits and dashes, so a fragment of one is read in lowercase.
     let fragment = wanted.trim().to_lowercase();
     let title = normalise(wanted);
@@ -241,7 +256,11 @@ pub(super) fn matching_pool<'a>(rows: &'a [Row<'a>], wanted: &str) -> Option<Vec
             continue;
         }
         let live: Vec<&'a Row<'a>> = hits.iter().copied().filter(|row| row.live).collect();
-        return Some(if live.is_empty() { hits } else { live });
+        return Some(if live.is_empty() {
+            ((rule, true), hits)
+        } else {
+            ((rule, false), live)
+        });
     }
     None
 }
@@ -596,6 +615,18 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
 }
 /// `show`: the entry of the box `key` that `args` names.
 pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
+    show_in(root, key, args, json, false)
+}
+
+/// The keyless `show`: [`show`] on the root ledger, and a name the ledger does not hold is looked
+/// for in the other collections ([`other_collections_holding`]).
+pub fn show_keyless(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
+    show_in(root, key, args, json, true)
+}
+
+/// `show` of the box `key`; `widen` lets a miss of the root ledger be answered by the one
+/// collection that holds the name.
+fn show_in(root: &Path, key: &str, args: &[String], json: bool, widen: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let (opts, notes) = match show_args(&args) {
         Ok(parsed) => parsed,
@@ -617,23 +648,22 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 if let Some(file) = unread_named(&loaded.unread, &opts.entry, false) {
                     return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
                 }
-                if key == super::root::ROOT_LEDGER && !opts.entry.trim().is_empty() {
+                if widen && key == super::root::ROOT_LEDGER && !opts.entry.trim().is_empty() {
                     let wanted = &opts.entry;
-                    // One entry of one other collection is the one meant: show it, say where.
+                    // One other collection holds the name: it is the one meant. Its own `show`
+                    // answers, a tie between its entries included, and the answer says where.
                     let held = other_collections_holding(root, wanted);
-                    if let [(address, 1)] = held.as_slice() {
+                    if let [(address, _)] = held.as_slice() {
                         let mut out = show(root, address, &args, json)?;
-                        if out.code == 0 {
-                            if json {
-                                if let Ok(serde_json::Value::Object(mut object)) =
-                                    serde_json::from_str::<serde_json::Value>(out.stdout.trim())
-                                {
-                                    object.insert("understood".to_string(), json!(address));
-                                    out.stdout = format!("{}\n", serde_json::Value::Object(object));
-                                }
-                            } else {
-                                out.stdout = format!("understood: {address}\n{}", out.stdout);
+                        if json {
+                            if let Ok(serde_json::Value::Object(mut object)) =
+                                serde_json::from_str::<serde_json::Value>(out.stdout.trim())
+                            {
+                                object.insert("understood".to_string(), json!(address));
+                                out.stdout = format!("{}\n", serde_json::Value::Object(object));
                             }
+                        } else {
+                            out.stdout = format!("understood: {address}\n{}", out.stdout);
                         }
                         return Ok(out);
                     }

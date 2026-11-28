@@ -9766,6 +9766,113 @@ fn a_keyless_show_of_a_key_two_collections_hold_is_refused_with_both_addresses()
     assert!(hint.contains("bb/bb"), "{hint}");
 }
 
+/// An entry file `<key>.md` of the collection `<box>/<box>` of the fixture, in `status` (made with
+/// its readme when the collection has none).
+fn put_entry(fx: &Fixture, box_key: &str, key: &str, title: &str, status: &str) {
+    let dir = fx.root.join("docs/boxes").join(box_key).join(box_key);
+    std::fs::create_dir_all(&dir).unwrap();
+    let readme = dir.join("readme.md");
+    if !readme.exists() {
+        std::fs::write(
+            readme,
+            format!("---\ntitle: {box_key}\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n---\nBox {box_key}.\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        dir.join(format!("{key}.md")),
+        format!("---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_keyless_show_tied_inside_one_collection_names_the_tied_entries() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    put_entry(&fx, "aa", "2026-11-12-zork-one", "first zork", "open");
+    put_entry(&fx, "aa", "2026-11-12-zork-two", "second zork", "open");
+
+    let out = boxed(&fx, &["show", "zork"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("2026-11-12-zork-one"), "{shown}");
+    assert!(shown.contains("2026-11-12-zork-two"), "{shown}");
+    assert!(shown.contains("understood: aa/aa"), "{shown}");
+    assert!(!shown.contains("several collections"), "{shown}");
+}
+
+#[test]
+fn a_keyless_show_of_an_exact_key_beats_a_longer_key_of_another_collection() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+    put_entry(
+        &fx,
+        "bb",
+        "2026-11-10-lock-again",
+        "lock wait again",
+        "open",
+    );
+
+    let out = boxed(&fx, &["show", "2026-11-10-lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert_eq!(shown.lines().next(), Some("understood: aa/aa"), "{shown}");
+}
+
+#[test]
+fn a_keyless_show_prefers_a_live_entry_to_a_terminal_one_of_another_collection() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    put_entry(&fx, "aa", "2026-11-12-solo-old", "old solo", "fixed");
+    put_entry(&fx, "bb", "2026-11-13-solo", "live solo", "open");
+
+    let out = boxed(&fx, &["show", "solo"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert_eq!(shown.lines().next(), Some("understood: bb/bb"), "{shown}");
+}
+
+#[test]
+fn a_keyless_show_json_carries_understood_and_the_fields_of_the_scoped_show() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    let keyless = boxed(&fx, &["--json", "show", "2026-11-10-lock"]);
+    assert_eq!(keyless.status.code(), Some(0), "{}", text(&keyless.stdout));
+    let mut value: serde_json::Value = serde_json::from_str(&text(&keyless.stdout)).unwrap();
+    let scoped = boxed(&fx, &["--json", "aa/aa", "show", "2026-11-10-lock"]);
+    let scoped: serde_json::Value = serde_json::from_str(&text(&scoped.stdout)).unwrap();
+    assert_eq!(value["understood"], "aa/aa", "{value}");
+    value.as_object_mut().unwrap().remove("understood");
+    assert_eq!(value, scoped);
+}
+
+#[test]
+fn a_named_ledger_scope_does_not_widen_a_show_to_other_collections() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    for scope in ["runtime", "runtime/runtime"] {
+        let out = boxed(&fx, &[scope, "show", "2026-11-10-lock"]);
+        let shown = text(&out.stdout);
+        assert_ne!(out.status.code(), Some(0), "{scope}: {shown}");
+        assert!(!shown.contains("understood"), "{scope}: {shown}");
+    }
+}
+
+#[test]
+fn a_refused_keyless_show_of_a_widened_entry_still_says_where_it_looked() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    let out = boxed(&fx, &["show", "2026-11-10-lock", "--section", "Nope"]);
+    let shown = text(&out.stdout);
+    assert_ne!(out.status.code(), Some(0), "{shown}");
+    assert!(shown.contains("understood: aa/aa"), "{shown}");
+    assert!(shown.contains("Nope"), "{shown}");
+}
+
 #[test]
 fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
     let fx = fixture();

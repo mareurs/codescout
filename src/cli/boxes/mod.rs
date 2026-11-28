@@ -474,6 +474,7 @@ fn run_in_collection(
             return help(json, root, Some(key), rest.first().map(String::as_str));
         }
         "list" => return read::list(root, key, &args.args, json),
+        "show" if args.root_form => return read::show_keyless(root, key, &args.args, json),
         "show" => return read::show(root, key, &args.args, json),
         "find" if args.root_form => return read::find_all(root, &args.args, json),
         "find" => return read::find(root, key, &args.args, json),
