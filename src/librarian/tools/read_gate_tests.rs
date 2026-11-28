@@ -836,9 +836,9 @@ async fn a_hex_id_of_a_row_under_neither_root_refuses_for_get_graph_state_at_and
     }
 }
 
-/// A hex id of a file of the checkout that the index keeps in `skipped` refuses with the
-/// not-indexed text.
-/// Mutation: return the old catalog for the skipped file in `read_by_hex`.
+/// A hex id of a file of the checkout that the key space keeps out of the index refuses with the
+/// outside-the-key-space text.
+/// Mutation: give the skipped file the not-held text in `read_by_hex`.
 #[tokio::test]
 async fn a_hex_id_of_a_skipped_file_refuses_with_the_not_indexed_text() {
     let (_tmp, root) = opted_in(&[
@@ -864,7 +864,7 @@ async fn a_hex_id_of_a_skipped_file_refuses_with_the_not_indexed_text() {
             .expect_err(&format!("{key}: refused"));
         let msg = message(err, key);
         assert!(
-            msg.contains(super::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD),
+            msg.contains(&super::doc_ref::outside_key_space_where_instead()),
             "{key}: {msg}"
         );
         assert!(!msg.contains(OLD_ONLY), "{key}: {msg}");

@@ -20,7 +20,7 @@ use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::cite_text::{
     another_repository_refusal, chosen_rows_under, document_id_of, document_id_of_with_remedy,
-    outside_key_space_refusal, KeyUse,
+    KeyUse,
 };
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
@@ -29,6 +29,7 @@ use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::identity::grammar::{parse_target, Reference};
 use crate::librarian::identity::key::Key;
+use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::identity::repo_name::{is_hex16, RepoName};
 use crate::librarian::ids::artifact_id_from_abs;
 use anyhow::Result;
@@ -387,7 +388,10 @@ fn read_by_reference(
             hex_input: false,
         })),
         [] if !query::skipped_with_key(&fresh.conn, key.as_str())?.is_empty() => {
-            Err(outside_key_space_refusal(key))
+            Err(refused(format!(
+                "the key `{key}` {HEX_NOT_IN_INDEX}: {}",
+                outside_key_space_where_instead()
+            )))
         }
         [] => Err(refused(format!(
             "no committed or working-tree document of this checkout has the key `{key}`; \
@@ -419,11 +423,27 @@ pub(crate) fn hex_not_held_where_instead() -> String {
     )
 }
 
+/// What a refused key or id of a file that the key space keeps out of the index is told: the file is
+/// in the checkout, the index holds no document for it, and so neither its key nor its id names it
+/// until the key space takes it in.
+pub(crate) fn outside_key_space_where_instead() -> String {
+    format!(
+        "the file lies outside the key space ({KEY_SPACE_FILE_REL}), so the index holds no \
+         document for it and neither a key nor an id names it; take its path out of the key \
+         space to name it"
+    )
+}
+
+/// The same for an id of a link, or of a file that is not UTF-8 text, that the index keeps in
+/// `skipped`: it is in the checkout and no key or id names it.
+pub(crate) const HEX_SKIPPED_WHERE_INSTEAD: &str =
+    "it is a link or a file that is not UTF-8 text, \
+     which the derived index of this checkout does not hold, so neither a key nor an id names it";
+
 /// The same for an id whose old-catalog row names a path in this checkout, or in the main checkout
-/// of a worktree session, that the derived index holds no document for and that no other checkout
-/// is known to hold (or that the index keeps in `skipped`): the file may be deleted, git-ignored or
-/// behind a link out of the repository, and the one step that is true for each is to name a
-/// document of the index.
+/// of a worktree session, that the derived index holds no document for, does not skip, and that no
+/// other checkout is known to hold: the file may be deleted, git-ignored or behind a link out of
+/// the repository, and the one step that is true for each is to name a document of the index.
 pub(crate) const HEX_FILE_NOT_INDEXED_WHERE_INSTEAD: &str = "the file at its path may be deleted, \
      git-ignored or behind a link out of the repository, so name a document of this checkout by \
      its key (`doc(find)` lists them)";
@@ -490,7 +510,12 @@ fn read_by_hex(
         // A file of this checkout the index keeps no document for (outside the key space, a
         // symlink, not UTF-8) is in the checkout but not in the index: no other checkout holds it.
         if query::is_skipped(&fresh.conn, &rel_path)? {
-            return Err(not_held(&id, HEX_FILE_NOT_INDEXED_WHERE_INSTEAD));
+            let instead = if query::is_outside_key_space(&fresh.conn, &rel_path)? {
+                outside_key_space_where_instead()
+            } else {
+                HEX_SKIPPED_WHERE_INSTEAD.to_string()
+            };
+            return Err(not_held(&id, &instead));
         }
         // A file of the main checkout that this worktree has no document for may be held there, and
         // the call can be made there; a path of this checkout the index neither holds nor skips, or
@@ -2308,7 +2333,8 @@ mod tests {
         );
     }
 
-    /// A file the key space keeps out of the index is refused with E3's text, not as unknown.
+    /// A file the key space keeps out of the index is refused with the outside-the-key-space text,
+    /// not as unknown, and neither its key nor its id is told to use the other.
     #[test]
     fn a_key_outside_the_key_space_is_refused() {
         let (_tmp, root) = opted_in(&[
@@ -2321,9 +2347,38 @@ mod tests {
 
         assert_eq!(
             read_refusal(&ctx, &fresh, "vendor"),
-            "`id`: the key `vendor` belongs to a document that lies outside the key space \
-         (.codescout/key-space.toml), so it has no key; use its 16-hex id instead"
+            format!(
+                "`id`: the key `vendor` {HEX_NOT_IN_INDEX}: {}",
+                outside_key_space_where_instead()
+            )
         );
+    }
+
+    /// A key and a hex id of one file outside the key space (`contrib/vendor.md`) are refused with
+    /// the one text of that reason, and neither refusal points to the other: the file is in the
+    /// checkout and the index holds no document for it, so neither names it.
+    /// Mutation: put "use its 16-hex id instead" back into the key refusal, or "by its key" into
+    /// the id refusal.
+    #[test]
+    fn the_key_and_the_hex_id_of_a_file_outside_the_key_space_do_not_point_to_each_other() {
+        let (_tmp, root) = opted_in(&[
+            (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
+            ("contrib/vendor.md", "# Vendor\n"),
+            ("docs/plan.md", "# Plan\n"),
+        ]);
+        let hex = id_at(&root, "contrib/vendor.md");
+        let ctx = ctx_at(&root, &[(&hex, abs(&root, "contrib/vendor.md"))], true);
+        let fresh = fresh_of(&root);
+
+        let by_key = read_refusal(&ctx, &fresh, "vendor");
+        let by_id = read_refusal(&ctx, &fresh, &hex);
+
+        for msg in [&by_key, &by_id] {
+            assert!(msg.contains(&outside_key_space_where_instead()), "{msg}");
+            assert!(!msg.contains("16-hex id instead"), "{msg}");
+            assert!(!msg.contains("by its key"), "{msg}");
+            assert!(!msg.contains("workspace="), "{msg}");
+        }
     }
 
     /// A qualified key is this checkout's only under the name its commit gives it.
@@ -2925,9 +2980,10 @@ mod tests {
         }
     }
 
-    /// A file the index keeps in `skipped` has no document, so its hex id is refused with the
-    /// not-indexed text, for every reason a file is skipped.
-    /// Mutation: return the old catalog for the skipped file in `read_by_hex`.
+    /// A file the index keeps in `skipped` has no document, so its hex id is refused with the text
+    /// of its skip reason: the key-space text for a file the key space keeps out, the link or
+    /// not-UTF-8 text for the others.
+    /// Mutation: give the skipped file the not-held text in `read_by_hex`.
     #[test]
     fn a_hex_id_of_a_document_the_index_skips_is_refused_as_not_indexed() {
         let (_tmp, root) = opted_in(&[
@@ -2979,8 +3035,12 @@ mod tests {
             assert_eq!(
                 read_refusal(&ctx, &fresh, &id),
                 format!(
-                    "`id`: the document with id `{id}` is not in this checkout's derived index: {}",
-                    HEX_FILE_NOT_INDEXED_WHERE_INSTEAD
+                    "`id`: the document with id `{id}` {HEX_NOT_IN_INDEX}: {}",
+                    if rel.starts_with("contrib/") {
+                        outside_key_space_where_instead()
+                    } else {
+                        HEX_SKIPPED_WHERE_INSTEAD.to_string()
+                    }
                 ),
                 "{rel}"
             );

@@ -253,7 +253,8 @@ or as `entry_defined_twice` at two. `create`, `update`, `move`, `delete`, `augme
 `append_entry`, `event_create`, `link` and `rekey_prefix` in a checkout that has not opted in
 are refused, with the line to commit;
 so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
-holds, which is named by its key or its path instead. A `create` writes the session's own
+holds, which is named instead by its key (a cite by its path); a file the key space keeps out
+has neither. A `create` writes the session's own
 checkout. A worktree write of an event, a link or a citation (an `append_entry` with `cites`)
 lands on the row at the worktree path (made when there is none) and changes no row of the main checkout. A worktree refuses
 `commit_refresh` and an entry-prefix claim, and in the main checkout

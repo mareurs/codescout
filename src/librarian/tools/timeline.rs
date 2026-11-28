@@ -30,7 +30,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         super::deser_error(e, "event_list", "doc(action=\"event_list\") requires 'id'", "e.g. doc(action=\"event_list\", id=\"<key>\"). Add kinds=[...] to filter, or since/until (ms epoch) to bound the window.")
     })?;
     // E4b2-R3: over the checkout's derived index the events are the sections of the document's file
-    // (E4b2-R4); otherwise the old catalog's rows, by the id as given or as `with_subject` resolved it.
+    // (E4b2-R4); otherwise the old catalog's rows, by the id as given (a context that does not read the derived index).
     let (kinds, since, until, limit) = (a.kinds.clone(), a.since, a.until, a.limit);
     let read = with_subject(ctx, &a.artifact_id, move |fresh, target, _ids| {
         derived_page(

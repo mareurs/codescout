@@ -688,7 +688,7 @@ async fn a_source_only_the_old_catalog_holds_is_refused() {
 
     assert!(msg.starts_with("`src_id`: "), "{msg}");
     assert!(
-        msg.contains(crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD)
+        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
             && !msg.contains("workspace="),
         "the not-indexed remedy, with no workspace= remedy: {msg}"
     );
@@ -712,7 +712,7 @@ async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refus
 
     assert!(msg.starts_with("`dst_id`: "), "{msg}");
     assert!(
-        msg.contains(crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD)
+        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
             && !msg.contains("workspace="),
         "the not-indexed remedy, with no workspace= remedy: {msg}"
     );

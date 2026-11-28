@@ -34,7 +34,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // E4b2-R3: over the checkout's derived index the walk follows the edge table of the document
     // `id` names (E4b2-R12), through one open index; otherwise the old catalog's links, by the id
-    // as given or as `with_subject` resolved it.
+    // as given (a context that does not read the derived index).
     let (depth, rels, include_events) = (a.depth, a.rels.clone(), a.include_events);
     let read = with_subject(ctx, &a.id, move |fresh, target, ids| {
         derived_graph(

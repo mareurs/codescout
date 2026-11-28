@@ -530,7 +530,7 @@ async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
 
     assert!(msg.contains("event.also_mutates[0]"), "{msg}");
     assert!(
-        msg.contains(crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD)
+        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
             && !msg.contains("workspace="),
         "the not-indexed remedy, with no workspace= remedy: {msg}"
     );
@@ -1201,7 +1201,7 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused_in_each_field() {
         let msg = refusal(event(&ctx, id, ev).await);
         assert!(msg.starts_with(lead), "{msg}");
         assert!(
-            msg.contains(crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD)
+            msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
                 && !msg.contains("workspace="),
             "the not-indexed remedy, with no workspace= remedy: {msg}"
         );

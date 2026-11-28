@@ -320,8 +320,9 @@ pub(crate) fn another_repository_refusal(qualifier: &RepoName, key: &Key) -> any
     ))
 }
 
-/// The refusal of a key whose only holders lie outside the key space, shared like
-/// [`another_repository_refusal`].
+/// The old path's refusal of a key whose only holders lie outside the key space; the derived path
+/// has its own text (`doc_ref::outside_key_space_where_instead`), because there a 16-hex id of the
+/// file is refused too.
 pub(crate) fn outside_key_space_refusal(key: &Key) -> anyhow::Error {
     neutral_refusal(format!(
         "the key `{key}` belongs to a document that lies outside the key space \

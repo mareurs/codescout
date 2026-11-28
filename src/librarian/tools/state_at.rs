@@ -204,7 +204,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // E4b2-R3: over the checkout's derived index the state is read from the document's blob at the
     // cutoff commit (E4b2-R6 to R8); otherwise the old catalog's events are replayed, by the id as
-    // given or as `with_subject` resolved it.
+    // given (a context that does not read the derived index).
     let (given, commit, timestamp) = (a.artifact_id.clone(), a.commit.clone(), a.timestamp);
     let read = with_subject(ctx, &a.artifact_id, move |fresh, target, ids| {
         let spec = match (commit.as_deref(), timestamp) {

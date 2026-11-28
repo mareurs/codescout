@@ -130,10 +130,11 @@ pub(crate) fn name_answer(
 ///
 /// - a document of the index resolves to its [`WriteTarget`] once its file is a regular file on
 ///   disk, with or without a key;
-/// - a hex id that the index does not hold (a row outside this checkout, or a file the key space
-///   keeps out of the index) is refused naming the field and saying to name the document by its
-///   key (E7c-1, R2); a row naming a link or a file that is not UTF-8 inside this checkout is
-///   refused for that reason;
+/// - a hex id that the index does not hold is refused, led by the field, with the text of its case
+///   ([`resolve_for_read`]): a row under neither root, or no row, says to repeat the call in the
+///   checkout that holds it (the call's own document) or that the call cannot name it (any other
+///   field); a file the key space keeps out, a link or a file that is not UTF-8 says the index
+///   holds no document for it;
 /// - a key that names no document of the checkout, several, or a document the working tree
 ///   deleted is refused naming the cause.
 ///
@@ -185,9 +186,7 @@ pub(crate) fn resolve_in(
     let resolution = resolve_for_read(ctx, project, fresh, field, text)
         .map_err(|e| name_a_deleted_document(field, &input, fresh, e))
         .map_err(|e| match &input {
-            Input::Hex(id) => refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, id)
-                .err()
-                .unwrap_or_else(|| a_field_that_is_not_the_subject_cannot_name_it(field, id, e)),
+            Input::Hex(id) => a_field_that_is_not_the_subject_cannot_name_it(field, id, e),
             Input::Document(_) => e,
         })?;
     let ReadResolution::Checkout(target) = resolution;
@@ -387,48 +386,6 @@ fn refuse_unless_regular_file(field: &str, rel_path: &str, abs_path: &Path) -> R
             format!("the file `{rel_path}` cannot be inspected ({:?})", e.kind()),
         )),
     }
-}
-
-/// A hex id the read resolver refused as not indexed names, to a write, why when its row names a
-/// file inside this checkout that the index keeps out for a reason other than the key space (a
-/// link, a file that is not UTF-8): the more specific reason replaces the resolver's refusal.
-fn refuse_a_file_the_index_cannot_hold(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    fresh: &Fresh,
-    field: &str,
-    id: &str,
-) -> Result<()> {
-    let stored = {
-        let cat = ctx.catalog.lock();
-        artifact::get(&cat, id)?.map(|row| row.abs_path)
-    };
-    let Some(abs_path) = stored else {
-        return Ok(());
-    };
-    let inside = abs_path.to_str().and_then(|abs_path| {
-        std::iter::once(project.git_root.as_path())
-            .chain(project.main_root.as_deref())
-            .find_map(|root| match scope_of(root, abs_path) {
-                Scope::Inside(rel) => Some(rel),
-                Scope::OtherRoot | Scope::Worktree => None,
-            })
-    });
-    let Some(rel_path) = inside else {
-        return Ok(());
-    };
-    if query::is_skipped(&fresh.conn, &rel_path)?
-        && !query::is_outside_key_space(&fresh.conn, &rel_path)?
-    {
-        return Err(refused(
-            field,
-            format!(
-                "the document with id `{id}` is a link or a file that is not UTF-8 text, which \
-                 the derived index of this checkout does not hold, so this call cannot name it"
-            ),
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -649,8 +606,9 @@ mod tests {
 
     /// R2 (E7c-1): a 16-hex id that only the old catalog holds (a row of another member's
     /// document, a file the key space keeps out) is refused like a key the index does not hold:
-    /// the index is the one store a write resolves over. The refusal is led by the field and says
-    /// to name the document by its key. A document of the index still resolves.
+    /// the index is the one store a write resolves over. The refusal is led by the field: the
+    /// outside row gets the not-held remedy (`workspace=` and `--project`), the key-space file the
+    /// outside-the-key-space text. A document of the index still resolves.
     #[tokio::test]
     async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
         let (_tmp, root) = opted_in(&[
@@ -680,7 +638,7 @@ mod tests {
             let expected = if text == "0123456789abcdef" {
                 crate::librarian::tools::doc_ref::hex_not_held_where_instead()
             } else {
-                crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string()
+                crate::librarian::tools::doc_ref::outside_key_space_where_instead()
             };
             assert!(msg.contains(&expected), "{what}: {msg}");
             assert!(

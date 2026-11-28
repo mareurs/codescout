@@ -483,10 +483,9 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
 }
 /// In a worktree session that has forked a main document (a worktree row linked `worktree_of` to
 /// the main row), the main row's hex id reads the worktree's document by the worktree row's id
-/// (E4a-R8), and the answer carries no `overlay_hint`. The document is keyless, so the head shows
-/// the subject's id (E4c2-R3 (a)).
+/// (E4a-R8). The document is keyless, so the head shows the subject's id (E4c2-R3 (a)).
 #[tokio::test]
-async fn a_forked_main_id_reads_the_worktree_row_without_an_overlay_hint() {
+async fn a_forked_main_id_reads_the_worktree_row() {
     use crate::librarian::tools::worktree::LINEAGE_REL;
 
     let (_tmp, main, wt, project) = linked_worktree(&[("docs/Plan_Doc.md", PLAN)]);
@@ -513,7 +512,6 @@ async fn a_forked_main_id_reads_the_worktree_row_without_an_overlay_hint() {
     let v = got(&ctx, json!({"id": main_id})).await;
     assert_eq!(v["id"], json!(shadow_id), "{v}");
     assert_eq!(v["title"], "Plan A");
-    assert!(v.get("overlay_hint").is_none(), "{v}");
 }
 
 #[tokio::test]

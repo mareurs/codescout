@@ -786,7 +786,7 @@ mod tests {
 
         let msg = format!("{err:#}");
         assert!(
-            msg.contains(crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD)
+            msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
                 && !msg.contains("workspace="),
             "the not-indexed remedy, with no workspace= remedy: {msg}"
         );
