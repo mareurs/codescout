@@ -25,7 +25,7 @@ use crate::librarian::lifecycle::collection::{
 use crate::librarian::lifecycle::entry::{class_of, revisit_due};
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
 use crate::librarian::lifecycle::log::LogEvent;
-use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values};
+use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values, EntryTimes};
 use crate::librarian::lifecycle::timeline::{anchor_reasons, load::hash_in_worktree};
 use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
@@ -481,6 +481,7 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                     ranking,
                     fields,
                     &row.node.meta.status,
+                    &EntryTimes::of_meta(&row.node.meta),
                     &row.node.meta.fields,
                 ),
             )

@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::collection::LoadedCollection;
 use super::entry::revisit_due;
-use super::ranking::{hint, rank_key, rank_values, RankKey};
+use super::ranking::{hint, rank_key, rank_values, EntryTimes, RankKey};
 use super::schema::{FieldType, Ranking, StatusClass};
 use super::table::{self, cell, EntryRow};
 use crate::librarian::identity::key::Key;
@@ -207,7 +207,13 @@ pub fn hot_view(
     let mut keyed: Vec<(u8, RankKey, HotEntry)> = hot
         .into_iter()
         .map(|(g, e)| {
-            let k = rank_key(ranking, fields, &e.row.status, &e.row.fields);
+            let k = rank_key(
+                ranking,
+                fields,
+                &e.row.status,
+                &EntryTimes::of_row(&e.row),
+                &e.row.fields,
+            );
             (g, k, e)
         })
         .collect();
@@ -923,6 +929,54 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and th
         let v = view(&ranked_readme("hot_cap: 2\n"), &entries);
         assert_eq!(keys(&v), ["a-high", "b-medium"]);
         assert_eq!(v.hidden, 2);
+    }
+
+    #[test]
+    fn the_hot_view_orders_by_a_time_term_and_keeps_revisit_due_first() {
+        let rank = |terms: &str| readme(&format!("rank: [{terms}]\n"));
+        let entries = [
+            ("a", entry("open", "2026-01-01", "2026-10-30", "")),
+            ("b", entry("open", "2026-03-01", "2026-10-01", "")),
+            (
+                "c",
+                entry(
+                    "waiting",
+                    "2026-05-01",
+                    "2026-09-01",
+                    "revisit_by: 2026-11-01\n",
+                ),
+            ),
+            ("d", entry("open", "2026-02-01", "2026-10-20", "")),
+            (
+                "e",
+                entry(
+                    "waiting",
+                    "2026-04-01",
+                    "2026-09-02",
+                    "revisit_by: 2026-11-05\n",
+                ),
+            ),
+        ];
+        // No term: the revisit-due group, then `status_since` newest first.
+        assert_eq!(
+            keys(&view(&readme(""), &entries)),
+            ["e", "c", "a", "d", "b"]
+        );
+        // `-created` reorders inside each group; the due group stays first.
+        assert_eq!(
+            keys(&view(&rank("-created"), &entries)),
+            ["c", "e", "b", "d", "a"]
+        );
+        // `-revisit_by`: the later due date first; entries with none are missing, last in the
+        // open group and ordered by the tie-break.
+        assert_eq!(
+            keys(&view(&rank("-revisit_by"), &entries)),
+            ["e", "c", "a", "d", "b"]
+        );
+        assert_eq!(
+            keys(&view(&rank("revisit_by"), &entries)),
+            ["c", "e", "a", "d", "b"]
+        );
     }
 
     #[test]

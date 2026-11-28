@@ -71,7 +71,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "list",
         usage: "codescout box <key> list [--status S] [--all] [--tag T]",
-        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
+        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them (`rank` lists enum, number or date fields and created, status_since, revisit_by, closed; a `-` prefix puts the newest or largest first; a missing value sorts last); --tag T keeps the entries that carry the tag T in their frontmatter `tags`; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
     },
     CoreVerb {
         name: "now",

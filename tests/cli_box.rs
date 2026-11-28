@@ -233,6 +233,42 @@ fn list_and_find_filter_on_a_tag_through_the_binary() {
     );
 }
 
+#[test]
+fn list_orders_by_a_status_since_term_newest_first() {
+    let fx = fixture();
+    let dir = fx.root.join("docs/boxes/l/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nrank: [-status_since]\n---\nBody.\n",
+    )
+    .unwrap();
+    // `created` runs against `status_since`, so the default newest-created order differs.
+    for (name, created, since) in [
+        ("2026-11-10-a", "2026-11-10", "2026-11-01"),
+        ("2026-11-09-b", "2026-11-09", "2026-11-12"),
+        ("2026-11-08-c", "2026-11-08", "2026-11-05"),
+    ] {
+        std::fs::write(
+            dir.join(format!("{name}.md")),
+            format!("---\nentry_kind: f\ntitle: T{name}\nstatus: open\nstatus_since: {since}\ncreated: {created}\n---\n"),
+        )
+        .unwrap();
+    }
+    let out = boxed(&fx, &["l", "list"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let pos = |k: &str| {
+        stdout
+            .find(k)
+            .unwrap_or_else(|| panic!("{k} missing: {stdout}"))
+    };
+    assert!(
+        pos("2026-11-09-b") < pos("2026-11-08-c") && pos("2026-11-08-c") < pos("2026-11-10-a"),
+        "{stdout}"
+    );
+}
+
 // ---- running a verb ---------------------------------------------------------------------------
 
 const LEDGER: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
