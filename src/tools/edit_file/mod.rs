@@ -566,7 +566,8 @@ impl Tool for EditFile {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
-        let input = super::maybe_replay_ack(ctx, input, "edit_file").await?;
+        let mut input = super::maybe_replay_ack(ctx, input, "edit_file").await?;
+        repair_collapsed_edit_separators(&mut input);
         let path = super::require_str_param_or_hint(
             &input,
             "path",
@@ -896,6 +897,34 @@ fn read_edit_target(resolved: &std::path::Path, display_path: &str) -> anyhow::R
         crate::util::librarian_guard::Access::Write,
     )?;
     Ok(content)
+}
+
+/// Read an `edits` string whose key separators collapsed: every `": "` after `old_string` or
+/// `new_string` arrived as `>`, as in `[{"new_string">text", "old_string">x"}]`.
+///
+/// 23 of the 37 field refusals of `edits` (2026-11-09 to 2026-11-28, 26 sessions) had exactly this
+/// damage and nothing else. The values are intact, so the string has one correct reading, and the
+/// call runs, as for `limit` and `offset` (ADR "A tool repairs an input with one correct reading").
+/// Only a string that does not parse is touched, and only a result that parses to an array of
+/// objects replaces it; any other damage stays refused by [`unreadable_edits`]. The repair is
+/// silent for now: the correction notes of `edit_file` are keyed by parameter name.
+/// docs/boxes/quality/frictions/2026-11-28-edit-file-edits-arrives-as-a-string-whose-first-key-lost-its.md
+fn repair_collapsed_edit_separators(input: &mut Value) {
+    let Some(given) = input.get("edits").and_then(Value::as_str) else {
+        return;
+    };
+    if serde_json::from_str::<Value>(given).is_ok() {
+        return;
+    }
+    let mut fixed = given.to_string();
+    for key in ["old_string", "new_string"] {
+        fixed = fixed.replace(&format!("\"{key}\">"), &format!("\"{key}\": \""));
+    }
+    if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&fixed) {
+        if !items.is_empty() && items.iter().all(Value::is_object) {
+            input["edits"] = Value::Array(items);
+        }
+    }
 }
 
 /// The refusal for an `edits` value that was sent but cannot be read as an array.

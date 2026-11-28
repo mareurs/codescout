@@ -6199,6 +6199,74 @@ async fn an_unparseable_edits_string_is_refused_by_naming_edits() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep\n");
 }
 
+/// 23 of the 37 field refusals of `edits` (2026-11-09 to 2026-11-28) are one damage: every
+/// `": "` after `old_string` or `new_string` arrived as `>`. The text is intact, so the string has
+/// one correct reading. The call runs, as for `limit` and `offset`.
+#[tokio::test]
+async fn an_edits_string_whose_keys_lost_their_colon_is_read_and_applied() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("c.txt");
+    std::fs::write(&path, "alpha\nbeta\n").unwrap();
+
+    let damaged =
+        r#"[{"old_string">alpha", "new_string">ALPHA"}, {"old_string">beta", "new_string">BETA"}]"#;
+    EditFile
+        .call(
+            json!({"path": path.to_str().unwrap(), "edits": damaged}),
+            &ctx,
+        )
+        .await
+        .expect("a string with one correct reading must run");
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ALPHA\nBETA\n");
+}
+
+/// The repair is a fallback for a string that does not parse. A valid string, and a native
+/// array, that contain the damaged-looking text as CONTENT must reach the file untouched.
+#[tokio::test]
+async fn a_valid_edits_array_that_contains_the_damaged_text_is_not_repaired() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("v.txt");
+    std::fs::write(&path, "x\n").unwrap();
+    let literal = r#"["old_string">"#;
+
+    EditFile
+        .call(
+            json!({"path": path.to_str().unwrap(),
+                   "edits": json!([{"old_string": "x", "new_string": literal}]).to_string()}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("{literal}\n")
+    );
+}
+
+/// A damaged string that is still unreadable after the repair stays refused, names `edits`,
+/// and leaves the file alone: the repair never guesses past the one reading.
+#[tokio::test]
+async fn a_damaged_edits_string_that_stays_unreadable_is_refused_and_changes_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("u.txt");
+    std::fs::write(&path, "keep\n").unwrap();
+
+    // Cut off inside the second value: no reading can close it.
+    let cut = r#"[{"old_string">keep", "new_string">KEEP"}, {"old_string">ke"#;
+    let err = EditFile
+        .call(json!({"path": path.to_str().unwrap(), "edits": cut}), &ctx)
+        .await
+        .expect_err("a truncated batch must not run");
+
+    assert!(
+        format!("{err:#}").contains("edits could not be read"),
+        "got: {err:#}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep\n");
+}
+
 /// A batch miss used to say only `edit[i]: old_string not found` and `Batch aborted`, so the
 /// caller resent the whole batch with changed text. The single-edit path already names the
 /// file and the nearest content; the batch path must say the same, keyed by edit index.
