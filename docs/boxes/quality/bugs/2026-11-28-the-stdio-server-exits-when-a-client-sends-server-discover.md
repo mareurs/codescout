@@ -3,11 +3,13 @@ kind: entry
 status: landed
 title: The stdio server exits when a client sends server/discover before initialize
 anchors:
-- src/server.rs#reject_pre_init_discovery sha256:1f3ce90c44671e4a3c88d08d8a1d667bea35385a7fe01baef17ed95fcf6b8fda
+- src/server.rs#guard_stdio sha256:eab0893fc536379ea5406277d941df8faacbd15f4730c33401cef92a8211becf
+- src/server.rs#classify_line sha256:2f769b990bd7469969ff70efb24acea13aec15f3b6f69b5c69dfc1a71b203a91
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 landed created codescout:dd0aca48-fb0c-489c-89b8-42399b67f3c0'
+- '2026-11-28 landed confirmed codescout:dd0aca48-fb0c-489c-89b8-42399b67f3c0'
 status_since: 2026-11-28
 ---
 
@@ -27,10 +29,22 @@ rmcp logs `expect initialized request, but received ... server/discover`. The pr
 Built binary, one connection, after the fix: `server/discover` got `{"jsonrpc":"2.0","id":"server-discover-probe-1","error":{"code":-32601,"message":"Method not found"}}`. Then `initialize` and `ping` both succeeded. MCP 2025-11-25 lifecycle does not define `server/discover`; JSON-RPC 2.0 defines `-32601` for a missing method and requires the request id in the error.
 
 ## Fix
-Commit `6674d0391` (experiments), patch-id `47783c33925e`. `reject_pre_init_discovery` in `src/server.rs` reads stdin lines before rmcp, replies `-32601` with the request id to each `server/discover` request, gives a notification no reply, and passes the first other line to rmcp unchanged.
+
+Two commits on `experiments`:
+
+- `6674d0391` (patch-id `47783c33925e`) answers a pre-initialize `server/discover` request with `-32601`.
+- `7b9c5948e` (patch-id `4a049ace430c`) replaces it with `guard_stdio` and `classify_line` in `src/server.rs`. The guard sits between stdin and rmcp for the whole session. A line that is not JSON gets `-32700` with id `null`. JSON that is not a message gets `-32600`. `server/discover` gets `-32601` with the request id, and its notification form is dropped. Every other line goes to rmcp unchanged. One writer task owns stdout, so a reply never lands inside an rmcp message. The normal exit path waits up to 2 seconds for the writer.
 
 ## Tests added
-`src/server.rs` `mod pre_init_discovery_tests`: six tests (string and numeric id, repeated probes, notification, other first lines, end of input).
+
+`src/server.rs` `mod stdio_guard_tests`: 13 tests. Eight cover `classify_line` (parse error, invalid request, id handling, `server/discover`, forwarding). Five cover `guard_stdio` with in-memory pipes (probe before `initialize`, a bad line between good lines, output ordering, end of input, a 200 000-byte message). The real binary was also probed before and after the fix: before the fix a bad line before or after `initialize` ended the session, with no `ping` reply; after it, each case gets its error and `ping` still works.
 
 ## Resume
-Verify with a real Copilot CLI run against a rebuilt binary (`cargo rb`, then `/mcp`), then set `fixed` with `codescout box bugs provenance`. Not established: what the server does with a malformed JSON line before or after `initialize` (the spec asks for `-32700` or `-32600` with a null id).
+
+Verify with a real Copilot CLI run against a rebuilt binary (`cargo rb`, then `/mcp`), then set `fixed` with `codescout box bugs provenance`.
+
+Not fixed here: a `tools/call` with valid JSON but bad params gets `-32601` with the message `tools/call` from rmcp, not `-32602`. The connection stays open. The guard cannot see this case.
+
+The same discovery failure is reported from a Windows host in `docs/issues/2026-11-28-stdio-server-exits-on-pre-initialize-server-discover-copilot-cli-host.md` on branch `bug/copilot-cli-handshake-and-migration-frictions`. That file is still `open`. Its owner should close it against this entry.
+
+Gate on `6674d0391` and `7b9c5948e`: fmt and clippy green. Red in tests that this change does not touch: `test_the_template_names_the_four_evidence_labels`, `every_sidecar_prompt_append_entry_call_is_one_the_code_accepts`, `every_taxonomy_append_entry_recipe_is_one_the_code_accepts`, `session_log_template_citations_never_bind_to_a_foreign_repos_namesakes`. They read other sessions' docs files; I attributed them by reading, not by a clean `HEAD` run.
