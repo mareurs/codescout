@@ -109,6 +109,13 @@ pub enum FieldType {
     Scalar,
     Enum(Vec<String>),
     List,
+    /// A key of an entry in another collection: `to` names it, `status`
+    /// (when set) limits the target's statuses, `many` makes the value a list.
+    Ref {
+        to: String,
+        status: Option<Vec<String>>,
+        many: bool,
+    },
 }
 
 impl std::fmt::Display for FieldType {
@@ -126,6 +133,13 @@ impl std::fmt::Display for FieldType {
                 Ok(())
             }
             FieldType::List => f.write_str("list of scalars"),
+            FieldType::Ref { to, status, .. } => {
+                write!(f, "ref to {to}")?;
+                if let Some(s) = status {
+                    write!(f, " in {}", s.join(", "))?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -576,13 +590,46 @@ fn parse_fields(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> BTreeMap<Strin
                     }
                 }
             },
+            Some("ref") => {
+                let before = errs.len();
+                let to = match spec.get("to").and_then(Value::as_str).map(str::trim) {
+                    Some(t) if !t.is_empty() => Some(t.to_string()),
+                    _ => {
+                        errs.push(malformed(
+                            KEY_FIELDS,
+                            format!("ref field {name:?} needs `to`, a collection name"),
+                        ));
+                        None
+                    }
+                };
+                let status = match spec.get("status") {
+                    None => None,
+                    Some(s) => {
+                        let what = format!("`status` of {name:?}");
+                        string_list(s, KEY_FIELDS, &what, errs)
+                    }
+                };
+                let many = match spec.get("many") {
+                    None => false,
+                    Some(m) => m.as_bool().unwrap_or_else(|| {
+                        errs.push(malformed(
+                            KEY_FIELDS,
+                            format!("`many` of {name:?} must be true or false"),
+                        ));
+                        false
+                    }),
+                };
+                if let (Some(to), true) = (to, errs.len() == before) {
+                    out.insert(name.clone(), FieldType::Ref { to, status, many });
+                }
+            }
             Some(other) => errs.push(malformed(
                 KEY_FIELDS,
-                format!("field {name:?} has unknown type {other:?} (scalar, enum or list)"),
+                format!("field {name:?} has unknown type {other:?} (scalar, enum, list or ref)"),
             )),
             None => errs.push(malformed(
                 KEY_FIELDS,
-                format!("field {name:?} needs a `type` (scalar, enum or list)"),
+                format!("field {name:?} needs a `type` (scalar, enum, list or ref)"),
             )),
         }
     }
@@ -1120,6 +1167,63 @@ mod tests {
         assert_eq!(s.fields.get("covers"), Some(&FieldType::List));
         assert_eq!(s.review_every_days, Some(30));
     }
+
+    fn ref_yaml(field: &str) -> String {
+        format!("title: Frictions\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\nfields:\n  case_set: {field}\n")
+    }
+
+    #[test]
+    fn a_ref_field_parses_with_to_status_and_many() {
+        let s = parse_schema(&fm(&ref_yaml(
+            "{type: ref, to: live-cases, status: [labelled], many: true}",
+        )))
+        .unwrap();
+        assert_eq!(
+            s.fields.get("case_set"),
+            Some(&FieldType::Ref {
+                to: "live-cases".into(),
+                status: Some(vec!["labelled".into()]),
+                many: true
+            })
+        );
+        let s = parse_schema(&fm(&ref_yaml("{type: ref, to: live-cases}"))).unwrap();
+        let ty = s.fields.get("case_set").unwrap();
+        assert_eq!(
+            ty,
+            &FieldType::Ref {
+                to: "live-cases".into(),
+                status: None,
+                many: false
+            }
+        );
+        assert_eq!(ty.to_string(), "ref to live-cases");
+        let s = parse_schema(&fm(&ref_yaml(
+            "{type: ref, to: live-cases, status: [a, b]}",
+        )))
+        .unwrap();
+        assert_eq!(
+            s.fields.get("case_set").unwrap().to_string(),
+            "ref to live-cases in a, b"
+        );
+    }
+
+    #[test]
+    fn a_ref_field_needs_to_and_refuses_an_empty_status_a_non_list_status_and_a_non_boolean_many() {
+        for bad in [
+            "{type: ref}",
+            "{type: ref, to: ''}",
+            "{type: ref, to: [x]}",
+            "{type: ref, to: c, status: []}",
+            "{type: ref, to: c, status: open}",
+            "{type: ref, to: c, many: yes-please}",
+            "{type: ref, to: c, many: 1}",
+        ] {
+            let errs = parse_schema(&fm(&ref_yaml(bad))).unwrap_err();
+            assert_eq!(errs.len(), 1, "{bad}: {errs:?}");
+            assert!(errs[0].to_string().contains("case_set"), "{bad}: {errs:?}");
+        }
+    }
+
     #[test]
     fn a_status_class_word_parses_back_to_its_class() {
         for class in [

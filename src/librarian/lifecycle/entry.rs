@@ -339,6 +339,10 @@ fn fits(ty: &FieldType, v: &Value) -> bool {
         FieldType::Scalar => is_scalar(v),
         FieldType::Enum(values) => v.as_str().is_some_and(|s| values.iter().any(|x| x == s)),
         FieldType::List => v.as_array().is_some_and(|a| a.iter().all(is_scalar)),
+        FieldType::Ref { many: false, .. } => v.is_string(),
+        FieldType::Ref { many: true, .. } => {
+            v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
+        }
     }
 }
 
@@ -775,6 +779,27 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn a_ref_value_is_a_string_and_a_many_ref_a_list_of_strings() {
+        let one = FieldType::Ref {
+            to: "c".into(),
+            status: None,
+            many: false,
+        };
+        let many = FieldType::Ref {
+            to: "c".into(),
+            status: None,
+            many: true,
+        };
+        assert!(fits(&one, &serde_json::json!("k")));
+        assert!(!fits(&one, &serde_json::json!(3)));
+        assert!(!fits(&one, &serde_json::json!(["k"])));
+        assert!(fits(&many, &serde_json::json!(["a", "b"])));
+        assert!(fits(&many, &serde_json::json!([])));
+        assert!(!fits(&many, &serde_json::json!("k")));
+        assert!(!fits(&many, &serde_json::json!(["a", 2])));
     }
 
     #[test]
