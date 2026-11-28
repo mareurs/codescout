@@ -861,6 +861,81 @@ async fn a_deterministic_error_on_a_later_attempt_keeps_the_partial_answer() {
     assert!(elapsed < SLACK, "{elapsed:?}");
     assert!(fx.client.references_warmup_done());
 }
+
+/// (k) A first attempt that times out on the server (`LspClient::request_with_timeout`) names the
+/// cold window and the grep / call_graph fallback, instead of the generic "retry in a moment".
+#[tokio::test]
+async fn a_first_attempt_timeout_offers_the_grep_and_call_graph_fallback() {
+    let fx = fixture_scripted(true, |_, _| {
+        vec![Err(
+            "LSP request timed out after 30s: textDocument/references".to_string(),
+        )]
+    })
+    .await;
+
+    let err = References
+        .call_with_settle(
+            json!({ "symbol": "helper", "path": "src/lib.rs" }),
+            &fx.ctx,
+            Duration::from_secs(30),
+            POLL,
+        )
+        .await
+        .expect_err("a timed-out first attempt is an error");
+
+    let rec = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .unwrap_or_else(|| panic!("a recoverable error, got: {err}"));
+    assert!(
+        rec.message
+            .contains("LSP request timed out after 30s: textDocument/references"),
+        "{}",
+        rec.message
+    );
+    let hint = rec.hint().unwrap_or_default();
+    assert!(hint.contains("indexing"), "{hint}");
+    assert!(
+        hint.contains("grep(pattern=\"helper\", whole_word=true)"),
+        "{hint}"
+    );
+    assert!(hint.contains("call_graph(direction=\"callers\")"), "{hint}");
+}
+
+/// (l) Past the cold-start window a timeout is not blamed on indexing; the fallback stays.
+#[tokio::test]
+async fn a_first_attempt_timeout_on_a_warm_client_does_not_blame_indexing() {
+    let fx = fixture_with(
+        true,
+        |_, _| {
+            vec![Err(
+                "LSP request timed out after 30s: textDocument/references".to_string(),
+            )]
+        },
+        |m| m.with_cold_start_window(false),
+    )
+    .await;
+
+    let err = References
+        .call_with_settle(
+            json!({ "symbol": "helper", "path": "src/lib.rs" }),
+            &fx.ctx,
+            Duration::from_secs(30),
+            POLL,
+        )
+        .await
+        .expect_err("a timed-out first attempt is an error");
+
+    let rec = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .unwrap_or_else(|| panic!("a recoverable error, got: {err}"));
+    let hint = rec.hint().unwrap_or_default();
+    assert!(!hint.contains("indexing"), "{hint}");
+    assert!(
+        hint.contains("grep(pattern=\"helper\", whole_word=true)"),
+        "{hint}"
+    );
+}
+
 /// A repository with a linked worktree, as `git worktree add .worktrees/feat` leaves it: `helper` is
 /// declared in `src/lib.rs` of the main checkout AND in `.worktrees/feat/src/lib.rs`. The language
 /// server knows the symbol in the worktree file and answers `references` with its declaration only.

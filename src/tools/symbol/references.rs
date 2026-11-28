@@ -457,6 +457,28 @@ fn is_transient_attempt_error(e: &anyhow::Error) -> bool {
     crate::lsp::client::is_retryable_lsp_error(e) || crate::fs::is_mux_disconnect(e)
 }
 
+/// The error `LspClient::request_with_timeout` returns when the server did not answer in time.
+fn is_server_timeout(e: &anyhow::Error) -> bool {
+    e.to_string().contains("LSP request timed out after")
+}
+
+/// A first-attempt server timeout as a `RecoverableError` that keeps its message and names the
+/// fallback: the server is still starting (`cold`) or busy, and grep / call_graph answer meanwhile.
+fn timeout_with_fallback(e: &anyhow::Error, ident: &str, cold: bool) -> anyhow::Error {
+    let state = if cold {
+        "The server is still starting or indexing"
+    } else {
+        "The server is busy"
+    };
+    crate::tools::RecoverableError::with_hint(
+        e.to_string(),
+        format!(
+            "{state}. Meanwhile use grep(pattern=\"{ident}\", whole_word=true) or call_graph(direction=\"callers\"), then retry."
+        ),
+    )
+    .into()
+}
+
 /// The `completeness_warning` that the server's answer and the text scan call for, or `None` when
 /// they raise none. With `waited_secs` set, the call has already waited that long for the server
 /// and the warming texts say so instead of telling the caller to re-run.
@@ -652,7 +674,17 @@ impl References {
 
         // Only a client that has not yet spent its wait can make this call wait.
         let pending = !client.references_warmup_done();
-        let (line, col, raw) = run_flow().await?;
+        let (line, col, raw) = match run_flow().await {
+            Ok(flow) => flow,
+            Err(e) if is_server_timeout(&e) => {
+                return Err(timeout_with_fallback(
+                    &e,
+                    ident,
+                    used_now().0.cold_start_window_open(),
+                ));
+            }
+            Err(e) => return Err(e),
+        };
         timer.record(&*ctx.lsp, raw_lang, &root).await;
         let mut cur = evaluate_attempt(&env, line, col, raw, &*used_now().0, pending);
 
