@@ -240,7 +240,8 @@ pub fn refuse_zero_bound(input: &serde_json::Value, name: &str) -> anyhow::Resul
     Ok(())
 }
 
-/// Normalize native-`Read`-style `offset`/`limit` into `start_line`/`end_line`.
+/// Normalize native-`Read`-style `offset`/`limit` into `start_line`/`end_line`, and read an
+/// `end_line` that has no `start_line` as "from the start".
 ///
 /// Claude Code's built-in `Read` takes `(offset, limit)` as a 1-indexed start line
 /// plus a line count, and models reach for that signature out of habit. Mapping it
@@ -252,6 +253,12 @@ pub fn refuse_zero_bound(input: &serde_json::Value, name: &str) -> anyhow::Resul
 /// left untouched. `offset` maps to `start_line` (1-indexed); `limit` maps to a line
 /// count so `end_line = offset + limit - 1`. With only `limit`, `offset` defaults to
 /// line 1, preserving the prior "first N lines" behavior.
+///
+/// One shape of that rule is repaired instead: an `end_line` with no `start_line` key (or a
+/// `null` one) has one reading, lines `offset..=end_line` with `offset` defaulting to 1, the
+/// same reading `limit` alone has. A `start_line` that is present but not a non-negative
+/// integer (`-1`) is NOT that shape: the key is there, it is left as sent, and the validators
+/// of `read_file` refuse it (`end_line provided without start_line`).
 ///
 /// Lives here rather than in `read_file` because it is parameter normalisation, not a read
 /// concern. It was private to `read_file` until 2026-09-02, when `read_markdown` -- the tool
@@ -265,6 +272,16 @@ pub fn refuse_zero_bound(input: &serde_json::Value, name: &str) -> anyhow::Resul
 /// `offset`/`limit` reaches it as neither and falls through to the default heading map.
 /// docs/issues/archive/2026-09-02-read-markdown-silently-ignores-offset-and-limit.md
 pub fn normalize_line_nav_aliases(input: &mut serde_json::Value) {
+    let start_key_unset = input
+        .get("start_line")
+        .is_none_or(serde_json::Value::is_null);
+    if start_key_unset && optional_u64_param(input, "end_line").is_some() {
+        let start = optional_u64_param(input, "offset").unwrap_or(1);
+        if let Some(obj) = input.as_object_mut() {
+            obj.insert("start_line".to_string(), serde_json::json!(start));
+        }
+        return;
+    }
     if optional_u64_param(input, "start_line").is_some()
         || optional_u64_param(input, "end_line").is_some()
     {

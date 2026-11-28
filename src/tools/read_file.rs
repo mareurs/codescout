@@ -42,7 +42,7 @@ impl Tool for ReadFile {
             "properties": {
                 "path": { "type": "string", "description": "File path relative to project root" },
                 "start_line": { "type": "integer", "description": "First line (1-indexed). Without end_line: a 50-line window." },
-                "end_line": { "type": "integer", "description": "Last line (1-indexed, inclusive). Needs start_line." },
+                "end_line": { "type": "integer", "description": "Last line (1-indexed, inclusive). Alone: lines 1..end_line." },
                 "offset": { "type": "integer", "description": "Native-Read-style alias: 1-indexed start line (= start_line). Ignored when start_line/end_line are set." },
                 "limit": { "type": "integer", "description": "Native-Read-style alias: line count from offset (end_line = offset + limit - 1). offset defaults to line 1 if omitted." },
                 "heading": { "type": "string", "description": "Markdown only: return one section by heading (e.g. \"## Auth\")." },
@@ -846,12 +846,14 @@ impl<'a> ValueContinuation<'a> {
 }
 
 /// The line range a read of a buffer ref or of a `json_path`/`toml_key` value asked for, by the
-/// real-file rules: `end_line` without `start_line` is refused with the words
-/// `validate_read_nav_params` uses (not answered with the whole text as if it had not been
+/// real-file rules: `end_line` beside a `start_line` that reads as absent is refused with the
+/// words `validate_read_nav_params` uses (not answered with the whole text as if it had not been
 /// passed), `start_line` alone is a 50-line window, and a range that starts at 0 or ends before
-/// it starts is refused. A `start_line` that is not a non-negative integer reads as absent here
-/// exactly as it does on a real file, so `start_line=-1` with an end is refused by the same
-/// check. `None` when no range was passed.
+/// it starts is refused. `ReadFile::call` has already rewritten an `end_line` with no
+/// `start_line` key to start at line 1 (`normalize_line_nav_aliases`), so an end with no start
+/// reaches this function only when `start_line` is present and is not a non-negative integer:
+/// it reads as absent here exactly as it does on a real file, so `start_line=-1` with an end is
+/// refused by the same check. `None` when no range was passed.
 fn requested_line_range(start: Option<u64>, end: Option<u64>) -> Result<Option<(usize, usize)>> {
     if start.is_none() && end.is_some() {
         return Err(RecoverableError::with_hint(
@@ -1043,8 +1045,10 @@ fn line_hint(path: &str, field: Option<&str>) -> String {
 ///
 /// `start_line` alone is allowed — the caller defaults `end_line` to a 50-line
 /// window. The validation only rejects mutually-exclusive combinations (`json_path`
-/// with `toml_key`) and the (None, Some) shape (end_line without start_line is
-/// meaningless). A range beside `json_path` or `toml_key` is not one of them: it slices the
+/// with `toml_key`) and the (None, Some) shape. `ReadFile::call` no longer produces that shape
+/// from an end with no `start_line` key (`normalize_line_nav_aliases` starts it at line 1); it
+/// arises only from a `start_line` that is present but not a non-negative integer (`-1`). A
+/// range beside `json_path` or `toml_key` is not refused: it slices the
 /// extracted VALUE's own lines ([`value_of_a_file`]), as it does beside `json_path` on a
 /// `@tool_*` ref. It used to be refused here ("navigation parameters are mutually exclusive
 /// with start_line/end_line"), so a value over one page could only be browsed through a
@@ -5113,6 +5117,118 @@ mod tests {
         normalize_line_nav_aliases(&mut input);
         assert!(input.get("start_line").is_none());
         assert!(input.get("end_line").is_none());
+    }
+
+    #[test]
+    fn normalize_line_nav_aliases_end_line_alone_starts_at_line_one() {
+        // `end_line` with no `start_line` key has one reading: the first N lines, as `limit`
+        // alone already does.
+        let mut input = json!({ "path": "x", "end_line": 30 });
+        normalize_line_nav_aliases(&mut input);
+        assert_eq!(input["start_line"], json!(1));
+        assert_eq!(input["end_line"], json!(30));
+    }
+
+    #[test]
+    fn normalize_line_nav_aliases_leaves_an_end_beside_an_invalid_start_to_the_validator() {
+        // `start_line=-1` is present but reads as absent. A key that is there is not the "end
+        // only" shape, so it is not rewritten and the validator still refuses it.
+        let mut input = json!({ "path": "x", "start_line": -1, "end_line": 2 });
+        normalize_line_nav_aliases(&mut input);
+        assert_eq!(input["start_line"], json!(-1));
+        assert_eq!(input["end_line"], json!(2));
+    }
+
+    #[test]
+    fn normalize_line_nav_aliases_end_line_beside_offset_starts_at_the_offset() {
+        // `offset` is the native-Read start line. An end beside it must not be answered from line
+        // 1, which would drop the offset in silence.
+        let mut input = json!({ "path": "x", "offset": 10, "end_line": 20 });
+        normalize_line_nav_aliases(&mut input);
+        assert_eq!(input["start_line"], json!(10));
+        assert_eq!(input["end_line"], json!(20));
+    }
+
+    #[test]
+    fn normalize_line_nav_aliases_end_line_beside_a_null_start_line_starts_at_line_one() {
+        // A client that sends an unset parameter as `null` has sent no start line.
+        let mut input = json!({ "path": "x", "start_line": null, "end_line": 5 });
+        normalize_line_nav_aliases(&mut input);
+        assert_eq!(input["start_line"], json!(1));
+        assert_eq!(input["end_line"], json!(5));
+    }
+
+    #[tokio::test]
+    async fn read_file_end_line_alone_reads_from_line_one_on_a_real_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_file(dir.path(), "f.txt", "a\nb\nc").await;
+        let out = ReadFile
+            .call(json!({ "path": "f.txt", "end_line": 2 }), &ctx)
+            .await
+            .expect("end_line alone must read lines 1..=end_line");
+        assert_eq!(out["content"], json!("a\nb"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn read_file_end_line_alone_reads_from_line_one_on_a_buffer() {
+        let content: Vec<String> = (1..=300).map(|i| format!("line {i}")).collect();
+        let ctx = test_ctx().await;
+        let buf_id = ctx.output_buffer.store_tool("cmd", content.join("\n"));
+        let out = ReadFile
+            .call(json!({ "path": buf_id, "end_line": 3 }), &ctx)
+            .await
+            .expect("end_line alone must read lines 1..=end_line of a buffer");
+        assert_eq!(out["content"], json!("line 1\nline 2\nline 3"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn read_file_end_line_alone_slices_the_value_of_a_json_path() {
+        let ctx = test_ctx().await;
+        let t = ctx
+            .output_buffer
+            .store_tool("probe", json!({ "v": "a\nb\nc" }).to_string());
+        let out = ReadFile
+            .call(
+                json!({ "path": t, "json_path": "$.v", "end_line": 2 }),
+                &ctx,
+            )
+            .await
+            .expect("end_line alone must slice the value from its first line");
+        assert_eq!(out["content"], json!("a\nb"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn read_file_end_line_alone_on_markdown_is_a_line_range_not_the_heading_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_file(dir.path(), "notes.md", MD_FIXTURE).await;
+        let out = ReadFile
+            .call(json!({ "path": "notes.md", "end_line": 3 }), &ctx)
+            .await
+            .expect("end_line alone must read a markdown file's first lines");
+        let content = out["content"].as_str().unwrap();
+        assert_eq!(content.lines().count(), 3, "{content}");
+        assert!(
+            out.get("headings").is_none(),
+            "a line range must not return the heading map: {out}"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_file_end_line_beside_an_invalid_start_line_is_still_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_file(dir.path(), "f.txt", "a\nb\nc").await;
+        let err = ReadFile
+            .call(
+                json!({ "path": "f.txt", "start_line": -1, "end_line": 2 }),
+                &ctx,
+            )
+            .await
+            .expect_err("a start_line that is present and invalid is not the end-only shape");
+        assert!(
+            err.to_string()
+                .contains("end_line provided without start_line"),
+            "{err}"
+        );
     }
 
     #[tokio::test]

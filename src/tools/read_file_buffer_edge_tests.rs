@@ -1876,13 +1876,14 @@ async fn a_clamped_page_at_a_digit_boundary_of_next_fits() {
     }
 }
 
-/// `end_line` without `start_line` on a buffer ref is refused with the real-file rule's own
-/// words (`validate_read_nav_params`), not answered with the whole buffer as if it had not been
-/// passed. A `start_line` that is not a non-negative integer reads as absent on both kinds of
-/// read, so `start_line=-1` beside an end is refused the same way, and `start_line=-1` alone
-/// reads the whole text on both: the buffer arm mirrors the real-file arm, no more.
+/// `end_line` with no `start_line` key reads lines `1..=end_line` on a real file, a buffer ref and
+/// a `json_path` value alike: one reading, not the whole text as if the end had not been passed.
+/// A `start_line` that is present but not a non-negative integer reads as absent, which is not
+/// that shape: `start_line=-1` beside an end is still refused with the validator's own words
+/// (`validate_read_nav_params`), and `start_line=-1` alone reads the whole text on both kinds of
+/// read: the buffer arm mirrors the real-file arm, no more.
 #[tokio::test]
-async fn end_line_without_start_line_on_a_buffer_is_refused_as_on_a_real_file() {
+async fn end_line_without_start_line_reads_from_line_one_and_an_invalid_start_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
     std::fs::write(dir.path().join("f.txt"), "a\nb\nc").unwrap();
@@ -1902,23 +1903,21 @@ async fn end_line_without_start_line_on_a_buffer_is_refused_as_on_a_real_file() 
             }
             v
         };
-        for refused in [
-            jp(json!({ "path": path, "end_line": 2 })),
-            jp(json!({ "path": path, "start_line": -1, "end_line": 2 })),
-        ] {
-            if path == &real && refused.get("json_path").is_some() {
-                continue;
-            }
-            let err = ReadFile
-                .call(refused.clone(), &ctx)
-                .await
-                .expect_err("an end without a start must be refused");
-            assert!(
-                err.to_string()
-                    .contains("end_line provided without start_line"),
-                "{refused}: {err}"
-            );
-        }
+        let from_one = ReadFile
+            .call(jp(json!({ "path": path, "end_line": 2 })), &ctx)
+            .await
+            .unwrap_or_else(|e| panic!("{path}: an end alone must read from line 1: {e}"));
+        assert_eq!(from_one["content"], json!("a\nb"), "{path}: {from_one}");
+        let refused = jp(json!({ "path": path, "start_line": -1, "end_line": 2 }));
+        let err = ReadFile
+            .call(refused.clone(), &ctx)
+            .await
+            .expect_err("an invalid start beside an end must be refused");
+        assert!(
+            err.to_string()
+                .contains("end_line provided without start_line"),
+            "{refused}: {err}"
+        );
         let whole = ReadFile
             .call(jp(json!({ "path": path, "start_line": -1 })), &ctx)
             .await
@@ -2870,7 +2869,7 @@ async fn a_range_beside_json_path_or_toml_key_slices_a_real_files_value() {
         ),
         (
             jp(json!({})),
-            json!({ "end_line": 2 }),
+            json!({ "start_line": -1, "end_line": 2 }),
             "end_line provided without start_line",
         ),
         (
