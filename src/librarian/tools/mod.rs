@@ -702,9 +702,15 @@ pub(crate) fn derived_checkout_for_write(
 fn no_project_refusal(what: &str) -> String {
     format!(
         "no project is active, so there is no checkout for this `doc` {what}; run it in a project \
-         (activate one, or pass `workspace=<repository>`), then repeat the call"
+         (activate one, or pass `workspace=<repository>`; {CLI_PROJECT_REMEDY}), then repeat the call"
     )
 }
+
+/// What a CLI call does to name its project: `codescout call` and the `codescout doc` verbs take
+/// `--project <dir>` (`CommonOpts`), and `workspace=` is the MCP pin the CLI refuses. The one phrase
+/// of every refusal that tells an agent how to name a project.
+pub(crate) const CLI_PROJECT_REMEDY: &str =
+    "from the CLI, run inside the project, or pass --project <root>";
 
 /// The refusal of a read of a context that reads derived and has no current project; `Ok(())`
 /// for every other context. Takes no catalog lock. A verb that resolves a scope before it calls
@@ -843,9 +849,10 @@ fn members_where_instead(not_opted_in: &[String], no_git: &[String]) -> String {
 /// Where instead for a directory that is not a git repository: it cannot opt in, and the code
 /// cannot tell a project from a parent of repositories, so one clause covers both.
 pub(crate) fn no_git_remedy() -> String {
-    "run the call in a git repository (`workspace=<repository>`), or run `git init` in a directory \
-     that is one project"
-        .to_string()
+    format!(
+        "run the call in a git repository (`workspace=<repository>`; {CLI_PROJECT_REMEDY}), or run \
+         `git init` in a directory that is one project"
+    )
 }
 
 /// Where instead for several members that have not opted in: the line to commit in the root

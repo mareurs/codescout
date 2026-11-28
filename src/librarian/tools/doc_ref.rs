@@ -192,7 +192,8 @@ pub(crate) fn resolve_one(
         return Err(refused(format!(
             "`{field}` is {trimmed:?}, a document key, but there is no active project, so there \
              is no repository to resolve it in. Pass the 16-hex id, or activate the project; \
-             from the CLI, run inside the project, or pass --project <root>."
+             {}.",
+            super::CLI_PROJECT_REMEDY
         )));
     };
     // The lock is taken for the resolver alone: the block ends before anything else runs.
