@@ -316,7 +316,12 @@ fn show(
         )),
         // `codescout box <key> --help` shows the card, as `codescout box <key> help` does.
         (Some(key), None) if args.help => help(json, root, Some(key), None),
-        (Some(key), None) => open::open_box(root, key, today, json),
+        (Some(key), None) => open::open_box(root, key, today, json, session, false),
+        // `codescout box <key> --full`: the flag stands where the verb is, and prints the readme
+        // that this session printed already.
+        (Some(key), Some("--full")) if args.args.is_empty() => {
+            open::open_box(root, key, today, json, session, true)
+        }
         // `key` is filled before `verb`, so a verb always comes with a key.
         (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason, session),
         // A root verb: `moved` (through `as_root_verb`) moved the name of
@@ -2154,6 +2159,26 @@ mod tests {
         assert_eq!(second.code, 0, "{second:?}");
         assert!(second.stdout.starts_with(CORE_LINE), "{second:?}");
         assert!(!second.stdout.contains(card_first_line()), "{second:?}");
+    }
+
+    #[test]
+    fn box_key_full_prints_the_readme_again_and_the_second_plain_open_does_not() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-r", hints.path());
+        let first = call_in(&r, &s, Some("l"), None, &[], false);
+        assert!(first.stdout.contains("The readme body."), "{first:?}");
+        let second = call_in(&r, &s, Some("l"), None, &[], false);
+        assert!(!second.stdout.contains("The readme body."), "{second:?}");
+        assert!(
+            second.stdout.contains("codescout box l --full."),
+            "{second:?}"
+        );
+        let full = call_in(&r, &s, Some("l"), Some("--full"), &[], false);
+        assert_eq!(full.code, 0, "{full:?}");
+        assert!(full.stdout.contains("The readme body."), "{full:?}");
+        assert!(!full.stdout.contains("readme printed earlier"), "{full:?}");
     }
 
     #[test]

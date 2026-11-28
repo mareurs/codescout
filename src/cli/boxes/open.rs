@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
-use super::core::CORE;
+use super::core::{Session, CORE};
 use super::end;
 use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons, suspects_by_box};
 use super::names::{
@@ -182,12 +182,20 @@ fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
 /// and the scripts a core verb shadows (for a box of one collection, the verbs of the whole box and
 /// its shadowed scripts too), the hot view as `codescout
 /// hot-view` prints it, then the readme body. An error is a `NOT SHOWN` reason. The line or card of
-/// the core that comes first is the caller's.
-pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
+/// the core that comes first is the caller's. A readme that this session printed already is not
+/// printed again unless `full` (see [`readme::print_once`]); `--json` prints it every time.
+pub fn open_box(
+    root: &Path,
+    key: &str,
+    today: NaiveDate,
+    json: bool,
+    session: &Session,
+    full: bool,
+) -> Result<Outcome> {
     target_name(key).map_err(|e| anyhow!(e))?;
     let target = match aim(root, key) {
         Aim::Box { key, collections } => {
-            return open_whole_box(root, &key, &collections, today, json)
+            return open_whole_box(root, &key, &collections, today, json, session, full)
         }
         Aim::Collection(target) => target,
     };
@@ -375,11 +383,19 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         text.push_str(&memory_lines(key, &memories));
         if !readme.is_empty() {
             text.push('\n');
-            if let Some(line) = readme::budget_line(readme_bytes) {
-                text.push_str(&line);
-                text.push('\n');
+            let address = loaded.address.to_string();
+            match readme::print_once(session, root, &address, &readme, full) {
+                readme::Print::Full => {
+                    if let Some(line) = readme::budget_line(readme_bytes) {
+                        text.push_str(&line);
+                        text.push('\n');
+                    }
+                    text.push_str(&readme);
+                }
+                readme::Print::Repeat { bytes } => {
+                    text.push_str(&readme::repeat_line(key, bytes));
+                }
             }
-            text.push_str(&readme);
             text.push('\n');
         }
         text.push_str(&pend.box_text(&loaded.dir));
@@ -398,6 +414,8 @@ fn open_whole_box(
     collections: &[Address],
     today: NaiveDate,
     json: bool,
+    session: &Session,
+    full: bool,
 ) -> Result<Outcome> {
     let readme = box_readme(root, key);
     let lines = collection_lines(
@@ -464,7 +482,12 @@ fn open_whole_box(
         text.push_str(&box_script_lines(&box_list, &box_shadowed));
         if !body.is_empty() {
             text.push('\n');
-            text.push_str(&body);
+            match readme::print_once(session, root, key, &body, full) {
+                readme::Print::Full => text.push_str(&body),
+                readme::Print::Repeat { bytes } => {
+                    text.push_str(&readme::repeat_line(key, bytes));
+                }
+            }
             text.push('\n');
         }
         text
@@ -1708,7 +1731,25 @@ mod tests {
 
     fn open_s(d: &tempfile::TempDir, json: bool) -> Outcome {
         let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
-        open_box(d.path(), "s", today, json).unwrap()
+        open_box(d.path(), "s", today, json, &Session::none(), false).unwrap()
+    }
+
+    fn in_session(hints: &tempfile::TempDir) -> Session {
+        Session::new(Some("sess".to_string()), Some(hints.path().to_path_buf()))
+    }
+
+    /// `codescout box <key>` in `session`, `full` as `--full` asks.
+    fn open_in(
+        d: &tempfile::TempDir,
+        key: &str,
+        json: bool,
+        session: &Session,
+        full: bool,
+    ) -> String {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        open_box(d.path(), key, today, json, session, full)
+            .unwrap()
+            .stdout
     }
 
     const BAD: &[u8] = &[0xff, 0xfe, b'\n'];
@@ -1806,6 +1847,87 @@ mod tests {
         let text = open_s(&readme_box(2699), false).stdout;
         assert!(!text.contains("readme: "), "{text}");
         assert!(text.contains(&"x".repeat(40)), "{text}");
+    }
+
+    #[test]
+    fn a_repeat_open_prints_the_header_the_hot_view_and_the_repeat_line_and_not_the_readme() {
+        let d = readme_box(100);
+        let h = tempfile::tempdir().unwrap();
+        let s = in_session(&h);
+        let first = open_in(&d, "s", false, &s, false);
+        assert!(first.contains(&"x".repeat(40)), "{first}");
+        let second = open_in(&d, "s", false, &s, false);
+        assert!(!second.contains(&"x".repeat(40)), "{second}");
+        assert!(
+            second.contains("readme printed earlier in this session (99 bytes, unchanged); if you have not read it, run codescout box s --full."),
+            "{second}"
+        );
+        assert!(
+            second.starts_with("s (stream): S\n"),
+            "the header stays: {second}"
+        );
+        assert!(second.contains("hot view:"), "the hot view stays: {second}");
+    }
+
+    #[test]
+    fn full_prints_the_readme_and_records_it() {
+        let d = readme_box(100);
+        let h = tempfile::tempdir().unwrap();
+        let s = in_session(&h);
+        let full = open_in(&d, "s", false, &s, true);
+        assert!(full.contains(&"x".repeat(40)), "{full}");
+        let next = open_in(&d, "s", false, &s, false);
+        assert!(!next.contains(&"x".repeat(40)), "{next}");
+        let again = open_in(&d, "s", false, &s, true);
+        assert!(again.contains(&"x".repeat(40)), "{again}");
+    }
+
+    #[test]
+    fn json_prints_the_readme_on_every_call() {
+        let d = readme_box(100);
+        let h = tempfile::tempdir().unwrap();
+        let s = in_session(&h);
+        for _ in 0..2 {
+            let v: Value = serde_json::from_str(&open_in(&d, "s", true, &s, false)).unwrap();
+            assert!(
+                v["readme"].as_str().unwrap().contains(&"x".repeat(40)),
+                "{v}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_changed_readme_prints_again_in_the_same_session() {
+        let d = readme_box(100);
+        let h = tempfile::tempdir().unwrap();
+        let s = in_session(&h);
+        open_in(&d, "s", false, &s, false);
+        std::fs::write(
+            d.path().join("docs/boxes/s/s/readme.md"),
+            MEMORY_README.replace("The readme body.\n", "The new body of the readme.\n"),
+        )
+        .unwrap();
+        let after = open_in(&d, "s", false, &s, false);
+        assert!(after.contains("The new body of the readme."), "{after}");
+    }
+
+    #[test]
+    fn a_whole_box_open_prints_its_readme_once() {
+        let d = checkout(&[
+            (
+                "docs/boxes/b/readme.md",
+                b"---\nkind: box\ntitle: B\n---\nThe box readme.\n",
+            ),
+            ("docs/boxes/b/x/readme.md", MEMORY_README.as_bytes()),
+            ("docs/boxes/b/y/readme.md", MEMORY_README.as_bytes()),
+        ]);
+        let h = tempfile::tempdir().unwrap();
+        let s = in_session(&h);
+        let first = open_in(&d, "b", false, &s, false);
+        assert!(first.contains("The box readme."), "{first}");
+        let second = open_in(&d, "b", false, &s, false);
+        assert!(!second.contains("The box readme."), "{second}");
+        assert!(second.contains("codescout box b --full."), "{second}");
     }
 
     #[test]
@@ -2033,7 +2155,9 @@ mod tests {
     }
 
     fn box_view(t: &T, json: bool) -> String {
-        open_box(t.repo.path(), "l", today(), json).unwrap().stdout
+        open_box(t.repo.path(), "l", today(), json, &Session::none(), false)
+            .unwrap()
+            .stdout
     }
 
     fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {

@@ -3564,9 +3564,16 @@ mod tests {
             out.stdout
         );
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
-        let view = super::super::open::open_box(r.path(), "k", today, false)
-            .unwrap()
-            .stdout;
+        let view = super::super::open::open_box(
+            r.path(),
+            "k",
+            today,
+            false,
+            &super::super::core::Session::none(),
+            false,
+        )
+        .unwrap()
+        .stdout;
         assert!(view.contains("memories (1):\n  - Cache policy\n"), "{view}");
     }
 
