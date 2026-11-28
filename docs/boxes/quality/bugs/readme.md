@@ -54,7 +54,7 @@ One entry per bug.
 
 ## When to open a bug
 
-When the user asks, it blocks the current task, you will not fix it this session, or a fixed bug's investigation is worth keeping. Not here: a typo (the commit message is enough), a feature idea, a dislike.
+When the user asks, it blocks the current task, you will not fix it this session, or a fixed bug's investigation is worth keeping. Not here: a typo, a feature idea, a dislike.
 
 ## Statuses
 
@@ -65,7 +65,7 @@ When the user asks, it blocks the current task, you will not fix it this session
 
 ## How to add
 
-Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --anchor <path>` and fill the template below. Anchor at the file the bug is about, not a tool it ran through (`--anchor <path>` or `<path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent. Several bugs may anchor one file: the add prints the others as `related:`.
+Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --anchor <path>` and fill the template below. Anchor at the file the bug is about, not a tool it ran through (`--anchor <path>` or `<path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent.
 
 ## Before you work a bug
 
@@ -77,4 +77,4 @@ A `fixed` or `mitigated` entry needs `## Fix provenance` with `- **SHA:** <sha> 
 
 ## Entry template
 
-Sections: **Summary** (what is broken, who is affected), **Symptom** (verbatim), **Reproduction** (steps and `git rev-parse HEAD`), **Root cause** (`path:line`, and what measured it), **Evidence** (quoted, with its source), **Fix** (a workaround stays `mitigated`), **Tests added** (`path:line`, or why none), **Resume** (the next action).
+Sections: **Summary** (what is broken, who is affected), **Symptom** (verbatim), **Reproduction** (steps and `git rev-parse HEAD`), **Root cause** (`path:line`, and what measured it), **Evidence** (quoted, with its source), **Fix**, **Tests added** (`path:line`, or why none), **Resume** (the next action).

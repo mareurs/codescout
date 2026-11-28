@@ -20,7 +20,7 @@ template_version: 1
 
 # Claim decay
 
-A durable written claim that is, or becomes, false, where no process event is scheduled that would repair it. The defect is not the wrong text. It is the missing repair trigger. This ledger is evidence, not narrative: one entry per instance, each pointing at the place that tells the story in full. It exists to be queried, so that a decay kind that recurs on a surface with no instrument watching it becomes an automated check (`librarian(action="doctor")`, `audit_doc_refs`, `link_scan` or a test).
+A durable written claim that is, or becomes, false, where no process event is scheduled that would repair it. The defect is not the wrong text. It is the missing repair trigger. This ledger is evidence, not narrative: one entry per instance, each pointing at the place that tells the story in full. It exists to be queried: a decay kind that recurs on a surface with no instrument watching it becomes an automated check.
 
 ## When to open an entry
 
@@ -38,8 +38,6 @@ Name these states in text. Never number them.
 - `check-proposed`: a detector is proposed and not built.
 - `fixed-once`: the instance was repaired once and nothing guards the repair, so it can decay again.
 - `check-shipped`: a detector is built and runs. The class is closed for this instance.
-
-Move an entry with `codescout box claim-decay close <entry> check-shipped --text reason -`.
 
 ## How to add
 

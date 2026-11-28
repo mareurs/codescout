@@ -46,11 +46,11 @@ statuses:
   duplicate: terminal
 ---
 
-The frictions of codescout: measured places where an agent loses calls, work or trust to a tool. File Claude Code and shared friction here. Client-specific findings go to [Codex](../codex/readme.md), [OpenCode](../../opencode/opencode/readme.md), or [Copilot](../../copilot-frictions/copilot/readme.md).
+Measured places where an agent loses calls, work or trust to a codescout tool. Client-specific findings go to [Codex](../codex/readme.md), [OpenCode](../../opencode/opencode/readme.md), or [Copilot](../../copilot-frictions/copilot/readme.md).
 
 ## What counts as a friction
 
-Count is not friction: a gate that is obeyed on the next call is healthy teaching (`2026-08-15-tool-usage-investigation:TU-7`; [the gates judged healthy](../../../trackers/frictions/healthy-gates.md)). Admit an entry when one holds; say which:
+Count is not friction: a gate that is obeyed on the next call is healthy teaching ([the gates judged healthy](../../../trackers/frictions/healthy-gates.md)). Admit an entry when one holds; say which:
 
 - the agent repeats the same call after an error, needs three or more calls to recover, or never recovers;
 - it routes around the tool (`run_command` sed, cat, grep);
@@ -63,8 +63,8 @@ Count is not friction: a gate that is obeyed on the next call is healthy teachin
 
 1. Evidence or nothing: every number names its SQL or script, UTC window and corpus.
 2. Cite the recovery: sample five rows or more and say what the next calls were.
-3. A friction that is also a defect gets a bug file in `docs/issues/`; each cites the other.
-4. A fix cites its entry in the commit message. `fixed-verified` needs a re-measurement by `scripts/friction-probe.py` with the commit SHA.
+3. A friction that is also a defect gets an entry in the `bugs` box; each cites the other.
+4. A fix cites its entry in the commit message. `fixed-verified` needs a re-measurement by `scripts/friction-probe.py`.
 
 ## Statuses and severity
 
@@ -72,5 +72,5 @@ Count is not friction: a gate that is obeyed on the next call is healthy teachin
 
 ## Verbs
 
-- `note` attaches your session's failed calls of the last 30 minutes and lists up to three look-alikes. `--tag <t>` says where (`system`: a script or OS friction; [known tags](../../../trackers/frictions/entry-template.md)).
-- `admit <key>` refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**`, laid out in the template.
+- `note` attaches your session's failed calls. `--tag <t>` says where (`system`: a script or OS friction; the template lists the others).
+- `admit <key>` refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**`.
