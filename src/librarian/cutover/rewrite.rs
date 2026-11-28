@@ -416,13 +416,17 @@ impl<'a> Pass<'a> {
                 .any(|o| o != range && o.start <= range.start && range.end <= o.end)
         };
         // The `key:TOKEN` of each wiki link that already is the closed grammar, with its line. The
-        // old scanner reads that text as a qualified token too; when it has no range (a key that
-        // starts with digits or holds a dot makes the match start inside the key), `inside_other`
-        // cannot place it, and a link that an earlier run wrote would be reported as unrecoverable.
+        // old scanner reads that text as a qualified token too; a key that starts with a digit
+        // makes its match start inside the key, and that match has no range, so `inside_other`
+        // cannot place it and a link that an earlier run wrote would be reported as unrecoverable.
+        // Only such a link is held: any other link's span has a range and is skipped through
+        // `inside_other`, and its entry would swallow a real old-form citation on the same line.
         let mut canonical: Vec<(u32, String)> = grammar
             .iter()
             .filter_map(|g| match &g.citation.reference {
-                Reference::Entry { key, token, .. } => {
+                Reference::Entry { key, token, .. }
+                    if key.to_string().starts_with(|c: char| c.is_ascii_digit()) =>
+                {
                     Some((g.citation.line, format!("{key}:{token}")))
                 }
                 _ => None,
@@ -1567,6 +1571,26 @@ mod tests {
         let (out, f) = fx.run("docs/src.md", text);
         assert_eq!(out, text, "byte for byte");
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    // The hold is for the digit-led key alone: a canonical link whose key starts with a letter is
+    // placed by `inside_other`, and must not swallow an escaped old-form citation of the same
+    // `key:TOKEN` on its line.
+    // mutation: hold every `Reference::Entry` link in `canonical` (the escaped old form is then
+    // not reported).
+    #[test]
+    fn a_canonical_link_does_not_hide_an_escaped_old_form_on_its_line() {
+        let fx = Fx::standard();
+        let (_, alone) = fx.run("docs/src.md", "# Src\n\nsee foo\\-ledger:F-1 here\n");
+        assert!(!alone.is_empty(), "the escaped old form is reported alone");
+        let (_, with_link) = fx.run(
+            "docs/src.md",
+            "# Src\n\nsee [[ledger:F-1]] and foo\\-ledger:F-1 here\n",
+        );
+        let shown: Vec<String> = with_link.iter().map(|f| format!("{f:?}")).collect();
+        for f in &alone {
+            assert!(shown.contains(&format!("{f:?}")), "{f:?} not in {shown:?}");
+        }
     }
 
     #[test]
