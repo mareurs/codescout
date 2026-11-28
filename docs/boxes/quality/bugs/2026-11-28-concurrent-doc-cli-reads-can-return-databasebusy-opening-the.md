@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Concurrent doc CLI reads can return DatabaseBusy opening the derived index
 anchors:
 - tests/cli_call.rs sha256:cf666b4290b8d62932e5645f776fc7e669daa215ac19c6bfd03afeb762d73538
+closed: 2026-11-28
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
+- '2026-11-28 open -> landed codescout:anonymous'
+- '2026-11-28 landed -> fixed codescout:anonymous'
 status_since: 2026-11-28
 ---
 
@@ -39,3 +42,14 @@ A failing `fcntl` requests an upgrade to SQLite's RESERVED lock on the main file
 ## Resume
 
 Keep the current schema/refusal checks and address the one-time journal-mode transition under process contention. A regression test should force the conflicting startup condition and verify bounded contention handling as well as successful subsequent opens.
+
+## Fix provenance
+
+- **SHA:** `7c7c8d00b51866fa8d62f526774a02f994f7b9ae` (`experiments`)
+- **patch-id:** `b98d76a68c44c34301825721ea431a682b7a40de`
+- **SHA:** `354ae6008f5cfb58ced4160a9b0bd1ac8450c842` (`experiments`)
+- **patch-id:** `dbdbad3694fc188fcaf926662664b1dc64ae3fbf`
+
+## Closed
+
+Both WAL startup changes are ancestors of the installed binary's reported SHA b770e46bb2306bddb26f582f11ac880cf3828463. In the controlled CLI replay, strace showed both binaries encounter EAGAIN while requesting SQLite's RESERVED lock on a database placed in DELETE mode. The old binary exited 1 with DatabaseBusy while the peer still held the lock. The installed binary stayed alive, exited 0 with the requested document after the peer released the lock, and left the index in WAL mode. A separate test of the installed binary ran 60 fresh opted-in checkouts with eight concurrent reads each: 480 calls, zero non-zero exits.
