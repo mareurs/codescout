@@ -529,10 +529,46 @@ async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
     let msg = refusal(event(&ctx, "notes", ev).await);
 
     assert!(msg.contains("event.also_mutates[0]"), "{msg}");
-    assert!(msg.contains("by its key"), "{msg}");
+    assert!(
+        msg.contains(crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD)
+            && !msg.contains("workspace="),
+        "the not-indexed remedy, with no workspace= remedy: {msg}"
+    );
     assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
     assert_eq!(count(&ctx, "events"), 0);
     assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
+}
+
+/// An `also_mutates` item and a `superseded_by` target that no checkout of the index holds are
+/// fields the call only refers to: repeating the call elsewhere cannot make them resolve, so the
+/// refusal says the call cannot name them and gives no `workspace=` remedy; the call's own `id`
+/// keeps it.
+/// Mutation: make `write_target::is_the_calls_subject` true for every field.
+#[tokio::test]
+async fn a_field_that_is_not_the_subject_is_not_told_to_repeat_the_call_elsewhere() {
+    let (_tmp, root) = opted_in(&[(NOTES, NOTES_TEXT), (PLAN, PLAN_TEXT)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let unknown = "0123456789abcdef";
+    let mut also = note("touches nothing real");
+    also["also_mutates"] = json!([unknown]);
+    let superseded = json!({"kind": "superseded_by", "payload": {"target_artifact_id": unknown}});
+
+    for (id, ev, lead) in [
+        ("notes", also, "`event.also_mutates[0]`: "),
+        ("plan", superseded, "`event.payload.target_artifact_id`: "),
+    ] {
+        let msg = refusal(event(&ctx, id, ev).await);
+        assert!(msg.starts_with(lead), "{msg}");
+        assert!(msg.contains("so this call cannot name it"), "{msg}");
+        assert!(!msg.contains("workspace="), "{msg}");
+    }
+
+    let msg = refusal(event(&ctx, unknown, note("by an unknown id")).await);
+    assert!(msg.starts_with("`id`: "), "{msg}");
+    assert!(
+        msg.contains(&crate::librarian::tools::doc_ref::hex_not_held_where_instead()),
+        "the subject keeps workspace= and the CLI remedy: {msg}"
+    );
 }
 
 /// E7b-1 R3: an `also_mutates` target that the index holds but whose file name gives no key has no
@@ -1164,7 +1200,11 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused_in_each_field() {
     for (id, ev, lead) in cases {
         let msg = refusal(event(&ctx, id, ev).await);
         assert!(msg.starts_with(lead), "{msg}");
-        assert!(msg.contains("by its key"), "{msg}");
+        assert!(
+            msg.contains(crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD)
+                && !msg.contains("workspace="),
+            "the not-indexed remedy, with no workspace= remedy: {msg}"
+        );
     }
 
     assert_eq!(read(&root.join(VENDOR)), vendor_text);

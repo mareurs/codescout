@@ -23,7 +23,7 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::doc_ref::{resolve_for_read, ReadResolution};
+use super::doc_ref::{resolve_for_read, ReadResolution, HEX_NOT_IN_INDEX};
 use super::old_row::{ensure_old_row, refresh_old_row_if_present, OldRowFacts};
 use super::write_target::{resolve_many, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
@@ -142,6 +142,15 @@ fn cite_by_id(
 ) -> Result<DerivedCite> {
     let resolution = resolve_for_read(ctx, project, fresh, "cites", raw).map_err(|e| {
         match e.downcast::<LibrarianRecoverableError>() {
+            Ok(refusal) if refusal.message.contains(HEX_NOT_IN_INDEX) => {
+                LibrarianRecoverableError::with_hint(
+                    format!(
+                        "`cites`: the document with id `{raw}` is not a document of this \
+                         checkout's derived index, so it cannot be cited"
+                    ),
+                    CITE_BY_PATH,
+                )
+            }
             Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
                 hint: refusal.hint.or_else(|| Some(CITE_BY_PATH.to_string())),
                 ..refusal

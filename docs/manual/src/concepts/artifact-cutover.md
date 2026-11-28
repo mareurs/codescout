@@ -478,11 +478,10 @@ derived index in a repository that has opted in, and the old catalog elsewhere: 
 The per-document readers (`get`, `event_list`, `graph`, `state_at`) resolve their `id` in
 the session's own checkout only. A key names a document of this checkout; a
 `[[repo/key]]` of another repository is refused. A 16-hex id whose old-catalog row lies
-outside this checkout (another umbrella member, another worktree) is answered from the
-old catalog, with the events the old catalog replays; an id the old catalog does not
-hold and no document of this checkout has is refused as not in this checkout's
-derived index. So a derived `find` at scope `umbrella` and a `get` of one of its items
-from another member can read two different stores.
+outside this checkout (another umbrella member, another worktree) is refused as not in
+this checkout's derived index, as is an id that no document of this checkout has. So a
+derived `find` at scope `umbrella` can list an item whose id a `get` from this checkout
+refuses; repeat the call in the checkout that holds it.
 
 ### The order of the cutover steps
 

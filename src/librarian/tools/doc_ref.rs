@@ -404,6 +404,9 @@ fn read_by_reference(
     }
 }
 
+/// What every refusal of a hex id the index does not hold says of the id, after its text.
+pub(crate) const HEX_NOT_IN_INDEX: &str = "is not in this checkout's derived index";
+
 /// What a refused hex id is told to do instead, after the refusal says what it is not. An id that
 /// names no file of this checkout: a document of this checkout is named by its key, and another
 /// checkout's document is called in that checkout, with `workspace=` over MCP and `--project`
@@ -416,10 +419,11 @@ pub(crate) fn hex_not_held_where_instead() -> String {
     )
 }
 
-/// The same for an id whose old-catalog row names a path that the derived index holds no document
-/// for and does not skip, and that no other checkout is known to hold: the file may be deleted,
-/// git-ignored or behind a link out of the repository, and the one step that is true for each is to
-/// name a document of the index.
+/// The same for an id whose old-catalog row names a path in this checkout, or in the main checkout
+/// of a worktree session, that the derived index holds no document for and that no other checkout
+/// is known to hold (or that the index keeps in `skipped`): the file may be deleted, git-ignored or
+/// behind a link out of the repository, and the one step that is true for each is to name a
+/// document of the index.
 pub(crate) const HEX_FILE_NOT_INDEXED_WHERE_INSTEAD: &str = "the file at its path may be deleted, \
      git-ignored or behind a link out of the repository, so name a document of this checkout by \
      its key (`doc(find)` lists them)";
@@ -440,7 +444,7 @@ fn read_by_hex(
 ) -> Result<ReadResolution> {
     let not_held = |id: &str, instead: &str| {
         refused(format!(
-            "the document with id `{id}` is not in this checkout's derived index: {instead}"
+            "the document with id `{id}` {HEX_NOT_IN_INDEX}: {instead}"
         ))
     };
     let stored = {

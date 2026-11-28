@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::doc_ref::{classify, resolve_for_read, Input, ReadResolution};
+use super::doc_ref::{
+    classify, hex_not_held_where_instead, resolve_for_read, Input, ReadResolution,
+};
 use super::get_derived::read_fresh;
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact;
@@ -185,7 +187,7 @@ pub(crate) fn resolve_in(
         .map_err(|e| match &input {
             Input::Hex(id) => refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, id)
                 .err()
-                .unwrap_or(e),
+                .unwrap_or_else(|| a_field_that_is_not_the_subject_cannot_name_it(field, id, e)),
             Input::Document(_) => e,
         })?;
     let ReadResolution::Checkout(target) = resolution;
@@ -291,6 +293,40 @@ pub(crate) async fn resolve_for_delete(
             Ok(DeleteResolution::Gone { rel_path, key })
         }
         _ => Err(refusal),
+    }
+}
+
+/// Whether `field` names the document the call writes (`id` of `update`, `delete`, `augment`,
+/// `move`, `append_entry` and `event_create`; `src_id` of `link`): repeating the call in the
+/// checkout that holds the document works for it. Every other field names a document the call only
+/// refers to (`dst_id`, `event.also_mutates[i]`, `event.payload.target_artifact_id`).
+fn is_the_calls_subject(field: &str) -> bool {
+    matches!(field, "id" | "src_id")
+}
+
+/// The refusal `e` of a hex id the index does not hold, for a field that is not the call's subject:
+/// the read text says to repeat the call with `workspace=<the checkout that holds it>`, which cannot
+/// work when the field is not the call's own document, so it says the field cannot name it. Any
+/// other refusal, and any refusal of the subject, is `e` unchanged.
+fn a_field_that_is_not_the_subject_cannot_name_it(
+    field: &str,
+    id: &str,
+    e: anyhow::Error,
+) -> anyhow::Error {
+    if is_the_calls_subject(field) {
+        return e;
+    }
+    match e.downcast::<LibrarianRecoverableError>() {
+        Ok(refusal) if refusal.message.contains(&hex_not_held_where_instead()) => refused(
+            field,
+            format!(
+                "the document with id `{id}` is not a document of this checkout's derived index, \
+                 so this call cannot name it; name the document by its key (`doc(find)` lists \
+                 the keys)"
+            ),
+        ),
+        Ok(refusal) => anyhow::Error::new(refusal),
+        Err(e) => e,
     }
 }
 
@@ -641,7 +677,12 @@ mod tests {
             let msg = refusal(&ctx, &text).await;
             assert!(msg.starts_with("`id`: "), "{what}: {msg}");
             assert!(msg.contains(&text), "{what}: names the id: {msg}");
-            assert!(msg.contains("by its key"), "{what}: {msg}");
+            let expected = if text == "0123456789abcdef" {
+                crate::librarian::tools::doc_ref::hex_not_held_where_instead()
+            } else {
+                crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string()
+            };
+            assert!(msg.contains(&expected), "{what}: {msg}");
             assert!(
                 !msg.contains(&root.display().to_string()),
                 "{what}: names an absolute path: {msg}"
@@ -698,7 +739,66 @@ mod tests {
             .expect("a recoverable refusal")
             .message;
         assert!(msg.starts_with("`id`: "), "{msg}");
-        assert!(msg.contains("by its key"), "{msg}");
+        assert!(
+            msg.contains(&crate::librarian::tools::doc_ref::hex_not_held_where_instead()),
+            "{msg}"
+        );
+    }
+
+    /// A hex id the index does not hold is told the remedy its field can use. The call's own
+    /// document (`id`, `src_id`) may be repeated in the checkout that holds it (`workspace=` over
+    /// MCP, `--project` from the CLI); a field the call only refers to (`dst_id`, `also_mutates`,
+    /// `target_artifact_id`) cannot, so it says the call cannot name the id.
+    /// Mutation: make `is_the_calls_subject` always true (the second class goes red) or always
+    /// false (the first goes red).
+    #[tokio::test]
+    async fn a_hex_id_the_index_does_not_hold_is_told_the_remedy_its_field_can_use() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let ctx = ctx_in(&root);
+        let project = ctx.current_project.as_deref().unwrap();
+        let unknown = "0123456789abcdef";
+
+        for field in ["id", "src_id"] {
+            let msg = field_refusal(&ctx, project, field, unknown).await;
+            let repeat = crate::librarian::tools::doc_ref::hex_not_held_where_instead();
+            assert!(msg.starts_with(&format!("`{field}`: ")), "{msg}");
+            assert!(msg.contains(&repeat), "{field}: {msg}");
+            assert!(
+                msg.contains("workspace=") && msg.contains("--project"),
+                "{msg}"
+            );
+        }
+        for field in [
+            "dst_id",
+            "event.also_mutates[0]",
+            "event.payload.target_artifact_id",
+        ] {
+            let msg = field_refusal(&ctx, project, field, unknown).await;
+            assert!(msg.starts_with(&format!("`{field}`: ")), "{msg}");
+            assert!(
+                msg.contains("so this call cannot name it"),
+                "{field}: {msg}"
+            );
+            assert!(
+                !msg.contains("workspace=") && !msg.contains("--project"),
+                "{field}: {msg}"
+            );
+        }
+    }
+
+    /// The refusal text of `text` named by `field`.
+    async fn field_refusal(
+        ctx: &ToolContext,
+        project: &CurrentProject,
+        field: &str,
+        text: &str,
+    ) -> String {
+        let Err(err) = resolve_many(ctx, project, &[(field, text)]).await else {
+            panic!("{field}: an id the index does not hold is refused");
+        };
+        err.downcast::<LibrarianRecoverableError>()
+            .expect("a recoverable refusal")
+            .message
     }
 
     #[tokio::test]

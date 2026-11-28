@@ -486,10 +486,6 @@ async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
 
     assert_cite_refusal(&msg, &far.id);
     assert!(
-        msg.contains("not in this checkout's derived index"),
-        "{msg}"
-    );
-    assert!(
         !msg.contains("cannot be written"),
         "a cite is not a write: {msg}"
     );
@@ -512,6 +508,11 @@ fn assert_cite_refusal(msg: &str, id: &str) {
         "it must not tell a caller who passed a 16-hex id to use one: {msg}"
     );
     assert!(!msg.contains("did not resolve"), "{msg}");
+    assert!(msg.contains("so it cannot be cited"), "{msg}");
+    assert!(
+        !msg.contains("workspace=") && !msg.contains("by its key"),
+        "a cite is repeated in no other checkout and has no key form: {msg}"
+    );
 }
 
 /// A 16-hex cite that names nothing the index holds is refused as such, whatever the old catalog

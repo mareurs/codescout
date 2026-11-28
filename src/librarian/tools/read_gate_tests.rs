@@ -776,12 +776,25 @@ fn drop_every_table_but_artifact(ctx: &ToolContext) {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
+    assert!(
+        tables.len() > 5 && tables.iter().any(|t| t == "artifact"),
+        "the catalog has tables to drop, and the `artifact` one to keep: {tables:?}"
+    );
     cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
     for table in tables.iter().filter(|t| t.as_str() != "artifact") {
         let _ = cat
             .conn
             .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
     }
+    let events: i64 = cat
+        .conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'events'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, 0, "the other tables are gone");
 }
 
 /// A hex id of a row under neither root of an opted-in checkout refuses for `get`, `graph`,
