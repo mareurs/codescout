@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: Number and date field types arrive with the first sort or typed filter on a field
+closed: 2026-11-28
 created: 2026-11-28
 entry_kind: direction
 log:
 - '2026-11-28 open created codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
+- '2026-11-28 open -> adopted codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
 status_since: 2026-11-28
 ---
 
@@ -22,3 +24,7 @@ status_since: 2026-11-28
 **Not checked:** how the `doc find` filter ops `gt`/`lt`/`gte`/`lte` compare a field value (as a number or as text). Check this first when the entry is picked up.
 
 **The commit-order bug of `box new`** that was grouped with this work is already fixed (`5ae388cfc`).
+
+## Closed
+
+Adopted: the `number` and `date` field types and `rank:` by time and by a statistic landed on experiments (caea5ad52..d73d26d1d). A typed filter on a field is still open.
