@@ -46,6 +46,14 @@ enum Commands {
         #[arg(long)]
         debug: bool,
 
+        /// Expose only this MCP tool. Repeat to select more than one.
+        #[arg(long = "only-tool", conflicts_with = "exclude_tools")]
+        only_tools: Vec<String>,
+
+        /// Omit this MCP tool. Repeat to omit more than one.
+        #[arg(long = "exclude-tool", conflicts_with = "only_tools")]
+        exclude_tools: Vec<String>,
+
         /// Deprecated alias for --debug.
         #[arg(long, hide = true)]
         diagnostic: bool,
@@ -535,8 +543,19 @@ async fn run_main() -> Result<()> {
             port,
             auth_token,
             debug,
+            only_tools,
+            exclude_tools,
             diagnostic,
         } => {
+            use codescout::server::McpToolSelection;
+
+            let selection = if !only_tools.is_empty() {
+                McpToolSelection::Only(only_tools)
+            } else if !exclude_tools.is_empty() {
+                McpToolSelection::Exclude(exclude_tools)
+            } else {
+                McpToolSelection::All
+            };
             let debug = debug || diagnostic;
             tracing::info!("Starting codescout MCP server (transport={})", transport);
             // Advisory, detached, fail-soft: probes the configured HTTP embedder's
@@ -547,7 +566,7 @@ async fn run_main() -> Result<()> {
                     .or_else(|| std::env::current_dir().ok())
                     .as_deref(),
             );
-            codescout::server::run(
+            codescout::server::run_with_tool_selection(
                 project,
                 &transport,
                 &host,
@@ -555,6 +574,7 @@ async fn run_main() -> Result<()> {
                 auth_token,
                 debug,
                 log_state.instance_id,
+                selection,
             )
             .await?;
         }

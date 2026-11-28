@@ -67,8 +67,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Every key this probe knows how to size on an MCP tool object. A key OUTSIDE this set is
 # reported with its byte cost, never silently dropped -- see trap 5. `name` is modelled in
 # the sense of "deliberately not counted": the in-tree gate sums description + schema +
-# annotations only, and the cross-check is meaningful only while this matches it exactly.
-MODELLED_WIRE_KEYS = {"name", "description", "inputSchema", "annotations"}
+# annotations and metadata. Keep the wire cross-check aligned with that instrument.
+MODELLED_WIRE_KEYS = {"name", "description", "inputSchema", "annotations", "_meta"}
 
 
 def dj(o):
@@ -232,6 +232,7 @@ def main():
             # absent `annotations` is 0, NOT len("null"). Match it, or the cross-check
             # below compares two different quantities and calls them equal.
             "annot": len(dj(annot)) if annot is not None else 0,
+            "meta": len(dj(t["_meta"])) if "_meta" in t else 0,
             "props": {k: len(dj(v)) for k, v in props.items()},
         }
         for k, v in t.items():
@@ -242,7 +243,8 @@ def main():
     tot_schema = sum(v["schema"] for v in surface.values())
     tot_desc = sum(v["desc"] for v in surface.values())
     tot_annot = sum(v["annot"] for v in surface.values())
-    TOTAL = tot_schema + tot_desc + tot_annot
+    tot_meta = sum(v["meta"] for v in surface.values())
+    TOTAL = tot_schema + tot_desc + tot_annot + tot_meta
     tot_prose = sum(prose_bytes(t.get("inputSchema", {})) for t in tools) + tot_desc
     tot_machine = TOTAL - tot_prose
 
@@ -257,14 +259,15 @@ def main():
     if a.json:
         print(json.dumps({"surface": surface, "calls": calls, "total": TOTAL,
                           "schema": tot_schema, "desc": tot_desc, "annot": tot_annot,
+                          "meta": tot_meta,
                           "unmodelled": dict(unmodelled),
                           "prose": tot_prose, "machine": tot_machine}, indent=1))
         sys.exit(exit_code)
 
-    print("tools %d   schema %d   desc %d   annot %d   TOTAL %d"
-          % (len(surface), tot_schema, tot_desc, tot_annot, TOTAL))
+    print("tools %d   schema %d   desc %d   annot %d   meta %d   TOTAL %d"
+          % (len(surface), tot_schema, tot_desc, tot_annot, tot_meta, TOTAL))
     print("  cross-check: `cargo test --lib tool_surface_report_lengths -- --nocapture`")
-    print("  must print the same four numbers. A mismatch means this probe and list_tools")
+    print("  must print the same field totals. A mismatch means this probe and list_tools")
     print("  have diverged, and the delta is meaningless until they agree (trap 1/2).")
     if unmodelled:
         print("  !! %d WIRE FIELD(S) OUTSIDE MODELLED_WIRE_KEYS, %d chars:"
@@ -284,7 +287,7 @@ def main():
     rows = []
     for t, v in surface.items():
         c = calls.get(t, 0)
-        rows.append((v["schema"] + v["desc"] + v["annot"], t, c))
+        rows.append((v["schema"] + v["desc"] + v["annot"] + v["meta"], t, c))
     for tot, t, c in sorted(rows, key=lambda r: -(r[0] / r[2] if r[2] else float("inf"))):
         print("  %-18s %7d chars %8d calls %10s" %
               (t, tot, c, "NEVER" if c == 0 else "%.1f" % (tot / c)))
