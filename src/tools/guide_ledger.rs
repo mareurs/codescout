@@ -216,6 +216,17 @@ impl GuideLedger {
         }
     }
 
+    /// The ledger `name` in the directory of this ledger's file, loaded as [`load`](Self::load)
+    /// loads it: another conversation-scoped ledger of the same session, such as the box ledger
+    /// the CLI writes (`box-<session id>`). A ledger with no file (an anonymous one) has no
+    /// directory, so its sibling is anonymous too.
+    pub fn sibling(&self, name: &str) -> GuideLedger {
+        match self.path.as_deref().and_then(Path::parent) {
+            Some(dir) => GuideLedger::load(name, Some(dir.to_path_buf())),
+            None => GuideLedger::anonymous(None),
+        }
+    }
+
     /// A ledger for a client exposing no conversation identity: in-process only,
     /// bounded by `idle_ttl` rather than keyed by a session.
     pub fn anonymous(idle_ttl: Option<std::time::Duration>) -> Self {
@@ -1202,6 +1213,29 @@ mod tests {
             !l.take_reminder_pending(),
             "after a compaction the model needs the whole guide, not a reminder"
         );
+    }
+
+    #[test]
+    fn a_sibling_loads_the_file_next_to_the_ledger() {
+        let hints = tempfile::tempdir().unwrap();
+        let mut box_ledger = GuideLedger::load("box-sess", Some(hints.path().to_path_buf()));
+        box_ledger.insert("box-core".to_string());
+        let main = GuideLedger::load("sess", Some(hints.path().to_path_buf()));
+        let sibling = main.sibling("box-sess");
+        assert!(sibling.contains("box-core"));
+        assert_eq!(sibling.key(), Some("box-sess"));
+        assert!(
+            !main.contains("box-core"),
+            "the main ledger is another file"
+        );
+    }
+
+    #[test]
+    fn a_sibling_of_an_anonymous_ledger_is_anonymous() {
+        let mut sibling = GuideLedger::anonymous(None).sibling("box-sess");
+        assert_eq!(sibling.key(), None);
+        assert!(sibling.insert("x".to_string()));
+        assert!(sibling.contains("x"), "it still works in memory");
     }
 
     #[test]

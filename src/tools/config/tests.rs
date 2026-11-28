@@ -2104,6 +2104,65 @@ async fn post_compact_clears_when_the_last_session_start_was_a_compaction() {
     );
 }
 
+/// A compaction summarizes the printed readmes and the core card of the box CLI out of context, and
+/// the CLI keeps them in `box-<session id>`, a ledger the handler does not hold. The handler loads
+/// that file and re-arms the topics; other topics of the file stay.
+#[tokio::test]
+async fn post_compact_re_arms_the_box_readme_and_card_topics_in_the_box_ledger() {
+    use crate::tools::guide_ledger::GuideLedger;
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let hints = tempdir().unwrap();
+    let mut box_ledger = GuideLedger::load("box-sess-x", Some(hints.path().to_path_buf()));
+    box_ledger.insert("box-core".to_string());
+    box_ledger.insert("box-readme#aaaa1111/k/bbbb2222".to_string());
+    box_ledger.insert("another-topic".to_string());
+    let mut led = GuideLedger::load("sess-x", Some(hints.path().to_path_buf()));
+    led.insert("librarian".to_string());
+    led.set_rendezvous_active(true);
+    led.set_session_start_source(Some("compact".to_string()));
+    let ctx = post_compact_ctx(led, dir.path()).await;
+
+    let result = ProjectStatus
+        .call(json!({"post_compact": true}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["ledger"], json!("cleared"));
+    let after = GuideLedger::load("box-sess-x", Some(hints.path().to_path_buf()));
+    assert!(!after.contains("box-core"), "the card topic is re-armed");
+    assert!(
+        !after.contains("box-readme#aaaa1111/k/bbbb2222"),
+        "a readme topic is re-armed"
+    );
+    assert!(after.contains("another-topic"), "other topics stay");
+}
+
+/// The other half: after a plain reconnect nothing was summarized out of context, so the box
+/// ledger stays as the handler's own ledger does.
+#[tokio::test]
+async fn post_compact_after_a_plain_reconnect_leaves_the_box_ledger_alone() {
+    use crate::tools::guide_ledger::GuideLedger;
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let hints = tempdir().unwrap();
+    let mut box_ledger = GuideLedger::load("box-sess-y", Some(hints.path().to_path_buf()));
+    box_ledger.insert("box-core".to_string());
+    box_ledger.insert("box-readme#aaaa1111/k/bbbb2222".to_string());
+    let mut led = GuideLedger::load("sess-y", Some(hints.path().to_path_buf()));
+    led.set_rendezvous_active(true);
+    led.set_session_start_source(Some("resume".to_string()));
+    let ctx = post_compact_ctx(led, dir.path()).await;
+
+    let result = ProjectStatus
+        .call(json!({"post_compact": true}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["ledger"], json!("kept"));
+    let after = GuideLedger::load("box-sess-y", Some(hints.path().to_path_buf()));
+    assert!(after.contains("box-core"));
+    assert!(after.contains("box-readme#aaaa1111/k/bbbb2222"));
+}
+
 #[tokio::test]
 async fn post_compact_flushes_lsp_clients_and_returns_flushed() {
     let dir = tempdir().unwrap();

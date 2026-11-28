@@ -529,6 +529,15 @@ impl Tool for ProjectStatus {
                     "kept"
                 } else {
                     led.clear(crate::tools::guide_ledger::RearmCause::PostCompact);
+                    // The box CLI keeps the readmes it printed and its core card in `box-<id>`,
+                    // a ledger of its own in the same directory; a compaction summarized them
+                    // out of context too.
+                    if let Some(id) = led.key().map(str::to_string) {
+                        led.sibling(&format!("box-{id}")).re_arm(
+                            &["box-readme", "box-core"],
+                            crate::tools::guide_ledger::RearmCause::PostCompact,
+                        );
+                    }
                     "cleared"
                 }
             };
