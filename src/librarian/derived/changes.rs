@@ -11,7 +11,10 @@
 //! - every `.md` path (extension compared case-sensitively, as the scan does) on either side of
 //!   the tree diff from the stored commit to the new one: libgit2's tree-to-tree diff over every
 //!   path, with no rename detection, each path read as the tree's bytes;
-//! - every path of the stored `worktree_layer` and of the new layer;
+//! - every path of the stored `worktree_layer` and of the new layer, except a path that holds the
+//!   same row in both (the same state, and the same hash of bytes that were read): the index
+//!   already holds that document, and a refresh does not read it again. The tree diff above reads
+//!   such a path anyway when it names it;
 //! - every document whose stored rows depend on a path of the diff (any extension): its
 //!   `augmentation.sidecar_rel_path`, or the sidecar path of its `sidecar_missing` or
 //!   `sidecar_invalid` problem, is a path of the diff, lies under one (a file or a link on its way
@@ -25,7 +28,7 @@
 //! The stored rows are read in one read transaction, so they are one snapshot; what the plan read
 //! is its [`Base`], which the write checks again under its lock (E4b1-R8).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Context;
 use rusqlite::types::ValueRef;
@@ -109,8 +112,39 @@ pub(super) fn plan(
         .filter(|p| p.ends_with(".md"))
         .cloned()
         .collect();
-    paths.extend(stored_layer.iter().map(|(p, _, _)| p.clone()));
-    paths.extend(layer.rows.iter().map(|row| row.rel_path.clone()));
+    // A layer path that holds the same row as stored (the same state and a hash of bytes that were
+    // read) is the document the index already holds: it is not read again. A path that the tree
+    // diff names is read anyway, by the first rule above. A row with no hash says nothing of what
+    // was read (a removal, a link, a refusal), so it is always read again.
+    let stored_rows: BTreeMap<&str, (&str, &Option<String>)> = stored_layer
+        .iter()
+        .map(|(path, state, sha256)| (path.as_str(), (state.as_str(), sha256)))
+        .collect();
+    let held: BTreeSet<&str> = layer
+        .rows
+        .iter()
+        .filter(|row| row.sha256.is_some())
+        .filter(|row| {
+            stored_rows
+                .get(row.rel_path.as_str())
+                .is_some_and(|(state, sha256)| *state == row.state && **sha256 == row.sha256)
+        })
+        .map(|row| row.rel_path.as_str())
+        .collect();
+    paths.extend(
+        stored_layer
+            .iter()
+            .map(|(p, _, _)| p)
+            .filter(|p| !held.contains(p.as_str()))
+            .cloned(),
+    );
+    paths.extend(
+        layer
+            .rows
+            .iter()
+            .filter(|row| !held.contains(row.rel_path.as_str()))
+            .map(|row| row.rel_path.clone()),
+    );
     for (document, sidecar) in &stored.sidecars {
         if !reaches(&changed, sidecar) {
             continue;

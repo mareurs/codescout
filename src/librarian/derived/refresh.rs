@@ -758,6 +758,105 @@ mod tests {
         assert_eq!(count(&conn, "SELECT count(*) FROM worktree_layer"), 0);
     }
 
+    // A dirty file whose layer row (state and hash) is the one the index stored has the rows the
+    // index holds: a refresh does not read it again. This is what a checkout with hundreds of
+    // dirty documents pays on every call otherwise (about 17 ms each). A commit that changes the
+    // committed text of a dirty file names its path, and the path is read again.
+    // mutation: put every stored and every new layer path into the reread set again: the second
+    // refresh reads two paths, not none; or leave out a path whose hash changed: its edit is not
+    // seen and the dump differs from the fresh one; or leave out the paths of the tree diff.
+    #[test]
+    fn a_dirty_file_whose_layer_row_did_not_change_is_not_read_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        let doc =
+            |t: &str| format!("---\ntitle: {t}\n---\n# {t}\n\n## F-1 — an entry\n\nSee [[c]].\n");
+        let (a, b) = (doc("A"), doc("B"));
+        committed_checkout(
+            &root,
+            &[
+                REPO_TOML,
+                ("docs/a.md", &a),
+                ("docs/b.md", &b),
+                ("docs/c.md", "# C\n"),
+            ],
+        );
+        let title = |conn: &Connection, rel: &str| -> String {
+            conn.query_row(
+                "SELECT title FROM document WHERE rel_path = ?1",
+                [rel],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let mut conn = open_in_memory().unwrap();
+        layered(&mut conn, &root);
+
+        // Two files become dirty: both are new in the layer, so both are read.
+        std::fs::write(root.join("docs/a.md"), doc("A one")).unwrap();
+        std::fs::write(root.join("docs/b.md"), doc("B one")).unwrap();
+        let report = layered(&mut conn, &root);
+        assert_eq!(report.work, incremental(2));
+
+        // Nothing changed since: nothing is read.
+        let report = layered(&mut conn, &root);
+        assert_eq!(report.work, incremental(0));
+        assert_eq!(dump_all(&conn), fresh_layered_dump(&root));
+
+        // One of the two changes again: that one is read, and the other is not.
+        std::fs::write(root.join("docs/b.md"), doc("B two")).unwrap();
+        let report = layered(&mut conn, &root);
+        assert_eq!(report.work, incremental(1));
+        assert_eq!(dump_all(&conn), fresh_layered_dump(&root));
+        assert_eq!(title(&conn, "docs/b.md"), "B two");
+        assert_eq!(title(&conn, "docs/a.md"), "A one");
+
+        // One reverts to the commit's text: it leaves the layer, so it is read; the other stays.
+        std::fs::write(root.join("docs/a.md"), &a).unwrap();
+        let report = layered(&mut conn, &root);
+        assert_eq!(report.work, incremental(1));
+        assert_eq!(dump_all(&conn), fresh_layered_dump(&root));
+        assert_eq!(title(&conn, "docs/a.md"), "A");
+        assert_eq!(title(&conn, "docs/b.md"), "B two");
+
+        // A commit that changes the committed text of a dirty file names its path: it is read
+        // again, though its layer row is the stored one.
+        let dirty_c = "---\ntitle: C dirty\n---\n# C dirty\n";
+        std::fs::write(root.join("docs/c.md"), dirty_c).unwrap();
+        let report = layered(&mut conn, &root);
+        assert_eq!(report.work, incremental(1));
+        std::fs::write(root.join("docs/c.md"), "# C committed again\n").unwrap();
+        for args in [
+            &["add", "docs/c.md"][..],
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "--quiet",
+                "-m",
+                "c again",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        }
+        std::fs::write(root.join("docs/c.md"), dirty_c).unwrap();
+        let report = layered(&mut conn, &root);
+        assert_eq!(
+            report.work,
+            incremental(1),
+            "c.md is in the diff of the commit"
+        );
+        assert_eq!(dump_all(&conn), fresh_layered_dump(&root));
+        assert_eq!(title(&conn, "docs/c.md"), "C dirty");
+    }
+
     // mutation: diff from the new commit's parent instead of the stored commit: the reset is not
     // seen as the one edit it is.
     #[test]
