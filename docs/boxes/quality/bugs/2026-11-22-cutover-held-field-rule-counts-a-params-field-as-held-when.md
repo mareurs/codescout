@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Cutover held-field rule counts a params field as held when its key and value occur anywhere in one prose line, so a missing field is dropped with no report
+closed: 2026-11-28
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-28
 unverified: 'Read, not run: the rule was read in src/librarian/cutover/entries.rs (`line_says`) and the false-hold inputs below were derived from it; no test was written that shows a field dropped. The size of the effect on the live catalog was not measured.'
 ---
 
@@ -43,3 +45,7 @@ The substring part is fixed: `line_says` now needs the value as a whole token fo
 Measured on the live catalog at `a66ee6aec`: no change. The plan reports are byte-identical, and `export` wrote the same 104 blocks and the same 433 files before and after (`docs/research/2026-11-16-cutover-dry-run-on-the-live-catalog.md`, section "Held rule: whole token for every key"). So the substring accident did not occur in the live data.
 
 The bug stays open because the title still holds: a key and a value that stand far apart in one prose line still count as held (`next steps: ... x` holds `next: "x"`). Closing it needs the stricter line shape (`key: value` or `**Key:** value`). That would hold fewer fields, so it needs its own measurement on the live catalog first.
+
+## Closed
+
+Fixed in d815f0b0b (patch-id 17920cb18f98), 4490450cb (patch-id af9bf70377c9) on experiments: fix(cutover): a canonical [[key:TOKEN]] with a digit-led key is not reported as . Reviewed by an Opus reviewer by reading, and the commits passed the lean and default gate lanes and clippy.

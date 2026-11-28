@@ -1,7 +1,8 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: Keyless box show directs callers to the root ledger for an entry found in another collection
+closed: 2026-11-28
 created: 2026-11-26
 entry_kind: friction
 fr: FR-17
@@ -10,8 +11,9 @@ log:
 - '2026-11-26 inbox created codescout:anonymous'
 - '2026-11-26 inbox -> open codescout:anonymous'
 - '2026-11-26 edited:fr codescout:anonymous'
+- '2026-11-28 open -> fixed-verified codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 severity: low
-status_since: 2026-11-26
+status_since: 2026-11-28
 tool: codescout box show
 ---
 
@@ -48,3 +50,7 @@ ORDER BY id;
 - Row 462958, keyless `show`: exit 2. Row 462963 used `knowledge/debug show` with the same key and succeeded.
 - Row 462959, keyless `show`: exit 2. Row 462964 used `knowledge/horizon show` with the same key and succeeded.
 - Row 462960, keyless `show`: exit 2. Row 462965 used `runtime/residuals show` with the same key and succeeded.
+
+## Closed
+
+Fixed in c66a162b5 (patch-id 88bd0f9ac3af), c355a8bb0 (patch-id 4b4700af3522), 50b390845 (patch-id 5805c19bc7e3) on experiments: fix(box): pin the rule-first ranking of a keyless show and drop the unused colle. Reviewed by an Opus reviewer by reading, and the commits passed the lean and default gate lanes and clippy.

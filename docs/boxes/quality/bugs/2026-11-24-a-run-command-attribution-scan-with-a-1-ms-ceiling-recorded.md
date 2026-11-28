@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A run_command attribution scan with a 1 ms ceiling recorded 33083 ms under full-suite load
+closed: 2026-11-28
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-24
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** `tools::run_command::attribution::tests::a_timed_out_scan_records_timed_out_and_still_says_nothing` failed once in a full `cargo test --lib` run. The scan it drives has a 1 ms ceiling (`AttributionEnv { timeout: 1 ms }`) yet recorded `elapsed_ms = 33083`, so the ceiling did not bound the time the scan took. If production behaves the same under load, a red build's attribution scan can hold a `run_command` response far past its ceiling. Not established: whether this is test-only load or a real unbounded wait.
@@ -29,3 +31,7 @@ test result: FAILED. 13048 passed; 1 failed; 25 ignored; 0 measured; 0 filtered 
 **Tests added:** none.
 
 **Resume:** read how `wip_author_diagnostic_with` applies `env.timeout` (where the clock starts, and whether the wait after a kill is bounded), then decide test flake versus an unbounded wait.
+
+## Closed
+
+Fixed in 5b528c83a (patch-id 65f9276e4cd5) on experiments: fix(run_command): bound the attribution stdin write by the scan ceiling and kill. Reviewed by an Opus reviewer by reading, and the commits passed the lean and default gate lanes and clippy.

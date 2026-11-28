@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: file-provenance.py answers who wrote a file and says nothing about who staged it, so a reader takes the writer for the stager
+closed: 2026-11-28
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:be5c3984-2bd4-45c8-897a-3b17ba6e951e'
-status_since: 2026-11-24
+- '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
+status_since: 2026-11-28
 ---
 
 **Summary:** `bundled/file-provenance.py` prints `written by <session>` and nothing that marks the edge between authorship and staging. A reader who needs the stager of a file reads the writer line, reports it as the stager, and routes a request to a session that may hold nothing. Low severity: the output is accurate, and the gap is the missing pointer.
@@ -24,3 +26,7 @@ status_since: 2026-11-24
 **Tests added:** none.
 
 **Resume:** Add the pointer line next to the `written by` output (`bundled/file-provenance.py:1462`) and pin it with the script's existing output test.
+
+## Closed
+
+Fixed in e0016b487 (patch-id f2ff2def9ee6), 444e49fbd (patch-id e7817300cc9e) on experiments: fix(provenance): restore the unlogged-path writer assertion to its own output, w. Reviewed by an Opus reviewer by reading, and the commits passed the lean and default gate lanes and clippy.
