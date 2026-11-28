@@ -6,18 +6,19 @@
 //! [`RefProblem`] text, so the gate and `check` cannot disagree.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::collection::{load_collection, LoadedCollection};
+use super::collection::{load_collection, CollectionLoadError, LoadedCollection};
 use super::schema::{CollectionSchema, FieldType};
 
 /// Why a `ref` value, or a `ref` field of a readme, does not hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefProblem {
     /// The readme's `to` resolves to no collection, to more than one, or to one that does not
-    /// load. `reason` is the load error's problem, without the checkout root.
+    /// load. `reason` is `<problem>; <remedy>`, names the collection once and holds no checkout
+    /// root; `Display` prints `<field>: <reason>`.
     TargetCollection {
         field: String,
         to: String,
@@ -48,10 +49,7 @@ pub enum RefProblem {
 impl std::fmt::Display for RefProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RefProblem::TargetCollection { field, to, reason } => write!(
-                f,
-                "{field}: ref to collection {to:?}, which does not load: {reason}; point `to` of {field} in the readme at one existing collection (<box>/<collection>), or fix collection {to:?} so that it loads"
-            ),
+            RefProblem::TargetCollection { reason, field, .. } => write!(f, "{field}: {reason}"),
             RefProblem::NoEntry { field, key, to } => write!(
                 f,
                 "{field}: {key:?} is no entry of collection {to}; give the key of an entry of {to}, as `codescout box {to} list` shows it"
@@ -88,16 +86,17 @@ pub struct Evaluated {
 /// Judge the `ref` fields of `schema` that `fields` holds. Every other field, and a `ref` value of
 /// the wrong shape (left to the field-type check), passes through untouched. A `[[key]]` wrapper
 /// is stripped and named in `understood`; a fragment stays in the key and so names no entry. Each
-/// target collection is loaded once per call, and only when a value names it.
+/// target collection is loaded once per `targets`, and only when a value names it. A name in the
+/// field's `status` list that the target does not declare is reported once per field.
 pub fn evaluate(
     root: &Path,
     schema: &CollectionSchema,
     fields: &BTreeMap<String, Value>,
+    targets: &mut Targets,
 ) -> Result<Evaluated, Vec<RefProblem>> {
     let mut out = fields.clone();
     let mut understood = Vec::new();
     let mut problems = Vec::new();
-    let mut targets = Targets::new(root);
     for (field, ty) in &schema.fields {
         let FieldType::Ref { to, status, many } = ty else {
             continue;
@@ -122,7 +121,7 @@ pub fn evaluate(
         if keys.is_empty() {
             continue;
         }
-        let loaded = match targets.get(to) {
+        let loaded = match targets.get(root, to) {
             Ok(loaded) => loaded,
             Err(reason) => {
                 problems.push(RefProblem::TargetCollection {
@@ -133,6 +132,7 @@ pub fn evaluate(
                 continue;
             }
         };
+        problems.extend(undeclared_statuses(field, to, status, loaded));
         let mut seen = BTreeSet::new();
         for key in keys {
             if !seen.insert(key) {
@@ -172,30 +172,23 @@ pub fn evaluate(
 
 /// The problems of the `ref` fields of a readme: a `to` that does not load, and a name in
 /// `status` that the target does not declare. A schema with no `ref` field reads nothing.
-pub fn schema_problems(root: &Path, schema: &CollectionSchema) -> Vec<RefProblem> {
+pub fn schema_problems(
+    root: &Path,
+    schema: &CollectionSchema,
+    targets: &mut Targets,
+) -> Vec<RefProblem> {
     let mut problems = Vec::new();
-    let mut targets = Targets::new(root);
     for (field, ty) in &schema.fields {
         let FieldType::Ref { to, status, .. } = ty else {
             continue;
         };
-        match targets.get(to) {
+        match targets.get(root, to) {
             Err(reason) => problems.push(RefProblem::TargetCollection {
                 field: field.clone(),
                 to: to.clone(),
                 reason: reason.clone(),
             }),
-            Ok(loaded) => {
-                for name in status.iter().flatten() {
-                    if !loaded.schema().statuses.contains_key(name) {
-                        problems.push(RefProblem::StatusUndeclared {
-                            field: field.clone(),
-                            to: to.clone(),
-                            status: name.clone(),
-                        });
-                    }
-                }
-            }
+            Ok(loaded) => problems.extend(undeclared_statuses(field, to, status, loaded)),
         }
     }
     problems
@@ -219,34 +212,60 @@ fn unwrap_citation(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-/// The target collections of one call, each loaded at most once.
-struct Targets<'a> {
-    root: &'a Path,
-    loaded: BTreeMap<String, Result<LoadedCollection, String>>,
+/// The target collections a caller has loaded, each at most once, a failed load included. A
+/// write builds one per write; `check` builds one per run and passes it to every [`evaluate`] and
+/// to [`schema_problems`], so a target folder is read once however many entries cite it.
+#[derive(Debug, Default)]
+pub struct Targets {
+    loaded: BTreeMap<(PathBuf, String), Result<LoadedCollection, String>>,
 }
 
-impl<'a> Targets<'a> {
-    fn new(root: &'a Path) -> Self {
-        Targets {
-            root,
-            loaded: BTreeMap::new(),
-        }
+impl Targets {
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// The collection `to` names, or why it does not load: the problem of the load error,
-    /// without its remedy (written for a command-line target, not a readme's `to`).
-    fn get(&mut self, to: &str) -> &Result<LoadedCollection, String> {
-        let root = self.root;
-        self.loaded.entry(to.to_string()).or_insert_with(|| {
-            load_collection(root, to).map_err(|e| {
-                let text = e.to_string();
-                match text.rsplit_once("; ") {
-                    Some((problem, _remedy)) => problem.to_string(),
-                    None => text,
-                }
-            })
-        })
+    /// The collection `to` names under `root`, or why it does not load: the `reason` of
+    /// [`RefProblem::TargetCollection`], with a remedy written for a readme's `to`.
+    fn get(&mut self, root: &Path, to: &str) -> &Result<LoadedCollection, String> {
+        self.loaded
+            .entry((root.to_path_buf(), to.to_string()))
+            .or_insert_with(|| load_collection(root, to).map_err(|e| target_reason(to, &e)))
     }
+}
+
+/// The `reason` of a target that does not load, naming the collection once.
+fn target_reason(to: &str, e: &CollectionLoadError) -> String {
+    match e {
+        CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_) => format!(
+            "no collection {to:?} exists; point `to` in the readme at an existing collection, as `codescout box` lists them"
+        ),
+        CollectionLoadError::Ambiguous { .. } => {
+            let text = e.to_string();
+            let problem = text.rsplit_once("; ").map_or(text.as_str(), |(p, _)| p);
+            format!("{problem}; set `to` in the readme to the address of the one you mean")
+        }
+        _ => format!("collection {to:?} does not load: {e}"),
+    }
+}
+
+/// The names in a field's `status` list that the loaded target does not declare.
+fn undeclared_statuses(
+    field: &str,
+    to: &str,
+    status: &Option<Vec<String>>,
+    loaded: &LoadedCollection,
+) -> Vec<RefProblem> {
+    status
+        .iter()
+        .flatten()
+        .filter(|name| !loaded.schema().statuses.contains_key(*name))
+        .map(|name| RefProblem::StatusUndeclared {
+            field: field.to_string(),
+            to: to.to_string(),
+            status: name.clone(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -312,6 +331,88 @@ mod tests {
         BTreeMap::from([(field.to_string(), value)])
     }
 
+    /// [`evaluate`] with a fresh [`Targets`].
+    fn eval(
+        root: &Path,
+        schema: &CollectionSchema,
+        fields: &BTreeMap<String, Value>,
+    ) -> Result<Evaluated, Vec<RefProblem>> {
+        evaluate(root, schema, fields, &mut Targets::new())
+    }
+
+    /// [`schema_problems`] with a fresh [`Targets`].
+    fn readme_problems(root: &Path, schema: &CollectionSchema) -> Vec<RefProblem> {
+        schema_problems(root, schema, &mut Targets::new())
+    }
+
+    #[test]
+    fn one_targets_loads_each_target_once_across_calls_a_failed_load_included() {
+        let t = repo();
+        let s = schema(CASE_SET);
+        let fields = one("case_set", json!("2026-11-01-a"));
+        let mut targets = Targets::new();
+        assert!(evaluate(t.path(), &s, &fields, &mut targets).is_ok());
+        fs::remove_dir_all(t.path().join("docs/boxes/eval/cases")).unwrap();
+        // The same `Targets` answers from the first load; a fresh one reads the disk again.
+        assert!(evaluate(t.path(), &s, &fields, &mut targets).is_ok());
+        assert!(schema_problems(t.path(), &s, &mut targets).is_empty());
+        assert!(matches!(
+            &eval(t.path(), &s, &fields).unwrap_err()[..],
+            [RefProblem::TargetCollection { .. }]
+        ));
+
+        // A failed load is kept too: the collection made after it is not seen by the same `Targets`.
+        let mut targets = Targets::new();
+        assert!(evaluate(t.path(), &s, &fields, &mut targets).is_err());
+        let t2 = repo();
+        fs::rename(
+            t2.path().join("docs/boxes/eval/cases"),
+            t.path().join("docs/boxes/eval/cases"),
+        )
+        .unwrap();
+        assert!(evaluate(t.path(), &s, &fields, &mut targets).is_err());
+        assert!(eval(t.path(), &s, &fields).is_ok());
+    }
+
+    #[test]
+    fn evaluate_names_a_status_the_target_does_not_declare_once_per_field() {
+        let t = repo();
+        let many =
+            schema("  case_set: {type: ref, to: cases, status: [labelled, labeled], many: true}\n");
+        let problems = eval(
+            t.path(),
+            &many,
+            &one("case_set", json!(["2026-11-01-a", "2026-11-03-old"])),
+        )
+        .unwrap_err();
+        assert_eq!(
+            problems,
+            [RefProblem::StatusUndeclared {
+                field: "case_set".into(),
+                to: "cases".into(),
+                status: "labeled".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_to_that_names_no_collection_says_so_once_and_points_at_an_existing_one() {
+        let t = repo();
+        let problems = eval(
+            t.path(),
+            &schema("  case_set: {type: ref, to: nowhere}\n"),
+            &one("case_set", json!("2026-11-01-a")),
+        )
+        .unwrap_err();
+        let text = problems[0].to_string();
+        assert_eq!(
+            text,
+            "case_set: no collection \"nowhere\" exists; point `to` in the readme at an existing collection, as `codescout box` lists them"
+        );
+        assert_eq!(text.matches("nowhere").count(), 1, "{text}");
+        assert!(!text.contains("so that it loads"), "{text}");
+    }
+
     const CASE_SET: &str = "  case_set: {type: ref, to: cases}\n";
     const LABELLED: &str = "  case_set: {type: ref, to: cases, status: [labelled]}\n";
 
@@ -319,7 +420,7 @@ mod tests {
     fn a_key_of_the_target_collection_holds() {
         let t = repo();
         let fields = one("case_set", json!("2026-11-01-a"));
-        let got = evaluate(t.path(), &schema(CASE_SET), &fields).unwrap();
+        let got = eval(t.path(), &schema(CASE_SET), &fields).unwrap();
         assert_eq!(got.fields, fields);
         assert!(got.understood.is_empty());
     }
@@ -327,7 +428,7 @@ mod tests {
     #[test]
     fn a_missing_key_is_no_entry() {
         let t = repo();
-        let got = evaluate(
+        let got = eval(
             t.path(),
             &schema(CASE_SET),
             &one("case_set", json!("2026-11-01-nope")),
@@ -342,7 +443,7 @@ mod tests {
         );
         // A blank key is no entry either.
         for blank in ["", "  "] {
-            let got = evaluate(t.path(), &schema(CASE_SET), &one("case_set", json!(blank)));
+            let got = eval(t.path(), &schema(CASE_SET), &one("case_set", json!(blank)));
             assert!(
                 matches!(&got.unwrap_err()[..], [RefProblem::NoEntry { key, .. }] if key == blank)
             );
@@ -352,7 +453,7 @@ mod tests {
     #[test]
     fn a_key_of_another_collection_is_no_entry() {
         let t = repo();
-        let got = evaluate(
+        let got = eval(
             t.path(),
             &schema(CASE_SET),
             &one("case_set", json!("2026-11-09-r")),
@@ -371,8 +472,8 @@ mod tests {
     fn a_status_outside_the_list_is_refused_and_one_inside_holds() {
         let t = repo();
         let s = schema(LABELLED);
-        assert!(evaluate(t.path(), &s, &one("case_set", json!("2026-11-01-a"))).is_ok());
-        let got = evaluate(t.path(), &s, &one("case_set", json!("2026-11-02-b")));
+        assert!(eval(t.path(), &s, &one("case_set", json!("2026-11-01-a"))).is_ok());
+        let got = eval(t.path(), &s, &one("case_set", json!("2026-11-02-b")));
         let problems = got.unwrap_err();
         assert_eq!(
             problems,
@@ -395,15 +496,15 @@ mod tests {
     #[test]
     fn an_archived_target_entry_counts_and_its_status_is_judged() {
         let t = repo();
-        assert!(evaluate(
+        assert!(eval(
             t.path(),
             &schema(CASE_SET),
             &one("case_set", json!("2026-11-04-gone"))
         )
         .is_ok());
         let s = schema(LABELLED);
-        assert!(evaluate(t.path(), &s, &one("case_set", json!("2026-11-03-old"))).is_ok());
-        let got = evaluate(t.path(), &s, &one("case_set", json!("2026-11-04-gone")));
+        assert!(eval(t.path(), &s, &one("case_set", json!("2026-11-03-old"))).is_ok());
+        let got = eval(t.path(), &s, &one("case_set", json!("2026-11-04-gone")));
         assert!(matches!(
             &got.unwrap_err()[..],
             [RefProblem::StatusNotAllowed { key, status, .. }]
@@ -414,7 +515,7 @@ mod tests {
     #[test]
     fn a_wrapped_key_is_stored_bare_and_named_in_understood() {
         let t = repo();
-        let got = evaluate(
+        let got = eval(
             t.path(),
             &schema(CASE_SET),
             &one("case_set", json!("[[2026-11-01-a]]")),
@@ -427,7 +528,7 @@ mod tests {
         );
 
         let many = schema("  case_set: {type: ref, to: cases, many: true}\n");
-        let got = evaluate(
+        let got = eval(
             t.path(),
             &many,
             &one("case_set", json!(["[[2026-11-01-a]]", "2026-11-02-b"])),
@@ -447,7 +548,7 @@ mod tests {
     fn a_fragment_is_no_entry() {
         let t = repo();
         for value in ["2026-11-01-a#notes", "[[2026-11-01-a#notes]]"] {
-            let got = evaluate(t.path(), &schema(CASE_SET), &one("case_set", json!(value)));
+            let got = eval(t.path(), &schema(CASE_SET), &one("case_set", json!(value)));
             assert!(
                 matches!(
                     &got.unwrap_err()[..],
@@ -462,7 +563,7 @@ mod tests {
     fn many_checks_each_key_once_and_an_empty_list_holds() {
         let t = repo();
         let many = schema("  case_set: {type: ref, to: cases, status: [labelled], many: true}\n");
-        let got = evaluate(
+        let got = eval(
             t.path(),
             &many,
             &one(
@@ -483,7 +584,7 @@ mod tests {
         );
 
         let empty = one("case_set", json!([]));
-        assert_eq!(evaluate(t.path(), &many, &empty).unwrap().fields, empty);
+        assert_eq!(eval(t.path(), &many, &empty).unwrap().fields, empty);
     }
 
     #[test]
@@ -500,7 +601,7 @@ mod tests {
             (&many, json!({"k": "v"})),
         ] {
             let fields = one("case_set", value);
-            let got = evaluate(t.path(), s, &fields).unwrap();
+            let got = eval(t.path(), s, &fields).unwrap();
             assert_eq!(got.fields, fields);
             assert!(got.understood.is_empty());
         }
@@ -513,7 +614,7 @@ mod tests {
             ("docs/boxes/w/cases/readme.md", CASES),
         ]);
         let many = schema("  case_set: {type: ref, to: cases, many: true}\n");
-        let got = evaluate(
+        let got = eval(
             t.path(),
             &many,
             &one("case_set", json!(["2026-11-01-a", "2026-11-02-b"])),
@@ -533,7 +634,7 @@ mod tests {
         assert!(!text.contains(&t.path().display().to_string()), "{text}");
 
         let nowhere = schema("  case_set: {type: ref, to: nowhere}\n");
-        let got = evaluate(t.path(), &nowhere, &one("case_set", json!("2026-11-01-a")));
+        let got = eval(t.path(), &nowhere, &one("case_set", json!("2026-11-01-a")));
         let problems = got.unwrap_err();
         assert!(
             matches!(&problems[..], [RefProblem::TargetCollection { to, reason, .. }]
@@ -557,7 +658,7 @@ mod tests {
             ("tags2".to_string(), json!(["[[x]]"])),
             ("undeclared".to_string(), json!("[[y]]")),
         ]);
-        let got = evaluate(t.path(), &s, &fields).unwrap();
+        let got = eval(t.path(), &s, &fields).unwrap();
         let mut want = fields.clone();
         want.insert("case_set".into(), json!("2026-11-01-a"));
         assert_eq!(got.fields, want);
@@ -570,24 +671,21 @@ mod tests {
         assert!(!missing.exists());
         let fields = one("note", json!("[[2026-11-01-a]]"));
         let plain = schema("  note: {type: scalar}\n");
-        assert_eq!(evaluate(&missing, &plain, &fields).unwrap().fields, fields);
+        assert_eq!(eval(&missing, &plain, &fields).unwrap().fields, fields);
         // A ref field the write does not set reads nothing either.
         let with_ref = schema(&format!("{CASE_SET}  note: {{type: scalar}}\n"));
-        assert_eq!(
-            evaluate(&missing, &with_ref, &fields).unwrap().fields,
-            fields
-        );
-        assert!(schema_problems(&missing, &plain).is_empty());
+        assert_eq!(eval(&missing, &with_ref, &fields).unwrap().fields, fields);
+        assert!(readme_problems(&missing, &plain).is_empty());
     }
 
     #[test]
     fn schema_problems_names_an_undeclared_status() {
         let t = repo();
-        assert!(schema_problems(t.path(), &schema(LABELLED)).is_empty());
+        assert!(readme_problems(t.path(), &schema(LABELLED)).is_empty());
         let s = schema(
             "  case_set: {type: ref, to: cases, status: [labelled, done]}\n  used_for: {type: ref, to: nowhere}\n",
         );
-        let problems = schema_problems(t.path(), &s);
+        let problems = readme_problems(t.path(), &s);
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert_eq!(
             problems[0],
@@ -634,10 +732,10 @@ mod tests {
         let loaded =
             crate::librarian::lifecycle::collection::load_collection(t.path(), "cases").unwrap();
         let s = loaded.schema();
-        assert!(schema_problems(t.path(), s).is_empty());
-        assert!(evaluate(t.path(), s, &one("parent", json!("2026-11-01-a"))).is_ok());
+        assert!(readme_problems(t.path(), s).is_empty());
+        assert!(eval(t.path(), s, &one("parent", json!("2026-11-01-a"))).is_ok());
         assert!(matches!(
-            &evaluate(t.path(), s, &one("parent", json!("2026-11-02-b"))).unwrap_err()[..],
+            &eval(t.path(), s, &one("parent", json!("2026-11-02-b"))).unwrap_err()[..],
             [RefProblem::StatusNotAllowed { key, .. }] if key == "2026-11-02-b"
         ));
     }
@@ -648,7 +746,7 @@ mod tests {
             RefProblem::TargetCollection {
                 field: "f".into(),
                 to: "cases".into(),
-                reason: "no collection \"cases\" has a readme".into(),
+                reason: "no collection \"cases\" exists; point `to` in the readme at an existing collection, as `codescout box` lists them".into(),
             },
             RefProblem::NoEntry {
                 field: "f".into(),
