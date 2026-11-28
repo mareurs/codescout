@@ -61,12 +61,7 @@ follow. Each is a `law` entry of `knowledge/laws` and carries its own incident
 - [[a-date-bounded-query-can-carry-the-clock-into-its-own]]: A date-bounded query can carry the clock into its own selector.
 - [[a-prose-pointer-to-a-named-section-of-another-file-is]] (a gotcha): a pointer in prose to a
   named section of another file is not checked by `audit_doc_refs`.
-- A context-size claim from a transcript counts the `rendered` side (an attachment row stores its
-  text twice), excludes `api-request-*` rows (logging copies of the prompt, not model context),
-  reads model-visible hook text from `hook_additional_context` (not `stdout`), states its row
-  window, and counts a session id once across profile directories. Measured: an invoked_skills
-  attachment read 191 KB and is 95 KB; a line-dedup found 94,750 redundant chars and 1,372 once
-  `api-request-*` rows were excluded.
+- [[a-context-size-claim-from-a-transcript-counts-the-rendered]]: A context-size claim from a transcript counts the rendered side, drops api-request-* rows and states its window.
 
 ---
 
