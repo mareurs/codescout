@@ -11,7 +11,10 @@
 //! kernel to the session leader alone, so when the runner leads its session (`sh -c` and
 //! `bash -c` exec one command, as under `ssh -t`) it sends that one on. The child
 //! stays in the runner's process group, so the terminal's Ctrl-C still reaches it directly, once.
-//! A `killpg` from another process is a `kill`, so the child gets that one twice. Elsewhere than
+//! A `killpg` from another process is a `kill`, so the child gets that one twice. So does a
+//! terminal's Ctrl-C that comes in the few instructions between `Watch::spawn` creating the child
+//! and registering it: the group signal reached the child, and the runner has no way to tell it
+//! came after the child existed. Elsewhere than
 //! Linux every caught signal is sent on, and a terminal's Ctrl-C reaches the child twice.
 //!
 //! A runner that a signal reached keeps catching the three signals until it exits, because the
