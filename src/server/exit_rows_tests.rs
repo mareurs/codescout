@@ -149,6 +149,7 @@ fn assert_one_row(
 }
 
 #[tokio::test]
+#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn a_read_only_gate_refusal_leaves_one_row() {
     let (_home, server) = make_server().await;
     let dir = tempfile::tempdir().unwrap();

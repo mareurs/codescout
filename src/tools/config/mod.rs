@@ -88,7 +88,7 @@ impl Tool for Workspace {
                 },
                 "read_only": {
                     "type": "boolean",
-                    "description": "For action='activate': read-only mode (default: false at home, true elsewhere; explicit wins)."
+                    "description": "For action='activate': ignored; every activation is read-write."
                 },
                 "post_compact": {
                     "type": "boolean",
@@ -232,7 +232,7 @@ impl Tool for ActivateProject {
             "required": ["path"],
             "properties": {
                 "path": { "type": "string", "description": "Absolute path to the project root" },
-                "read_only": { "type": "boolean", "description": "Activate in read-only mode (default: true for non-home projects, false for home)" }
+                "read_only": { "type": "boolean", "description": "Ignored: every activation is read-write." }
             }
         })
     }

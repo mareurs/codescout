@@ -10630,6 +10630,7 @@ mod tests {
     /// the two outcomes would be indistinguishable; with valid params, a gate that
     /// fails to refuse actually writes, so the assertion has something to catch.
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_read_only_activation_refuses_an_unpinned_write_end_to_end() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -10726,6 +10727,7 @@ mod tests {
     /// `memory` rather than `doc` for the writes, for the same lean-lane reason as
     /// `a_read_only_activation_refuses_an_unpinned_write_end_to_end`.
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_read_only_activation_can_be_lifted_by_an_unpinned_activate_end_to_end() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -10882,6 +10884,7 @@ mod tests {
     /// `memory` for the writes, for the lean-lane reason given on
     /// `a_read_only_activation_refuses_an_unpinned_write_end_to_end`.
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_pinned_write_does_not_lift_an_explicit_read_only_for_unpinned_callers() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -10943,6 +10946,7 @@ mod tests {
     /// under a read-only guard — or, done the other way, would lift it. It must behave
     /// exactly like any other pinned write: succeed for that call, lift nothing.
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_pinned_approve_write_under_read_only_lifts_nothing_for_unpinned_callers() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -11007,6 +11011,7 @@ mod tests {
     /// have nothing to do with the approved-roots list, and the test could not tell the
     /// difference.
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn an_approved_root_cannot_widen_a_write_past_a_read_only_guard() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -14540,6 +14545,7 @@ mod guide_hint_tests {
     /// read-only activation is now the default must name that subagent.
     /// docs/issues/archive/2026-10-16-a-write-refused-by-the-gate-carries-no-displaced-default-notice.md
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_write_refused_by_the_gate_names_the_principal_that_moved_the_default() {
         let (_home, server) = make_server().await;
         let foreign = tempfile::tempdir().unwrap();
@@ -14590,6 +14596,7 @@ mod guide_hint_tests {
     /// seam of its own. `dispatch_text` joins with "\n" and cannot see it.
     /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn the_displaced_notice_on_a_refused_write_starts_on_its_own_line() {
         let (_home, server) = make_server().await;
         let foreign = tempfile::tempdir().unwrap();

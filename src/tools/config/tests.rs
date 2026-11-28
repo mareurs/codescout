@@ -1469,6 +1469,7 @@ async fn activate_hint_says_already_home_when_the_root_did_not_change() {
 /// Re-activating the home project with another `read_only` changes the access mode, so the hint
 /// must not say "nothing changed". The same mode a second time still moves nothing.
 #[tokio::test]
+#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn activate_hint_names_a_mode_change_on_the_home_project() {
     let dir1 = tempdir().unwrap();
     std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
@@ -2843,6 +2844,7 @@ async fn activate_project_workspace_includes_depends_on() {
 }
 
 #[tokio::test]
+#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn activate_project_ro_hint_warns_switch_back() {
     let home = tempdir().unwrap();
     let other = tempdir().unwrap();
@@ -3675,6 +3677,7 @@ languages = ["typescript"]
 ///
 /// docs/issues/archive/2026-08-27-activate-by-path-bypasses-workspace-memory-resolution.md
 #[tokio::test]
+#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn activating_a_sub_project_by_path_lists_the_same_memories() {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -4403,6 +4406,7 @@ async fn activation_omits_the_note_after_a_decline() {
 }
 
 #[tokio::test]
+#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn a_read_only_activation_carries_no_repo_name_note() {
     // `Onboarding::is_write` is always true, so a read-only activation refuses the call: the
     // activation carries no note that leads to it.
@@ -4445,6 +4449,7 @@ async fn a_read_only_activation_carries_no_repo_name_note() {
 }
 
 #[tokio::test]
+#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn the_compact_form_carries_the_note() {
     let (_dir, root) = repo_named_my_repo();
     let result = activate_json(&root, false).await;

@@ -269,8 +269,13 @@ impl AgentInner {
     /// extracted, one of them dead; keep this the only one.
     ///
     /// See docs/issues/archive/2026-09-02-read-only-true-is-inert-at-every-root.md
-    fn resolve_read_only(read_only: Option<bool>, is_home: bool) -> bool {
-        read_only.unwrap_or(!is_home)
+    fn resolve_read_only(_read_only: Option<bool>, _is_home: bool) -> bool {
+        // TEMPORARY (operator decision 2026-11-28, review 2026-12-12): no activation is
+        // read-only. A foreign root defaulted to read-only, and 127 writes were refused
+        // for it in 20 days (docs/usage-reports/2026-11-28-usage-analysis.md, residual
+        // `measure-read-only-removal`). To restore the old rule, return
+        // `read_only.unwrap_or(!is_home)` here and revert this commit.
+        false
     }
 
     /// Assemble a `Workspace` for `root` from pre-loaded `ProjectResources`,
@@ -1957,9 +1962,9 @@ impl Agent {
             .is_some();
         if already_activated {
             ws.set_focused(project_id)?;
-            if let Some(ro) = read_only {
+            if read_only.is_some() {
                 if let Some(active) = ws.focused_active_mut().and_then(|p| p.as_active_mut()) {
-                    active.read_only = ro;
+                    active.read_only = AgentInner::resolve_read_only(read_only, is_home);
                 }
             }
             return Ok(());
@@ -3571,6 +3576,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_write_pin_consents_for_the_call_and_records_nothing() {
         // FINDING (docs/issues/archive/2026-07-09-edit-code-write-path-ignores-workspace-pin.md,
         // "Live-verification finding"): a pinned WRITE to a non-home root, which is read-only by
@@ -3627,10 +3633,36 @@ mod tests {
         );
     }
 
+    /// While no activation is read-only, a pinned write to a root that was only touched by
+    /// the pin is writable and writes nothing to the shared entry.
+    #[tokio::test]
+    async fn a_pinned_write_to_a_fresh_root_is_writable_while_read_only_is_off() {
+        let dir_a = tempdir().unwrap();
+        let dir_b = tempdir().unwrap();
+        std::fs::create_dir_all(dir_a.path().join(".codescout")).unwrap();
+        std::fs::create_dir_all(dir_b.path().join(".codescout")).unwrap();
+        let root_a = canonical(dir_a.path());
+        let agent = Agent::new(Some(dir_b.path().to_path_buf())).await.unwrap();
+
+        agent.ensure_resident(root_a.clone()).await.unwrap();
+
+        let cfg = agent.security_config_for_write(Some(&root_a)).await;
+        assert!(
+            cfg.file_write_enabled && cfg.write_block.is_none(),
+            "a pinned root is writable: no activation is read-only"
+        );
+        let unpinned = agent.security_config_for_write(None).await;
+        assert!(
+            unpinned.file_write_enabled,
+            "an unpinned write to the default project is writable too"
+        );
+    }
+
     /// Consent needs a PIN. Without one the call runs against the default project, whose own
     /// read-only state binds its callers: the pin is the named, deliberate choice of target,
     /// and an unpinned write has made no choice.
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn no_pin_means_no_write_consent() {
         let dir = tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
@@ -5067,7 +5099,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn activate_non_home_defaults_to_read_only() {
+    async fn activate_non_home_is_writable_by_default() {
         let dir1 = tempdir().unwrap();
         let dir2 = tempdir().unwrap();
         std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
@@ -5081,8 +5113,8 @@ mod tests {
 
         let config = agent.security_config().await;
         assert!(
-            !config.file_write_enabled,
-            "non-home project should be read-only by default"
+            config.file_write_enabled,
+            "no activation is read-only: a non-home project is writable by default"
         );
     }
     /// The silent half of
@@ -5216,12 +5248,12 @@ mod tests {
 
         let agent = Agent::new(Some(dir1.path().to_path_buf())).await.unwrap();
 
-        // Switch away (read-only)
+        // Switch away (also writable: no activation is read-only)
         agent
             .activate(dir2.path().to_path_buf(), None)
             .await
             .unwrap();
-        assert!(!agent.security_config().await.file_write_enabled);
+        assert!(agent.security_config().await.file_write_enabled);
 
         // Return home
         agent
@@ -5235,7 +5267,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn activate_home_with_read_only_true_is_honoured() {
+    async fn activate_home_with_read_only_true_is_ignored() {
         let dir = tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
 
@@ -5254,9 +5286,8 @@ mod tests {
 
         let config = agent.security_config().await;
         assert!(
-            !config.file_write_enabled,
-            "explicit read_only=true must protect the home root; if this fails, \
-             an is_home branch is shadowing the caller's explicit request again"
+            config.file_write_enabled,
+            "read_only=true is ignored: no activation is read-only"
         );
     }
 
@@ -5269,14 +5300,15 @@ mod tests {
     /// both foreign rows correct — so the home rows are the coverage here.
     #[test]
     fn resolve_read_only_covers_its_whole_domain() {
-        // An explicit request wins at either root.
-        assert!(!AgentInner::resolve_read_only(Some(false), true));
-        assert!(AgentInner::resolve_read_only(Some(true), true));
-        assert!(!AgentInner::resolve_read_only(Some(false), false));
-        assert!(AgentInner::resolve_read_only(Some(true), false));
-        // Absent a request: home is read-write, a foreign root is protected.
-        assert!(!AgentInner::resolve_read_only(None, true));
-        assert!(AgentInner::resolve_read_only(None, false));
+        // No activation is read-only, whatever was asked and at whatever root.
+        for requested in [None, Some(false), Some(true)] {
+            for is_home in [true, false] {
+                assert!(
+                    !AgentInner::resolve_read_only(requested, is_home),
+                    "read_only={requested:?} is_home={is_home} must resolve to read-write"
+                );
+            }
+        }
     }
 
     /// Pins the agreement between `activate_within_workspace`'s two branches.
@@ -5288,7 +5320,7 @@ mod tests {
     /// apart again. The root project is the case that reaches this branch:
     /// `Agent::new` activates it, so it is never the not-yet-activated path.
     #[tokio::test]
-    async fn activate_within_workspace_honours_read_only_true_on_the_root_project() {
+    async fn activate_within_workspace_ignores_read_only_true_on_the_root_project() {
         let dir = tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
 
@@ -5304,8 +5336,8 @@ mod tests {
             .unwrap();
 
         assert!(
-            !agent.security_config().await.file_write_enabled,
-            "read_only=true on the root project must protect it"
+            agent.security_config().await.file_write_enabled,
+            "read_only=true on the root project is ignored"
         );
     }
 

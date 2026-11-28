@@ -71,6 +71,7 @@ mod unix_only {
     /// read-only browse and the read-write switch build it at two sites; neither depends on the
     /// pin-notice gate, which changes the sentence around the call and not the call.
     #[tokio::test]
+    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn the_way_back_to_an_awkward_home_reads_back_to_the_home() {
         for name in HOMES {
             let parent = tempfile::tempdir().unwrap();
