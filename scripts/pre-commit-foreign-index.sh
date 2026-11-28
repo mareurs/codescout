@@ -685,7 +685,7 @@ fi
                     unnamed)
                         echo "            • blanket add — the staging command did not NAME"
                         echo "              these paths: \`git add\` with -A, -u, \`.\`, a"
-                        echo "              directory, \`--pathspec-from-file\`, or a patch"
+                        echo "              directory, \`--pathspec-from-file=-\`, or a patch"
                         echo "              carrying no default prefix."
                         echo "              THIS IS PROBABLY YOUR OWN STAGING, and it is the"
                         echo "              case this guard exists for — a blanket add followed"

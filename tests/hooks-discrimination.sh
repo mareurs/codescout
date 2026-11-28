@@ -2114,6 +2114,27 @@ eq "directory add records route=unnamed" "$(route_of sub/b.txt)" "unnamed"
 eq "directory add leaves the owner unrecorded" "$(owner_of sub/b.txt)" "-"
 rm -rf "$T"
 
+# `--pathspec-from-file` NAMES its paths: the list is explicit, one per line (or NUL separated
+# with `--pathspec-file-nul`). Reading it as a blanket add made the guard blame the stager's own
+# files on a peer (2026-11-28, 16 files of a tracker migration). A path the file does not list stays
+# unclaimed, so the strict rule of names_path holds.
+# mutation: drop the `--pathspec-from-file` arms of argv_paths (the add then records `unnamed`).
+new_repo
+echo a > a.txt
+echo b > b.txt
+echo c > c.txt
+printf 'a.txt\n' > "$T/names-eq"
+CLAUDE_CODE_SESSION_ID="$S_A" git add --pathspec-from-file="$T/names-eq"
+eq "add --pathspec-from-file=<f> claims the path the file lists" "$(route_of a.txt)" "named"
+eq "add --pathspec-from-file=<f> records the real owner" "$(owner_of a.txt)" "$S_A"
+printf 'b.txt\n' > "$T/names-sp"
+CLAUDE_CODE_SESSION_ID="$S_A" git add --pathspec-from-file "$T/names-sp"
+eq "add --pathspec-from-file <f> (two words) claims the path the file lists" "$(route_of b.txt)" "named"
+printf 'c.txt\0' > "$T/names-nul"
+CLAUDE_CODE_SESSION_ID="$S_A" git add --pathspec-file-nul --pathspec-from-file="$T/names-nul"
+eq "add --pathspec-file-nul claims the NUL separated path" "$(route_of c.txt)" "named"
+rm -rf "$T"
+
 # `names_path` matches a path by equality or by a `/`-suffix in either direction, through lookup
 # sets built once (a bulk add named thousands of paths and the scan was quadratic in them).
 # mutation: drop the lookup of the target's `/`-suffixes in `_NP_EXACT` (a token longer than the
@@ -2269,15 +2290,15 @@ hasnt "the blanket-add remedy no longer promises a plain re-add works" \
     "$remedy_out" "Re-stage by explicit path"
 rm -rf "$T"
 
-# `--pathspec-from-file` is a blanket form to the recorder: it never reads the list, so the
-# paths are not named on argv. The cause line must name it, or a reader whose staging used it
-# cannot tell from the text that theirs was the cause.
+# `--pathspec-from-file=-` reads the list from stdin, which the recorder cannot read, so it is a
+# blanket form: the paths are not named on argv. The cause line must name it, or a reader whose
+# staging used it cannot tell from the text that theirs was the cause. A list FILE is read and
+# names its paths (see the case before section 8's directory case).
 new_repo
 mkdir -p sub
 echo d > sub/d.txt
-echo sub/d.txt > list.txt
-CLAUDE_CODE_SESSION_ID="$S_A" git add --pathspec-from-file=list.txt
-eq "--pathspec-from-file is recorded as unnamed" "$(route_of sub/d.txt)" "unnamed"
+echo sub/d.txt | CLAUDE_CODE_SESSION_ID="$S_A" git add --pathspec-from-file=-
+eq "--pathspec-from-file=- (stdin) is recorded as unnamed" "$(route_of sub/d.txt)" "unnamed"
 has "the blanket-add cause names --pathspec-from-file" "$(guard "$S_A")" "pathspec-from-file"
 rm -rf "$T"
 

@@ -257,12 +257,28 @@ patch_paths() {
         }
     ' "$1" 2>/dev/null
 }
+# The paths a `--pathspec-from-file` list NAMES, one per line (NUL separated lists, from
+# `--pathspec-file-nul`, become lines too). The list is explicit, so it names its paths as an argv
+# does. `-` is stdin, which the hook cannot read, and an unreadable file names nothing: both
+# degrade to the blanket form, as before. A relative file is read from the staging command's
+# own working directory, which is not the hook's.
+pathspec_file_paths() {
+    _pf_file="$1"
+    [ "$_pf_file" = "-" ] && return 0
+    case "$_pf_file" in
+        /*) ;;
+        *) _pf_file="/proc/$PPID/cwd/$_pf_file" ;;
+    esac
+    [ -r "$_pf_file" ] || return 0
+    tr '\0' '\n' < "$_pf_file" 2>/dev/null
+}
 argv_paths() {
     [ -r "/proc/$PPID/cmdline" ] || return 0
     _ap_seen_git=0
     _ap_seen_verb=0
     _ap_verb=""
     _ap_skip=0
+    _ap_pf=0
     while IFS= read -r _ap_tok; do
         [ -n "$_ap_tok" ] || continue
         if [ "$_ap_seen_git" = "0" ]; then
@@ -271,6 +287,12 @@ argv_paths() {
         fi
         if [ "$_ap_skip" = "1" ]; then
             _ap_skip=0
+            continue
+        fi
+        if [ "$_ap_pf" = "1" ]; then
+            # The word after a bare `--pathspec-from-file`: the list file, whatever it starts with.
+            _ap_pf=0
+            pathspec_file_paths "$_ap_tok"
             continue
         fi
         if [ "$_ap_seen_verb" = "0" ]; then
@@ -291,6 +313,14 @@ argv_paths() {
         fi
         case "$_ap_tok" in
             --) continue ;;
+            --pathspec-from-file=*)
+                pathspec_file_paths "${_ap_tok#*=}"
+                continue
+                ;;
+            --pathspec-from-file)
+                _ap_pf=1
+                continue
+                ;;
             -*) continue ;;
             *)
                 if [ "$_ap_verb" = "apply" ]; then
