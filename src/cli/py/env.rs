@@ -1384,8 +1384,9 @@ fn run(cmd: &mut Command, what: &str) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let watch = Watch::start();
-    let mut child = cmd.spawn().with_context(|| format!("starting {what}"))?;
-    watch.child(&child);
+    let mut child = watch
+        .spawn(|| cmd.spawn())
+        .with_context(|| format!("starting {what}"))?;
     let stdout = child.stdout.take().context("no stdout pipe")?;
     let stderr = child.stderr.take().context("no stderr pipe")?;
     let (out_tail, err_tail) = std::thread::scope(|scope| {

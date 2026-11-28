@@ -226,7 +226,7 @@ fn run_script(env: &PyEnv, script: &str, args: &[String], tail: &mut String) -> 
         .env("PYTHONPATH", python_path)
         .stderr(Stdio::piped());
     let watch = Watch::start();
-    let mut child = command.spawn().with_context(|| {
+    let mut child = watch.spawn(|| command.spawn()).with_context(|| {
         format!(
             "starting {}; run `codescout py sync` to rebuild the environment",
             python.display()
@@ -236,7 +236,6 @@ fn run_script(env: &PyEnv, script: &str, args: &[String], tail: &mut String) -> 
         .stderr
         .take()
         .map(|stream| Tee::start(stream, Sink::Stderr));
-    watch.child(&child);
     let waited = watch.wait(&mut child);
     // Only after the child ended: its stream is closed then, and `finish` does not wait long.
     if waited.is_ok() {

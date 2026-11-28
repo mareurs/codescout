@@ -386,11 +386,11 @@ fn launch(
         .env("PYTHONUNBUFFERED", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child =
-        spawn_when_not_busy(command).with_context(|| format!("cannot run {}", exe.display()))?;
+    let mut child = watch
+        .spawn(|| spawn_when_not_busy(command))
+        .with_context(|| format!("cannot run {}", exe.display()))?;
     let out_tee = child.stdout.take().map(|s| Tee::start(s, stdout));
     let err_tee = child.stderr.take().map(|s| Tee::start(s, Sink::Stderr));
-    watch.child(&child);
     let (status, _received) = watch
         .wait(&mut child)
         .with_context(|| format!("cannot wait for {}", exe.display()))?;

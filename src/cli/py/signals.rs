@@ -113,12 +113,17 @@ impl Watch {
         }
     }
 
-    /// The child that the signals go to from now on; a signal that came before it is sent now.
-    pub(crate) fn child(&self, child: &Child) {
+    /// Spawns the child with `spawn` and makes it the target of the signals from now on; a signal
+    /// that came before is sent now. The spawn and the registration are one call, with nothing
+    /// between: a kernel-sent signal that comes after the child exists reached it with its group
+    /// and is not sent again, but one that comes before the registration is kept and sent on, so
+    /// any work between the two (a thread to start, a pipe to take) lets a terminal's Ctrl-C
+    /// reach the script twice.
+    pub(crate) fn spawn(&self, spawn: impl FnOnce() -> io::Result<Child>) -> io::Result<Child> {
+        let child = spawn()?;
         #[cfg(unix)]
         self.inner.watch(child.id());
-        #[cfg(not(unix))]
-        let _ = child;
+        Ok(child)
     }
 
     /// Waits for `child` to end and reaps it, then stops forwarding. Returns its status and the
@@ -442,6 +447,31 @@ mod unix {
                 child.wait().unwrap().code(),
                 Some(0),
                 "a kernel signal after the child was registered was sent on"
+            );
+            assert!(received.contains(libc::SIGTERM));
+        }
+
+        // The child is the signals' target the moment `Watch::spawn` returns: a terminal's Ctrl-C
+        // that comes then reached it with its group, so it is recorded and not kept pending to be
+        // sent a second time. A caller that did work between the spawn and the registration (a
+        // thread to start) let the script see two SIGINTs when the runner was slow (bug
+        // 2026-11-23-a-terminal-ctrl-c-reaches-the-script-once-...).
+        // mutation: have `Watch::spawn` leave the registration to the caller.
+        #[test]
+        fn a_kernel_signal_right_after_watch_spawn_is_not_kept_for_a_second_send() {
+            let mut info = from_kernel();
+            let watch = super::super::Watch::start();
+            let mut child = watch
+                .spawn(|| std::process::Command::new("sleep").arg("1").spawn())
+                .unwrap();
+            assert_eq!(CHILD.load(SeqCst), child.id() as i32, "registered");
+            forward(libc::SIGTERM, &mut info, std::ptr::null_mut());
+            assert_eq!(PENDING.load(SeqCst), 0, "not kept pending");
+            let (status, received) = watch.wait(&mut child).unwrap();
+            assert_eq!(
+                status.code(),
+                Some(0),
+                "the child was not sent a second one"
             );
             assert!(received.contains(libc::SIGTERM));
         }
