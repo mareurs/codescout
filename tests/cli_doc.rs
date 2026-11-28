@@ -1446,8 +1446,10 @@ fn cli_create_and_read_in_a_repository_that_is_not_opted_in_are_refused_and_make
         // A read of a repository that has not opted in is refused, and makes no `derived.db`.
         let found = doc_in(&tmp, work, &["find"]).failure();
         let said = stderr_of(&found);
-        assert!(
-            said.contains("has not opted in") && said.contains("/.codescout/derived.db*"),
+        assert!(said.contains("has not opted in"), "{said}");
+        assert_eq!(
+            said.contains("/.codescout/derived.db*"),
+            work == &plain_repo,
             "{said}"
         );
         // A directory with no repository is told to `git init` first; a repository is not.
