@@ -633,6 +633,27 @@ fn columns_become_declared_fields() {
     );
 }
 
+/// Breaks if a column mapped to a `ref` field is written or passes without a problem.
+#[test]
+fn a_column_mapped_to_a_ref_field_is_a_problem() {
+    let text = BASE.replace(
+        "[schema.statuses]",
+        "[schema.fields]\ncase = { type = \"ref\", to = \"cases\" }\n\n[schema.statuses]",
+    );
+    let mut m = parse_mapping(&text).unwrap();
+    m.columns.insert("Title".into(), "case".into());
+    let p = plan(&m, TRACKER);
+    assert_problem(
+        &p,
+        "F-1: column \"Title\" maps to the ref field \"case\", and a migration does not write refs. Remove columns.Title.",
+    );
+    assert!(
+        !p.writes[F1_PATH].contains("case:"),
+        "{}",
+        p.writes[F1_PATH]
+    );
+}
+
 /// Breaks if a `shorten` record keeps its source body, or is not listed in `shortened`.
 #[test]
 fn a_shortened_record_is_listed() {

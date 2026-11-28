@@ -133,8 +133,12 @@ impl std::fmt::Display for FieldType {
                 Ok(())
             }
             FieldType::List => f.write_str("list of scalars"),
-            FieldType::Ref { to, status, .. } => {
-                write!(f, "ref to {to}")?;
+            FieldType::Ref { to, status, many } => {
+                if *many {
+                    write!(f, "list of refs to {to}")?;
+                } else {
+                    write!(f, "ref to {to}")?;
+                }
                 if let Some(s) = status {
                     write!(f, " in {}", s.join(", "))?;
                 }
@@ -1204,6 +1208,19 @@ mod tests {
         assert_eq!(
             s.fields.get("case_set").unwrap().to_string(),
             "ref to live-cases in a, b"
+        );
+        let s = parse_schema(&fm(&ref_yaml(
+            "{type: ref, to: live-cases, status: [a, b], many: true}",
+        )))
+        .unwrap();
+        assert_eq!(
+            s.fields.get("case_set").unwrap().to_string(),
+            "list of refs to live-cases in a, b"
+        );
+        let s = parse_schema(&fm(&ref_yaml("{type: ref, to: live-cases, many: true}"))).unwrap();
+        assert_eq!(
+            s.fields.get("case_set").unwrap().to_string(),
+            "list of refs to live-cases"
         );
     }
 

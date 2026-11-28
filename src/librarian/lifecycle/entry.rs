@@ -727,6 +727,20 @@ mod tests {
     }
 
     #[test]
+    fn a_single_string_sent_to_a_many_ref_field_says_it_wants_a_list_of_refs() {
+        let y = "title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nfields:\n  cases: {type: ref, to: cases, many: true}\n";
+        let schema = parse_schema(&fm(y)).unwrap();
+        let e = parse_entry(&fm(&format!("{BASE}status: open\ncases: a\n"))).unwrap();
+        let probs = validate_entry(&schema, &e);
+        assert_eq!(probs.len(), 1, "{probs:?}");
+        assert!(
+            probs[0].to_string().contains("list of refs to cases"),
+            "{}",
+            probs[0]
+        );
+    }
+
+    #[test]
     fn field_types_accept_their_shapes_and_refuse_the_rest() {
         assert_eq!(
             problems("severity: high\nrefs: [a, 2, true]\ncount: 3\n"),

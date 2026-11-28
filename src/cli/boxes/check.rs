@@ -357,7 +357,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     };
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
-    let refs = ref_findings(root, &loaded);
+    let refs = ref_findings(root, &loaded, readme_path.as_deref().unwrap_or(""));
     if let Some(name) = missing_template {
         notes.push(format!(
             "template {name} not found; the readme is read as written"
@@ -404,7 +404,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
 /// archived, status class not terminal, as [`file_report`] reads "live") through [`evaluate`] over
 /// its fields (`<entry path>: <problem>`). One [`Targets`] serves the run, so each target
 /// collection loads once. A collection with no `ref` field loads no other collection.
-fn ref_findings(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
+fn ref_findings(root: &Path, loaded: &LoadedCollection, readme_path: &str) -> Vec<String> {
     let schema = loaded.schema();
     if !schema
         .fields
@@ -414,7 +414,11 @@ fn ref_findings(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
         return Vec::new();
     }
     let mut targets = Targets::new();
-    let readme = format!("{}/readme.md", loaded.dir.trim_matches('/'));
+    let readme = if readme_path.is_empty() {
+        format!("{}/readme.md", loaded.dir.trim_matches('/'))
+    } else {
+        readme_path.to_string()
+    };
     let mut lines: Vec<String> = schema_problems(root, schema, &mut targets)
         .iter()
         .map(|p| format!("{readme}: {p}"))
@@ -1685,8 +1689,14 @@ mod tests {
         );
         citing(&r, "s1", "open", "2026-11-01-a");
         citing(&r, "s2", "open", "2026-11-01-a");
+        // A live entry that sets `other` too: its per-entry problems are dropped, not repeated.
+        r.write(
+            "docs/boxes/l/l/s3.md",
+            "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\ncase: 2026-11-01-a\nother: x\n---\n",
+        );
         let (text, o) = r.check(false);
         assert_eq!(o.code, 1, "{text}");
+        assert!(!text.contains("s3.md:"), "{text}");
         assert_eq!(
             text.matches("docs/boxes/l/l/readme.md: case: status \"nope\" in the readme is no status of collection cases").count(),
             1,
