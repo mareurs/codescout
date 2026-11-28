@@ -388,7 +388,9 @@ impl Tool for Grep {
                 r["walk_cut"] = json!(cut);
             }
             if total == 0 {
-                if let Some(w) = audit.completeness_warning(&search_path, include_hidden, &globs) {
+                if let Some(w) =
+                    audit.completeness_warning(&search_path, include_hidden, &globs, skipped_binary)
+                {
                     r["completeness_warning"] = json!(w);
                 }
             } else if let Some(note) =
@@ -777,7 +779,9 @@ impl Tool for Grep {
             result["walk_cut"] = json!(cut);
         }
         if total_match_count == 0 {
-            if let Some(w) = audit.completeness_warning(&search_path, include_hidden, &globs) {
+            if let Some(w) =
+                audit.completeness_warning(&search_path, include_hidden, &globs, skipped_binary)
+            {
                 result["completeness_warning"] = json!(w);
             }
         } else if let Some(note) =
@@ -1739,6 +1743,7 @@ impl WalkAudit {
         root: &std::path::Path,
         include_hidden: bool,
         globs: &[String],
+        skipped_binary: usize,
     ) -> Option<String> {
         // The hidden clause names root entries and offers `include_hidden` as the way into
         // them. That is a claim about THIS query only when a glob could land under one — see
@@ -1756,11 +1761,24 @@ impl WalkAudit {
         // unchanged, and only a deliberately widened search that still found nothing is told
         // a second filter is still standing.
         let unlifted_gitignore = include_hidden && Self::git_ignore_in_effect(root);
-        if self.errors == 0 && hidden.is_empty() && !starved && !unlifted_gitignore {
+        // Every file the filter admitted was skipped as binary, so nothing was read. The
+        // count proves it; a tree that holds some images next to readable text does not
+        // qualify, so an ordinary zero stays bare.
+        let nothing_read = skipped_binary > 0 && skipped_binary == self.accepted;
+        if self.errors == 0 && hidden.is_empty() && !starved && !unlifted_gitignore && !nothing_read
+        {
             return None;
         }
 
         let mut msg = String::from("this zero describes what was searched, not the pattern.");
+        if nothing_read {
+            msg.push_str(&format!(
+                " Every file searched ({skipped_binary}) has a NUL byte in its first {BINARY_SNIFF_BYTES} bytes \
+                 and was skipped as binary, so none was read; a missing match proves nothing \
+                 about them. If one is text (UTF-16, a stray NUL), search it with `rg -a` through \
+                 `run_command`."
+            ));
+        }
         if starved {
             msg.push_str(&format!(
                 " No file under '{}' passed the glob filter ({}), so none was opened — this \
@@ -4095,6 +4113,56 @@ mod tests {
             res.get("completeness_warning").is_none(),
             "a walk with nothing pruned must leave the zero bare: {res}"
         );
+    }
+
+    /// A zero where every admitted file was skipped as binary read nothing, so it is not a
+    /// finding about the pattern (a UTF-16 text file holds NUL bytes). Named by the counter.
+    #[tokio::test]
+    async fn a_zero_where_every_file_was_skipped_as_binary_says_nothing_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            sub.join("blob.txt"),
+            [b'T', b'A', b'R', 0x00, b'G', b'E', b'T'],
+        )
+        .unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        let res = Grep
+            .call(
+                json!({ "pattern": "TAR", "path": sub.to_str().unwrap() }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["total"].as_u64().unwrap(), 0);
+        let w = res["completeness_warning"].as_str().unwrap_or_default();
+        assert!(w.contains("skipped as binary"), "{res}");
+        assert!(
+            format_grep(&res).contains("skipped as binary"),
+            "the rendered zero must carry the note"
+        );
+    }
+
+    /// The other half: a binary file beside a readable text file does not taint the zero, or the
+    /// note would ride on every zero over a tree that holds an image.
+    #[tokio::test]
+    async fn a_zero_beside_a_skipped_binary_file_stays_bare() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("blob.bin"), [0x00, 0x01]).unwrap();
+        std::fs::write(sub.join("a.rs"), "fn main() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        let res = Grep
+            .call(
+                json!({ "pattern": "ABSENT_PATTERN", "path": sub.to_str().unwrap() }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["total"].as_u64().unwrap(), 0);
+        assert!(res.get("completeness_warning").is_none(), "{res}");
     }
 
     #[tokio::test]
