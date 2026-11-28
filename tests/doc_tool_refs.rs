@@ -1696,8 +1696,8 @@ fn a_documented_json_payload_names_real_parameters() {
 /// **Why a YAML file is a present-tense surface.** A sidecar's `prompt:` is not documentation
 /// *about* an augmentation — it IS the augmentation's standing instruction, delivered into a
 /// model's context verbatim on two paths. Confirmed at runtime 2026-09-20 against artifact
-/// `f2ecdd76a6189efb`: `doc(action="get", id=…)` returns it with the augmentation
-/// (`src/librarian/tools/get.rs`), and `librarian(action="context")` renders it as
+/// `f2ecdd76a6189efb`: `doc(action="gather", id=…)` returns it under a top-level `prompt` key
+/// (`src/librarian/tools/refresh.rs`), and `librarian(action="context")` renders it as
 /// `> Standing instruction: …` (`src/librarian/tools/context.rs`). Both were observed returning
 /// the sidecar's own bytes, and `librarian(action="doctor")` reported `sidecar_shape_drift: 0`
 /// project-wide, so the committed YAML *is* the live prompt rather than a copy of it. That was
@@ -1705,6 +1705,11 @@ fn a_documented_json_payload_names_real_parameters() {
 /// `docs/issues/archive/2026-09-02-augmentation-prompts-prescribe-dead-tools-and-no-gate-reads-yaml.md`
 /// flagged as read-from-the-code-but-not-observed, and the reason its § Resume says to confirm
 /// it before designing anything.
+///
+/// The observation above was made when `gather` existed and `refresh.rs` returned the prompt; both
+/// are deleted. The prompt reaches a model today through `doc(action="get")`'s `augmentation`
+/// block (`src/librarian/tools/get.rs`) and `librarian(action="context")`; that path has not been
+/// observed at runtime.
 ///
 /// Kept OUT of [`present_tense_surfaces`] deliberately. That walk yields `.md` paths whose lines
 /// are file lines, and every consumer of it prints `file:line`. A prompt's line numbering
@@ -1938,8 +1943,8 @@ fn an_augmentation_prompt_names_only_live_tools() {
         bad.is_empty(),
         "{} augmentation prompt(s) call a tool that does not exist (scanned {} sidecars, {} \
          citations, {} call site(s) suppressed by an ignore marker).\n\n{}\n\n\
-         An augmentation `prompt:` is EXECUTABLE PROSE: `doc(action=\"gather\")` returns it to \
-         the model and `librarian(action=\"context\")` renders it as a standing instruction, so \
+         An augmentation `prompt:` is EXECUTABLE PROSE: `doc(action=\"get\")` returns it to \
+         the model in its `augmentation` block and `librarian(action=\"context\")` renders it as a standing instruction, so \
          a dead call here is delivered and acted on. Repair the prompt with \
          `doc(action=\"augment\", id=…, merge=true, augment={{prompt: \"…\"}})` and re-export \
          the sidecar — editing the YAML alone leaves the live catalog row stale, and \

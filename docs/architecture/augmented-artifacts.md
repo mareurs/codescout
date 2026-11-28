@@ -23,8 +23,8 @@ prose for human reading is still useful. Two problems:
 2. **Data in a separate JSON file** — the markdown loses its grounding
    ("see the JSON for state") and the librarian can't index the data.
 
-Augmented artifacts decouple the two without divorcing them: data lives in
-the catalog DB as structured `params`; the markdown body holds prose; the
+Augmented artifacts decouple the two without divorcing them: a tracker's
+repeating records live in a box, the markdown body holds prose, and the
 augmentation `prompt` carries the standing instruction.
 
 ## Two faces: time-aware log and on-demand skill
@@ -32,9 +32,9 @@ augmentation `prompt` carries the standing instruction.
 An augmented tracker is more than "data + prose." Once augmented, the artifact
 carries four things, and a reader — human or LLM — gets all of them at once:
 
-1. **Data** — structured rows in `params`. Naming the array via
-   `entry_collection` makes them filterable with
-   `doc(action="get", entry_filter=…)`.
+1. **Data** — the records of a tracker, one entry file each in a box
+   (`codescout box <key> list`), or the entry table of a collection readme
+   (`doc(action="get", entry_filter=…)`).
 2. **An embedded skill** — the augmentation `prompt` is a standing instruction,
    surfaced as a `[LIVE]` blockquote whenever the artifact enters a
    `librarian(action="context")` bundle. It tells the next agent *how to
@@ -64,14 +64,14 @@ An augmented artifact has **three controllable channels**:
 
 | Channel | Where it lives | Lifecycle | Edited by |
 |---|---|---|---|
-| **Body** | The `.md` file on disk | Written by whoever edits it — **never auto-rendered from params** | Auto-render OR human via `edit_file` |
+| **Body** | The `.md` file on disk | Written by whoever edits it — **never rendered from params** | A human or an agent, via `edit_file` or `doc(update)` |
 | **Params** | Catalog DB row (`augmentations.params`) | Not written: codescout does not write augmentation params; the params an older ledger holds are read-only | Read with `doc(get)` |
 | **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction | `doc(action="augment", merge=false, augment={prompt: ...})` to replace |
 
 Plus three optional fields stored alongside the prompt:
 
 - `params_schema` — JSON Schema that validates `params` on every merge.
-- `append_mode` — if true, refreshes prepend a dated section instead of
+- `append_mode` — if true, a `doc(update)` body write prepends a dated section instead of
   replacing the body. The prompt should produce only the new delta.
 - `history_cap` — max number of `## YYYY-MM-DD` sections to retain in
   append-mode bodies.
@@ -112,7 +112,7 @@ Picking the wrong one cost a real ~600-line tracker body in 2026-05-25
 - The original file is under 200 bytes (the threshold is meaningless for
   near-empty shells; new artifacts inside this window can shrink freely).
 - The augmentation has `append_mode + history_cap` set — legitimate
-  history trimming is expected to shrink the body on each refresh.
+  history trimming is expected to shrink the body on each write.
 - The caller passed `force=true`.
 
 **Patch-key strictness.** `UpdatePatch` now uses
@@ -225,21 +225,20 @@ Inspect:
 
 ```text
 doc(action="get", id="fc97be512112fea4", full=true)
-read_file("@tool_*", json_path="$.augmentation.params")
 ```
+
+`doc(get)` returns the augmentation's prompt and shape, not its `params`.
 
 ### `tool-usage-patterns` — id `f2ecdd76a6189efb`
 
 Its observations are entries of the box `tool-usage-patterns` (`docs/boxes/quality/tool-usage-patterns/`),
-one file per T-N, with the verdict as a line of the entry. The params that the augmentation held stay
-readable in the catalog; codescout writes no params.
+one file per T-N, with the verdict as a line of the entry. codescout writes no params.
 
 **Two corrections to this example (2026-08-17).** The heading's id is stale —
 the artifact is `f2ecdd76a6189efb`, as CLAUDE.md and the file's own frontmatter
 both state. And the split is *not* "structured-at-top, prose-at-bottom": the
 file on disk contains frontmatter, prose, and 22 `### T-N` headings, with **zero
-table rows and no rendered block**. The structured rows live only in the catalog;
-reach them with `doc(action="get", id="f2ecdd76a6189efb", entry_filter={…})`.
+table rows and no rendered block**.
 
 That shape is the good one, incidentally — one heading per entry is what keeps
 its `T-N` citations resolvable. Measured project-wide the same day, this tracker
@@ -253,15 +252,10 @@ instead of headings contributed roughly thirty.
 - **The body file looks unchanged after the stored data changes** — that is the designed
   behaviour: no write path projects params into the file. There is nothing to fix. If the body
   must show the data, write it there yourself via
-  `doc(update, patch={body_edits: […]})` — or accept that the catalog is the
-  only home for it and query with `entry_filter`.
+  `doc(update, patch={body_edits: […]})`.
 - **`read_file` rejects the file** — managed artifact gate is firing.
   Route through `doc(get, full=true)` then `read_file` with
   `json_path` to extract the field you need.
-- **Params field is 5+ MB** — your `read_file` will route the result to a
-  `@file_*` buffer. Use `json_path` to extract specific fields rather than
-  scanning the whole blob. Example:
-  `read_file("@tool_*", json_path="$.augmentation.params.issues[0]")`.
 - **Params keys don't appear in indexes** — the librarian indexes
   `(id, kind, status, tags, title, abs_path, owners, topic)` but NOT
   params content. If you want to query by params (e.g. "find all
@@ -272,23 +266,18 @@ instead of headings contributed roughly thirty.
 
 Augment when:
 
-- The artifact carries structured state that's mutated programmatically
-  (audit findings, observation rows, progress log entries)
-- The data shape exceeds 10-20 entries — past that, hand-maintained
-  markdown breaks down
-- You want the markdown body to auto-sync with the data via a template
+- The artifact needs a standing instruction for the agent that maintains it (its `prompt`)
 
 Do NOT augment when:
 
 - The tracker is purely narrative (recon session logs, design proposals)
 - The "data" is just a handful of fields better expressed as frontmatter
-- You'd be the only producer/consumer of the params — keep it as prose
+- You'd be the only producer/consumer of the instruction — keep it as prose
 
 ## Pointers
 
 - Tool surface: `doc(action="augment")`
 - Implementation: `src/librarian/catalog/augmentation.rs` (row + schema validation)
 - Schema: `params_schema` is checked against the row's params on every merge and replace
-- Templates: MiniJinja syntax with `params` as the sole top-level binding
 - Two reference artifacts: `f1312ba0f324b049` (doc-ref-audit),
   `f2ecdd76a6189efb` (tool-usage-patterns)

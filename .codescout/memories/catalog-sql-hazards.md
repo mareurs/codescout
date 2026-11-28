@@ -65,7 +65,7 @@ SQL spells it a second time). Full record: `structural-debt-refactor.md` SD-2 an
 **The production call sites of `descendant_path_like`** are in `tools/worktree.rs`
 (`shadow_main_pairs`, operand `"?2"`, and `session_shadow_pairs`, operand `"?1"`; counted 2026-11-27). The "is this row at or under
 this root" queries in `tools/doctor.rs` (`prune_dead_root`, `count_dead_root`), `catalog/artifact.rs`
-(`delete_orphan_repos`), `catalog/augmentation.rs` (`list_stale`), `catalog/cite_text.rs`
+(`delete_orphan_repos`), `catalog/cite_text.rs`
 (`rows_under`) and `indexer.rs` (`index_repo_sync`, `backfill_chunk_vectors_with`) no longer use `LIKE` at all: they use
 `crate::librarian::util::path_at_or_under_sql(col, root_param, prefix_param)` — byte-exact
 `col = ?root OR substr(col, 1, length(?prefix)) = ?prefix` — with the two bound values from

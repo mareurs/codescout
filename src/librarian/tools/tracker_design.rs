@@ -303,7 +303,7 @@ fn archetype_task_list() -> Value {
                 }
             }
         },
-        "body_skeleton": "## Why this initiative exists\n\n_Brief context._\n\n## Phase descriptions\n\n_For each phase: Why / Shape / Open questions / Acceptance._\n\n## T-N — <title>\n\n_One section per task. This heading is the only thing that makes `T-N` citable — a token binds only to `## <ID> — <title>`, and neither a params row nor the rendered table above defines one. A task list whose entries live only in rows has entries nothing can ever reference._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
+        "body_skeleton": "## Why this initiative exists\n\n_Brief context._\n\n## Phase descriptions\n\n_For each phase: Why / Shape / Open questions / Acceptance._\n\n## T-N — <title>\n\n_One section per task. This heading is the only thing that makes `T-N` citable — a token binds only to `## <ID> — <title>`, and a params row does not define one. A task list whose entries live only in rows has entries nothing can ever reference._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "Maintain the phase + task tables. Mark tasks done as commits land (read the git log filtered by relevant paths). Add new tasks under the right phase as scope expands. Don't delete completed tasks — they're part of the record. Phase descriptions live in body, individual task one-liners stay in params — but every task also gets its own `## T-N — <title>` section, which is what makes it citable."
     })
 }
@@ -656,7 +656,8 @@ mod tests {
         // system prompt or raising EXISTING_TRACKERS_CAP will re-break this, and
         // this assertion is what will say so.
         //
-        // It said so, on 2026-08-18. Adding one Step 6 bullet about entry-defining
+        // It said so, on 2026-08-18. Adding one Step 6 bullet (the body-skeleton step, Step 5
+        // now) about entry-defining
         // headings took the response to 10,096 and broke this test; the bullet was cut
         // to its essential rule and it then measured **9,898 bytes — about 102 bytes of
         // headroom.** (A later edit dropped a prompt clause, which freed some bytes; the

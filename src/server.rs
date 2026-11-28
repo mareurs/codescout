@@ -8516,8 +8516,8 @@ mod tests {
     ///
     /// It also refuses to pass on an empty or truncated census: the unresolved check alone is
     /// monotone under removal (a census with no rows has no unresolved ones), so the row count and
-    /// the per-tool Live counts are floors, not totals. They sit below today's counts (88 rows,
-    /// 16 resolving to `doc`, 9 to `librarian`) and census rows are never added without
+    /// the per-tool Live counts are floors, not totals. They sit below today's counts (86 rows,
+    /// 14 resolving to `doc`, 9 to `librarian`) and census rows are never added without
     /// regenerating it, so they never need revising upward.
     /// docs/issues/2026-10-16-observed-shapes-gate-skips-every-doc-shape.md
     #[tokio::test]

@@ -165,18 +165,20 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
 
 /// Refuse the ways into the deleted refresh workflow, before any dispatch: `gather`,
 /// `list_stale`, and `update` with `commit_refresh=true` (a dropped `true` would let the caller
-/// believe a refresh was recorded). One line names the surviving way.
+/// believe a refresh was recorded). One line names the surviving way: for the two actions `get`
+/// and `find`; for the parameter, a resend without it.
 fn refuse_deleted_workflow(action: &str, args: &Value) -> Result<()> {
     let commit_refresh = matches!(args.get("commit_refresh"), Some(Value::Bool(true)))
         || matches!(args.get("commit_refresh"), Some(Value::String(s)) if s.eq_ignore_ascii_case("true"));
-    let what = match action {
-        "gather" | "list_stale" => format!("doc(action=\"{action}\")"),
-        "update" if commit_refresh => "doc(action=\"update\", commit_refresh=true)".to_string(),
-        _ => return Ok(()),
-    };
-    Err(LibrarianRecoverableError::new(format!(
-        "{what} does not exist; read a document's state with doc(action=\"get\"), list documents with doc(action=\"find\")"
-    )))
+    match action {
+        "gather" | "list_stale" => Err(LibrarianRecoverableError::new(format!(
+            "doc(action=\"{action}\") does not exist; read a document's state with doc(action=\"get\"), list documents with doc(action=\"find\")"
+        ))),
+        "update" if commit_refresh => Err(LibrarianRecoverableError::new(
+            "'commit_refresh' is not a parameter of doc — doc(action=\"update\") was not run; resend without commit_refresh",
+        )),
+        _ => Ok(()),
+    }
 }
 
 pub struct Artifact;
@@ -188,7 +190,7 @@ impl Tool for Artifact {
     }
 
     fn description(&self) -> &'static str {
-        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced, so fields you omit silently reset (the five shape fields; the params and entry_collection the row holds are kept); merge=true patches only what you pass."
+        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced, so fields you omit silently reset (the four shape fields: prompt, params_schema, append_mode, history_cap; the params and entry_collection the row holds are kept); merge=true patches only what you pass."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -879,7 +881,6 @@ pub(crate) mod tests {
         for args in [
             serde_json::json!({"action": "gather", "id": PROBE_NO_SUCH_ID}),
             serde_json::json!({"action": "list_stale", "scope": "all"}),
-            serde_json::json!({"action": "update", "id": PROBE_NO_SUCH_ID, "commit_refresh": true}),
         ] {
             let msg = Artifact
                 .call(&mk_ctx(), args.clone())
@@ -894,6 +895,22 @@ pub(crate) mod tests {
                 "{args} must say it does not exist and name get and find, got: {msg}"
             );
         }
+        // `update` exists: the parameter is the problem, nothing was written, resend without it.
+        let args =
+            serde_json::json!({"action": "update", "id": PROBE_NO_SUCH_ID, "commit_refresh": true});
+        let msg = Artifact
+            .call(&mk_ctx(), args.clone())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!msg.contains('\n'), "one line for {args}, got: {msg}");
+        assert!(
+            msg.contains("'commit_refresh' is not a parameter")
+                && msg.contains("was not run")
+                && msg.contains("without commit_refresh")
+                && !msg.contains("does not exist"),
+            "{args} must name the parameter, say nothing was run and say resend without it, got: {msg}"
+        );
     }
 
     #[tokio::test]

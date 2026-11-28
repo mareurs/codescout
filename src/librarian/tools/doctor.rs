@@ -22,8 +22,7 @@
 //!    drive-letter prefix (`[a-zA-Z]:/`). Defends against the NTFS alternate
 //!    data stream `foo.txt:hidden` shape (Ibex S-2 in rounds 3–8 review).
 //! 4. `dotdot_segment_in_abs_path` — no segment is exactly `..`. Catches
-//!    path-escape strings even though the gather tool's
-//!    [`guard_relative_path`] already rejects them on input.
+//!    path-escape strings, whatever wrote the row.
 //! 5. `missing_file` — every `artifact.abs_path` must exist on disk
 //!    (`Path::exists()`). Catches rows orphaned by `git rm` /
 //!    out-of-band file moves that bypassed `reindex`.
@@ -5892,9 +5891,7 @@ fn scan_augmentation_declared_but_absent(
             };
             format!(
                 "frontmatter {named}, and this catalog holds no augmentation for it. Its \
-                 prompt, params, params_schema and entry_collection are \
-                 all absent: every documented `append_entry` / `update_entry` / \
-                 `entry_filter` call against this id fails at use, and it contributes no \
+                 prompt, params_schema and entry_collection are all absent: it contributes no \
                  [LIVE] block to librarian(action=\"context\"). With no sidecar there is \
                  nothing on disk to rebuild from, so `reindex` cannot help and reports \
                  healthy regardless. The shape survives only in the catalog of a machine \

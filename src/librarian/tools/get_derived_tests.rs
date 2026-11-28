@@ -651,11 +651,11 @@ async fn provenance_comes_from_the_newest_reviewed_event_only() {
 
     let bare = got(&ctx, json!({"id": "bare"})).await;
     assert!(
-        bare["provenance"]["refreshed_at_commit"].is_null(),
+        bare["provenance"].get("refreshed_at_commit").is_none(),
         "{bare}"
     );
     assert!(
-        bare["provenance"]["commits_behind_head"].is_null(),
+        bare["provenance"].get("commits_behind_head").is_none(),
         "{bare}"
     );
 }
@@ -858,7 +858,7 @@ async fn get_on_a_derived_checkout_reads_latest_event_and_freshness_from_the_sec
     assert!(bare["latest_event"].is_null(), "{bare}");
     assert_eq!(bare["freshness"], "unknown", "{bare}");
     assert!(
-        bare["provenance"]["refreshed_at_commit"].is_null(),
+        bare["provenance"].get("refreshed_at_commit").is_none(),
         "{bare}"
     );
 }

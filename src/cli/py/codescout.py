@@ -799,7 +799,7 @@ class _Doc:
         return call("doc", action="event_list", **args)
 
     def augment(self, **args):
-        """Attach or replace a document's augmentation (prompt, schema, template; params are refused)."""
+        """Attach or replace a document's augmentation (prompt, params_schema, append_mode, history_cap; params are refused)."""
         return call("doc", action="augment", **args)
 
     def find_iter(self, *, page=200, **filters):

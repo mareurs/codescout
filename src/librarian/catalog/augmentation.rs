@@ -2011,12 +2011,12 @@ mod tests {
         assert_eq!(row.prompt, "New prompt");
     }
 
-    /// `upsert` writes the ten columns of `AugmentationRow` and names no other: a row it inserts
-    /// carries the defaults of the three bookkeeping columns the table still has, and a conflict
-    /// leaves whatever those columns hold.
-    // pins the new shape of the SQL; the row has no field to write them from.
+    /// `upsert` writes the nine columns of `AugmentationRow` and names no other: a row it inserts
+    /// carries the defaults of the table's other columns (the test reads the three bookkeeping
+    /// ones), and a conflict leaves whatever those columns hold.
+    // pins the shape of the SQL; the row has no field to write them from.
     #[test]
-    fn upsert_names_the_ten_row_columns_and_no_bookkeeping_column() {
+    fn upsert_names_the_nine_row_columns_and_no_bookkeeping_column() {
         let cat = Catalog::open_in_memory().unwrap();
         art_upsert(&cat, &sample_art("art1")).unwrap();
         let bookkeeping = || -> (Option<String>, i64, Option<String>) {

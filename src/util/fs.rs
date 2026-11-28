@@ -1066,8 +1066,7 @@ pub fn strip_verbatim(path: &std::path::Path) -> std::borrow::Cow<'_, std::path:
 /// `RepoPath` does not encode abs-vs-rel. Both forms appear in the catalog
 /// (`artifact.abs_path` is absolute; `artifact_event.rel_path` is relative).
 /// Callers that need to enforce one shape over the other should validate
-/// separately — see [`librarian::tools::gather::guard_relative_path`] for the
-/// relative-path validator.
+/// separately.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RepoPath(String);
 

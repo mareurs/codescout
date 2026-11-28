@@ -1,6 +1,6 @@
 schema_version: 1
 prompt: |
-  This artifact's `params.candidates` array is written mechanically by
-  `librarian(action="legibility_scan")`. Do NOT hand-synthesize it.
-  The Dzo's per-key verdict prose is human/Dzo-owned.
+  `librarian(action="legibility_scan")` ranks legibility candidates on request and
+  writes no backlog; this artifact's `params.candidates` is not filled by it. Do NOT
+  hand-synthesize a candidates array. The Dzo's per-key verdict prose is human/Dzo-owned.
 entry_collection: candidates

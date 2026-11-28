@@ -651,12 +651,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }),
         None => Value::Null,
     };
-    // Finding 7: server-computed provenance keys (unforgeable staleness signal).
-    out["provenance"] = json!({
-        "refreshed_at_commit": refreshed_at_commit,
-        "commits_behind_head": commits_behind_head,
-        "head_commit": head_commit,
-    });
+    // Finding 7: server-computed provenance keys (unforgeable staleness signal). A key with no
+    // value is absent, not null: a document with no `reviewed` event has neither of the first two.
+    let mut provenance = serde_json::Map::new();
+    if let Some(c) = &refreshed_at_commit {
+        provenance.insert("refreshed_at_commit".to_owned(), json!(c));
+    }
+    if let Some(n) = commits_behind_head {
+        provenance.insert("commits_behind_head".to_owned(), json!(n));
+    }
+    provenance.insert("head_commit".to_owned(), json!(head_commit));
+    out["provenance"] = Value::Object(provenance);
 
     // A collection readme gains its entry table (`get_table`) unless a body selector asks for
     // prose (`Args::body_selected`, a line range included); its flat rows are what `entry_filter`
