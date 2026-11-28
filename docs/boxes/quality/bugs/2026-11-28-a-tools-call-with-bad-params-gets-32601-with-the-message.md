@@ -23,7 +23,8 @@ A `tools/call` request whose params do not parse gets `{"code":-32601,"message":
 `git rev-parse HEAD`: `7b9c5948e`. Send `initialize`, `notifications/initialized`, then `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{}}` to `codescout start --transport stdio`. A later `ping` still gets a reply.
 
 ## Root cause
-Not established. Measured once, with `params: {}`. The code that builds this reply is in rmcp 1.3.0 and was not read for this entry. The `classify_line` guard cannot see it, because the JSON is a valid request.
+
+Read in rmcp 1.3.0, one probe to confirm. `ClientRequest` is built by the `ts_union!` macro (`model.rs`) as a `#[serde(untagged)]` enum, and `CustomRequest` is its last variant. A `tools/call` whose params do not decode fails `CallToolRequest`, and serde then tries the next variants and ends at `CustomRequest`, which takes any method name with any params. `ServerHandler::on_custom_request` (`handler/server.rs`) returns `ErrorCode::METHOD_NOT_FOUND` with the method name as the message, and codescout does not override it (`grep CustomRequest src/server.rs` finds nothing). So a bad-params call to a known method reads as an unknown method. Not verified: that every known method behaves the same way (only `tools/call` with `params: {}` was probed). The `classify_line` guard cannot see this case, because the JSON is a valid request.
 
 ## Evidence
 One probe on the built binary, 2026-11-28. The same message is `foo/bar` for an unknown method (`-32601`, message `foo/bar`), so the reply may come from one fallback for any request that does not decode.
@@ -35,4 +36,5 @@ Not done.
 None.
 
 ## Resume
-Read how rmcp 1.3.0 decodes a `tools/call` that fails to parse, and probe two more shapes (wrong type for `name`, missing `name`). Then decide whether codescout rewrites the code in the reply or reports it to rmcp.
+
+Decide where the fix goes. One option is to override `on_custom_request` in `CodeScoutServer` and answer `-32602` with the method name when the method is one of the known MCP methods, and `-32601` otherwise. Before that, probe two more shapes (wrong type for `name`, missing `name`) and one other known method such as `prompts/get`, to confirm the same fallback.
