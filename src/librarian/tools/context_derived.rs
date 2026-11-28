@@ -448,8 +448,8 @@ fn section_at(sections: &[EntrySection], line: u32) -> Option<&EntrySection> {
 
 /// The entry-grain pack of the anchor `<key>:<token>`: the entry itself, the entries it cites
 /// (`cites`), the entries that cite it (`cited-by`, `mutual` when both), and the tap. `Ok(None)`
-/// when the anchor does not name an entry of exactly one document of the index, so the caller
-/// goes on with the file-grain path.
+/// when the anchor has no `key:token` shape, so the caller goes on with the file-grain path; a
+/// `key:token` anchor that names no entry is refused with the reason.
 fn entry_pack(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -459,23 +459,44 @@ fn entry_pack(
     scope: Scope,
     scope_fallback: bool,
 ) -> Result<Option<Value>> {
-    let Some((key, token)) = anchor.rsplit_once(':') else {
+    // One `[[…]]` pair is the citation form of the same anchor.
+    let text = anchor.trim();
+    let text = text
+        .strip_prefix("[[")
+        .and_then(|t| t.strip_suffix("]]"))
+        .unwrap_or(text);
+    let Some((key, token)) = text.rsplit_once(':') else {
         return Ok(None);
     };
     if key.is_empty() || token.is_empty() {
         return Ok(None);
     }
+    // A `key:token` anchor names an entry: when it names none, say why.
+    let refuse = |message: String| -> anyhow::Error {
+        crate::librarian::tools::LibrarianRecoverableError::new(message)
+    };
     let paths = query::documents_with_key(&fresh.conn, key)?;
     let [rel_path] = paths.as_slice() else {
-        return Ok(None);
+        return Err(refuse(if paths.is_empty() {
+            format!("`anchor_id`: no document of this checkout has the key `{key}`; doc(action=\"find\") lists the keys")
+        } else {
+            format!(
+                "`anchor_id`: the key `{key}` is held by {} documents of this checkout, so it names no entry; rename one of them",
+                paths.len()
+            )
+        }));
     };
     let root = project.git_root.as_path();
     let door = ReadDoor::new(crate::librarian::tools::managed_roots(ctx));
     let Some(sections) = sections_of(&door, root, rel_path) else {
-        return Ok(None);
+        return Err(refuse(format!(
+            "`anchor_id`: the file of `{key}` cannot be read, so it names no entry"
+        )));
     };
     let Some(section) = sections.iter().find(|s| s.id == token) else {
-        return Ok(None);
+        return Err(refuse(format!(
+            "`anchor_id`: `{key}` has no entry `{token}`"
+        )));
     };
     let reference = format!("{key}:{token}");
     let anchor_node = node_of_section(

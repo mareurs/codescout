@@ -751,3 +751,52 @@ async fn a_worktree_session_packs_its_own_checkout_only() {
     assert_eq!(md.matches("— spec/active").count(), 1, "{md}");
     assert_eq!(included(&v).len(), 1, "{v}");
 }
+
+/// The text of the recoverable refusal of `call`.
+fn refusal_of(err: anyhow::Error) -> String {
+    err.downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+        .expect("a recoverable refusal")
+        .message
+}
+
+/// An entry anchor that names no entry is refused with the reason, never with the file-grain
+/// "not a document" text that points at a write tool: an unknown token, a key no document holds and
+/// a key two documents hold.
+// mutation: fall through to `resolve_for_read` for an anchor that names no entry.
+#[tokio::test]
+async fn an_entry_anchor_that_names_no_entry_is_refused_with_the_reason() {
+    let (_tmp, _root, ctx) = plain_fx(
+        &[
+            ("docs/l.md", "# L\n\n## F-1 — x\n\nbody\n"),
+            ("docs/a/dup.md", "# D\n\n## F-1 — x\n"),
+            ("docs/b/dup.md", "# D\n\n## F-1 — x\n"),
+        ],
+        &[],
+    );
+    for (anchor, reason) in [
+        ("l:F-99", "`l` has no entry `F-99`"),
+        (
+            "nokey:F-1",
+            "no document of this checkout has the key `nokey`",
+        ),
+        ("dup:F-1", "the key `dup` is held by 2 documents"),
+    ] {
+        let msg = refusal_of(call(&ctx, json!({"anchor_id": anchor})).await.unwrap_err());
+        assert!(msg.contains(reason), "{anchor}: {msg}");
+        assert!(!msg.contains("update_entry"), "{anchor}: {msg}");
+    }
+}
+
+/// The citation form `[[key:token]]` is the same anchor as `key:token`.
+// mutation: do not strip the brackets before the split.
+#[tokio::test]
+async fn a_bracketed_entry_anchor_is_the_same_anchor() {
+    let (_tmp, _root, ctx) = entry_fixture();
+    let plain = call(&ctx, json!({"anchor_id": "l:F-1", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    let bracketed = call(&ctx, json!({"anchor_id": "[[l:F-1]]", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(bracketed, plain);
+}
