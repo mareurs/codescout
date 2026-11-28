@@ -567,6 +567,13 @@ fn commit_with(
             return no(format!("{p} is already in HEAD"), &paths);
         }
     }
+    // An entry never lands before the readmes that define its collection and its box.
+    if let Some(readme) = uncommitted_readme(git, dir, &base)? {
+        return no(
+            format!("{readme} is not committed; commit it first (the commit line of `codescout box new`)"),
+            &paths,
+        );
+    }
 
     // The private index lives in a folder of its own outside the repository, so git creates it.
     let scratch = tempfile::tempdir().context("cannot create the private index folder")?;
@@ -635,6 +642,26 @@ fn commit_with(
     let held = held_in_head(git, &paths);
     sync_shared_index(git, &held, Some(&sha));
     Ok(CommitOutcome::Committed { sha, paths })
+}
+
+/// The readme of the collection folder `dir`, or of its box, that `base` lacks: the collection
+/// readme always; the box readme (`dir`'s parent) only when the file exists in the working tree.
+fn uncommitted_readme(git: &Git, dir: &str, base: &str) -> Result<Option<String>> {
+    let collection = format!("{dir}/readme.md");
+    let box_readme = Path::new(dir)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| format!("{}/readme.md", p.display()));
+    let candidates = std::iter::once((collection, true)).chain(box_readme.map(|b| (b, false)));
+    for (readme, required) in candidates {
+        if !required && !git.root.join(&readme).is_file() {
+            continue;
+        }
+        if !git.succeeds(&["cat-file", "-e", &format!("{base}:./{readme}")], None)? {
+            return Ok(Some(readme));
+        }
+    }
+    Ok(None)
 }
 /// One path of a batched commit and the blob it takes in the commit, by id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1765,6 +1792,32 @@ pub(super) mod tests {
         let before = t.state();
         let reason = not_committed(t.commit(&[&format!("{DIR}/old.md")], &[]));
         assert!(reason.contains("already in HEAD"), "{reason}");
+        assert_eq!(t.state(), before);
+    }
+
+    #[test]
+    fn it_does_not_commit_an_entry_while_the_collection_readme_is_untracked() {
+        let t = repo(true);
+        let readme = format!("{DIR}/readme.md");
+        t.g(&["rm", "-q", "--cached", &readme]);
+        t.g(&["commit", "-q", "-m", "untrack the readme"]);
+        let entry = new_entry(&t, "n.md");
+        let before = t.state();
+        let reason = not_committed(t.commit(&[&entry], &[]));
+        assert!(reason.contains(&readme), "{reason}");
+        assert!(reason.contains("commit it first"), "{reason}");
+        assert_eq!(t.state(), before);
+    }
+
+    #[test]
+    fn it_does_not_commit_an_entry_while_the_box_readme_is_untracked() {
+        let t = repo(true);
+        let box_readme = "docs/boxes/l/readme.md";
+        t.write(box_readme, "---\nkind: box\n---\n");
+        let entry = new_entry(&t, "n.md");
+        let before = t.state();
+        let reason = not_committed(t.commit(&[&entry], &[]));
+        assert!(reason.contains(box_readme), "{reason}");
         assert_eq!(t.state(), before);
     }
 
