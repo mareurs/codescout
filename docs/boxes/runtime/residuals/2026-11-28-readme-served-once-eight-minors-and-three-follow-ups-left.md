@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Readme served once: eight minors and three follow-ups left open by the whole-branch review'
+closed: 2026-11-28
 created: 2026-11-28
 entry_kind: residual
 log:
 - '2026-11-28 open created codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-11-28 open -> done codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 status_since: 2026-11-28
 ---
 
@@ -29,3 +31,7 @@ status_since: 2026-11-28
 - Minor 4, not fixed: `persist` documents "last writer wins". The window is the life of one CLI process. A lost re-arm costs one skipped readme, and the repeat line says `run codescout box {key} --full`.
 - Minor 8: the reviewer declined to judge these four cases. They are no defects to fix.
 - Still open: the measure of the design on 2026-12-05, filed in `knowledge/horizon`.
+
+## Closed
+
+Five minors are fixed (`a07425b7b`, `a47e121c8`), two are not fixed with a reason (2 and 4) and one was not a defect (8). The work-queue readme is cut (`bf6f39ec8`). The measure of the design after 7 days moved to the horizon entry `2026-11-28-measure-the-readme-served-once-do-repeat-opens-of-a-box`, parked until 2026-12-05.
