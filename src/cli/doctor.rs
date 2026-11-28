@@ -180,7 +180,7 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
     } else {
         None
     };
-    let v = crate::librarian::tools::doctor::call(&ctx, Value::Object(to_tool_args(&args))).await?;
+    let v = run_with_ctx(&ctx, &args).await?;
 
     // `summary.defects`, NOT `summary.total` — see `fails_the_gate`.
     crate::cli::format::print(&v, &output)?;
@@ -189,6 +189,16 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The testable body of `run`: the tool call with a caller-supplied context, so a test can use
+/// an in-memory catalog.
+async fn run_with_ctx(
+    ctx: &crate::librarian::tools::ToolContext,
+    args: &DoctorArgs,
+) -> Result<Value> {
+    crate::cli::stamp_librarian_verb(ctx, "doctor");
+    crate::librarian::tools::doctor::call(ctx, Value::Object(to_tool_args(args))).await
 }
 
 #[cfg(test)]
@@ -499,6 +509,88 @@ mod tests {
         assert!(
             has_foreign_id_mismatch(&repo),
             "--scope repo must widen the scanner population to the sibling project's finding: {repo:#?}"
+        );
+    }
+    fn doctor_args(fix: Option<&str>, confirm: bool, root: Option<&str>) -> DoctorArgs {
+        DoctorArgs {
+            common: CommonOpts::default(),
+            fail_on_violations: false,
+            fix: fix.map(String::from),
+            confirm,
+            root: root.map(String::from),
+            old_root: None,
+            new_root: None,
+            limit: None,
+            offset: None,
+            scope: None,
+        }
+    }
+
+    fn seed_dead_artifact(cat: &crate::librarian::catalog::Catalog, id: &str, abs_path: &str) {
+        cat.conn
+            .execute(
+                "INSERT INTO artifact \
+                 (id, abs_path, kind, status, created_at, updated_at, file_mtime, file_sha256) \
+                 VALUES (?1, ?2, 'spec', 'active', 0, 0, 0, '')",
+                rusqlite::params![id, abs_path],
+            )
+            .unwrap();
+    }
+
+    // The MCP path stamps `librarian.doctor` before it dispatches. The CLI reaches the same tool
+    // without `Librarian::call`, so its seam must stamp the same value, or a CLI `--fix` writes
+    // audit rows with a NULL verb. Asserted on the stamp, with a NULL control, and on the row a
+    // real fix leaves in `catalog_audit`.
+    #[tokio::test]
+    async fn cli_path_stamps_the_same_audit_verb_as_the_mcp_path() {
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new(
+            crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+        )
+        .build();
+        let verb = |ctx: &crate::librarian::tools::ToolContext| -> Option<String> {
+            ctx.catalog
+                .lock()
+                .conn
+                .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(verb(&ctx), None, "control: a fresh context carries no verb");
+        let _ = run_with_ctx(&ctx, &doctor_args(None, false, None)).await;
+        assert_eq!(verb(&ctx).as_deref(), Some("librarian.doctor"));
+    }
+
+    #[tokio::test]
+    async fn fix_prune_missing_leaves_delete_rows_stamped_librarian_doctor() {
+        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+        let gone = std::env::temp_dir().join("codescout-cli-doctor-audit-verb-gone");
+        assert!(!gone.exists(), "fixture root must not exist on disk");
+        let root = crate::util::fs::RepoPath::from_path(&gone).into_string();
+        seed_dead_artifact(&cat, "a1", &format!("{root}/docs/x.md"));
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat).build();
+
+        let v = run_with_ctx(&ctx, &doctor_args(Some("prune_missing"), true, Some(&root)))
+            .await
+            .expect("the fix runs");
+        assert_eq!(v["mode"], "applied", "{v}");
+
+        let verbs: Vec<Option<String>> = {
+            let cat = ctx.catalog.lock();
+            let mut stmt = cat
+                .conn
+                .prepare(
+                    "SELECT verb FROM catalog_audit \
+                     WHERE tbl = 'artifact' AND op = 'delete' AND row_id = 'a1'",
+                )
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            verbs,
+            vec![Some("librarian.doctor".to_string())],
+            "the delete of the pruned artifact must carry the doctor verb"
         );
     }
 }

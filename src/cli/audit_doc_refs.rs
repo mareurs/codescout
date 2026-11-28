@@ -94,6 +94,29 @@ pub async fn run(args: AuditArgs) -> Result<()> {
     let output = common.output();
     let ctx = open_ctx(&common).await?;
 
+    let _lock = if takes_the_write_lock(&args) {
+        Some(crate::cli::write_lock::take(&ctx, "audit-doc-refs").await?)
+    } else {
+        None
+    };
+    let v = run_with_ctx(&ctx, &args).await?;
+
+    let exit_code = v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+
+    crate::cli::format::print(&v, &output)?;
+
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+    Ok(())
+}
+
+/// The testable body of `run`: the tool call with a caller-supplied context, so a test can use
+/// an in-memory catalog.
+async fn run_with_ctx(
+    ctx: &crate::librarian::tools::ToolContext,
+    args: &AuditArgs,
+) -> Result<Value> {
     let mut tool_args = serde_json::Map::new();
     if !args.paths.is_empty() {
         let list: Vec<Value> = args
@@ -113,19 +136,45 @@ pub async fn run(args: AuditArgs) -> Result<()> {
         tool_args.insert("write_baseline".into(), Value::Bool(args.write_baseline));
     }
 
-    let _lock = if takes_the_write_lock(&args) {
-        Some(crate::cli::write_lock::take(&ctx, "audit-doc-refs").await?)
-    } else {
-        None
-    };
-    let v = crate::librarian::tools::audit_doc_refs::call(&ctx, Value::Object(tool_args)).await?;
+    crate::cli::stamp_librarian_verb(ctx, "audit_doc_refs");
+    crate::librarian::tools::audit_doc_refs::call(ctx, Value::Object(tool_args)).await
+}
 
-    let exit_code = v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::tools::TestToolContextBuilder;
 
-    crate::cli::format::print(&v, &output)?;
-
-    if exit_code != 0 {
-        std::process::exit(exit_code);
+    fn args() -> AuditArgs {
+        AuditArgs {
+            paths: Vec::new(),
+            fail_on: "never".into(),
+            no_emit_tracker: true,
+            tracker_id: None,
+            baseline: None,
+            write_baseline: false,
+            common: CommonOpts::default(),
+        }
     }
-    Ok(())
+
+    fn verb(ctx: &crate::librarian::tools::ToolContext) -> Option<String> {
+        ctx.catalog
+            .lock()
+            .conn
+            .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    // The MCP path stamps `librarian.audit_doc_refs` before it dispatches. The CLI reaches the same
+    // tool without `Librarian::call`, so its seam must stamp the same value: a NULL verb splits the
+    // audit trail by origin. The stamp lands before the tool looks at anything, so the result of
+    // the call below does not matter.
+    #[tokio::test]
+    async fn cli_path_stamps_the_same_audit_verb_as_the_mcp_path() {
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        assert_eq!(verb(&ctx), None, "control: a fresh context carries no verb");
+        let _ = run_with_ctx(&ctx, &args()).await;
+        assert_eq!(verb(&ctx).as_deref(), Some("librarian.audit_doc_refs"));
+    }
 }
