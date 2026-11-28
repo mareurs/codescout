@@ -371,15 +371,23 @@ pub(crate) fn members_of(
     classify(found, matches!(scope, Scope::Umbrella | Scope::All))
 }
 
-/// The members of a literal `all` (`UmbrellaPolicy::Literal`): every root of `ws`, umbrella or not,
-/// one checkout per git root, each opted in or named as skipped as [`members_of`] does at an
+/// The members of a literal `all` (`UmbrellaPolicy::Literal`): the union of the session's own
+/// checkout (whole), every member of its umbrella (when it has one) and every `[[roots]]` entry of
+/// `ws`, one checkout per git root, each opted in or named as skipped as [`members_of`] does at an
 /// umbrella scope. Needs a current project, as the other scopes do.
 pub(crate) fn literal_all_members(
     ws: &WorkspaceConfig,
     current: Option<&CurrentProject>,
 ) -> Result<Members> {
     let cp = require(current, "all")?;
-    let mut found: Vec<Found> = Vec::new();
+    let mut found: Vec<Found> = vec![Found::Checkout(cp.git_root.clone(), vec![String::new()])];
+    if cp.umbrella.is_some() {
+        if let Ok(umbrella) = umbrella_of(ws, cp) {
+            for member in &umbrella.members {
+                found_member(&mut found, member, cp);
+            }
+        }
+    }
     for root in &ws.roots {
         found_member(&mut found, &root.path, cp);
     }

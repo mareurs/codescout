@@ -979,3 +979,58 @@ async fn goal_trackers_at_umbrella_come_from_every_member() {
         "{v}"
     );
 }
+
+/// A literal `all` reads the session's own checkout and its umbrella members though `[[roots]]` is
+/// empty, and a git root listed more than once (own checkout, umbrella member and root) is one
+/// checkout: its document is packed once.
+// mutation: read `ws.roots` only (the call refuses); skip the dedup by git root (a document twice).
+#[tokio::test]
+async fn a_literal_all_is_the_own_checkout_the_umbrella_members_and_the_roots_once_each() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let doc = |t: &str| md("spec", "active", t, "");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a.md", &doc("Union Alpha"))],
+    );
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", &doc("Union Beta"))]);
+
+    // No root at all: the own checkout alone, then it and the umbrella member.
+    let solo = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_current_project(Arc::new(plain(&alpha)))
+        .with_derived_reads()
+        .build();
+    let v = call(
+        &solo,
+        json!({"scope": "all", "topic": "Union", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(v["overflow"]["included"], json!(1), "{v}");
+    assert!(markdown_of(&v).contains("Union Alpha"), "{v}");
+
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+            name: "u".into(),
+            members: vec![alpha.clone(), beta.clone()],
+        }])
+        .with_root(Root {
+            name: "b".into(),
+            path: beta.clone(),
+        })
+        .with_current_project(Arc::new(in_umbrella(&alpha)))
+        .with_derived_reads()
+        .build();
+    let v = call(
+        &ctx,
+        json!({"scope": "all", "topic": "Union", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+    assert!(markdown_of(&v).contains("Union Alpha"), "{v}");
+    assert!(markdown_of(&v).contains("Union Beta"), "{v}");
+    assert_eq!(v["overflow"]["included"], json!(2), "{v}");
+    assert_eq!(markdown_of(&v).matches("## Union Beta").count(), 1, "{v}");
+}
