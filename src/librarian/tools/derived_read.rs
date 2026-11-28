@@ -23,8 +23,7 @@ pub(super) enum Read<T> {
     /// The read ran over the derived index: its value, and the document it read.
     Derived { value: T, target: ReadTarget },
     /// The old catalog's row with this id serves the call: the context does not read the derived
-    /// index (the id is as given), or the index sends a hex id to the old catalog
-    /// ([`ReadResolution::OldCatalog`], E4a-R18).
+    /// index (the id is as given).
     OldCatalog(String),
 }
 
@@ -49,10 +48,7 @@ pub(super) async fn with_subject<T: Send + 'static>(
         return Ok(Read::OldCatalog(id.to_string()));
     };
     let fresh = read_fresh(project, Ok).await?;
-    let target = match resolve_for_read(ctx, project, &fresh, "id", id)? {
-        ReadResolution::OldCatalog { id } => return Ok(Read::OldCatalog(id)),
-        ReadResolution::Checkout(target) => target,
-    };
+    let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
     let ids = old_ids(ctx, project)?;
     tokio::task::spawn_blocking(move || {
         let value = read(&fresh, &target, &ids)?;
@@ -590,10 +586,9 @@ mod tests {
     }
 
     /// A 16-hex id follows `resolve_for_read`, not the old resolver: `resolve_doc_refs` passes a hex
-    /// id through for both, but over the index a hex id with no old row and no derived match, or a
-    /// row inside the checkout the index neither holds nor skips, is refused naming the checkout;
-    /// a row outside both roots is the old catalog's; a row of a document of the index resolves
-    /// with `hex_input` set.
+    /// id through for both, but over the index a hex id with no old row and no derived match, a
+    /// row inside the checkout the index neither holds nor skips, or a row outside both roots is
+    /// refused naming the checkout; a row of a document of the index resolves with `hex_input` set.
     #[tokio::test]
     async fn a_hex_id_follows_resolve_for_read_not_the_old_resolver() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -627,21 +622,27 @@ mod tests {
             }
             other => panic!("a hex id of a document of the index reads the index: {other:?}"),
         }
+        let outside_err = with_subject(&ctx, &outside, |_, _, _| Ok(()))
+            .await
+            .expect_err("a row outside both roots is not in this checkout's index");
         assert_eq!(
-            with_subject(&ctx, &outside, |_, _, _| Ok(()))
-                .await
-                .unwrap(),
-            Read::OldCatalog(outside.clone()),
-            "a row outside both roots is the old catalog's"
+            outside_err
+                .downcast_ref::<LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("a recoverable refusal, got: {outside_err:#}"))
+                .message,
+            crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
+                &outside,
+                &crate::librarian::tools::doc_ref::hex_not_held_where_instead()
+            ),
         );
         for (hex, instead) in [
             (
                 gone.as_str(),
-                crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD,
+                crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string(),
             ),
             (
                 unknown,
-                crate::librarian::tools::doc_ref::HEX_NOT_HELD_WHERE_INSTEAD,
+                crate::librarian::tools::doc_ref::hex_not_held_where_instead(),
             ),
         ] {
             let err = with_subject(&ctx, hex, |_, _, _| Ok(()))
@@ -652,7 +653,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("a recoverable refusal, got: {err:#}"));
             assert_eq!(
                 refusal.message,
-                crate::librarian::tools::doc_ref::hex_not_in_index_refusal(hex, instead)
+                crate::librarian::tools::doc_ref::hex_not_in_index_refusal(hex, &instead)
             );
             // A row for a file of this checkout names no other checkout that could hold it.
             assert_eq!(

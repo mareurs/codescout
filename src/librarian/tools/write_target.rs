@@ -181,42 +181,29 @@ pub(crate) fn resolve_in(
 ) -> Result<WriteTarget> {
     let input = classify(field, text)?;
     let resolution = resolve_for_read(ctx, project, fresh, field, text)
-        .map_err(|e| name_a_deleted_document(field, &input, fresh, e))?;
-    match resolution {
-        ReadResolution::Checkout(target) => {
-            let Some(row) = query::document_at(&fresh.conn, &target.rel_path)? else {
-                anyhow::bail!(
-                    "internal: the write target `{}` is not a document of the derived index",
-                    target.rel_path
-                );
-            };
-            let abs_path = project.git_root.join(&target.rel_path);
-            refuse_unless_regular_file(field, &target.rel_path, &abs_path)?;
-            Ok(WriteTarget {
-                rel_path: target.rel_path,
-                abs_path,
-                key: row.key.clone(),
-                row,
-                old_id: target.old_id,
-            })
-        }
-        ReadResolution::OldCatalog { id } => {
-            if matches!(input, Input::Document(_)) {
-                anyhow::bail!("internal: a key resolved to the old catalog for a write");
-            }
-            match refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, &id) {
-                Err(e) => Err(e),
-                Ok(()) => Err(refused(
-                    field,
-                    format!(
-                        "the document with id `{id}` is not a document of this checkout's derived \
-                         index, so this call cannot name it; name the document by its key \
-                         (`doc(find)` lists the keys)"
-                    ),
-                )),
-            }
-        }
-    }
+        .map_err(|e| name_a_deleted_document(field, &input, fresh, e))
+        .map_err(|e| match &input {
+            Input::Hex(id) => refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, id)
+                .err()
+                .unwrap_or(e),
+            Input::Document(_) => e,
+        })?;
+    let ReadResolution::Checkout(target) = resolution;
+    let Some(row) = query::document_at(&fresh.conn, &target.rel_path)? else {
+        anyhow::bail!(
+            "internal: the write target `{}` is not a document of the derived index",
+            target.rel_path
+        );
+    };
+    let abs_path = project.git_root.join(&target.rel_path);
+    refuse_unless_regular_file(field, &target.rel_path, &abs_path)?;
+    Ok(WriteTarget {
+        rel_path: target.rel_path,
+        abs_path,
+        key: row.key.clone(),
+        row,
+        old_id: target.old_id,
+    })
 }
 
 /// What a `delete` names ([`resolve_for_delete`]): a [`WriteTarget`] as every write gets, or a
@@ -366,9 +353,9 @@ fn refuse_unless_regular_file(field: &str, rel_path: &str, abs_path: &Path) -> R
     }
 }
 
-/// A hex id the read resolver left to the old catalog is refused by the caller (R2); this check
-/// gives a better reason when its row names a file inside this checkout that the index keeps out
-/// for a reason other than the key space (a link, a file that is not UTF-8).
+/// A hex id the read resolver refused as not indexed names, to a write, why when its row names a
+/// file inside this checkout that the index keeps out for a reason other than the key space (a
+/// link, a file that is not UTF-8): the more specific reason replaces the resolver's refusal.
 fn refuse_a_file_the_index_cannot_hold(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -654,10 +641,7 @@ mod tests {
             let msg = refusal(&ctx, &text).await;
             assert!(msg.starts_with("`id`: "), "{what}: {msg}");
             assert!(msg.contains(&text), "{what}: names the id: {msg}");
-            assert!(
-                msg.contains("name the document by its key"),
-                "{what}: {msg}"
-            );
+            assert!(msg.contains("by its key"), "{what}: {msg}");
             assert!(
                 !msg.contains(&root.display().to_string()),
                 "{what}: names an absolute path: {msg}"
@@ -714,7 +698,7 @@ mod tests {
             .expect("a recoverable refusal")
             .message;
         assert!(msg.starts_with("`id`: "), "{msg}");
-        assert!(msg.contains("name the document by its key"), "{msg}");
+        assert!(msg.contains("by its key"), "{msg}");
     }
 
     #[tokio::test]

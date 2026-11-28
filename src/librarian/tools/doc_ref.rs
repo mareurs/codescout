@@ -322,11 +322,6 @@ pub(crate) struct ReadTarget {
 pub(crate) enum ReadResolution {
     /// A document of this checkout's derived index.
     Checkout(ReadTarget),
-    /// A 16-hex id whose old-catalog row lies outside this checkout: in another repository, or
-    /// in another worktree of this one. The caller serves this call from the old catalog with
-    /// `id`, as for a context that does not read the derived index (E4a-R18), so an id from
-    /// `scope=umbrella|all` stays valid.
-    OldCatalog { id: String },
 }
 
 /// Resolve the text of the key field `field` for a read over `fresh`, the derived index of
@@ -342,9 +337,9 @@ pub(crate) enum ReadResolution {
 /// - a 16-hex id with an old-catalog row reads the row's path relative to the git root, or to
 ///   the main checkout in a linked-worktree session: a path the index holds resolves; a path the
 ///   index keeps in `skipped` (a file of the checkout with no document: outside the key space, a
-///   symlink, not UTF-8) and a row outside both roots are [`ReadResolution::OldCatalog`], so a
-///   hex id keeps working (E4a-R18); any other path is refused as not in this checkout's
-///   derived index;
+///   symlink, not UTF-8) is refused as not indexed; a row outside both roots (another repository
+///   or worktree) and any other path the index does not hold are refused as not in this
+///   checkout's derived index;
 /// - a 16-hex id with no old-catalog row is matched against the old id of every document of the
 ///   index (an id copied from a derived `find`); with no match it is refused with the same text.
 ///
@@ -411,9 +406,15 @@ fn read_by_reference(
 
 /// What a refused hex id is told to do instead, after the refusal says what it is not. An id that
 /// names no file of this checkout: a document of this checkout is named by its key, and another
-/// checkout's document is called in that checkout.
-pub(crate) const HEX_NOT_HELD_WHERE_INSTEAD: &str = "name a document of this checkout by its key \
-     (`doc(find)` lists them), or repeat the call with `workspace=<the checkout that holds it>`";
+/// checkout's document is called in that checkout, with `workspace=` over MCP and `--project`
+/// from the CLI (which refuses `workspace=`).
+pub(crate) fn hex_not_held_where_instead() -> String {
+    format!(
+        "name a document of this checkout by its key (`doc(find)` lists them), or repeat the \
+         call with `workspace=<the checkout that holds it>` ({})",
+        super::CLI_PROJECT_REMEDY
+    )
+}
 
 /// The same for an id whose old-catalog row names a path that the derived index holds no document
 /// for and does not skip, and that no other checkout is known to hold: the file may be deleted,
@@ -464,7 +465,7 @@ fn read_by_hex(
                 }));
             }
         }
-        return Err(not_held(&id, HEX_NOT_HELD_WHERE_INSTEAD));
+        return Err(not_held(&id, &hex_not_held_where_instead()));
     };
     // The row's path under this checkout, or, in a linked-worktree session, under the main
     // checkout (`in_main`): the remedy of a refusal differs between the two.
@@ -476,14 +477,16 @@ fn read_by_hex(
                 Scope::OtherRoot | Scope::Worktree => None,
             })
     });
+    // A row under neither root is another repository's or another worktree's: this checkout's
+    // index does not hold it, and it is called in the checkout that does.
     let Some((rel_path, in_main)) = inside else {
-        return Ok(ReadResolution::OldCatalog { id });
+        return Err(not_held(&id, &hex_not_held_where_instead()));
     };
     if query::document_at(&fresh.conn, &rel_path)?.is_none() {
         // A file of this checkout the index keeps no document for (outside the key space, a
-        // symlink, not UTF-8) is still the old catalog's to serve: it is in the checkout.
+        // symlink, not UTF-8) is in the checkout but not in the index: no other checkout holds it.
         if query::is_skipped(&fresh.conn, &rel_path)? {
-            return Ok(ReadResolution::OldCatalog { id });
+            return Err(not_held(&id, HEX_FILE_NOT_INDEXED_WHERE_INSTEAD));
         }
         // A file of the main checkout that this worktree has no document for may be held there, and
         // the call can be made there; a path of this checkout the index neither holds nor skips, or
@@ -494,11 +497,11 @@ fn read_by_hex(
                     .is_ok_and(|meta| meta.file_type().is_file())
             });
         let instead = if main_has_the_file {
-            HEX_NOT_HELD_WHERE_INSTEAD
+            hex_not_held_where_instead()
         } else {
-            HEX_FILE_NOT_INDEXED_WHERE_INSTEAD
+            HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string()
         };
-        return Err(not_held(&id, instead));
+        return Err(not_held(&id, &instead));
     }
     Ok(ReadResolution::Checkout(ReadTarget {
         old_id: old_id_for(ctx, project, &rel_path)?,
@@ -2392,8 +2395,11 @@ mod tests {
         // An id naming no file of the checkout: a key, or the checkout that holds it. A row for a
         // file of this checkout that the index holds nothing for: neither names it.
         for (id, instead) in [
-            (gone.as_str(), HEX_FILE_NOT_INDEXED_WHERE_INSTEAD),
-            (HEX, HEX_NOT_HELD_WHERE_INSTEAD),
+            (
+                gone.as_str(),
+                HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string(),
+            ),
+            (HEX, hex_not_held_where_instead()),
         ] {
             let msg = read_refusal(&ctx, &fresh, id);
             assert_eq!(
@@ -2445,7 +2451,8 @@ mod tests {
                    repository, so name a document of this checkout by its key (`doc(find)` lists \
                    them)";
         let main_only = "name a document of this checkout by its key (`doc(find)` lists them), or \
-                         repeat the call with `workspace=<the checkout that holds it>`";
+                         repeat the call with `workspace=<the checkout that holds it>` (from the \
+                         CLI, run inside the project, or pass --project <root>)";
 
         // This checkout's own root: a row for a file that never existed, one committed and deleted
         // from the working tree, and one git ignores.
@@ -2883,10 +2890,11 @@ mod tests {
         );
     }
 
-    /// E4a-R18: a row of another repository, or of another worktree of this one, is served by the
-    /// old path for the call (ids from `scope=umbrella|all` stay valid).
+    /// A row of another repository, or of another worktree of this one, is not in this checkout's
+    /// index: the id is refused with the not-held text, whichever spelling of the id is given.
+    /// Mutation: return the old catalog for the outside row in `read_by_hex`.
     #[test]
-    fn a_hex_id_of_an_old_row_outside_this_checkout_uses_the_old_path() {
+    fn a_hex_id_of_an_old_row_outside_this_checkout_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let elsewhere = root.parent().unwrap().join("other-repo");
         let other_worktree = root.join(".worktrees/feat");
@@ -2903,18 +2911,21 @@ mod tests {
 
         for (text, id) in [(format!(" {HEX}\n"), HEX), (wt_id.to_string(), wt_id)] {
             assert_eq!(
-                read_at(&ctx, &fresh, &text).unwrap(),
-                ReadResolution::OldCatalog { id: id.to_string() },
+                read_refusal(&ctx, &fresh, &text),
+                format!(
+                    "`id`: the document with id `{id}` is not in this checkout's derived index: {}",
+                    hex_not_held_where_instead()
+                ),
                 "{text:?}"
             );
         }
     }
 
-    /// A file the index keeps in `skipped` has no document, but it is a file of this checkout, so
-    /// its hex id is served by the old path (E4a-R18: a hex id keeps working), for every reason a
-    /// file is skipped. Refusing it as "not in this checkout's derived index" would be false.
+    /// A file the index keeps in `skipped` has no document, so its hex id is refused with the
+    /// not-indexed text, for every reason a file is skipped.
+    /// Mutation: return the old catalog for the skipped file in `read_by_hex`.
     #[test]
-    fn a_hex_id_of_a_document_the_index_skips_uses_the_old_path() {
+    fn a_hex_id_of_a_document_the_index_skips_is_refused_as_not_indexed() {
         let (_tmp, root) = opted_in(&[
             (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
             ("contrib/vendor.md", "# Vendor\n"),
@@ -2962,8 +2973,11 @@ mod tests {
             );
             let id = id_at(&root, rel);
             assert_eq!(
-                read_at(&ctx, &fresh, &id).unwrap(),
-                ReadResolution::OldCatalog { id: id.clone() },
+                read_refusal(&ctx, &fresh, &id),
+                format!(
+                    "`id`: the document with id `{id}` is not in this checkout's derived index: {}",
+                    HEX_FILE_NOT_INDEXED_WHERE_INSTEAD
+                ),
                 "{rel}"
             );
         }

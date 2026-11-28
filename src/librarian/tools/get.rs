@@ -608,31 +608,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }),
     };
 
-    // Overlay hint: a worktree session `get`-ing a main id that has a shadow row (a `worktree_of`
-    // link left in the catalog by an earlier session) under THIS worktree gets pointed at it —
-    // advisory only. `get` stays id-literal and never redirects. Gated on `main_root.is_some()`:
-    // a plain (non-worktree) session never runs this query and is unaffected.
-    if let Some(cp) = ctx
-        .current_project
-        .as_deref()
-        .filter(|c| c.main_root.is_some())
-    {
-        let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
-        let cat = ctx.catalog.lock();
-        // `shadow_main_pairs` (shared with find.rs's overlay dedup)
-        // wildcard-escapes the worktree-root LIKE pattern.
-        let pairs = crate::librarian::tools::worktree::shadow_main_pairs(&cat, &wt)?;
-        let shadow_id = pairs
-            .into_iter()
-            .find_map(|(main_id, shadow_id)| (main_id == id).then_some(shadow_id));
-        if let Some(sid) = shadow_id {
-            out["overlay_hint"] = json!({
-                "shadow_id": sid,
-                "hint": "This worktree holds its own row of this artifact, shadow_id; this id is the main checkout's row.",
-            });
-        }
-    }
-
     if let Some(v) = observations_json {
         out["observations"] = v;
     }
@@ -2606,70 +2581,6 @@ mod tests {
         let ctx = mk_ctx(cat);
         let result = call(&ctx, json!({"id": "plain-art"})).await.unwrap();
         assert!(result["augmentation"].is_null());
-    }
-    #[tokio::test]
-    async fn worktree_get_of_main_id_with_shadow_returns_overlay_hint() {
-        use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let main_id = {
-            let c = ctx.catalog.lock();
-            seed_main_tracker(&c)
-        };
-        let shadow_id = {
-            let c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::test_support::seed_shadow(&c, &ctx, &main_id)
-        };
-        let out = call(&ctx, json!({"id": main_id})).await.unwrap();
-        assert_eq!(out["overlay_hint"]["shadow_id"], shadow_id);
-        assert_eq!(
-            out["overlay_hint"]["hint"],
-            "This worktree holds its own row of this artifact, shadow_id; this id is the main checkout's row."
-        );
-        // `get` stays id-literal — it does NOT redirect the returned row itself.
-        assert_eq!(out["id"], main_id);
-    }
-
-    #[tokio::test]
-    async fn worktree_get_of_main_id_without_shadow_omits_overlay_hint() {
-        use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let main_id = {
-            let c = ctx.catalog.lock();
-            seed_main_tracker(&c)
-        };
-        let out = call(&ctx, json!({"id": main_id})).await.unwrap();
-        assert!(
-            out.get("overlay_hint").is_none(),
-            "no shadow row in this worktree: {out:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn non_worktree_get_omits_overlay_hint_even_when_link_exists() {
-        // A worktree_of link existing in the catalog must never surface an
-        // overlay_hint for a plain (non-worktree) session — gated on
-        // `main_root.is_some()`, not merely on whether a matching link exists.
-        use crate::librarian::catalog::links::{self, LinkRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("main-1")).unwrap();
-        artifact::upsert(&cat, &mk_row("shadow-1")).unwrap();
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: "shadow-1".into(),
-                dst_id: "main-1".into(),
-                rel: "worktree_of".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-
-        let ctx = mk_ctx_with_project(cat, std::path::PathBuf::from("/test/repo"));
-        let out = call(&ctx, json!({"id": "main-1"})).await.unwrap();
-        assert!(
-            out.get("overlay_hint").is_none(),
-            "non-worktree session must never emit overlay_hint: {out:?}"
-        );
     }
 
     #[tokio::test]

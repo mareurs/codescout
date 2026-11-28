@@ -485,7 +485,10 @@ async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
     let msg = refusal(append(&ctx, with_cites(section_args("Far"), &[&far.id])).await);
 
     assert_cite_refusal(&msg, &far.id);
-    assert!(msg.contains("so it cannot be cited"), "{msg}");
+    assert!(
+        msg.contains("not in this checkout's derived index"),
+        "{msg}"
+    );
     assert!(
         !msg.contains("cannot be written"),
         "a cite is not a write: {msg}"

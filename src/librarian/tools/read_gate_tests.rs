@@ -746,3 +746,164 @@ async fn an_absent_context_with_no_project_still_answers_from_the_old_arm() {
         .unwrap();
     assert!(found.to_string().contains(OLD_ONLY), "{found}");
 }
+
+// E7e-2: a hex id the derived index does not hold refuses in a Checkout context.
+
+/// The four verbs that take a hex id, each with the call that reaches it through the door.
+fn hex_id_reads(id: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("doc.get", json!({"action": "get", "id": id})),
+        (
+            "doc.graph",
+            json!({"action": "graph", "id": id, "depth": 1}),
+        ),
+        (
+            "doc.state_at",
+            json!({"action": "state_at", "id": id, "timestamp": 9_999_999_999_999i64}),
+        ),
+        ("doc.event_list", json!({"action": "event_list", "id": id})),
+    ]
+}
+
+/// Drop every table of the old catalog but `artifact`, the one table the id lookup reads.
+fn drop_every_table_but_artifact(ctx: &ToolContext) {
+    let cat = ctx.catalog.lock();
+    let tables: Vec<String> = cat
+        .conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    for table in tables.iter().filter(|t| t.as_str() != "artifact") {
+        let _ = cat
+            .conn
+            .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
+    }
+}
+
+/// A hex id of a row under neither root of an opted-in checkout refuses for `get`, `graph`,
+/// `state_at` and `event_list` with the not-held text, names no absolute path, and reads no old
+/// table but the row's own: with every other catalog table dropped the call still refuses.
+/// Mutation: return the old catalog for the outside row in `read_by_hex`.
+#[tokio::test]
+async fn a_hex_id_of_a_row_under_neither_root_refuses_for_get_graph_state_at_and_event_list() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+    let elsewhere = root.parent().unwrap().join("other-repo");
+    let outside = super::testfixture::id_at(&elsewhere, "docs/far.md");
+    let cat = Catalog::open_in_memory().unwrap();
+    artifact::upsert(
+        &cat,
+        &super::find_derived::find_derived_tests::old_row(&elsewhere, "docs/far.md", OLD_ONLY),
+    )
+    .unwrap();
+    let ctx = TestToolContextBuilder::new(cat)
+        .with_current_project(Arc::new(plain(&root)))
+        .with_derived_reads()
+        .build();
+    drop_every_table_but_artifact(&ctx);
+
+    for (key, args) in hex_id_reads(&outside) {
+        let err = run(&ctx, key, args)
+            .await
+            .expect_err(&format!("{key}: refused"));
+        let msg = message(err, key);
+        assert!(
+            msg.contains(&super::doc_ref::hex_not_held_where_instead()),
+            "{key}: {msg}"
+        );
+        assert!(!msg.contains("no such table"), "{key}: {msg}");
+        assert!(!msg.contains(OLD_ONLY), "{key}: {msg}");
+        assert!(
+            !msg.contains(root.to_str().unwrap()) && !msg.contains(elsewhere.to_str().unwrap()),
+            "{key}: no absolute path: {msg}"
+        );
+    }
+}
+
+/// A hex id of a file of the checkout that the index keeps in `skipped` refuses with the
+/// not-indexed text.
+/// Mutation: return the old catalog for the skipped file in `read_by_hex`.
+#[tokio::test]
+async fn a_hex_id_of_a_skipped_file_refuses_with_the_not_indexed_text() {
+    let (_tmp, root) = opted_in(&[
+        (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
+        ("contrib/vendor.md", "# Vendor\n"),
+        ("docs/plan.md", "# Plan\n"),
+    ]);
+    let id = super::testfixture::id_at(&root, "contrib/vendor.md");
+    let cat = Catalog::open_in_memory().unwrap();
+    artifact::upsert(
+        &cat,
+        &super::find_derived::find_derived_tests::old_row(&root, "contrib/vendor.md", OLD_ONLY),
+    )
+    .unwrap();
+    let ctx = TestToolContextBuilder::new(cat)
+        .with_current_project(Arc::new(plain(&root)))
+        .with_derived_reads()
+        .build();
+
+    for (key, args) in hex_id_reads(&id) {
+        let err = run(&ctx, key, args)
+            .await
+            .expect_err(&format!("{key}: refused"));
+        let msg = message(err, key);
+        assert!(
+            msg.contains(super::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD),
+            "{key}: {msg}"
+        );
+        assert!(!msg.contains(OLD_ONLY), "{key}: {msg}");
+        assert!(!msg.contains(root.to_str().unwrap()), "{key}: {msg}");
+    }
+}
+
+/// A `get` in a linked-worktree session carries no `overlay_hint`, even where a `worktree_of` link
+/// names a row of the worktree as the shadow of the main row it reads.
+/// Mutation: re-add the overlay hint block to `get::call`.
+#[tokio::test]
+async fn a_get_in_a_worktree_session_has_no_overlay_hint() {
+    use crate::librarian::catalog::links::{self, LinkRow};
+    use crate::librarian::derived::testkit::linked_worktree;
+    use crate::librarian::tools::worktree::LINEAGE_REL;
+
+    let (_tmp, main, wt, project) =
+        linked_worktree(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# Other\n")]);
+    let main_id = super::testfixture::id_at(&main, "docs/plan.md");
+    let shadow_id = super::testfixture::id_at(&wt, "docs/other.md");
+    let ctx = derived_ctx(
+        project,
+        &[
+            super::find_derived::find_derived_tests::old_row(&main, "docs/plan.md", "Main"),
+            super::find_derived::find_derived_tests::old_row(&wt, "docs/other.md", "Shadow"),
+        ],
+    );
+    links::insert(
+        &ctx.catalog.lock(),
+        &LinkRow {
+            src_id: shadow_id,
+            dst_id: main_id.clone(),
+            rel: LINEAGE_REL.into(),
+            created_at: 0,
+        },
+    )
+    .unwrap();
+
+    let out = run(&ctx, "doc.get", json!({"action": "get", "id": main_id}))
+        .await
+        .unwrap();
+    assert!(out.get("overlay_hint").is_none(), "{out}");
+}
+
+/// The not-held refusal says what a CLI caller can do as well as `workspace=`, once, in one line,
+/// and names no absolute path.
+#[test]
+fn the_not_held_refusal_names_the_cli_remedy_once() {
+    let text = super::doc_ref::hex_not_held_where_instead();
+    assert!(text.contains("workspace="), "{text}");
+    assert!(text.contains("--project"), "{text}");
+    assert_eq!(text.matches("--project").count(), 1, "{text}");
+    assert!(!text.contains('\n'), "{text}");
+    assert!(!text.contains("/home") && !text.contains("/tmp"), "{text}");
+}

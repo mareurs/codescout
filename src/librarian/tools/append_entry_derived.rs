@@ -149,27 +149,17 @@ fn cite_by_id(
             Err(e) => e,
         }
     })?;
-    match resolution {
-        ReadResolution::Checkout(target) => {
-            let Some(doc) = query::document_at(&fresh.conn, &target.rel_path)? else {
-                anyhow::bail!(
-                    "internal: the cited document `{}` is not a document of the derived index",
-                    target.rel_path
-                );
-            };
-            Ok(DerivedCite {
-                dst_ref: raw.to_string(),
-                form: index_form(fresh, &doc.rel_path, doc.key.as_deref())?,
-            })
-        }
-        ReadResolution::OldCatalog { id } => Err(LibrarianRecoverableError::with_hint(
-            format!(
-                "`cites`: the document with id `{id}` is not a document of this checkout's \
-                 derived index, so it cannot be cited"
-            ),
-            CITE_BY_PATH,
-        )),
-    }
+    let ReadResolution::Checkout(target) = resolution;
+    let Some(doc) = query::document_at(&fresh.conn, &target.rel_path)? else {
+        anyhow::bail!(
+            "internal: the cited document `{}` is not a document of the derived index",
+            target.rel_path
+        );
+    };
+    Ok(DerivedCite {
+        dst_ref: raw.to_string(),
+        form: index_form(fresh, &doc.rel_path, doc.key.as_deref())?,
+    })
 }
 
 /// `[[key]]` of the document of the index at `rel` whose key is `key`; a document with no key, or

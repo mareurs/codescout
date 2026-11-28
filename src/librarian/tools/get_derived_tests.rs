@@ -483,9 +483,8 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
 }
 /// In a worktree session that has forked a main document (a worktree row linked `worktree_of` to
 /// the main row), the main row's hex id reads the worktree's document by the worktree row's id
-/// (E4a-R8), and the overlay hint, which points a read of the main id at the shadow, compares the
-/// subject's id, not the caller's text, so it does not fire: the read is already the shadow's. The
-/// document is keyless, so the head shows the subject's id (E4c2-R3 (a)).
+/// (E4a-R8), and the answer carries no `overlay_hint`. The document is keyless, so the head shows
+/// the subject's id (E4c2-R3 (a)).
 #[tokio::test]
 async fn a_forked_main_id_reads_the_worktree_row_without_an_overlay_hint() {
     use crate::librarian::tools::worktree::LINEAGE_REL;
@@ -560,10 +559,11 @@ async fn a_hex_id_copied_from_a_derived_find_is_got() {
     assert!(v.get("id_note").is_none(), "no key, no note: {v}");
 }
 
-/// E4a-R18: an id from `scope=umbrella|all` (a row of another repository) is served by the old
-/// catalog for the call, exactly as a context without the derived read serves it.
+/// An id from `scope=umbrella|all` (a row of another repository) is refused by a context that reads
+/// the derived index, and served from the old catalog by a context without the derived read.
+/// Mutation: return the old catalog for the outside row in `read_by_hex`.
 #[tokio::test]
-async fn a_hex_id_from_an_umbrella_find_is_still_got() {
+async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read_and_served_by_an_absent_one() {
     const FAR: &str = "fedcba9876543210";
     let (tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let elsewhere = std::fs::canonicalize(tmp.path())
@@ -593,11 +593,20 @@ async fn a_hex_id_from_an_umbrella_find_is_still_got() {
         derived_checkout(&derived).unwrap().is_some(),
         "precondition"
     );
-    let v = got(&derived, json!({"id": FAR})).await;
+    let err = get(&derived, json!({"id": FAR}))
+        .await
+        .expect_err("a row of another repository is not in this checkout's index");
+    assert_eq!(
+        refusal(err),
+        crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
+            FAR,
+            &crate::librarian::tools::doc_ref::hex_not_held_where_instead()
+        )
+    );
+    let v = got(&ctx_with(false), json!({"id": FAR})).await;
     assert_eq!((&v["id"], &v["title"]), (&json!(FAR), &json!("Far")));
     assert!(v.get("key").is_none(), "the old path invents no key: {v}");
     assert!(v["preview"].is_object(), "the body was read: {v}");
-    assert_eq!(v, got(&ctx_with(false), json!({"id": FAR})).await);
 }
 
 /// E4b2-R5: `latest_event` and the freshness inputs (the newest `reviewed` event's time, and its

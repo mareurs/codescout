@@ -529,7 +529,7 @@ async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
     let msg = refusal(event(&ctx, "notes", ev).await);
 
     assert!(msg.contains("event.also_mutates[0]"), "{msg}");
-    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert!(msg.contains("by its key"), "{msg}");
     assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
     assert_eq!(count(&ctx, "events"), 0);
     assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
@@ -1164,7 +1164,7 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused_in_each_field() {
     for (id, ev, lead) in cases {
         let msg = refusal(event(&ctx, id, ev).await);
         assert!(msg.starts_with(lead), "{msg}");
-        assert!(msg.contains("name the document by its key"), "{msg}");
+        assert!(msg.contains("by its key"), "{msg}");
     }
 
     assert_eq!(read(&root.join(VENDOR)), vendor_text);
@@ -1610,7 +1610,7 @@ async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_no
         by_id,
         crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
             &main_row.id,
-            crate::librarian::tools::doc_ref::HEX_NOT_HELD_WHERE_INSTEAD,
+            &crate::librarian::tools::doc_ref::hex_not_held_where_instead(),
         )
     );
     assert_eq!(catalog_snapshot(&ctx, &wt), before, "nothing was forked");

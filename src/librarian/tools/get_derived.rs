@@ -4,7 +4,7 @@
 //! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
 //! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
 //! `preview::extract`, `readme_table`) runs unchanged; the old catalog's facts (augmentation,
-//! observations, provenance, the overlay hint, `entry_filter`) are read by the subject's old id
+//! observations, provenance, `entry_filter`) are read by the subject's old id
 //! (E4a-R8). The events are not among them: the two event facts of the answer (`latest_event` and
 //! the freshness inputs) are read from the index's `event` table, the store `event_list` reads
 //! (E4b2-R5). Neither are the links: `links` and `entry_links` are the index's `edge` rows from
@@ -24,8 +24,7 @@ use crate::librarian::derived::reader::{open_fresh, Fresh};
 /// What a `doc(get)` call reads.
 pub(super) enum Subject {
     /// The old catalog's row with this id serves the whole call: the context does not read the
-    /// derived index (the id is the one `resolve_doc_refs` gave), or the index sends a hex id to
-    /// the old catalog ([`ReadResolution::OldCatalog`], E4a-R18).
+    /// derived index (the id is the one `resolve_doc_refs` gave).
     OldCatalog(String),
     /// A document of the checkout's derived index.
     Derived(Box<Derived>),
@@ -166,10 +165,7 @@ pub(super) async fn subject(
         return Ok(Subject::OldCatalog(id.to_string()));
     };
     let fresh = read_fresh(project, Ok).await?;
-    let target = match resolve_for_read(ctx, project, &fresh, "id", id)? {
-        ReadResolution::OldCatalog { id } => return Ok(Subject::OldCatalog(id)),
-        ReadResolution::Checkout(target) => target,
-    };
+    let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
     let Some(document) = query::document_at(&fresh.conn, &target.rel_path)? else {
         anyhow::bail!(
             "internal: the read target `{}` is not a document of the derived index",

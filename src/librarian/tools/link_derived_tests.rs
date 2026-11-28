@@ -687,7 +687,7 @@ async fn a_source_only_the_old_catalog_holds_is_refused() {
     let msg = refusal(link(&ctx, &vendor, "old-plan", "implements").await);
 
     assert!(msg.starts_with("`src_id`: "), "{msg}");
-    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert!(msg.contains("by its key"), "{msg}");
     assert_eq!(read(&root.join(VENDOR)), VENDOR_TEXT, "no line written");
     assert!(links(&ctx).is_empty(), "no edge");
     assert_eq!(count(&ctx, "artifact"), 2, "no row made");
@@ -707,7 +707,7 @@ async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refus
     let msg = refusal(link(&ctx, "new-plan", &vendor, "supersedes").await);
 
     assert!(msg.starts_with("`dst_id`: "), "{msg}");
-    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert!(msg.contains("by its key"), "{msg}");
     assert_eq!(
         read(&root.join(VENDOR)),
         VENDOR_TEXT,
@@ -747,7 +747,7 @@ async fn a_plain_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
     let msg = refusal(link(&ctx, "new-plan", &far, "implements").await);
 
     assert!(msg.starts_with("`dst_id`: "), "{msg}");
-    assert!(msg.contains("name the document by its key"), "{msg}");
+    assert!(msg.contains("by its key"), "{msg}");
     assert_eq!(read(&root.join(NEW)), NEW_TEXT, "no line written");
     assert!(links(&ctx).is_empty(), "no edge");
     assert_eq!(count(&ctx, "artifact"), 1, "the source got no row");

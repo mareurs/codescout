@@ -500,7 +500,7 @@ async fn delete_refuses_a_file_outside_the_managed_roots_and_a_directory() {
     let ctx = derived_ctx(plain(&root), &[outside_row]);
     for force in [false, true] {
         let msg = refusal(delete(&ctx, "eeee11112222ffff", force).await);
-        assert!(msg.contains("name the document by its key"), "{msg}");
+        assert!(msg.contains("by its key"), "{msg}");
         assert!(outside_file.exists());
     }
 }
@@ -644,7 +644,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
 
     for force in [false, true] {
         let msg = refusal(delete(&ctx, &format!("  {hex} "), force).await);
-        assert!(msg.contains("name the document by its key"), "{msg}");
+        assert!(msg.contains("by its key"), "{msg}");
     }
     assert!(root.join("contrib/vendor.md").exists());
     assert_eq!(count(&ctx, "artifact"), 1, "its row stays");

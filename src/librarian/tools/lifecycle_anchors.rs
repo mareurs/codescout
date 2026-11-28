@@ -785,7 +785,7 @@ mod tests {
             .expect_err("an id the index does not hold is refused");
 
         let msg = format!("{err:#}");
-        assert!(msg.contains("name the document by its key"), "{msg}");
+        assert!(msg.contains("by its key"), "{msg}");
         assert_eq!(read(&root, kept_out), before, "the file is unchanged");
         assert_eq!(
             artifact::get(&ctx.catalog.lock(), &row.id)

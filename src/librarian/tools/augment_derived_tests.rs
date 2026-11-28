@@ -246,7 +246,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
             )
             .await,
         );
-        assert!(msg.contains("name the document by its key"), "{msg}");
+        assert!(msg.contains("by its key"), "{msg}");
     }
 
     assert_eq!(

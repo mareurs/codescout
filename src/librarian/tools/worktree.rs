@@ -20,7 +20,7 @@ fn under(path: &str, root: &str) -> bool {
 /// `worktree_root`. The LIKE pattern is wildcard-escaped (via
 /// `descendant_path_like`), so a root containing `%`/`_` never
 /// false-matches a sibling (e.g. `.worktrees/fix_1` vs `.worktrees/fixe1`).
-/// Shared by `find`'s overlay dedup and `get`'s `overlay_hint` so this
+/// Used by `find`'s overlay dedup so this
 /// escaping lives in exactly one place.
 pub(crate) fn shadow_main_pairs(
     cat: &Catalog,

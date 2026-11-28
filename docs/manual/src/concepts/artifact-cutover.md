@@ -495,10 +495,10 @@ events shows no events on the derived path: the old catalog's events are not rea
 ### Events
 
 When a call reads a document of this checkout's derived index, its events are the event
-sections of its file. A call whose subject the old catalog serves (a 16-hex id of a row
-outside this checkout, or of a file of this checkout the index skips: outside the key
-space, a symlink, not UTF-8) shows the old catalog's replayed events instead. On the
-derived index these are not shown:
+sections of its file. A 16-hex id of a row outside this checkout, or of a file of this
+checkout the index skips (outside the key space, a symlink, not UTF-8), is refused. A
+context that does not read the derived index shows the old catalog's replayed events instead.
+On the derived index these are not shown:
 
 - events of the kinds `field_patch`, `status_change`, `superseded_by`, `worktree_fork`
   and `worktree_merge`. The cutover writes no section for them; the report lists them
