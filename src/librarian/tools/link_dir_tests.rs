@@ -2333,6 +2333,7 @@ mod door_table {
             msg(&e)
         );
         assert!(msg(&e).contains("Permission denied"), "{}", msg(&e));
+        crate::librarian::tools::testfixture::assert_names_no_path(&[msg(&e)], &[&root]);
         assert_nothing_moved(&root, "mode 000");
     }
 

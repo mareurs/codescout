@@ -293,7 +293,14 @@ fn read_present_with(
             layer.gone(rel_path);
             return Ok(());
         }
-        Err(ReadError::Io(e)) => bail!("reading {rel_path} in the working tree: {e}"),
+        Err(ReadError::Io(e)) => {
+            // The door's io error reads "<absolute path>: <os error>"; the index keeps the
+            // repo-relative path and the os error only.
+            let text = e.to_string();
+            let prefix = format!("{}: ", path.display());
+            let cause = text.strip_prefix(&prefix).unwrap_or(&text);
+            bail!("reading {rel_path} in the working tree: {cause}")
+        }
         // A refusal is a property of this one file (E4b1-R11): it is skipped, and its committed
         // text goes unindexed with it. The door's own message names the location it judged and
         // is dropped, so no absolute path reaches the index.
