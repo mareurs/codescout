@@ -31,7 +31,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "add",
         usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [--anchor TARGET]... [--attach F]... [--hidden] [JSON]",
-        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; set tags in JSON with {\"tags\": [\"system\"]}; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for a kind the box anchors only (`anchored_kinds` in its readme, else decision); a live entry that holds an overlapping anchor refuses the add, naming it, unless the readme lists the kind of the new entry in `shared_anchor_kinds` (the entry is then filed) or the JSON names that entry in {\"distinct_from\": [\"<key>\"]} because yours is a different entry; the add prints `related:` for the live entries that hold an anchor of this add (the new entry is filed beside them) and for live entries that share words with its title; --attach F (repeats) copies a file into files/<entry-key>/ of the box, committed with the entry, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); the answer names each file `committed` or `hidden`",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; set tags in JSON with {\"tags\": [\"system\"]}; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for a kind the box anchors only (`anchored_kinds` in its readme, else decision); a live entry that holds an overlapping anchor refuses the add, naming it, unless the readme lists the kind of the new entry in `shared_anchor_kinds` (the entry is then filed) or the JSON names that entry in {\"distinct_from\": [\"<key>\"]} because yours is a different entry; the add prints `related:` for the live entries that hold an anchor of this add (the new entry is filed beside them) and for live entries that share words with its title; --attach F (repeats) copies a file into files/<entry-key>/ of the box, committed with the entry, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); the answer names each file `committed` or `hidden`; a status the readme's `files:` contract covers refuses the add while a required file is missing (it names each; --hidden applies to every --attach of a call)",
     },
     CoreVerb {
         name: "check",
@@ -51,7 +51,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "edit",
         usage: "codescout box <key> edit <entry> [--old T --new T] [--status S] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title, the declared fields (a field set to null is deleted; revisit_by can be moved, not deleted) and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`); the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name; --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title, the declared fields (a field set to null is deleted; revisit_by can be moved, not deleted) and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`); the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name; --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files; --status S into a status the readme's `files:` contract covers refuses while a required file is missing (it names each), so file the entry outside the contract, then `edit --status S --attach ...`",
     },
     CoreVerb {
         name: "end",
@@ -454,6 +454,18 @@ mod tests {
             edit.summary
         );
         assert!(CARD.contains("old->new or title/fields/status"), "{CARD}");
+    }
+
+    #[test]
+    fn the_add_and_edit_summaries_name_the_file_contract() {
+        for name in ["add", "edit"] {
+            let verb = CORE.iter().find(|v| v.name == name).unwrap();
+            assert!(
+                verb.summary.contains("`files:` contract"),
+                "{name}: {}",
+                verb.summary
+            );
+        }
     }
 
     #[test]

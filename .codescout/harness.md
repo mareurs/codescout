@@ -31,6 +31,21 @@ A script with a core name never answers to that name, with one exception: `check
 ## The files of an entry
 
 An entry owns files in two folders of its collection: `files/<entry-key>/` is committed with the entry, `.hidden/<entry-key>/` never is. `add --attach F` and `edit <entry> --attach F` copy a file in; `--hidden` picks `.hidden/`. When git does not ignore `.hidden/`, `box new`, the skeleton, the first `--attach --hidden`, and a `promote` that moves hidden files add the root `.gitignore` line `.hidden/` and print its commit line. A script kept in either folder runs with `codescout py <path>`; it is no verb. `promote` moves the files with the entry, `end` leaves them where they are, and `check` reports a `files/` folder with no entry and a broken `files/` link.
+
+A collection readme may declare a file contract per entry kind, a schema of required files (as JSON Schema `required`):
+
+```yaml
+files:
+  case:
+    statuses: [labelled]               # the contract holds in these statuses; absent = every status
+    required: [html_texts.json, expected.json]   # flat file names
+    hidden: [expected.json]            # a subset of required: lives in .hidden/<key>/, sha256 committed in files/<key>/hidden.sha256
+    schema:
+      expected.json: scripts/expected.schema.json   # JSON Schema 2020-12, path under the collection; a `$ref` to another file is not resolved
+```
+
+A `case` in `labelled` must have its files. `codescout box <box> check` reports an entry that breaks the contract; a hidden file absent from this clone is no finding, and `check` says how many hashes it could not verify. `add --status S`, `edit --status S` and `close S` into a contract status refuse while a file is missing, naming each. `--hidden` applies to every `--attach` of a call, so an entry that needs a hidden and a committed file takes two calls: file it outside the contract, then `edit <entry> --status S --attach ...`. `--hidden` is refused in a linked worktree. The gate covers `codescout box` and the Python verb helper; the MCP `memory(box=...)` route and `promote` are not gated, and `check` still reports them. By hand: `cd <collection>/.hidden/<key> && sha256sum -c ../../files/<key>/hidden.sha256` (the lines hold bare names).
+
 A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a collection. The readme key `memory_kinds` (default `[memory]`) names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another collection reaches a memory only through `[[key]]` links. The readme key `judged_kinds` (default `[decision]`) names the anchored kinds that `check`, the hot view, the open view and `codescout box <key> decisions` judge by their anchors (laws: `[law, gotcha]`).
 
 ## Making a box
