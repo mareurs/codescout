@@ -654,6 +654,29 @@ fn a_column_mapped_to_a_ref_field_is_a_problem() {
     );
 }
 
+/// Breaks if a column mapped to a `number` or `date` field is written or passes without a problem.
+#[test]
+fn a_column_mapped_to_a_number_or_date_field_is_a_problem() {
+    for (ty, word) in [("number", "number"), ("date", "date")] {
+        let text = BASE.replace(
+            "[schema.statuses]",
+            &format!("[schema.fields]\nwhen = {{ type = \"{ty}\" }}\n\n[schema.statuses]"),
+        );
+        let mut m = parse_mapping(&text).unwrap();
+        m.columns.insert("Title".into(), "when".into());
+        let p = plan(&m, TRACKER);
+        assert_problem(
+            &p,
+            &format!("F-1: column \"Title\" maps to the {word} field \"when\", and a cell is text, not a {word}. Remove columns.Title."),
+        );
+        assert!(
+            !p.writes[F1_PATH].contains("when:"),
+            "{}",
+            p.writes[F1_PATH]
+        );
+    }
+}
+
 /// Breaks if a `shorten` record keeps its source body, or is not listed in `shortened`.
 #[test]
 fn a_shortened_record_is_listed() {

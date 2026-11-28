@@ -1344,6 +1344,12 @@ fn fields_of(
             Some(FieldType::List) => problems.push(format!(
                 "{name}: column \"{header}\" maps to the list field \"{field}\", and a cell is one value. Remove columns.{header}."
             )),
+            Some(FieldType::Number) => problems.push(format!(
+                "{name}: column \"{header}\" maps to the number field \"{field}\", and a cell is text, not a number. Remove columns.{header}."
+            )),
+            Some(FieldType::Date) => problems.push(format!(
+                "{name}: column \"{header}\" maps to the date field \"{field}\", and a cell is text, not a date. Remove columns.{header}."
+            )),
             Some(FieldType::Ref { .. }) => problems.push(format!(
                 "{name}: column \"{header}\" maps to the ref field \"{field}\", and a migration does not write refs. Remove columns.{header}."
             )),

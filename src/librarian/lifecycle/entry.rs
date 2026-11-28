@@ -339,6 +339,8 @@ fn fits(ty: &FieldType, v: &Value) -> bool {
         FieldType::Scalar => is_scalar(v),
         FieldType::Enum(values) => v.as_str().is_some_and(|s| values.iter().any(|x| x == s)),
         FieldType::List => v.as_array().is_some_and(|a| a.iter().all(is_scalar)),
+        FieldType::Number => v.is_number(),
+        FieldType::Date => v.as_str().is_some_and(|s| parse_date(s).is_some()),
         FieldType::Ref { many: false, .. } => v.is_string(),
         FieldType::Ref { many: true, .. } => {
             v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
@@ -814,6 +816,52 @@ mod tests {
         assert!(fits(&many, &serde_json::json!([])));
         assert!(!fits(&many, &serde_json::json!("k")));
         assert!(!fits(&many, &serde_json::json!(["a", 2])));
+    }
+
+    #[test]
+    fn a_number_fits_only_a_json_number() {
+        let n = FieldType::Number;
+        for ok in [
+            serde_json::json!(12),
+            serde_json::json!(-3),
+            serde_json::json!(0),
+            serde_json::json!(0.5),
+        ] {
+            assert!(fits(&n, &ok), "{ok}");
+        }
+        for bad in [
+            serde_json::json!("12"),
+            serde_json::json!(true),
+            serde_json::json!([1]),
+        ] {
+            assert!(!fits(&n, &bad), "{bad}");
+        }
+        let y = "title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nfields:\n  n: {type: number}\n  d: {type: date}\n";
+        let schema = parse_schema(&fm(y)).unwrap();
+        let run = |extra: &str| {
+            let e = parse_entry(&fm(&format!("{BASE}status: open\n{extra}"))).unwrap();
+            validate_entry(&schema, &e)
+        };
+        assert_eq!(run("n:\nd:\n"), vec![]);
+        assert_eq!(run("n: 12\nd: 2026-11-28\n"), vec![]);
+        assert_eq!(run("n: '12'\nd: 2026-02-30\n").len(), 2);
+    }
+
+    #[test]
+    fn a_date_fits_only_a_real_calendar_date() {
+        let d = FieldType::Date;
+        assert!(fits(&d, &serde_json::json!("2026-11-28")));
+        for bad in [
+            serde_json::json!("2026-02-30"),
+            serde_json::json!("2026-11-28T10:00:00Z"),
+            serde_json::json!("28.11.2026"),
+            serde_json::json!("2026-1-5"),
+            serde_json::json!("last week"),
+            serde_json::json!(20261128),
+            serde_json::json!(""),
+        ] {
+            assert!(!fits(&d, &bad), "{bad}");
+        }
     }
 
     #[test]

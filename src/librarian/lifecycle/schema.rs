@@ -109,6 +109,10 @@ pub enum FieldType {
     Scalar,
     Enum(Vec<String>),
     List,
+    /// A JSON number.
+    Number,
+    /// A calendar date, `YYYY-MM-DD`.
+    Date,
     /// A key of an entry in another collection: `to` names it, `status`
     /// (when set) limits the target's statuses, `many` makes the value a list.
     Ref {
@@ -133,6 +137,8 @@ impl std::fmt::Display for FieldType {
                 Ok(())
             }
             FieldType::List => f.write_str("list of scalars"),
+            FieldType::Number => f.write_str("number"),
+            FieldType::Date => f.write_str("date (YYYY-MM-DD)"),
             FieldType::Ref { to, status, many } => {
                 if *many {
                     write!(f, "list of refs to {to}")?;
@@ -582,6 +588,12 @@ fn parse_fields(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> BTreeMap<Strin
             Some("list") => {
                 out.insert(name.clone(), FieldType::List);
             }
+            Some("number") => {
+                out.insert(name.clone(), FieldType::Number);
+            }
+            Some("date") => {
+                out.insert(name.clone(), FieldType::Date);
+            }
             Some("enum") => match spec.get("values") {
                 None => errs.push(malformed(
                     KEY_FIELDS,
@@ -629,11 +641,11 @@ fn parse_fields(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> BTreeMap<Strin
             }
             Some(other) => errs.push(malformed(
                 KEY_FIELDS,
-                format!("field {name:?} has unknown type {other:?} (scalar, enum, list or ref)"),
+                format!("field {name:?} has unknown type {other:?} (scalar, enum, list, number, date or ref)"),
             )),
             None => errs.push(malformed(
                 KEY_FIELDS,
-                format!("field {name:?} needs a `type` (scalar, enum, list or ref)"),
+                format!("field {name:?} needs a `type` (scalar, enum, list, number, date or ref)"),
             )),
         }
     }
@@ -1239,6 +1251,24 @@ mod tests {
             assert_eq!(errs.len(), 1, "{bad}: {errs:?}");
             assert!(errs[0].to_string().contains("case_set"), "{bad}: {errs:?}");
         }
+    }
+
+    #[test]
+    fn number_and_date_fields_parse_and_display() {
+        let yaml = |a: &str, b: &str| {
+            format!("title: Frictions\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\nfields:\n  cost: {a}\n  due: {b}\n")
+        };
+        let s = parse_schema(&fm(&yaml("{type: number}", "{type: date}"))).unwrap();
+        assert_eq!(s.fields.get("cost"), Some(&FieldType::Number));
+        assert_eq!(s.fields.get("due"), Some(&FieldType::Date));
+        assert_eq!(FieldType::Number.to_string(), "number");
+        assert_eq!(FieldType::Date.to_string(), "date (YYYY-MM-DD)");
+        let errs = parse_schema(&fm(&yaml("{type: bogus}", "{type: date}"))).unwrap_err();
+        let msg = errs[0].to_string();
+        assert!(msg.contains("number") && msg.contains("date"), "{msg}");
+        let errs = parse_schema(&fm(&yaml("{}", "{type: date}"))).unwrap_err();
+        let msg = errs[0].to_string();
+        assert!(msg.contains("number") && msg.contains("date"), "{msg}");
     }
 
     #[test]
