@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: 'the gate is red: the companion plugin still names semantic_search after its rename to search_by_description'
 anchors:
 - src/server.rs sha256:8e9571d26494c13c4ccd648d11cf7df31f9ffd7d79631c1742c765edbc318c41
@@ -8,6 +8,7 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:857b5cfe-dcdd-4a68-aa56-4f9d376b2e2b'
+- '2026-11-28 open -> landed codescout:857b5cfe-dcdd-4a68-aa56-4f9d376b2e2b'
 severity: high
 status_since: 2026-11-28
 ---
@@ -31,4 +32,6 @@ companion-surface drift detected:
 
 **Tests added:** none; the failing test is the guard.
 
-**Resume:** edit the three lines in `claude-plugins`, then rerun the test above.
+**Fix:** `claude-plugins:6b9edea2` (fix(companion): name search_by_description, the new name of semantic_search). Agent-facing text names the new tool; the matchers and the observation contract accept both names. `server::tests::companion_surfaces_reference_only_real_tools` passes on codescout `1793e6ae7` against that commit.
+
+**Resume:** release in this order: `./scripts/rb.sh` in codescout (the installed binary still advertises `semantic_search`), then `./scripts/release.sh codescout-companion patch` in claude-plugins, then `/reload-plugins`. Close `fixed` after both. Still naming the old tool, not covered by this test: `buddy/scripts/cs_heuristics.py`, `cs-hint-codex/scripts/cs_heuristics.py`, `harnesses/opencode/plugins/*.js`.
