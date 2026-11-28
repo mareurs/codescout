@@ -1370,7 +1370,7 @@ mod tests {
         let door = |holders: &str| {
             format!(
                 "the new collection docs/boxes/notes/notes/readme.md has the key \"notes\", \
-                 which {holders} already has (keys are repository-wide); give the collection another folder name"
+                 which {holders} already has (keys are repository-wide); give the collection another folder name, or move or remove the holder named above when it is an old document"
             )
         };
         assert!(names_a_template_file(&door(

@@ -56,16 +56,16 @@ pub(super) fn check_args(collection: &str, a: &Args) -> Result<()> {
 }
 
 fn entry_args<'a>(collection: &'a str, a: &'a Args) -> Result<EntryArgs<'a>> {
+    if a.kind.as_deref() == Some("collection") {
+        return Err(refuse(
+            "kind \"collection\" makes a collection and takes no `collection` key; drop \
+             `collection` and pass rel_path=\"docs/boxes/<box>/<collection>/readme.md\"",
+        ));
+    }
     if a.rel_path.is_some() {
         return Err(refuse(
             "an entry's path comes from its collection and title, so `collection` takes no \
              `rel_path`; remove rel_path",
-        ));
-    }
-    if a.kind.as_deref() == Some("collection") {
-        return Err(refuse(
-            "kind \"collection\" is not an entry kind, and `collection` makes an entry; pass \
-             the entry kind in `kind`",
         ));
     }
     let refused: Vec<&str> = [
@@ -163,8 +163,14 @@ impl KeyOwner {
     fn remedy_for_clash(self) -> &'static str {
         match self {
             KeyOwner::Entry => "give a title that makes another key",
-            KeyOwner::Collection => "give the collection another folder name",
-            KeyOwner::Box => "give the box another folder name",
+            KeyOwner::Collection => {
+                "give the collection another folder name, or move or remove the holder named \
+                 above when it is an old document"
+            }
+            KeyOwner::Box => {
+                "give the box another folder name, or move or remove the holder named above \
+                 when it is an old document"
+            }
         }
     }
 

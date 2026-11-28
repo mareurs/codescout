@@ -317,6 +317,47 @@ async fn kind_collection_and_collection_together_are_refused() {
     assert!(preflight(&args).is_err());
 }
 
+/// The one call that was tried for a new box: `collection`, `kind` "collection" and `rel_path`. The
+/// one refusal names the shape that works (no `collection`, the readme path in `rel_path`).
+#[tokio::test]
+async fn kind_collection_with_collection_and_rel_path_names_the_working_shape() {
+    let tmp = checkout(&[(README, &ledger())]);
+    let ctx = mk_ctx(tmp.path());
+    let args = json!({
+        "collection": "laws", "kind": "collection",
+        "rel_path": "docs/boxes/knowledge/laws/readme.md", "title": "T"
+    });
+
+    let text = refusal(&ctx, args).await;
+
+    assert!(text.contains("drop `collection`"), "{text}");
+    assert!(text.contains("rel_path="), "{text}");
+    assert!(!text.contains("remove rel_path"), "{text}");
+    assert_eq!(text.matches("; ").count(), 1, "{text}");
+    assert_nothing_written(tmp.path(), &ctx);
+}
+
+/// A new collection whose readme key is the key of an old box readme: the refusal names that
+/// holder and offers both ways out, a new folder name and moving or removing the holder.
+#[test]
+fn a_key_clash_with_an_old_box_readme_offers_both_ways_out() {
+    let holder = "docs/boxes/x-y/readme.md";
+    let tmp = checkout(&[(holder, STREAM)]);
+    let args = json!({
+        "kind": "collection", "rel_path": "docs/boxes/x/y/readme.md", "title": "T",
+        "extra": {"lifetime": "stream", "entry_kinds": ["f"], "exit_when": "it ships",
+                   "statuses": {"open": "open", "done": "terminal"}, "initial_status": "open"}
+    });
+
+    let err = super::create_lifecycle::check_collection(tmp.path(), &args).unwrap_err();
+    let text = format!("{err:#}");
+
+    assert!(text.contains(holder), "names the holder: {text}");
+    assert!(text.contains("another folder name"), "{text}");
+    assert!(text.contains("move or remove the holder"), "{text}");
+    assert_eq!(text.matches("; ").count(), 1, "{text}");
+}
+
 #[tokio::test]
 async fn a_blocked_entry_takes_revisit_by_from_extra() {
     let tmp = checkout(&[(README, &ledger())]);
