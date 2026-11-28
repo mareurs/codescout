@@ -65,20 +65,6 @@ impl CommonOpts {
     }
 }
 
-/// Stamps `librarian.<action>` into `audit_ctx`, as `Librarian::call` does over MCP, for a CLI
-/// command that calls the tool function directly. It belongs in the CLI seam, not in the tool:
-/// `audit_doc_refs::call` and `doctor::call` also run inside other stamped calls. Best-effort,
-/// like the MCP stamp: a failure leaves the rows with a NULL verb and logs a warning.
-pub(crate) fn stamp_librarian_verb(ctx: &crate::librarian::tools::ToolContext, action: &str) {
-    if let Err(e) = ctx
-        .catalog
-        .lock()
-        .set_audit_verb(&format!("librarian.{action}"))
-    {
-        tracing::warn!("audit verb stamp failed: {e}");
-    }
-}
-
 /// Build the librarian-mcp `ToolContext`. Honors `--project` by setting
 /// `LIBRARIAN_CWD` before delegating to the shared bootstrap.
 ///

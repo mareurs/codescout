@@ -197,7 +197,7 @@ async fn run_with_ctx(
     ctx: &crate::librarian::tools::ToolContext,
     args: &DoctorArgs,
 ) -> Result<Value> {
-    crate::cli::stamp_librarian_verb(ctx, "doctor");
+    crate::librarian::tools::librarian::stamp_audit_verb(ctx, "doctor");
     crate::librarian::tools::doctor::call(ctx, Value::Object(to_tool_args(args))).await
 }
 
@@ -511,6 +511,7 @@ mod tests {
             "--scope repo must widen the scanner population to the sibling project's finding: {repo:#?}"
         );
     }
+
     fn doctor_args(fix: Option<&str>, confirm: bool, root: Option<&str>) -> DoctorArgs {
         DoctorArgs {
             common: CommonOpts::default(),
