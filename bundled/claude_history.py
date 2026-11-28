@@ -11,6 +11,15 @@ from session_context import principal_key
 
 _NON_ATOMIC = {"Bash", "mcp__codescout__run_command"}
 
+# Record types that carry a content-addressed COPY of messages already written as their own
+# `assistant`/`user` records. `api-request-blob` holds the request body's tool_use and
+# tool_result blocks with no `timestamp` and no `cwd`; read as history it replays every call a
+# second time, undated, which reads as "conflicting Claude call replay" and (on a resumed
+# session) as an unverified enqueue boundary: gaps with no workspace, so they reach every path
+# of every checkout and turn each dirty path UNKNOWN. Measured over this checkout's transcripts:
+# 152,847 tool_use ids in blobs, every one also in a real record.
+_REQUEST_COPIES = frozenset({"api-request-blob"})
+
 
 def _slug(root: Path) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", str(root))
@@ -114,6 +123,8 @@ def read_claude_history(path: Path) -> HistoryBatch:
                     continue
                 if not isinstance(rec, dict):
                     gaps.append(CoverageGap(locator, "unsupported Claude record", None))
+                    continue
+                if rec.get("type") in _REQUEST_COPIES:
                     continue
                 if (not is_child and rec.get("type") == "queue-operation"
                         and rec.get("operation") == "enqueue"):

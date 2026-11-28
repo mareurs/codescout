@@ -92,6 +92,31 @@ def test_claude_reordered_results_join_by_call_id(claude, tmp_path):
     ]
 
 
+def test_claude_api_request_blob_is_not_a_second_replay_of_the_call(claude, tmp_path):
+    # Claude Code writes `api-request-blob` records: a content-addressed copy of the request
+    # body, with the same tool_use and tool_result blocks and no timestamp and no cwd. Read as
+    # history, each call came twice and the copies differed, so every call became a workspace-less
+    # "conflicting Claude call replay" gap that reaches every path of every checkout.
+    blob = {"type": "api-request-blob", "sessionId": "root-1", "hash": "h", "message": {
+        "role": "user", "content": [
+            claude_call(call="call-1")["message"]["content"][0],
+            claude_result(call="call-1")["message"]["content"][0],
+        ]}}
+    path = history(tmp_path / "root-1.jsonl", [
+        claude_call(cwd=tmp_path), claude_result(), blob,
+    ])
+    batch = claude.read_claude_history(path)
+    assert batch.gaps == []
+    assert [(op.call_id, op.timestamp, op.cwd, op.outcome) for op in batch.operations] == [
+        ("call-1", "2026-10-10T12:00:00Z", tmp_path, "possible-write"),
+    ]
+    # Blob first: it must not become the op that the real record then "conflicts" with.
+    path = history(tmp_path / "root-2.jsonl", [blob, claude_call(cwd=tmp_path), claude_result()])
+    batch = claude.read_claude_history(path)
+    assert batch.gaps == []
+    assert [op.timestamp for op in batch.operations] == ["2026-10-10T12:00:00Z"]
+
+
 def test_claude_truncated_record_is_coverage_gap(claude, tmp_path):
     path = history(tmp_path / "root-1.jsonl", [claude_call()])
     with path.open("a") as out:
