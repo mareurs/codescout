@@ -36,3 +36,9 @@ Two checks, both without a swap:
 **What this does not cover.** The report came from a Codex thread that used `Promise.allSettled`. The test bypasses the MCP transport. One live pair is not a frequency. The open suspect is the pairing of replies to calls in that client or in the transport, not the server's handle allocation. To test it, repeat the pair from a Codex session, or send many concurrent pairs through the stdio transport.
 
 Until then keep the workaround: verify a job's command in its record before acting on its output.
+
+## Codex Code Mode retest (2026-11-28)
+
+From a live Codex thread, launched 12 pairs of distinct marker commands through Promise.allSettled, using an individual run_command call for each command. Compared each returned handle with its persisted job record and the record's command with the submitted command. All 24 records agreed with their calls and had exit code 0. The 20 retained logs contained their expected markers. The four earliest handles and log files were unavailable after the batch, consistent with the 20-entry retention limit in OutputBuffer::store_background.
+
+Ran four more pairs and read each handle separately before starting the next pair. All eight reads returned the expected handle, command, and stdout marker. The original swap did not recur in either batch. Keep the original observation and zombie status. The probes do not identify what happened in the original session.
