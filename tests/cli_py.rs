@@ -601,6 +601,8 @@ fn wait_until_runner_waits(pid: u32) {
     if std::fs::read_to_string(format!("/proc/{pid}/syscall")).is_err() {
         return;
     }
+    // `SYS_waitid` is a `c_long`: `i64` here, narrower on 32-bit targets, so the cast stays.
+    #[allow(clippy::unnecessary_cast)]
     let in_waitid = |task: std::fs::DirEntry| {
         std::fs::read_to_string(task.path().join("syscall"))
             .ok()
