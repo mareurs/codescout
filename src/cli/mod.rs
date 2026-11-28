@@ -18,7 +18,6 @@ pub mod derive_shadow;
 pub mod doc;
 pub mod doc_augment;
 pub mod doc_event;
-pub mod doc_refresh;
 pub mod help_grammar;
 pub mod hot_view;
 pub mod key_gate;

@@ -374,36 +374,6 @@ pub(crate) fn refuse_without_augmentation(
 /// there. The files are changed directly. It names no environment variable.
 pub(crate) const ROWS_STOPPED_REMEDY: &str = "edit the files directly";
 
-/// The refusal of `gather`, the verb that asks the old catalog for a row, whose document has none
-/// on a checkout whose rows are not kept (E6b-R25): `action` is the `doc` action, `named` the
-/// document as the caller named it. Nothing has been written when it is returned.
-pub(crate) fn rowless_refusal(action: &str, named: &str) -> anyhow::Error {
-    LibrarianRecoverableError::with_hint(
-        format!(
-            "doc(action=\"{action}\"): the old catalog has no row for {named}, and this \
-             checkout's rows are not kept: every checkout of its umbrellas reads its derived index"
-        ),
-        format!(
-            "`{action}` needs an old-catalog row, and a reindex makes none here: \
-             {ROWS_STOPPED_REMEDY}. Nothing has been written."
-        ),
-    )
-}
-
-/// [`rowless_refusal`] of the hex id `id`, which the old catalog holds no row for, when the
-/// session's checkout keeps no rows ([`old_rows_maintained`](super::row_upkeep::old_rows_maintained)
-/// is `false`); `Ok` otherwise, so the caller gives its own refusal. Asked only once the row is
-/// known to be missing, with no catalog lock held: the upkeep rule opens git repositories.
-pub(crate) fn refuse_rowless_if_stopped(ctx: &ToolContext, action: &str, id: &str) -> Result<()> {
-    let Some(project) = ctx.current_project.as_deref() else {
-        return Ok(());
-    };
-    if super::row_upkeep::old_rows_maintained(ctx, &project.git_root) {
-        return Ok(());
-    }
-    Err(rowless_refusal(action, &format!("the id `{id}`")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,75 +381,27 @@ mod tests {
     use crate::librarian::derived::query::DocumentRow;
     use crate::librarian::tools::TestToolContextBuilder;
 
-    /// The verbs that answer with `rowless_refusal`: `gather` alone (`refresh::call`).
-    const ROW_VERBS: [&str; 1] = ["gather"];
-
-    /// The message and hint of `rowless_refusal`, as one text.
-    fn rowless_text(action: &str) -> (String, String) {
-        let err = rowless_refusal(action, "the id `0123456789abcdef`");
-        let rec = err
-            .downcast::<LibrarianRecoverableError>()
-            .expect("a rowless refusal is recoverable");
-        (rec.message, rec.hint.expect("a rowless refusal has a hint"))
-    }
-
-    /// R4: the remedy is a step the agent can take today, never a switch of the server: neither the
-    /// text of the refusal nor its remedy names an environment variable or a server restart.
+    /// R4: the remedy is a step the agent can take today, never a switch of the server: it names
+    /// no environment variable and no server restart.
     #[test]
-    fn the_rowless_refusal_names_no_environment_variable() {
-        for text in ROW_VERBS
-            .iter()
-            .flat_map(|action| {
-                let (message, hint) = rowless_text(action);
-                [message, hint]
-            })
-            .chain([ROWS_STOPPED_REMEDY.to_string()])
-        {
-            assert!(!text.contains("CODESCOUT_DERIVED_WRITES"), "{text}");
-            assert!(!text.to_lowercase().contains("rollback"), "{text}");
-            assert!(!text.contains("environment"), "{text}");
-            assert!(!text.contains("start the server"), "{text}");
-        }
+    fn the_rows_stopped_remedy_names_no_environment_variable() {
+        let text = ROWS_STOPPED_REMEDY;
+        assert!(!text.contains("CODESCOUT_DERIVED_WRITES"), "{text}");
+        assert!(!text.to_lowercase().contains("rollback"), "{text}");
+        assert!(!text.contains("environment"), "{text}");
+        assert!(!text.contains("start the server"), "{text}");
     }
 
-    /// R4: per verb, the refusal's hint names the step that does the work without a row: the files
-    /// are edited directly. The refusal is one recoverable error whose message names the verb, so no
-    /// verb answers a bare "no row".
-    // mutation: reword `ROWS_STOPPED_REMEDY` to the old "start the server with ..." text.
-    #[test]
-    fn the_rowless_refusal_of_each_row_verb_names_a_step() {
-        for action in ROW_VERBS {
-            let (message, hint) = rowless_text(action);
-            assert!(
-                message.contains(&format!("doc(action=\"{action}\")")),
-                "{message}"
-            );
-            assert!(hint.contains(&format!("`{action}`")), "{hint}");
-            assert!(hint.contains("edit the files directly"), "{action}: {hint}");
-            assert!(
-                hint.contains("Nothing has been written."),
-                "{action}: {hint}"
-            );
-        }
-    }
-
-    /// R8: the rowless refusal is `gather`'s alone, so its text names no verb that asks no row:
-    /// neither `move`, `rekey_prefix` nor `graft` (the message and hint of every verb the test
-    /// lists, and `ROWS_STOPPED_REMEDY`, which the by-key refusals of the door carry).
+    /// R8: the remedy names no verb that asks no row: neither `move`, `rekey_prefix` nor `graft`
+    /// (`ROWS_STOPPED_REMEDY` is carried by the by-key refusals of the door).
     /// Mutation: put "for a move: `git mv`" back into `ROWS_STOPPED_REMEDY`.
     #[test]
-    fn the_rowless_refusal_names_no_verb_that_asks_no_row() {
-        for text in ROW_VERBS
-            .iter()
-            .flat_map(|action| {
-                let (message, hint) = rowless_text(action);
-                [message, hint]
-            })
-            .chain([ROWS_STOPPED_REMEDY.to_string()])
-        {
-            for verb in ["move", "rekey_prefix", "graft", "git mv"] {
-                assert!(!text.contains(verb), "names `{verb}`: {text}");
-            }
+    fn the_rows_stopped_remedy_names_no_verb_that_asks_no_row() {
+        for verb in ["move", "rekey_prefix", "graft", "git mv"] {
+            assert!(
+                !ROWS_STOPPED_REMEDY.contains(verb),
+                "names `{verb}`: {ROWS_STOPPED_REMEDY}"
+            );
         }
     }
 
@@ -1061,9 +983,7 @@ mod tests {
 
     /// E6b-R25 (E4a-R10): no text names an absolute path or a temp directory: the hex-id refusals
     /// of `move` and `rekey_prefix` and the by-key refusal of `move`, all over the derived index,
-    /// the rowless refusal of `gather` (message and hint), its by-key refusal with the remedy of a
-    /// checkout that keeps no rows, and the refusal of a delete with nothing to delete. The rowless
-    /// hint says a reindex makes no row, so the word `reindex` is not checked here.
+    /// and the refusal of a delete with nothing to delete.
     #[tokio::test]
     async fn refusals_name_no_absolute_path() {
         use crate::librarian::derived::testkit::opted_in;
@@ -1087,10 +1007,8 @@ mod tests {
         let mut texts: Vec<String> = Vec::new();
         for args in [
             json!({"action": "move", "id": hex, "new_rel_path": "docs/x.md"}),
-            json!({"action": "gather", "id": hex}),
             json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
             json!({"action": "move", "id": "nothing-has-this", "new_rel_path": "docs/x.md"}),
-            json!({"action": "gather", "id": "nothing-has-this"}),
             json!({"action": "delete", "id": "gone", "force": true}),
             json!({"action": "delete", "id": "gone"}),
         ] {

@@ -1,7 +1,7 @@
 # Librarian Runtime & Operational Reference
 
 What a live librarian does that no single call shows: scope hints, where catalog state
-lives, the vector cache, gather sources and classifier rules. The artifact model, filters and
+lives, the vector cache and classifier rules. The artifact model, filters and
 write rules are in the [Librarian & Artifact Guide](librarian.md).
 
 ## Default scope details
@@ -38,12 +38,6 @@ opt-in line each of these writes, `augment` included, is refused with the line t
 see [Opted-in checkout](librarian.md#opted-in-checkout). `event_create`, `link` and an `append_entry`
 with `cites` keep old rows, made on demand. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
-
-## Augmentation runtime details
-
-`doc(action="gather")` reads the sources its params name: `git_log`, `artifacts`,
-`observations`, `file`, `grep`, `config_value` (`path`, `key`: one key of a TOML, YAML or
-JSON file). An unknown source is skipped with a warning.
 
 ## Where catalog state lives (and what is *not* in the repo)
 

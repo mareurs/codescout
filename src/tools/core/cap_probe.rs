@@ -836,22 +836,6 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             cited_test: "counts_flags_truncation_per_finding_array_when_the_cap_is_exceeded",
         },
     },
-    // -- src/librarian/tools/refresh_stale.rs --
-    ProbeRow {
-        id: "refresh_stale.max_limit",
-        coverage: Coverage::Untested(
-            "the only related test calls augmentation::list_stale directly, bypassing the \
-             tool's call() surface, and uses an explicit limit override far below either \
-             constant's value",
-        ),
-    },
-    ProbeRow {
-        id: "refresh_stale.default_limit",
-        coverage: Coverage::Untested(
-            "the same test as refresh_stale.max_limit exercises an explicit override, \
-             never the shipped default, and bypasses call()",
-        ),
-    },
     // -- src/prompts/mod.rs --
     ProbeRow {
         // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited

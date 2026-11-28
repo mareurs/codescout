@@ -1765,19 +1765,6 @@ pub(crate) fn next_index(existing_ids: &[String], id_prefix: &str) -> u64 {
         .unwrap_or(1)
 }
 
-pub fn commit_refresh(cat: &Catalog, artifact_id: &str, head_commit: Option<&str>) -> Result<bool> {
-    let n = cat.conn.execute(
-        "UPDATE artifact_augmentation
-         SET refresh_count = refresh_count + 1,
-             last_refreshed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-             refreshed_at_commit = COALESCE(?2, refreshed_at_commit),
-             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE artifact_id = ?1",
-        rusqlite::params![artifact_id, head_commit],
-    )?;
-    Ok(n > 0)
-}
-
 pub fn list_all_ids(cat: &Catalog) -> Result<Vec<String>> {
     let mut stmt = cat
         .conn
@@ -1813,78 +1800,6 @@ pub fn get_batch(
         .into_iter()
         .map(|r| (r.artifact_id.clone(), r))
         .collect())
-}
-
-#[derive(Debug, Clone)]
-pub struct StaleEntry {
-    pub artifact_id: String,
-    pub abs_path: std::path::PathBuf,
-    pub kind: String,
-    pub title: Option<String>,
-    pub last_refreshed_at: Option<String>,
-    pub refresh_count: i64,
-}
-
-/// Return augmented artifacts whose `last_refreshed_at` is older than
-/// `threshold_iso` (ISO-8601), or has never been refreshed (NULL).
-/// Results are ordered oldest-first (NULLs first — SQLite sorts NULLs as
-/// less than any value in ASC order).
-pub fn list_stale(
-    cat: &Catalog,
-    threshold_iso: &str,
-    limit: usize,
-    abs_path_prefix: Option<&std::path::Path>,
-) -> Result<Vec<StaleEntry>> {
-    let mut sql = String::from(
-        "SELECT a.id, a.abs_path, a.kind, a.title, \
-         au.last_refreshed_at, au.refresh_count \
-         FROM artifact_augmentation au \
-         JOIN artifact a ON a.id = au.artifact_id \
-         WHERE (au.last_refreshed_at IS NULL OR au.last_refreshed_at < ?1)",
-    );
-    let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(threshold_iso.to_string())];
-    let mut idx = 2usize;
-
-    if let Some(prefix) = abs_path_prefix {
-        let prefix_s = crate::util::fs::RepoPath::from(prefix);
-        if !prefix_s.as_str().is_empty() {
-            // Byte-exact "at or under this root", not `LIKE`: the project path's `_`/`%` were
-            // wildcards here (no `ESCAPE`) and ASCII case folded, so a sibling project's stale
-            // augmentations were listed under this one.
-            let (root, root_prefix) = crate::librarian::util::root_and_prefix(prefix_s.as_str());
-            sql.push_str(&format!(
-                " AND {}",
-                crate::librarian::util::path_at_or_under_sql(
-                    "a.abs_path",
-                    &format!("?{idx}"),
-                    &format!("?{}", idx + 1)
-                )
-            ));
-            params.push(Box::new(root));
-            params.push(Box::new(root_prefix));
-            idx += 2;
-        }
-    }
-
-    sql.push_str(&format!(" ORDER BY au.last_refreshed_at ASC LIMIT ?{idx}"));
-    params.push(Box::new(limit as i64));
-
-    let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-    let mut stmt = cat.conn.prepare(&sql)?;
-    let rows = stmt
-        .query_map(refs.as_slice(), |row| {
-            let abs_path_s: String = row.get(1)?;
-            Ok(StaleEntry {
-                artifact_id: row.get(0)?,
-                abs_path: std::path::PathBuf::from(abs_path_s),
-                kind: row.get(2)?,
-                title: row.get(3)?,
-                last_refreshed_at: row.get(4)?,
-                refresh_count: row.get(5)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
 }
 
 #[cfg(test)]
@@ -2309,79 +2224,6 @@ mod tests {
         let row = get(&cat, "art1").unwrap().unwrap();
         assert_eq!(row.prompt, "New prompt");
         assert_eq!(row.refresh_count, 0);
-    }
-
-    #[test]
-    fn upsert_preserves_refresh_count_on_update() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("art1")).unwrap();
-        upsert(&cat, &aug("art1")).unwrap();
-        // Simulate a refresh having happened
-        commit_refresh(&cat, "art1", None).unwrap();
-        // Re-augment with new prompt
-        let mut updated = aug("art1");
-        updated.prompt = "Updated prompt".to_string();
-        upsert(&cat, &updated).unwrap();
-        // refresh_count must NOT be reset
-        let row = get(&cat, "art1").unwrap().unwrap();
-        assert_eq!(
-            row.refresh_count, 1,
-            "refresh_count must survive re-augment"
-        );
-        assert!(
-            row.last_refreshed_at.is_some(),
-            "last_refreshed_at must survive re-augment"
-        );
-        assert_eq!(row.prompt, "Updated prompt");
-    }
-
-    #[test]
-    fn commit_refresh_increments_count() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("art1")).unwrap();
-        upsert(&cat, &aug("art1")).unwrap();
-        let found = commit_refresh(&cat, "art1", None).unwrap();
-        assert!(found);
-        let row = get(&cat, "art1").unwrap().unwrap();
-        assert_eq!(row.refresh_count, 1);
-        assert!(row.last_refreshed_at.is_some());
-    }
-
-    #[test]
-    fn commit_refresh_records_head_commit() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("art1")).unwrap();
-        upsert(&cat, &aug("art1")).unwrap();
-        assert!(commit_refresh(&cat, "art1", Some("deadbeef")).unwrap());
-        let row = get(&cat, "art1").unwrap().unwrap();
-        assert_eq!(row.refreshed_at_commit.as_deref(), Some("deadbeef"));
-        assert_eq!(row.refresh_count, 1);
-    }
-
-    #[test]
-    fn refreshed_at_commit_preserved_on_reaugment() {
-        let cat = Catalog::open_in_memory().unwrap();
-        art_upsert(&cat, &sample_art("art1")).unwrap();
-        upsert(&cat, &aug("art1")).unwrap();
-        commit_refresh(&cat, "art1", Some("deadbeef")).unwrap();
-        // Re-augment (upsert on conflict) must NOT wipe the recorded refresh commit.
-        let mut re = aug("art1");
-        re.prompt = "new prompt".into();
-        upsert(&cat, &re).unwrap();
-        let row = get(&cat, "art1").unwrap().unwrap();
-        assert_eq!(row.prompt, "new prompt");
-        assert_eq!(
-            row.refreshed_at_commit.as_deref(),
-            Some("deadbeef"),
-            "re-augment must not wipe refreshed_at_commit"
-        );
-    }
-
-    #[test]
-    fn commit_refresh_missing_returns_false() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let found = commit_refresh(&cat, "nope", None).unwrap();
-        assert!(!found);
     }
 
     #[test]
@@ -4643,41 +4485,5 @@ mod tests {
         assert!(resolve_cite_ref(&cat.conn, "otes.md").is_err());
         // And a whole-path cite still resolves by equality.
         assert_eq!(resolve_cite_ref(&cat.conn, "/x/Notes.md").unwrap(), "upper");
-    }
-
-    /// `list_stale`'s project filter is a path prefix. `LIKE` made `_`/`%` in the project's path
-    /// wildcards (no `ESCAPE` was given) and folded case, so a project at `/x/my_app` also listed
-    /// the stale augmentations of `/x/myXapp` and `/x/MY_APP`.
-    /// docs/issues/archive/2026-10-18-the-remaining-like-prefix-sites-are-case-folded-or-unbounded-and-none-is-destructive-today.md
-    #[test]
-    fn list_stale_scopes_to_the_project_path_exactly() {
-        let cat = Catalog::open_in_memory().unwrap();
-        for (id, path) in [
-            ("mine", "/x/my_app/docs/a.md"),
-            ("wild", "/x/myXapp/docs/a.md"),
-            ("case", "/x/MY_APP/docs/a.md"),
-            ("longer", "/x/my_app2/docs/a.md"),
-        ] {
-            art_upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(id)
-                    .with_abs_path(path)
-                    .with_kind("tracker")
-                    .build(),
-            )
-            .unwrap();
-            upsert(&cat, &aug(id)).unwrap();
-        }
-
-        let listed = list_stale(
-            &cat,
-            "2999-01-01T00:00:00.000Z",
-            50,
-            Some(std::path::Path::new("/x/my_app")),
-        )
-        .unwrap();
-
-        let ids: Vec<&str> = listed.iter().map(|e| e.artifact_id.as_str()).collect();
-        assert_eq!(ids, vec!["mine"], "only rows under the project path");
     }
 }

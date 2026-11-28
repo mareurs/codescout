@@ -116,9 +116,6 @@ struct Args {
     time_scope: Option<String>,
     #[serde(default)]
     extra: Option<std::collections::BTreeMap<String, serde_json::Value>>,
-    /// When true, also call augmentation::commit_refresh after the update.
-    #[serde(default)]
-    commit_refresh: bool,
     /// Bypass the body-shrink guard. Required when a body write would cut the
     /// file by more than 50% in EITHER bytes or lines. Use only when the
     /// shrinkage is intentional (e.g. archiving stale sections, full rewrite).
@@ -250,8 +247,7 @@ fn file_written_but_catalog_failed_naming(e: anyhow::Error, shown: &str) -> anyh
             "The file at {} was already written; the catalog record failed because the \
              database was locked (a concurrent writer held it past the busy timeout) — this is \
              usually transient. Do NOT retry the same patch blind: read the file first to \
-             confirm whether the edit already landed (it did), then either re-run with just the \
-             catalog-affecting fields (e.g. commit_refresh=true) or wait and retry the whole \
+             confirm whether the edit already landed (it did), then wait and retry the whole \
              call only if the file shows no change. Underlying error: {e}",
             shown
         )
@@ -570,12 +566,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     //
     // AFTER the lifts on purpose: `doc(update, id, status="fixed")` arrives with an
     // empty patch and has a populated one by this line, so the guard must not see it.
-    // `commit_refresh` is the one legitimate empty patch — recording that a refresh cycle
-    // ran is a real effect even when the body did not move.
-    if a.patch.is_empty() && !a.commit_refresh {
+    if a.patch.is_empty() {
         return Err(super::LibrarianRecoverableError::with_hint(
             "doc(action=\"update\") was given nothing to change",
-            "Pass patch={...} naming at least one of status, title, owners, tags, topic, time_scope, extra, body, body_edits — e.g. patch={\"status\": \"fixed\"}. A top-level status/title/owners/tags/topic/time_scope/extra is lifted into `patch` for you and reported under `corrections`. To record a refresh cycle without changing the body, pass commit_refresh=true.",
+            "Pass patch={...} naming at least one of status, title, owners, tags, topic, time_scope, extra, body, body_edits — e.g. patch={\"status\": \"fixed\"}. A top-level status/title/owners/tags/topic/time_scope/extra is lifted into `patch` for you and reported under `corrections`.",
         ));
     }
 
@@ -587,14 +581,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     call_derived(ctx, project, a, target, corrections).await
 }
 
-/// The patch fields of `a` that live in the old catalog and have no home in the file: the refresh record `commit_refresh` makes, and an entry-prefix claim of `extra` (checked
-/// against the other owners the catalog knows). The derived arm applies them to the old row at the
+/// The patch fields of `a` that live in the old catalog and have no home in the file: an
+/// entry-prefix claim of `extra` (checked against the other owners the catalog knows). The derived arm applies them to the old row at the
 /// document's path, and refuses them when there is none or in a linked worktree (E6a-R13).
 fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
     let mut fields = Vec::new();
-    if a.commit_refresh {
-        fields.push("commit_refresh");
-    }
     let claims = |extra: &std::collections::BTreeMap<String, Value>| {
         crate::librarian::catalog::augmentation::claimed_prefixes(extra)
             .iter()
@@ -618,8 +609,8 @@ fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
 ///   ([`old_row::refresh_old_row_if_present`](super::old_row::refresh_old_row_if_present)). No row is
 ///   inserted, forked or deleted; in a linked-worktree session nothing is forked (no shadow row,
 ///   `worktree_fork` event or `worktree_of` link), and a shadow row from before is refreshed.
-/// - `commit_refresh` and an entry-prefix claim have no home in the file: the main checkout applies
-///   them to the existing row and refuses when there is none, and a linked worktree refuses naming
+/// - An entry-prefix claim has no home in the file: the main checkout applies
+///   it to the existing row and refuses when there is none, and a linked worktree refuses naming
 ///   the main checkout, before anything is written (E6a-R13). `patch.params` never reaches this
 ///   arm: `call` refuses it first.
 /// - A body change writes no `field_patch` event: the file and git are the record, and the only
@@ -694,22 +685,6 @@ async fn call_derived(
     // From here the file has changed: a failure of the catalog half says so (`rel` names the file).
     old_row::refresh_old_row_if_present(ctx, &target)
         .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?;
-    let committed = match row_id.as_deref() {
-        Some(id) if a.commit_refresh => {
-            let cat = ctx.catalog.lock();
-            let head = {
-                let git_root = crate::util::fs::RepoPath::from(&project.git_root).into_string();
-                crate::librarian::catalog::commits::head_commit(&cat, &git_root)
-                    .ok()
-                    .flatten()
-            };
-            Some(
-                crate::librarian::catalog::augmentation::commit_refresh(&cat, id, head.as_deref())
-                    .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?,
-            )
-        }
-        _ => None,
-    };
 
     // No catalog lock is held past this point: the names may run git.
     let mut out = json!({"updated": true});
@@ -735,7 +710,6 @@ async fn call_derived(
         &mut out,
         Report {
             fix_anchor_advisory,
-            committed,
             corrections,
             consumed_subsections,
             untouched_rows,
@@ -748,8 +722,6 @@ async fn call_derived(
 /// What a call reports beside the names of the document, once the write is done.
 struct Report {
     fix_anchor_advisory: Option<String>,
-    /// `Some` when `commit_refresh` was asked: whether the refresh was recorded.
-    committed: Option<bool>,
     corrections: Vec<String>,
     consumed_subsections: Vec<String>,
     untouched_rows: Vec<String>,
@@ -763,9 +735,6 @@ fn add_report(out: &mut Value, r: Report) {
     }
     if !r.understood.is_empty() {
         out["understood"] = json!(r.understood);
-    }
-    if let Some(c) = r.committed {
-        out["committed"] = json!(c);
     }
     if !r.corrections.is_empty() {
         out["corrections"] = json!(r.corrections);
@@ -2076,22 +2045,6 @@ mod tests {
         }
     }
 
-    /// The one legitimate empty patch: recording that a refresh cycle ran is a real
-    /// effect even when the body did not move. Before this fix the call shape was
-    /// rejected outright at deserialization.
-    #[tokio::test]
-    async fn commit_refresh_alone_is_a_legitimate_empty_patch() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let id = mk_doc(&ctx).await;
-
-        // Mutation control: dropping `&& !a.commit_refresh` from the guard refuses this.
-        let v = call(&ctx, serde_json::json!({"id": id, "commit_refresh": true}))
-            .await
-            .expect("commit_refresh with no body change must be allowed");
-        assert_eq!(v["updated"], true);
-    }
-
     /// `rel_path` is owned by `move`, and the route to it already existed — it just could
     /// not be reached from the top-level spelling, which died on `missing field patch`.
     #[tokio::test]
@@ -3178,71 +3131,6 @@ text
             "the field needs a block: {on_disk}"
         );
         assert!(on_disk.contains("title: Named"), "{on_disk}");
-    }
-
-    #[tokio::test]
-    async fn update_with_commit_refresh_increments_refresh_count() {
-        use crate::librarian::catalog::augmentation;
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-
-        // Create artifact via ArtifactCreate so the file exists on disk
-        let v = crate::librarian::tools::create::call(
-            &ctx,
-            serde_json::json!({
-                "repo": "r", "rel_path": "tracker.md",
-                "kind": "tracker", "title": "T", "body": "body"
-            }),
-        )
-        .await
-        .unwrap();
-        let id = made_id(&ctx, &v);
-
-        // Seed augmentation row
-        {
-            let ts = "2026-01-01T00:00:00.000Z".to_string();
-            let cat = ctx.catalog.lock();
-            augmentation::upsert(
-                &cat,
-                &augmentation::AugmentationRow {
-                    artifact_id: id.clone(),
-                    prompt: "p".into(),
-                    params: "{}".into(),
-                    last_refreshed_at: None,
-                    refresh_count: 0,
-                    created_at: ts.clone(),
-                    updated_at: ts,
-                    render_template: None,
-                    params_schema: None,
-                    append_mode: false,
-                    history_cap: None,
-                    entry_collection: None,
-                    refreshed_at_commit: None,
-                },
-            )
-            .unwrap();
-        }
-
-        // Update body + commit refresh in one call
-        let result = call(
-            &ctx,
-            serde_json::json!({
-                "id": id,
-                "patch": {"body": "new body"},
-                "commit_refresh": true
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["key"], "tracker", "named by its key: {result}");
-        assert_eq!(result["updated"], true);
-        assert_eq!(result["committed"], true);
-
-        let cat = ctx.catalog.lock();
-        let aug = augmentation::get(&cat, &id).unwrap().unwrap();
-        assert_eq!(aug.refresh_count, 1);
-        assert!(aug.last_refreshed_at.is_some());
     }
 
     #[test]

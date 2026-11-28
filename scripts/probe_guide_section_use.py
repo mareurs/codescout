@@ -408,11 +408,8 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
         "Augmentation Lifecycle": [
             (None, ['"action": "augment"', '"merge"']),
             (None, ['"params_path"']),
-            (None, ['"action": "gather"']),
-            (None, ['"action": "list_stale"']),
             (None, ['"action": "update_entry"']),
             (None, ['"action": "rekey_prefix"']),
-            (None, ['"commit_refresh"']),
         ],
         # The three editing surfaces, § Choosing a mode and § The shrink guard (`###` children).
         # MISSES `edit_file` on a managed file, the surface it says to avoid.

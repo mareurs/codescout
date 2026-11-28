@@ -98,7 +98,7 @@ mod tests {
         let (code, text) = render("doc", &schema, None);
         assert_eq!(code, 0, "{text}");
         let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("  ")).collect();
-        assert!(actions(&schema) >= 17, "anti-vacuity");
+        assert!(actions(&schema) >= 15, "anti-vacuity");
         assert_eq!(
             lines.len(),
             actions(&schema),

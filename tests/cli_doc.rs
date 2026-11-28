@@ -553,63 +553,6 @@ fn doc_event_create_then_list_shows_the_event() {
     );
 }
 
-// --- `doc refresh <verb>` -------------------------------------------------
-
-#[test]
-fn doc_refresh_list_stale_empty_catalog_succeeds() {
-    let tmp = TempDir::new().unwrap();
-    let work = keyed_project(&tmp);
-    opt_in(&work);
-    run_cmd(&tmp)
-        .current_dir(&work)
-        .args(["doc", "refresh", "list-stale", "--json"])
-        .assert()
-        .success();
-}
-
-/// Observable-effect test for `doc refresh gather` — confirms the CLI's
-/// `{"id": ...}` input resolves the artifact rather than silently
-/// gathering nothing for an unrecognized key.
-#[test]
-fn doc_refresh_gather_on_augmented_artifact_returns_its_prompt() {
-    let tmp = TempDir::new().unwrap();
-    let work = tmp.path().join("project");
-    std::fs::create_dir_all(work.join("docs")).unwrap();
-    opt_in(&work);
-
-    let create = run_cmd(&tmp)
-        .current_dir(&work)
-        .args([
-            "doc",
-            "create",
-            "--kind",
-            "spec",
-            "--title",
-            "Gather Target",
-            "--rel-path",
-            "docs/gather.md",
-            "--body",
-            "body",
-            "--augment-prompt",
-            "gather-marker-prompt",
-            "--json",
-        ])
-        .assert()
-        .success();
-    let id = extract_created_id(&String::from_utf8(create.get_output().stdout.clone()).unwrap());
-
-    let gather = run_cmd(&tmp)
-        .current_dir(&work)
-        .args(["doc", "refresh", "gather", &id, "--json"])
-        .assert()
-        .success();
-    let gather_out = String::from_utf8(gather.get_output().stdout.clone()).unwrap();
-    assert!(
-        gather_out.contains("gather-marker-prompt") || gather_out.contains(&id),
-        "gather output should reflect the target artifact's augmentation; got: {gather_out}"
-    );
-}
-
 // --- `doc augment <id>` ---------------------------------------------------
 
 /// Observable-effect test for `doc augment` — confirms the prompt reaches
@@ -866,17 +809,17 @@ fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
         ],
     )
     .success();
-    // augment, then gather (a read of the augmentation) by key.
+    // augment, then get (a read of the augmentation) by key.
     doc_in(
         &tmp,
         &work,
         &["augment", "alpha", "--prompt", "key-augment-marker"],
     )
     .success();
-    let gathered = doc_json(&tmp, &work, &["refresh", "gather", "alpha"]);
+    let got = doc_json(&tmp, &work, &["get", "alpha"]);
     assert!(
-        gathered.to_string().contains("key-augment-marker"),
-        "gather by key reads the augmentation: {gathered}"
+        got.to_string().contains("key-augment-marker"),
+        "get by key reads the augmentation: {got}"
     );
     // event create, then event list, by key.
     doc_in(
@@ -966,8 +909,7 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
 }
 
 /// Two files with one key: a key naming both is refused naming both holders, on every verb that
-/// takes a key (the door resolves it over the old catalog; `move` and the other writers resolve it
-/// over the derived index of an opted-in checkout); the 16-hex id of either still works.
+/// takes a key (every verb resolves it over the derived index of an opted-in checkout); the 16-hex id of either still works.
 #[test]
 fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
@@ -981,7 +923,6 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     // Each case: the verb's arguments and the field the refusal must name.
     for (args, field) in [
         (vec!["get", "notes"], "id"),
-        (vec!["refresh", "gather", "notes"], "id"),
         (vec!["event", "list", "--id", "notes"], "id"),
         (
             vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
@@ -1011,8 +952,7 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
 }
 
 /// A key that no file holds is refused with the resolver's text, which names the scope the key was
-/// looked up in ("of this checkout" over the derived index, "of this repository" over the old
-/// catalog), on every verb that resolves a key and in every field that takes one. A key the
+/// looked up in ("of this checkout" over the derived index), on every verb that resolves a key and in every field that takes one. A key the
 /// repository does hold still works in the same project.
 #[test]
 fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
@@ -1021,18 +961,12 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
     opt_in(&work);
     let held = seeded_note(&tmp, &work, "docs/held.md");
 
-    // `get`, `event list` and `move` resolve the key over the checkout's derived index; `gather`
-    // still resolves it over the old catalog.
+    // `get`, `event list` and `move` resolve the key over the checkout's derived index.
     for (args, field, scope) in [
         (
             vec!["get", "nobody-holds-this"],
             "id",
             "no committed or working-tree document of this checkout has the key `nobody-holds-this`",
-        ),
-        (
-            vec!["refresh", "gather", "nobody-holds-this"],
-            "id",
-            "no catalogued document of this repository has the key `nobody-holds-this`",
         ),
         (
             vec!["event", "list", "--id", "nobody-holds-this"],

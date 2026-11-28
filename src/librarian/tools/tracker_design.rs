@@ -336,9 +336,7 @@ fn archetype_reflective() -> Value {
 }
 
 // Phase 1 — per-archetype reconciliation clauses. These are the strings the LLM
-// reads from rule 1 of the augmentation prompt. After Phase 1 lands they are
-// also the strings `goal_aggregation::child_status_pure` is unit-tested against,
-// keeping prompt and code in sync.
+// reads from rule 1 of the augmentation prompt.
 //
 // Edit here, NOT inline in `archetype_goal()`'s prompt JSON.
 
@@ -1047,113 +1045,6 @@ mod tests {
         assert!(
             names.contains(&"goal"),
             "goal archetype missing from archetypes() — got {names:?}"
-        );
-    }
-
-    /// Drift tripwire — enumerates archetypes that the goal-aggregation kernel
-    /// resolves to non-`Unknown` and asserts the prompt's rule 1 correctly
-    /// delegates to Rust for exactly those. If a future edit adds an archetype
-    /// to the kernel but forgets to collapse its prompt clause (or removes
-    /// one from the kernel while leaving the "copy verbatim" framing), this
-    /// test fails.
-    ///
-    /// `metric_baseline` is probed via `child_status_in_context` with a
-    /// canonical citing `MetricThreshold` signal — the kernel resolves it
-    /// deterministically (D8) when a signal cites it, so it should NOT
-    /// appear as a special LLM-fallback bullet in rule 1b.
-    ///
-    /// Closes Phase 1 of the I1 refactor: rule 1 lives in Rust, prompt is
-    /// the consumer. Extended in T-8 for D8 coverage.
-    #[test]
-    fn prompt_rule_1_matches_rust_kernel_coverage() {
-        use crate::librarian::tools::goal_aggregation::{
-            child_status_in_context, child_status_pure, AcceptanceSignal, AcceptanceSignalSpec,
-            ChildStatus, ThresholdOp,
-        };
-        use serde_json::json;
-
-        // Each archetype × canonical params known to elicit a definite verdict.
-        let probes = [
-            (
-                "failure_table",
-                json!({"failures":[{"id":"F-1","status":"pass"}]}),
-            ),
-            ("task_list", json!({"tasks":[{"id":"T-1","status":"done"}]})),
-            ("audit_issues", json!({"issues":[{"n":1,"status":"fixed"}]})),
-            ("reflective", json!({"status":"decided"})),
-            ("goal", json!({"status":"done"})),
-            (
-                "deployment_state",
-                json!({"envs":{"prod":{"enabled":true}}}),
-            ),
-        ];
-
-        let v = super::archetype_goal();
-        let prompt = v.get("prompt_template").and_then(|p| p.as_str()).unwrap();
-        // Everything before rule 2 — covers rules 1a/1b/1c and the gather framing.
-        let rule_1_section = prompt
-            .split("2. For each `acceptance_signals[i]")
-            .next()
-            .unwrap();
-
-        for (arch, params) in &probes {
-            let status = child_status_pure(arch, params);
-            if status == ChildStatus::Unknown {
-                // Archetype is NOT Rust-handled in this phase. Prompt MUST
-                // mention it explicitly under rule 1b's LLM-fallback list.
-                assert!(
-                    rule_1_section.contains(arch),
-                    "{arch} returns Unknown in kernel — prompt rule 1b must mention it \
-                     for the LLM fallback path"
-                );
-            } else {
-                // Archetype IS Rust-handled. Rule 1a's copy-verbatim clause
-                // governs it. The prompt must reference the gather context key
-                // so the LLM knows where to read ground truth.
-                assert!(
-                    rule_1_section.contains("deterministic_child_statuses"),
-                    "{arch} resolved in kernel — prompt rule 1 must reference \
-                     deterministic_child_statuses as the source of truth"
-                );
-            }
-        }
-
-        // D8 — metric_baseline must be Rust-handled when a metric_threshold
-        // signal cites it. Probe via child_status_in_context with a canonical
-        // signal; assert the verdict is non-Unknown AND the prompt does not
-        // single it out as an LLM-only fallback case.
-        let citing = vec![AcceptanceSignal {
-            description: "metric_baseline contract".into(),
-            met: false,
-            evidence: String::new(),
-            spec: AcceptanceSignalSpec::MetricThreshold {
-                evidence_child_id: "C-M".into(),
-                metric_key: "P@5".into(),
-                op: ThresholdOp::Gte,
-                threshold: 0.20,
-            },
-        }];
-        let child_lookup = vec![(
-            "C-M".to_string(),
-            "metric_baseline".to_string(),
-            json!({"current":{"P@5":0.21}}),
-        )];
-        let mb_status = child_status_in_context(
-            "metric_baseline",
-            "C-M",
-            &json!({"current":{"P@5":0.21}}),
-            &citing,
-            &child_lookup,
-        );
-        assert_ne!(
-            mb_status,
-            ChildStatus::Unknown,
-            "metric_baseline with citing signal must resolve deterministically (D8)"
-        );
-        assert!(
-            !rule_1_section.contains("metric_baseline child →"),
-            "metric_baseline is now Rust-handled when cited — prompt must not \
-             carry the legacy per-archetype LLM-evaluation bullet for it"
         );
     }
 

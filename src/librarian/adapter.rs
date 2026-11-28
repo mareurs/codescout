@@ -335,15 +335,11 @@ pub(crate) fn librarian_param_aliases(tool_name: &str) -> crate::tools::param_al
 /// Task 4 folded the `artifact_event` tool into `doc` (`event_create` /
 /// `event_list`); `event_list` joins the doc read-set below, `event_create`
 /// falls through the `doc` arm's default (write), same as every other
-/// mutating `doc` action. Task 6 folded the standalone `artifact_refresh`
-/// tool into `doc` as `gather` / `list_stale` — both read-only (`gather`
-/// collects context without writing; `list_stale` only lists), so both join
-/// the doc read-set below and the old `"artifact_refresh" => false` arm is
-/// gone with the tool it guarded.
+/// mutating `doc` action.
 pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
     let action = input.get("action").and_then(Value::as_str);
     match tool_name {
-        // CRUD tool. find/get/graph/state_at/event_list/gather/list_stale are
+        // CRUD tool. find/get/graph/state_at/event_list are
         // the only reads; create, update, move, delete, link,
         // append_entry, update_entry, event_create and augment all mutate, as
         // does any action added after this line.
@@ -359,15 +355,7 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
             action.is_some_and(|a| !crate::librarian::tools::artifact::is_unknown_action(a))
                 && !matches!(
                     action,
-                    Some(
-                        "find"
-                            | "get"
-                            | "graph"
-                            | "state_at"
-                            | "event_list"
-                            | "gather"
-                            | "list_stale"
-                    )
+                    Some("find" | "get" | "graph" | "state_at" | "event_list")
                 )
         }
         "librarian" => match action {
@@ -730,7 +718,7 @@ pub(crate) fn librarian_content_topic(result: &Value) -> &'static str {
 /// (`write_target::name_answer`, `append_entry_derived::name_ledger`). Still unnamed, and so still
 /// `librarian`'s: EVERY `update`, status change included (naming one delayed librarian's
 /// § *Choosing a mode* and § *The shrink guard*, the warnings against wiping a body), `delete`,
-/// `rekey_prefix`, `state_at`, `event_*`, `graph`, `gather`. See
+/// `rekey_prefix`, `state_at`, `event_*`, `graph`. See
 /// `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`.
 ///
 /// Each shape is enumerated explicitly because a missing one fails as a *wrong guide*
@@ -745,14 +733,6 @@ pub(crate) fn librarian_content_topic(result: &Value) -> &'static str {
 /// under wine 2026-08-26, once Git Bash was available there to separate this from the eight
 /// no-POSIX-shell failures it had been hiding behind.
 fn names_tracker_path(result: &Value) -> bool {
-    // `list_stale` reuses `find`'s `items[].abs_path` shape, so the scan below matches it by
-    // coincidence, and its caller needs the refresh cycle in `librarian` § Augmentation
-    // Lifecycle (declared for `doc.list_stale`), not tracker conventions. `threshold_hours`
-    // is carried by no other librarian result. See
-    // `docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md`.
-    if result.get("threshold_hours").is_some() {
-        return false;
-    }
     names_path_containing(result, "docs/trackers/")
         || names_path_containing(
             result,
@@ -1220,8 +1200,8 @@ fn ellipsize(s: &str, max: usize) -> String {
 
 /// `doc()` actions that mutate the catalog or its backing files — the set
 /// [`LibrarianAdapter::call`] runs `preflight` against before
-/// dispatch. Read actions (`find`, `get`, `graph`, `state_at`, `event_list`,
-/// `gather`, `list_stale`) write nothing and are exempt.
+/// dispatch. Read actions (`find`, `get`, `graph`, `state_at`, `event_list`) write nothing and are
+/// exempt.
 fn is_mutating_doc_action(action: &str) -> bool {
     matches!(
         action,
@@ -1448,15 +1428,12 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert!(
-            advertised.len() >= 17,
+            advertised.len() >= 15,
             "anti-vacuity floor: the advertised set should not shrink; got {advertised:?}"
         );
         let mut writes = 0usize;
         for action in advertised {
-            let is_read = matches!(
-                action,
-                "find" | "get" | "graph" | "state_at" | "event_list" | "gather" | "list_stale"
-            );
+            let is_read = matches!(action, "find" | "get" | "graph" | "state_at" | "event_list");
             let is_write = adapter.is_write(&json!({ "action": action }));
             assert_eq!(
                 is_write, !is_read,
@@ -2737,31 +2714,6 @@ mod tests {
         })));
     }
 
-    /// `doc(action="list_stale")` reuses the `items[].abs_path` shape `find` returns, so the
-    /// path scan matched it by coincidence and sent a call about AUGMENTATION REFRESH to
-    /// `tracker-conventions`, which declares nothing for it and shipped only its preamble.
-    /// What the caller needs (the gather / update `commit_refresh` cycle) is
-    /// `librarian` § Augmentation Lifecycle, which declares `doc.list_stale`. The result is
-    /// told apart by `threshold_hours`, a key no other librarian result carries.
-    /// docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md
-    #[test]
-    fn a_list_stale_result_is_not_a_tracker_operation_even_though_its_items_name_trackers() {
-        let list_stale = json!({
-            "count": 1,
-            "threshold_hours": 24,
-            "items": [{"id": "0123456789abcdef", "abs_path": "/r/docs/trackers/t.md"}],
-            "has_more": false,
-            "next_step": "Call doc(action=\"gather\", id=...) on each item",
-        });
-        assert!(!names_tracker_path(&list_stale));
-        // The same `items` without `threshold_hours` is a `find` and still routes.
-        let find = json!({
-            "count": 1,
-            "items": [{"id": "0123456789abcdef", "abs_path": "/r/docs/trackers/t.md"}],
-        });
-        assert!(names_tracker_path(&find));
-    }
-
     #[test]
     fn bridge_maps_librarian_recoverable_to_host_type() {
         // route_tool_error downcasts to crate::tools::RecoverableError; the
@@ -3327,7 +3279,7 @@ mod tests {
     #[test]
     fn doc_call_can_write_is_keyed_on_the_effect_not_the_action_name() {
         // Reads never write.
-        for action in ["find", "get", "graph", "state_at", "event_list", "gather"] {
+        for action in ["find", "get", "graph", "state_at", "event_list"] {
             assert!(!doc_call_can_write(&json!({"action": action})), "{action}");
         }
         // `delete` writes only when `force` is exactly `true` or something unrecognised.

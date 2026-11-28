@@ -88,7 +88,7 @@ mod tests {
             .map(|v| v.as_str().expect("an action name").to_string())
             .collect();
         let actions: Vec<&str> = actions.iter().map(String::as_str).collect();
-        assert!(actions.len() >= 17, "anti-vacuity: {actions:?}");
+        assert!(actions.len() >= 15, "anti-vacuity: {actions:?}");
         let props = schema["properties"].as_object().expect("the properties");
         for (name, prop) in props {
             if name == "action" {

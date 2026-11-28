@@ -972,8 +972,8 @@ impl CodeScoutServer {
             .iter()
             .filter(|t| t.availability(caps).is_available(caps))
             .map(|t| {
-                // The advertised schema, not the callable one: `doc` lists nine of its seventeen
-                // actions here, and all seventeen stay callable (`input_schema()` is unchanged).
+                // The advertised schema, not the callable one: `doc` lists nine of its fifteen
+                // actions here, and all fifteen stay callable (`input_schema()` is unchanged).
                 let schema =
                     crate::librarian::advertised::advertised_schema(t.name(), t.input_schema());
                 let mut schema_obj = schema.as_object().cloned().unwrap_or_default();
@@ -4594,11 +4594,9 @@ mod tests {
             // by theme on purpose: an inventory would not fit the surface budget, and the
             // client already receives the `action` enum itself in the schema. The
             // thematic arm is an escape hatch, so the test asserts against it in the
-            // opposite direction rather than treating it as an exemption. `doc` used to
-            // sit here too (Task 6 folded `artifact_refresh` in as `gather` /
-            // `list_stale` and rewrote the description to name all 17 actions, which
-            // moved it to Inventory — an enumerating description under a Thematic
-            // contract fails the gate by design).
+            // opposite direction rather than treating it as an exemption. `doc` is an
+            // Inventory: an enumerating description under a Thematic contract fails the
+            // gate by design.
             "edit_file" => ActionContract::Thematic,
             _ => return None,
         })
@@ -4607,8 +4605,8 @@ mod tests {
     /// Does `haystack` name `token` as a standalone word?
     ///
     /// Plain substring matching is wrong here and the counter-example is LIVE, not
-    /// hypothetical: `doc`'s action enum includes `list_stale`, so a
-    /// substring test for a `list` action would be satisfied by `list_stale`, and the
+    /// hypothetical: `doc`'s action enum includes `event_list`, so a
+    /// substring test for a `list` action would be satisfied by `event_list`, and the
     /// gate would certify an inventory that never named it. The reference probe in the
     /// bug report used Python's `in` and inherits exactly this hole.
     ///
@@ -8322,12 +8320,8 @@ mod tests {
             // That is the runtime relationship this gate exists to model.
             for generic_probe in &probes {
                 // The generic probes stand for results that name a tracker path, which is
-                // all a `find` or `get` returns. A real `list_stale` result also carries
-                // `threshold_hours`, which the router reads (`names_tracker_path`) to send it
-                // to `librarian`; probing it with the bare path shape judged a call that
-                // cannot happen, and needed a waiver to excuse it.
-                // docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md
-                let probe = &probe_as_the_shape_returns(shape, generic_probe);
+                // all a `find` or `get` returns.
+                let probe = generic_probe;
                 let Some(topic) = tool.relevant_guide_topic(probe) else {
                     continue;
                 };
@@ -8401,19 +8395,6 @@ mod tests {
         }
     }
 
-    /// The result shape a real call of `shape` returns, given a generic probe that names a path.
-    ///
-    /// Only `doc.list_stale` differs: its result carries `threshold_hours` (a key no other
-    /// librarian result has, `refresh_stale.rs`), which is what `names_tracker_path` reads to
-    /// keep it off `tracker-conventions`. Every other shape is probed as given.
-    fn probe_as_the_shape_returns(shape: &str, probe: &serde_json::Value) -> serde_json::Value {
-        let mut probe = probe.clone();
-        if shape == "doc.list_stale" {
-            probe["threshold_hours"] = serde_json::json!(24);
-        }
-        probe
-    }
-
     /// How a `shape_census.txt` row stands against the tool registry today.
     #[derive(Debug, PartialEq, Eq)]
     enum CensusRow {
@@ -8429,8 +8410,6 @@ mod tests {
     const CENSUS_RENAMED_SHAPES: &[(&str, &str)] = &[
         // The 2026-09-02 collapse folded the sibling `artifact_*` tools into `doc` actions.
         ("artifact_augment", "doc.augment"),
-        ("artifact_refresh.list_stale", "doc.list_stale"),
-        ("artifact_refresh.gather", "doc.gather"),
         ("artifact_event.list", "doc.event_list"),
         ("artifact_event.create", "doc.event_create"),
     ];
@@ -8468,7 +8447,7 @@ mod tests {
     /// Why a census tool name that is not registered may be stepped over, if it may.
     ///
     /// A name the rename tables map to a live tool never gets retired here (it resolves through
-    /// the rename), so an unknown action under a renamed prefix (`artifact_refresh.other`) stays
+    /// the rename), so an unknown action under a renamed prefix (`artifact_event.other`) stays
     /// `Unresolved` rather than being retired by `RETIRED_TOOL_NAMES`'s entry for the old name.
     fn census_retirement(tool: &str) -> Option<&'static str> {
         if let Some((_, why)) = CENSUS_STRAY_TOOLS.iter().find(|(t, _)| *t == tool) {
@@ -8687,16 +8666,12 @@ mod tests {
             "a whole-shape rename (tool AND action) resolves through CENSUS_RENAMED_SHAPES"
         );
         assert_eq!(
-            resolve_census_row("artifact_refresh.list_stale", &fixed),
-            CensusRow::Live("doc.list_stale".to_string())
-        );
-        assert_eq!(
             resolve_census_row("no_such_tool.x", &fixed),
             CensusRow::Unresolved,
             "an unknown tool must be Unresolved (a failure), never skipped"
         );
         assert_eq!(
-            resolve_census_row("artifact_refresh.other", &fixed),
+            resolve_census_row("artifact_event.other", &fixed),
             CensusRow::Unresolved,
             "an unknown action under a renamed prefix must not be retired by the old name's entry \
          in RETIRED_TOOL_NAMES"
@@ -12760,18 +12735,7 @@ mod tests {
         // polarities are asserted below. An entry here is therefore not a claim
         // that the action never writes — only that its no-argument call does not.
         let read_sets: &[(&str, &[&str])] = &[
-            (
-                "doc",
-                &[
-                    "find",
-                    "get",
-                    "graph",
-                    "state_at",
-                    "event_list",
-                    "gather",
-                    "list_stale",
-                ],
-            ),
+            ("doc", &["find", "get", "graph", "state_at", "event_list"]),
             (
                 "librarian",
                 &[
@@ -12924,8 +12888,8 @@ mod tests {
             .await;
         assert!(err.is_err(), "unknown tool must error");
     }
-    /// The eight `doc` actions in `DOC_HIDDEN` are not advertised by `list_tools`; the full
-    /// seventeen stay in the callable schema. Asserted on `advertised_mcp_tools` (the function
+    /// The six `doc` actions in `DOC_HIDDEN` are not advertised by `list_tools`; the full
+    /// fifteen stay in the callable schema. Asserted on `advertised_mcp_tools` (the function
     /// `list_tools` delegates to) and on the registered tool's own `input_schema()`, so a wiring
     /// that subtracted in the wrong place (the callable schema, or neither) is red.
     #[tokio::test]
@@ -12956,7 +12920,7 @@ mod tests {
             .find_tool("doc")
             .expect("`doc` is registered")
             .input_schema();
-        assert_eq!(enum_len(&callable), 17, "the callable schema keeps all 17");
+        assert_eq!(enum_len(&callable), 15, "the callable schema keeps all 15");
         // Another tool's schema is untouched by the subtraction.
         let lib_adv = advertised
             .iter()
@@ -13073,22 +13037,20 @@ mod tests {
         // What only that action's handler says for these arguments: every id is a nonexistent
         // one, so each handler answers from its own lookup or its own argument check. `link`,
         // `augment` and `rekey_prefix` answer with the write guard's refusal on a server whose
-        // project has not opted in; the five reads need an opted-in project, which a read of one
+        // project has not opted in; the three reads need an opted-in project, which a read of one
         // that has not is refused before its handler (E7e-1).
         const OWN_ANSWER: &[(&str, &str)] = &[
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
             ("rekey_prefix", "has not opted in to the derived index"),
-            ("gather", "the old catalog has no row for the id"),
             ("link", "has not opted in to the derived index"),
             ("graph", "is not in this checkout's derived index"),
-            ("list_stale", "\"items\": []"),
             ("event_list", "is not in this checkout's derived index"),
             ("augment", "has not opted in to the derived index"),
         ];
         let (_dir, server) = make_server().await;
         let (_dir_opted, opted_server) = crate::server::test_support::make_opted_in_server().await;
-        assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 8);
-        assert_eq!(OWN_ANSWER.len(), 8);
+        assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 6);
+        assert_eq!(OWN_ANSWER.len(), 6);
         for (action, _) in crate::librarian::advertised::DOC_HIDDEN {
             let mut args = crate::librarian::tools::artifact::tests::probe_required(action);
             args.insert("action".into(), serde_json::json!(action));
@@ -13143,7 +13105,7 @@ mod tests {
             );
         }
         // The hidden reads stay reads: hiding them must not make them take the write lock.
-        for action in ["graph", "state_at", "gather", "list_stale", "event_list"] {
+        for action in ["graph", "state_at", "event_list"] {
             assert!(
                 !doc.is_write(&serde_json::json!({ "action": action })),
                 "doc({action}) is a read"
@@ -15305,10 +15267,6 @@ mod guide_hint_tests {
         // doc(action="augment") always writes (no read action) — folded from the
         // deleted `artifact_augment` tool in Task 5.
         assert!(server.is_write_call("doc", &json!({"action": "augment", "id": "x"})));
-        // doc's gather/list_stale (folded in from the deleted artifact_refresh
-        // tool) are read-only.
-        assert!(!server.is_write_call("doc", &json!({"action": "gather", "id": "x"})));
-        assert!(!server.is_write_call("doc", &json!({"action": "list_stale"})));
         // librarian: reindex + (default) audit_doc_refs write; the rest read.
         assert!(server.is_write_call("librarian", &json!({"action": "reindex"})));
         assert!(server.is_write_call("librarian", &json!({"action": "audit_doc_refs"})));
@@ -18930,89 +18888,6 @@ mod guide_hint_tests {
                     .collect::<String>()
             );
         }
-    }
-
-    /// A real `doc(action="list_stale")` against an augmented tracker is served the
-    /// librarian refresh-cycle section, not the `tracker-conventions` preamble.
-    ///
-    /// The result's `items[].abs_path` names a `docs/trackers/` file, which used to route
-    /// the call to `tracker-conventions`; no section there declares `doc.list_stale`, so the
-    /// caller got the preamble and the next-action text (gather, synthesize, update with
-    /// `commit_refresh=true`) stayed unserved on that call. Driven through real `doc` calls
-    /// because what routes is the RESULT's content. The tracker is created WITH its
-    /// augmentation so no earlier call has already spent `librarian` § Augmentation
-    /// Lifecycle (which `doc.augment` also declares).
-    /// docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md
-    #[tokio::test]
-    async fn list_stale_on_an_augmented_tracker_ships_the_refresh_cycle_not_a_preamble() {
-        let (_dir, server) = make_server().await;
-        opt_in(_dir.path());
-        let created = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "create",
-                "rel_path": "docs/trackers/stale-probe.md",
-                "kind": "tracker",
-                "title": "stale probe",
-                "body": "probe body",
-                "augment": {"prompt": "keep the probe"}
-            }),
-        )
-        .await;
-        // The item names the document by the hex id of its file, which a derived create does not
-        // answer.
-        let _ = created_id(&created[0].as_text().unwrap().text);
-        let id = crate::librarian::ids::artifact_id_from_abs(
-            &_dir.path().join("docs/trackers/stale-probe.md"),
-        );
-
-        let listed = call_tool(
-            &server,
-            "doc",
-            json!({"action": "list_stale", "threshold_hours": 0}),
-        )
-        .await;
-        let primary: Value =
-            serde_json::from_str(&listed[0].as_text().unwrap().text).expect("primary is JSON");
-        let items = primary["items"]
-            .as_array()
-            .expect("list_stale returns items");
-        assert!(
-            items.iter().any(|i| i["id"] == json!(id)
-                && i["abs_path"]
-                    .as_str()
-                    .is_some_and(|p| p.replace('\\', "/").contains("docs/trackers/"))),
-            "premise: the result names the augmented tracker under docs/trackers/, got {primary}"
-        );
-
-        let guide = guide_blocks(&listed).join("");
-        assert!(
-            guide.contains("**Refresh cycle** (run by the agent, not automatic)"),
-            "list_stale must ship the refresh cycle, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
-        );
-        assert!(
-            !guide.contains("no section declares this call's shape"),
-            "list_stale must not be served a tracker-conventions preamble"
-        );
-
-        let again = call_tool(
-            &server,
-            "doc",
-            json!({"action": "list_stale", "threshold_hours": 0}),
-        )
-        .await;
-        assert!(
-            guide_blocks(&again).is_empty(),
-            "the spent section must not ship again, got {:?}",
-            guide_blocks(&again)
-                .join("")
-                .chars()
-                .take(200)
-                .collect::<String>()
-        );
     }
 
     /// A call that delivers nothing must not refresh the stamps it did not use.

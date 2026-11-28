@@ -741,8 +741,8 @@ Typed events, links and citations keep old-catalog rows, made on demand;
 `append_entry` allocates its id from the file. A write of an event, a link or a citation in a
 linked worktree makes a plain row at the worktree path for each document it names that has none
 (a citation names its ledger), and changes no row of the main checkout. A
-worktree refuses `commit_refresh` and an entry-prefix claim; in the main checkout `update`
-applies them only to an existing row. A `params` write is refused in every checkout.
+worktree refuses an entry-prefix claim; in the main checkout `update`
+applies it only to an existing row. A `params` write is refused in every checkout.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
 skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and
@@ -764,7 +764,7 @@ of the MCP `doc` tool. A key (`conventions` or `[[conventions]]`) works in the i
 of every verb: `get`, `update`, `move`, `link`, `augment`, `event create` and
 `event list` included. A key that two files hold, or that no file holds, is refused as
 it is on MCP. The dispatcher stamps the audit verb (`doc.<action>`) after it resolves the keys
-it resolves itself, so a key it refuses leaves no stamp: `gather` always, and `get`,
+it resolves itself, so a key it refuses leaves no stamp: `get`,
 `event list`, `graph` and `state_at` in a checkout that does not read its derived index. The
 writers (`update`, `move`, `delete`, `augment`, `append_entry`, `event create`, `link`,
 `rekey_prefix`) and the reads of a derived-index checkout resolve their keys in the verb, after
@@ -914,17 +914,8 @@ Every `id` field also takes a key or `[[key]]` as input. In a repository that ha
 `update`, `move`, `delete`, `augment`, `append_entry`, `event_create` (with the keys in its
 `event`), `link` and `rekey_prefix` resolve a key over the derived index (see
 [Writing through the derived index](#writing-through-the-derived-index)). They are refused in
-a repository that has not opted in. `gather` resolves a key over the old catalog, on the
-derived path too. A key resolved over the old catalog is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
-holds no row with the key, holds the key in two or more rows (a stale row beside the live
-one), or holds it in one row whose file is not on disk, neither at the row's path nor at
-that path in the session's checkout. The derived read showed no id for that document: run
-`reindex`, then retry the write by key. A lone stale row whose file still exists at the
-row's path is not caught: the write goes to that file, not to the one the derived index
-names. A read by key is not refused for a missing file: on the old path `get` answers
-with `body_error`. Write resolution over the old catalog is the open part of
-`docs/issues/2026-11-20-a-lone-stale-old-catalog-row-resolves-a-key-to-the-stale-id-so-a-write-by-key-reaches-a-dead-row.md`
-(bug 9cc05c1207754967).
+a repository that has not opted in. `get`, `graph`, `state_at` and `event_list` resolve a key over
+the derived index.
 
 **The old path.** A repository that has not opted in reads the old catalog. Its outputs
 keep `id` and `abs_path` wherever they have them, and its reads gain no `key` or
@@ -938,7 +929,6 @@ that removes it:
 | `doc(find)` with `semantic`, and `matched.retrieve` | E5 |
 | `librarian(context)` and its `anchor_id` | E5 |
 | `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
-| `artifact_id` in `gather`, `refresh` and `list_stale`; `goal_aggregation` | E6 |
 | `move` results (absolute paths); `requested_id`; `shadow_id` | E7 |
 | `doctor` and `audit_log` ids | E8 |
 | `tracker_id` in `constitution-check` | no plan names it |

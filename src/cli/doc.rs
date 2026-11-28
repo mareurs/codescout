@@ -1,4 +1,4 @@
-//! `codescout doc <verb>` — find/get/graph/state-at/create/update/move/link/event/augment/refresh.
+//! `codescout doc <verb>` — find/get/graph/state-at/create/update/move/link/event/augment.
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Args, Subcommand};
@@ -32,11 +32,6 @@ pub enum Verb {
     },
     /// Attach or merge an augmentation.
     Augment(super::doc_augment::AugmentArgs),
-    /// Refresh lifecycle: `doc refresh gather|list-stale`.
-    Refresh {
-        #[command(subcommand)]
-        verb: super::doc_refresh::Verb,
-    },
 }
 
 #[derive(Debug, Args)]
@@ -135,7 +130,6 @@ pub async fn dispatch(verb: Verb) -> Result<()> {
         Verb::Link(args) => run_link(args).await,
         Verb::Event { verb } => super::doc_event::dispatch(verb).await,
         Verb::Augment(args) => super::doc_augment::run(args).await,
-        Verb::Refresh { verb } => super::doc_refresh::dispatch(verb).await,
     }
 }
 
@@ -611,9 +605,6 @@ pub struct UpdateArgs {
     /// Refused: codescout writes no augmentation params. Records live in a box.
     #[arg(long = "patch-params")]
     pub patch_params: Option<String>,
-    /// Record a completed refresh cycle atomically.
-    #[arg(long = "commit-refresh")]
-    pub commit_refresh: bool,
     /// Bypass the body-shrink guard. Required when a body write would cut the
     /// file by more than 50% in EITHER bytes or lines. Use only when the
     /// shrinkage is intentional (e.g. archiving stale sections, full rewrite).
@@ -701,9 +692,6 @@ fn build_update_tool_args(args: &UpdateArgs) -> Result<Value> {
         patch.insert("params".into(), parsed);
     }
     tool_args.insert("patch".into(), Value::Object(patch));
-    if args.commit_refresh {
-        tool_args.insert("commit_refresh".into(), Value::Bool(true));
-    }
     if args.force {
         tool_args.insert("force".into(), Value::Bool(true));
     }
@@ -1032,7 +1020,7 @@ mod tests {
     }
     // The dispatcher stamps AFTER `resolve_doc_refs`, so a key it refuses leaves `audit_ctx`
     // untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every key is
-    // refused ("no active project"). One call per verb whose key the door resolves (`gather`,
+    // refused ("no active project"). One call per verb whose key the door resolves (`get`,
     // `event_list`): the writers (`update`, `move`, `link`, `event_create`, `augment`, ...) leave
     // their keys to the verb, which resolves them over the derived index. The stamp is shared
     // state, so each starts from a fresh ctx.
@@ -1047,8 +1035,8 @@ mod tests {
             assert_eq!(audit_ctx_verb(ctx), None, "{what}: a refused key stamped");
         };
         let ctx = mk_ctx();
-        let out = via_artifact(&ctx, "gather", json!({"id": "conventions"})).await;
-        refused("gather", out, &ctx);
+        let out = via_artifact(&ctx, "get", json!({"id": "conventions"})).await;
+        refused("get", out, &ctx);
         let ctx = mk_ctx();
         let out = via_artifact(&ctx, "event_list", json!({"id": "conventions"})).await;
         refused("event_list", out, &ctx);
@@ -1087,7 +1075,7 @@ mod tests {
     // only when that verb runs). This asserts each action the CLI sends through the dispatcher
     // is one `doc` still accepts, read from the full callable schema enum `Artifact::call`
     // dispatches on (the MCP-advertised list is shorter: `graph`, `state_at`, `link`,
-    // `event_list`, `augment` and `gather` are callable but not listed).
+    // `event_list` and `augment` are callable but not listed).
     #[test]
     fn every_action_the_cli_stamps_is_a_doc_action() {
         let callable = crate::librarian::tools::artifact::callable_actions();
@@ -1103,7 +1091,6 @@ mod tests {
             "event_create",
             "event_list",
             "augment",
-            "gather",
         ] {
             assert!(
                 callable.iter().any(|a| a == action),
@@ -1296,7 +1283,6 @@ mod tests {
             topic: None,
             body: None,
             patch_params: None,
-            commit_refresh: false,
             force: false,
             time_scope: None,
             extra: None,

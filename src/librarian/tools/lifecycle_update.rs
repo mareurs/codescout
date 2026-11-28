@@ -4,7 +4,7 @@
 //! the result is a valid entry or nothing is written. The route is the path, never the
 //! frontmatter `kind`. Every other document, a collection readme included, keeps the generic
 //! path of `update::call`, and so does an entry patch that changes no frontmatter (`body`,
-//! `body_edits` or `commit_refresh` alone).
+//! `body_edits` alone).
 
 use std::collections::BTreeMap;
 use std::path::Path;

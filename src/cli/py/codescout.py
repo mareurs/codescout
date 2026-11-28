@@ -802,14 +802,6 @@ class _Doc:
         """Attach or replace a document's augmentation (prompt, schema, template; params are refused)."""
         return call("doc", action="augment", **args)
 
-    def gather(self, **args):
-        """Collect an augmented document's refresh context without writing."""
-        return call("doc", action="gather", **args)
-
-    def list_stale(self, **args):
-        """List augmentations older than a threshold."""
-        return call("doc", action="list_stale", **args)
-
     def find_iter(self, *, page=200, **filters):
         """Return an iterator over every `find` item, paging with `offset` while `hints.more_in_scope` is positive.
 

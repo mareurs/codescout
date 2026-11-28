@@ -78,8 +78,6 @@ fn gated_reads(id: &str) -> Vec<(&'static str, Value)> {
             json!({"action": "graph", "id": id, "depth": 1}),
         ),
         ("doc.event_list", json!({"action": "event_list", "id": id})),
-        ("doc.gather", json!({"action": "gather", "id": id})),
-        ("doc.list_stale", json!({"action": "list_stale"})),
         ("librarian.context", json!({"action": "context"})),
         (
             "librarian.tracker_design",
@@ -176,7 +174,7 @@ async fn refusals(ctx: &ToolContext, id: &str) -> Vec<(&'static str, String)> {
 /// and reads nothing of the old catalog: the old row (a title no file holds) is in no answer, and
 /// the catalog and the documents are as they were.
 /// Mutation: take the gate out of `find`, `context`, `link_scan`, `workspace_state_at`,
-/// `list_stale` or `tracker_design` (the verbs that own their gate); the `id` reads are refused by
+/// or `tracker_design` (the verbs that own their gate); the `id` reads are refused by
 /// the door first, and their own gates are pinned by
 /// `the_id_reads_refuse_without_the_door_in_front_of_them`.
 #[tokio::test]
@@ -187,7 +185,7 @@ async fn a_read_on_a_checkout_that_has_not_opted_in_refuses_for_every_read_verb(
 
     let refused = refusals(&ctx, &id).await;
 
-    assert!(refused.len() >= 12, "the table is not vacuous: {refused:?}");
+    assert!(refused.len() >= 11, "the table is not vacuous: {refused:?}");
     for (key, msg) in &refused {
         assert!(msg.contains("has not opted in"), "{key} what: {msg}");
         assert!(msg.contains("reads come from"), "{key} why: {msg}");
@@ -339,7 +337,7 @@ async fn a_semantic_find_on_a_checkout_that_has_not_opted_in_refuses() {
 async fn a_key_in_the_id_of_a_read_is_refused_before_the_old_catalog_resolves_it() {
     let (_tmp, _root, ctx, _id) = not_opted_in();
 
-    for action in ["get", "graph", "state_at", "event_list", "gather"] {
+    for action in ["get", "graph", "state_at", "event_list"] {
         let err = super::artifact::Artifact
             .call(&ctx, json!({"action": action, "id": "plan"}))
             .await
@@ -415,7 +413,7 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
     for action in super::schema_actions(&super::librarian::Librarian.input_schema()) {
         exposed.push(format!("librarian.{action}"));
     }
-    // `event_list` is `timeline`, `gather` is `refresh`: the table names the doc action.
+    // `event_list` is `timeline`: the table names the doc action.
     let gated: Vec<&str> = gated_reads("id").iter().map(|(k, _)| *k).collect();
     let excluded: Vec<&str> = EXCLUDED.iter().map(|(k, _)| *k).collect();
 
@@ -431,9 +429,9 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
     );
     // Anti-vacuity floors: the doc reads and the librarian actions are really there, and every
     // exclusion has a reason.
-    assert!(gated.len() >= 12, "{gated:?}");
+    assert!(gated.len() >= 11, "{gated:?}");
     assert!(
-        gated.iter().filter(|k| k.starts_with("doc.")).count() >= 7,
+        gated.iter().filter(|k| k.starts_with("doc.")).count() >= 5,
         "{gated:?}"
     );
     assert!(
@@ -455,7 +453,7 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
 /// The verbs that take an `id` refuse a checkout that has not opted in by their own gate, with no
 /// `Artifact` door in front of them (`legibility_scan` and `audit_doc_refs` call them so): each is
 /// called directly with well-formed arguments.
-/// Mutation: revert `get_derived::subject`, `derived_read::with_subject` or `refresh::call` to
+/// Mutation: revert `get_derived::subject` or `derived_read::with_subject` to
 /// `derived_checkout` (or drop its gate); the call then reads the old catalog and this goes red.
 #[tokio::test]
 async fn the_id_reads_refuse_without_the_door_in_front_of_them() {
@@ -482,12 +480,8 @@ async fn the_id_reads_refuse_without_the_door_in_front_of_them() {
             "timeline",
             super::timeline::call(&ctx, json!({"action": "event_list", "artifact_id": id})).await,
         ),
-        (
-            "refresh",
-            super::refresh::call(&ctx, json!({"action": "gather", "id": id})).await,
-        ),
     ];
-    assert_eq!(calls.len(), 5);
+    assert_eq!(calls.len(), 4);
     for (verb, result) in calls {
         let err = result.expect_err(&format!("{verb}: refused"));
         let msg = message(err, verb);
@@ -540,7 +534,7 @@ async fn every_gated_read_refuses_before_it_touches_the_old_catalog() {
 
     let refused = refusals(&ctx, &id).await;
 
-    assert!(refused.len() >= 12, "{refused:?}");
+    assert!(refused.len() >= 11, "{refused:?}");
     for (key, msg) in &refused {
         assert!(
             msg.contains(IGNORE_LINE),
@@ -645,13 +639,13 @@ async fn every_gated_read_refuses_with_no_project_before_it_touches_the_old_cata
         assert_no_project_refusal(key, &message(err, key));
         n += 1;
     }
-    assert!(n >= 12, "the table is not vacuous");
+    assert!(n >= 11, "the table is not vacuous");
 }
 
 /// The scopes that reach no door of their own (`all`, and `project`/`repo`, which `resolve_scope`
 /// widens to `all` with no project) refuse too.
-/// Mutation: call the door after `resolve_scope` in `find`, `workspace_state_at`, `context` or
-/// `refresh_stale`, or only at scope `project` and `repo`.
+/// Mutation: call the door after `resolve_scope` in `find`, `workspace_state_at`, `context`,
+/// or only at scope `project` and `repo`.
 #[tokio::test]
 async fn an_umbrella_find_and_workspace_state_at_with_no_project_refuse() {
     let (_tmp, ctx) = no_project_ctx();
@@ -663,7 +657,6 @@ async fn an_umbrella_find_and_workspace_state_at_with_no_project_refuse() {
             "doc",
             json!({"action": "find", "scope": scope, "semantic": "plan"}),
         ));
-        calls.push(("doc", json!({"action": "list_stale", "scope": scope})));
         calls.push((
             "librarian",
             json!({"action": "workspace_state_at", "scope": scope, "timestamp": 9_999_999_999_999i64}),

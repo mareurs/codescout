@@ -50,7 +50,6 @@
 - [Librarian](concepts/librarian-embedded.md)
   - [Librarian Tools Collapse (16 → 5)](concepts/librarian-tools-collapse.md)
   - [doc://librarian-guide Resource](concepts/librarian-guide-resource.md)
-  - [doc: list_stale](concepts/artifact-refresh-stale.md)
   - [artifact (action="move")](concepts/artifact-move.md)
   - [Audit Doc Refs](concepts/audit-doc-refs.md)
   - [Goal-Tracker Archetype](concepts/goal-tracker.md)

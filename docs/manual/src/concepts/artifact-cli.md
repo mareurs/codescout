@@ -35,7 +35,7 @@ A key works wherever the table says `<id>`.
 | `find` | `doc(action="find")` | Filter + semantic search |
 | `get <id>` | `doc(action="get")` | Body / headings / line slice / links |
 | `create` | `doc(action="create")` | New artifact (`--kind`, `--title`, `--rel-path`, `--augment`) |
-| `update <id>` | `doc(action="update")` | Patch fields; `--commit-refresh` after a gather |
+| `update <id>` | `doc(action="update")` | Patch fields |
 | `move <id>` | `doc(action="move")` | Rename / relocate; rewrites the citations of the old key |
 | `link` | `doc(action="link")` | Create typed edge between two artifacts |
 | `graph <id>` | `doc(action="graph")` | BFS neighbourhood as ASCII tree |
@@ -47,13 +47,6 @@ A key works wherever the table says `<id>`.
 |---|---|
 | `create` | `doc(action="event_create")` |
 | `list` | `doc(action="event_list")` |
-
-### `codescout doc refresh ...` — augmentation lifecycle
-
-| Subcommand | Mirrors MCP action |
-|---|---|
-| `gather <id>` | `doc(action="gather")` |
-| `list-stale` | `doc(action="list_stale")` |
 
 ### `codescout doc augment <id>` — attach or patch augmentation
 

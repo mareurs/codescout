@@ -13,10 +13,8 @@ use std::collections::BTreeSet;
 pub(crate) const DOC_HIDDEN: &[(&str, &[&str])] = &[
     ("state_at", &["commit", "timestamp"]),
     ("rekey_prefix", &["from", "to"]),
-    ("gather", &[]),
     ("link", &["src_id", "dst_id", "rel"]),
     ("graph", &["depth", "rels", "include_events"]),
-    ("list_stale", &["threshold_hours"]),
     ("event_list", &["kinds", "since", "until"]),
     ("augment", &["merge"]),
 ];
@@ -30,7 +28,7 @@ pub(crate) const DOC_HIDDEN: &[(&str, &[&str])] = &[
 pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     (
         "limit",
-        " event_list: max events (default 50). list_stale: max documents (default 10, max 50).",
+        " event_list: max events (default 50).",
         "",
     ),
     (
@@ -250,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn the_removed_properties_are_exactly_the_fifteen() {
+    fn the_removed_properties_are_exactly_the_fourteen() {
         let removed: BTreeSet<String> = names(&callable())
             .difference(&names(&advertised()))
             .cloned()
@@ -266,7 +264,6 @@ mod tests {
             "depth",
             "rels",
             "include_events",
-            "threshold_hours",
             "kinds",
             "since",
             "until",
@@ -275,7 +272,7 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(expected.len(), 15);
+        assert_eq!(expected.len(), 14);
         assert_eq!(removed, expected);
     }
 
@@ -316,7 +313,7 @@ mod tests {
                 );
             }
         }
-        // `scope` read `find/list_stale:` and `force` read `update/delete/rekey_prefix:`;
+        // `scope` read `find:` and `force` read `update/delete/rekey_prefix:`;
         // `augment` read `augment:`, a label that stripping would empty, and a text edit gives it
         // the label of the action that reads it.
         assert_eq!(label(&adv, "scope"), ["find"]);
@@ -555,7 +552,7 @@ mod tests {
             ("pass merge=true to patch", "merge"),
             (r#"send {"merge": true}"#, "merge"),
             (r#"send { "merge" : true }"#, "merge"),
-            ("read threshold_hours first", "threshold_hours"),
+            ("read include_events first", "include_events"),
         ];
         for (text, param) in named {
             assert!(names_param(text, param), "`{param}` is named in: {text}");

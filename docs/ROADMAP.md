@@ -59,7 +59,7 @@ memory `research/loadbearing-mcp-guidance`.
 - **Server-computed provenance envelope keys** (`refreshed_at_commit`, `commits_behind_head`)
   on `doc(get)` — **SHIPPED 0de733aa (2026-07-04), live-verified.** Emits a
   server-computed `provenance` block and activates the freshness engine's stale-by-commit-
-  distance path (`commit_refresh` records HEAD; distance drives `commits_behind_head` +
+  distance path (`commit_refresh` recorded HEAD, deleted since; distance drove `commits_behind_head` +
   `freshness`); the co-located G5 bug (augmentation fields omitted from `doc(get)`) is
   fixed in the same projection. (KEY-PRIORITY 6/6 across two models; CALIBRATE 9-10/10 at
   n=10 pinned Sonnet.) Optional follow-ups: extend provenance to the `context.rs` `[LIVE]`

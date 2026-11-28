@@ -78,7 +78,7 @@ A table in the committed markdown is hand-written. `link_scan` binds a `PREFIX-N
 give each entry a heading.
 
 ## Augmentation Lifecycle
-<!-- serves: doc.augment, doc.gather, doc.list_stale -->
+<!-- serves: doc.augment -->
 
 Augmentation attaches a persistent prompt to any artifact. `merge=false` (the default)
 replaces the augmentation fields and resets those you omit. `merge=true` overlays the sibling
@@ -99,14 +99,6 @@ rewrites the ledger's file (the defining headings, the in-body citations, `entry
 `entry_high_water_<PREFIX>` mark) and the sidecar the ledger declares (the `params_schema` id
 pattern and the `prompt`). It is a dry run until `force=true`. It refuses while another document
 cites an entry of the old prefix (`[[key:T-3]]`), naming that document: repoint that text first.
-
-### Refreshing an augmented artifact — the cycle and the stale check
-<!-- serves: doc.list_stale -->
-
-**Refresh cycle** (run by the agent, not automatic): `doc(action="gather", id=…)` collects
-context and writes nothing; you write the new body; then
-`doc(action="update", id=…, patch={body: "…"}, commit_refresh=true)` writes it and records
-the refresh in one call. `doc(action="list_stale", threshold_hours=24)` lists what is due.
 
 ---
 
@@ -148,11 +140,11 @@ the schema lists; an unknown key is refused with the valid ones.
 <!-- serves: librarian.reindex, librarian.link_scan, librarian.doctor, librarian.audit_doc_refs, librarian.context, librarian.tracker_design, librarian.legibility_scan, librarian.audit_log -->
 
 A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitignore`.
-On a checkout that has not, `find`, `get`, `state_at`, `graph`, `event_list`, `gather`,
-`list_stale`, `context`, `link_scan`, `workspace_state_at`, `legibility_scan` and `audit_doc_refs`
+On a checkout that has not, `find`, `get`, `state_at`, `graph`, `event_list`,
+`context`, `link_scan`, `workspace_state_at`, `legibility_scan` and `audit_doc_refs`
 at `project` scope are refused with that line to commit (no repository: `git init` hint);
 `tracker_design` is refused when it lists. With no project they are refused at every scope.
-`doctor` and `status` report the state, and `reindex` refuses when no target has opted in. `list_stale` at `all` scope is not.
+`doctor` and `status` report the state, and `reindex` refuses when no target has opted in.
 At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read the opted-in members, name the others in `hints.not_opted_in`, and refuse when none has opted in (`context` `all`: own, umbrella, roots).
 
 | Action | What it does |
@@ -256,8 +248,8 @@ holds, which is named instead by its key (a cite by its path); a file the key sp
 has neither. A `create` writes the session's own
 checkout. A worktree write of an event, a link or a citation (an `append_entry` with `cites`)
 lands on the row at the worktree path (made when there is none) and changes no row of the main checkout. A worktree refuses
-`commit_refresh` and an entry-prefix claim, and in the main checkout
-`update` applies them only to an existing row. Once every checkout of its umbrellas has opted
+an entry-prefix claim, and in the main checkout
+`update` applies it only to an existing row. Once every checkout of its umbrellas has opted
 in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document
 whose file is gone drops its row at that path, and is refused when there is no row there.
 

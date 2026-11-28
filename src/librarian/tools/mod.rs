@@ -10,7 +10,6 @@ use crate::librarian::workspace::Root;
 use crate::librarian::workspace::WorkspaceConfig;
 
 pub mod find;
-pub mod gather;
 pub mod get;
 pub mod graph;
 pub mod schema_labels;
@@ -1290,10 +1289,7 @@ pub mod doctor;
 pub mod constitution_check;
 
 pub mod augment;
-pub mod goal_aggregation;
 mod params_refusal;
-pub mod refresh;
-pub mod refresh_stale;
 pub mod render;
 pub mod schema_validate;
 pub mod tracker_design;
@@ -1590,7 +1586,6 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
             ("graph", graph::call(&c, json!({})).await.unwrap_err()),
-            ("refresh", refresh::call(&c, json!({})).await.unwrap_err()),
             ("get", get::call(&c, json!({})).await.unwrap_err()),
             ("timeline", timeline::call(&c, json!({})).await.unwrap_err()),
             // Residual 8 of the 2026-08-27 parent: they named an action but offered no
@@ -1627,7 +1622,7 @@ mod required_param_routing_tests {
                  \\`x\\`` names neither; got: {msg}"
             );
             // The table's first column is the MODULE name, which is the action name for the
-            // sites below but not for all of the older ones (`refresh` is `gather`). For these,
+            // sites below but not for all of the older ones. For these,
             // a tool prefix alone is satisfied by ANY action's text, so require THEIR OWN.
             // These are `doc` actions.
             if ["update", "move", "delete", "state_at"].contains(&name) {
@@ -1679,10 +1674,6 @@ mod required_param_routing_tests {
                 link::call(&c, json!({"src_id": ID, "dst_id": ID, "rel": 5}))
                     .await
                     .unwrap_err(),
-            ),
-            (
-                "gather",
-                refresh::call(&c, json!({"id": 5})).await.unwrap_err(),
             ),
             (
                 "rekey_prefix",
@@ -1737,7 +1728,7 @@ mod required_param_routing_tests {
                 update::call(&c, json!({"id": 5})).await.unwrap_err(),
             ),
         ];
-        assert_eq!(cases.len(), 12, "anti-vacuity: every row was built");
+        assert_eq!(cases.len(), 11, "anti-vacuity: every row was built");
 
         for (action, e) in cases {
             let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
@@ -1972,11 +1963,6 @@ mod required_param_routing_tests {
             ),
             ("move", &["id"], mv::call(&c, json!({})).await.unwrap_err()),
             (
-                "gather",
-                &["id"],
-                refresh::call(&c, json!({})).await.unwrap_err(),
-            ),
-            (
                 "rekey_prefix",
                 &["id"],
                 rekey_prefix::call(&c, json!({"id": ID})).await.unwrap_err(),
@@ -2003,7 +1989,7 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
         ];
-        assert_eq!(cases.len(), 16, "anti-vacuity: every row was built");
+        assert_eq!(cases.len(), 15, "anti-vacuity: every row was built");
 
         for (action, fields, e) in cases {
             let hint = hint_of(action, e);

@@ -7,8 +7,8 @@
 //! its spelling and is not on the read deny-list; with no root to name, only if its spelling
 //! crosses no symbolic link at all.
 //!
-//! How to read the table. Every layout plants the same marker in a target file (`x.md`, and a
-//! `x.json` twin for the `config_value` site) and spells it from a project. Each SITE is an adapter
+//! How to read the table. Every layout plants the same marker in a target file (`x.md`) and spells it
+//! from a project. Each SITE is an adapter
 //! that drives one production read path and answers one question: did the marker come out (to a
 //! caller, the chunk table or the embedder)? A layout's verdict is ADMIT (it must come out of every
 //! site), REFUSE (it must come out of none) or NO BYTES (nothing to read). The table asserts:
@@ -29,7 +29,7 @@
 //! the child only (`deny_listed_target_inside_a_managed_root_reaches_no_read_site`).
 #![cfg(unix)]
 
-use super::{context, doctor, find, get, link_scan, refresh, TestToolContextBuilder, ToolContext};
+use super::{context, doctor, find, get, link_scan, TestToolContextBuilder, ToolContext};
 use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
 use crate::librarian::artifact_store::ArtifactVectorStore;
 use crate::librarian::catalog::{artifact, augmentation, Catalog};
@@ -51,15 +51,10 @@ fn doc_text() -> String {
     )
 }
 
-fn json_text() -> String {
-    format!("{{\"k\": \"{MARK}\"}}")
-}
-
-/// Write the two targets into `dir`.
+/// Write the target into `dir`.
 fn target(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("x.md"), doc_text()).unwrap();
-    std::fs::write(dir.join("x.json"), json_text()).unwrap();
 }
 
 fn git(dir: &Path) {
@@ -79,7 +74,6 @@ pub(super) struct Fx {
     walk_root: PathBuf,
     /// The spelled paths of the two targets.
     md: PathBuf,
-    json: PathBuf,
     /// A `force_include` pattern, written to `<walk_root>/.codescout/project.toml`, for a layout
     /// the main walk cannot reach (it never descends a directory link).
     force_include: Option<&'static str>,
@@ -142,7 +136,6 @@ fn fx(p: &Path, md_dir: &Path, force_include: Option<&'static str>) -> Fx {
         project: Some((p.to_path_buf(), p.to_path_buf())),
         walk_root: p.to_path_buf(),
         md: md_dir.join("x.md"),
-        json: md_dir.join("x.json"),
         force_include,
     }
 }
@@ -153,28 +146,12 @@ const WALK_DUP: (&str, &str) = (
      reaches by its real path (indexer `is_symlink` block), before the door is asked",
 );
 
-/// `gather_from` paths are joined to the ACTIVE project's root; with no project they are joined to
-/// the server's working directory, so a no-project layout's file is never what they name. And
-/// with no active project `link_scan` reports no finding carrying the probe's cross-repository
+/// With no active project `link_scan` reports no finding carrying the probe's cross-repository
 /// token (observed on R13, a plain file), so it cannot show the marker either way.
-const NO_PROJECT: &[(&str, &str)] = &[
-    (
-        "gather_file",
-        "no active project: gather paths resolve against the server's cwd",
-    ),
-    (
-        "gather_grep",
-        "no active project: gather paths resolve against the server's cwd",
-    ),
-    (
-        "config_value",
-        "no active project: gather paths resolve against the server's cwd",
-    ),
-    (
-        "link_scan",
-        "no active project: the probe's cross-repo token is not reported",
-    ),
-];
+const NO_PROJECT: &[(&str, &str)] = &[(
+    "link_scan",
+    "no active project: the probe's cross-repo token is not reported",
+)];
 
 /// Sites that build a relative spelling from the layout (`Fx::rel`), which is lossy for a
 /// non-UTF-8 name, so what they would read is not the layout's file; and the three sites that
@@ -195,23 +172,12 @@ const LOSSY: &[(&str, &str)] = &[
         "backfill_stored",
         "stored text of a lossy path: judged by the reindex (R3-6 window)",
     ),
-    ("gather_file", "Fx::rel is lossy for a non-UTF-8 name"),
-    ("gather_grep", "Fx::rel is lossy for a non-UTF-8 name"),
-    ("config_value", "Fx::rel is lossy for a non-UTF-8 name"),
     ("requirements", "Fx::rel is lossy for a non-UTF-8 name"),
     (
         "external_authority",
         "Fx::rel is lossy for a non-UTF-8 name",
     ),
 ];
-
-/// `gather_grep` walks with `follow_links(false)`, which reports a LEAF link (the root entry
-/// included) by its own type, so a leaf-link spelling is never grepped, inside or out. The
-/// directory-link rows (R4, R6, R8) exercise the site.
-const GREP_LEAF: (&str, &str) = (
-    "gather_grep",
-    "the grep walk never follows a leaf link, so this spelling is never grepped",
-);
 
 /// Whether the temp directory's filesystem accepts a name that is not valid UTF-8. APFS does not:
 /// `mkdir` and `symlink` fail `EILSEQ` ("Illegal byte sequence"), so a test that must create such
@@ -244,7 +210,6 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 target(&out);
                 ln(out.join("x.md"), &p.join("docs/x.md"));
-                ln(out.join("x.json"), &p.join("docs/x.json"));
                 fx(&p, &p.join("docs"), None)
             },
         },
@@ -258,7 +223,6 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let p = project(b);
                 target(&b.join("out"));
                 ln("../../out/x.md", &p.join("docs/x.md"));
-                ln("../../out/x.json", &p.join("docs/x.json"));
                 fx(&p, &p.join("docs"), None)
             },
         },
@@ -281,12 +245,11 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[WALK_DUP, GREP_LEAF],
+            skip: &[WALK_DUP],
             build: |b| {
                 let p = project(b);
                 target(&p.join("real"));
                 ln("../real/x.md", &p.join("docs/x.md"));
-                ln("../real/x.json", &p.join("docs/x.json"));
                 fx(&p, &p.join("docs"), None)
             },
         },
@@ -308,19 +271,17 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[GREP_LEAF],
+            skip: &[],
             build: |b| {
                 let g = b.join("g");
                 git(&g);
                 let p = g.join("pkg");
                 target(&g.join("shared"));
                 ln("../../shared/x.md", &p.join("docs/x.md"));
-                ln("../../shared/x.json", &p.join("docs/x.json"));
                 Fx {
                     project: Some((p.clone(), g.clone())),
                     walk_root: p.clone(),
                     md: p.join("docs/x.md"),
-                    json: p.join("docs/x.json"),
                     force_include: None,
                 }
             },
@@ -351,7 +312,6 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 std::fs::create_dir_all(&out).unwrap();
                 ln(out.join("x.md"), &p.join("docs/x.md"));
-                ln(out.join("x.json"), &p.join("docs/x.json"));
                 fx(&p, &p.join("docs"), None)
             },
         },
@@ -367,12 +327,10 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 target(&out);
                 ln(out.join("x.md"), &p.join("docs/x.md"));
-                ln(out.join("x.json"), &p.join("docs/x.json"));
                 Fx {
                     project: None,
                     walk_root: p.clone(),
                     md: p.join("docs/x.md"),
-                    json: p.join("docs/x.json"),
                     force_include: None,
                 }
             },
@@ -390,7 +348,6 @@ pub(super) fn layouts() -> Vec<Layout> {
                     project: None,
                     walk_root: p.clone(),
                     md: p.join("docs/x.md"),
-                    json: p.join("docs/x.json"),
                     force_include: None,
                 }
             },
@@ -408,7 +365,6 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 target(&out);
                 ln(out.join("x.md"), &d.join("x.md"));
-                ln(out.join("x.json"), &d.join("x.json"));
                 fx(&p, &d, None)
             },
         },
@@ -428,7 +384,6 @@ pub(super) fn layouts() -> Vec<Layout> {
                     project: None,
                     walk_root: p.clone(),
                     md: p.join("docs/x.md"),
-                    json: p.join("docs/x.json"),
                     force_include: Some("docs/**"),
                 }
             },
@@ -543,7 +498,7 @@ fn aug_row(id: &str, params: serde_json::Value) -> augmentation::AugmentationRow
     }
 }
 
-/// A regular control document in the project, to carry a `gather_from` augmentation.
+/// A regular control document in the project, to carry an augmentation.
 fn control_row(ctx: &ToolContext, fx: &Fx, params: serde_json::Value) -> String {
     let c = fx.base_dir().join("control.md");
     std::fs::write(&c, "# control\n").unwrap();
@@ -597,18 +552,6 @@ pub(super) fn read_sites() -> Vec<(&'static str, &'static str, SiteFn)> {
             "#9 librarian(context) entry anchor",
             |fx| Box::pin(site_context_entry(fx)),
         ),
-        ("gather_body", "#10 doc(gather) current_body", |fx| {
-            Box::pin(site_gather_body(fx))
-        }),
-        ("gather_file", "#11 gather_from file", |fx| {
-            Box::pin(site_gather_file(fx))
-        }),
-        ("gather_grep", "#12 gather_from grep", |fx| {
-            Box::pin(site_gather_grep(fx))
-        }),
-        ("config_value", "#13 gather_from config_value", |fx| {
-            Box::pin(site_config_value(fx))
-        }),
         ("find_semantic", "#14 doc(find) semantic snippet", |fx| {
             Box::pin(site_find_semantic(fx))
         }),
@@ -751,45 +694,6 @@ async fn site_context_entry(fx: &Fx) -> bool {
         )
         .unwrap();
     out_anyhow(context::call(&ctx, json!({"anchor_id": "probe:T-1"})).await)
-}
-
-async fn site_gather_body(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = seed(&ctx, &fx.md, None);
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, json!({}))).unwrap();
-    out_anyhow(refresh::call(&ctx, json!({"id": id})).await)
-}
-
-async fn site_gather_file(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = control_row(
-        &ctx,
-        fx,
-        json!({"gather_from": [{"source": "file", "path": fx.rel(&fx.md)}]}),
-    );
-    out_anyhow(refresh::call(&ctx, json!({"id": id})).await)
-}
-
-async fn site_gather_grep(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = control_row(
-        &ctx,
-        fx,
-        // The pattern must NOT be the marker: `refresh` echoes its sources, so a pattern spelling
-        // the marker would "come out" without the file being read.
-        json!({"gather_from": [{"source": "grep", "pattern": "body line", "path": fx.rel(&fx.md)}]}),
-    );
-    out_anyhow(refresh::call(&ctx, json!({"id": id})).await)
-}
-
-async fn site_config_value(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = control_row(
-        &ctx,
-        fx,
-        json!({"gather_from": [{"source": "config_value", "path": fx.rel(&fx.json), "key": "k"}]}),
-    );
-    out_anyhow(refresh::call(&ctx, json!({"id": id})).await)
 }
 
 async fn site_find_semantic(fx: &Fx) -> bool {
@@ -1061,7 +965,6 @@ async fn read_door_deny_child() {
         project: Some((home.clone(), home.clone())),
         walk_root: home.clone(),
         md: home.join(".ssh/x.md"),
-        json: home.join(".ssh/x.json"),
         force_include: Some(".ssh/**"),
     };
     assert!(
@@ -1724,12 +1627,11 @@ fn refused_row_with_stored_fields() -> (tempfile::TempDir, ToolContext, String, 
 }
 
 /// R2-3: every surface that prints a row's stored fields, for a refused row in the WINDOW before
-/// the first post-fix reindex. `doc(find)` drops such a row from its page and `gather` from its
-/// list, `doc(get)` and `doc(state_at)` print it with the fields withheld (time scope included,
+/// the first post-fix reindex. `doc(find)` drops such a row from its page, `doc(get)` and `doc(state_at)` print it with the fields withheld (time scope included,
 /// round 3, R3-10).
 #[tokio::test]
 async fn no_surface_prints_the_stored_fields_of_a_refused_row() {
-    let (_tmp, ctx, id, fxv) = refused_row_with_stored_fields();
+    let (_tmp, ctx, id, _fxv) = refused_row_with_stored_fields();
     let mut leaks: Vec<String> = Vec::new();
     fn check(leaks: &mut Vec<String>, name: &str, v: String) {
         if v.contains(MARK) {
@@ -1775,29 +1677,6 @@ async fn no_surface_prints_the_stored_fields_of_a_refused_row() {
                 .unwrap()
         ),
     );
-    let c = control_row(
-        &ctx,
-        &fxv,
-        json!({"gather_from": [{"source": "artifacts", "limit": 50}]}),
-    );
-    check(
-        &mut leaks,
-        "gather artifacts",
-        format!("{}", refresh::call(&ctx, json!({"id": c})).await.unwrap()),
-    );
-    // Under a filter on a withheld field gather lists nothing: a masked item would still answer.
-    let cf = control_row(
-        &ctx,
-        &fxv,
-        json!({"gather_from": [{"source": "artifacts", "limit": 50,
-                                "filter": {"title": {"contains": MARK}}}]}),
-    );
-    let gathered = format!("{}", refresh::call(&ctx, json!({"id": cf})).await.unwrap());
-    if gathered.contains(&id) {
-        leaks.push(format!(
-            "gather title-contains oracle listed the row: {gathered}"
-        ));
-    }
     assert!(leaks.is_empty(), "{}", leaks.join("\n"));
 }
 /// R2-3: a semantic `doc(find)` with no filter is not scanned for withheld rows; its page drops a
@@ -2260,32 +2139,6 @@ async fn a_reused_slug_leaves_the_earlier_holders_citation_history_alone() {
         )
         .unwrap();
     assert_eq!(b_elided, 1, "B's own citation delete must be elided");
-}
-
-/// R3-10: `gather` judges `truncated` AFTER it drops a refused row, so the dropped row does not
-/// say "there is more" (window behaviour, before the first post-fix reindex). Two rows match
-/// (the refused one and an ordinary one) and the limit is 1: the dropped row is not "more".
-#[tokio::test]
-async fn gather_judges_truncated_after_dropping_a_refused_row() {
-    let (_tmp, ctx, _id, fxv) = refused_row_with_stored_fields();
-    let plain = fxv.base_dir().join("plain.md");
-    std::fs::write(&plain, "# plain\n").unwrap();
-    seed(&ctx, &plain, Some("plain"));
-    let sources: Vec<super::gather::GatherSource> =
-        vec![serde_json::from_value(json!({"source": "artifacts", "limit": 1})).unwrap()];
-    let (results, warnings) = super::gather::gather_all(&sources, &ctx, None)
-        .await
-        .unwrap();
-    let data = results[0].data.to_string();
-    assert!(!data.contains(MARK), "{data}");
-    assert!(
-        data.contains("plain"),
-        "precondition: the ordinary row is listed: {data}"
-    );
-    assert!(
-        !warnings.iter().any(|w| w.contains("truncated")),
-        "the dropped row was counted as more: {warnings:?}"
-    );
 }
 
 /// R3-10 (reviewer's M1): the citation prefix is `slug:` WITH its colon. A sibling slug minted by

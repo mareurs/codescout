@@ -3077,7 +3077,7 @@ mod tests {
              `artifact(` → `doc(`; `artifact_event(action=\"list\")` → \
              `doc(action=\"event_list\")`; `artifact_augment(id, prompt=…)` → \
              `doc(action=\"augment\", id, augment={{prompt: …}})` (a `params` field is refused); \
-             `artifact_refresh(action=\"gather\")` → `doc(action=\"gather\")`; \
+             `artifact_refresh(` has no replacement; \
              `read_markdown(` → `read_file(`; `edit_markdown(` → `edit_file(`.\n\n\
              To MENTION a retired form (a translation note, a migration record), write it \
              without the paren — `read_markdown`, not `read_markdown(`. That is the escape \
@@ -3347,9 +3347,8 @@ mod tests {
     /// **Two cuts define the population.**
     ///
     /// - **From the first `#[cfg(test)]` onward is dropped.** A test literal is not a string
-    ///   any agent receives: an INERT fixture such as `"Call artifact_refresh(id) on each item
-    ///   …"` in `src/cli/format.rs` pins nothing about the runtime, and this gate must not
-    ///   demand a change that fixture's own comment forbids.
+    ///   any agent receives: an inert fixture pins nothing about the runtime, and this gate must
+    ///   not demand a change to one.
     ///   `tests.rs` files are skipped wholesale for the same reason — being included through
     ///   a `#[cfg(test)] mod`, they carry no marker of their own for the cut to find.
     /// - **Comment lines are skipped, and the cost is named here rather than hidden.** A
@@ -3478,8 +3477,8 @@ mod tests {
              An agent that follows one of these emits a call to a tool absent from its own \
              tools/list, and gets a hard unknown-tool error. `artifact(` → `doc(`; \
              `artifact_event(` → `doc(action=\"event_create\"|\"event_list\")`; \
-             `artifact_augment(` → `doc(action=\"augment\")`; `artifact_refresh(` → \
-             `doc(action=\"gather\"|\"list_stale\")`; `read_markdown(` → `read_file(`; \
+             `artifact_augment(` → `doc(action=\"augment\")`; `artifact_refresh(` has \
+             no replacement; `read_markdown(` → `read_file(`; \
              `edit_markdown(` → `edit_file(`.\n\n\
              Three escapes, all deliberate: SQL naming the `artifact` TABLE is exempt when \
              written `ON artifact(` or `REFERENCES artifact(`; English pluralisation \

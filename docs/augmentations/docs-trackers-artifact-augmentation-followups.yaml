@@ -26,8 +26,6 @@ params_schema:
             - blocked
             - dropped
         additionalProperties: false
-    gather_from:
-      type: array
   additionalProperties: false
 render_template: |-
   | Phase | Title | Status |

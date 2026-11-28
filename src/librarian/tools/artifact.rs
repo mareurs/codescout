@@ -163,6 +163,22 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
     ))
 }
 
+/// Refuse the ways into the deleted refresh workflow, before any dispatch: `gather`,
+/// `list_stale`, and `update` with `commit_refresh=true` (a dropped `true` would let the caller
+/// believe a refresh was recorded). One line names the surviving way.
+fn refuse_deleted_workflow(action: &str, args: &Value) -> Result<()> {
+    let commit_refresh = matches!(args.get("commit_refresh"), Some(Value::Bool(true)))
+        || matches!(args.get("commit_refresh"), Some(Value::String(s)) if s.eq_ignore_ascii_case("true"));
+    let what = match action {
+        "gather" | "list_stale" => format!("doc(action=\"{action}\")"),
+        "update" if commit_refresh => "doc(action=\"update\", commit_refresh=true)".to_string(),
+        _ => return Ok(()),
+    };
+    Err(LibrarianRecoverableError::new(format!(
+        "{what} does not exist; read a document's state with doc(action=\"get\"), list documents with doc(action=\"find\")"
+    )))
+}
+
 pub struct Artifact;
 
 #[async_trait]
@@ -185,7 +201,7 @@ impl Tool for Artifact {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["find", "get", "create", "update", "move", "delete", "link", "graph", "state_at", "append_entry", "update_entry", "rekey_prefix", "event_create", "event_list", "augment", "gather", "list_stale"],
+                    "enum": ["find", "get", "create", "update", "move", "delete", "link", "graph", "state_at", "append_entry", "update_entry", "rekey_prefix", "event_create", "event_list", "augment"],
                     "description": "Operation to perform. get = read a document."
                 },
                 "filter": {
@@ -220,7 +236,7 @@ impl Tool for Artifact {
                     "type": "string",
                     "enum": ["project", "repo", "umbrella", "all"],
                     "default": "project",
-                    "description": "find/list_stale: project (default), repo, umbrella, or all."
+                    "description": "find: project (default), repo, umbrella, or all."
                 },
                 "augmented": {
                     "type": "boolean",
@@ -235,7 +251,7 @@ impl Tool for Artifact {
                     "type": "integer",
                     "default": 50,
                     "maximum": 500,
-                    "description": "find: max rows (default 50, max 500). event_list: max events (default 50). list_stale: max documents (default 10, max 50)."
+                    "description": "find: max rows (default 50, max 500). event_list: max events (default 50)."
                 },
                 "offset": {
                     "type": "integer",
@@ -245,12 +261,7 @@ impl Tool for Artifact {
                 },
                 "id": {
                     "type": "string",
-                    "description": "get/update/move/delete/graph/state_at/append_entry/update_entry/rekey_prefix/event_create/event_list/gather/augment: key, [[key]] or 16-hex id. No path: find(rel_path=…) returns it."
-                },
-                "threshold_hours": {
-                    "type": "integer",
-                    "default": 24,
-                    "description": "list_stale: hours since last refresh to count as stale (default 24)."
+                    "description": "get/update/move/delete/graph/state_at/append_entry/update_entry/rekey_prefix/event_create/event_list/augment: key, [[key]] or 16-hex id. No path: find(rel_path=…) returns it."
                 },
                 "include_links": { "type": "boolean", "default": false, "description": "get: include link edges" },
                 "links_direction": {
@@ -347,10 +358,6 @@ impl Tool for Artifact {
                     "type": "boolean",
                     "default": false,
                     "description": "update/delete/rekey_prefix: apply rather than preview. update — bypass the body-shrink guard, required when a body write would cut the file by >50% in bytes or lines; see get_guide(\"librarian\") § Body Editing Surfaces. delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades to the augmentation, events, links and observations (catalog-only — the file is git-restorable, these are not) and rekey_prefix rewrites the ledger's markdown and the sidecar it declares. Default false."
-                },
-                "commit_refresh": {
-                    "type": "boolean",
-                    "description": "update: atomically record a completed refresh cycle"
                 },
                 "src_id": { "type": "string", "description": "link: source key or id" },
                 "dst_id": { "type": "string", "description": "link: destination key or id" },
@@ -451,6 +458,7 @@ impl Tool for Artifact {
             .ok_or_else(|| super::action_required_error(callable_actions()))?
             .to_string();
         let action = action.as_str();
+        refuse_deleted_workflow(action, &args)?;
         if is_unknown_action(action) {
             return Err(unknown_action_error(action));
         }
@@ -502,8 +510,6 @@ impl Tool for Artifact {
             "event_create" => super::event_create::call(ctx, flatten_event_args(&args)?).await,
             "event_list" => super::timeline::call(ctx, id_as_artifact_id(&args)).await,
             "augment" => super::augment::call(ctx, flatten_augment_args(&args)?).await,
-            "gather" => super::refresh::call(ctx, args).await,
-            "list_stale" => super::refresh_stale::call(ctx, args).await,
             other => Err(unknown_action_error(other)),
         }
     }
@@ -870,34 +876,28 @@ pub(crate) mod tests {
         );
     }
 
+    /// The refresh workflow is gone: each way into it is refused in one line that names the
+    /// surviving way (`get` for state, `find` for lists) and nothing is dispatched.
     #[tokio::test]
-    async fn list_stale_action_routes_correctly() {
-        let v = Artifact
-            .call(
-                &mk_ctx(),
-                serde_json::json!({"action": "list_stale", "scope": "all"}),
-            )
-            .await
-            .unwrap();
-        assert!(v.is_array() || v["items"].is_array());
-    }
-    /// `gather` dispatches to `super::refresh::call`. A nonexistent id still proves routing:
-    /// `refresh::call` fails past deserialization with "no augmentation for artifact" — a
-    /// message distinct from the `"unknown action"` fallback this test exists to rule out.
-    #[tokio::test]
-    async fn gather_action_routes_correctly() {
-        let err = Artifact
-            .call(
-                &mk_ctx(),
-                serde_json::json!({"action": "gather", "id": PROBE_NO_SUCH_ID}),
-            )
-            .await
-            .unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("no augmentation for artifact"),
-            "expected routing to reach refresh::call's augmentation lookup, got: {msg}"
-        );
+    async fn a_deleted_action_is_refused_with_one_line() {
+        for args in [
+            serde_json::json!({"action": "gather", "id": PROBE_NO_SUCH_ID}),
+            serde_json::json!({"action": "list_stale", "scope": "all"}),
+            serde_json::json!({"action": "update", "id": PROBE_NO_SUCH_ID, "commit_refresh": true}),
+        ] {
+            let msg = Artifact
+                .call(&mk_ctx(), args.clone())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(!msg.contains('\n'), "one line for {args}, got: {msg}");
+            assert!(
+                msg.contains("does not exist")
+                    && msg.contains("doc(action=\"get\")")
+                    && msg.contains("doc(action=\"find\")"),
+                "{args} must say it does not exist and name get and find, got: {msg}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1057,8 +1057,7 @@ pub(crate) mod tests {
     /// than one asserted to fail, why `deny_unknown_fields` is unavailable (measured: adding
     /// it once broke every `doc(update)` call), and what the `accepts_any_json` escape
     /// admits — now lives on `crate::tools::param_probe`, shared with `librarian` and
-    /// `artifact_event`. Task 6 folded the standalone `artifact_refresh` tool's probe
-    /// coverage (`gather`, `list_stale`) into this one.
+    /// `artifact_event`.
     ///
     /// Required params are type-valid dummies chosen to **fail resolution**: a nonexistent
     /// id, an escaping `rel_path`. That failure is the point — it is reached *after*
@@ -1084,10 +1083,10 @@ pub(crate) mod tests {
             "doc",
             &Artifact.input_schema(),
             &probe_spec(),
-            // Read 94 on 2026-11-27: `update_entry` keeps one labelled key, `id`, which its
-            // refusal names, and `graft`'s three (`from_id`, `into_id`, `force`) left with the
-            // action.
-            94,
+            // Read 90 on 2026-11-28: `update_entry` keeps one labelled key, `id`, which its
+            // refusal names, `graft`'s three (`from_id`, `into_id`, `force`) left with the
+            // action, and `gather`, `list_stale` and `commit_refresh` took four more with them.
+            90,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],
@@ -1129,7 +1128,7 @@ pub(crate) mod tests {
             .map(|v| v.as_str().expect("enum entries are strings").to_string())
             .collect();
         assert!(
-            actions.len() >= 17,
+            actions.len() >= 15,
             "anti-vacuity floor: the callable set should not shrink; got {}",
             actions.len()
         );
@@ -1162,7 +1161,7 @@ pub(crate) mod tests {
             .iter()
             .map(|v| v.as_str().expect("enum entries are strings"))
             .collect();
-        assert!(callable.len() >= 17, "anti-vacuity floor: got {callable:?}");
+        assert!(callable.len() >= 15, "anti-vacuity floor: got {callable:?}");
         for action in &callable {
             assert!(
                 !is_unknown_action(action),
@@ -1269,7 +1268,7 @@ pub(crate) mod tests {
         }
     }
 
-    const PROBE_ACTIONS: [&str; 17] = [
+    const PROBE_ACTIONS: [&str; 15] = [
         "find",
         "get",
         "create",
@@ -1285,8 +1284,6 @@ pub(crate) mod tests {
         "event_create",
         "event_list",
         "augment",
-        "gather",
-        "list_stale",
     ];
 
     /// The minimum type-valid args each action needs to get *past* deserialisation.
@@ -1356,9 +1353,6 @@ pub(crate) mod tests {
             "augment" => {
                 m.insert("id".into(), json!(PROBE_NO_SUCH_ID));
                 m.insert("augment".into(), json!({"prompt": "probe"}));
-            }
-            "gather" => {
-                m.insert("id".into(), json!(PROBE_NO_SUCH_ID));
             }
             "create" => {
                 m.insert("kind".into(), json!("bug"));

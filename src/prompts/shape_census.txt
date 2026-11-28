@@ -49,14 +49,12 @@ memory.refresh_anchors 19
 artifact.delete 18
 memory.remember 17
 onboarding 13
-artifact_refresh.list_stale 11
 call_graph 11
 index.verify 11
 workspace.list_projects 11
 approve_write 8
 artifact_event.list 8
 artifact 7
-artifact_refresh.gather 7
 artifact.graph 4
 artifact_event.create 4
 edit_markdown.remove 4

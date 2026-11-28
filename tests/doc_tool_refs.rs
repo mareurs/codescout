@@ -1696,8 +1696,8 @@ fn a_documented_json_payload_names_real_parameters() {
 /// **Why a YAML file is a present-tense surface.** A sidecar's `prompt:` is not documentation
 /// *about* an augmentation — it IS the augmentation's standing instruction, delivered into a
 /// model's context verbatim on two paths. Confirmed at runtime 2026-09-20 against artifact
-/// `f2ecdd76a6189efb`: `doc(action="gather", id=…)` returns it under a top-level `prompt` key
-/// (`src/librarian/tools/refresh.rs`), and `librarian(action="context")` renders it as
+/// `f2ecdd76a6189efb`: `doc(action="get", id=…)` returns it with the augmentation
+/// (`src/librarian/tools/get.rs`), and `librarian(action="context")` renders it as
 /// `> Standing instruction: …` (`src/librarian/tools/context.rs`). Both were observed returning
 /// the sidecar's own bytes, and `librarian(action="doctor")` reported `sidecar_shape_drift: 0`
 /// project-wide, so the committed YAML *is* the live prompt rather than a copy of it. That was

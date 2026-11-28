@@ -8,8 +8,7 @@ state I cannot summarize in prose" surface.
 This page is the mental model. The implementation lives in
 `src/librarian/catalog/augmentation.rs` (catalog DB row, schema
 validation) and `src/cli/mod.rs::artifact_augment` (CLI entry); the tool
-surfaces are `doc(action="augment")`, `doc(action="gather")` / `doc(action="list_stale")`, and
-`doc(action="update", commit_refresh=true)`.
+surface is `doc(action="augment")`.
 
 ## Why this exists
 
@@ -43,8 +42,7 @@ carries four things, and a reader — human or LLM — gets all of them at once:
 3. **An embedded skill** — the augmentation `prompt` is a standing instruction,
    surfaced as a `[LIVE]` blockquote whenever the artifact enters a
    `librarian(action="context")` bundle. It tells the next agent *how to
-   maintain this tracker, what its params mean, which gather sources refresh
-   it.* The artifact teaches the reader how to use the artifact.
+   maintain this tracker, what its params mean.* The artifact teaches the reader how to use the artifact.
 4. **History** — every body write emits a `field_patch` event;
    `doc(action="event_list")` plus `doc(action="state_at")` /
    `librarian(action="workspace_state_at")` answer "what did this tracker say
@@ -72,7 +70,7 @@ An augmented artifact has **three controllable channels**:
 |---|---|---|---|
 | **Body** | The `.md` file on disk | Written by whoever edits it — **never auto-rendered from params** | Auto-render OR human via `edit_file` |
 | **Params** | Catalog DB row (`augmentations.params`) | Not written: codescout does not write augmentation params; the params an older ledger holds are read-only | Read with `doc(get)` |
-| **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction for `doc(action="gather")` | `doc(action="augment", merge=false, augment={prompt: ...})` to replace |
+| **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction | `doc(action="augment", merge=false, augment={prompt: ...})` to replace |
 
 Plus four optional fields stored alongside the prompt:
 
@@ -200,8 +198,6 @@ the file or from `git show <sha>:<path>`.
 |---|---|
 | `doc(action="augment", id, augment={prompt: ...})` (merge=false, default) | **Replace the shape.** Overwrites the five shape fields: prompt, render_template, params_schema, append_mode, history_cap. Fields you omit silently reset to None / false; the row's params and `entry_collection` are kept. |
 | `doc(action="augment", id, merge=true, augment={render_template: ...})` | **Sibling patch.** Only the fields you pass change; the rest are kept. `params`, `params_path` and `entry_collection` are refused. |
-| `doc(action="gather", id)` | **Read-only gather** — collects context for an LLM to synthesize. Does NOT write. The caller must follow up with `doc(update, commit_refresh=true)`. |
-| `doc(update, id, commit_refresh=true)` | Records that a refresh cycle completed. Updates `last_refreshed_at` and optionally bumps body. |
 
 The `merge=false` overwrite semantics are a foot-gun: if you mean to update
 only the prompt but call `doc(action="augment", id, augment={prompt: "new"})` without
@@ -237,11 +233,10 @@ the augmentation's *stored* template:
 | `src/librarian/tools/context.rs` | the `librarian(action="context")` markdown bundle, under the `[LIVE]` header | yes |
 | `legibility_scan::render_managed_body` | the `.md` file body | **no** — a compiled-in `include_str!` of `src/librarian/tools/legibility_scan/render_template.j2`, for the `legibility-backlog` tracker only |
 
-So **the stored `render_template` never reaches the file on disk.** The refresh
-path does not consume it: every `render_template` occurrence in
-`src/librarian/tools/refresh.rs` and `src/librarian/tools/update.rs` is a test fixture set to `None`. The
-body is whatever the prompt + LLM produce during `doc(action="gather") →
-doc(update, commit_refresh=true)`, with or without a template.
+So **the stored `render_template` never reaches the file on disk.** No write path
+consumes it: every `render_template` occurrence in `src/librarian/tools/update.rs` is a test
+fixture set to `None`. The body is whatever the prompt + LLM produce, with or without a
+template.
 
 The one tracker whose body *does* track params proves the rule rather than
 breaking it: `legibility_scan` had to write its own body-projector, and the
@@ -303,9 +298,8 @@ instead of headings contributed roughly thirty.
   above. Always prefer `merge=true` when patching.
 - **The body file looks unchanged after the stored data changes** — that is the designed
   behaviour, not a stale render. The stored `render_template` is projected into
-  `librarian(action="context")`, never into the file, and the refresh path does
-  not consume it at all. A refresh cycle cannot fix this because there is nothing
-  to fix. If the body must show the data, write it there yourself via
+  `librarian(action="context")`, never into the file, and no write path
+  consumes it. There is nothing to fix. If the body must show the data, write it there yourself via
   `doc(update, patch={body_edits: […]})` — or accept that the catalog is the
   only home for it and query with `entry_filter`. (This bullet previously told
   readers to "force a refresh", sending them into a cycle that cannot change the
@@ -341,7 +335,7 @@ Do NOT augment when:
 
 ## Pointers
 
-- Tool surfaces: `doc(action="augment")`, `doc(action="gather")` / `doc(action="list_stale")`, `doc(update, commit_refresh=true)`
+- Tool surface: `doc(action="augment")`
 - Implementation: `src/librarian/catalog/augmentation.rs` (row + schema validation)
 - Schema: `params_schema` is checked against the row's params on every merge and replace
 - Templates: MiniJinja syntax with `params` as the sole top-level binding

@@ -12,8 +12,8 @@ Returns a self-contained markdown guide covering:
 
 - **Artifact model** — frontmatter fields, `id`, `status`, `kind`, `tags`, `owners`
 - **Filter syntax** — leaf format `{"field": {"op": value}}` with composition (`and`/`or`/`not`)
-- **Tracker workflow** — design → create → augment → refresh lifecycle
-- **Augmentation lifecycle** — `gather` / `commit_refresh` / `append_mode` / `history_cap`
+- **Tracker workflow** — design → create → augment
+- **Augmentation lifecycle** — `augment` / `append_mode` / `history_cap`
 - **Archiving / Moving** — `doc(action="update", patch={status:"archived"})` and `doc(action="move")`
 - **Common mistakes** — filter format inversion, forgetting `repo` on create, direct file edits
 

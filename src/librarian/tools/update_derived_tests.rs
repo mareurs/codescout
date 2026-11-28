@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 
 use super::{artifact::Artifact, TestToolContextBuilder, Tool, ToolContext};
 use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
@@ -231,11 +230,10 @@ async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
     );
 }
 
-/// R13 in a worktree: `commit_refresh` and an entry-prefix claim refuse naming the
+/// R13 in a worktree: an entry-prefix claim refuses naming the
 /// main checkout, before anything is written, with and without a shadow row.
 #[tokio::test]
-async fn commit_refresh_and_a_prefix_claim_in_a_worktree_update_are_refused_naming_the_main_checkout(
-) {
+async fn a_prefix_claim_in_a_worktree_update_is_refused_naming_the_main_checkout() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
     for shadow in [false, true] {
@@ -245,11 +243,9 @@ async fn commit_refresh_and_a_prefix_claim_in_a_worktree_update_are_refused_nami
         }
         let ctx = derived_ctx(project.clone(), &rows);
         let before = std::fs::read(wt.join(ALPHA)).unwrap();
-        for args in [
-            json!({"action": "update", "id": "alpha", "commit_refresh": true}),
-            json!({"action": "update", "id": "alpha",
-                   "patch": {"status": "fixed", "extra": {"entry_prefix": "Q"}}}),
-        ] {
+        for args in [json!({"action": "update", "id": "alpha",
+                   "patch": {"status": "fixed", "extra": {"entry_prefix": "Q"}}})]
+        {
             let msg = refusal(Artifact.call(&ctx, args.clone()).await);
             assert!(msg.contains("main checkout"), "{args}: {msg}");
             assert_eq!(
@@ -266,29 +262,10 @@ async fn commit_refresh_and_a_prefix_claim_in_a_worktree_update_are_refused_nami
 const TRACKER_REL: &str = "docs/trackers/t.md";
 const TRACKER: &str = "---\nkind: tracker\ntitle: T\nstatus: active\nentry_prefix: R\n---\n\n# T\n\n## Template\n\n## R-1 — a\n\nfirst\n";
 
-fn augmentation_row(id: &str) -> AugmentationRow {
-    AugmentationRow {
-        artifact_id: id.into(),
-        prompt: "p".into(),
-        params: r#"{"items":[{"id":"F-1","t":"a"}],"note":"base"}"#.into(),
-        last_refreshed_at: None,
-        refresh_count: 0,
-        created_at: "2026-01-01T00:00:00.000Z".into(),
-        updated_at: "2026-01-01T00:00:00.000Z".into(),
-        render_template: None,
-        params_schema: None,
-        append_mode: false,
-        history_cap: None,
-        entry_collection: Some("items".into()),
-        refreshed_at_commit: None,
-    }
-}
-
-/// R13 in the main checkout: `commit_refresh` and a prefix claim apply to the old row at the
-/// document's path; a document with no row refuses each, with the file unchanged.
+/// R13 in the main checkout: a prefix claim applies to the old row at the
+/// document's path; a document with no row refuses it, with the file unchanged.
 #[tokio::test]
-async fn commit_refresh_and_a_prefix_claim_in_a_main_update_apply_to_the_existing_row_and_refuse_without_one(
-) {
+async fn a_prefix_claim_in_a_main_update_applies_to_the_existing_row_and_refuses_without_one() {
     let solo = spec_text("Solo");
     let (_tmp, root) = opted_in(&[
         (TRACKER_REL, TRACKER),
@@ -302,24 +279,16 @@ async fn commit_refresh_and_a_prefix_claim_in_a_main_update_apply_to_the_existin
             row(&root, "docs/bare.md", "spec"),
         ],
     );
-    let tracker = id_at(&root, TRACKER_REL);
-    augmentation::upsert(&ctx.catalog.lock(), &augmentation_row(&tracker)).unwrap();
-
-    // With a row that has an augmentation: both apply.
+    // With a row: the claim applies.
     let out = Artifact
         .call(
             &ctx,
-            json!({"action": "update", "id": "t", "commit_refresh": true,
+            json!({"action": "update", "id": "t",
                    "patch": {"extra": {"entry_prefix": "Q"}}}),
         )
         .await
         .unwrap();
     assert_eq!(out["updated"], json!(true), "{out}");
-    assert_eq!(out["committed"], json!(true), "{out}");
-    let stored = augmentation::get(&ctx.catalog.lock(), &tracker)
-        .unwrap()
-        .unwrap();
-    assert_eq!(stored.refresh_count, 1);
     assert!(std::fs::read_to_string(root.join(TRACKER_REL))
         .unwrap()
         .contains("entry_prefix: Q"));
@@ -330,12 +299,11 @@ async fn commit_refresh_and_a_prefix_claim_in_a_main_update_apply_to_the_existin
     assert!(msg.contains("already taken"), "{msg}");
     assert_eq!(std::fs::read(root.join("docs/bare.md")).unwrap(), before);
 
-    // No row at all: each is refused and the file stays.
+    // No row at all: it is refused and the file stays.
     let before = std::fs::read(root.join("docs/solo.md")).unwrap();
-    for args in [
-        json!({"action": "update", "id": "solo", "commit_refresh": true}),
-        json!({"action": "update", "id": "solo", "patch": {"extra": {"entry_prefix": "Z"}}}),
-    ] {
+    for args in
+        [json!({"action": "update", "id": "solo", "patch": {"extra": {"entry_prefix": "Z"}}})]
+    {
         let msg = refusal(Artifact.call(&ctx, args.clone()).await);
         assert!(
             msg.contains("holds no record of this document"),
@@ -543,7 +511,8 @@ async fn refusals_name_no_absolute_path() {
         Artifact
             .call(
                 &main_ctx,
-                json!({"action": "update", "id": "solo", "commit_refresh": true}),
+                json!({"action": "update", "id": "solo",
+                       "patch": {"extra": {"entry_prefix": "Z"}}}),
             )
             .await,
     ));

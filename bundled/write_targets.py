@@ -321,7 +321,7 @@ _SHORT_VALUE_FLAGS = {
     "move": {"--new-rel-path": "new_rel_path"},
     "link": {"--src": "src_id", "--dst": "dst_id", "--rel": None},
 }
-_SHORT_SWITCHES = {"create": set(), "update": {"--commit-refresh", "--force"}, "move": set(),
+_SHORT_SWITCHES = {"create": set(), "update": {"--force"}, "move": set(),
                    "link": set()}
 _SHORT_COMMON_SWITCHES = {"--json", "--no-color"}
 # The fields a verb must carry for its write to name a document, and whether it takes an id.

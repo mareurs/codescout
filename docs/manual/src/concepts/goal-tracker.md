@@ -79,11 +79,9 @@ nested `goal` for multi-level objectives.
 
 ## Aggregation
 
-A goal does not store progress directly; it aggregates the deterministic
-status of its children. The Rust side (`goal_aggregation::child_status_pure`)
-computes each child's status by archetype-specific rules; the augmentation
-prompt consumes those statuses to render the goal's body. This split keeps
-the source of truth in the children and the synthesis in one place.
+A goal does not store progress directly; it aggregates the status of its
+children, which the augmentation prompt reads to render the goal's body. The
+source of truth stays in the children.
 
 ## Why the constraints exist
 

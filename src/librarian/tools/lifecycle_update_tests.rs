@@ -250,21 +250,6 @@ async fn an_entry_update_claiming_an_uncitable_prefix_is_refused() {
     assert_eq!(row(&ctx, &id).status, "open");
 }
 
-/// C3: `commit_refresh` alone is a legitimate empty patch, and on an entry it must not reach
-/// `update_entry`, which would refuse it as `EmptyUpdate`.
-#[tokio::test]
-async fn a_commit_refresh_only_update_of_an_entry_does_not_hit_empty_update() {
-    let tmp = project(&[]);
-    let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
-
-    let v = super::update::call(&ctx, json!({"id": id, "commit_refresh": true}))
-        .await
-        .unwrap();
-
-    assert_eq!(v["updated"], true, "{v}");
-}
-
 #[tokio::test]
 async fn an_undeclared_status_is_refused_for_an_entry_and_not_for_a_tracker() {
     let tracker = "docs/trackers/notes.md";
