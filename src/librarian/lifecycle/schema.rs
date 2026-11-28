@@ -157,7 +157,8 @@ impl std::fmt::Display for FieldType {
 /// The time fields every entry carries, which `rank` may name beside declared fields.
 pub const RANK_TIME_FIELDS: [&str; 4] = ["created", "status_since", "revisit_by", "closed"];
 
-/// One `rank` term: a field name, newest or largest first when `descending` (written `-name`).
+/// One `rank` term: a field name, reversed when `descending` (written `-name`): newest, largest, or
+/// an enum's declared order backwards.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RankTerm {
     pub name: String,
@@ -413,7 +414,7 @@ pub const KEY_SHARED_ANCHOR_KINDS: &str = "shared_anchor_kinds";
 /// `decision` is judged.
 pub const KEY_JUDGED_KINDS: &str = "judged_kinds";
 /// The readme key that lists the fields a listing ranks by, most important first; a leading `-`
-/// ranks newest or largest first. An enum, number or date field, or `created`, `status_since`,
+/// reverses the order (newest, largest, or an enum's declared order backwards). An enum, number or date field, or `created`, `status_since`,
 /// `revisit_by`, `closed`.
 pub const KEY_RANK: &str = "rank";
 /// The readme key that lists the statuses a listing sorts last.

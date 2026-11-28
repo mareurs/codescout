@@ -844,7 +844,19 @@ mod tests {
         };
         assert_eq!(run("n:\nd:\n"), vec![]);
         assert_eq!(run("n: 12\nd: 2026-11-28\n"), vec![]);
-        assert_eq!(run("n: '12'\nd: 2026-02-30\n").len(), 2);
+        assert_eq!(
+            run("n: '12'\nd: 2026-02-30\n"),
+            vec![
+                EntryProblem::FieldType {
+                    field: "d".into(),
+                    expected: FieldType::Date
+                },
+                EntryProblem::FieldType {
+                    field: "n".into(),
+                    expected: FieldType::Number
+                },
+            ]
+        );
     }
 
     #[test]

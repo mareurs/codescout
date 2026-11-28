@@ -40,7 +40,7 @@ impl EntryTimes {
     }
 
     /// The date of the time field `name`; `None` when the entry has none or `name` is no time field.
-    fn get(&self, name: &str) -> Option<NaiveDate> {
+    pub fn get(&self, name: &str) -> Option<NaiveDate> {
         match name {
             "created" => Some(self.created),
             "status_since" => Some(self.status_since),
@@ -134,12 +134,12 @@ pub fn rank_key(
     }
 }
 
-/// The values of the declared rank fields an entry has, in `rank` order (for display): an enum's
-/// declared value, a number or a date as written. A missing, undeclared or wrong-shaped value and
-/// a time term are left out.
+/// The value of each term, in `rank` order (for display): an enum's declared value, a number or
+/// date as written, a time field's date; a missing, undeclared or wrong-shaped value is left out.
 pub fn rank_values(
     ranking: &Ranking,
     fields: &BTreeMap<String, FieldType>,
+    times: &EntryTimes,
     values: &BTreeMap<String, Value>,
 ) -> Vec<String> {
     ranking
@@ -147,6 +147,9 @@ pub fn rank_values(
         .iter()
         .filter_map(|term| {
             let name = &term.name;
+            if RANK_TIME_FIELDS.contains(&name.as_str()) {
+                return times.get(name).map(|d| d.to_string());
+            }
             let v = values.get(name)?;
             match fields.get(name)? {
                 FieldType::Enum(declared) => {
@@ -321,6 +324,18 @@ mod tests {
     }
 
     #[test]
+    fn negative_zero_ranks_equal_to_zero() {
+        let f = typed_fields();
+        for spec in [["score"], ["-score"]] {
+            let r = terms(&spec);
+            assert_eq!(
+                rank_key(&r, &f, "open", &t(), &one("score", json!(-0.0))),
+                rank_key(&r, &f, "open", &t(), &one("score", json!(0)))
+            );
+        }
+    }
+
+    #[test]
     fn each_time_field_is_a_term() {
         let f = fields();
         let mk = |c: &str, s: &str, closed: Option<&str>, rev: Option<&str>| EntryTimes {
@@ -420,12 +435,25 @@ mod tests {
         v.insert("score".into(), json!(-0.5));
         v.insert("severity".into(), json!("low"));
         v.insert("note".into(), json!("x"));
-        assert_eq!(rank_values(&r, &f, &v), vec!["2026-11-28", "-0.5", "low"]);
+        assert_eq!(
+            rank_values(&r, &f, &t(), &v),
+            vec!["2026-11-28", "-0.5", "low", "2026-01-01"]
+        );
         let mut bad = one("due", json!("2026-02-30"));
         bad.insert("score".into(), json!("12"));
-        assert!(rank_values(&r, &f, &bad).is_empty());
+        assert_eq!(rank_values(&r, &f, &t(), &bad), vec!["2026-01-01"]);
+        // An entry with no `closed` or `revisit_by` shows nothing for those terms.
+        assert!(rank_values(&terms(&["-closed", "revisit_by"]), &f, &t(), &bad).is_empty());
+        let due = EntryTimes {
+            revisit_by: Some(day("2026-12-01")),
+            ..t()
+        };
         assert_eq!(
-            rank_values(&terms(&["score"]), &f, &one("score", json!(12))),
+            rank_values(&terms(&["-closed", "revisit_by"]), &f, &due, &bad),
+            vec!["2026-12-01"]
+        );
+        assert_eq!(
+            rank_values(&terms(&["score"]), &f, &t(), &one("score", json!(12))),
             vec!["12"]
         );
     }
@@ -480,7 +508,7 @@ mod tests {
     #[test]
     fn rank_values_drops_an_undeclared_value() {
         let r = ranking(&["severity"], &[]);
-        assert!(rank_values(&r, &fields(), &vals(&[("severity", "High")])).is_empty());
+        assert!(rank_values(&r, &fields(), &t(), &vals(&[("severity", "High")])).is_empty());
     }
 
     #[test]
@@ -504,7 +532,7 @@ mod tests {
         let mut r = ranking(&["severity"], &[]);
         r.hints.insert("landed".into(), "verify".into());
         assert_eq!(
-            rank_values(&r, &fields(), &vals(&[("severity", "high")])),
+            rank_values(&r, &fields(), &t(), &vals(&[("severity", "high")])),
             vec!["high".to_string()]
         );
         assert_eq!(hint(&r, "landed"), Some("verify"));

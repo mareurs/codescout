@@ -161,7 +161,7 @@ pub fn hot_view(
                 hot.push((
                     group,
                     HotEntry {
-                        rank: rank_values(ranking, fields, &row.fields),
+                        rank: rank_values(ranking, fields, &EntryTimes::of_row(&row), &row.fields),
                         hint: hint(ranking, &row.status).map(str::to_string),
                         row,
                         reason: HotReason::Open,
@@ -176,7 +176,12 @@ pub fn hot_view(
                     hot.push((
                         0,
                         HotEntry {
-                            rank: rank_values(ranking, fields, &row.fields),
+                            rank: rank_values(
+                                ranking,
+                                fields,
+                                &EntryTimes::of_row(&row),
+                                &row.fields,
+                            ),
                             hint: hint(ranking, &row.status).map(str::to_string),
                             row,
                             reason: HotReason::RevisitDue,
@@ -256,7 +261,7 @@ fn suspect_entry(
     idle_days: i64,
 ) -> HotEntry {
     HotEntry {
-        rank: rank_values(ranking, fields, &row.fields),
+        rank: rank_values(ranking, fields, &EntryTimes::of_row(&row), &row.fields),
         hint: hint(ranking, &row.status).map(str::to_string),
         row,
         reason: HotReason::Suspect,
@@ -976,6 +981,11 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and th
         assert_eq!(
             keys(&view(&rank("revisit_by"), &entries)),
             ["c", "e", "a", "d", "b"]
+        );
+        // Ascending created would put a, d, b first; the due group still leads.
+        assert_eq!(
+            keys(&view(&rank("created"), &entries)),
+            ["e", "c", "a", "d", "b"]
         );
     }
 

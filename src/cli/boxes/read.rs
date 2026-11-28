@@ -514,7 +514,12 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                     "archived": row.node.archived,
                     "tags": row.node.meta.tags,
                 });
-                let values = rank_values(ranking, fields, &row.node.meta.fields);
+                let values = rank_values(
+                    ranking,
+                    fields,
+                    &EntryTimes::of_meta(&row.node.meta),
+                    &row.node.meta.fields,
+                );
                 if !values.is_empty() {
                     entry["rank"] = json!(values);
                 }
@@ -543,7 +548,12 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     } else {
         let mut text = String::new();
         for row in &shown {
-            let values = rank_values(ranking, fields, &row.node.meta.fields);
+            let values = rank_values(
+                ranking,
+                fields,
+                &EntryTimes::of_meta(&row.node.meta),
+                &row.node.meta.fields,
+            );
             let values = if values.is_empty() {
                 String::new()
             } else {
