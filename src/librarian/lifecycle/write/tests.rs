@@ -44,6 +44,62 @@ fn a_crlf_readme_body_works() {
     assert_eq!(entry_template(&crlf).as_deref(), Some(EXPECTED));
 }
 
+#[test]
+fn split_sections_separates_the_intro_and_the_sections() {
+    let s = split_sections("# T\nintro\n\n## A\na1\n\n## B\nb1\n");
+    assert_eq!(s.intro, "# T\nintro");
+    assert_eq!(
+        s.sections,
+        vec![
+            Section {
+                heading_line: "## A".into(),
+                heading: "A".into(),
+                text: "## A\na1".into()
+            },
+            Section {
+                heading_line: "## B".into(),
+                heading: "B".into(),
+                text: "## B\nb1".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_body_with_no_section_is_all_intro() {
+    let s = split_sections("# T\nonly an intro\n");
+    assert_eq!(s.intro, "# T\nonly an intro");
+    assert!(s.sections.is_empty());
+}
+
+#[test]
+fn a_fenced_heading_does_not_split() {
+    let s = split_sections("## A\n```\n## not a section\n```\nend\n## B\nb\n");
+    assert_eq!(s.sections.len(), 2);
+    assert_eq!(s.sections[0].text, "## A\n```\n## not a section\n```\nend");
+    assert_eq!(s.sections[1].heading, "B");
+}
+
+#[test]
+fn a_triple_hash_line_stays_in_its_section() {
+    let s = split_sections("## A\n### Sub\nx\n## B\ny\n");
+    assert_eq!(s.sections[0].text, "## A\n### Sub\nx");
+}
+
+#[test]
+fn the_heading_is_the_text_after_the_marks_trimmed() {
+    let s = split_sections("##  Spaced out  \nx\n");
+    assert_eq!(s.sections[0].heading, "Spaced out");
+    assert_eq!(s.sections[0].heading_line, "##  Spaced out  ");
+}
+
+#[test]
+fn crlf_lines_split_like_lf_lines() {
+    let lf = split_sections(README);
+    let crlf = split_sections(&README.replace('\n', "\r\n"));
+    assert_eq!(lf, crlf);
+}
+
 // ---- new_entry -------------------------------------------------------------------------------
 
 use crate::librarian::frontmatter::{self, Frontmatter};

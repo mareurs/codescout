@@ -121,29 +121,65 @@ const TEMPLATE_HEADING: &str = "## Entry template";
 /// heading is absent or the section is empty. A heading-like line inside a fence neither starts
 /// nor ends the section.
 pub fn entry_template(readme_body: &str) -> Option<String> {
+    let section = split_sections(readme_body)
+        .sections
+        .into_iter()
+        .find(|s| s.heading_line == TEMPLATE_HEADING)?;
+    let text = section.text.strip_prefix(TEMPLATE_HEADING)?.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// One `## ` section of a readme body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// The heading line as written, `## Statuses`.
+    pub heading_line: String,
+    /// The text after `## `, trimmed: `Statuses`.
+    pub heading: String,
+    /// The section from its heading line to just before the next one, trailing blank lines removed.
+    pub text: String,
+}
+
+/// A readme body cut at its `## ` lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sections {
+    /// The text before the first section, trailing blank lines removed: the `# Title` line and the
+    /// introduction.
+    pub intro: String,
+    pub sections: Vec<Section>,
+}
+
+/// Cut `readme_body` at each line that starts `## ` outside a code fence. A `###` line belongs to the
+/// section above it; a heading-like line inside a fence neither starts nor ends a section. Lines
+/// end at `\n` or `\r\n`.
+pub fn split_sections(readme_body: &str) -> Sections {
     let mut fence = FenceState::new();
-    let mut in_section = false;
-    let mut collected: Vec<&str> = Vec::new();
+    let mut intro: Vec<&str> = Vec::new();
+    let mut sections: Vec<Vec<&str>> = Vec::new();
     for line in readme_body.lines() {
         let is_delim = fence.feed(line.trim_start());
         let fenced = is_delim || fence.in_fence();
-        if !fenced {
-            if in_section && line.starts_with("## ") {
-                break;
-            }
-            if !in_section && line == TEMPLATE_HEADING {
-                in_section = true;
-                continue;
-            }
-        }
-        if in_section {
-            collected.push(line);
+        if !fenced && line.starts_with("## ") {
+            sections.push(vec![line]);
+        } else if let Some(lines) = sections.last_mut() {
+            lines.push(line);
+        } else {
+            intro.push(line);
         }
     }
-    let text = collected.join("\n");
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_string())
+    Sections {
+        intro: intro.join("\n").trim_end().to_string(),
+        sections: sections
+            .into_iter()
+            .map(|lines| Section {
+                heading_line: lines[0].to_string(),
+                heading: lines[0]["## ".len()..].trim().to_string(),
+                text: lines.join("\n").trim_end().to_string(),
+            })
+            .collect(),
+    }
 }
+
 /// The messages of `problems`, ` | `-separated: a `; ` here would add a second separator to the
 /// `<what is wrong>; <remedy>` shape of the text that holds them.
 fn problems_text(problems: &[EntryProblem]) -> String {
