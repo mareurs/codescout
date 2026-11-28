@@ -5940,28 +5940,37 @@ mod tests {
     /// The follow-up to the gate above: a plain `anyhow` error (`isError: true`) now
     /// ALSO carries the advisory, via `AdvisedError` — closing the gap that gate's own
     /// "Scope" paragraph used to describe as deliberate and permanent.
-    /// `symbol_at` on a file whose language `ast::detect_language` does not recognize
-    /// is a real, in-tree `anyhow::anyhow!("unsupported language")` failure (never a
-    /// `RecoverableError`), reached with an aliased `file_path` — the reproduction
+    /// `read_file` on a file the process may not read (mode 000) is a real, in-tree
+    /// `anyhow::anyhow!("failed to read ...")` failure (`read_file_text`'s catch-all arm,
+    /// never a `RecoverableError`), reached with an aliased `file_path` — the reproduction
     /// shape named in
     /// `docs/issues/archive/2026-09-11-the-alias-advisory-still-does-not-reach-the-plain-anyhow-error-path.md`.
     #[tokio::test]
     async fn the_dispatch_boundary_prefixes_the_repair_onto_a_fatal_error_too() {
+        use std::os::unix::fs::PermissionsExt;
         let (dir, server) = make_server().await;
-        std::fs::write(dir.path().join("blob.xyz"), b"not source code\n").unwrap();
+        let locked = dir.path().join("locked.txt");
+        std::fs::write(&locked, b"text\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read(&locked).is_ok();
+        if readable {
+            let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644));
+            eprintln!("SKIPPED: running as root, a mode-000 file is still readable");
+            return;
+        }
 
-        let req = CallToolRequestParams::new("symbol_at").with_arguments(
-            serde_json::from_value(serde_json::json!({ "file_path": "blob.xyz", "line": 1 }))
-                .unwrap(),
+        let req = CallToolRequestParams::new("read_file").with_arguments(
+            serde_json::from_value(serde_json::json!({ "file_path": "locked.txt" })).unwrap(),
         );
         let result = server
             .call_tool_inner(req, None, None, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
+        let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644));
         assert_eq!(
             result.is_error,
             Some(true),
-            "unsupported-language is a genuinely fatal error and must stay isError: true \
+            "an unreadable file is a genuinely fatal error and must stay isError: true \
              — the advisory must not have flipped it into a RecoverableError: {result:?}"
         );
         let text = result
@@ -5970,18 +5979,18 @@ mod tests {
             .find_map(|c| c.as_text().map(|t| t.text.clone()))
             .unwrap_or_default();
         assert!(
-            text.contains("unsupported language"),
+            text.contains("failed to read"),
             "the tool's own message must survive verbatim, not be overwritten: {text}"
         );
         assert!(
-            text.contains("file_path") && text.contains("symbol_at"),
+            text.contains("file_path") && text.contains("read_file"),
             "the alias advisory must reach the fatal-error text, naming the alias \
              actually sent and the tool: {text}"
         );
         let advisory_pos = text.find('⚠').unwrap_or_else(|| {
             panic!("expected a '⚠'-prefixed advisory ahead of the tool's own message: {text}")
         });
-        let message_pos = text.find("unsupported language").unwrap();
+        let message_pos = text.find("failed to read").unwrap();
         assert!(
             advisory_pos < message_pos,
             "the advisory must be PREFIXED, not appended — it changes how the message \

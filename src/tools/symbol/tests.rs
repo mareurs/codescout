@@ -8752,6 +8752,7 @@ async fn symbol_at_honors_workspace_override_for_relative_path() {
 async fn position_tools_say_what_to_do_for_a_directory_or_a_non_source_path() {
     use crate::tools::symbol::references::References;
     use crate::tools::symbol::symbol_at::SymbolAt;
+    use crate::tools::symbol::Symbols;
     use crate::tools::RecoverableError;
 
     let dir = tempdir().unwrap();
@@ -8787,7 +8788,27 @@ async fn position_tools_say_what_to_do_for_a_directory_or_a_non_source_path() {
                 .await,
         ),
     ];
-    let expected_path = ["some_dir", "notes.txt", "some_dir", "notes.txt"];
+    // `fetch_hover` and `list_overview` carry their own call of the helper: the default
+    // `symbol_at` call above reaches only `fetch_definition`.
+    let hover = SymbolAt
+        .call(
+            json!({ "path": "notes.txt", "line": 1, "fields": ["hover"] }),
+            &ctx,
+        )
+        .await;
+    let overview = Symbols.call(json!({ "path": "notes.txt" }), &ctx).await;
+    let calls = calls
+        .into_iter()
+        .chain([("symbol_at hover", hover), ("symbols", overview)])
+        .collect::<Vec<_>>();
+    let expected_path = [
+        "some_dir",
+        "notes.txt",
+        "some_dir",
+        "notes.txt",
+        "notes.txt",
+        "notes.txt",
+    ];
 
     for (i, (tool, res)) in calls.into_iter().enumerate() {
         let err = res.unwrap_err();
