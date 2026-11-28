@@ -1,0 +1,28 @@
+---
+kind: entry
+status: blocked
+title: 'Review the removal of read-only activation on 2026-12-12: count write refusals, writes into unintended roots, and the 22 ignored tests'
+created: 2026-11-28
+direction: box
+entry_kind: residual
+log:
+- '2026-11-28 blocked created codescout:74b857c4-d809-420d-b1d1-0a30928138a6'
+revisit_by: 2026-12-12
+source: docs/usage-reports/2026-11-28-usage-analysis.md
+status_since: 2026-11-28
+---
+
+Commit `bf8c92f64` on branch `fix/no-read-only-20261128` (not yet on `experiments`; the SHA changes if rebased, so cite it by patch-id too) makes `AgentInner::resolve_read_only` (`src/agent/mod.rs`) return `false` for every root and every request. Operator decision 2026-11-28, temporary: "revisit in 2 weeks to see whether it broke anything".
+
+**Why.** `write_blocked_read_only` refused 127 writes in 28 sessions over 2026-11-09 .. 2026-11-28, none with a `workspace=` pin: 68 with the main checkout active (61 explicit `read_only=true` activations from 32 sessions), 59 with a worktree active (the foreign-root default). 42 of the 127 fell on 11-26 or later. The ruling BL-46 (2026-09-14) keeps refusing an unpinned write under a read-only activation; this change does not overturn it, it makes the state unreachable.
+
+**Clock.** Day 0 is the first release binary that holds the commit (after `./scripts/rb.sh` and `/mcp`). `revisit_by` 2026-12-12 is 14 days from the decision. If day 0 is later than 2026-11-28, move `revisit_by` to day 0 + 14.
+
+**What to measure, after day 0**
+- `write_blocked_read_only` rows: expect 0. A row means a session on the old binary.
+- Writes that landed in a root the agent did not mean: a foreign root that used to be read-only is now writable. Look for `edit_file`/`create_file`/`edit_code` rows after a `workspace` activation of a path other than the session's home, and for `git status` changes in repositories that are not the session's own. The probe `scripts/friction-probe.py` does not count this; say so in the measurement.
+- Peers: the `peer` tool and `codescout peer-serve` keep their own read-only flag and are untouched.
+
+**What it cannot see.** A model that no longer receives a refusal does not report the write it would have regretted. Native `Edit`/`Write` calls are not recorded.
+
+**What closes it.** Either (a) delete the dead code (the `read_only` field, `WriteBlockCause::ActivatedReadOnly`, the pin-consent path, the 22 `#[ignore = "read-only activation is off …"]` tests: `grep -rn "read-only activation is off" src`), or (b) restore the rule: return `read_only.unwrap_or(!is_home)` in `resolve_read_only`, remove the ignores, and add a note to the agent guidance. Decide, file the measurement, close this entry.
