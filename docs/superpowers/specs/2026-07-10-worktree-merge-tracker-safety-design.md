@@ -6,6 +6,11 @@ owners: [marius]
 tags: [librarian, worktree, catalog, trackers, merge, doctor, graft, skill]
 topic: worktree-merge-tracker-safety
 time_scope: 2026-07-10
+anchors:
+- src/librarian/catalog/graft.rs#graft_rows sha256:dde0bedb1040d4a29599d1375c3e7e7eef01cf79486587707f8331fbd0dc614a
+- src/librarian/catalog/graft.rs#repoint_history sha256:d1f4ed27595561a3f52a4ff301300324b386089be344ef5d79d9d29dd943a4f8
+- src/librarian/catalog/graft.rs#fold_entries sha256:281b269c89e6c2ec69eabbf9d841e3174a71dc0119af5af4234601e6820d65df
+- src/librarian/ids.rs#artifact_id_from_abs sha256:e227c2bf1e18e602de457a8e242fa24c89653d7411f2ad7a04293fe4771a5da0
 ---
 
 # Worktree-merge tracker safety — catalog reconciliation
