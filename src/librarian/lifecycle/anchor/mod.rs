@@ -17,6 +17,8 @@ pub mod document;
 mod prepare;
 pub use prepare::{prepare, PrepareError};
 
+pub mod drift;
+
 /// The frontmatter key that holds a decision's anchor items.
 pub const KEY_ANCHORS: &str = "anchors";
 

@@ -15,7 +15,7 @@ use std::fmt;
 use chrono::NaiveDate;
 
 use crate::librarian::identity::key::Key;
-use crate::librarian::lifecycle::anchor::AnchorTarget;
+use crate::librarian::lifecycle::anchor::{Anchor, AnchorTarget};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::EntryMeta;
 use crate::librarian::lifecycle::layout::{Placement, Role};
@@ -191,8 +191,16 @@ pub fn anchor_reasons(
     meta: &EntryMeta,
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
 ) -> Vec<Reason> {
+    anchor_list_reasons(&meta.anchors, hash)
+}
+
+/// [`anchor_reasons`] over a plain anchor list, for a document that is no entry (a spec or a plan).
+pub fn anchor_list_reasons(
+    anchors: &[Anchor],
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Vec<Reason> {
     let mut reasons = Vec::new();
-    for anchor in &meta.anchors {
+    for anchor in anchors {
         match hash(&anchor.target) {
             AnchorState::Hash(now) if now == anchor.hash => {}
             AnchorState::Hash(_) => reasons.push(Reason::AnchorChanged {

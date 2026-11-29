@@ -1235,6 +1235,29 @@ fn anchor_reasons_names_a_changed_and_a_gone_anchor_and_nothing_for_a_fresh_one(
 }
 
 #[test]
+fn anchor_list_reasons_matches_anchor_reasons_on_an_entry() {
+    let a = p("a");
+    let docs = set(&[(
+        a.as_str(),
+        &dec(
+            "accepted",
+            "2026-11-01",
+            &anchors(&[("src/a.rs", '1'), ("src/b.rs", '2'), ("src/c.rs", '3')]),
+            "body",
+        ),
+    )]);
+    let hash = tree(&[
+        ("src/a.rs", hash_of('1')),
+        ("src/b.rs", hash_of('9')),
+        ("src/c.rs", AnchorState::Gone("x".to_string())),
+    ]);
+    let meta = meta_of(&docs, "a");
+    let via_list = anchor_list_reasons(&meta.anchors, &hash);
+    assert_eq!(via_list.len(), 2, "one changed and one gone");
+    assert_eq!(via_list, anchor_reasons(meta, &hash));
+}
+
+#[test]
 fn assess_anchors_is_suspect_for_a_stale_anchor_fresh_for_a_match_and_unanchored_for_none() {
     let a = p("a");
     let b = p("b");
