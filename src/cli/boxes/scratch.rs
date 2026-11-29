@@ -41,6 +41,9 @@ use crate::util::fs::{atomic_write, write_new_utf8};
 /// The name of the template and of the box and collection inside a scratch folder.
 const SCRATCH: &str = "scratch";
 
+/// The `tag` of the `call:box` usage row of every scratch call: one query on it finds them all.
+pub(super) const USAGE_TAG: &str = "scratchpad";
+
 /// The collection folder inside a scratch folder.
 const COLLECTION_DIR: &str = "docs/boxes/scratch/scratch";
 

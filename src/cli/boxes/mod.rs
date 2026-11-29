@@ -1236,11 +1236,16 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
         };
     // The key-less form acts on the root ledger, and its row says it was typed without a key.
     let key = if args.root_form { None } else { key };
-    Some(json!({
+    let mut input = json!({
         "key": key,
         "verb": verb,
         "args": crate::usage::door::capped_args(&rest),
-    }))
+    });
+    // Every call on the session scratch box carries one tag, so a query for `scratchpad` finds them.
+    if scratch::is_scratch(args) {
+        input["tag"] = json!(scratch::USAGE_TAG);
+    }
+    Some(input)
 }
 
 /// The result a run of the verb `verb` hands the usage record: exit code `code`, and `reason` for a
@@ -1948,6 +1953,29 @@ mod tests {
         let out = evaluate(&args("nope", None), r.path(), today(), gone);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+    }
+
+    #[test]
+    fn a_scratch_call_carries_the_scratchpad_tag_and_no_other_call_does() {
+        let scratch = usage_input(&args_of(
+            Some("scratch"),
+            Some("add"),
+            &["--title", "T"],
+            false,
+        ))
+        .unwrap();
+        assert_eq!(scratch["tag"], "scratchpad", "{scratch}");
+        assert_eq!(scratch["key"], "scratch", "{scratch}");
+        let open = usage_input(&args_of(Some("scratch"), None, &[], false)).unwrap();
+        assert_eq!(open["tag"], "scratchpad", "{open}");
+        for (key, verb) in [
+            (Some("k"), Some("add")),
+            (None, None),
+            (Some("l"), Some("list")),
+        ] {
+            let other = usage_input(&args_of(key, verb, &[], false)).unwrap();
+            assert!(other.get("tag").is_none(), "{other}");
+        }
     }
 
     #[test]
