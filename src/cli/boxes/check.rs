@@ -11,10 +11,10 @@
 //! refusal. The scope is the whole collection folder, `archive/` included: an archived entry whose
 //! log disagrees with its status is reported. An entry file that cannot be read does not stop the
 //! check: the rest of the box is checked, and each unread file is a finding (exit 1). A readme body
-//! above 2,000 bytes is a finding too. So is a box keyed `help`, `new`, `decisions` or `timeline`,
-//! but only `findings()` and `check_box()` show it: the binary answers `codescout box <that key>`
-//! before it looks up a box, so no command line reaches `check` of a box with such a key. A box keyed
-//! `scratch` opens today: that is a note, which leaves the exit code alone. With
+//! above 2,000 bytes is a finding too. So is a box keyed `help`, `new`, `decisions`, `timeline` or
+//! `scratch`, but only `findings()` and `check_box()` show it: the binary answers `codescout box
+//! <that key>` before it looks up a box, so no command line reaches `check` of a box with such a key.
+//! With
 //! `--json`, the script's stdout goes to stderr so stdout stays one JSON document.
 
 use anyhow::{anyhow, Result};
@@ -48,12 +48,6 @@ use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
 /// The status `promote` writes, and the label of the line that names where the entry went.
 const PROMOTED: &str = "promoted";
 const PROMOTED_TO: &str = "Promoted to";
-
-/// The one key of [`RESERVED_KEYS`] that is a note and not a finding: `scratch` is the folder
-/// scratch boxes live under and has no meaning for `codescout box` yet, so a box with that key
-/// still opens. `help`, `new`, `decisions` and `timeline` are answered by the dispatcher before any
-/// box is looked up.
-const SCRATCH_KEY: &str = "scratch";
 
 /// What the check found in the collection folder and among the box's scripts, and in the decisions
 /// of the box (judged against the working tree and the documents they cite).
@@ -100,8 +94,8 @@ pub struct Findings {
     /// The bytes of the readme body, whatever their number; `None` when the box has no readable
     /// readme. `--json` carries it as `readme_bytes`.
     pub readme_bytes: Option<usize>,
-    /// The box's key when it is one of [`RESERVED_KEYS`] other than `scratch`: `flush`, `help`,
-    /// `new`, `decisions`, `timeline` (the binary answers `codescout box <that key>` before it looks
+    /// The box's key when it is one of [`RESERVED_KEYS`]: `flush`, `help`, `new`, `decisions`,
+    /// `timeline`, `scratch` (the binary answers `codescout box <that key>` before it looks
     /// up a box, so no command line reaches `check` of such a box) or `batched` (no command of the
     /// binary answers it, so `codescout box batched check` does reach the box, but the box's state
     /// folder `.codescout/box/state/batched/` is the folder of the batched records).
@@ -109,8 +103,7 @@ pub struct Findings {
     /// The key of each entry (archived ones included) whose status is `promoted` and whose text has
     /// no `**Promoted to:**` line. The label counts, not its value: a file path is a target too.
     pub promoted_without_target: Vec<String>,
-    /// What is worth saying and is not a finding: it does not change the exit code. Today: the key
-    /// `scratch`.
+    /// What is worth saying and is not a finding: it does not change the exit code.
     pub notes: Vec<String>,
     /// One line for each set of tags that differ only in spelling (case, `-`, `_`, `/` or one
     /// trailing `s`): `tags 'a' and 'b' differ only in spelling; keep one`. The tags of every entry
@@ -344,18 +337,11 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     let readme_inherited = served.as_ref().and_then(|s| s.inherited.clone());
     let missing_template = served.as_ref().and_then(|s| s.missing_template.clone());
     let readme_path = served.map(|s| s.path);
-    // `help`, `new`, `decisions`, `timeline` and `batched` make the bare name of a collection
-    // unreachable or share its folder (a finding); `scratch` is only noted.
+    // A reserved key makes the bare name of a collection unreachable (`codescout box <key>` is the
+    // binary's own command) or shares its folder (`batched`): a finding.
     let name = loaded.address.collection.as_str();
-    let reserved = RESERVED_KEYS.contains(&name);
-    let reserved_key = (reserved && name != SCRATCH_KEY).then(|| name.to_string());
-    let mut notes = if reserved && name == SCRATCH_KEY {
-        vec![format!(
-            "the key `{name}` is reserved: this box opens today, but the key is kept for scratch boxes; give the box another key"
-        )]
-    } else {
-        Vec::new()
-    };
+    let reserved_key = RESERVED_KEYS.contains(&name).then(|| name.to_string());
+    let mut notes = Vec::new();
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
     let refs = ref_findings(root, &loaded, readme_path.as_deref().unwrap_or(""));
@@ -1107,7 +1093,7 @@ mod tests {
 
     #[test]
     fn a_box_keyed_with_a_reserved_word_is_a_finding_that_names_the_true_reason() {
-        for key in ["batched", "help", "new", "decisions", "timeline"] {
+        for key in ["batched", "help", "new", "decisions", "timeline", "scratch"] {
             let r = Repo::with_key(key);
             let f = findings(r.0.path(), key).unwrap();
             assert_eq!(f.reserved_key.as_deref(), Some(key), "{f:?}");
@@ -1136,25 +1122,25 @@ mod tests {
         }
     }
 
+    // mutation: keep `scratch` as a note (no finding, exit 0), or word its finding as the `batched` one.
     #[test]
-    fn a_box_keyed_scratch_is_not_a_finding_yet() {
+    fn a_box_keyed_scratch_is_a_reserved_key_finding() {
         let r = Repo::with_key("scratch");
         let f = findings(r.0.path(), "scratch").unwrap();
-        assert_eq!(f.reserved_key, None, "{f:?}");
-        assert!(f.is_empty(), "a note is not a finding: {f:?}");
-        assert_eq!(f.notes.len(), 1, "{f:?}");
+        assert_eq!(f.reserved_key.as_deref(), Some("scratch"), "{f:?}");
+        assert!(f.notes.is_empty(), "{f:?}");
         let (text, o) = r.check_key("scratch", false);
-        assert_eq!(o.code, 0, "a note alone leaves the exit at 0: {text}");
-        assert!(text.contains("no findings."), "{text}");
+        assert_eq!(o.code, 1, "the finding alone exits 1: {text}");
         assert!(
-            text.contains("notes (1):\n- the key `scratch` is reserved"),
+            text.contains(
+                "reserved key (1):\n- `scratch`: the binary answers `codescout box scratch` itself, so this box cannot be opened by its key; give the box another key"
+            ),
             "{text}"
         );
         let (_, o) = r.check_key("scratch", true);
         let v: Value = serde_json::from_str(&o.stdout).unwrap();
-        assert_eq!(v["notes"].as_array().unwrap().len(), 1, "{v}");
-        assert_eq!(v["reserved_key"], Value::Null, "{v}");
-        assert_eq!(o.code, 0);
+        assert_eq!(v["reserved_key"], "scratch", "{v}");
+        assert_eq!(v["notes"], json!([]), "{v}");
         // An ordinary box has neither.
         let (_, o) = Repo::new().check(true);
         let v: Value = serde_json::from_str(&o.stdout).unwrap();

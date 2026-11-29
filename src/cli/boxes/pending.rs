@@ -237,9 +237,13 @@ impl Pending {
 
 /// The sweep of one `codescout box` call: the lines to show. A call that is `flush` sweeps already,
 /// a call that is `migrate` commits nothing and writes nothing in its dry run, so no sweep commits
-/// before it, and a call whose root cannot be resolved is the call's own refusal.
+/// before it, a call that is `scratch` writes only outside the checkout and runs no git command, so
+/// no sweep commits for it, and a call whose root cannot be resolved is the call's own refusal.
 pub(super) async fn sweep(args: &BoxArgs, cwd: &Path) -> Vec<String> {
-    if super::flush::is_flush(args) || super::migrate::is_migrate(args) {
+    if super::flush::is_flush(args)
+        || super::migrate::is_migrate(args)
+        || super::scratch::is_scratch(args)
+    {
         return Vec::new();
     }
     let Ok(root) = super::project_root(args, cwd) else {
@@ -471,6 +475,49 @@ mod tests {
         assert!(lines.is_empty(), "{lines:?}");
         assert_eq!(commits(&t), before);
         assert!(record_file(&t, "dead-1").exists());
+    }
+
+    // mutation: drop `scratch::is_scratch` from the early return of `sweep`; the scratch call then
+    // commits the dead session's entry.
+    #[tokio::test]
+    async fn a_scratch_call_sweeps_nothing_and_commits_nothing() {
+        let call = |key: &str, verb: &str| BoxArgs {
+            key: Some(key.into()),
+            verb: Some(verb.into()),
+            args: Vec::new(),
+            project: None,
+            json: false,
+            help: false,
+            root_form: false,
+        };
+        // A due record: its file is two hours old, and no registry knows the session.
+        let due = || {
+            let t = repo();
+            write_as(&t, "dead-1", A, Some("a\n"), 1);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(record_file(&t, "dead-1"))
+                .unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(2 * 3600))
+                .unwrap();
+            t
+        };
+        // The control: the same record is swept by a call on a box of the checkout.
+        let control = due();
+        let before = commits(&control);
+        let lines = sweep(&call("l", "list"), control.repo.path()).await;
+        assert_eq!(
+            commits(&control),
+            before + 1,
+            "the record is due: {lines:?}"
+        );
+
+        let t = due();
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let lines = sweep(&call("scratch", "add"), t.repo.path()).await;
+        assert!(lines.is_empty(), "no sweep: line: {lines:?}");
+        assert_eq!(t.g(&["rev-parse", "HEAD"]), head, "HEAD is unmoved");
+        assert!(record_file(&t, "dead-1").exists(), "the record stays");
     }
 
     // mutation: leave the `linked_worktree` test in `sweep_at` (the worktree's dead records are then
