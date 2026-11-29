@@ -12,6 +12,12 @@ tags:
 - gate
 - schema
 topic: prompt-surfaces
+anchors:
+- src/server.rs#CodeScoutServer/advertised_mcp_tools sha256:5a5dbacfc2e5743c5b358a06bfa9c38b1b1bd18368f20caf1600367b9df69a66
+- src/server.rs#CodeScoutServer/inject_workspace_param sha256:812cb1d6680c738a07839b728022a9a391706165fc87a5e35e49257b320ac633
+- src/server.rs#tests/advertised_surface sha256:94e03239d18583a185eb30a8d11facff1ba29828385b31b37be3bd834e9ef435
+- src/server.rs#tests/tool_surface_under_budget sha256:d39027a77f8cd2a9b84b740f174ec757c6b5b8af55c923808b0ac7f6d7e749fe
+- src/tools/param_probe.rs#assert_required_are_advertised sha256:7100ed91aea908878c3bfff624bc6a85a3cbfc4ebc1dff680ee4e4596c60f41a
 ---
 
 # Tool Surface Budget — bounding the per-request prompt payload
