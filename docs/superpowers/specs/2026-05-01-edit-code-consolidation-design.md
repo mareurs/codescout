@@ -1,3 +1,13 @@
+---
+anchors:
+- src/tools/symbol/edit_code.rs#EditCode/call sha256:3387b6562f3510e91d80d0381655e95887f3425e27faeed101f1212140370cd3
+- src/tools/symbol/edit_code.rs#EditCode/input_schema sha256:ec367f58b7e7ee33a8e751bf815204e71867ce135e748c6bcd27ad2ca86cd3c4
+- src/tools/symbol/edit_code.rs#EditCode/do_rename sha256:6cff57e51281a3b15ca5a63129edcdd06880c0da24fbb53b7a90b45bdd13a126
+- src/tools/symbol/edit_code.rs#EditCode/do_remove sha256:53bef404fee89eb8714a6be833d9333a90b4dd2c433c2e7c8ff2ffbcc9d8591e
+- src/tools/symbol/edit_code.rs#EditCode/do_replace sha256:853f599fce9a4cb39b930ec657f14c070b09b9591451b62594581588a6e13eed
+- src/tools/symbol/edit_code.rs#EditCode/do_insert sha256:3b5f738ca6be8cb6ee83c7c919a95fadb646c22f3e223d78fa1b343d6561362b
+---
+
 # Design: `edit_code` — Symbol Mutation Tool Consolidation
 
 **Date:** 2026-05-01
