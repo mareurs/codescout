@@ -1,3 +1,11 @@
+---
+anchors:
+- src/usage/door.rs#RunExit sha256:84f2060ac85152b9af93afe1e85285b7c499c6853788036ecfbaaf4f9f73e18b
+- src/usage/door.rs#record_call sha256:3eba2e6f97b83c6e35882edf007a2826f24966103fcaea7af3af081e0ce382af
+- src/usage/door.rs#run_result sha256:d9490e62f3399aed5f2323523503d38edb1775c034f3ff9f2411a9c227ad5fb7
+- scripts/friction-probe.py#door_class sha256:a25cd194eece95c89d2e1b4e6fcba0578482aab02c6f392ea3aefa39c34d90d7
+---
+
 # Door rows carry the exit code and a client label — design
 
 Status: approved by the operator on 2026-11-23 ("yes, go with A"). Size: a small change.
