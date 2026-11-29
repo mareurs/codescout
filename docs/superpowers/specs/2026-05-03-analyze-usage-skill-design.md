@@ -1,3 +1,8 @@
+---
+anchors:
+- src/usage/db.rs#open_db sha256:c5bde7c3c659abaca239acbc9afd19588acbf5e2ad16e601a73feb8432896158
+---
+
 # analyze-usage Skill Design
 
 **Date:** 2026-05-03
