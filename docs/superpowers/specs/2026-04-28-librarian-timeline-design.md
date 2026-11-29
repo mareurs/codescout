@@ -4,6 +4,13 @@ status: draft
 date: 2026-04-28
 author: Marius Ailinca
 tags: [librarian-mcp, design, versioning, graph, timemachine]
+anchors:
+- src/librarian/freshness.rs#compute sha256:2425bc089b964c674b2d4a7f6a969c32b97d4facdcdb26f67924bbb852ed8c21
+- src/librarian/freshness.rs#FRESHNESS_HORIZON_DEFAULT sha256:6a1dd6365a467dbdfd03a3956433dd5dc22c995ef4336e5dc9b502e6b52a9879
+- src/librarian/tools/event_create.rs#validate_payload sha256:4f247af4c7b1e3ddad5561dd807644911cd263130e7128006b741e90c049f416
+- src/librarian/tools/state_at.rs#call sha256:902f972b62336c98848ec917e6cc1549b80fe2cc933e88773418d02032485c32
+- src/librarian/tools/timeline.rs#call sha256:b77c73b28cca85b5c9d128ff67e04e9bf725c6167790a8974d5b17f0fba5a51c
+- src/librarian/tools/workspace_state_at.rs#call sha256:39159406fea2c08ef5839b1ed29406ff475ca2ed072aa7c9d4677456964ca8e8
 ---
 
 # TimeMachine — librarian-mcp
