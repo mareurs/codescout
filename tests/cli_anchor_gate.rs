@@ -107,3 +107,22 @@ fn without_staged_it_exits_2_with_not_checked() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("NOT CHECKED — "));
 }
+
+#[test]
+fn a_commit_replay_exits_1_for_a_removal_and_clap_refuses_both_modes() {
+    let dir = repo();
+    write(dir.path(), "src/a.rs", "fn g() {}\n");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "remove f"]);
+    let out = codescout(dir.path(), &["anchor-gate", "--commit", "HEAD"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("src/a.rs#f"));
+    let both = codescout(dir.path(), &["anchor-gate", "--staged", "--commit", "HEAD"]);
+    assert_eq!(both.status.code(), Some(2), "clap's usage error is exit 2");
+    assert!(!String::from_utf8_lossy(&both.stderr).is_empty());
+}

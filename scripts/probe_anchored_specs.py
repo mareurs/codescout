@@ -24,6 +24,13 @@ followed
               `--reaffirm` or `--anchor`.
     A kind counts a follow-up as: push -> edit or anchor; stale -> edit or anchor; teach -> anchor.
 
+warned commit
+    A non-merge commit of the current branch, committed on or after `--since`, for which
+    `codescout anchor-gate --commit <sha> --json` names at least one warning (a live anchored
+    document rests on code that commit removed). It is amended when a commit of the branch, that
+    one included, touches a warned document within `--window` days of it. The replay uses the
+    gate of the binary you pass, over today's rule, not the rule of the day.
+
 share anchored
     Over the tracked Markdown files of `docs/superpowers/specs` and `plans` that
     `codescout anchors <doc> --json` reports `live`: those with at least one anchor, over all, per
@@ -39,7 +46,9 @@ BLIND SPOTS
 * `session_id` is the client's; a row without one is never followed.
 * A delivery older than `--window` days before `--now` has had less time to be followed: a recent
   window understates it. The probe prints the age of the newest delivery.
-* anchor-gate warnings are not recorded anywhere, so "commits warned" is not measured here.
+* A warned commit is replayed, not recorded: the gate's own run (a hook output) is not logged. A
+  commit before the first anchored spec was never at risk, so the share of warned commits is
+  small until the corpus grows. The replay scans every commit of the window: about 40 ms each.
 * The `claim-decay` entries are read by hand: `codescout box quality/claim-decay list`.
 
 Run: `python3 scripts/probe_anchored_specs.py [--since 30] [--window 7] [--json]`.
@@ -193,6 +202,51 @@ def share_anchored(root, binary):
     return out
 
 
+def _git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+
+def warned_commits(root, binary, since, window_days):
+    """`{"commits": n, "warned": n, "amended": n}`, or None when the binary cannot run.
+
+    Replays `codescout anchor-gate --commit <sha>` over every non-merge commit of the current
+    branch committed on or after `since`. A commit is warned when the gate names at least one
+    warning; it is amended when a commit of the same branch, that one included, touches a warned
+    document within `window_days` of it.
+    """
+    log = _git(
+        root, "log", "--no-merges", "--format=%H%x09%cI",
+        f"--since={since.strftime('%Y-%m-%dT%H:%M:%S')}",
+    ).stdout.splitlines()
+    out = {"commits": 0, "warned": 0, "amended": 0}
+    for line in log:
+        sha, _, date = line.partition("\t")
+        out["commits"] += 1
+        try:
+            run = subprocess.run(
+                [binary, "anchor-gate", "--commit", sha, "--json", "--project", str(root)],
+                capture_output=True, text=True, timeout=60,
+            )
+            warnings = json.loads(run.stdout).get("warnings", [])
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return None
+        if not warnings:
+            continue
+        out["warned"] += 1
+        start = _parse_time(date)
+        end = start + dt.timedelta(days=window_days)
+        for doc in sorted({w["doc"] for w in warnings}):
+            touched = _git(
+                root, "log", "--format=%cI", f"--since={start.isoformat()}",
+                f"--until={end.isoformat()}", "--", doc,
+            ).stdout.split()
+            if touched:
+                out["amended"] += 1
+                break
+    return out
+
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--since", type=float, default=30, help="days back (default 30)")
@@ -201,6 +255,7 @@ def main(argv=None):
     p.add_argument("--db", help="usage.db (default: <root>/.codescout/usage.db)")
     p.add_argument("--bin", default="codescout", help="the codescout binary (default: PATH)")
     p.add_argument("--no-share", action="store_true", help="skip the share of anchored specs")
+    p.add_argument("--no-gate", action="store_true", help="skip the replay of the gate over commits")
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     root = _repo_root()
@@ -210,6 +265,10 @@ def main(argv=None):
     report = follow_up_report(conn, now - dt.timedelta(days=args.since), args.window)
     report["since_days"], report["window_days"], report["now"] = args.since, args.window, str(now)
     report["share"] = None if args.no_share else share_anchored(root, args.bin)
+    since = now - dt.timedelta(days=args.since)
+    report["gate"] = (
+        None if args.no_gate else warned_commits(root, args.bin, since, args.window)
+    )
     if args.json:
         print(json.dumps(report))
         return 0
@@ -227,8 +286,15 @@ def main(argv=None):
         for kind in ("specs", "plans"):
             c = share[kind]
             print(f"  live {kind} with anchors: {c['anchored']} of {c['live']}")
-    print("  not measured: anchor-gate warnings (not recorded); claim-decay entries "
-          "(codescout box quality/claim-decay list)")
+    print("  not measured: claim-decay entries (codescout box quality/claim-decay list)")
+    gate = report["gate"]
+    if gate is None:
+        print("  anchor-gate replay: not measured")
+    else:
+        print(
+            f"  anchor-gate replay: {gate['warned']} of {gate['commits']} commits warned, "
+            f"{gate['amended']} of them amended their document within the window"
+        )
     return 0
 
 

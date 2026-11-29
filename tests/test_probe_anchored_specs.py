@@ -123,6 +123,73 @@ class DeliveriesAndFollowUps(unittest.TestCase):
         self.assertEqual((got["delivered"], got["followed"]), (1, 0))
 
 
+class WarnedCommits(unittest.TestCase):
+    """`warned_commits` replays the gate over the commits of the window."""
+
+    def _repo(self, tmp):
+        import subprocess
+
+        def git(*a, **env):
+            e = dict(os.environ, **env)
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                           check=True, capture_output=True, env=e)
+
+        git("init", "-q")
+        shas = []
+        for i, (rel, day) in enumerate([
+            ("src/a.rs", "2026-11-10T10:00:00"),
+            ("src/b.rs", "2026-11-11T10:00:00"),
+            ("docs/superpowers/specs/s.md", "2026-11-13T10:00:00"),
+            ("src/c.rs", "2026-11-25T10:00:00"),
+        ]):
+            p = Path(tmp, rel)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"x{i}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", f"c{i}", GIT_AUTHOR_DATE=day + "+00:00",
+                GIT_COMMITTER_DATE=day + "+00:00")
+            shas.append(subprocess_out(tmp, "rev-parse", "HEAD"))
+        return shas
+
+    def _fake(self, tmp, warned_shas):
+        """A binary that warns of the commits in `warned_shas` about the spec."""
+        fake = Path(tmp, "fake-codescout")
+        cases = "".join(f"  *{s}*) echo '{body}';;\n" for s in warned_shas
+                        for body in [json.dumps({"warnings": [{"doc": "docs/superpowers/specs/s.md", "target": "src/b.rs#f", "why": "w"}]})])
+        fake.write_text(f"#!/bin/sh\ncase \"$*\" in\n{cases}  *) echo '{{\"warnings\": []}}';;\nesac\nexit 0\n")
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        return str(fake)
+
+    def test_a_warned_commit_is_counted_and_amended_when_its_spec_changes_in_the_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shas = self._repo(tmp)
+            binary = self._fake(tmp, [shas[1], shas[3]])
+            got = probe.warned_commits(Path(tmp), binary, probe._parse_time("2026-11-01 00:00:00"), 7)
+            # c1 is warned and the spec changes in c2, two days later: amended.
+            # c3 is warned and nothing touches the spec after it: not amended.
+            self.assertEqual(got, {"commits": 4, "warned": 2, "amended": 1})
+
+    def test_a_commit_before_since_is_not_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shas = self._repo(tmp)
+            binary = self._fake(tmp, [shas[1]])
+            got = probe.warned_commits(Path(tmp), binary, probe._parse_time("2026-11-12 00:00:00"), 7)
+            self.assertEqual(got, {"commits": 2, "warned": 0, "amended": 0})
+
+    def test_a_missing_binary_is_not_measured_not_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._repo(tmp)
+            self.assertIsNone(
+                probe.warned_commits(Path(tmp), "/no/such/codescout", probe._parse_time("2026-11-01 00:00:00"), 7))
+
+
+def subprocess_out(tmp, *args):
+    import subprocess
+
+    return subprocess.run(["git", "-C", tmp, *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+
 class ShareAndRoot(unittest.TestCase):
     def _repo(self, tmp):
         import subprocess

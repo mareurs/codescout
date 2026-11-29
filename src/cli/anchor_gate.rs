@@ -1,5 +1,6 @@
 //! `codescout anchor-gate --staged` — warn a commit that removes code a live spec or plan is
-//! anchored at.
+//! anchored at. `--commit <rev>` judges a commit already made, against its first parent: the same
+//! rule, replayed over history.
 //!
 //! A document under `docs/superpowers/specs` or `plans` may carry anchors (`codescout anchors`).
 //! A commit that deletes, moves or renames the target of a live document's anchor leaves the
@@ -7,7 +8,8 @@
 //! never refuses: exit `0` no warning, `1` warnings, `2` it cannot ask (`NOT CHECKED — <reason>`).
 //!
 //! Git only: staged paths from `git diff --cached`, documents that carry the key from
-//! `git grep --cached`, text from `git show HEAD:<p>` and `git show :<p>`. It reads no working
+//! `git grep --cached`, text from `git show HEAD:<p>` and `git show :<p>`. With `--commit <rev>`
+//! the sides are `<rev>^` and `<rev>`. It reads no working
 //! tree file and compiles nothing. It reads only the staged files some live anchor names, so its
 //! cost does not grow with the size of the commit. It never compares hashes: a target that can
 //! be cut at `HEAD` and cannot be cut in the index is gone; a body change is not a warning.
@@ -30,9 +32,13 @@ pub struct AnchorGateArgs {
     /// inherited absolute `GIT_INDEX_FILE` still applies to every git call.
     #[arg(long)]
     pub project: Option<PathBuf>,
-    /// Judge the staged index against `HEAD` (what a commit would remove). Required.
-    #[arg(long)]
+    /// Judge the staged index against `HEAD` (what a commit would remove).
+    #[arg(long, conflicts_with = "commit")]
     pub staged: bool,
+    /// Judge a commit already made, against its first parent (what it removed). One of `--staged`
+    /// and `--commit` is required.
+    #[arg(long, value_name = "REV")]
+    pub commit: Option<String>,
     /// Emit one JSON object on stdout instead of text.
     #[arg(long)]
     pub json: bool,
@@ -61,17 +67,51 @@ fn not_checked(reason: &str) -> Outcome {
     }
 }
 
-pub fn evaluate(args: &AnchorGateArgs, cwd: &Path) -> Outcome {
-    if !args.staged {
-        return not_checked("anchor-gate judges a commit; pass --staged");
+/// What the gate judges: the staged index against `HEAD`, or a commit already made against its
+/// first parent. It names the git objects each side is read from.
+enum Judged {
+    Staged,
+    Commit(String),
+}
+
+impl Judged {
+    /// The revision of the tree before the change.
+    fn before(&self) -> String {
+        match self {
+            Judged::Staged => "HEAD".to_string(),
+            Judged::Commit(rev) => format!("{rev}^"),
+        }
     }
-    match check(args, cwd) {
+
+    /// `git show` spec of `path` before the change.
+    fn before_spec(&self, path: &str) -> String {
+        format!("{}:{path}", self.before())
+    }
+
+    /// `git show` spec of `path` after the change: the index, or the commit.
+    fn after_spec(&self, path: &str) -> String {
+        match self {
+            Judged::Staged => format!(":{path}"),
+            Judged::Commit(rev) => format!("{rev}:{path}"),
+        }
+    }
+}
+
+pub fn evaluate(args: &AnchorGateArgs, cwd: &Path) -> Outcome {
+    let judged = match (&args.commit, args.staged) {
+        (Some(rev), _) => Judged::Commit(rev.clone()),
+        (None, true) => Judged::Staged,
+        (None, false) => return not_checked(
+            "anchor-gate judges a commit; pass --staged, or --commit <rev> for one already made",
+        ),
+    };
+    match check(args, &judged, cwd) {
         Ok(out) => out,
         Err(e) => not_checked(&format!("{e:#}")),
     }
 }
 
-fn check(args: &AnchorGateArgs, cwd: &Path) -> Result<Outcome> {
+fn check(args: &AnchorGateArgs, judged: &Judged, cwd: &Path) -> Result<Outcome> {
     let start = args.project.clone().unwrap_or_else(|| cwd.to_path_buf());
     let start = std::fs::canonicalize(&start)
         .with_context(|| format!("cannot resolve {}", start.display()))?;
@@ -82,9 +122,35 @@ fn check(args: &AnchorGateArgs, cwd: &Path) -> Result<Outcome> {
     let mut warnings: Vec<Warning> = Vec::new();
     let mut read: BTreeSet<String> = BTreeSet::new();
 
-    // An unborn branch has no HEAD: nothing it holds can be removed by this commit. Git says
-    // so with exit 1; any other failure is a repository it cannot read, which is not that.
-    let head = git_raw(&root, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    if let Judged::Commit(rev) = judged {
+        if rev.starts_with('-') {
+            return Err(anyhow!("`{rev}` is not a revision; give a commit"));
+        }
+        let known = git_raw(
+            &root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{rev}^{{commit}}"),
+            ],
+        )?;
+        if !known.status.success() {
+            return Err(anyhow!("`{rev}` is not a commit of this repository"));
+        }
+    }
+    // An unborn branch has no HEAD, and a root commit has no parent: nothing it holds can be
+    // removed by this commit. Git says so with exit 1; any other failure is a repository it
+    // cannot read, which is not that.
+    let head = git_raw(
+        &root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{}^{{commit}}", judged.before()),
+        ],
+    )?;
     let has_head = match head.status.code() {
         Some(0) => true,
         Some(1) => false,
@@ -96,9 +162,9 @@ fn check(args: &AnchorGateArgs, cwd: &Path) -> Result<Outcome> {
         }
     };
     if has_head {
-        let staged = staged_paths(&root)?;
+        let staged = staged_paths(&root, judged)?;
         if !staged.is_empty() {
-            let docs = live_anchored_documents(&root, &staged)?;
+            let docs = live_anchored_documents(&root, &staged, judged)?;
             // One cut of one file serves every anchor that names it.
             let mut files: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
             for (doc, anchors) in &docs {
@@ -107,8 +173,8 @@ fn check(args: &AnchorGateArgs, cwd: &Path) -> Result<Outcome> {
                     let (head, index) = files.entry(path.clone()).or_insert_with(|| {
                         read.insert(path.clone());
                         (
-                            show(&root, &format!("HEAD:{path}")),
-                            show(&root, &format!(":{path}")),
+                            show(&root, &judged.before_spec(&path)),
+                            show(&root, &judged.after_spec(&path)),
                         )
                     });
                     judge(
@@ -162,13 +228,19 @@ fn warning_line(w: &Warning) -> String {
     )
 }
 
-/// Every path the staged diff names: a modified or deleted path, both sides of a rename, the new
+/// Every path the change names: a modified or deleted path, both sides of a rename, the new
 /// path of a copy.
-fn staged_paths(root: &Path) -> Result<BTreeSet<String>> {
-    let raw = git_stdout(
-        root,
-        &["diff", "--cached", "--name-status", "-M", "-z", "HEAD"],
-    )?;
+fn staged_paths(root: &Path, judged: &Judged) -> Result<BTreeSet<String>> {
+    let raw = match judged {
+        Judged::Staged => git_stdout(
+            root,
+            &["diff", "--cached", "--name-status", "-M", "-z", "HEAD"],
+        )?,
+        Judged::Commit(rev) => git_stdout(
+            root,
+            &["diff", "--name-status", "-M", "-z", &judged.before(), rev],
+        )?,
+    };
     let mut out = BTreeSet::new();
     let mut fields = raw
         .split(|b| *b == 0)
@@ -190,8 +262,14 @@ fn staged_paths(root: &Path) -> Result<BTreeSet<String>> {
 fn live_anchored_documents(
     root: &Path,
     staged: &BTreeSet<String>,
+    judged: &Judged,
 ) -> Result<Vec<(String, Vec<Anchor>)>> {
-    let mut args = vec!["grep", "--cached", "-l", "-z", "-e", "^anchors:", "--"];
+    let tree = match judged {
+        Judged::Staged => "--cached",
+        Judged::Commit(rev) => rev.as_str(),
+    };
+    // The revision (or `--cached`) follows the pattern: `git grep -e <pattern> <tree> -- <paths>`.
+    let mut args = vec!["grep", "-l", "-z", "-e", "^anchors:", tree, "--"];
     args.extend(DOC_ROOTS);
     let out = git_raw(root, &args)?;
     // `git grep` exits 1 when nothing matches.
@@ -206,10 +284,15 @@ fn live_anchored_documents(
         let Ok(path) = std::str::from_utf8(path) else {
             continue;
         };
+        // `git grep <rev>` names a hit `<rev>:<path>`; `--cached` names the bare path.
+        let path = match judged {
+            Judged::Commit(rev) => path.strip_prefix(&format!("{rev}:")).unwrap_or(path),
+            Judged::Staged => path,
+        };
         if !in_scope(path) {
             continue;
         }
-        let Some(text) = show(root, &format!(":{path}")) else {
+        let Some(text) = show(root, &judged.after_spec(path)) else {
             continue;
         };
         let doc = read_doc_anchors(&text);
@@ -369,6 +452,7 @@ mod tests {
             &AnchorGateArgs {
                 project: None,
                 staged: true,
+                commit: None,
                 json: false,
             },
             dir,
@@ -482,6 +566,7 @@ mod tests {
             &AnchorGateArgs {
                 project: None,
                 staged: true,
+                commit: None,
                 json: true,
             },
             dir.path(),
@@ -506,6 +591,7 @@ mod tests {
             &AnchorGateArgs {
                 project: None,
                 staged: true,
+                commit: None,
                 json: true,
             },
             dir.path(),
@@ -565,9 +651,104 @@ mod tests {
         git(dir.path(), &["mv", "b.rs", "d.rs"]);
         stage(dir.path(), "a.rs", "fn a() { 1 }\n");
         git(dir.path(), &["rm", "-q", "c.rs"]);
-        let paths = staged_paths(dir.path()).unwrap();
+        let paths = staged_paths(dir.path(), &Judged::Staged).unwrap();
         let got: Vec<&str> = paths.iter().map(String::as_str).collect();
         assert_eq!(got, ["a.rs", "b.rs", "c.rs", "d.rs"]);
+    }
+
+    fn replay(dir: &Path, rev: &str) -> Outcome {
+        evaluate(
+            &AnchorGateArgs {
+                project: None,
+                staged: false,
+                commit: Some(rev.to_string()),
+                json: false,
+            },
+            dir,
+        )
+    }
+
+    #[test]
+    fn a_replayed_commit_that_removed_an_anchored_function_warns() {
+        let dir = repo("draft");
+        write(dir.path(), "src/a.rs", "fn g() {\n    let y = 1;\n}\n");
+        commit_all(dir.path(), "remove f");
+        let out = replay(dir.path(), "HEAD");
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert!(
+            out.stdout.contains(SPEC) && out.stdout.contains("src/a.rs#f"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[test]
+    fn a_replayed_commit_that_only_changed_a_body_is_silent() {
+        let dir = repo("draft");
+        write(
+            dir.path(),
+            "src/a.rs",
+            &A_RS.replace("let x = 1", "let x = 2"),
+        );
+        commit_all(dir.path(), "change f");
+        let out = replay(dir.path(), "HEAD");
+        assert_eq!(out.code, 0, "{}", out.stdout);
+    }
+
+    #[test]
+    fn a_replay_judges_the_named_commit_not_the_head_or_the_index() {
+        let dir = repo("draft");
+        write(dir.path(), "src/a.rs", "fn g() {\n    let y = 1;\n}\n");
+        commit_all(dir.path(), "remove f");
+        let removed = String::from_utf8(
+            Command::new("git")
+                .args(["-C"])
+                .arg(dir.path())
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        write(dir.path(), "src/a.rs", A_RS);
+        commit_all(dir.path(), "put f back");
+        stage(dir.path(), "src/b.rs", "fn unrelated() {}\n");
+        let out = replay(dir.path(), removed.trim());
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert_eq!(
+            replay(dir.path(), "HEAD").code,
+            0,
+            "the commit that put it back"
+        );
+    }
+
+    #[test]
+    fn a_replayed_commit_that_ended_the_spec_is_silent() {
+        let dir = repo("draft");
+        write(dir.path(), "src/a.rs", "fn g() {\n    let y = 1;\n}\n");
+        let ended = std::fs::read_to_string(dir.path().join(SPEC))
+            .unwrap()
+            .replace("status: draft", "status: archived");
+        write(dir.path(), SPEC, &ended);
+        commit_all(dir.path(), "remove f and archive the spec");
+        assert_eq!(replay(dir.path(), "HEAD").code, 0);
+    }
+
+    #[test]
+    fn a_replayed_root_commit_is_clean() {
+        let dir = repo("draft");
+        let out = replay(dir.path(), "HEAD~1");
+        assert_eq!(out.code, 0, "{}", out.stdout);
+    }
+
+    #[test]
+    fn an_unknown_revision_or_an_option_is_not_checked() {
+        let dir = repo("draft");
+        for rev in ["no-such-revision", "--output=x"] {
+            let out = replay(dir.path(), rev);
+            assert_eq!(out.code, 2, "{rev}: {}", out.stdout);
+            assert!(out.stdout.starts_with("NOT CHECKED — "), "{}", out.stdout);
+        }
     }
 
     #[test]
@@ -577,6 +758,7 @@ mod tests {
             &AnchorGateArgs {
                 project: None,
                 staged: false,
+                commit: None,
                 json: false,
             },
             dir.path(),
