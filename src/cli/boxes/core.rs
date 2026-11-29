@@ -165,6 +165,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box new    make a collection, and its box, from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
+    "  codescout box scratch add|list|promote  this session's notes, outside git\n",
     "  codescout box migrate  move the old docs/trackers layout to docs/boxes (codescout box help migrate)\n",
     "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",
     "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
@@ -670,6 +671,18 @@ mod tests {
             ROOT_HELP.contains(super::super::root::ROOT_LEDGER),
             "{ROOT_HELP}"
         );
+    }
+
+    // mutation: drop the scratch line from the root help, or put it in the card.
+    #[test]
+    fn the_root_help_names_the_scratch_verbs_and_the_card_does_not_grow() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = "  codescout box scratch add|list|promote  this session's notes, outside git\n";
+        let root = help_text(dir.path(), None, None).unwrap();
+        assert!(root.contains(line), "{root}");
+        let card = help_text(dir.path(), Some("k"), None).unwrap();
+        assert_eq!(card, CARD, "the help of a box is the card alone");
+        assert!(!card.contains("box scratch"), "{card}");
     }
 
     #[test]

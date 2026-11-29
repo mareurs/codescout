@@ -422,6 +422,18 @@ fn topics_line(topics: &[(String, usize)]) -> String {
 /// whose schema declares `topics` as a list gets a `topics:` line after the footer that sums the
 /// topics of its live entries ([`topics_line`]), and `topics: [{topic, count}]` in `--json`.
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
+    list_in(root, key, args, json, true)
+}
+
+/// [`list`]; `has_check` says whether the box has `codescout box <key> check` to name for the files
+/// that do not parse. Without it (a scratch box) the footer names the files instead.
+pub(super) fn list_in(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    has_check: bool,
+) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let (mut opts, mut notes) = list_args(&args);
     let loaded = load_collection_lenient(root, key)?;
@@ -603,10 +615,16 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         }
         let unparsed = unparsed_only(&loaded);
         if !unparsed.is_empty() {
-            text.push_str(&format!(
-                "{} files do not parse: codescout box {key} check\n",
-                unparsed.len()
-            ));
+            let next = if has_check {
+                format!("codescout box {key} check")
+            } else {
+                let files: Vec<String> = unparsed
+                    .iter()
+                    .map(|f| root.join(f.as_str()).display().to_string())
+                    .collect();
+                format!("{}; fix or remove them", files.join(", "))
+            };
+            text.push_str(&format!("{} files do not parse: {next}\n", unparsed.len()));
         }
         if !loaded.unread.is_empty() {
             let files = if loaded.unread.len() == 1 {

@@ -184,7 +184,7 @@ async fn run_in(
     }
     let done = match verb {
         "add" => scratch.add(&rest, stdin),
-        "list" => read::list(&dir, SCRATCH, &rest, json),
+        "list" => read::list_in(&dir, SCRATCH, &rest, json, false),
         "show" => read::show(&dir, SCRATCH, &rest, json),
         "close" => scratch.close(&rest, stdin),
         "promote" => scratch.promote(&rest, place).await,
@@ -1058,6 +1058,11 @@ mod tests {
         );
     }
 
+    /// Taken by the tests that file through the real `doc` door: `open_ctx` hands the checkout on
+    /// through the process variable `LIBRARIAN_CWD`, so two of them at once can file into each
+    /// other's checkout (bug 2026-11-29-open-ctx-sets-librarian-cwd-on-the-process-so-two-in-process).
+    static DOOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// A ledger `k/k` in the checkout with the entry kinds `kinds`.
     fn ledger(t: &T, kinds: &str) {
         t.checkout.write(
@@ -1071,6 +1076,7 @@ mod tests {
     // mutation: promote without the body, without the last line, or leave the source open.
     #[tokio::test]
     async fn promote_writes_the_full_entry_and_marks_the_source_promoted() {
+        let _door = DOOR.lock().await;
         let t = T::new();
         ledger(&t, "ruling, note");
         t.commit_all();
@@ -1133,6 +1139,7 @@ mod tests {
     // mutation: mark the source promoted before the target answers, or whatever it answers.
     #[tokio::test]
     async fn a_refused_promote_leaves_the_source_byte_identical() {
+        let _door = DOOR.lock().await;
         let t = T::new();
         ledger(&t, "finding");
         t.commit_all();
@@ -1296,6 +1303,34 @@ mod tests {
                 .stdout
                 .contains("add, list, show, close, promote, end"),
             "{unknown:?}"
+        );
+    }
+
+    // mutation: list a scratch box with the hint `codescout box scratch check`, which is no verb.
+    #[tokio::test]
+    async fn list_names_a_file_that_does_not_parse_without_a_check_verb() {
+        let t = T::new();
+        t.add("s-1", "Good").await;
+        std::fs::write(
+            t.dir("s-1")
+                .join(COLLECTION_DIR)
+                .join("2026-11-29-broken.md"),
+            "no frontmatter here\n",
+        )
+        .unwrap();
+        let out = t.call(&session("s-1"), &["list"], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("scratch check"), "{out:?}");
+        let broken = t
+            .dir("s-1")
+            .join(COLLECTION_DIR)
+            .join("2026-11-29-broken.md");
+        assert!(
+            out.stdout.contains(&format!(
+                "1 files do not parse: {}; fix or remove them\n",
+                broken.display()
+            )),
+            "{out:?}"
         );
     }
 }
