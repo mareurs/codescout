@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Researcher Tracker — Design
 
 **Status:** draft
