@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Nav-Tool Eval — Design Spec
 
 **Date:** 2026-05-15
