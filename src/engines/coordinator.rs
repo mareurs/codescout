@@ -72,6 +72,10 @@ pub(crate) struct PostCtx<'a> {
     /// The live box entries anchored at `anchored_path`, in `(box_key, key)` order, looked up
     /// by `call_content` before it took the ledger lock. Empty when there is no path.
     pub anchored: &'a [crate::librarian::lifecycle::anchored::AnchoredEntry],
+    /// The anchors of the spec or plan named by `anchored_path` that changed or are gone, judged
+    /// by `call_content` before it took the ledger lock. `None` when the call names no live
+    /// document, or the document has no drift.
+    pub doc_drift: Option<&'a crate::librarian::lifecycle::anchor::drift::DocDrift>,
 }
 
 /// One engine's contribution to one response.
@@ -275,6 +279,7 @@ mod tests {
             overflowing: false,
             anchored_path: None,
             anchored: &[],
+            doc_drift: None,
         }
     }
 

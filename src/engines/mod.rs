@@ -14,7 +14,7 @@
 //! *"no registered prefix is a prefix of another"*. **That gate is wrong**, and
 //! enumerating the real write sites before writing it is what caught it.
 //!
-//! Production has **eight** ledger writers, not two:
+//! Production has **nine** ledger writers, not two:
 //!
 //! | site | key written | engine |
 //! |---|---|---|
@@ -26,6 +26,7 @@
 //! | `engines::emitters::emit_session_opener` | `project-activation-bootstrap` | `session-opener` |
 //! | `engines::emitters::emit_operator_rules` | `op:OP-N` | `operator-rules` |
 //! | `engines::emitters::emit_anchored_entries` | `anchored:<box>/<collection>/<key>` | `anchored-entries` |
+//! | `engines::emitters::emit_stale_anchors` | `stale-anchors:<doc>\|<target>,<target>…` | `stale-anchors` |
 //!
 //! `session-opener` writes a **bare topic name**, which `guide-sections` also
 //! owns. That overlap is deliberate: keying the opener finer would desync the
@@ -54,10 +55,10 @@
 //! is the honest state for an engine that ships and participates in nothing,
 //! which is where `craft-skills` sits today.
 //!
-//! Four of the five rows carry a wired `emit_post`; the fifth carries
+//! Five of the six rows carry a wired `emit_post`; the sixth carries
 //! `None` and is reached by no phase, which
 //! `registry_order_is_delivery_precedence` pins in both directions —
-//! `take(4).all(|e| e.emit_post.is_some())` and `ENGINES[4].emit_post
+//! `take(5).all(|e| e.emit_post.is_some())` and `ENGINES[5].emit_post
 //! .is_none()`. **Wired is not the same as invoked on every call**, and the
 //! gap is corpus exclusivity rather than the engine's own trigger:
 //! `run_post_in` skips a row whose [`Corpus`] an earlier row already claimed,
@@ -67,7 +68,8 @@
 //! — `session-opener` when its topic is already stamped (the most frequent
 //! decline of the first three), `guide-sections` when the tool names no topic,
 //! `operator-rules` when the tool opted out of `selector_key`,
-//! `anchored-entries` when no unstamped entry is anchored at the call's `path`.
+//! `anchored-entries` when no unstamped entry is anchored at the call's `path`,
+//! `stale-anchors` when the document the call names has no drift it has not shown.
 
 pub mod coordinator;
 pub mod emitters;
@@ -110,6 +112,9 @@ pub enum Corpus {
     /// The live entries of every box under `docs/boxes/<box>/<collection>/`, read from
     /// disk by `lifecycle::anchored::anchored_at`.
     BoxEntries,
+    /// The anchors of the live specs and plans under `docs/superpowers/`, judged from disk by
+    /// `lifecycle::anchor::drift::doc_drift`.
+    DocumentAnchors,
 }
 
 /// How an engine delivers.
@@ -186,6 +191,10 @@ fn owns_anchored_key(key: &str) -> bool {
     key.starts_with("anchored:")
 }
 
+fn owns_stale_anchors_key(key: &str) -> bool {
+    key.starts_with("stale-anchors:")
+}
+
 /// Any key naming a compiled-in guide topic, whole (`<topic>`) or sliced
 /// (`<topic>#<heading>`, `<topic>#<preamble>`, `<topic>#<pointer>`).
 ///
@@ -239,6 +248,15 @@ pub static ENGINES: &[EngineDecl] = &[
         writes_at: &["engines::emitters"],
         owns_key: owns_anchored_key,
         emit_post: Some(crate::engines::emitters::emit_anchored_entries),
+    },
+    EngineDecl {
+        id: "stale-anchors",
+        key: RetrievalKey::Path,
+        corpus: Corpus::DocumentAnchors,
+        mode: Mode::Push,
+        writes_at: &["engines::emitters"],
+        owns_key: owns_stale_anchors_key,
+        emit_post: Some(crate::engines::emitters::emit_stale_anchors),
     },
     EngineDecl {
         id: "craft-skills",
@@ -295,6 +313,8 @@ mod tests {
         // The box corpus lives on disk, not in the binary, so one key in the shape
         // `emit_anchored_entries` stamps stands in for it.
         keys.push("anchored:laws/x".to_string());
+        // The key `emit_stale_anchors` stamps stands in for the stale-anchors corpus.
+        keys.push("stale-anchors:docs/superpowers/specs/s.md|src/a.rs#f".to_string());
         keys
     }
 
@@ -358,6 +378,15 @@ mod tests {
     }
 
     #[test]
+    fn the_stale_anchors_engine_owns_only_its_prefix() {
+        let key = "stale-anchors:docs/superpowers/specs/s.md|src/a.rs#f";
+        let owners: Vec<&str> = owners_of(key).iter().map(|e| e.id).collect();
+        assert_eq!(owners, ["stale-anchors"]);
+        let anchored: Vec<&str> = owners_of("anchored:laws/x").iter().map(|e| e.id).collect();
+        assert!(!anchored.contains(&"stale-anchors"), "got {anchored:?}");
+    }
+
+    #[test]
     fn engine_ids_are_unique() {
         let ids: HashSet<&str> = ENGINES.iter().map(|e| e.id).collect();
         assert_eq!(ids.len(), ENGINES.len(), "duplicate engine id in ENGINES");
@@ -409,19 +438,20 @@ mod tests {
                 "guide-sections",
                 "operator-rules",
                 "anchored-entries",
+                "stale-anchors",
                 "craft-skills"
             ]
         );
         assert!(
-            ENGINES.iter().take(4).all(|e| e.emit_post.is_some()),
-            "the first four engines must be wired, or the post phase has nothing to call"
+            ENGINES.iter().take(5).all(|e| e.emit_post.is_some()),
+            "the first five engines must be wired, or the post phase has nothing to call"
         );
-        // The other half of the same property: `take(4)` is only the right bound
-        // while the 5th row stays unwired. `is_ledger_participant()` reads `mode`
+        // The other half of the same property: `take(5)` is only the right bound
+        // while the 6th row stays unwired. `is_ledger_participant()` reads `mode`
         // alone, so wiring `craft-skills` would red nothing without this.
         assert!(
-            ENGINES[4].emit_post.is_none(),
-            "wiring craft-skills makes take(4) above the wrong bound"
+            ENGINES[5].emit_post.is_none(),
+            "wiring craft-skills makes take(5) above the wrong bound"
         );
         // Ceiling, not an omission: this pins that each row HAS an emitter, never
         // which one. Comparing `fn` pointers is lint-flagged in Rust, so swapping

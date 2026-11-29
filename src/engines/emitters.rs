@@ -37,7 +37,9 @@
 //! and corpus exclusivity belong to [`super::coordinator`].
 
 use super::coordinator::{Emission, Emitted, PostCtx};
+use crate::librarian::lifecycle::anchor::drift::DocDrift;
 use crate::librarian::lifecycle::anchored::AnchoredEntry;
+use crate::librarian::lifecycle::timeline::Reason;
 use crate::tools::guide_emit::{
     guide_block, guide_blocks_for, reminder_opener_block, subagent_opener_block, GuideDeliveryShape,
 };
@@ -241,6 +243,96 @@ pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger)
     })
 }
 
+/// The most bytes one `stale-anchors` block may take, its leading newline included.
+pub(crate) const STALE_BLOCK_MAX: usize = 400;
+
+/// Engine `stale-anchors`. The drift of the live spec or plan the call names
+/// (`PostCtx::doc_drift`, judged by `call_content` before the ledger lock) arrives as one
+/// trailing block, once per ledger and per state of drift, under
+/// `stale-anchors:<doc>|<target>,<target>…` (the targets sorted). A later change of another
+/// anchor of the same document is a new state and shows again. Declines when the call names no
+/// drifted document, or the ledger holds this state. Never sets a hint.
+pub(crate) fn emit_stale_anchors(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
+    let Some(drift) = ctx.doc_drift else {
+        return Emitted::Declined;
+    };
+    if drift.reasons.is_empty() {
+        return Emitted::Declined;
+    }
+    let mut targets: Vec<&str> = drift
+        .reasons
+        .iter()
+        .filter_map(|r| match r {
+            Reason::AnchorChanged { target } | Reason::AnchorGone { target, .. } => {
+                Some(target.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    targets.sort_unstable();
+    let key = format!("stale-anchors:{}|{}", drift.doc, targets.join(","));
+    if ledger.contains(&key) {
+        return Emitted::Declined;
+    }
+    ledger.insert(key);
+    Emitted::Claimed(Emission {
+        hint: None,
+        blocks: vec![crate::tools::guide_emit::trailing_block(stale_block_text(
+            drift,
+        ))],
+        ..Default::default()
+    })
+}
+
+/// The one line of a `stale-anchors` block. A changed target is repaired by `--reaffirm`; a gone
+/// target cannot be re-hashed, so its line names `--anchor`. The list keeps as many items as fit
+/// within [`STALE_BLOCK_MAX`] and counts the rest as `+k more`.
+fn stale_block_text(drift: &DocDrift) -> String {
+    let doc = &drift.doc;
+    let n = drift.reasons.len();
+    let items: Vec<String> = drift
+        .reasons
+        .iter()
+        .filter_map(|r| match r {
+            Reason::AnchorChanged { target } => Some(format!("{target} changed")),
+            Reason::AnchorGone { target, why } => Some(format!("{target} gone ({why})")),
+            _ => None,
+        })
+        .collect();
+    let head = format!(
+        "\n<!-- anchors of {doc}: {n} of {} changed since written: ",
+        drift.total
+    );
+    let repair = if drift
+        .reasons
+        .iter()
+        .any(|r| matches!(r, Reason::AnchorGone { .. }))
+    {
+        "--anchor <targets> (a gone target needs a new one) -->".to_string()
+    } else {
+        "--reaffirm -->".to_string()
+    };
+    let tail = format!(
+        ". Check them against the code before you build on this document; \
+         then codescout anchors {doc} {repair}"
+    );
+    let mut text = String::new();
+    for shown in (0..=items.len()).rev() {
+        let mut list = items[..shown].join("; ");
+        if shown < items.len() {
+            if shown > 0 {
+                list.push_str("; ");
+            }
+            list.push_str(&format!("+{} more", items.len() - shown));
+        }
+        text = format!("{head}{list}{tail}");
+        if text.len() <= STALE_BLOCK_MAX {
+            break;
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +347,7 @@ mod tests {
             overflowing: false,
             anchored_path: None,
             anchored: &[],
+            doc_drift: None,
         }
     }
 
@@ -759,6 +852,175 @@ mod tests {
             emit_anchored_entries(&anchored_ctx(&v, &entries), &mut GuideLedger::default())
         else {
             panic!("an anchored entry must claim");
+        };
+        let mut reply = vec![Content::text("{\n  \"status\": \"ok\"\n}")];
+        reply.extend(e.blocks);
+        assert!(
+            crate::tools::guide_emit::seam_defects(&reply).is_empty(),
+            "{:?}",
+            crate::tools::guide_emit::seam_defects(&reply)
+        );
+    }
+
+    // ---- stale-anchors ----
+
+    const SPEC: &str = "docs/superpowers/specs/s.md";
+
+    fn changed(t: &str) -> Reason {
+        Reason::AnchorChanged {
+            target: t.to_string(),
+        }
+    }
+
+    fn gone(t: &str, why: &str) -> Reason {
+        Reason::AnchorGone {
+            target: t.to_string(),
+            why: why.to_string(),
+        }
+    }
+
+    fn drift(total: usize, reasons: Vec<Reason>) -> DocDrift {
+        DocDrift {
+            doc: SPEC.to_string(),
+            total,
+            reasons,
+        }
+    }
+
+    fn stale_ctx<'a>(value: &'a serde_json::Value, d: &'a DocDrift) -> PostCtx<'a> {
+        let mut c = ctx(value, Some("read_file"));
+        c.doc_drift = Some(d);
+        c
+    }
+
+    /// The one block's text, or a panic naming what came back instead.
+    fn stale_text(e: Emitted) -> String {
+        let Emitted::Claimed(e) = e else {
+            panic!("expected a claim, got Declined");
+        };
+        assert!(
+            e.hint.is_none(),
+            "the stale-anchors engine never sets a hint"
+        );
+        assert_eq!(e.blocks.len(), 1, "one trailing block per answer");
+        e.blocks[0].as_text().map(|t| t.text.clone()).unwrap()
+    }
+
+    #[test]
+    fn a_changed_target_gives_the_reaffirm_line() {
+        let v = json!({});
+        let d = drift(3, vec![changed("src/a.rs#f")]);
+        let text = stale_text(emit_stale_anchors(
+            &stale_ctx(&v, &d),
+            &mut GuideLedger::default(),
+        ));
+        assert_eq!(
+            text,
+            "\n<!-- anchors of docs/superpowers/specs/s.md: 1 of 3 changed since written: \
+             src/a.rs#f changed. Check them against the code before you build on this \
+             document; then codescout anchors docs/superpowers/specs/s.md --reaffirm -->"
+        );
+    }
+
+    #[test]
+    fn a_gone_target_gives_the_anchor_line_with_its_why() {
+        let v = json!({});
+        let d = drift(
+            3,
+            vec![changed("src/a.rs#f"), gone("src/a.rs#g", "no symbol g")],
+        );
+        let text = stale_text(emit_stale_anchors(
+            &stale_ctx(&v, &d),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            text.contains(
+                "2 of 3 changed since written: src/a.rs#f changed; src/a.rs#g gone (no symbol g)."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(
+                "codescout anchors docs/superpowers/specs/s.md --anchor <targets> \
+                 (a gone target needs a new one) -->"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("--reaffirm"), "{text}");
+    }
+
+    #[test]
+    fn no_drift_declines() {
+        let v = json!({});
+        assert!(matches!(
+            emit_stale_anchors(&ctx(&v, Some("read_file")), &mut GuideLedger::default()),
+            Emitted::Declined
+        ));
+    }
+
+    #[test]
+    fn the_same_drift_shows_once_per_ledger() {
+        let v = json!({});
+        let d = drift(3, vec![changed("src/a.rs#f")]);
+        let mut ledger = GuideLedger::default();
+        stale_text(emit_stale_anchors(&stale_ctx(&v, &d), &mut ledger));
+        assert!(ledger.contains("stale-anchors:docs/superpowers/specs/s.md|src/a.rs#f"));
+        assert!(matches!(
+            emit_stale_anchors(&stale_ctx(&v, &d), &mut ledger),
+            Emitted::Declined
+        ));
+    }
+
+    #[test]
+    fn a_new_drift_of_the_same_document_shows_again() {
+        let v = json!({});
+        let first = drift(3, vec![changed("src/a.rs#f")]);
+        let second = drift(3, vec![changed("src/a.rs#g"), changed("src/a.rs#f")]);
+        let mut ledger = GuideLedger::default();
+        stale_text(emit_stale_anchors(&stale_ctx(&v, &first), &mut ledger));
+        stale_text(emit_stale_anchors(&stale_ctx(&v, &second), &mut ledger));
+        assert!(
+            ledger.contains("stale-anchors:docs/superpowers/specs/s.md|src/a.rs#f,src/a.rs#g"),
+            "the key sorts the targets"
+        );
+    }
+
+    #[test]
+    fn twelve_long_targets_fit_in_one_block_of_at_most_400_bytes() {
+        let v = json!({});
+        let reasons = (1..=12)
+            .map(|i| {
+                changed(&format!(
+                    "src/librarian/lifecycle/anchor/some_long_module_name.rs#Type/method_{i}"
+                ))
+            })
+            .collect();
+        let d = drift(12, reasons);
+        let text = stale_text(emit_stale_anchors(
+            &stale_ctx(&v, &d),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            text.len() <= STALE_BLOCK_MAX,
+            "{} bytes: {text}",
+            text.len()
+        );
+        assert!(text.contains("12 of 12 changed since written"), "{text}");
+        assert!(text.contains(" more"), "{text}");
+        assert!(
+            text.contains("method_1 changed"),
+            "the first target is listed: {text}"
+        );
+    }
+
+    #[test]
+    fn the_stale_block_starts_on_its_own_line() {
+        let v = json!({"status": "ok"});
+        let d = drift(1, vec![changed("src/a.rs#f")]);
+        let Emitted::Claimed(e) =
+            emit_stale_anchors(&stale_ctx(&v, &d), &mut GuideLedger::default())
+        else {
+            panic!("a drift must claim");
         };
         let mut reply = vec![Content::text("{\n  \"status\": \"ok\"\n}")];
         reply.extend(e.blocks);

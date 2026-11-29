@@ -2012,6 +2012,7 @@ pub trait Tool: Send + Sync {
                         .is_some(),
                 anchored_path: anchored_path.as_deref(),
                 anchored: &anchored,
+                doc_drift: None,
             };
             let crate::engines::coordinator::Emission {
                 hint,
