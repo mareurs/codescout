@@ -5,6 +5,11 @@ owners: [marius]
 tags: [mcp, prompt-surfaces, channel-caps, redesign]
 related:
   - docs/architecture/mcp-channel-caps.md
+anchors:
+- src/tools/guide.rs#GetGuide sha256:fb603aa86a7c3e23acc79f6fba11291bf756096cd6f962a8488c4f62410e39f2
+- src/tools/core/types.rs#Tool/relevant_guide_topic sha256:5ce2055e048c12460437dcdd1e66c85fb113cccd229464d8328550629e0f4e1d
+- src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
+- src/tools/core/types.rs#ToolContext sha256:948dc959ba3ee147cdc750c10c16b7d9c10a27e64cc0ee7e67af3bcf5dcf7b3c
 ---
 
 # MCP Prompt Channel Redesign
