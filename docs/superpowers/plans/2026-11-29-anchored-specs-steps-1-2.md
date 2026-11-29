@@ -58,18 +58,18 @@ tags:
 #[test]
 fn document_anchors_are_written_on_a_spec_with_no_entry_fields() {
     let doc = "---\nkind: spec\nstatus: draft\ntitle: T\n---\n\n# T\n";
-    let a = Anchor::parse("src/a.rs#f sha256:00").unwrap();
+    let a = Anchor::parse("src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000").unwrap();
     let out = set_document_anchors(doc, &[a]).unwrap();
-    assert!(out.contains("anchors:\n- src/a.rs#f sha256:00\n"));
+    assert!(out.contains("anchors:\n- src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000\n"));
     assert!(out.ends_with("\n# T\n"));
 }
 
 #[test]
 fn document_anchors_add_a_block_to_a_file_with_no_frontmatter() {
     let doc = "# Plain spec\n\nbody\n";
-    let a = Anchor::parse("src/a.rs#f sha256:00").unwrap();
+    let a = Anchor::parse("src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000").unwrap();
     let out = set_document_anchors(doc, &[a]).unwrap();
-    assert_eq!(out, "---\nanchors:\n- src/a.rs#f sha256:00\n---\n\n# Plain spec\n\nbody\n");
+    assert_eq!(out, "---\nanchors:\n- src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000\n---\n\n# Plain spec\n\nbody\n");
 }
 
 #[test]
@@ -91,7 +91,7 @@ Run: `cargo test --lib lifecycle::write::tests::document_anchors -- --nocapture`
 
 - [ ] **Step 3: Implement `set_document_anchors`, and make `set_anchors` = `read_entry_ignoring_anchors(doc)?` + the same shared key edit**
 
-The anchor `Anchor::render()` output is the item text. Use the existing frontmatter serializer through `edit_doc` when frontmatter exists; build the new block by hand only in the no-frontmatter case.
+The anchor `Anchor::render()` output is the item text. Use the existing frontmatter serializer through `edit_doc` when frontmatter exists; build the new block by hand only in the no-frontmatter case, and keep the blank line after the closing `---`: the second test's expected text is exact, because the spec requires the body to stay byte-identical. An anchor hash is 64 hex digits; `Anchor::parse` refuses a shorter one.
 
 - [ ] **Step 4: Run `cargo test --lib lifecycle::write` — all pass, including the existing `set_anchors` tests**
 
@@ -143,7 +143,7 @@ fn liveness_follows_the_status_and_a_missing_status_is_live() {
 
 #[test]
 fn anchors_are_read_and_a_bad_item_is_kept_as_unread() {
-    let d = read_doc_anchors("---\nanchors:\n- src/a.rs#f sha256:00\n- nonsense\n---\n");
+    let d = read_doc_anchors("---\nanchors:\n- src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000\n- nonsense\n---\n");
     assert_eq!(d.anchors.len(), 1);
     assert_eq!(d.unread, vec!["nonsense".to_string()]);
 }
