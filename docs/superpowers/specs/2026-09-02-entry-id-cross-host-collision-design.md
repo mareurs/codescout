@@ -11,6 +11,11 @@ tags:
 - doctor
 - design
 topic: entry id allocation across hosts
+anchors:
+- src/librarian/tools/doctor.rs#scan_entry_defined_twice sha256:6d4f223b944bc7881dafd5f2e9ff16c23d624ec0460d5e5a9263afe589b61b1a
+- src/librarian/tools/doctor.rs#duplicate_definitions sha256:29d5e65ba8c3b4746500b2b5800e272530e2db53d2830b250f7882156f0d44af
+- src/librarian/tools/link_scan/extract.rs#scan_events sha256:68676f505d353a7d38b2adf3b0bbade038c370160c155b251d758718777e7aff
+- src/librarian/tools/link_scan/resolve.rs#resolve sha256:9b534167d79ae1ce559e2aee9ea794c74f3c1ccd02f000fe2f46d5bc672a115c
 ---
 
 # Cross-host entry-id collision — detection first, then a partial guard
