@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Graduate Remaining Experimental Features Design
 
 **Date:** 2026-05-06
