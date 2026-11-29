@@ -1,3 +1,9 @@
+---
+anchors:
+- src/tools/markdown/read_markdown.rs#read_markdown_default_tiers sha256:e46be4a080e29692a3ba782d3553cdc725325f00a00f17b0466cd66826b57bab
+- src/tools/core/types.rs#LINE_SOFT_CAP sha256:927c844f560690513d69d6196aa8b408ac693eb84e779efba7acd0403523c5d0
+---
+
 # Design: Adaptive `read_markdown` Tiers
 
 **Date:** 2026-04-17
