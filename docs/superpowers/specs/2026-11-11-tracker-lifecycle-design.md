@@ -8,6 +8,12 @@ tags:
 - lifecycle
 - librarian
 - design
+anchors:
+- src/librarian/lifecycle/checks.rs#check sha256:b9cdfb64167d351a0d4e52782dd8cb730a9acae60f41dd69b97048c70c0e26de
+- src/librarian/lifecycle/checks.rs#Finding sha256:a8fab6dd497b59d9fbeb01454210005e485b3c88e4c28690e6fa2c53fdd8fa63
+- src/librarian/lifecycle/entry.rs#validate_entry sha256:23e3c56507e18af8c96b7c8c833e0c0391194e41e9ffdde4576b71ffc7e8146d
+- src/librarian/lifecycle/schema.rs#StatusClass sha256:69c55b4b731e6bc34e60350157019811f8ee311ef9d9f771a5b3655eb6134a05
+- src/librarian/lifecycle/log.rs#LogItem sha256:2117113097013ae58e07dbb19a01f0f940025678a3f11c29673a5f63a6fe8884
 ---
 
 # Tracker lifecycle: entries as files, collections as folders, three lifecycle folders (design)
