@@ -3,6 +3,12 @@ id: '353f290fcec8794c'
 kind: spec
 status: draft
 title: 'Box timeline: decisions, supersession and staleness'
+anchors:
+- src/librarian/lifecycle/write.rs#apply_status sha256:5f8ab3f50bce0f87a26fbc0a87769a090c46a4cc1752ebe1715f76166d4670e5
+- src/librarian/lifecycle/relations.rs#BACKWARD_LABELS sha256:9097e26eaf243adf25be665e02e3b97bc28bf1c62529db71e6963a87af80799e
+- src/cli/boxes/write.rs#supersede sha256:59a8aad8c262bc02587465d9f716cc4ce6cf346812335d2c9754029c5f684f86
+- src/librarian/lifecycle/entry.rs#RESERVED sha256:05172cb7a7953db361746182ca2ad2986649e0d9e176b919c103f02f5284e7e7
+- src/librarian/lifecycle/write.rs#set_anchors sha256:8189c1993f2665efcbae011b3fb3ac7eef43b0c99dbb563125b13a598c1af0cc
 ---
 
 # Box timeline: decisions, supersession and staleness
