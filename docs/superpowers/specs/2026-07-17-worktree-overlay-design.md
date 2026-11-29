@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Worktree overlay for the librarian catalog
 
 **Date:** 2026-07-17
