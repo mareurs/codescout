@@ -1,3 +1,12 @@
+---
+anchors:
+- src/tools/job_record.rs#JobRecord sha256:054ea838d0af2700c97d0e5b3ff8a7c0a0ea913901ff7fcefa58619b4a680d17
+- src/tools/job_record.rs#record_path sha256:f730bb00178f51cf95487dadfe8facbb004e8a4e9179d3bdf489605d68a53e91
+- src/tools/job_record.rs#write_record sha256:5a878f58f5d4529d671a1ef88884a8fd04eedf08e815d91b3b0a93647e35878c
+- src/tools/job_record.rs#sweep_stale sha256:86c8e6ff28820777da170f63da887c393369a3312a8154d8a0715ced09599476
+- src/tools/job_record.rs#RECORD_MAX_AGE sha256:3721a05f12f64b0386d87dc701cf6f604f4a1ee772d02f93daa9e783ae330349
+---
+
 # Background-job continuation across harnesses and operating systems
 
 Date: 2026-10-30
