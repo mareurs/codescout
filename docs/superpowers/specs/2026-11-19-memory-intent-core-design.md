@@ -9,6 +9,12 @@ tags:
 - boxes
 - cap-14
 topic: memory intent core
+anchors:
+- src/memory/guarded.rs#guarded_section_write sha256:7de750e22984d3fe4391f7a924a746ac752652a335f28c6fdc81682b68006ffb
+- src/memory/anchors.rs#update_anchors_on_section_write sha256:73d149c1a96c125e70ae7422e89afcbdc9fa1112b217e3393c5c94e924feab07
+- src/memory/intent/topic.rs#apply sha256:817ce4c83d5af166485c26b2e06189d54d729cad37177b5eb7396a5480fa9c03
+- src/memory/intent/boxes.rs#box_add sha256:74905e8dc550d6e1e17adce6703fe5e37559c1e32bb14529cd0e128ba4589ae1
+- src/tools/memory/mod.rs#Memory/is_write sha256:b41bd429ec7165888dc92f9e95c0bce5fa27ce7cc47c6efa09ca9d8963106654
 ---
 
 # Memory by intent: one Rust core that adds, fixes and records state, called by a thin `memory` tool now and by box verbs later (design)
