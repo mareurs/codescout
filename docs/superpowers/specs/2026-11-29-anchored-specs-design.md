@@ -124,11 +124,13 @@ A new step in `scripts/pre-commit-run.sh`, after `key-gate`, labelled "warn when
 
 ### S5 — Read time: one line on a changed or gone document
 
-When a codescout tool call names a live S1 document (`read_file`, `doc` read) and `anchor_reasons` finds a changed or gone anchor, the response carries one block, once per agent per document:
+When a codescout tool call names a live S1 document in its `path` input (`read_file`, an edit tool) and `anchor_list_reasons` finds a changed or gone anchor, the response carries one block, once per agent for each state of drift:
 
-`<!-- anchors of {doc}: {n} of {m} changed since written: {target} changed; {target} gone ({why}). Check them against the code before you build on this document; then codescout anchors {doc} --reaffirm -->`
+`<!-- {n} of {m} anchors changed since written: {target} changed; {target} gone ({why}). Check them against the code before you build on this document; then codescout anchors {doc} --reaffirm -->`
 
-This is where a changed body is accounted for: when someone is about to rely on the document, not when the code moves. The reader checks, amends if needed, and re-hashes once. A fresh document gives nothing (anti-goal 3). It is a sibling emitter of `anchored-entries` on `RetrievalKey::Path`, or the same emitter with a second corpus; the builder chooses.
+The document is named once, in the repair command. When any target is gone, the repair is `--anchor <targets> (a gone target needs a new one)`, because a gone target cannot be re-hashed. A `why` keeps 60 bytes. When the list does not fit, it ends in `+k more`, and the first target is always named. The block starts on its own line and holds at most 400 bytes. A *state of drift* is the set of targets with their kind (changed or gone) and their stored hashes. A new state shows the block again; the same state does not. A call that names the document by `id` (`doc` with `action=read`) names no `path` and carries no block.
+
+This is where a changed body is accounted for: when someone is about to rely on the document, not when the code moves. The reader checks, amends if needed, and re-hashes once. A fresh document gives nothing (anti-goal 3). It is a sibling engine of `anchored-entries` on `RetrievalKey::Path`: the row `stale-anchors` has its own corpus (`Corpus::DocumentAnchors`), because a row whose corpus an earlier row claimed is skipped. Its ledger key is `stale-anchors:{doc}|{state}`.
 
 **Confidence:** high.
 
@@ -178,7 +180,6 @@ Each step ships on its own.
 ## Left to the builder
 
 - The module of `codescout anchors` and of `anchor-gate`, and the exact text of each refusal.
-- Whether S5 is a new emitter or a second corpus of `anchored-entries`.
 - How the gate hashes a target at `HEAD` and in the index (git blobs through the existing scan `git` builder, or a temporary read door).
 - The behaviour on a plan file that holds several specs' worth of anchors (none today).
 
