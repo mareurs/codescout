@@ -9,6 +9,11 @@ tags:
 - grain
 - gate
 topic: prompt-surfaces
+anchors:
+- src/prompts/guide_index.rs#parse_declarations sha256:d116bbc6455ca049b53f6553441616e69e15bfe347e555dbfe12f4b2e8c97df2
+- src/prompts/guide_index.rs#GuideIndex sha256:bf06bda11d3b27dc39b3a823b246d8a6a4f3782f0d564e3713a08352005cc7c4
+- src/tools/core/types.rs#Tool/selector_key sha256:d073d8c6326aa8f8d326c42ef68d508d2073e176655136523d450c9c1cffbba7
+- src/tools/guide_ledger.rs#GuideLedger sha256:9c5b28176745c6333d1f2654bfc1b8691c35a662a261145f6c9caca0644a0cc9
 ---
 
 # get_guide section grain
