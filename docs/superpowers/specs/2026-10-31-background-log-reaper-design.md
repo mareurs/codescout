@@ -1,3 +1,12 @@
+---
+anchors:
+- src/tools/job_record.rs#sweep_logs sha256:e75a3aed3882af05ca6a23f2f2be5795eb0b252a39e02be41f79a306917b51af
+- src/tools/job_record.rs#sweep_loose_logs sha256:269218712cee52f2d3c51effb7e3bf84bed5f6b42642471faef2793dca069c13
+- src/tools/job_record.rs#sweep_stale sha256:86c8e6ff28820777da170f63da887c393369a3312a8154d8a0715ced09599476
+- src/tools/job_record.rs#JobRecord sha256:054ea838d0af2700c97d0e5b3ff8a7c0a0ea913901ff7fcefa58619b4a680d17
+- src/tools/job_record.rs#LOG_MAX_AGE sha256:e3ddc2784b6ceeb26514f1a725b172ff9bf0fccb4bba1e89b177ab89858d3b8d
+---
+
 # Background-command log reaper — design
 
 Date: 2026-10-31
