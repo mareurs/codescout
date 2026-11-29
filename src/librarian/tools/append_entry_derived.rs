@@ -27,16 +27,18 @@ use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::old_row::{ensure_old_row, refresh_old_row_if_present, OldRowFacts};
 use super::write_target::{resolve_many, FieldRole, WriteTarget};
 use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
-use crate::librarian::catalog::augmentation::{self, PendingSection};
-use crate::librarian::catalog::cite_text::{grammar_form_of, with_cites};
-use crate::librarian::catalog::dual_write::{
-    document_label, entry_text, entry_write_failed, without_path, TwinWhat, TwinWrite,
-};
+use crate::librarian::catalog::augmentation;
+use crate::librarian::catalog::cite_text::grammar_form_of;
 use crate::librarian::catalog::{artifact, entry_cite};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::entry_alloc;
+use crate::librarian::text::cites::with_cites;
+use crate::librarian::text::entry_section::{self, PendingSection};
+use crate::librarian::text::twin_write::{
+    document_label, entry_text, entry_write_failed, without_path, TwinWhat, TwinWrite,
+};
 
 /// The caller name the allocation refusals open with (`allocate_entry_id: …`): the usage log reads
 /// it to classify a ledger that declares no prefix (`usage::db`).
@@ -120,8 +122,8 @@ pub(crate) fn resolve_cite(
             dst_ref: super::doc_ref::old_id_for(ctx, project, &doc.rel_path)?,
             form: index_form(fresh, &doc.rel_path, doc.key.as_deref())?,
         }),
-        [] => Err(augmentation::cite_did_not_resolve(raw)),
-        many => Err(augmentation::cite_is_ambiguous(raw, many.len())),
+        [] => Err(entry_section::cite_did_not_resolve(raw)),
+        many => Err(entry_section::cite_is_ambiguous(raw, many.len())),
     }
 }
 
@@ -277,7 +279,7 @@ fn append_prose(
         out["cites"] = json!(forms);
     }
     if section_written {
-        if let Some(note) = augmentation::ledger_key_note(
+        if let Some(note) = entry_section::ledger_key_note(
             &crate::util::fs::to_forward_slash(&target.abs_path),
             &token,
         ) {

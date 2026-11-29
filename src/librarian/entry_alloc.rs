@@ -13,11 +13,11 @@
 
 use anyhow::Result;
 
-use crate::librarian::catalog::augmentation::{
+use crate::librarian::text::entry_section::{
     body_claimed_indices, body_entry_heading_level, declared_prefixes_from_frontmatter,
     refuse_undeclared_prefix, PendingSection,
 };
-use crate::librarian::catalog::dual_write::{find_unrecorded_section, frontmatter_mark};
+use crate::librarian::text::twin_write::{find_unrecorded_section, frontmatter_mark};
 use crate::librarian::tools::LibrarianRecoverableError;
 
 /// One past the largest of `maxima` that are present, and at least 1: the next id under a prefix

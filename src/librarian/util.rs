@@ -71,7 +71,7 @@ pub(crate) fn refuse_write_through_symlink(path: &std::path::Path) -> anyhow::Re
     if !meta.file_type().is_symlink() {
         return Ok(());
     }
-    let label = crate::librarian::catalog::dual_write::document_label(path);
+    let label = crate::librarian::text::twin_write::document_label(path);
     Err(
         crate::librarian::tools::LibrarianRecoverableError::with_hint(
             // The document by its label, and not where the link points: a link target is an
@@ -417,7 +417,7 @@ pub(crate) fn refuse_path_outside_root(
             crate::librarian::tools::LibrarianRecoverableError::with_hint(
                 format!(
                     "refusing to {verb} {}: it resolves outside the repository root",
-                    crate::librarian::catalog::dual_write::document_label(path)
+                    crate::librarian::text::twin_write::document_label(path)
                 ),
                 "Nothing was changed. The path passes through a symbolic link, or a `..` that \
                  could not be resolved, that leaves the repository root. Use a path that stays \

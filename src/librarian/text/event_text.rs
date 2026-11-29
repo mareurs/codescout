@@ -539,7 +539,7 @@ pub(crate) fn shared_document_refusal(doc: &str) -> Option<SharedReason> {
     // a bug file and a box entry name tokens too, so only `kind: tracker` counts.
     let holds_entries = fm.as_ref().and_then(|fm| fm.kind.as_deref()) == Some("tracker")
         && crate::librarian::tools::link_scan::extract::entry_sections(doc).len() >= 2;
-    if !crate::librarian::catalog::augmentation::raw_declared_prefixes(fm.as_ref()).is_empty()
+    if !crate::librarian::text::entry_section::raw_declared_prefixes(fm.as_ref()).is_empty()
         || declares_augmentation
         || holds_entries
     {

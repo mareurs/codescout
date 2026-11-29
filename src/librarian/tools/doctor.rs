@@ -4007,7 +4007,7 @@ fn entry_indegree_over(
 /// nest with no new data. A genuine cross-host merge does not produce this
 /// shape — both clones allocate from the ledger's existing entries and so land
 /// at the SAME heading level (`body_entry_heading_level`,
-/// `src/librarian/catalog/augmentation.rs` — the mode of the existing
+/// `src/librarian/text/entry_section.rs` — the mode of the existing
 /// `PREFIX-N` heading levels, cited by symbol name rather than line: the prior
 /// citation, `append_entry.rs:203`, was displaced by the same commit that wrote
 /// it, and named the wrong site even before that shifted; cited by symbol
@@ -4063,7 +4063,7 @@ fn duplicate_definitions(text: &str, prefixes: &[String]) -> Vec<(String, Vec<u3
 /// `## PREFIX-N` headings only, so a ledger whose body carries an index TABLE and no
 /// headings produced no `EntrySection` and a duplicated id there was invisible —
 /// `docs/issues/2026-09-24-residual-params-ledger-cross-host-high-water.md`. The
-/// surface is the same one `body_claimed_indices` (`catalog/augmentation.rs`) counts
+/// surface is the same one `body_claimed_indices` (`text/entry_section.rs`) counts
 /// toward allocation: the leading cell of a table row, optionally wrapped in
 /// backticks, bold or link brackets.
 ///
@@ -4254,7 +4254,7 @@ fn scan_entry_prefix_declared_twice(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    use crate::librarian::catalog::augmentation::{claimed_prefixes, SHARED_ENTRY_PREFIXES};
+    use crate::librarian::text::entry_section::{claimed_prefixes, SHARED_ENTRY_PREFIXES};
 
     let rows = scope.documents(
         conn,
@@ -5000,7 +5000,7 @@ fn scan_cited_prefix_with_no_definer(
             .ok()
             .and_then(|(fm, _)| fm);
         for (prefix, authority) in
-            crate::librarian::catalog::augmentation::declared_external_prefixes(fm.as_ref())
+            crate::librarian::text::entry_section::declared_external_prefixes(fm.as_ref())
         {
             external
                 .entry(prefix)
@@ -19984,7 +19984,7 @@ root = "work/elsewhere/ghost"
     /// however close their lines are, so the filter added for the test above must
     /// not swallow this — the shape a real cross-host merge actually produces,
     /// since both clones allocate from the ledger's existing heading level
-    /// (`body_entry_heading_level`, `src/librarian/catalog/augmentation.rs`).
+    /// (`body_entry_heading_level`, `src/librarian/text/entry_section.rs`).
     ///
     /// LOAD-BEARING, AND WEAKER THAN IT LOOKS — annotated so nobody credits it with
     /// coverage it does not provide. The fixture is three headings: `##` at line 3, a

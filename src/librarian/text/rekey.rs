@@ -16,7 +16,7 @@
 //! Citations of the ledger's entries in OTHER documents are not this module's to rewrite: the tool
 //! refuses while one exists.
 
-use crate::librarian::catalog::augmentation;
+use crate::librarian::text::entry_section;
 use crate::librarian::tools::LibrarianRecoverableError;
 use anyhow::Result;
 use regex::Regex;
@@ -238,12 +238,12 @@ pub(crate) fn rekey_ledger_text(
     // A target the ledger already declares would name a prefix twice and merge two counters into
     // one. Refused in a preview as in an apply, before anything is computed.
     if let Some(fm) = frontmatter.as_ref() {
-        let declares_target = augmentation::raw_declared_prefixes(Some(fm))
+        let declares_target = entry_section::raw_declared_prefixes(Some(fm))
             .iter()
             .any(|p| p == to_prefix)
             || fm
                 .extra
-                .contains_key(&augmentation::entry_high_water_key(to_prefix));
+                .contains_key(&entry_section::entry_high_water_key(to_prefix));
         if declares_target {
             return Err(LibrarianRecoverableError::with_hint(
                 format!("rekey_prefix: `{shown}` already declares `{to_prefix}`"),
@@ -422,8 +422,8 @@ fn rekey_frontmatter(doc: &str, from: &str, to: &str) -> (String, usize) {
     else {
         return (doc.to_string(), 0);
     };
-    let hw_from = format!("{}:", augmentation::entry_high_water_key(from));
-    let hw_to = format!("{}:", augmentation::entry_high_water_key(to));
+    let hw_from = format!("{}:", entry_section::entry_high_water_key(from));
+    let hw_to = format!("{}:", entry_section::entry_high_water_key(to));
     let mut out = String::with_capacity(doc.len());
     out.push_str(&doc[..doc.len() - rest.len()]);
     let mut changed = 0;

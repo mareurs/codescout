@@ -1,5 +1,5 @@
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::rekey::{self, RekeyMode, RekeyReport};
+use crate::librarian::text::rekey::{self, RekeyMode, RekeyReport};
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};

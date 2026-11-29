@@ -9,8 +9,8 @@
 //! augmented, or merged entry-by-entry (renumbering id collisions, flagging
 //! near-dup content) when both sides share an `entry_collection`.
 
-use crate::librarian::catalog::augmentation::next_index;
 use crate::librarian::catalog::Catalog;
+use crate::librarian::text::entry_section::next_index;
 use crate::librarian::tools::LibrarianRecoverableError;
 use anyhow::Result;
 use rusqlite::params;
@@ -572,8 +572,8 @@ fn refuse_renumber_of_markdown_defined(
         )?))
     };
     let from_path = abs_path_of(from_id)?;
-    let from_label = crate::librarian::catalog::dual_write::document_label(&from_path);
-    let into_label = crate::librarian::catalog::dual_write::document_label(&abs_path_of(into_id)?);
+    let from_label = crate::librarian::text::twin_write::document_label(&from_path);
+    let into_label = crate::librarian::text::twin_write::document_label(&abs_path_of(into_id)?);
     // Two rows can wear one label (one file name in two folders): tell them apart by role.
     let (from_name, into_name) = if from_label == into_label {
         (

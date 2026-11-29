@@ -15,7 +15,7 @@
 
 use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
 use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::cite_text::{another_repository_refusal, chosen_rows_under};
+use crate::librarian::catalog::cite_text::chosen_rows_under;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::diff::{scope_of, Scope};
@@ -26,6 +26,7 @@ use crate::librarian::identity::key::Key;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::identity::repo_name::{is_hex16, RepoName};
 use crate::librarian::ids::artifact_id_from_abs;
+use crate::librarian::text::cites::another_repository_refusal;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeMap;

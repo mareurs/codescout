@@ -587,11 +587,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
     let mut fields = Vec::new();
     let claims = |extra: &std::collections::BTreeMap<String, Value>| {
-        crate::librarian::catalog::augmentation::claimed_prefixes(extra)
+        crate::librarian::text::entry_section::claimed_prefixes(extra)
             .iter()
             .any(|p| {
-                !crate::librarian::catalog::augmentation::SHARED_ENTRY_PREFIXES
-                    .contains(&p.as_str())
+                !crate::librarian::text::entry_section::SHARED_ENTRY_PREFIXES.contains(&p.as_str())
             })
     };
     if a.patch.extra.as_ref().is_some_and(claims) {
@@ -827,7 +826,7 @@ fn refuse_taken_prefixes_of(
     let Some(probe) = probe else {
         return Ok(());
     };
-    let prefixes = crate::librarian::catalog::augmentation::claimed_prefixes(extra);
+    let prefixes = crate::librarian::text::entry_section::claimed_prefixes(extra);
     crate::librarian::catalog::augmentation::refuse_taken_prefixes_shown(
         &probe.cat.conn,
         full,
@@ -1183,16 +1182,16 @@ pub(crate) fn refuse_field_write(
 /// can put the file back ([`TwinWrite::undo`]). Every refusal names the document by `rel_path`,
 /// never by its absolute path.
 ///
-/// [`TwinWrite::undo`]: crate::librarian::catalog::dual_write::TwinWrite::undo
+/// [`TwinWrite::undo`]: crate::librarian::text::twin_write::TwinWrite::undo
 pub(crate) fn write_field_to_file(
     ctx: &ToolContext,
     abs_path: &std::path::Path,
     rel_path: &str,
     field: &str,
     value: &Value,
-) -> Result<Option<crate::librarian::catalog::dual_write::TwinWrite>> {
-    use crate::librarian::catalog::dual_write::{without_path, TwinWrite};
+) -> Result<Option<crate::librarian::text::twin_write::TwinWrite>> {
     use crate::librarian::read_door::{ReadDoor, ReadError};
+    use crate::librarian::text::twin_write::{without_path, TwinWrite};
     use crate::librarian::tools::LibrarianRecoverableError;
 
     refuse_field_write(ctx, abs_path, rel_path, field)?;
@@ -1400,7 +1399,7 @@ mod tests {
         let ctx = mk_ctx(root.clone());
         let path = root.join(REL);
         let status = |to: &str| Value::String(to.to_string());
-        let msg = |r: Result<Option<crate::librarian::catalog::dual_write::TwinWrite>>| {
+        let msg = |r: Result<Option<crate::librarian::text::twin_write::TwinWrite>>| {
             format!("{:#}", r.err().expect("refused"))
         };
 

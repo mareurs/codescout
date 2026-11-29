@@ -4,9 +4,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::dual_write::TwinWhat;
 use crate::librarian::catalog::{event_edges, events, sources};
 use crate::librarian::text::event_text::{EventSource, EventText};
+use crate::librarian::text::twin_write::TwinWhat;
 
 fn any_value_schema(_g: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({})
@@ -581,7 +581,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 pub(crate) mod tests {
     use super::*;
     #[cfg(unix)]
-    use crate::librarian::catalog::dual_write::TwinWrite;
+    use crate::librarian::text::twin_write::TwinWrite;
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
     use tempfile::TempDir;
 

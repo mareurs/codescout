@@ -646,7 +646,7 @@ pub(super) async fn write_new(
     // One owner per prefix per repository. Checked before anything is written, so a refusal
     // leaves no second owner on disk for the next reindex to catalog. The owners are read from the
     // checkout's index, so a file the catalog has no row for still owns its prefix.
-    let prefixes = crate::librarian::catalog::augmentation::claimed_prefixes(art.extra);
+    let prefixes = crate::librarian::text::entry_section::claimed_prefixes(art.extra);
     refuse_taken_prefixes_in_index(project, &full, &prefixes).await?;
     reject_body_leading_frontmatter(art.body_for_checks)?;
     // The project's own write-time requirements (`.codescout/requirements.toml`). Checked here, with the
@@ -880,8 +880,8 @@ pub(super) async fn refuse_taken_prefixes_in_index(
     declaring: &std::path::Path,
     prefixes: &[String],
 ) -> Result<()> {
-    use crate::librarian::catalog::augmentation;
-    if !augmentation::claims_an_owned_prefix(prefixes) {
+    use crate::librarian::text::entry_section;
+    if !entry_section::claims_an_owned_prefix(prefixes) {
         return Ok(());
     }
     let git_root = project.git_root.clone();
@@ -892,8 +892,8 @@ pub(super) async fn refuse_taken_prefixes_in_index(
             .collect::<Vec<_>>())
     })
     .await?;
-    let owners = augmentation::prefix_owners_among(paths, &project.git_root)?;
-    augmentation::refuse_taken_prefixes_among(&owners, declaring, prefixes, &|owner| {
+    let owners = entry_section::prefix_owners_among(paths, &project.git_root)?;
+    entry_section::refuse_taken_prefixes_among(&owners, declaring, prefixes, &|owner| {
         super::update::shown_below(&project.git_root, owner)
     })
 }

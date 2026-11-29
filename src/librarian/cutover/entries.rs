@@ -11,16 +11,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use crate::librarian::catalog::augmentation::{
-    body_entry_heading_level, entry_high_water_key, render_pending_section, AugmentationRow,
-    PendingSection,
-};
-use crate::librarian::catalog::dual_write::frontmatter_mark;
+use crate::librarian::catalog::augmentation::AugmentationRow;
 use crate::librarian::cutover::plan::{Class, Item, RewriteAdded, Status};
 use crate::librarian::frontmatter;
 use crate::librarian::preview::headings;
+use crate::librarian::text::entry_section::{
+    body_entry_heading_level, entry_high_water_key, render_pending_section, PendingSection,
+};
 use crate::librarian::text::event_text::{fence_for, one_line, EVENTS_HEADING};
 use crate::librarian::text::link_text::RELATIONS_HEADING;
+use crate::librarian::text::twin_write::frontmatter_mark;
 use crate::librarian::tools::link_scan::extract::entry_sections;
 
 /// The info string of the fenced block that holds an entry's params.
@@ -686,8 +686,8 @@ pub fn other_params(rel_path: &str, row: &AugmentationRow) -> Option<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::dual_write::frontmatter_mark;
     use crate::librarian::cutover::plan::{Class, Status};
+    use crate::librarian::text::twin_write::frontmatter_mark;
 
     fn row(params: &str, collection: Option<&str>) -> AugmentationRow {
         AugmentationRow {

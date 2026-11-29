@@ -6,12 +6,11 @@
 //! refuses a cite the grammar cannot name, so a cite is never written to the catalog while its
 //! text twin is missing or wrong.
 
-use crate::librarian::catalog::augmentation::PendingSection;
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::derived::diff::{scope_of, Scope};
 use crate::librarian::identity::gate::{check_tree, GateProblem};
 use crate::librarian::identity::grammar::{parse_target, Reference};
-use crate::librarian::identity::key::{key_of, Key, KeyError};
+use crate::librarian::identity::key::{key_of, KeyError};
 use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::librarian::tools::LibrarianRecoverableError;
@@ -20,9 +19,6 @@ use anyhow::Result;
 use rusqlite::OptionalExtension;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// The label of the line that holds an entry's citations.
-pub(crate) const CITES_LABEL: &str = "**Cites:**";
 
 /// The grammar text of a resolved cite: `[[key]]` for a document, `[[key:TOKEN]]` for an entry of
 /// one, each prefixed `repo/` when the target lies in another repository.
@@ -153,15 +149,6 @@ pub(crate) fn grammar_form_of(
         })),
     }
 }
-/// The refusal of `[[qualifier/key]]` where `qualifier` is not this repository's name: across
-/// repositories a citation is report-only. The derived resolver (`doc_ref::resolve_for_read`)
-/// refuses with this text.
-pub(crate) fn another_repository_refusal(qualifier: &RepoName, key: &Key) -> anyhow::Error {
-    neutral_refusal(format!(
-        "`[[{qualifier}/{key}]]` names another repository; across repositories a citation is \
-         report-only, so only a key of this repository can address a document here"
-    ))
-}
 
 /// The old catalog's rows under `root` ([`rows_under`]), one per repository-relative path: where
 /// a path has several rows (a `//` spelling beside the plain one) the plain spelling is chosen,
@@ -200,12 +187,6 @@ fn unreadable_text(e: anyhow::Error, root: &Path) -> String {
     format!("{e:#}")
         .replace(&format!("{root}/"), "")
         .replace(&root, "the repository")
-}
-
-/// A refusal that is not about a cite: the same recoverable, input-driven error as [`refused`],
-/// without its "cite refused:" lead, for a caller that is not a cite.
-fn neutral_refusal(message: String) -> anyhow::Error {
-    LibrarianRecoverableError::new(message)
 }
 
 fn file_name_of(abs_path: &str) -> String {
@@ -334,35 +315,6 @@ fn invalid_rel(e: &KeyError) -> &str {
     match e {
         KeyError::NotMarkdown(path) => path,
         KeyError::NonCanonical { rel_path, .. } | KeyError::HexShaped { rel_path, .. } => rel_path,
-    }
-}
-
-/// The one line that holds an entry's citations: `**Cites:** [[a]], [[b:F-3]]`, in input order,
-/// an exact repeat dropped. No forms give an empty string: a label with nothing after it is not a
-/// citation line.
-pub(crate) fn cites_line(forms: &[String]) -> String {
-    let mut seen = std::collections::HashSet::new();
-    let kept: Vec<&str> = forms
-        .iter()
-        .map(String::as_str)
-        .filter(|form| seen.insert(*form))
-        .collect();
-    if kept.is_empty() {
-        String::new()
-    } else {
-        format!("{CITES_LABEL} {}", kept.join(", "))
-    }
-}
-
-/// `section` with its citations as one labelled line at the end of its body, after a blank line;
-/// a plain clone when there are none.
-pub(crate) fn with_cites(section: &PendingSection, forms: &[String]) -> PendingSection {
-    if forms.is_empty() {
-        return section.clone();
-    }
-    PendingSection {
-        body: format!("{}\n\n{}", section.body.trim_end(), cites_line(forms)),
-        ..section.clone()
     }
 }
 
@@ -790,35 +742,6 @@ mod tests {
         assert!(out_of_worktree.contains("repo.toml"), "{out_of_worktree}");
     }
 
-    #[test]
-    fn cites_line_of_nothing_is_empty() {
-        assert_eq!(cites_line(&[]), "");
-    }
-
-    #[test]
-    fn cites_line_keeps_order_and_drops_repeats() {
-        assert_eq!(
-            cites_line(&["[[b]]".into(), "[[a:F-1]]".into(), "[[b]]".into()]),
-            "**Cites:** [[b]], [[a:F-1]]"
-        );
-    }
-
-    #[test]
-    fn with_cites_appends_one_labelled_line() {
-        let section = PendingSection {
-            title: "t".into(),
-            body: "x\n".into(),
-            anchor_heading: "## Template".into(),
-            index_row: None,
-        };
-        let with = with_cites(&section, &["[[a]]".into()]);
-        assert_eq!(with.body, "x\n\n**Cites:** [[a]]");
-        assert_eq!(
-            (with.title.as_str(), with.anchor_heading.as_str()),
-            ("t", "## Template")
-        );
-        assert_eq!(with_cites(&section, &[]).body, "x\n");
-    }
     /// The reference a citation text such as `[[plan]]` names.
     fn reference(text: &str) -> Reference {
         parse_target(text.trim_start_matches("[[").trim_end_matches("]]"))

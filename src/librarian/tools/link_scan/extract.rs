@@ -1619,7 +1619,7 @@ gamma
     /// (`.superpowers/sdd/2026-08-20-statement-validity-layers-1-2/task-1-re-review.md`,
     /// Deferred minor 2). This test is that missing pin, modelled on
     /// `both_entry_prefix_readers_agree_on_every_yaml_form`
-    /// (`src/librarian/catalog/augmentation.rs`) — same idea, two independent readers
+    /// (`src/librarian/text/entry_section.rs`) — same idea, two independent readers
     /// of one property, checked against real inputs rather than trusted by a comment.
     ///
     /// Walking the live corpus, rather than a frozen fixture copy, is deliberate: a

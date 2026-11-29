@@ -350,7 +350,7 @@ looked, the hint is a guess wearing an instruction's clothes. Same family as Ant
 — a hint that does not depend on the actual result is not guidance, it is decoration.
 
 See `U-40` in `docs/trackers/codescout-usage-frictions.md`, and
-`body_entry_heading_level` in `src/librarian/catalog/augmentation.rs`.
+`body_entry_heading_level` in `src/librarian/text/entry_section.rs`.
 
 ---
 ## How Claude Code Processes Tool Output

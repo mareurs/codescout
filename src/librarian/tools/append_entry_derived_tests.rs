@@ -231,7 +231,7 @@ async fn a_derived_append_writes_section_index_row_and_mark_in_one_file_write() 
     let text = read(&root.join(LEDGER));
     let today = chrono::Utc::now().format("%Y-%m-%d");
     assert_eq!(
-        crate::librarian::catalog::dual_write::frontmatter_mark(&text, "F"),
+        crate::librarian::text::twin_write::frontmatter_mark(&text, "F"),
         Some(1),
         "{text}"
     );

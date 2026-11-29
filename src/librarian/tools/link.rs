@@ -3,9 +3,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::dual_write::{TwinWhat, TwinWrite};
 use crate::librarian::catalog::links;
 use crate::librarian::text::link_text::{is_superseding, splice_relation};
+use crate::librarian::text::twin_write::{TwinWhat, TwinWrite};
 
 #[derive(Deserialize)]
 pub(super) struct Args {
@@ -88,7 +88,7 @@ pub(super) fn lower_error(
     label: &str,
     lead: String,
 ) -> anyhow::Error {
-    use crate::librarian::catalog::dual_write::without_path;
+    use crate::librarian::text::twin_write::without_path;
     match e.downcast_ref::<LibrarianRecoverableError>() {
         Some(lower) => anyhow::Error::new(LibrarianRecoverableError {
             message: format!("{lead}: {}", without_path(&lower.message, path, label)),
@@ -111,7 +111,7 @@ pub(super) fn note_destination_change(e: anyhow::Error, dst_label: &str) -> anyh
          row still says the old status). Repeat the call after fixing the cause: the status \
          write is idempotent."
     );
-    crate::librarian::catalog::dual_write::with_sentence(e, &sentence)
+    crate::librarian::text::twin_write::with_sentence(e, &sentence)
 }
 
 /// The `artifact_link` row of a link of `rel` from `src_id` to `dst_id`: any spelling the label

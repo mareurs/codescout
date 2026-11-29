@@ -17,6 +17,146 @@ const MOVED: &[(&str, &str)] = &[
     ),
     ("fn splice_relation", "src/librarian/text/link_text.rs"),
     ("fn label_for_rel", "src/librarian/text/link_text.rs"),
+    // `augmentation.rs`: the entry-section text.
+    (
+        "struct PendingSection",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "struct PendingIndexRow",
+        "src/librarian/text/entry_section.rs",
+    ),
+    ("enum RowAnchor", "src/librarian/text/entry_section.rs"),
+    (
+        "fn splice_pending_section",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn render_pending_section",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn body_entry_heading_level",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn body_claimed_indices",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn entry_high_water_key",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "const ENTRY_HIGH_WATER_PREFIX",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "const ENTRY_PREFIX_KEY",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "const EXTERNAL_PREFIX_KEY",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "const SHARED_ENTRY_PREFIXES",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn raw_declared_prefixes",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn declared_prefixes_from_frontmatter",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn declared_external_prefixes",
+        "src/librarian/text/entry_section.rs",
+    ),
+    ("fn claimed_prefixes", "src/librarian/text/entry_section.rs"),
+    ("fn ledger_key_note", "src/librarian/text/entry_section.rs"),
+    ("fn next_index", "src/librarian/text/entry_section.rs"),
+    // Items the brief's list did not name, and the move rule moves: no database type in the
+    // signature, and live code outside `catalog/` and `cutover/` calls them (or a moved item does).
+    (
+        "fn refuse_undeclared_prefix",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn declared_snapshot_anchor",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "const SNAPSHOT_ANCHOR_KEY",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn snapshot_block_range",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn snapshot_block_last_line",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn cite_did_not_resolve",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn cite_is_ambiguous",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn prefix_owners_among",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn claims_an_owned_prefix",
+        "src/librarian/text/entry_section.rs",
+    ),
+    (
+        "fn refuse_taken_prefixes_among",
+        "src/librarian/text/entry_section.rs",
+    ),
+    // `dual_write.rs`: the twin-write text.
+    ("struct TwinWrite", "src/librarian/text/twin_write.rs"),
+    ("struct TwinWhat", "src/librarian/text/twin_write.rs"),
+    ("fn document_label", "src/librarian/text/twin_write.rs"),
+    ("fn without_path", "src/librarian/text/twin_write.rs"),
+    ("fn with_sentence", "src/librarian/text/twin_write.rs"),
+    ("fn frontmatter_mark", "src/librarian/text/twin_write.rs"),
+    (
+        "fn find_unrecorded_section",
+        "src/librarian/text/twin_write.rs",
+    ),
+    ("fn entry_text", "src/librarian/text/twin_write.rs"),
+    ("fn entry_write_failed", "src/librarian/text/twin_write.rs"),
+    // `TwinWrite::undo` calls these, so they move with it.
+    ("enum SectionRollback", "src/librarian/text/twin_write.rs"),
+    (
+        "fn restore_section_after_failed_commit",
+        "src/librarian/text/twin_write.rs",
+    ),
+    (
+        "fn twin_rollback_sentence",
+        "src/librarian/text/twin_write.rs",
+    ),
+    // `cite_text.rs`: the cite text.
+    ("const CITES_LABEL", "src/librarian/text/cites.rs"),
+    ("fn cites_line", "src/librarian/text/cites.rs"),
+    ("fn with_cites", "src/librarian/text/cites.rs"),
+    (
+        "fn another_repository_refusal",
+        "src/librarian/text/cites.rs",
+    ),
+    // `rekey.rs`, moved whole.
+    ("enum RekeyMode", "src/librarian/text/rekey.rs"),
+    ("struct RekeyReport", "src/librarian/text/rekey.rs"),
+    ("fn retarget_token", "src/librarian/text/rekey.rs"),
+    ("fn rekey_ledger_text", "src/librarian/text/rekey.rs"),
+    ("fn rekey_sidecar", "src/librarian/text/rekey.rs"),
 ];
 
 fn repo_root() -> PathBuf {
@@ -85,6 +225,38 @@ fn moved_items_are_defined_outside_the_catalog_directory() {
                 if count != 1 {
                     failures.push(format!(
                         "`{kind_and_name}`: {destination} holds {count} definition lines, expected 1"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `src/librarian/text/` is the text half: it holds no database and does not reach back into
+/// `catalog/`. The words `rusqlite`, `librarian::catalog` and `super::Catalog` in a file below it
+/// would bring that dependency back.
+#[test]
+fn the_text_module_imports_nothing_from_the_catalog() {
+    let root = repo_root();
+    let mut text_files = Vec::new();
+    rust_files_below(&root.join("src/librarian/text"), &mut text_files);
+    assert!(
+        !text_files.is_empty(),
+        "no `.rs` file found under src/librarian/text/: the guard would pass for nothing"
+    );
+
+    let mut failures = Vec::new();
+    for file in &text_files {
+        let text = std::fs::read_to_string(file).expect("a text file reads");
+        for (number, line) in text.lines().enumerate() {
+            for word in ["rusqlite", "librarian::catalog", "super::Catalog"] {
+                if line.contains(word) {
+                    failures.push(format!(
+                        "{}:{}: `{word}` in `{}`",
+                        file.strip_prefix(&root).unwrap_or(file).display(),
+                        number + 1,
+                        line.trim()
                     ));
                 }
             }

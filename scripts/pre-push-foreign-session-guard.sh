@@ -408,7 +408,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     #
     # THE TEST: for a merge M with parents P1, P2 and base=merge-base(P1,P2), if a
     # ledger's `entry_high_water_<PREFIX>` (a plain committed frontmatter scalar --
-    # `src/librarian/catalog/augmentation.rs`'s `ENTRY_HIGH_WATER_PREFIX`, no catalog
+    # `src/librarian/text/entry_section.rs`'s `ENTRY_HIGH_WATER_PREFIX`, no catalog
     # access needed) advanced past base on BOTH sides, a collision in the resulting
     # id range is mathematically guaranteed -- two hosts each allocated from the same
     # base mark before either saw the other's commit. A targeted `git grep` for each

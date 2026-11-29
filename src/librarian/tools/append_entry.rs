@@ -1,5 +1,5 @@
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::augmentation;
+use crate::librarian::text::entry_section;
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -115,9 +115,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `index_row` alone got `Ok` with no row and no error — a silent drop.
     let index_row = match (&a.index_row, &a.index_after_line) {
         (None, None) => None,
-        (Some(row), Some(after)) => Some(augmentation::PendingIndexRow {
+        (Some(row), Some(after)) => Some(entry_section::PendingIndexRow {
             row: row.clone(),
-            after_line: augmentation::RowAnchor::Explicit(after.clone()),
+            after_line: entry_section::RowAnchor::Explicit(after.clone()),
         }),
         // A row with no per-call anchor defers to the ARTIFACT's own `snapshot_anchor`
         // frontmatter declaration, resolved in `splice_pending_section` against the
@@ -131,9 +131,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // remaining option was a second call — the capture window
         // `docs/issues/archive/2026-09-02-append-entry-two-call-protocol-manufactures-a-capture-window.md`
         // names. `index_after_line` stays available and still wins when passed.
-        (Some(row), None) => Some(augmentation::PendingIndexRow {
+        (Some(row), None) => Some(entry_section::PendingIndexRow {
             row: row.clone(),
-            after_line: augmentation::RowAnchor::Declared,
+            after_line: entry_section::RowAnchor::Declared,
         }),
         // The reverse half stays refused, and is NOT symmetric with the arm above:
         // an anchor with no row names a placement for nothing, and no artifact-level
@@ -170,7 +170,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ));
         }
         (None, None, None) => None,
-        (Some(title), Some(body), Some(anchor)) => Some(augmentation::PendingSection {
+        (Some(title), Some(body), Some(anchor)) => Some(entry_section::PendingSection {
             title: title.clone(),
             body: body.clone(),
             anchor_heading: anchor.clone(),
@@ -907,8 +907,8 @@ mod tests {
 /// must be one `call` accepts. Spec: docs/superpowers/specs/2026-09-27-taxonomy-append-recipes-test-design.md.
 #[cfg(test)]
 mod taxonomy_recipes {
-    use crate::librarian::catalog::augmentation::declared_prefixes_from_frontmatter;
     use crate::librarian::frontmatter::{self, Frontmatter};
+    use crate::librarian::text::entry_section::declared_prefixes_from_frontmatter;
     use crate::librarian::tools::doctor::{parse_declaration, Declaration};
     use crate::util::librarian_guard::is_citable_entry_prefix;
     use crate::util::markdown_fence::FenceState;
@@ -1179,7 +1179,7 @@ mod taxonomy_recipes {
     }
 
     /// Mirrors the declaration check of `entry_alloc::allocate`, which refuses through
-    /// `augmentation::refuse_undeclared_prefix`: the prose path refuses an empty declared set, and
+    /// `entry_section::refuse_undeclared_prefix`: the prose path refuses an empty declared set, and
     /// one lacking the recipe's prefix.
     fn check_prose(root: &Path, r: &Recipe) -> Option<String> {
         let fm = match read_fm(&root.join(&r.target)) {
@@ -1291,7 +1291,7 @@ mod taxonomy_recipes {
             ));
         }
         let anchored = top_level_arg(args, "index_after_line").is_some()
-            || crate::librarian::catalog::augmentation::declared_snapshot_anchor(fm).is_some();
+            || crate::librarian::text::entry_section::declared_snapshot_anchor(fm).is_some();
         (!anchored).then(|| {
             format!(
                 "{here}: the recipe for id_prefix=\"{prefix}\" passes index_row but nothing says where the \
