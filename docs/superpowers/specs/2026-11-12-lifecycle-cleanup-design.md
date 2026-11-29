@@ -8,6 +8,10 @@ tags:
 - lifecycle
 - librarian
 - design
+anchors:
+- src/librarian/lifecycle/tree.rs#LifecycleTree/build sha256:9dda5c57242a34a5594dbf502265d50b3671a2fa43ba933f19544f2b3dd1a859
+- src/librarian/lifecycle/tree.rs#TreeProblem sha256:b98786695dd2e96b2a58a54e6b22da129e82a70e7f25b38b10eb3769918fad86
+- src/librarian/lifecycle/checks.rs#CheckPolicy sha256:5df21842154a7deef3a1ea8ea0f2cb548ef14603e2d488eb60a23561b089f626
 ---
 
 # Tracker lifecycle cleanup: the parked items that need no identity work (design)
