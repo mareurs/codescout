@@ -458,7 +458,9 @@ pub fn set_anchors(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WritePro
 /// `anchors:`, its body byte-identical. An empty list on a document with no frontmatter returns
 /// the text unchanged.
 pub fn set_document_anchors(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WriteProblem>> {
-    if doc.starts_with("---\n") {
+    // "Has frontmatter" is `parse`'s answer, so a CRLF block is edited and not buried under a new
+    // one. A block that does not parse falls through to the edit, which refuses it as `BadYaml`.
+    if frontmatter::parse(doc).map_or(true, |(fm, _)| fm.is_some()) {
         return write_anchors_key(doc, anchors);
     }
     if anchors.is_empty() {

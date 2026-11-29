@@ -859,6 +859,20 @@ fn an_empty_list_on_a_file_with_no_frontmatter_changes_nothing() {
 }
 
 #[test]
+fn document_anchors_keep_the_status_of_a_crlf_document() {
+    let doc = "---\r\nkind: spec\r\nstatus: archived\r\n---\r\n\r\n# T\r\n";
+    let a = Anchor::parse(&format!("src/a.rs#f sha256:{}", "0".repeat(64))).unwrap();
+    let out = set_document_anchors(doc, &[a]).unwrap();
+    let fm = frontmatter::parse(&out)
+        .unwrap()
+        .0
+        .expect("one frontmatter block");
+    assert_eq!(fm.status.as_deref(), Some("archived"), "{out:?}");
+    assert!(fm.extra.contains_key("anchors"), "{out:?}");
+    assert_eq!(out.matches("anchors:").count(), 1, "{out:?}");
+}
+
+#[test]
 fn set_anchors_still_refuses_a_spec() {
     let doc = "---\nkind: spec\ntitle: T\n---\n";
     assert!(set_anchors(doc, &[]).is_err());

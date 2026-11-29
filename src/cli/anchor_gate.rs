@@ -454,6 +454,35 @@ mod tests {
     }
 
     #[test]
+    fn a_file_an_anchor_names_but_the_commit_leaves_alone_is_never_read() {
+        let dir = repo("draft");
+        write(dir.path(), "src/b.rs", "fn h() {}\n");
+        let hash = "0".repeat(64);
+        write(
+            dir.path(),
+            "docs/superpowers/plans/p.md",
+            &format!("---\nanchors:\n- src/b.rs#h sha256:{hash}\n---\n\n# P\n"),
+        );
+        commit_all(dir.path(), "b and plan");
+        stage(
+            dir.path(),
+            "src/a.rs",
+            &A_RS.replace("let x = 1", "let x = 2"),
+        );
+        let out = evaluate(
+            &AnchorGateArgs {
+                project: None,
+                staged: true,
+                json: true,
+            },
+            dir.path(),
+        );
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert_eq!(v["read"], serde_json::json!(["src/a.rs"]));
+    }
+
+    #[test]
     fn a_staged_file_no_anchor_names_is_never_read() {
         let dir = repo("draft");
         for i in 0..50 {
