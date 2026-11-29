@@ -13,6 +13,11 @@ tags:
 - issue-clusters
 - IC-13
 topic: capped results and truncation markers
+anchors:
+- src/tools/core/types.rs#truncate_compact sha256:c2f4f26dbbb088af6d8bca93b6f51db847d33d5c25638c6cba0dfc8d2332dad7
+- src/tools/output_buffer.rs#Truncation sha256:9a17f9ebea51926d593aa4cbfe38df36f95b14c3b867e1f4c6a773fc753b01fe
+- src/tools/output_buffer.rs#truncation_marker sha256:03d0493cf00d59fd8aa8dba218770c1d3765bcd4a6f51258f8e0b8e2ab7b7a59
+- src/tools/format.rs#describe_payload_shape sha256:016971e6867283ec3e061bbb9fdd280d2c5d02309b6e4d97e68fb84dff1f032a
 ---
 
 # Result-cap marker gate — classify the population, then probe it
