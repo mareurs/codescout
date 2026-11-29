@@ -924,9 +924,14 @@ async fn read_door_deny_child() {
                "params_path": home.join(".docker/config.json").to_string_lossy()}),
     )
     .await;
-    if r.is_ok() || out_anyhow(get::call(&ctx, json!({"id": id})).await) {
+    if r.is_ok() {
         failures.push("params_path (#16) read a deny-listed file".to_string());
     }
+    // `doc(get)` on an opted-in checkout (a dotfiles-style repository inside the deny-listed
+    // `~/.ssh`): the commit scan indexes the clean committed file, and the body read through the
+    // door is refused. The refusal is `body_error`, the preview is null, and every field a walk
+    // takes from the file is withheld.
+    failures.extend(get_refuses_a_deny_listed_checkout_file(&home).await);
     println!("DENY-CHILD-RAN");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -934,6 +939,53 @@ async fn read_door_deny_child() {
 // ---------------------------------------------------------------------------------------------
 // Repository configuration files (#25): fixed names under the project root.
 // ---------------------------------------------------------------------------------------------
+
+/// `doc(get)` of a clean committed document of an opted-in checkout rooted below the fake `home`'s
+/// `.ssh` (so its file is on the read deny-list): what the call shows, as failures. The answer is
+/// `Ok` with `body_error` set, a null preview, a null for each of `ROW_FIELDS_FROM_FILE`, and none
+/// of the file's text anywhere.
+async fn get_refuses_a_deny_listed_checkout_file(home: &Path) -> Vec<String> {
+    use crate::librarian::derived::guard::IGNORE_LINE;
+    use crate::librarian::derived::testkit::committed_checkout;
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+    let dots = home.join(".ssh/dots");
+    let ignore = format!("{IGNORE_LINE}\n");
+    let secret = format!(
+        "---\nkind: spec\nstatus: active\ntitle: {MARK} title\n---\n# {MARK} heading\n\nbody\n"
+    );
+    committed_checkout(&dots, &[(".gitignore", &ignore), ("secret.md", &secret)]);
+    let ctx = derived_ctx(plain(&dots), &[]);
+    let mut failures = Vec::new();
+    let got = match get::call(&ctx, json!({"id": "secret"})).await {
+        Ok(got) => got,
+        Err(e) => {
+            return vec![format!(
+                "get of a deny-listed checkout file was refused whole: {e:#}"
+            )]
+        }
+    };
+    if !got["body_error"]
+        .as_str()
+        .is_some_and(|e| e.contains("read deny-list"))
+    {
+        failures.push(format!("get: no deny-list body_error: {got}"));
+    }
+    if !got["preview"].is_null() {
+        failures.push(format!("get: a preview of a refused file: {got}"));
+    }
+    for key in crate::librarian::read_door::ROW_FIELDS_FROM_FILE {
+        if !got[*key].is_null() {
+            failures.push(format!(
+                "get: `{key}` of a refused file is not withheld: {got}"
+            ));
+        }
+    }
+    if has(&got) {
+        failures.push(format!("get: the file's text came out: {got}"));
+    }
+    failures
+}
 
 /// Each loader of a repository config file, over three spellings of the file: a plain file, an
 /// in-repo link (ADMIT: the bytes are the repository's own) and a link out of the repository

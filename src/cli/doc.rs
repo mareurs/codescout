@@ -1037,7 +1037,7 @@ mod tests {
     // their keys to the verb, which resolves them over the derived index. The stamp is shared
     // state, so each starts from a fresh ctx.
     #[tokio::test]
-    #[ignore = "a read verb resolves its key over the index after the audit stamp: a refused key stamps `doc.get` (derived-arm gap found by E7e-5 Task 2)"]
+    #[ignore = "bug 2026-11-29-a-read-verb-resolves-or-classifies-its-key-after-the-audit: a refused key stamps `doc.get`"]
     async fn a_refused_key_leaves_no_audit_stamp_on_the_cli() {
         let refused = |what: &'static str, out: Result<Value>, ctx: &_| {
             let err = out.expect_err(what);
@@ -1058,7 +1058,7 @@ mod tests {
     // `doc event list --id x`: text that is neither a 16-hex id nor a key is refused with the
     // dispatcher's own text, which names the field and says what is accepted.
     #[tokio::test]
-    #[ignore = "a read verb classifies its key after the audit stamp: a refused input stamps `doc.event_list` (derived-arm gap found by E7e-5 Task 2)"]
+    #[ignore = "bug 2026-11-29-a-read-verb-resolves-or-classifies-its-key-after-the-audit: a refused input stamps `doc.event_list`"]
     async fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
         let (_tmp, ctx) = mk_derived_ctx();
         let err = via_artifact(&ctx, "event_list", json!({"id": "docs/x.md"}))

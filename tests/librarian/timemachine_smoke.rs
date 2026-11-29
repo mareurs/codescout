@@ -151,15 +151,15 @@ async fn create_artifact(
     codescout::librarian::ids::artifact_id_from_abs(&root.join(rel_path))
 }
 
-// PARKED by E7e-5 Task 2: the reads below go through `ctx`, which reads the old catalog, and the
-// point readers have no old-catalog arm any more. The tracker is a root `CLAUDE.md`, whose events
-// are recorded in rows only (no text twin), so the derived index holds none of them and the same
-// reads through `writer` find nothing. Reading this chain over the derived index needs a tracker
-// whose events are sections of its file, and then the `fresh` answers below meet the open bug
-// 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is. The decision is the
-// controller's; see the Task 2 report.
+// PARKED until E8: the reads below go through `ctx`, which reads the old catalog, and the point
+// readers have no old-catalog arm any more. The tracker is a root `CLAUDE.md`, whose events are
+// recorded in rows only (no text twin): those rows go with the old catalog in E8, and the events
+// have no derived home, so the same reads through `writer` find nothing. Reading this chain over
+// the derived index needs a tracker whose events are sections of its file, and then the `fresh`
+// answers below meet the open bug
+// 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is.
 #[tokio::test]
-#[ignore = "reads the old catalog through an Absent context; the point readers refuse it (E7e-5 Task 2, see the report)"]
+#[ignore = "reads the old catalog through an Absent context, which the point readers refuse; waits for E8"]
 async fn timemachine_full_chain() {
     let tmp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
