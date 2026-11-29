@@ -1,3 +1,10 @@
+---
+anchors:
+- src/lsp/servers/mod.rs#has_lsp_config sha256:c4040d1347e8b2120446955cc130a53293a7dd0b30094097cf2643b2797b8708
+- src/tools/edit_file/mod.rs#infer_edit_hint sha256:970f6e78e5241e03f14a69a9da36d69383c6c2ab0f3db298abba4fb12ddcd6a7
+- src/tools/edit_file/mod.rs#find_def_keyword sha256:b1b8982c8b42b5bfe9e892141ddd13a8d1dbfbe70e88c1b210c0dc2004505312
+---
+
 # edit_file Hard Block for Structural Source Edits
 
 **Date:** 2026-03-15
