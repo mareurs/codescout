@@ -1,3 +1,7 @@
+---
+status: archived
+---
+
 # Windows Removal & Build Optimization
 
 **Date:** 2026-05-06  
