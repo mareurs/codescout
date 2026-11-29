@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Prompt Efficiency Overhaul
 
 **Date:** 2026-04-14
