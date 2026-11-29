@@ -1057,7 +1057,10 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         Some(v) => match v.as_str().and_then(Lifetime::from_name) {
             Some(l) => Some(l),
             None => {
-                errs.push(malformed(KEY_LIFETIME, "must be `ledger` or `stream`"));
+                errs.push(malformed(
+                    KEY_LIFETIME,
+                    "must be `ledger`, `stream` or `scratch`",
+                ));
                 None
             }
         },
@@ -2021,6 +2024,9 @@ mod tests {
         assert_eq!(s.lifetime, Lifetime::Stream);
 
         let errs = parse_schema(&fm(&format!("{body}lifetime: temp\n"))).unwrap_err();
+        assert!(errs.iter().any(|e| e
+            .to_string()
+            .contains("must be `ledger`, `stream` or `scratch`")));
         assert!(
             errs.iter().any(|e| matches!(
                 e,

@@ -332,6 +332,9 @@ fn own_body(template_body: &str) -> String {
 /// arguments, with the address of the new collection: `<box>/<collection>`, or a bare name that is
 /// both.
 pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String> {
+    if t.lifetime == Lifetime::Scratch {
+        return Err("a scratch box is made by its first codescout box scratch add; run codescout box scratch add --title <title>".into());
+    }
     let given = match (t.singleton, a.key.as_deref()) {
         (true, None) => t.name.clone(),
         (true, Some(k)) if k == t.name || k == format!("{0}/{0}", t.name) => t.name.clone(),
@@ -359,9 +362,6 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String>
         if let Some(refusal) = reserved_name_refusal(what, name) {
             return Err(refusal);
         }
-    }
-    if t.lifetime == Lifetime::Scratch {
-        return Err("a scratch box is made by its first codescout box scratch add".into());
     }
     if a.exit_when.is_some() && t.lifetime == Lifetime::Ledger {
         return Err("a ledger has no end condition: --exit-when belongs to a stream; drop --exit-when, or give a stream template".into());
@@ -1442,7 +1442,10 @@ mod tests {
         ledger.lifetime = Lifetime::Ledger;
         let mut single = worklog();
         single.singleton = true;
+        let mut scratch = worklog();
+        scratch.lifetime = Lifetime::Scratch;
         for (what, err) in [
+            ("scratch", door_input(&scratch, &args_of(Some("k"), "T"))),
             (
                 "exit-when",
                 door_input(
@@ -1672,6 +1675,18 @@ mod tests {
         scratch.lifetime = Lifetime::Scratch;
         let err = door_input(&scratch, &args_of(Some("a/b"), "T")).unwrap_err();
         assert!(err.contains("codescout box scratch add"), "{err}");
+    }
+
+    #[test]
+    fn box_new_refuses_a_scratch_template() {
+        let mut scratch = worklog();
+        scratch.lifetime = Lifetime::Scratch;
+        scratch.singleton = true;
+        for key in [Some("foo/bar"), Some("new"), None] {
+            let err = door_input(&scratch, &args_of(key, "T")).unwrap_err();
+            assert!(err.contains("codescout box scratch add"), "{key:?}: {err}");
+            assert!(!err.contains("makes one box"), "{key:?}: {err}");
+        }
     }
 
     fn with_files(rels: &[&str]) -> Template {
