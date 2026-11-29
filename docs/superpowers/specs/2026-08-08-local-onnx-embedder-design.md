@@ -4,6 +4,11 @@ opened: 2026-08-08
 owner: marius
 kind: spec
 tags: [retrieval, embeddings, windows, vdi, lite-stack]
+anchors:
+- src/retrieval/embedder.rs#CodeEmbedder sha256:f3b4438698eef8569dd82631da85c153d2b3dd59925f4e0fd3003f0d7ad932be
+- src/retrieval/embedder.rs#CodeDenseAdapter sha256:40ce7a3052ee3b708e409e30b2e2cbad789b7f9c4af085fae022be3c2ed236e7
+- src/retrieval/client.rs#RetrievalClient sha256:d3a8f7a4fa12172e735703729122c688b98047d109e2a1663a15aeaef3bbbd66
+- src/retrieval/client.rs#RetrievalClient/build_embedder sha256:9a4f37ee11bbc17cfdcd801804dba55b863a9e5b4f3ec16235f71ef9b232e363
 ---
 
 # Spec — Local ONNX embedder for the code-retrieval path
