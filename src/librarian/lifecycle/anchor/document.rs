@@ -56,7 +56,7 @@ pub fn read_doc_anchors(text: &str) -> DocAnchors {
         return out;
     };
     if let Some(status) = fm.status.as_deref() {
-        out.live = !ENDED_STATUSES.contains(&status.trim());
+        out.live = !ENDED_STATUSES.contains(&status.trim().to_lowercase().as_str());
     }
     if let Some(items) = fm.extra.get(KEY_ANCHORS).and_then(|v| v.as_array()) {
         for item in items {
@@ -238,6 +238,15 @@ mod tests {
     fn lacks_anchors_is_false_when_the_key_holds_items_that_do_not_read() {
         let dir = repo_with_doc(SPEC, "---\nstatus: draft\nanchors:\n- not an anchor\n---\n");
         assert!(!lacks_anchors(dir.path(), SPEC));
+    }
+
+    #[test]
+    fn an_ended_status_matches_whatever_its_case() {
+        for status in ["Archived", "DONE", " Shipped "] {
+            let text = format!("---\nstatus: {status}\n---\n");
+            assert!(!read_doc_anchors(&text).live, "{status}");
+        }
+        assert!(read_doc_anchors("---\nstatus: Draft\n---\n").live);
     }
 
     #[test]

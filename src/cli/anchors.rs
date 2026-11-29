@@ -6,7 +6,8 @@
 //! `--reaffirm` re-hashes the targets the document holds. The command writes the document and
 //! commits nothing: it prints the `git add … && git commit …` line to run.
 //!
-//! A refusal is one line on stdout: `NOT DONE — <reason>; <next step>`, exit code 2.
+//! A refusal is one line on stdout: `NOT DONE — <reason>; <next step>`, exit code 2. With
+//! `--json` it is `{"done": false, "reason": …}`.
 
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,7 @@ use crate::librarian::lifecycle::anchor::{prepare, Anchor};
 use crate::librarian::lifecycle::timeline::load::{AnchorState, WorktreeHasher};
 use crate::librarian::lifecycle::write::set_document_anchors;
 use crate::util::fs::atomic_write;
+use crate::util::text::shell_quote;
 
 #[derive(Debug, Args)]
 pub struct AnchorsArgs {
@@ -48,10 +50,15 @@ pub struct Outcome {
     pub stderr: String,
 }
 
-fn not_done(reason: &str) -> Outcome {
+fn not_done(reason: &str, json: bool) -> Outcome {
+    let stdout = if json {
+        format!("{}\n", json!({"done": false, "reason": reason}))
+    } else {
+        format!("NOT DONE — {reason}\n")
+    };
     Outcome {
         code: 2,
-        stdout: format!("NOT DONE — {reason}\n"),
+        stdout,
         stderr: String::new(),
     }
 }
@@ -59,7 +66,7 @@ fn not_done(reason: &str) -> Outcome {
 pub fn evaluate(args: &AnchorsArgs, cwd: &Path) -> Outcome {
     match evaluate_inner(args, cwd) {
         Ok(out) => out,
-        Err(reason) => not_done(&reason),
+        Err(reason) => not_done(&reason, args.json),
     }
 }
 
@@ -89,6 +96,11 @@ fn evaluate_inner(args: &AnchorsArgs, cwd: &Path) -> Result<Outcome, String> {
     }
     let text = std::fs::read_to_string(root.join(&rel))
         .map_err(|e| format!("cannot read {rel}: {e}; give a document that exists"))?;
+    if let Err(e) = crate::librarian::frontmatter::parse(&text) {
+        return Err(format!(
+            "{rel} has a frontmatter that does not parse ({e}); fix the YAML by hand, then run again"
+        ));
+    }
     if args.anchors.is_empty() && !args.reaffirm {
         return Ok(show(&root, &rel, &text, args.json));
     }
@@ -182,7 +194,15 @@ fn show(root: &Path, rel: &str, text: &str, json: bool) -> Outcome {
 fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome, String> {
     let mut notes = Vec::new();
     let raw: Vec<String> = if args.reaffirm {
-        let held = read_doc_anchors(text).anchors;
+        let doc = read_doc_anchors(text);
+        if !doc.unread.is_empty() {
+            return Err(format!(
+                "{rel} holds anchor items that do not read: {}; fix them by hand, or give \
+                 every anchor again with --anchor",
+                doc.unread.join("; ")
+            ));
+        }
+        let held = doc.anchors;
         if held.is_empty() {
             return Err(format!("{rel} has no anchors; give them with --anchor"));
         }
@@ -197,10 +217,15 @@ fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome
         targets
     };
     let anchors: Vec<Anchor> = prepare(root, &raw).map_err(|e| e.to_string())?;
-    let new = set_document_anchors(text, &anchors)
-        .map_err(|p| format!("cannot write the anchors of {rel}: {p:?}"))?;
-    atomic_write(&root.join(rel), &new).map_err(|e| format!("cannot write {rel}: {e}"))?;
-    let commit = format!("git add -- {rel} && git commit -m 'docs: anchors of {rel}' -- {rel}");
+    let new = set_document_anchors(text, &anchors).map_err(|p| {
+        format!("cannot write the anchors of {rel}: {p:?}; fix the frontmatter by hand")
+    })?;
+    atomic_write(&root.join(rel), &new)
+        .map_err(|e| format!("cannot write {rel}: {e}; check that the file is writable"))?;
+    let path = shell_quote(rel).unwrap_or_else(|| "<the document>".to_string());
+    let message = shell_quote(&format!("docs: anchors of {rel}"))
+        .unwrap_or_else(|| "'docs: anchors'".to_string());
+    let commit = format!("git add -- {path} && git commit -m {message} -- {path}");
     let stdout = if args.json {
         let targets: Vec<String> = anchors.iter().map(|a| a.target.to_string()).collect();
         format!(
@@ -413,6 +438,63 @@ mod tests {
         assert_eq!(out.code, 2);
         assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
         assert!(!spec_text(dir.path()).contains("anchors:"));
+    }
+
+    #[test]
+    fn reaffirm_that_would_drop_an_unread_item_is_refused() {
+        let dir = anchored_then_changed();
+        let text = spec_text(dir.path()).replacen("anchors:\n", "anchors:\n- not an anchor\n", 1);
+        write(dir.path(), SPEC, &text);
+        commit_all(dir.path(), "a bad item");
+        let out = evaluate(&args(SPEC, &[], true), dir.path());
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("not an anchor"), "{}", out.stdout);
+        assert!(out.stdout.contains("do not read"), "{}", out.stdout);
+        assert_eq!(spec_text(dir.path()), text, "nothing is written");
+    }
+
+    #[test]
+    fn a_spec_whose_frontmatter_does_not_parse_is_refused_not_shown_as_unanchored() {
+        let dir = repo();
+        write(
+            dir.path(),
+            SPEC,
+            "---\nstatus: draft\ntags: foo\n---\n\n# S\n",
+        );
+        commit_all(dir.path(), "bad frontmatter");
+        for a in [args(SPEC, &[], false), args(SPEC, &["src/a.rs#f"], false)] {
+            let out = evaluate(&a, dir.path());
+            assert_eq!(out.code, 2, "{}", out.stdout);
+            assert!(out.stdout.contains("does not parse"), "{}", out.stdout);
+            assert!(!out.stdout.contains("BadYaml"), "{}", out.stdout);
+        }
+    }
+
+    #[test]
+    fn a_refusal_in_json_mode_is_json() {
+        let dir = repo();
+        let mut a = args(SPEC, &["src/a.rs#f"], true);
+        a.json = true;
+        let out = evaluate(&a, dir.path());
+        assert_eq!(out.code, 2);
+        let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).expect(&out.stdout);
+        assert_eq!(v["done"], false);
+        assert!(v["reason"].as_str().unwrap().contains("not both"), "{v}");
+    }
+
+    #[test]
+    fn the_commit_line_quotes_a_path_with_a_space() {
+        let dir = repo();
+        let spaced = "docs/superpowers/specs/a b.md";
+        write(dir.path(), spaced, "---\nstatus: draft\n---\n\n# S\n");
+        commit_all(dir.path(), "spaced");
+        let out = evaluate(&args(spaced, &["src/a.rs#f"], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("git add -- 'docs/superpowers/specs/a b.md' && git commit -m 'docs: anchors of docs/superpowers/specs/a b.md' -- 'docs/superpowers/specs/a b.md'"),
+            "{}",
+            out.stdout
+        );
     }
 
     #[test]

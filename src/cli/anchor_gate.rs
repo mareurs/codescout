@@ -82,10 +82,19 @@ fn check(args: &AnchorGateArgs, cwd: &Path) -> Result<Outcome> {
     let mut warnings: Vec<Warning> = Vec::new();
     let mut read: BTreeSet<String> = BTreeSet::new();
 
-    // An unborn branch has no HEAD: nothing it holds can be removed by this commit.
-    let has_head = git_raw(&root, &["rev-parse", "--verify", "--quiet", "HEAD"])?
-        .status
-        .success();
+    // An unborn branch has no HEAD: nothing it holds can be removed by this commit. Git says
+    // so with exit 1; any other failure is a repository it cannot read, which is not that.
+    let head = git_raw(&root, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let has_head = match head.status.code() {
+        Some(0) => true,
+        Some(1) => false,
+        _ => {
+            return Err(anyhow!(
+                "git cannot read HEAD: {}",
+                String::from_utf8_lossy(&head.stderr).trim()
+            ))
+        }
+    };
     if has_head {
         let staged = staged_paths(&root)?;
         if !staged.is_empty() {
@@ -127,19 +136,7 @@ fn check(args: &AnchorGateArgs, cwd: &Path) -> Result<Outcome> {
     } else if warnings.is_empty() {
         "anchor-gate: OK — no live document rests on code this commit removes\n".to_string()
     } else {
-        warnings
-            .iter()
-            .map(|w| {
-                format!(
-                    "anchor-gate: {doc} rests on {target}, which this commit removes ({why}). \
-                     Point the document at what replaced it, or say there that it is gone; \
-                     after this commit, codescout anchors {doc} --anchor <new targets>.\n",
-                    doc = w.doc,
-                    target = w.target,
-                    why = w.why
-                )
-            })
-            .collect()
+        warnings.iter().map(warning_line).collect()
     };
     let stderr = if args.json {
         String::new()
@@ -151,6 +148,18 @@ fn check(args: &AnchorGateArgs, cwd: &Path) -> Result<Outcome> {
         stdout,
         stderr,
     })
+}
+
+/// The one line that warns of `w`.
+fn warning_line(w: &Warning) -> String {
+    format!(
+        "anchor-gate: {doc} rests on {target}, which this commit removes ({why}). \
+         Amend the document to match; after this commit: codescout anchors {doc} \
+         --anchor <new targets>.\n",
+        doc = w.doc,
+        target = w.target,
+        why = w.why
+    )
 }
 
 /// Every path the staged diff names: a modified or deleted path, both sides of a rename, the new
@@ -504,6 +513,61 @@ mod tests {
         assert_eq!(out.code, 0, "{}", out.stdout);
         let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
         assert_eq!(v["read"], serde_json::json!(["src/a.rs"]));
+    }
+
+    #[test]
+    fn a_warning_for_the_longest_realistic_names_stays_within_four_hundred_bytes() {
+        let w = Warning {
+            doc: "docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md"
+                .into(),
+            target: "src/librarian/lifecycle/layout.rs#Lifecycle".into(),
+            why: "the symbol is removed or renamed".into(),
+        };
+        let line = warning_line(&w);
+        assert!(line.len() <= 400, "{} bytes: {line}", line.len());
+        assert!(line.contains(&w.doc) && line.contains(&w.target), "{line}");
+    }
+
+    #[test]
+    fn an_unborn_branch_is_checked_and_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        stage(dir.path(), "src/a.rs", A_RS);
+        let out = gate(dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(out.stdout.contains("OK"), "{}", out.stdout);
+    }
+
+    #[test]
+    fn a_head_git_cannot_read_is_not_checked_not_an_unborn_branch() {
+        let dir = repo("draft");
+        std::fs::write(dir.path().join(".git/HEAD"), "garbage\n").unwrap();
+        let out = gate(dir.path());
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.starts_with("NOT CHECKED — "), "{}", out.stdout);
+    }
+
+    #[test]
+    fn the_staged_paths_name_both_sides_of_a_rename_and_every_other_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        for (f, body) in [
+            ("a.rs", "fn a() {}\n"),
+            (
+                "b.rs",
+                "fn b() { /* a body long enough to be a rename */ }\n",
+            ),
+            ("c.rs", "fn c() {}\n"),
+        ] {
+            write(dir.path(), f, body);
+        }
+        commit_all(dir.path(), "init");
+        git(dir.path(), &["mv", "b.rs", "d.rs"]);
+        stage(dir.path(), "a.rs", "fn a() { 1 }\n");
+        git(dir.path(), &["rm", "-q", "c.rs"]);
+        let paths = staged_paths(dir.path()).unwrap();
+        let got: Vec<&str> = paths.iter().map(String::as_str).collect();
+        assert_eq!(got, ["a.rs", "b.rs", "c.rs", "d.rs"]);
     }
 
     #[test]
