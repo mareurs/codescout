@@ -1,3 +1,9 @@
+---
+anchors:
+- src/prompts/mod.rs#load_prompt sha256:a4c020d5fd67fef9ec34bbe1c4a4a38babcb6905d39c3dae4bec0011be3c58ea
+- src/prompts/mod.rs#INCLUDE_MARKER sha256:b0e8269784e420a4dc601886663c35ad76a424c70ff286f7b6a6d4eb2b1a4e0f
+---
+
 # Onboarding Prompt Refactor — Design
 
 **Date:** 2026-05-07
