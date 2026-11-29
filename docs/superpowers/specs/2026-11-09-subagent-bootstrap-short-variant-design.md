@@ -1,3 +1,10 @@
+---
+anchors:
+- src/engines/emitters.rs#emit_session_opener sha256:eae97e80ee6921b68bced8ea67d42c6d70c9a76a28d4508740876c9b7a83ad80
+- src/tools/guide_ledger.rs#GuideLedger/set_caller_is_subagent sha256:56d0d04365151b69919b2d1abee95d37c946cb21f31206dac70be8287564a286
+- src/prompts/guides/project-activation-bootstrap-subagent.md sha256:99c44994776513ff7a6d8cdd60667b36552694e4082e8057feaabc3c333b70ed
+---
+
 # Subagent bootstrap — short variant (design)
 
 **Status:** approved by the operator 2026-11-09 (design A).
