@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Hybrid BM25 + Vector Retrieval Design
 
 **Date:** 2026-05-02
