@@ -1,3 +1,10 @@
+---
+anchors:
+- src/tools/file_summary/file_summary.rs#Segment sha256:ee83645333e28840ae90257589a04bf238b394fdd4c7a08a28db750d287b814f
+- src/tools/file_summary/file_summary.rs#parse_json_path_segments sha256:4a70d132d9dd49adec15384bdf67dc6a4e98eeeeac2a10318b9181086fef9973
+- src/tools/file_summary/file_summary.rs#resolve_json_segment sha256:bb5ab820bab79a653dd7f0f155a983f7b9d328c4073e98f10d0c2b1886067650
+---
+
 # `json_path` negative index + slice support
 
 **Status:** design • **Date:** 2026-05-18 • **Bug:** [`docs/issues/archive/2026-05-17-read-file-jsonpath-negative-slice.md`](../../issues/2026-05-17-read-file-jsonpath-negative-slice.md)
