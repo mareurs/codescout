@@ -20,6 +20,8 @@ fields:
     - memory-and-surface
   source:
     type: scalar
+  claimed_by:
+    type: scalar
 hot_cap: 12
 initial_status: open
 key_style: dated
@@ -56,6 +58,14 @@ One entry per fact.
 ## Statuses
 
 `blocked` waits on something the entry names and needs a `revisit_by` date. `wontfix` closes an entry that nobody will act on. `dropped` withdraws a decision that no successor replaces.
+
+## Before you send a residual to an agent in a worktree
+
+A worktree's edits reach others only at the merge. Before you dispatch an agent into one:
+
+1. In main: `codescout box runtime/residuals edit <entry> '{"fields":{"claimed_by":"<session id>"}}'`.
+2. Run `codescout box flush` and commit that file at once. This box is batched, so nothing is committed before the flush.
+3. Then create the worktree. Brief: "Already claimed; close it with the fix."
 
 ## Verbs
 
