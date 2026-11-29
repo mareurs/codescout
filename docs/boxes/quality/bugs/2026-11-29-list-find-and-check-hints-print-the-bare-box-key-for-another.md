@@ -2,13 +2,17 @@
 kind: entry
 status: open
 title: list, find and check hints print the bare box key for another session's scratch box
+anchors:
+- src/cli/boxes/read.rs sha256:2307cb933203b4560b8bfa9d27982bdb573a53f4197bb0275252874a621f296d
 created: 2026-11-29
 entry_kind: bug
 log:
 - '2026-11-29 open created codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
+- '2026-11-29 edited:severity codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
+- '2026-11-29 edited:unverified codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
+severity: low
 status_since: 2026-11-29
-anchors:
-- src/cli/boxes/read.rs sha256:2307cb933203b4560b8bfa9d27982bdb573a53f4197bb0275252874a621f296d
+unverified: 'reachability: no path is known to reach these lines for a scratch box'
 ---
 
 **Summary:** Hints of `scratch --session <id> ...` now name `--session` through `Scratch::named()`. The shared read paths still print the bare key, so a next step printed for another session's box acts on the caller's own box.

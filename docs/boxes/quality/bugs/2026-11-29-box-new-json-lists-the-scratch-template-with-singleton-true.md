@@ -2,13 +2,15 @@
 kind: entry
 status: open
 title: box new --json lists the scratch template with singleton true and no hint that box new refuses it
+anchors:
+- src/cli/boxes/new.rs sha256:da02fb0729eb7c03128b19039e228cb1ca298f62937f3ada017768022d575c55
 created: 2026-11-29
 entry_kind: bug
 log:
 - '2026-11-29 open created codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
+- '2026-11-29 edited:severity codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
+severity: low
 status_since: 2026-11-29
-anchors:
-- src/cli/boxes/new.rs sha256:da02fb0729eb7c03128b19039e228cb1ca298f62937f3ada017768022d575c55
 ---
 
 **Summary:** The text form of `codescout box new` says scratch is "one per session" and a line below says `codescout box scratch add --title <title>` makes it. The JSON form gives scratch only `"singleton": true`, so an agent that reads JSON tries `box new scratch ...` and meets a refusal.
