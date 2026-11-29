@@ -143,7 +143,7 @@ either way. Record one of:
 > promotion working as intended, observed 2026-08-20 when `codescout:R-89`'s bullet was
 > rewritten and the tracker's stored quote had to be edited to match. The durable
 > form is the promoted text citing its own entry id —
-> *"([[reconnaissance-patterns:R-1]] + [[reconnaissance-patterns-archived-entries:R-7]] in codescout's `docs/trackers/reconnaissance-patterns.md`.)"* — so
+> *"([[codescout/reconnaissance-patterns:R-1]] + [[codescout/reconnaissance-patterns-archived-entries:R-7]].)"* — so
 > verification is a `grep` for the id and survives every rewording. Keep the quote
 > as a reading aid; do not make it the predicate.
 

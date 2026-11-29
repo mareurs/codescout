@@ -120,9 +120,9 @@ the count next to the command that produces it.)*
 | **F-N** | `docs/trackers/<topic>-session-log.md` | Per-work-stream friction observation: plan-vs-reality drift, surprise tool behavior, blocker | `doc(action="append_entry", id=<log's artifact id>, id_prefix="F", anchor_heading="## Template for new entries", title=…, body=…)` — **one call**: pass `index_row="| {id} | … |"` alongside `index_after_line=<the table line your row follows>` and the section, the high-water mark and the Index row all land in one write, with `{id}` filled in by the server. A row needs an anchor from SOMEWHERE: `index_after_line` per call, or a `snapshot_anchor` declared once in the ledger's frontmatter, after which `index_row` **alone** lands the row at the block's TAIL. They are **not** symmetric — `index_after_line` with no `index_row` is refused. A per-call anchor must be **unique** — first match wins, silently — and it decides whether the row lands at the table's top or its bottom, which this corpus does not agree on; prefer the last existing row, or declare the anchor and stop choosing. **Deliberately NOT a declared ledger.** F/W are namespaced per work stream, so each of the 8+ live session logs owns its own `F-1..F-N`. Declaring them would give one token eight definers, and the resolver reports Ambiguous rather than resolving — which is already happening (`W-13` has two). **Decided 2026-08-17 — keep per-log numbering, cite qualified.** `link_scan` now resolves `<file-stem>:F-33` to that log's entry, so write `bug-fix-session-log:F-33` and not a bare `F-33` whenever you cite an F/W entry from outside its own log. No renumbering, no lost attribution. See **HY-10** | Bug file (`docs/issues/`) if reproducible; W-N pair if pattern caught it next time |
 | **W-N** | Same file as F-N | Per-work-stream win: a discipline / scout / pattern that prevented a worse outcome with named counterfactual | Same | `docs/conventions/<topic>.md` / ADR / skill SKILL.md after 2+ confirming datapoints |
 | **R-N** | `docs/trackers/reconnaissance-patterns.md` (declared ledger, artifact `5696563f06b2c222`) | Meta — observations about the **recon skill itself**: hits, misses, vocabulary expansions | `doc(action="append_entry", id="[[reconnaissance-patterns]]", id_prefix="R", anchor_heading="## Template for new entries", title=…, body=…, index_row="| {id} | … |", index_after_line="|----|------|---------|---------|------------------------|")` — no `entry_collection`, because entries are `## R-N` body sections. **One call**: the server assigns the id atomically *and* writes `## R-N — <title>`, the only shape that defines a citable token. (The old two-step — reserve, then write via `body_edits` — is obsolete; an augmentation being present does not change this: `append_entry` does not read it.) Pass `index_row` so the Index row lands in the SAME write (`{id}` is filled in by the server); anchor it with `index_after_line` per call, or declare `snapshot_anchor` once in the ledger's frontmatter and pass `index_row` alone. A per-call anchor must be unique — first match wins, silently. Never compute or suffix an id. `edit_file`'s heading grammar is refused: the ledger is augmented | PR against `codescout-companion/skills/reconnaissance/SKILL.md` |
-| **U-N** | `docs/trackers/codescout-usage-frictions.md` | Friction using codescout tools / MCP server: tool slips, prompt drift, hook false-positives | `doc(action="append_entry", id="c43df94e69ca915f", id_prefix="U", anchor_heading="## Template for new entries", title=…, body=…)` — no `entry_collection` (prose ledger). **One call**: the server assigns the id and writes the `### U-N — <title>` section at the ledger's own heading level. The old reserve-then-`body_edits` two-step is obsolete. `edit_file`'s heading grammar is refused: declared ledger | H-N hookify rule, a `docs/conventions/` note, or prompt-surface edit |
+| **U-N** | Legacy IDs in `docs/boxes/pika/pika/` | CodeScout tool-use friction observed by Pika | File new observations with `codescout box pika/pika add --kind friction --title "<summary>" --text body -` | A Pika hookify entry, a convention, or a prompt edit |
 | **SKF-N** | `docs/trackers/archive/skill-frictions.md` (declared ledger, artifact `192e76e9a54f2455`) | Rough edges found while **using a project skill**: a command that fails, documented behaviour that diverges from reality, a friction that recurs across sessions | `doc(action="append_entry", id="192e76e9a54f2455", id_prefix="SKF", anchor_heading="## \`/<skill-name>\`", title=…, body=…)` — no `entry_collection` (prose ledger). **One call**: the server assigns the id and writes the `### SKF-N — <title>` section. Renumbered from `F-NNN` on 2026-09-01 — that scheme restarted per skill section, so 23 entries shared 13 ids (`F-001` had **five** definers) and every one was uncitable | H-N hookify rule, or an edit to the skill's own SKILL.md |
-| **H-N** | `docs/trackers/codescout-usage-hookify.md` | Hook design proposal: warn → deny criteria, new gate ideas, false-positive carve-outs | `doc(action="append_entry", id="e522954737601d13", id_prefix="H", anchor_heading="## Template for new entries", title=…, body=…)` — no `entry_collection` (prose ledger). **One call**: the server assigns the id and writes the `### H-N — <title>` section at the ledger's own heading level. The old reserve-then-`body_edits` two-step is obsolete. `edit_file`'s heading grammar is refused: declared ledger | Shipped hook in `claude-plugins/codescout-companion/hooks/` |
+| **H-N** | Legacy IDs in `docs/boxes/pika/pika/` | Hook or gate proposals backed by repeated friction | Use `codescout box pika/pika hookify <friction-key> <friction-key>… --title T --predicate P --decision warn --reason R` | Shipped hook in `claude-plugins/codescout-companion/hooks/` |
 | **T-N** | `docs/boxes/quality/tool-usage-patterns/` (box `tool-usage-patterns`: one entry file per observation, titled `T-N: <summary>`; the verdict is a line of the entry; the prompt improvement candidates are in `docs/research/2026-11-26-tool-usage-patterns-candidates.md`) | Tool-selection quality observation: legitimate / debatable / wrong-tool call with prompt gap | `codescout box tool-usage-patterns add --title "T-<n>: <summary>" --kind observation --text body -`, with `<n>` one more than the highest `T-N` in the box; the entry template is in the box readme | `src/prompts/source.md` edits (server-instructions surface) |
 | **WIN-N** | `docs/boxes/quality/windows/` (box `windows`: one entry file per issue, titled `WIN-N: <title>`; the scope and rules are in `docs/research/2026-11-25-windows-platform-support-notes.md`) | Windows-platform issue: process-spawn / lsp / platform-gated / path-handling / build-install / test-portability / companion defect, fix, or cfg-gate decision | `codescout box windows add --title "WIN-<n>: <title>" --text body -`, with `<n>` one more than the highest `WIN-N` in the box; `codescout box windows close <entry> fixed|mitigated|wontfix --text reason -` ends it | Bug file (`docs/issues/`) for new incidents; the entry ends as `fixed` or `mitigated` |
 | **A-N** | `docs/boxes/quality/prompt-hamsa/` (box `prompt-hamsa`: one entry file per audit, titled `A-N: <title>`; the protocol is `docs/research/2026-11-25-prompt-hamsa-protocol.md`; craft-level twin: the box of the same key in `claude-plugins`) | Prompt-audit record from a Hamsa audit: named gap, recommended move, prediction, confidence, outcome (filled when evidence lands) | `codescout box prompt-hamsa add --title "A-<n>: <title>" --text body -`, with `<n>` one more than the highest `A-N` in the box; `codescout box prompt-hamsa close <entry> held|partial|failed|unobserved --text reason -` scores it | Hamsa SKILL.md heuristic / buddy memory when the finding generalizes |
@@ -317,11 +317,11 @@ You observed something. Where does it go?
 ├─ Is it a Windows-platform defect / portability gap / cfg-gate decision?
 │   → a WIN-N entry of the box `windows` (`codescout box windows`)
 │
-├─ Is it a friction with codescout / MCP / hooks / Iron Laws?
-│   → U-N in codescout-usage-frictions.md
+├─ Is it a CodeScout tool-use friction observed by Pika?
+│   → a friction entry in the Pika collection (codescout box pika/pika)
 │
-├─ Is it a design idea for a hook / gate / IL refinement?
-│   → H-N in codescout-usage-hookify.md
+├─ Do at least two Pika frictions support the same hook rule?
+│   → a hookify entry in the Pika collection (codescout box pika/pika hookify)
 │
 ├─ Is it a tool-selection observation worth reviewing later?
 │   → T-N in tool-usage-patterns.md (artifact f2ecdd76a6189efb)
@@ -362,13 +362,13 @@ F-N / W-N    (session log — per work stream, archived when wrapped)
   └──→ docs/conventions / ADR / SKILL.md   if win confirmed 2+ times across work streams
                                            (promote-when criterion fires)
 
-U-N          (codescout usage frictions — durable across sessions)
+Pika friction   (CodeScout tool use observed by Pika)
   │
-  ├──→ H-N hookify rule   if friction can be substrate-enforced
+  ├──→ Pika hookify entry   when repeated friction supports a hook rule
   │
   └──→ docs/conventions / prompt-surface edit   if convention or guidance fix
 
-H-N          (hookify proposal)
+Pika hookify entry   (proposed hook rule)
   │
   └──→ Shipped hook in codescout-companion/hooks/  (PR + merge)
 
@@ -461,8 +461,8 @@ Different prefixes use slightly different status enums:
   (`promotion-due` means the `Promote-when` criterion has **fired** and the text is not
   yet on the target surface — an action item, not a resting state. It was missing from
   this list until 2026-08-20 while `docs/templates/session-log.md` defined it.)
-- **U-N statuses** — `open | fixed-shipped | promoted | wontfix` (informal).
-- **H-N statuses** — `warn | deny | shipped | rejected`.
+- **Historical U-N statuses** — `open | fixed-shipped | promoted | wontfix` (informal).
+- **Historical H-N statuses** — `warn | deny | shipped | rejected`.
 - **R-N verdicts** — `hit | miss | proposal | promoted`.
 - **T-N verdicts** — `legitimate | debatable | wrong-tool`.
 - **WIN-N statuses** — the statuses of the box `windows` (`codescout box windows` lists them): `open`, `taken`, `investigating`, `zombie`, `fixed`, `mitigated`, `wontfix`, `superseded`.
