@@ -15,6 +15,7 @@ topic: box lifetimes, templates and promotion
 **Status:** approved by the operator on 2026-11-21 ("ok, go"), after the builder check. Written by session `150acfa9`.
 **Source:** a conversation with the operator on 2026-11-21 (held in Romanian; the decisions are given in English below). It follows the box core design (`docs/superpowers/specs/2026-11-21-box-core-verbs-design.md`) and a measurement of the flat trackers made the same day.
 **Rests on:** the box core, parts 1 and 2. Part 1 is in execution (session `9052a7f8`, branch `feat/box-core-part-1-20261121`). Part 2 (the write verbs) has no plan yet.
+**Amended:** 2026-11-29, by operator decision 5 (a dead session's scratch box expires). See § Amendment (2026-11-29).
 
 ## Intent
 
@@ -32,8 +33,22 @@ Why: the repository has many session trackers. Nothing ends them, and nothing mo
 2. The set of templates is measured from the trackers and the history of this repository, not designed from a list of ideas.
 3. A session scratch box lives **outside git** and disappears. Only what was promoted enters git (option A of the conversation).
 4. A work log lives **in git**, under `streams/`, and is archived at its end (option B).
+5. (2026-11-29) A scratch box of a dead session expires. When no file in it has changed for 14 days, it is removed, open entries included, and the removal leaves a notice that names each dropped entry. This replaces the rule that a box with an open entry stays on disk until someone decides.
 
 Earlier decisions that still hold: entry identity is the file name, with no `F-N` counters ("forget ids for now"); the design is for this machine and these sessions first.
+
+## Amendment (2026-11-29)
+
+**Source:** a session in claude-plugins measured the session-log trackers, the transcripts and the resident scratch root on 2026-11-29 (eight mining agents; the reports are in that session's scratchpad and are not committed). The operator accepted the expiry the same day ("14 days is ok"). Related: bug [[2026-11-29-resident-scratch-root-has-no-retention-cache-codescout]] and issue `db0811b084ccb409`.
+
+What the measurement showed:
+
+- **Open entries are common when a log stops.** 27 of 72 session logs in the tooling repositories (38%) stopped with at least one open index row. At least 15% of the friction rows of 134 logs in product repositories were open. A rule that keeps a box while one entry is open keeps most dead boxes for good, and D4's own revisit trigger (more than about 10 dead boxes with open entries) would fire within days.
+- **What waited for a decision did not get one.** Archiving ran as a human sweep, with a median lag of 28 days (tooling) and about 40 days (product), and in only 4 of 14 product repositories. 22 of 33 logs with one writer were never touched by another session.
+- **The resident root is not session scratch.** Of its 131 directories (99.9 GB), about 55% are cited from git, about 8% are fully regenerable, at least 37 hold seals or manifests of paid runs, and repository copies for eval arms are 70% of the bytes in the four shards measured by size. A scratch box under the same root must not share a retention rule with them.
+- **Decisions sit in temporary places.** At least 16 resident directories hold the only copy of a ruling (an SDD `progress.md`), a review verdict or a prepayment report. Handoffs were rare: 0 to 2% of the sampled session-log writes.
+
+What changes: operator decision 5, D4 (the expiry and the caller with no session id), the Constraints line on removal, the kinds of the `scratch` template in D6, and tests 6, 9 and 10. Only the scratch box changes. Evidence (cited or sealed directories) and workspaces (repository copies, build trees) under the resident root are out of scope here; their retention is the bug above.
 
 ## Evidence (measured 2026-11-21 at `experiments` `5be8babde`)
 
@@ -90,7 +105,7 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 - Three lifetimes, each with a place and a mechanical end: session, work stream, permanent.
 - One rule for how an entry of a session box or a stream ends. The rule makes the end of the box a condition on its entries.
 - One verb moves an entry to a box that lasts and records the link in both places.
-- A dead session's scratch stays readable until its open entries are promoted or dropped.
+- A dead session's scratch stays readable for 14 days after its last change, and the root box lists its open entries during that time, so a live session can promote or drop them.
 
 **Non-goals**
 
@@ -102,7 +117,7 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 **Anti-goals** (the design has failed if one of these happens, even if every command works)
 
 - A box is created faster than it is ended, so boxes pile up as the 90 trackers did.
-- A scratch entry that nobody decided about is deleted silently.
+- A scratch entry that nobody decided about is deleted silently: with no listing before, and no notice after that names it.
 - A session scratch box makes commits, or writes a file inside a checkout.
 - A second place to describe a box appears beside its readme (a registry, a catalog row that must agree).
 - A template is added to the binary because it sounds useful, with no existing instances.
@@ -195,19 +210,23 @@ The root box (`codescout box` with no key) reports what can end and what is stuc
 - each stream with no commit for its `stale_after` period and with open entries;
 - each scratch box of a session that is not live, with its count of open entries.
 
-A scratch box of a dead session with **no** open entry is removed by the root box when it reports, unless a file in it changed in the last hour (the registry can report a live session dead when its row has no socket path or no `procStart`). A scratch box of a dead session **with** open entries is never removed by a mechanism. A live session reads it with `codescout box scratch --session <id>` and promotes or drops its entries.
+A scratch box of a dead session with **no** open entry is removed by the root box when it reports, unless a file in it changed in the last hour (the registry can report a live session dead when its row has no socket path or no `procStart`). A scratch box of a dead session **with** open entries expires (operator decision 5):
+
+- While a file in it changed less than 14 days ago, the root box lists it with its open entries and the date it expires. A live session reads it with `codescout box scratch --session <id>` and promotes or drops its entries.
+- When no file in it has changed for 14 days and its session is not live, the root box removes it when it reports. Before the removal, it appends one line for each dropped entry (session id, entry key, kind, title, date) to `<resident root>/<repo>/boxes/expired.log`, and the report says that it removed the box and how many entries it dropped. The log is outside git.
+- 14 days is the p90 of the gap between two sessions that touched the same session log (transcripts of 2026-08-25 to 2026-11-29).
 
 **"Can end" is not the check `stream_all_terminal` as it is.** That check fires only when the box has at least one entry and none failed to parse. `end` and the removal use this condition instead: no entry is non-terminal, and no entry file failed to parse. An empty box can end.
 
 **Liveness.** `SessionRegistry::resolve` gives `Live`, `Dead` or `UnresolvableHere` (no registry row has the id). For the report and for removal, `Dead` and `UnresolvableHere` both mean "not live": a session whose row is gone is the case this design exists for.
 
-**A caller with no session id.** `HARNESS_SESSION_VARS` holds only `CLAUDE_CODE_SESSION_ID`. A Codex thread or a plain shell has none, so `codescout box scratch add` refuses there with one line that names `worklog` as the other place. Scratch for other harnesses is not in this design.
+**A caller with no session id.** The scratch box takes its owner from `Session::from_env()` (`src/cli/boxes/core.rs`), which the box verbs already use: `CLAUDE_CODE_SESSION_ID`, or `CODEX_SESSION_ID` with a Codex child mapped to its root session. A Codex thread therefore gets a scratch box, and its children write into it. `tools::session_key::HARNESS_SESSION_VARS` (only `CLAUDE_CODE_SESSION_ID`) is not the source. A plain shell has neither id, so `codescout box scratch add` refuses there with one line that names `worklog` as the other place.
 
 **Context:** the horizon rule allows a mechanism to create only what it can end. The four sessions closed on 2026-11-21 are the case of a session that cannot end its own box.
-**Alternatives considered:** a hook at session end that runs `end` (rejected as the only route: a killed session runs no hook; it may be added later as a reminder); an age limit that removes old scratch boxes (rejected: it is the silent loss named in the anti-goals).
+**Alternatives considered:** a hook at session end that runs `end` (rejected as the only route: a killed session runs no hook; it may be added later as a reminder); an age limit that removes old scratch boxes with no notice (rejected: the silent loss named in the anti-goals; the expiry above lists the box for 14 days first and logs each dropped entry); keeping every box that has an open entry for good (the rule before 2026-11-29; replaced by operator decision 5 on the measurement in § Amendment (2026-11-29)).
 **Consequences:** now easier: the stale logs become a short list at every session start. Now harder: the root box does a removal, which is the first action of a report command; it is limited to folders whose every entry is terminal.
 **Change scenarios absorbed:** sessions die without notice; a new lifetime needs a different ending.
-**Revisit-when:** dead scratch boxes with open entries pile up (more than about 10 on this machine), which would show that nobody distils them.
+**Revisit-when:** `expired.log` names a dropped entry that a later session needed (it is cited, or written again by hand); or most expired boxes drop open entries, which would show that the listing does not lead to distillation.
 **Confidence:** medium. Removal by a report command is the part most likely to be changed in review.
 
 ### D5 — A template is one Markdown file, and a box owns its readme
@@ -234,7 +253,7 @@ A scratch box of a dead session with **no** open entry is removed by the root bo
 
 | Template | Lifetime | Entry kinds | Instances that justify it |
 |---|---|---|---|
-| `scratch` | scratch | `note`, `todo`, `handoff`, `question` | 12 dated notes written once; the open items of every closed session |
+| `scratch` | scratch | `note`, `todo`, `question`, `ruling` | 12 dated notes written once; the open items of every closed session; rulings held only in resident `progress.md` files (at least 16 directories, 2026-11-29) |
 | `worklog` | stream | `friction`, `win`, `residual` | 47 work logs; 12 queues of remaining work; the `residuals` stream |
 
 A template enters the binary only with two or more existing instances and the measurement that counted them. `issues` (one ledger; `docs/issues/` has 621 live files and a `_TEMPLATE.md`), `research` and `lessons` are candidates for the second wave. Their schemas are not fixed here.
@@ -244,7 +263,7 @@ A template enters the binary only with two or more existing instances and the me
 **Consequences:** now easier: both templates can be checked against real files on the day they ship. Now harder: `issues` and `research`, which the operator named, wait.
 **Change scenarios absorbed:** a template turns out wrong and only two exist to correct.
 **Revisit-when:** the measurement for the second wave is done.
-**Confidence:** high for `worklog`; medium for the kinds of `scratch`, which come from 12 files and one day's case.
+**Confidence:** high for `worklog`; medium for the kinds of `scratch`, which come from 12 files and one day's case. On 2026-11-29 `handoff` left (0 to 2% of the sampled session-log writes) and `ruling` came in: a decision that is lost at expiry unless it is promoted.
 
 ### D7 — The old template systems leave when the new one covers their use
 
@@ -273,7 +292,7 @@ An entry moves to the right by `promote` only. A box on the left can end only wh
 - A scratch box does not use the catalog (`librarian.db`). Its truth is its folder. Its writes call the pure functions of `src/librarian/lifecycle/write.rs` (`new_entry`, `change_status`, `update_entry`, `render_entry`: "no file, catalog or clock access") and write the file themselves. They do not go through the `doc` door: `open_box`, `box_add` and the status changes in `src/memory/intent/boxes.rs` each need a catalog id or `resolve_base_dir(ctx)`. Box core part 2 stays as approved for boxes in git.
 - The resident root rule exists only in `scripts/resident-scratch.sh`. The binary gets the same rule in Rust: `$CODESCOUT_RESIDENT_ROOT`, else `${XDG_CACHE_HOME:-$HOME/.cache}/codescout-resident`; `<repo>` is the base name of the main checkout; a root inside a checkout is refused. One test compares the two on the same checkout.
 - `promote` leaves the source unchanged when the write to the target fails.
-- No mechanism removes a folder that holds a non-terminal entry.
+- No mechanism removes a folder that holds a non-terminal entry, except the expiry of D4: the scratch box of a session that is not live, with no file changed for 14 days, after each dropped entry is written to `expired.log`.
 - Every refusal prints one line with the reason and the next step, as the box core does (`NOT DONE — <reason>`).
 - The core card stays within its 800 bytes. `new`, `promote` and `end` are named in `codescout box help`, and the card gains at most one line for `scratch`.
 - Agent-facing text states the current situation only, with no history (`src/prompts/README.md`).
@@ -285,9 +304,11 @@ An entry moves to the right by `promote` only. A box on the left can end only wh
 3. `promote` from a stream to a ledger writes both labelled lines, and the relations parser reads `Promoted from` in the target as a backward relation.
 4. `promote` to a box whose schema refuses the entry leaves the source byte-identical.
 5. `end` on a stream with one `open` entry refuses and prints that entry; with every entry terminal it moves the folder to `streams/archive/` and every key still resolves.
-6. With a registry that reports a session dead: a scratch box with one open entry is listed by the root box and stays on disk; a scratch box with only terminal entries is removed.
+6. With a registry that reports a session dead: a scratch box with one open entry and a file changed 13 days ago is listed by the root box with its expiry date and stays on disk; a scratch box with only terminal entries is removed.
 7. A subagent call (the same `CLAUDE_CODE_SESSION_ID`) writes into its parent's scratch box.
 8. A scratch entry promoted to a ledger names the session id in `Promoted from` and holds the full content.
+9. With a registry that reports a session dead: a scratch box with one open entry and no file changed for 14 days is removed by the root box report, `expired.log` gains one line that names the entry's key and title, and the report says it dropped 1 entry. A box whose session is live is never removed, whatever its age.
+10. With `CODEX_SESSION_ID` set and `CLAUDE_CODE_SESSION_ID` unset, `codescout box scratch add` creates the box of that session, and a Codex child writes into its root session's box.
 
 ## Build order (proposal)
 
@@ -313,7 +334,8 @@ Each step ships working software on its own, so each gets its own plan.
 - How many calls the `tracker_design` archetypes had in the last 14 days.
 - The shape of research material.
 - Whether one `done` status is enough for frictions.
-- Whether the resident root is ever cleared by a tool on this machine.
+- (Answered 2026-11-29) No tool clears the resident root on this machine: 131 directories, 99.9 GB; see bug [[2026-11-29-resident-scratch-root-has-no-retention-cache-codescout]].
+- Whether `SessionRegistry::resolve` reports the liveness of a Codex session. If it gives `UnresolvableHere` for a live Codex thread, the expiry treats that thread as dead after 14 days with no change in its box.
 
 ## Builder check (2026-11-21)
 
