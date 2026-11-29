@@ -1,3 +1,8 @@
+---
+anchors:
+- src/usage/db.rs#normalize_err_family sha256:92c920cb848c7f7bccb4a0e2ca5e7cee152ef964fa90c836d35adddb03b85a42
+---
+
 # Codescout Tool-Friction Reduction — Design Spec
 
 **Date:** 2026-07-09
