@@ -6,8 +6,9 @@ created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-29 edited:unverified codescout:anonymous'
 status_since: 2026-11-22
-unverified: The lock holder is not named. 33 drops (2026-11-09 21:35-23:18 UTC) and 2 drops (2026-11-10 11:02 and 11:05 UTC) are all database-is-locked waits of 5.0 s. The retention sweep and the insert are slow on a cold file, but a hold line is statement time including the wait, so it does not show who held the lock. One drop (11:05:34) has no recorded hold at all. About 40 servers still run builds without the lock-hold log.
+unverified: Which production writer holds the SQLite lock during dropped rows, and how often calls still exhaust both attempts after the recorder fix is deployed.
 ---
 
 ## Summary
@@ -145,7 +146,16 @@ While a separate SQLite connection held BEGIN IMMEDIATE on that database, both t
 
 The local dropped-row log as read on 2026-11-29 contained 78 seven-field entries whose embedded timestamp was on or after 2026-11-14 00:00 UTC. Of those, 36 named a workspace pin, and all 78 reported SQLite error 5. This is a count of recorded errors, without a denominator for either pin category. The latest embedded timestamp was 2026-11-28 18:28:50.166 UTC. In the current source, record_content stamps started_at before running the tool and starts timing the write after the tool completes. Subtracting wait_ms from the log's timestamp therefore cannot locate the writer's wait. The controlled probe identifies the locker it introduced. The production lock holder is still unknown. To correlate a future production drop, capture the wall-clock start of the database write attempt alongside its duration.
 
+## MCP recorder fix (2026-11-29)
+
+Code commit 8ef1fb6862f2be80ab86ea63dff83ff3cf1891a1 on experiments, stable patch-id e9062e82a6589be556d6a50820caad908b25d2bd. Retry the database open and insert once after SQLITE_BUSY or SQLITE_LOCKED. The retry uses the existing tool result. A retention error after a successful insert emits a separate warning, so it cannot trigger a duplicate insert or produce a false dropped-row line. Failed database attempts add the stage and attempt start in UTC to the error chain. The tab-separated columns stay readable by existing log consumers.
+
+Both regression cases failed before the change and passed after it. The targeted run passed 190 tests. The stdio probe with a writer released after 6 s recorded exactly one row per call in both configurations (linked workspace pin and unpinned). The installed baseline returned the successful tool output after 5.024 s and wrote zero rows in the unpinned control with the same delayed release. With a lock held through both attempts on the new build, the tool still succeeded, no usage row was written, and the loss log named the insert attempt and recorded 10037 ms total waiting.
+
+The full gate completed with formatting and Clippy green. Both Rust lanes repeated the three known documentation tests, Python repeated the known frictions template test, and the default lane also reproduced the previously filed CLI box skeleton race. Keep this entry investigating. The production lock holder is still unidentified, and locks that outlast both attempts can still cause drops.
+
 ## References
+
 
 - `src/usage/mod.rs` `record_content`, `write_content`
 - `src/agent/mod.rs` `with_project_at`
