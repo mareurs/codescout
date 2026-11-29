@@ -2,12 +2,15 @@
 kind: spec
 status: active
 title: Tracker Entry-Graph Stage 2 — entry-grain IDs + write-time cites
-owners: []
 tags:
-  - tracker-redesign
-  - stage-2
-  - librarian
-  - graph
+- tracker-redesign
+- stage-2
+- librarian
+- graph
+anchors:
+- src/librarian/catalog/artifact.rs#ensure_slug sha256:f1770822f3586c477c1d832373d6c9bf0fa95341fb1a8cba7fae8313142f8abd
+- src/librarian/catalog/entry_cite.rs#insert_with sha256:045c597b0b78d0a9b97ef2d9a5b3eaebe0d1c78f3b495de8fa2541ab205a48e4
+- src/librarian/tools/append_entry_derived.rs#record_rows sha256:851e742877278496ec9c3375145462eb065f5abf6f291d16362e0df6c61f3964
 ---
 
 # Tracker Entry-Graph — Stage 2 Design
