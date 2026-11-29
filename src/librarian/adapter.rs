@@ -1862,51 +1862,33 @@ mod tests {
     }
 
     /// REACH and REMEDY for D2, through the REAL `librarian(action="context")`: the real tool over
-    /// a real catalog of 40 artifacts on disk, wrapped in the real adapter, driven through
+    /// an opted-in checkout of 40 documents, wrapped in the real adapter, driven through
     /// `call_content`, with the hint then FOLLOWED by a real `read_file`. A test over a fixed
     /// payload would stay green if the real tool grew a record field that re-broke D2; this one
     /// reads whatever the tool actually returns. Before the fix the hint was
     /// `$.included_ids[*]` (ids), and following it returned ids, not the packed text.
     #[tokio::test]
     async fn an_overflowing_librarian_context_hints_the_markdown_and_it_returns_it() {
-        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
         use crate::tools::hint_probe::{envelope_of, follow_hint};
-        let tmp = tempfile::TempDir::new().unwrap();
-        // The catalog rows and the active project must spell the root one way, as they do when
-        // both come from the same walk. The project is held canonical (`\\?\C:\…` on Windows),
-        // so the rows are written under the canonical root too.
-        let canonical_root = std::fs::canonicalize(tmp.path()).unwrap();
-        let root = canonical_root.as_path();
-        let core = core_ctx_for_guard(root).await;
-
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        for i in 0..40 {
-            let path = root.join(format!("auth_{i:02}.md"));
-            std::fs::write(
-                &path,
-                format!(
-                    "# Auth {i:02}\n{}",
-                    format!("an artifact body line of artifact {i:02}\n").repeat(60)
-                ),
-            )
-            .unwrap();
-            upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(&format!("r/auth_{i:02}.md"))
-                    .with_abs_path(&path)
-                    .with_title(format!("Auth {i:02}"))
-                    .build(),
-            )
-            .unwrap();
-        }
-        let lib_ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(cat)
-                .with_root(crate::librarian::workspace::Root {
-                    name: "r".into(),
-                    path: root.to_path_buf(),
-                })
-                .build(),
-        );
+        // An opted-in checkout of 40 committed documents: `context` packs its derived index.
+        let docs: Vec<(String, String)> = (0..40)
+            .map(|i| {
+                (
+                    format!("docs/auth_{i:02}.md"),
+                    format!(
+                        "---\nkind: spec\nstatus: active\ntitle: Auth {i:02}\n---\n{}",
+                        format!("an artifact body line of artifact {i:02}\n").repeat(60)
+                    ),
+                )
+            })
+            .collect();
+        let files: Vec<(&str, &str)> = docs.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&files);
+        let core = core_ctx_for_guard(&root).await;
+        let lib_ctx = Arc::new(crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        ));
         let adapter = LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()

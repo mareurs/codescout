@@ -1542,7 +1542,7 @@ fn exit_code_for(findings: &[Finding], fail_on: &str, baseline: &Baseline) -> Re
             return Err(LibrarianRecoverableError::with_hint(
                 format!("audit_doc_refs: unknown fail_on value `{other}`"),
                 "valid values: high | med | low | never",
-            ))
+            ));
         }
     })
 }
@@ -2406,12 +2406,17 @@ mod tests {
 
     #[tokio::test]
     async fn smoke_tracker_is_refused_because_it_is_params_and_writes_nothing() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("foo.py"), "x = 1\n").unwrap();
-        std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
-        std::fs::write(tmp.path().join("docs/spec.md"), "See `foo.py`.\n").unwrap();
+        // An opted-in checkout: `ensure_default_tracker` looks for the tracker through `find`,
+        // which reads the derived index.
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            ("foo.py", "x = 1\n"),
+            ("docs/spec.md", "See `foo.py`.\n"),
+        ]);
 
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
         let result = call(
             &ctx,
             serde_json::json!({
@@ -2433,7 +2438,7 @@ mod tests {
             "{error}"
         );
         assert!(
-            !tmp.path().join("docs/trackers").exists(),
+            !root.join("docs/trackers").exists(),
             "no tracker file and no directory is written"
         );
         let rows: i64 = ctx
@@ -2835,9 +2840,9 @@ mod tests {
             .unwrap();
         let n_scanned = result["n_files_scanned"].as_u64().unwrap();
         assert_eq!(
-                n_scanned, 1,
-                "default scan should exclude docs/agents/** — only docs/other/guide.md should be scanned"
-            );
+            n_scanned, 1,
+            "default scan should exclude docs/agents/** — only docs/other/guide.md should be scanned"
+        );
     }
     #[tokio::test]
     #[serial_test::serial]

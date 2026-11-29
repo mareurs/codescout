@@ -6,9 +6,9 @@
 //! by the derived structured page's evaluation, and named as the derived structured page names its
 //! items. At scopes `umbrella` and `all`, each opted-in member's store answers and the pages
 //! merge ([`semantic_page_scoped`], E5c-R1, R5); the members that have not opted in are named
-//! (`mark_skipped_members`) and not asked. A context without all three stays on the old catalog's
-//! semantic path. A checkout whose store holds vectors for some of its chunks or none answers with what it
-//! has; `find` puts the store's coverage beside the page.
+//! (`mark_skipped_members`) and not asked. A context without a derived vector store or an
+//! embedding service is refused by `find`. A checkout whose store holds vectors for some of its
+//! chunks or none answers with what it has; `find` puts the store's coverage beside the page.
 
 use std::collections::{HashMap, HashSet};
 
@@ -210,10 +210,8 @@ pub(super) async fn semantic_page_scoped(
             }
             Ok(Ok(mut page)) => {
                 for item in &mut page.items {
-                    if let Some(derived) = item.derived.as_mut() {
-                        derived.repo = Some(name.clone());
-                        derived.foreign = !own;
-                    }
+                    item.derived.repo = Some(name.clone());
+                    item.derived.foreign = !own;
                 }
                 answered.push((name, page));
             }
@@ -284,7 +282,7 @@ fn merge_by_distance(names: &[String], per_member: Vec<Vec<PageItem>>) -> Vec<Pa
         .enumerate()
         .flat_map(|(at, items)| items.into_iter().map(move |item| (at, item)))
         .collect();
-    let rel_path = |item: &PageItem| item.derived.as_ref().map(|d| d.rel_path.clone());
+    let rel_path = |item: &PageItem| item.derived.rel_path.clone();
     all.sort_by(|(at_a, a), (at_b, b)| {
         let (da, db) = (
             a.distance.unwrap_or(f32::MAX),
@@ -605,7 +603,6 @@ mod tests {
 
     use serde_json::{json, Value};
 
-    use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
     use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::derived::reader::open_fresh;
@@ -727,8 +724,7 @@ mod tests {
     }
 
     /// A context that reads `project`'s derived index, with the axis embedder and, when given, the
-    /// derived store. No old artifact store: a call that fell to the old semantic path would be
-    /// refused for the missing backend, so an answer is the derived path's.
+    /// derived store. Without one, a semantic call is refused for the missing backend.
     fn derived_ctx(
         project: CurrentProject,
         store: Option<Arc<InMemoryDerivedStore>>,
@@ -1407,21 +1403,14 @@ mod tests {
     }
 
     /// A context of the umbrella `u` over `roots`, the session in the first. `stores`, when given,
-    /// are the members' derived stores in member order; `old` adds the old catalog of
-    /// [`old_catalog`] and its sqlite-vec store; `derived` makes the context read derived.
+    /// are the members' derived stores in member order; `derived` makes the context read derived.
     fn umbrella_ctx_over(
         roots: &[PathBuf],
         stores: Option<Vec<Arc<dyn DerivedVectorStore>>>,
         derived: bool,
-        old: bool,
         tool_timeout_secs: Option<u64>,
     ) -> ToolContext {
-        let catalog = if old {
-            old_catalog(&roots[0])
-        } else {
-            Catalog::open_in_memory().unwrap()
-        };
-        let mut b = TestToolContextBuilder::new(catalog)
+        let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_umbrellas(vec![Umbrella {
                 name: "u".into(),
                 members: roots.to_vec(),
@@ -1444,15 +1433,7 @@ mod tests {
         if let Some(secs) = tool_timeout_secs {
             b = b.with_tool_timeout_secs(secs);
         }
-        let mut ctx = b.build();
-        if old {
-            ctx.artifact_store = Some(Arc::new(
-                crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(
-                    &ctx.catalog,
-                )),
-            ));
-        }
-        ctx
+        b.build()
     }
 
     fn as_stores(doubles: &[&Arc<Double>]) -> Vec<Arc<dyn DerivedVectorStore>> {
@@ -1480,7 +1461,7 @@ mod tests {
         let (a, b) = (Double::l2(), Double::l2());
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, None);
         let (ea, eb) = (embeddable(&roots[0]), embeddable(&roots[1]));
 
         for scope in ["umbrella", "all"] {
@@ -1516,9 +1497,8 @@ mod tests {
 
     /// E7e-1 R5: a member that has not opted in is skipped by a semantic umbrella call, named in
     /// `hints.not_opted_in`; the opted-in members' stores answer, the skipped member's is not asked,
-    /// the old catalog is not read, and the page is not `partial`.
-    // mutation: send the whole call to the old catalog when a member has not opted in; ask the
-    // skipped member's store; drop `not_opted_in`; mark the page `partial`.
+    /// and the page is not `partial`.
+    // mutation: ask the skipped member's store; drop `not_opted_in`; mark the page `partial`.
     #[tokio::test]
     async fn an_umbrella_semantic_find_skips_a_member_that_has_not_opted_in_and_names_it() {
         use crate::librarian::tools::find_derived::find_derived_tests::member_not_opted_in;
@@ -1531,7 +1511,7 @@ mod tests {
         let (sa, sb) = (Double::l2(), Double::l2());
         stage_at(&sa, &alpha, "docs/a.md", 0.1).await;
 
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, true, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, None);
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
         assert_eq!(rel_paths(&v), ["docs/a.md"], "{v}");
         assert_eq!(repos(&v), ["alpha"], "{v}");
@@ -1557,7 +1537,7 @@ mod tests {
 
     /// E7e-1 R5: a semantic umbrella call of members none of which has opted in is refused, and no
     /// store is asked.
-    // mutation: answer from the old catalog when no member has opted in.
+    // mutation: answer with an empty page when no member has opted in.
     #[tokio::test]
     async fn an_umbrella_semantic_find_of_unopted_members_refuses() {
         use crate::librarian::tools::find_derived::find_derived_tests::member_not_opted_in;
@@ -1568,7 +1548,7 @@ mod tests {
             member_not_opted_in(&base, "beta", "beta"),
         ];
         let (sa, sb) = (Double::l2(), Double::l2());
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, true, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, None);
         ctx.catalog
             .lock()
             .conn
@@ -1614,7 +1594,6 @@ mod tests {
             &roots,
             Some(vec![stale as Arc<dyn DerivedVectorStore>, b]),
             true,
-            false,
             None,
         );
 
@@ -1651,7 +1630,7 @@ mod tests {
             stage_at(&a, &roots[0], "docs/alpha2.md", 0.2).await;
             stage_at(&b, &roots[1], "docs/beta1.md", 0.3).await;
             stage_at(&b, &roots[1], "docs/beta2.md", 0.4).await;
-            let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, None);
+            let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, None);
             let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
             if mixed {
                 assert_eq!(
@@ -1693,7 +1672,7 @@ mod tests {
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
         stage_at(&g, &roots[2], "docs/gamma1.md", 0.3).await;
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b, &g])), true, false, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b, &g])), true, None);
 
         let v = semantic(&ctx, json!({"scope": "umbrella", "limit": 2, "offset": 1})).await;
         assert_eq!(rel_paths(&v), ["docs/alpha1.md", "docs/gamma1.md"], "{v}");
@@ -1711,7 +1690,7 @@ mod tests {
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
         // A tool timeout of 4 s: the fan-out waits 2 s, so the fast member is not squeezed under load.
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(4));
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, Some(4));
 
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
@@ -1742,7 +1721,7 @@ mod tests {
         let (a, b) = (Double::blocking(hold), Double::blocking(hold));
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(30));
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, Some(30));
 
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
@@ -1765,7 +1744,7 @@ mod tests {
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
         // A tool timeout of 2 s: the fan-out waits 1 s.
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(2));
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, Some(2));
 
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
@@ -1787,7 +1766,7 @@ mod tests {
             Double::failing("alpha store down"),
             Double::failing("beta store down"),
         );
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, None);
 
         let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "umbrella"}))
             .await
@@ -1797,79 +1776,29 @@ mod tests {
         assert!(!text.contains("beta store down"), "{text}");
     }
 
-    /// The old catalog of a byte-identical comparison: the document `docs/a.md` of `root`, chunked
-    /// and its first chunk's vector on the query's axis.
-    fn old_catalog(root: &Path) -> Catalog {
-        let cat = Catalog::open_in_memory().unwrap();
-        let id = id_at(root, "docs/a.md");
-        artifact::upsert(
-            &cat,
-            &TestArtifactRowBuilder::new(&id)
-                .with_abs_path(root.join("docs/a.md"))
-                .with_title("Old A")
-                .with_updated_at(1)
-                .build(),
-        )
-        .unwrap();
-        let built = crate::librarian::catalog::chunk::build_chunks(&id, "# A\n\nalpha\n", 2048, 0);
-        let rows = crate::librarian::catalog::chunk::replace_chunks(&cat, &id, &built).unwrap();
-        let blob: Vec<u8> = near(0.0).iter().flat_map(|f| f.to_le_bytes()).collect();
-        cat.conn
-            .execute(
-                "INSERT OR REPLACE INTO artifact_vec_v2 (id, embedding) VALUES (?1, ?2)",
-                rusqlite::params![rows[0].chunk_id, blob],
-            )
-            .unwrap();
-        cat
-    }
-
-    /// The answer of `doc(find, semantic="alpha")` at scope `project` over `root` with the old
-    /// catalog of [`old_catalog`] and its sqlite-vec store; `derived` reads the checkout's derived
-    /// index, and `store`, when given, is the derived vector store.
-    async fn old_path_answer(
-        root: &Path,
-        derived: bool,
-        store: Option<Arc<InMemoryDerivedStore>>,
-    ) -> Value {
-        let mut b = TestToolContextBuilder::new(old_catalog(root))
-            .with_root(Root {
-                name: "r".into(),
-                path: root.to_path_buf(),
-            })
-            .with_current_project(Arc::new(plain(root)))
-            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(AxisEmbedder))));
-        if derived {
-            b = b.with_derived_reads();
-        }
-        if let Some(store) = store {
-            let store: Arc<dyn DerivedVectorStore> = store;
-            b = b.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)));
-        }
-        let mut ctx = b.build();
-        ctx.artifact_store = Some(Arc::new(
-            crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(&ctx.catalog)),
-        ));
-        semantic(&ctx, json!({"scope": "project"})).await
-    }
-
-    /// A context that does not meet the opt-in: an opted-in checkout without a derived store answers on
-    /// the old semantic path, byte for byte as a context that never reads derived; a derived store over
-    /// a checkout that has not opted in is refused with the line to commit, and the store is never asked
-    /// (E7e-1, R2).
+    /// A context that does not meet the opt-in or has no derived vector store is refused: an opted-in
+    /// checkout without a derived store is refused for the missing backend (the text a configured
+    /// but unreachable vector backend leaves), and a derived store over a checkout that has not
+    /// opted in is refused with the line to commit, the store never asked (E7e-1, R2).
     // mutation: route on `derived_checkout` alone (ignore a missing store); route on the store alone
     // (ignore the opt-in).
     #[tokio::test]
-    async fn not_opted_in_is_refused_and_a_missing_store_is_byte_identical_to_the_base() {
+    async fn not_opted_in_is_refused_and_a_missing_store_is_refused_for_the_backend() {
         let a = md("plan", "active", "A", "");
         // An opted-in checkout, but the context has no derived vector store.
         let (_t1, opted) = opted_in(&[("docs/a.md", &a)]);
-        let base = old_path_answer(&opted, false, None).await;
-        assert_eq!(
-            base["count"], 1,
-            "precondition: the old path answers: {base}"
+        let ctx = derived_ctx(plain(&opted), None);
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "project"}))
+            .await
+            .expect_err("a missing derived store is refused");
+        let msg = err
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("recoverable")
+            .message;
+        assert!(
+            msg.contains("artifact semantic search backend unavailable"),
+            "{msg}"
         );
-        assert!(base["items"][0]["abs_path"].is_string(), "{base}");
-        assert_eq!(old_path_answer(&opted, true, None).await, base);
 
         // A derived store, but the checkout has not opted in (no committed ignore line).
         let t2 = tempfile::tempdir().unwrap();
@@ -2030,5 +1959,141 @@ mod tests {
             store.knn_ks().is_empty(),
             "the derived store is never asked"
         );
+    }
+
+    /// Two chunks of ONE document in one page each carry their own `matched` span and `distance`:
+    /// a second hit for the same document must not overwrite the first's span while the items keep
+    /// both. Every chunk sits on the query's axis, so the cap, not the distance, decides how many
+    /// survive.
+    // mutation: key the matched chunk by document (the second hit overwrites the first); cap at 1.
+    #[tokio::test]
+    async fn two_chunks_of_one_artifact_keep_their_own_matched_span() {
+        let fx = fx(&[("docs/ledger.md", LEDGER)]);
+        let c = chunks_in(&fx.root, "docs/ledger.md");
+        assert!(
+            c.len() >= 3,
+            "precondition: preamble and two entries: {c:?}"
+        );
+        let staged: Vec<(&ChunkRow, Vec<f32>)> = c.iter().map(|c| (c, near(0.1))).collect();
+        fx.stage(&staged, true).await;
+
+        let v = semantic(&fx.ctx, json!({"scope": "project", "limit": 5})).await;
+
+        let page = items(&v);
+        assert_eq!(
+            page.len(),
+            2,
+            "one document contributes `max_per_artifact` = 2 hits: {v}"
+        );
+        assert_eq!(page[0]["rel_path"], page[1]["rel_path"], "{v}");
+        let (a, b) = (&page[0]["matched"], &page[1]["matched"]);
+        assert!(
+            !a.is_null() && !b.is_null(),
+            "both hits carry their span: {v}"
+        );
+        assert_ne!(
+            a["start_line"], b["start_line"],
+            "two chunks of one document rendered the same span: {v}"
+        );
+        assert_ne!(
+            a["entry_token"], b["entry_token"],
+            "each hit names the entry it landed in: {v}"
+        );
+    }
+
+    /// A hit on a fragment says which part of how many it is, and hands back a handle that is not a
+    /// line: the entry's token.
+    // mutation: drop `part`/`of`; address `retrieve` by line.
+    #[tokio::test]
+    async fn a_hit_on_a_fragment_says_which_part_and_offers_a_token_handle() {
+        let filler = "alpha login flow session token exchange and refresh handling\n".repeat(80);
+        let doc = format!(
+            "---\nkind: plan\nstatus: active\ntitle: Gate Ledger\n---\n# Gate Ledger\n\nintro\n\n\
+             ## W-1 — x\n\nalpha\n\n## W-2 — y\n\n{filler}"
+        );
+        let fx = fx(&[("docs/ledger.md", &doc)]);
+        let c = chunks_in(&fx.root, "docs/ledger.md");
+        let w2_parts = c
+            .iter()
+            .filter(|c| c.entry_token.as_deref() == Some("W-2"))
+            .count();
+        assert!(
+            w2_parts > 1,
+            "precondition: W-2 splits into parts: {w2_parts}"
+        );
+        let staged: Vec<(&ChunkRow, Vec<f32>)> = c.iter().map(|c| (c, near(0.1))).collect();
+        fx.stage(&staged, true).await;
+
+        let v = semantic(&fx.ctx, json!({"scope": "project", "limit": 5})).await;
+
+        let w2 = items(&v)
+            .iter()
+            .find(|i| i["matched"]["entry_token"] == "W-2")
+            .unwrap_or_else(|| panic!("a hit in W-2: {v}"));
+        let m = &w2["matched"];
+        assert_eq!(m["of"].as_u64(), Some(w2_parts as u64), "{v}");
+        assert!(
+            m["part"]
+                .as_u64()
+                .is_some_and(|p| p >= 1 && p <= w2_parts as u64),
+            "part is a 1-based index within `of`: {m}"
+        );
+        let retrieve = m["retrieve"].as_str().expect("a recovery action");
+        assert!(retrieve.contains("heading=\"W-2\""), "{retrieve}");
+    }
+
+    /// A page whose documents each contributed one chunk suppresses nothing, so the field is absent:
+    /// a hint on every query would be ignored.
+    // mutation: report `cap_suppressed: 0`.
+    #[tokio::test]
+    async fn a_page_with_nothing_suppressed_says_nothing() {
+        let b = md("spec", "active", "B", "");
+        let fx = fx(&[("docs/a.md", LEDGER), ("docs/b.md", &b)]);
+        let a = chunks_in(&fx.root, "docs/a.md");
+        let bc = chunks_in(&fx.root, "docs/b.md");
+        fx.stage(&[(&a[0], near(0.1)), (&bc[0], near(0.2))], true)
+            .await;
+
+        let v = semantic(&fx.ctx, json!({"scope": "project", "limit": 10})).await;
+
+        assert_eq!(items(&v).len(), 2, "{v}");
+        assert!(v["hints"].get("cap_suppressed").is_none(), "{v}");
+    }
+
+    /// A snippet cut at the bound says it was cut, and an uncut one does not: an unmarked cut is a
+    /// capped result presented as complete.
+    // mutation: drop the truncation marker; mark every snippet.
+    #[tokio::test]
+    async fn a_cut_snippet_says_it_was_cut_and_an_uncut_one_does_not() {
+        let long = format!(
+            "---\nkind: plan\nstatus: active\ntitle: Long\n---\n## W-9 — t\n\n{}\n",
+            "padding ".repeat(200)
+        );
+        let short =
+            "---\nkind: plan\nstatus: active\ntitle: Short\n---\n## W-8 — t\n\nshort body\n";
+        let fx = fx(&[("docs/long.md", &long), ("docs/short.md", short)]);
+        let lc = chunks_in(&fx.root, "docs/long.md");
+        let sc = chunks_in(&fx.root, "docs/short.md");
+        assert_eq!((lc.len(), sc.len()), (1, 1), "one chunk each");
+        assert!(
+            lc[0].content.chars().count() > 480,
+            "the fixture exceeds the bound"
+        );
+        fx.stage(&[(&lc[0], near(0.1)), (&sc[0], near(0.2))], true)
+            .await;
+
+        let v = semantic(&fx.ctx, json!({"scope": "project", "limit": 10})).await;
+
+        let snip = |rel: &str| -> String {
+            items(&v)
+                .iter()
+                .find(|i| i["rel_path"] == rel)
+                .unwrap_or_else(|| panic!("{rel} missing from {v}"))["matched"]["snippet"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert!(snip("docs/long.md").contains("snippet truncated"), "{v}");
+        assert!(!snip("docs/short.md").contains("snippet truncated"), "{v}");
     }
 }

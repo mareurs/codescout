@@ -39,7 +39,7 @@ fn flatten_event_args(args: &Value) -> Result<Value> {
             return Err(LibrarianRecoverableError::with_hint(
                 "doc(action=\"event_create\") requires an `event` object",
                 "event={kind: <note|reviewed|status_change|field_patch|superseded_by|external_signal|intent|verdict>, payload: {…}}",
-            ))
+            ));
         }
     };
     flat.insert("artifact_id".into(), json!(id));
@@ -64,7 +64,7 @@ fn flatten_augment_args(args: &Value) -> Result<Value> {
             return Err(LibrarianRecoverableError::with_hint(
                 "doc(action=\"augment\") requires an `augment` object",
                 "augment={prompt: \"…\", …}",
-            ))
+            ));
         }
     };
     flat.insert("id".into(), json!(id));
@@ -990,8 +990,9 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn find_action_routes_correctly() {
+        let (_tmp, ctx) = derived_probe_ctx();
         let v = Artifact
-            .call(&mk_ctx(), serde_json::json!({"action": "find"}))
+            .call(&ctx, serde_json::json!({"action": "find"}))
             .await
             .unwrap();
         assert!(v["count"].is_number());

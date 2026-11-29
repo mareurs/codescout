@@ -865,6 +865,9 @@ mod with_a_doc_tool {
     use crate::librarian::adapter::adapters_for;
     use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::derived_vectors::test_support::{
+        InMemoryDerivedFactory, InMemoryDerivedStore,
+    };
     use crate::librarian::embedding::EmbeddingService;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
@@ -909,7 +912,9 @@ mod with_a_doc_tool {
                     path: root.to_path_buf(),
                 })
                 .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-                .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
+                .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(Arc::new(
+                    InMemoryDerivedStore::new(),
+                ))))
                 .with_derived_reads()
                 .build(),
         );

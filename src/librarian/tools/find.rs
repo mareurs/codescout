@@ -5,7 +5,6 @@ use serde_json::{json, Value};
 use super::scope::{apply_scope, resolve_scope, Scope, ScopeApplied, UmbrellaPolicy};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::augmentation;
-use crate::librarian::catalog::find::{catalog_summary, count_matching, find, FindOpts};
 use crate::librarian::filter::FilterNode;
 
 // cap-class: RESULT_CAP artifact.find_limit — probed
@@ -63,30 +62,29 @@ fn default_limit() -> usize {
 ///
 /// This type exists because the two facts a semantic hit carries — its distance
 /// and the chunk that matched — are properties of the HIT, while everything else
-/// on the page (overlay status, augmentation) is a property of the ARTIFACT.
-/// They used to be carried in two `HashMap<artifact_id, _>` side maps, which is
-/// only sound while at most one hit per artifact reaches the page. At
-/// `max_per_artifact = 2` a second hit silently overwrote the first and every
-/// item for that artifact rendered the last chunk's span — a wrong `matched` on
-/// a plausible-looking item, never an error. Pinned by
+/// on the page (augmentation) is a property of the ARTIFACT. They used to be
+/// carried in two `HashMap<artifact_id, _>` side maps, which is only sound while
+/// at most one hit per artifact reaches the page. At `max_per_artifact = 2` a
+/// second hit silently overwrote the first and every item for that artifact
+/// rendered the last chunk's span — a wrong `matched` on a plausible-looking
+/// item, never an error. Pinned by
 /// `two_chunks_of_one_artifact_keep_their_own_matched_span`.
 ///
 /// Carrying the data on the record rather than beside it also survives the
-/// worktree-overlay `retain` below by construction; a parallel `Vec` would
-/// desync there, which is the same defect one refactor later.
+/// read-door `retain` below by construction; a parallel `Vec` would desync
+/// there, which is the same defect one refactor later.
 ///
-/// `overlay_ids` and `augmentation_by_id` stay artifact-keyed on purpose: two
-/// chunks of one ledger genuinely share its augmentation and its overlay
-/// status, so a lookup by id is correct there and a per-hit copy would only
-/// duplicate it.
+/// `augmentation_by_id` stays artifact-keyed on purpose: two chunks of one
+/// ledger genuinely share its augmentation, so a lookup by id is correct there
+/// and a per-hit copy would only duplicate it.
 pub(super) struct PageItem {
     pub(super) row: crate::librarian::catalog::artifact::ArtifactRow,
-    /// `None` on the non-semantic path, which has no distance to report.
+    /// `None` on a structured page, which has no distance to report.
     pub(super) distance: Option<f32>,
     pub(super) chunk: Option<crate::librarian::catalog::find::ChunkHit>,
-    /// What a document of the checkout's derived index adds to its row (E4a-R9); `None` on the
-    /// old catalog's paths. Rendering reads its `updated_at_ms`, not the row's `updated_at`.
-    pub(super) derived: Option<super::find_derived::DerivedFacts>,
+    /// What a document of the checkout's derived index adds to its row (E4a-R9). Rendering reads
+    /// its `updated_at_ms`, not the row's `updated_at`.
+    pub(super) derived: super::find_derived::DerivedFacts,
 }
 
 fn merge_kind_status(
@@ -246,25 +244,23 @@ fn claim_hint(items: &[Value], self_session: Option<&str>, today: &str) -> Optio
     Some(Value::Object(hint))
 }
 
+/// The hints of a structured page, counted from the derived index the page came from: the page's
+/// own total is the count of this scope (E4a-R9), `more_in_repo` is the index's own count
+/// (E4b2-R11), and the widening hints that would compare two stores are never computed: the page
+/// says `widen_to_umbrella` instead. `cat` is read for the one fact only the old catalog's reindex
+/// records, `catalog_degraded`.
 #[allow(clippy::too_many_arguments)]
 fn build_hints(
     cat: &crate::librarian::catalog::Catalog,
-    base: Option<&FilterNode>,
     applied: &ScopeApplied,
     ws: &crate::librarian::workspace::WorkspaceConfig,
     current: Option<&crate::librarian::current_project::CurrentProject>,
     scope_fallback: bool,
-    user_constrains_status: bool,
-    include_archived: bool,
     returned_count: usize,
     offset: usize,
-    exclude_worktrees: &[String],
-    deduped_main_ids: &[String],
-    derived: Option<super::find_derived::DerivedCounts>,
-    cutoff_ms: i64,
+    counts: super::find_derived::DerivedCounts,
 ) -> Result<Value> {
     let mut hints = serde_json::Map::new();
-    let derived_total = derived.map(|counts| counts.total);
 
     if scope_fallback {
         hints.insert(
@@ -273,58 +269,12 @@ fn build_hints(
         );
     }
 
-    // Every count below is in the post-dedup frame, the one `items` is in. Overlay dedup (see
-    // `call`) drops the main twins whose shadow lives under this worktree session's own root, but
-    // a raw scope COUNT still counts both the shadow and its main twin. `deduped_main_ids` holds
-    // every twin of this worktree, so for any (`filter`, `scope`) the number of them that the
-    // count includes is exactly what to take off. A worktree session's own root is never excluded
-    // from scope (see `exclude_worktrees`), so a twin counted in a scope always has its shadow
-    // counted there too: the subtraction never over-subtracts. Before this closure only `here`
-    // was corrected, and the other counts over-reported by the number of twins (bug
-    // 3da0c4251d56a2b9): `hidden_archived` and `more_in_repo` named a row the caller could never
-    // be shown. The closure reads the old catalog, so it is called off the derived path only
-    // (E4a-R9, plan review I-6): no dedup runs there.
-    let post_dedup_count = |filter: Option<&FilterNode>, scope: Scope| -> Result<usize> {
-        let raw = count_for_scope(
-            cat,
-            filter,
-            ws,
-            current,
-            scope,
-            exclude_worktrees,
-            cutoff_ms,
-        )?;
-        let twins = count_deduped_main_ids(
-            cat,
-            filter,
-            ws,
-            current,
-            scope,
-            exclude_worktrees,
-            deduped_main_ids,
-            cutoff_ms,
-        )?;
-        Ok(raw.saturating_sub(twins))
-    };
-    // The old catalog's count of this scope is taken off the derived path only: there
-    // `more_in_scope` is the page's own total, `more_in_repo` the index's own count, and the
-    // widening hints that compare with the old catalog (`more_in_umbrella`, `more_in_workspace`)
-    // are not computed at all, for any filter (E4b2-R11): two stores are never mixed in one
-    // answer.
-    let here = if derived_total.is_none() {
-        post_dedup_count(base, applied.scope)?
-    } else {
-        0
-    };
-
     // More matched in THIS scope than were returned on this page? The result
     // set is capped by `limit`/`offset`; without this signal an agent reads the
     // returned page as the complete set (silent-cap bug — see
     // docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md).
-    // On the derived path the page's own total is the count of this scope (E4a-R9); `here` is
-    // the old catalog's and is not taken there.
     let shown_through = offset.saturating_add(returned_count);
-    let more_in_scope = derived_total.unwrap_or(here).saturating_sub(shown_through);
+    let more_in_scope = counts.total.saturating_sub(shown_through);
     if more_in_scope > 0 {
         hints.insert("more_in_scope".into(), json!(more_in_scope));
         hints.insert(
@@ -336,81 +286,26 @@ fn build_hints(
         );
     }
 
-    // On the derived path `more_in_repo` is counted from the same index as the page (E4b2-R11):
-    // the matches of the whole checkout less this scope's, so following `expand` to `repo`
-    // delivers it, for any filter (a `key` one too). A linked worktree's index holds its own
-    // documents only, so no main twin is counted there (bug 3da0c4251d56a2b9 is the old path's).
+    // `more_in_repo` is counted from the same index as the page (E4b2-R11): the matches of the
+    // whole checkout less this scope's, so following `expand` to `repo` delivers it, for any
+    // filter (a `key` one too). A linked worktree's index holds its own documents only, so no
+    // main twin is counted there.
     if !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
-        let extra = match derived {
-            Some(counts) => Some(counts.in_repo.saturating_sub(counts.total)),
-            // Off the derived path: the old catalog's post-dedup count, less `here`.
-            None => Some(post_dedup_count(base, Scope::Repo)?.saturating_sub(here)),
-        };
-        if let Some(extra) = extra.filter(|&n| n > 0) {
+        let extra = counts.in_repo.saturating_sub(counts.total);
+        if extra > 0 {
             hints.insert("more_in_repo".into(), json!(extra));
         }
     }
 
-    // Two widening hints, measured from DIFFERENT baselines — and the difference
-    // is the whole contract.
-    //
-    // `more_in_umbrella` counts rows a `scope` param can actually fetch, so it is
-    // measured from `here` and it earns an `expand` entry. `scope="all"` aliases to
-    // umbrella whenever the project has one (`resolve_scope`, UmbrellaPolicy::Require),
-    // which makes umbrella the widest reachable scope; excluding Umbrella/All from
-    // the guard is what stops the suggestion re-aliasing to the scope already applied
-    // — the self-reference fixed in
-    // docs/issues/archive/2026-07-17-artifact-find-ignores-workspace-pin.md (sub-finding #2).
-    //
-    // `more_in_workspace` counts what lies BEYOND that ceiling, so it is measured
-    // from the umbrella count and it earns NO `expand` entry. No `scope` value
-    // reaches those rows: with an umbrella `all` aliases to umbrella, and without one
-    // `resolve_scope` refuses `all` outright — so the only honest action is to
-    // activate the owning project, which is what its hint says.
-    //
-    // Measuring it from `here` was the defect: the count then included the whole
-    // reachable umbrella delta plus the unreachable remainder, so it advertised 23
-    // rows and `scope="all"` delivered 2. The earlier fix gated on `applied.scope`,
-    // which held at umbrella scope (where its test lives) and left the repo-scope
-    // twin reporting an unreachable total. See
-    // docs/issues/archive/2026-08-17-find-more-in-workspace-hint-counts-rows-the-alias-cannot-reach.md.
-    //
-    // Both are the old catalog's. The derived path emits neither, at any scope, for any filter
-    // (E4b2-R11): counting them would open every member to print a hint, and they would mix two
-    // stores. It says `widen_to_umbrella` instead (below).
-    if derived.is_none()
-        && !matches!(applied.scope, Scope::Umbrella | Scope::All)
-        && current.and_then(|c| c.umbrella.as_deref()).is_some()
-    {
-        let in_umbrella = post_dedup_count(base, Scope::Umbrella)?;
-        let reachable = in_umbrella.saturating_sub(here);
-        if reachable > 0 {
-            hints.insert("more_in_umbrella".into(), json!(reachable));
-        }
-
-        let in_workspace = post_dedup_count(base, Scope::All)?;
-        let beyond_umbrella = in_workspace.saturating_sub(in_umbrella);
-        if beyond_umbrella > 0 {
-            hints.insert("more_in_workspace".into(), json!(beyond_umbrella));
-            hints.insert(
-                "more_in_workspace_hint".into(),
-                json!(
-                    "these rows sit outside this project's umbrella and no `scope` value \
-                     reaches them — activate the owning project to query them"
-                ),
-            );
-        }
-    }
-
-    // On the derived path a project or repo scope offers the umbrella, as one call and the number
-    // of members the umbrella has (E4b2-R11). The count is the length of the `[[umbrella]]`
-    // block in `workspace.toml`: no git read and no failure path, so it costs the call nothing and
-    // a sibling repository git cannot read cannot fail it. It is not a count of documents, and it
+    // A project or repo scope offers the umbrella, as one call and the number of members the
+    // umbrella has (E4b2-R11). The count is the length of the `[[umbrella]]` block in
+    // `workspace.toml`: no git read and no failure path, so it costs the call nothing and a
+    // sibling repository git cannot read cannot fail it. It is not a count of documents, and it
     // counts a member whatever store the widened call would be answered from. Scope `umbrella` and
     // `all` already read the umbrella; a project with no umbrella, or one whose umbrella the
     // widened call would refuse, has nothing to widen to. No `expand` entry: `expand` lists rungs
     // whose rows were counted, and nothing here says the umbrella holds more matches.
-    if derived.is_some() && matches!(applied.scope, Scope::Project | Scope::Repo) {
+    if matches!(applied.scope, Scope::Project | Scope::Repo) {
         if let Some(members) = super::scope::umbrella_member_count(ws, current) {
             hints.insert(
                 "widen_to_umbrella".into(),
@@ -419,18 +314,9 @@ fn build_hints(
         }
     }
 
-    // On the derived path the count is the derived set's, like `more_in_scope`: the documents the
-    // caller's filter matches without the archived-hide, less the page's total (`derived_page`).
-    // The old catalog's count is not taken there: it would describe rows the page cannot show.
-    let hidden = match derived {
-        Some(counts) => counts.hidden_archived.unwrap_or(0),
-        None if !user_constrains_status && !include_archived => {
-            let stripped = base.cloned().map(strip_status_clause);
-            let with_archived = post_dedup_count(stripped.as_ref(), applied.scope)?;
-            with_archived.saturating_sub(here)
-        }
-        None => 0,
-    };
+    // The documents the caller's filter matches without the archived-hide, less the page's total
+    // (`derived_page`).
+    let hidden = counts.hidden_archived.unwrap_or(0);
     if hidden > 0 {
         hints.insert("hidden_archived".into(), json!(hidden));
         hints.insert(
@@ -439,68 +325,11 @@ fn build_hints(
         );
     }
 
-    // Unindexed-on-disk staleness signal. `find` answers from the catalog,
-    // which can legitimately lag disk (no file watcher — see
-    // get_guide("librarian") § Gotchas) — but a lagging catalog and an empty
-    // filesystem otherwise produce byte-identical, silent `count: 0` answers.
-    // See docs/issues/archive/2026-08-17-artifact-find-is-silent-about-files-the-catalog-has-never-seen.md.
-    //
-    // Project and Repo scope only — the two whose `apply_scope` path prefix
-    // (`cp.abs_path`, `cp.git_root` respectively) names a single real
-    // directory this walk can anchor on; Umbrella/All span multiple roots.
-    // `Scope::Repo` is the query default (`Scope::default()`), so this is the
-    // arm that actually fires for a scope-unspecified call — the shape of the
-    // bug's own reproduction. Skipped from inside a linked worktree
-    // (`main_root.is_some()`): `index_repo_sync` never indexes a worktree root
-    // directly, so a worktree-rooted disk count and the (overlay) catalog
-    // count are not the same quantity — comparing them would be a category
-    // error, not a staleness signal. Cheap because the walk is bounded by
-    // this ONE root's own file count, not the workspace's. Not computed on the derived path
-    // (E4a-R9): its working-tree layer covers the tree.
-    if derived_total.is_none() && matches!(applied.scope, Scope::Project | Scope::Repo) {
-        if let Some(cp) = current {
-            if cp.main_root.is_none() {
-                let disk_root = match applied.scope {
-                    Scope::Project => &cp.abs_path,
-                    _ => &cp.git_root,
-                };
-                let project_ignore = crate::librarian::workspace::compile_ignore(&ws.ignore)
-                    .unwrap_or_else(|_| {
-                        globset::GlobSetBuilder::new()
-                            .build()
-                            .expect("empty globset")
-                    });
-                let disk_count = count_disk_md(disk_root, &project_ignore);
-                let catalog_count = count_for_scope(
-                    cat,
-                    None,
-                    ws,
-                    current,
-                    applied.scope,
-                    exclude_worktrees,
-                    cutoff_ms,
-                )?;
-                let unindexed = disk_count.saturating_sub(catalog_count);
-                if unindexed > 0 {
-                    hints.insert("unindexed_files".into(), json!(unindexed));
-                    hints.insert(
-                        "unindexed_hint".into(),
-                        json!(format!(
-                            "{unindexed} file(s) under this scope are not in the catalog and cannot \
-                             match any filter; run librarian(action=\"reindex\") to include them"
-                        )),
-                    );
-                }
-            }
-        }
-    }
-
     // Read the durable degraded marker `reindex.rs` persists into `catalog_meta`
     // (see docs/issues/archive/2026-08-26-catalog-reindex-fails-closed-on-embedding-error.md
     // step 2). Global, not scope-filtered — the marker is one call's aggregate
     // across every target that call walked, not a per-artifact fact, so it
-    // surfaces unconditionally rather than only under Project/Repo scope like
-    // `unindexed_files` above.
+    // surfaces unconditionally.
     if let Some(count_str) =
         crate::librarian::catalog::gc::get_meta(&cat.conn, "last_reindex_embed_error_count")?
     {
@@ -517,244 +346,28 @@ fn build_hints(
         }
     }
 
-    let mut expand = Vec::new();
+    // `more_in_repo` is the one rung whose rows were counted. No entry for the umbrella: its
+    // count is `widen_to_umbrella`'s member count, not a match count.
     if hints.contains_key("more_in_repo") {
-        expand.push("scope=\"repo\"");
-    }
-    if hints.contains_key("more_in_umbrella") {
-        expand.push("scope=\"all\"");
-    }
-    // Deliberately no entry for `more_in_workspace`: those rows are beyond the
-    // umbrella ceiling and no scope value reaches them, so listing one here would
-    // hand back an action that cannot deliver what was counted. It also pushed the
-    // identical string twice whenever both hints fired, which read as two distinct
-    // remedies for one. `more_in_workspace_hint` carries the action instead.
-    if !expand.is_empty() {
-        hints.insert("expand".into(), json!(expand));
+        hints.insert("expand".into(), json!(["scope=\"repo\""]));
     }
 
     Ok(Value::Object(hints))
 }
 
-/// `filter` AND-merged with `id nin <main ids this worktree session shadows>`, so the SQL page
-/// never holds a main twin and its `limit`/`offset` count only the rows a caller can see. With no
-/// pairs (a plain session, or a worktree with no shadow yet) the filter is returned unchanged.
-fn excluding_shadowed_twins(
-    filter: Option<FilterNode>,
-    pairs: &[(String, String)],
-) -> Option<FilterNode> {
-    if pairs.is_empty() {
-        return filter;
-    }
-    let twins: Vec<&str> = pairs.iter().map(|(main_id, _)| main_id.as_str()).collect();
-    let leaf = FilterNode::Leaf(
-        json!({"id": {"nin": twins}})
-            .as_object()
-            .cloned()
-            .expect("a JSON object literal"),
-    );
-    Some(match filter {
-        Some(f) => FilterNode::And { and: vec![f, leaf] },
-        None => leaf,
-    })
-}
-
-/// How many of `deduped_main_ids` are themselves counted by `count_for_scope`
-/// under (`base`, `scope`). Used to correct `more_in_scope`: `find`'s overlay
-/// dedup drops these ids from `items` before returning, but the raw scope
-/// COUNT (`here`) still counts them — without this adjustment `more_in_scope`
-/// overcounts by exactly the number of deduped main twins.
-#[allow(clippy::too_many_arguments)]
-fn count_deduped_main_ids(
-    cat: &crate::librarian::catalog::Catalog,
-    base: Option<&FilterNode>,
-    ws: &crate::librarian::workspace::WorkspaceConfig,
-    current: Option<&crate::librarian::current_project::CurrentProject>,
-    scope: Scope,
-    exclude_worktrees: &[String],
-    deduped_main_ids: &[String],
-    cutoff_ms: i64,
-) -> Result<usize> {
-    if deduped_main_ids.is_empty() {
-        return Ok(0);
-    }
-    let (filter, _) = apply_scope(base.cloned(), scope, ws, current, exclude_worktrees)?;
-    let id_values: Vec<Value> = deduped_main_ids.iter().map(|id| json!(id)).collect();
-    let id_filter = FilterNode::Leaf(
-        [("id".to_string(), json!({"in": id_values}))]
-            .into_iter()
-            .collect(),
-    );
-    let combined = match filter {
-        Some(f) => FilterNode::And {
-            and: vec![f, id_filter],
-        },
-        None => id_filter,
-    };
-    count_matching(cat, Some(&combined), cutoff_ms)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn count_for_scope(
-    cat: &crate::librarian::catalog::Catalog,
-    base: Option<&FilterNode>,
-    ws: &crate::librarian::workspace::WorkspaceConfig,
-    current: Option<&crate::librarian::current_project::CurrentProject>,
-    scope: Scope,
-    exclude_worktrees: &[String],
-    cutoff_ms: i64,
-) -> Result<usize> {
-    if matches!(scope, Scope::Project | Scope::Repo) && current.is_none() {
-        return Ok(0);
-    }
-    if matches!(scope, Scope::Umbrella) && current.and_then(|c| c.umbrella.as_deref()).is_none() {
-        return Ok(0);
-    }
-    let (filter, _) = apply_scope(base.cloned(), scope, ws, current, exclude_worktrees)?;
-    count_matching(cat, filter.as_ref(), cutoff_ms)
-}
-
-fn strip_status_clause(node: FilterNode) -> FilterNode {
-    if let FilterNode::And { and } = node {
-        let kept: Vec<FilterNode> = and
-            .into_iter()
-            .filter(|n| !is_status_nin_clause(n))
-            .collect();
-        if kept.len() == 1 {
-            return kept.into_iter().next().unwrap();
-        }
-        return FilterNode::And { and: kept };
-    }
-    node
-}
-
-fn is_status_nin_clause(n: &FilterNode) -> bool {
-    if let FilterNode::Leaf(map) = n {
-        if let Some(ops) = map.get("status").and_then(|v| v.as_object()) {
-            return ops.contains_key("nin");
-        }
-    }
-    false
-}
-/// Extract the first `rel_path` contains/prefix value from a filter tree.
-fn rel_path_hint(node: &FilterNode) -> Option<String> {
-    match node {
-        FilterNode::And { and } => and.iter().find_map(rel_path_hint),
-        FilterNode::Or { or } => or.iter().find_map(rel_path_hint),
-        FilterNode::Not { not } => rel_path_hint(not),
-        FilterNode::Leaf(map) => map
-            .get("rel_path")?
-            .as_object()?
-            .iter()
-            .find_map(|(op, v)| {
-                if matches!(op.as_str(), "contains" | "prefix") {
-                    v.as_str().map(str::to_owned)
-                } else {
-                    None
-                }
-            }),
-    }
-}
-
-/// Walk the current project directory for `.md` files whose repo-relative path
-/// contains `hint`. Returns relative paths (relative to the repo root).
-fn scan_unindexed_md(
-    roots: &[crate::librarian::workspace::Root],
-    cp: &crate::librarian::current_project::CurrentProject,
-    hint: &str,
-    ignore_patterns: &[String],
-) -> Vec<String> {
-    // Transitional bridge: derive legacy root/subdir from cp.git_root.
-    let cp_root: String = cp
-        .git_root
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let Some(root) = roots.iter().find(|r| r.name == cp_root) else {
-        return vec![];
-    };
-    let base = root.path.clone();
-    let ignore =
-        crate::librarian::workspace::compile_ignore(ignore_patterns).unwrap_or_else(|_| {
-            globset::GlobSetBuilder::new()
-                .build()
-                .expect("empty globset")
-        });
-    let mut found = Vec::new();
-    let walker = ignore::WalkBuilder::new(&base)
-        .standard_filters(true)
-        .build();
-    for entry in walker.flatten() {
-        let path = entry.path();
-        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
-            continue;
-        }
-        let rel = match path.strip_prefix(&root.path) {
-            Ok(r) => crate::librarian::util::normalize_rel_path(&r.to_string_lossy()),
-            Err(_) => continue,
-        };
-        if !ignore.is_match(&rel) && rel.contains(hint) {
-            found.push(rel);
-        }
-    }
-    found
-}
-
-/// Count `.md` files under `abs_root` that a full reindex would produce a
-/// catalog row for. `index_repo_sync` gives even an unclassified file
-/// `kind: "unknown"` rather than skipping it, so nothing is excluded on
-/// classification grounds — only on ignore/gitignore grounds, exactly what
-/// this walk replicates. It omits `index_repo_sync`'s `force_include`
-/// supplemental scan (locally-tracked-but-gitignored paths); that can only
-/// undercount, which can only suppress the staleness hint below, never
-/// spuriously fire it.
-fn count_disk_md(abs_root: &std::path::Path, ignore: &globset::GlobSet) -> usize {
-    let walker = ignore::WalkBuilder::new(abs_root)
-        .standard_filters(true)
-        .build();
-    walker
-        .flatten()
-        .filter(|entry| {
-            let path = entry.path();
-            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
-                return false;
-            }
-            let Ok(rel) = path.strip_prefix(abs_root) else {
-                return false;
-            };
-            let rel = crate::librarian::util::normalize_rel_path(&rel.to_string_lossy());
-            !ignore.is_match(&rel)
-        })
-        .count()
-}
-
-/// Text for `unresolved_hint` when a semantic query's ANN neighbourhood contains
-/// vector ids the store could not resolve to a chunk row. `unresolved` is a
-/// PER-QUERY count -- the size of that one query's candidate set that fell out,
-/// not a store total -- so the wording must not imply it trends or compares
-/// across queries. It must also not prescribe `reembed=true`: that call requeues
-/// EXISTING chunk rows for re-embedding and prunes nothing, so it cannot reach a
-/// stale or orphaned vector id. See `docs/trackers/observer-blindness.md`'s IC-11
-/// entry ("FIFTH SHAPE, 2026-09-11") for why this is a known limitation rather
-/// than a transient one, and its sibling fix in `reindex.rs`'s `vectorless_note`
-/// for the same correction applied to a different surface.
-fn unresolved_hint_text(unresolved: usize) -> String {
-    format!(
-        "{unresolved} of this query's candidate vector(s) resolved to no chunk \
-         row and were discarded before ranking. This count is per query, not a \
-         store total -- it will not trend across queries, and two readings \
-         should not be compared. Retrying will not change this: the vectors are \
-         stale, or the store holds ids at a grain this reader cannot resolve. No \
-         reindex clears this today: reembed=true only requeues existing chunk \
-         rows for embedding and prunes nothing stale, so running it will not \
-         change this population. This is a known limitation, not a transient \
-         condition -- see docs/trackers/observer-blindness.md's IC-11 entry."
+/// The refusal of a semantic `find` in a context that has an embedder and no vector store: the
+/// derived index is ranked from its vectors, and the store is what a configured but unreachable
+/// vector backend leaves unset.
+fn semantic_backend_unavailable_refusal() -> anyhow::Error {
+    LibrarianRecoverableError::new(
+        "artifact semantic search backend unavailable — the configured Qdrant is \
+         unreachable. Set `[librarian] vector_backend = \"sqlite-vec\"` (or \
+         CODESCOUT_ARTIFACT_BACKEND=sqlite-vec) for the offline backend.",
     )
 }
 
-/// The `unresolved_hint` of a semantic page over the checkout's derived index (E5a-R6): unlike the
-/// old catalog's ([`unresolved_hint_text`]), a derived `reindex` removes the vectors of chunks that
-/// are gone from the index, so the remedy is named.
+/// The `unresolved_hint` of a semantic page (E5a-R6): a derived `reindex` removes the vectors of
+/// chunks that are gone from the index, so the remedy is named.
 fn derived_unresolved_hint_text(unresolved: usize) -> String {
     format!(
         "{unresolved} of this query's candidate vector(s) belong to chunks that are no longer in \
@@ -828,9 +441,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let offset = a.offset.min(MAX_OFFSET);
 
     // The scope, and with it the refusal of a checkout that has not opted in
-    // (`derived_checkout_for_read`), come before anything reads the old catalog or embeds a query:
-    // a structured and a semantic `find` at scope `project` or `repo` read this checkout's derived
-    // index and its vector store.
+    // (`derived_checkout_for_read`), come before anything embeds a query: a structured and a
+    // semantic `find` read the derived index of the checkout (scope `project` or `repo`) or of
+    // the opted-in members (scope `umbrella` or `all`), and a semantic one its vector store.
     super::refuse_no_project(ctx)?;
     let (effective_scope, scope_fallback) = resolve_scope(
         a.scope,
@@ -838,18 +451,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         UmbrellaPolicy::Require,
         Scope::Project,
     )?;
-    // A semantic call at `umbrella` or `all` without a derived vector store and an embedder takes
-    // the old arm and is not asked for members.
-    let umbrella_semantic =
-        a.semantic.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some();
-    let read_scope = if matches!(effective_scope, Scope::Umbrella | Scope::All)
-        && a.semantic.is_some()
-        && !umbrella_semantic
-    {
-        super::DerivedScope::Absent
-    } else {
-        super::derived_scope_for_read(ctx, effective_scope, UmbrellaPolicy::Require)?
-    };
+    let read_scope = super::derived_scope_for_read(ctx, effective_scope, UmbrellaPolicy::Require)?;
     let (read_checkout, opted_in_members, skipped_members) = match read_scope {
         super::DerivedScope::Checkout(project) => (Some(project), None, None),
         // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call
@@ -864,22 +466,18 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 .then(|| (members.not_opted_in.clone(), members.no_git.clone()));
             (None, Some(members), skipped)
         }
-        super::DerivedScope::Absent => (None, None, None),
+        super::DerivedScope::Absent => return Err(super::no_derived_read_refusal()),
     };
 
-    // Grace-period visibility cutoff: rows missing (deleted/moved off-disk) at or
-    // before this cutoff are hidden from listing/search (but not from `get`/`doctor`).
-    // Computed once so every count/find/summary in this call agrees on one cutoff.
-    let cutoff_ms = {
-        let cat = ctx.catalog.lock();
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        crate::librarian::catalog::gc::visibility_cutoff_ms(&cat.conn, now_ms)?
-    };
-
-    // Resolve semantic query → embedding vector (if requested and available).
+    // Resolve semantic query → embedding vector (if requested and available). A semantic page is
+    // ranked from the derived vector store, so a context without one is refused before the query
+    // is embedded.
     let semantic_vec: Option<Vec<f32>> = if let Some(ref query) = a.semantic {
         match ctx.embedding.as_ref() {
-            Some(svc) => Some(svc.embedder.embed_query(query).await?),
+            Some(svc) if ctx.derived_vectors.is_some() => {
+                Some(svc.embedder.embed_query(query).await?)
+            }
+            Some(_) => return Err(semantic_backend_unavailable_refusal()),
             // Correctable by the caller — drop `semantic` and the same query runs
             // as a plain filter. Recoverable, not a hard failure that aborts
             // sibling calls (omnibus 49ee6a03, F11).
@@ -888,7 +486,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     "semantic search requires an embedding service, which is not configured",
                     "Retry without the `semantic` param (use `filter` with a `contains` op on \
                      title/rel_path for a literal match), or configure an embedder.",
-                ))
+                ));
             }
         }
     } else {
@@ -897,7 +495,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // Merge kind/status shortcut params into the base filter.
     let status_shortcut_set = a.status.is_some();
-    let rel_path_filter_hint = a.filter.as_ref().and_then(rel_path_hint);
     let base_filter = merge_kind_status(a.filter, a.kind.as_deref(), a.status.as_deref());
 
     // Build augmented pre-filter if requested, then merge with user filter.
@@ -974,41 +571,23 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // `Scope::Project` is `find`'s documented default: a search surface answers
     // about the project you are in, and widening is a `scope` param away — the
-    // response's `more_in_repo` / `more_in_umbrella` hints name the next rung.
+    // response's `more_in_repo` hint names the next rung.
     let current = ctx.current_project.as_deref();
-    let exclude_worktrees: Vec<String> = {
-        let cat = ctx.catalog.lock();
-        crate::librarian::tools::worktree::overlay_exclusions(&cat, current)?
-    };
-    let (scoped_filter, applied) = apply_scope(
-        base.clone(),
-        effective_scope,
-        &ctx.workspace,
-        current,
-        &exclude_worktrees,
-    )?;
+    let (_, applied) = apply_scope(base.clone(), effective_scope, &ctx.workspace, current, &[])?;
 
     // E4a-R9: a structured `find` at effective scope `project` lists the checkout's committed
-    // files and working tree from its derived index when the call reads it; at scope `repo` it
-    // lists the whole checkout from the same index (E4b2-R9). A `semantic` call reads it at both
-    // only through the checkout's vector store (E5a-R6, below). The page is filtered by `base`, not
-    // `scoped_filter`: the scope's `abs_path` prefixes and worktree exclusion describe the old
-    // catalog's rows, and the index holds this checkout's documents only. Built here, before any
-    // catalog lock is taken: a refresh can take seconds (E4a-R20).
+    // files and working tree from its derived index; at scope `repo` it lists the whole checkout
+    // from the same index (E4b2-R9). A `semantic` call reads it at both only through the
+    // checkout's vector store (E5a-R6, below). The page is filtered by `base`: the index holds
+    // this checkout's documents only. Built here, before any catalog lock is taken: a refresh can
+    // take seconds (E4a-R20).
     let derived_project = read_checkout.filter(|_| a.semantic.is_none());
     // E5a-R6: a semantic `find` at scope `project` or `repo` reads the checkout's vector store beside
-    // its derived index when the call reads that index and has a derived vector store and an
-    // embedder. A semantic call at scope `umbrella` or `all` reads the members' stores
-    // (`semantic_members`, below), and every other one (a context without all three) takes the old
-    // arm. A checkout whose store lacks vectors answers from
-    // what it has, with its coverage. A checkout that has not opted in, or whose opt-in
-    // git cannot read, was refused above. Decided before any catalog lock is taken.
-    let derived_semantic =
-        if semantic_vec.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some() {
-            read_checkout
-        } else {
-            None
-        };
+    // its derived index; at scope `umbrella` or `all` it reads the members' stores
+    // (`semantic_members`, below). A checkout whose store lacks vectors answers from what it has,
+    // with its coverage. A checkout that has not opted in, or whose opt-in git cannot read, was
+    // refused above. Decided before any catalog lock is taken.
+    let derived_semantic = read_checkout.filter(|_| semantic_vec.is_some());
     let (derived_members, semantic_members) = if a.semantic.is_some() {
         (None, opted_in_members)
     } else {
@@ -1048,17 +627,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         (None, None) => None,
     };
     let derived_counts = derived_page.as_ref().map(|page| page.counts);
-    let derived_total = derived_counts.map(|counts| counts.total);
-
-    // No scan of the catalog for refused rows (review round 3, R3-8): the reindex judges every
-    // stored row of its root (the walk through the read door, reclamation through the same door
-    // and `stored_path_is_risky`) and clears or removes, with the audit elision, every row whose
-    // text may have come from outside. Until a root's first post-fix reindex, a pre-fix row there
-    // still answers a filter and counts (the accepted window, stated in the issue); the page
-    // below drops such a row as before, which costs one judgement per row on the page.
 
     // The derived semantic page (E5a-R6): filtered by `base`, as the derived structured page is, and
-    // capped at the same two chunks per document as the old path below (BL-72).
+    // capped at two chunks per document (BL-72).
     let mut member_coverage: Vec<super::find_semantic_derived::MemberCoverage> = Vec::new();
     let derived_semantic_page = match (&semantic_vec, derived_semantic, &semantic_members) {
         (Some(vec), Some(project), _) => Some(
@@ -1102,77 +673,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         .as_ref()
         .is_some_and(|page| page.store_empty);
 
-    // Semantic path runs the async store-backed coordinator (it manages its own
-    // catalog locking); the sync `find` below handles the non-semantic case.
-    let semantic_page = if let Some(vec) =
-        semantic_vec.filter(|_| derived_semantic.is_none() && !semantic_scoped)
-    {
-        let store = ctx.artifact_store.as_ref().ok_or_else(|| {
-            LibrarianRecoverableError::new(
-                "artifact semantic search backend unavailable — the configured Qdrant is \
-                 unreachable. Set `[librarian] vector_backend = \"sqlite-vec\"` (or \
-                 CODESCOUT_ARTIFACT_BACKEND=sqlite-vec) for the offline backend.",
-            )
-        })?;
-        // Project scope → the project's OWN collection, named by the same value the
-        // write side uses. `reindex` derives its `project_id` from `abs_root`, which
-        // for `Scope::Project` IS `current_project.abs_path`, so read and write agree
-        // by construction rather than by two lookups happening to land together.
-        // Other scopes pass None, which `knn` reads as "every project" and fans out —
-        // NOT as "no filter". That distinction is load-bearing; see `knn`'s doc.
-        //
-        // This used to stamp the containing `[[roots]]` entry, described as
-        // "superset-safe for the catalog scoped filter". That reasoning held when one
-        // shared collection was narrowed by a `project_id` payload: a broader id still
-        // let the catalog filter do the narrowing. Once the id NAMES the collection,
-        // a superset id is a different collection that holds none of these vectors, so
-        // the safe direction inverted. On a host where no `[[roots]]` entry contained
-        // the project, the lookup missed entirely and every project-scoped search
-        // silently fanned out, hydrating another project's chunk ids against this
-        // catalog — which is what `semantic_find`'s `unresolved` counter reports.
-        // docs/issues/2026-09-03-per-project-vector-collections-follow-the-server-cwd-not-the-workspace-param.md
-        let project_id = if effective_scope == Scope::Project {
-            current.map(|cp| cp.abs_path.to_string_lossy().into_owned())
-        } else {
-            None
-        };
-        Some(
-            crate::librarian::catalog::find::semantic_find(
-                store.as_ref(),
-                &ctx.catalog,
-                project_id.as_deref(),
-                &vec,
-                scoped_filter.as_ref(),
-                // TWO chunks per artifact. Measured, not chosen: on the artifact
-                // suite `cap=2` beats both neighbours (`cap=1` 3/12, `cap=2` 5/12,
-                // `cap=3` 6/12 and `cap=∞` 5/12 at limit=10) — uncapping lets one
-                // ledger flood the page and crowd out other documents, so "more
-                // chunks per artifact" is not monotonically better and this number
-                // is load-bearing rather than a legacy default. See BL-72 in
-                // docs/trackers/open-issue-work-queue.md for the full sweep.
-                //
-                // WHY 1 WAS WRONG: in a ledger the preamble/index section is a
-                // broad-spectrum attractor — it summarises every entry, so it beats
-                // each specific entry on any query about that file. At `1` it always
-                // won and the entry the query was actually about never reached the
-                // page. Measured 2026-09-04 on the current corpus: of the three
-                // cases whose target file DID rank in the top 5, all three matched
-                // the preamble and none matched a different entry — the attractor
-                // was the whole intra-file loss, not part of it.
-                //
-                // Raising this was blocked until the side maps below stopped being
-                // keyed by artifact id; that is what `PageItem` now fixes.
-                2,
-                limit,
-                offset,
-                cutoff_ms,
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
-
     let (items, hints, catalog_value) = {
         let cat = ctx.catalog.lock();
 
@@ -1181,143 +681,51 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // unexpected one, and it is the reader's cheapest substrate check.
         let catalog_value: Option<serde_json::Value> = if is_cold_call || no_augmentations_anywhere
         {
-            match &derived_page {
-                Some(page) => Some(page.catalog_summary(&cat)?),
-                None => {
-                    let summary = catalog_summary(&cat, scoped_filter.as_ref(), cutoff_ms)?;
-                    Some(serde_json::json!({
-                        "total": summary.total,
-                        "by_kind": summary.by_kind,
-                        "augmented": summary.augmented,
-                    }))
-                }
-            }
+            derived_page
+                .as_ref()
+                .map(|page| page.catalog_summary(&cat))
+                .transpose()?
         } else {
             None
         };
 
-        // Split the page: `rows` feeds the existing overlay/augmentation pipeline
-        // unchanged, while each hit's distance and matched chunk ride ON the row
-        // rather than in a side map. Keeping `ArtifactRow` free of a score is
-        // deliberate — it is the row type every non-semantic read path shares, and
-        // a query-relative number does not belong on a record that outlives the
-        // query. `PageItem` is the wrapper that keeps the two apart without
-        // keying the second by something that is not unique per hit.
+        // Split the page: `rows` feeds the augmentation pipeline unchanged, while each hit's
+        // distance and matched chunk ride ON the row rather than in a side map. Keeping
+        // `ArtifactRow` free of a score is deliberate — it is the row type every read path
+        // shares, and a query-relative number does not belong on a record that outlives the
+        // query. `PageItem` is the wrapper that keeps the two apart without keying the second by
+        // something that is not unique per hit.
         //
         // This replaces two `HashMap<artifact_id, _>` side maps that were only
         // correct while this caller passed `max_per_artifact = 1`; see `PageItem`.
-        let (semantic_items, starvation, cap_suppressed, unresolved) =
-            match (semantic_page, derived_semantic_page) {
-                (Some(page), _) => {
-                    let starvation = (page.widenings, page.exhausted, page.candidates_capped);
-                    let cap_suppressed = page.cap_suppressed;
-                    let unresolved = page.unresolved;
-                    let items: Vec<PageItem> = page
-                        .hits
-                        .into_iter()
-                        .map(|hit| PageItem {
-                            row: hit.row,
-                            distance: Some(hit.distance),
-                            chunk: hit.chunk,
-                            derived: None,
-                        })
-                        .collect();
-                    (Some(items), Some(starvation), cap_suppressed, unresolved)
-                }
-                (None, Some(page)) => (
-                    Some(page.items),
-                    Some((
-                        page.widenings as usize,
-                        page.exhausted,
-                        page.candidates_capped,
-                    )),
-                    page.cap_suppressed,
-                    page.unresolved,
-                ),
-                (None, None) => (None, None, 0usize, 0usize),
-            };
-
-        // The (main id, shadow id) pairs of THIS worktree session; `None` outside one, so a plain
-        // session builds no exclusion and its query is unchanged. The non-semantic page below
-        // leaves the twins out in SQL, so `limit`, `offset` and the count `build_hints` reports
-        // against are all in one frame (bug 1e665fdadfd8bf4d). `None` on the derived path too
-        // (E4a-R9), structured or semantic (E5a-R6): there a worktree is its own checkout, whose
-        // index holds its own documents only, so there is no main twin to drop.
-        let worktree_pairs: Option<Vec<(String, String)>> = match current
-            .filter(|c| c.main_root.is_some())
-            .filter(|_| derived_total.is_none() && semantic_coverage.is_none())
-        {
-            Some(cp) => Some(crate::librarian::tools::worktree::session_shadow_pairs(
-                &cat, cp,
-            )?),
-            None => None,
+        let (semantic_items, starvation, cap_suppressed, unresolved) = match derived_semantic_page {
+            Some(page) => (
+                Some(page.items),
+                Some((
+                    page.widenings as usize,
+                    page.exhausted,
+                    page.candidates_capped,
+                )),
+                page.cap_suppressed,
+                page.unresolved,
+            ),
+            None => (None, None, 0usize, 0usize),
         };
 
-        let rows: Vec<PageItem> = if no_augmentations_anywhere {
+        let mut rows: Vec<PageItem> = if no_augmentations_anywhere {
             // The "match nothing" filter the engine refuses to compile, applied here
             // instead. Everything downstream — scope, hints, catalog — still runs.
             Vec::new()
         } else if let Some(page) = derived_page.take() {
             page.items
         } else {
-            match semantic_items {
-                Some(r) => r,
-                None => find(
-                    &cat,
-                    &FindOpts {
-                        filter: excluding_shadowed_twins(
-                            scoped_filter,
-                            worktree_pairs.as_deref().unwrap_or_default(),
-                        ),
-                        limit,
-                        offset,
-                    },
-                    cutoff_ms,
-                )?
-                .into_iter()
-                // The non-semantic path has no hit-level data at all — no query,
-                // so no distance and no matched chunk. Wrapping rather than
-                // branching keeps ONE downstream pipeline, so a future field on
-                // `PageItem` cannot be wired for one path and forgotten on the
-                // other.
-                .map(|row| PageItem {
-                    row,
-                    distance: None,
-                    chunk: None,
-                    derived: None,
-                })
-                .collect(),
-            }
+            semantic_items.unwrap_or_default()
         };
 
-        // Overlay dedup: a worktree session sees its shadow INSTEAD of the main
-        // twin. `worktree_of` pairs (main_id, shadow_id) whose shadow lives
-        // under THIS session's own worktree root identify the main ids to drop;
-        // survivors carrying a shadow are flagged `overlay: true` below. Gated
-        // on `main_root.is_some()` — a plain (non-worktree) session never runs
-        // this query and its find results are unaffected. `shadow_main_pairs`
-        // (shared with get.rs) wildcard-escapes the worktree-root LIKE pattern. Not on the
-        // derived path (E4a-R9): there a worktree is its own checkout, whose index holds its
-        // own documents only, so there is no main twin to drop.
-        let mut rows = rows;
-        // What the page held when it was filled; the two filters below drop rows from it, and the
-        // caller is told how many (`dropped_after_page`), because a page shorter than its `limit`
-        // otherwise reads as the last one.
+        // What the page held when it was filled; the read-door filter below drops rows from it,
+        // and the caller is told how many (`dropped_after_page`), because a page shorter than its
+        // `limit` otherwise reads as the last one.
         let page_len = rows.len();
-        let mut overlay_ids: std::collections::HashSet<String> = Default::default();
-        let mut deduped_main_ids: Vec<String> = Vec::new();
-        if let Some(pairs) = worktree_pairs {
-            let shadowed: std::collections::HashSet<&str> =
-                pairs.iter().map(|(main_id, _)| main_id.as_str()).collect();
-            // A no-op on the non-semantic path, whose SQL page already excludes the twins; the
-            // semantic page is ranked chunks and still needs it.
-            rows.retain(|it| !shadowed.contains(it.row.id.as_str()));
-            overlay_ids = pairs
-                .iter()
-                .map(|(_, shadow_id)| shadow_id.clone())
-                .collect();
-            deduped_main_ids = pairs.into_iter().map(|(main_id, _)| main_id).collect();
-        }
 
         // A row whose file the read door refuses and which still holds values a walk took from
         // that file (an older catalog's outward link, before the next reindex clears or reclaims
@@ -1347,47 +755,38 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     derived,
                 } = it;
                 let refusal = door.refusal(&r.abs_path);
-                // On the derived path `updated_at` is a value of the history CACHE (E4a-R15):
-                // milliseconds of the newest `doc_history.committed_at`, `null` without history.
-                let updated_at = match &derived {
-                    Some(facts) => json!(facts.updated_at_ms),
-                    None => json!(r.updated_at),
-                };
+                // `updated_at` is a value of the history CACHE (E4a-R15): milliseconds of the
+                // newest `doc_history.committed_at`, `null` without history.
                 let mut item = json!({
                     "id": r.id,
                     "kind": r.kind,
                     "status": r.status,
                     "title": r.title,
                     "abs_path": r.abs_path.display().to_string(),
-                    "updated_at": updated_at,
+                    "updated_at": derived.updated_at_ms,
                 });
-                if let Some(facts) = derived {
-                    // `key` (`null` when the file name gives none) and the `rel_path` relative to
-                    // the item's own checkout (E4c1-R4); no `abs_path`, and `id` only where the
-                    // key cannot address the document (E4c2-R3).
-                    if let Some(obj) = item.as_object_mut() {
-                        // `shared`: another document holds the key, so at least two do.
-                        let holders = if facts.shared { 2 } else { 1 };
-                        super::derived_read::DocNames::new(facts.rel_path, facts.key)
-                            .shared(holders)
-                            .foreign(facts.foreign)
-                            .put(obj);
-                    }
-                    if facts.uncommitted {
-                        item["uncommitted"] = json!(true);
-                    }
-                    if let Some(repo) = facts.repo {
-                        item["repo"] = json!(repo);
-                    }
+                // `key` (`null` when the file name gives none) and the `rel_path` relative to
+                // the item's own checkout (E4c1-R4); no `abs_path`, and `id` only where the key
+                // cannot address the document (E4c2-R3).
+                if let Some(obj) = item.as_object_mut() {
+                    // `shared`: another document holds the key, so at least two do.
+                    let holders = if derived.shared { 2 } else { 1 };
+                    super::derived_read::DocNames::new(derived.rel_path, derived.key)
+                        .shared(holders)
+                        .foreign(derived.foreign)
+                        .put(obj);
+                }
+                if derived.uncommitted {
+                    item["uncommitted"] = json!(true);
+                }
+                if let Some(repo) = derived.repo {
+                    item["repo"] = json!(repo);
                 }
                 if let Some(e) = &refusal {
                     crate::librarian::read_door::withhold_row_fields(&mut item, e);
                 }
-                // Artifact-level, so an id lookup is the RIGHT shape here: two
-                // chunks of one ledger share its overlay status and augmentation.
-                if overlay_ids.contains(&r.id) {
-                    item["overlay"] = json!(true);
-                }
+                // Artifact-level, so an id lookup is the RIGHT shape here: two chunks of one
+                // ledger share its augmentation.
                 if let Some(aug) = augmentation_by_id.get(&r.id) {
                     item["entry_collection"] = json!(aug.entry_collection);
                 }
@@ -1526,75 +925,42 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             // where to look rather than what to retype.
             if unresolved > 0 {
                 h.insert("unresolved".into(), json!(unresolved));
-                let text = if semantic_coverage.is_some() {
-                    derived_unresolved_hint_text(unresolved)
-                } else {
-                    unresolved_hint_text(unresolved)
-                };
-                h.insert("unresolved_hint".into(), json!(text));
+                h.insert(
+                    "unresolved_hint".into(),
+                    json!(derived_unresolved_hint_text(unresolved)),
+                );
             }
             Value::Object(h)
         } else {
+            let counts = derived_counts
+                .ok_or_else(|| anyhow::anyhow!("a structured find reads a derived page"))?;
             build_hints(
                 &cat,
-                base.as_ref(),
                 &applied,
                 &ctx.workspace,
                 current,
                 scope_fallback,
-                user_constrains_status,
-                a.include_archived,
                 items.len(),
                 offset,
-                &exclude_worktrees,
-                &deduped_main_ids,
-                derived_counts,
-                cutoff_ms,
+                counts,
             )?
         };
 
         // Silent at zero: a page that dropped nothing is the common case, and a hint on every
-        // query would be ignored. Both paths drop rows after the page was cut (a row the read
-        // door refuses; on the semantic path also the main twin a worktree shadow replaces).
+        // query would be ignored. Both paths drop a row after the page was cut when the read door
+        // refuses its file.
         if dropped_after_page > 0 {
             hints["dropped_after_page"] = json!(dropped_after_page);
             hints["dropped_after_page_hint"] = json!(format!(
-                "{dropped_after_page} row(s) were dropped after this page was filled (a main \
-                 twin a worktree shadow replaces, or a row the read door refuses), so the page \
-                 may be shorter than `limit` without being the last one. Do not read a short \
-                 page as the end of the results: more rows may match."
+                "{dropped_after_page} row(s) were dropped after this page was filled (a row the \
+                 read door refuses), so the page may be shorter than `limit` without being the \
+                 last one. Do not read a short page as the end of the results: more rows may \
+                 match."
             ));
         }
 
         (items, hints, catalog_value)
     };
-
-    // When a rel_path filter returns nothing, scan the filesystem for unindexed
-    // matching files so the caller gets an actionable error instead of silent empty.
-    // Not on the derived path (E4a-R9): the working-tree layer covers the tree, so a file the
-    // page lacks is no stale catalog's, and its refusals never name `reindex` (E4a-R10).
-    if items.is_empty() && a.semantic.is_none() && derived_total.is_none() {
-        if let Some(ref hint) = rel_path_filter_hint {
-            if let Some(ref cp) = ctx.current_project {
-                let unindexed =
-                    scan_unindexed_md(&ctx.workspace.roots, cp, hint, &ctx.workspace.ignore);
-                if !unindexed.is_empty() {
-                    let sample = unindexed
-                        .iter()
-                        .take(5)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(LibrarianRecoverableError::new(format!(
-                        "No indexed artifacts match rel_path ~ {hint:?}. \
-                         Found {} unindexed file(s): {sample}. \
-                         Run librarian(action=\"reindex\", scope=\"project\") to index them, then retry.",
-                        unindexed.len()
-                    )));
-                }
-            }
-        }
-    }
 
     let mut response = serde_json::json!({
         "count": items.len(),
@@ -1764,606 +1130,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
-    use crate::librarian::catalog::Catalog;
-    use crate::librarian::embedding::EmbeddingService;
-    use crate::librarian::tools::TestToolContextBuilder;
-    use crate::librarian::workspace::WorkspaceConfig;
-    use std::sync::Arc;
-
-    fn mk_ctx(cat: Catalog) -> ToolContext {
-        TestToolContextBuilder::new(cat)
-            .with_root(crate::librarian::workspace::Root {
-                name: "code-explorer".into(),
-                path: "/tmp/code-explorer".into(),
-            })
-            .with_current_project(Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: std::path::PathBuf::from("/test/code-explorer"),
-                    git_root: std::path::PathBuf::from("/test/code-explorer"),
-                    main_root: None,
-                    umbrella: None,
-                },
-            ))
-            .build()
-    }
-
-    fn mk_ctx_with_embedder(cat: Catalog, svc: Arc<EmbeddingService>) -> ToolContext {
-        let catalog = Arc::new(parking_lot::Mutex::new(cat));
-        ToolContext {
-            lsp: crate::lsp::MockLspProvider::with_client(crate::lsp::MockLspClient::default()),
-            catalog: Arc::clone(&catalog),
-            workspace: Arc::new(WorkspaceConfig {
-                roots: vec![],
-                ignore: vec![],
-                rules: vec![],
-                umbrellas: vec![],
-            }),
-            rules: Arc::new(vec![]),
-            temp_guard: crate::librarian::tools::TempGuardEnv::from_env(),
-            progress: None,
-            derived: crate::librarian::tools::DerivedSource::Absent,
-            tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
-            write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
-            embedding: Some(svc),
-            // Exercise the semantic path against the in-memory artifact_vec_v2 via
-            // the sqlite-vec backend (no Qdrant daemon in tests).
-            artifact_store: Some(Arc::new(
-                crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(&catalog)),
-            )),
-            derived_vectors: None,
-            current_project: None,
-        }
-    }
-
-    fn sample_row(id: &str, title: &str) -> ArtifactRow {
-        TestArtifactRowBuilder::new(id)
-            .with_abs_path(format!("/test/code-explorer/{id}.md"))
-            .with_title(title)
-            .with_updated_at(1)
-            .build()
-    }
-
-    #[tokio::test]
-    async fn semantic_without_embedder_is_recoverable() {
-        // BUG (omnibus 49ee6a03, F11): find() hard-failed via anyhow::bail! when
-        // `semantic=` was passed with no embedding service configured. That is a
-        // user-CORRECTABLE input error — the agent can simply retry without the
-        // `semantic` param — so it must be a RecoverableError (isError:false at
-        // the MCP boundary), not a hard failure that aborts sibling calls.
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = mk_ctx(cat); // no embedder
-
-        let err = call(&ctx, json!({"semantic": "some query"}))
-            .await
-            .expect_err("semantic without an embedder must error");
-
-        assert!(
-            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
-            "must be RecoverableError so the agent can retry without `semantic`; got: {err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn returns_rows_matching_filter() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "alpha")).unwrap();
-        artifact::upsert(&cat, &sample_row("b", "beta")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"filter": {"kind": {"eq": "spec"}}}))
-            .await
-            .unwrap();
-        assert_eq!(v["count"].as_u64(), Some(2));
-    }
-
-    /// Reachability, not shape. The unit tests above prove what `claim_hint` RETURNS;
-    /// this proves `call` actually invokes it. Until the wiring landed, `cargo build`
-    /// emitted `function claim_hint is never used` — a fully tested function that no
-    /// caller reached, which is `cluster/declared-not-wired` and exactly the state
-    /// CLAUDE.md § *Testing Discipline* names: "an alarm nothing reaches is exactly as
-    /// informative as no alarm". Deleting this test would let the wiring be removed
-    /// with five green unit tests still vouching for it.
-    #[tokio::test]
-    async fn a_bug_page_carries_the_claim_hint_through_the_real_call_path() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = sample_row("a", "a bug nobody holds");
-        row.kind = "bug".into();
-        row.status = "open".into();
-        artifact::upsert(&cat, &row).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"kind": "bug"})).await.unwrap();
-        assert_eq!(v["count"].as_u64(), Some(1));
-
-        let hint = &v["hints"]["claimable"];
-        assert!(
-            !hint.is_null(),
-            "a bug page must carry the claim hint; got hints: {:#?}",
-            v["hints"]
-        );
-        assert_eq!(hint["unclaimed"][0].as_str(), Some("a"));
-        assert!(
-            hint["call"]
-                .as_str()
-                .unwrap()
-                .contains("\"status\": \"taken\""),
-            "the hint must carry the literal claim call: {:#?}",
-            hint["call"]
-        );
-    }
-
-    /// The RELEASE half of the claim lifecycle. The five tests around this one all
-    /// assert about `call` — the claim — and none of them touches the inverse, which
-    /// is the half with the silent failure mode.
-    ///
-    /// Measured 2026-09-19: a session released eleven bug files with
-    /// `extra={"claimed_by": {"__delete__": true}}` — another tool's deletion
-    /// sentinel, not this one's — received `updated: true` eleven times, and found it
-    /// only by grepping `claimed_by` afterwards. `extra` writes what it is given, so a
-    /// wrong guess lands as DATA and never as an error. The reader guessed because the
-    /// surface asked them to: it printed a complete claim call and a SENTENCE about
-    /// releasing.
-    ///
-    /// Through the real call path rather than against `claim_hint` directly, so this
-    /// also proves the field survives into the serialized response.
-    ///
-    /// docs/issues/archive/2026-09-19-the-served-claim-hint-names-the-claim-call-and-never-the-release-call.md
-    #[tokio::test]
-    async fn the_claim_hint_prints_the_release_call_that_clears_every_field_the_claim_wrote() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = sample_row("a", "a bug nobody holds");
-        row.kind = "bug".into();
-        row.status = "open".into();
-        artifact::upsert(&cat, &row).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"kind": "bug"})).await.unwrap();
-        let hint = &v["hints"]["claimable"];
-
-        let release = hint["release_call"].as_str().expect(
-            "the hint must PRINT the release call, not describe it — a reader who has to \
-             invent the clear lands their wrong guess as data",
-        );
-
-        // `null` is this server's ONLY deletion value for an `extra` key. Asserting the
-        // literal is the point: a release call that named the fields without clearing
-        // them would read as complete and do nothing.
-        assert!(
-            release.contains("\"claimed_by\": null"),
-            "release must clear claimed_by with null: {release}"
-        );
-        assert!(
-            release.contains("\"claimed_at\": null"),
-            "release must clear claimed_at with null: {release}"
-        );
-        assert!(
-            release.contains("\"status\": \"investigating\""),
-            "release must also move the status off `taken`: {release}"
-        );
-
-        // CLOSED-POPULATION GUARD, and it is the part that keeps this test honest past
-        // today. The claim writes exactly two `claimed_*` fields now; if a third is ever
-        // added, this count reds and forces whoever added it to the release call as well.
-        // Without it the two assertions above stay green while the lifecycle re-acquires
-        // the very half-ness this bug is about.
-        let claim = hint["call"].as_str().unwrap();
-        assert_eq!(
-            claim.matches("\"claimed_").count(),
-            2,
-            "the claim writes a `claimed_*` field the release call above does not clear: {claim}"
-        );
-    }
-
-    #[test]
-    fn unresolved_hint_does_not_prescribe_a_reembed_that_cannot_reach_it() {
-        let text = super::unresolved_hint_text(31);
-        assert!(
-            !text.contains("librarian(action=\"reindex\""),
-            "the hint must not tell the caller to run reindex/reembed=true as an \
-             escape -- that call requeues existing chunk rows and cannot reach a \
-             stale or orphaned vector id, so following it is a no-op that holds \
-             the shared write lock for nothing: {text}"
-        );
-        assert!(
-            text.contains("per query"),
-            "the count is per-query, not a store total, and must say so or a \
-             reader will (wrongly) trend it across queries: {text}"
-        );
-    }
-
-    /// The other direction: silence where it does not apply. A hint attached to every
-    /// response is furniture, and furniture is not read — which would reproduce the
-    /// defect this mechanism exists to fix, one layer out.
-    #[tokio::test]
-    async fn a_non_bug_page_carries_no_claim_hint() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "alpha")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"filter": {"kind": {"eq": "spec"}}}))
-            .await
-            .unwrap();
-        assert!(
-            v["hints"]["claimable"].is_null(),
-            "non-bug pages must stay quiet: {:#?}",
-            v["hints"]
-        );
-    }
-
-    #[tokio::test]
-    async fn repairs_inverted_filter_and_notes_correction() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "or-tools guide")).unwrap();
-        artifact::upsert(&cat, &sample_row("b", "unrelated")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        // Inverted leaf {op:{field,value}} instead of {field:{op:value}} — the
-        // handler repairs it and runs the query rather than erroring (no retry
-        // round-trip), and rides a correction note back so the agent learns.
-        let v = call(
-            &ctx,
-            json!({"filter": {"contains": {"field": "title", "value": "or-tools"}}}),
-        )
-        .await
-        .expect("inverted filter should be repaired, not error");
-        assert_eq!(v["count"].as_u64(), Some(1), "repaired query matches: {v}");
-        assert!(
-            v["corrections"]["filter"].is_array(),
-            "correction note present: {v}"
-        );
-    }
-
-    /// BUG docs/issues/archive/2026-08-17-find-silently-drops-top-level-rel-path.md
-    ///
-    /// `rel_path` is an advertised top-level param of the shared `artifact` schema and
-    /// its description is written partly in `find` terms, but `Args` had no such field
-    /// and cannot carry `deny_unknown_fields` — the dispatcher passes `action` through,
-    /// and adding it once broke every `doc(update)` call. So serde dropped the key
-    /// and the call ran at defaults: no filter, `limit: 50`. The reply was an
-    /// unfiltered first page whose `count` reads as a match total.
-    #[tokio::test]
-    async fn lifts_top_level_rel_path_into_a_contains_filter() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("open-issue-work-queue", "the queue")).unwrap();
-        artifact::upsert(&cat, &sample_row("tracker-hygiene-log", "hygiene")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"rel_path": "open-issue-work-queue"}))
-            .await
-            .expect("a top-level rel_path must not error");
-        assert_eq!(
-            v["count"].as_u64(),
-            Some(1),
-            "rel_path must narrow the query, not be dropped: {v}"
-        );
-    }
-
-    /// A silent lift is the same defect in a new costume. `find` already teaches the
-    /// caller when a filter's *shape* is wrong (see
-    /// `repairs_inverted_filter_and_notes_correction`); a reinterpreted param has to
-    /// ride back the same way, or the caller still cannot tell what query ran.
-    #[tokio::test]
-    async fn reports_the_lifted_rel_path_under_corrections() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("open-issue-work-queue", "the queue")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"rel_path": "open-issue-work-queue"}))
-            .await
-            .unwrap();
-        assert!(
-            v["corrections"]["filter"].is_array(),
-            "the lift must be reported, not applied silently: {v}"
-        );
-    }
-
-    /// `contains`, not `eq`: the catalog stores absolute paths and the relative form in
-    /// responses is a display-time transform, so `eq` on a path as displayed matches
-    /// nothing (U-35 in docs/trackers/codescout-usage-frictions.md). A lift that chose
-    /// `eq` would turn a silent wrong answer into a silent empty one.
-    ///
-    /// The distractor row is load-bearing. An earlier version seeded one row only, so
-    /// `count == 1` held whether or not `rel_path` was honored — it passed before the
-    /// fix and proved nothing.
-    #[tokio::test]
-    async fn lifted_rel_path_uses_contains_so_a_displayed_path_still_matches() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("open-issue-work-queue", "the queue")).unwrap();
-        artifact::upsert(&cat, &sample_row("tracker-hygiene-log", "hygiene")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        // The caller passes the path as responses display it — no /test/code-explorer
-        // prefix — which is exactly the form `eq` against the stored abs_path cannot
-        // match.
-        let v = call(&ctx, json!({"rel_path": "open-issue-work-queue.md"}))
-            .await
-            .unwrap();
-        assert_eq!(
-            v["count"].as_u64(),
-            Some(1),
-            "a displayed-form path must resolve to exactly its own row: {v}"
-        );
-    }
-
-    /// An explicit `filter` stays authoritative — the lift ANDs into it rather than
-    /// replacing it, so a caller who passes both does not silently lose one.
-    #[tokio::test]
-    async fn lifted_rel_path_combines_with_an_explicit_filter() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("open-issue-work-queue", "the queue")).unwrap();
-        artifact::upsert(&cat, &sample_row("open-issue-archive", "the queue")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(
-            &ctx,
-            json!({"rel_path": "open-issue", "filter": {"title": {"contains": "queue"}}}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            v["count"].as_u64(),
-            Some(2),
-            "both clauses must apply, not one: {v}"
-        );
-
-        let narrowed = call(
-            &ctx,
-            json!({"rel_path": "work-queue", "filter": {"title": {"contains": "queue"}}}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            narrowed["count"].as_u64(),
-            Some(1),
-            "the rel_path clause must actually narrow inside the AND: {narrowed}"
-        );
-    }
-
-    #[tokio::test]
-    async fn defaults_hide_archived_when_filter_does_not_constrain_status() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut active = sample_row("a", "alpha");
-        active.status = "active".into();
-        let mut archived = sample_row("b", "beta");
-        archived.status = "archived".into();
-        artifact::upsert(&cat, &active).unwrap();
-        artifact::upsert(&cat, &archived).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"filter": {"kind": {"eq": "spec"}}}))
-            .await
-            .unwrap();
-        assert_eq!(v["count"].as_u64(), Some(1));
-        assert_eq!(v["hints"]["hidden_archived"].as_u64(), Some(1));
-    }
-
-    #[tokio::test]
-    async fn status_in_filter_disables_archived_default() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut archived = sample_row("a", "alpha");
-        archived.status = "archived".into();
-        artifact::upsert(&cat, &archived).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"filter": {"status": {"eq": "archived"}}}))
-            .await
-            .unwrap();
-        assert_eq!(v["count"].as_u64(), Some(1));
-    }
-
-    #[tokio::test]
-    async fn scope_all_widens_to_workspace() {
-        let make_cat = || {
-            let cat = Catalog::open_in_memory().unwrap();
-            artifact::upsert(&cat, &sample_row("a", "in-project")).unwrap();
-            // Inside the umbrella (member `/test/agents`) but outside the repo —
-            // reachable by widening the scope.
-            let mut elsewhere = sample_row("b", "elsewhere");
-            elsewhere.abs_path = std::path::PathBuf::from("/test/agents/x/y.md");
-            artifact::upsert(&cat, &elsewhere).unwrap();
-            // Outside the umbrella entirely — in the catalog (it is machine-wide and
-            // holds rows for unrelated repos, ghost repos and /tmp) but reachable by
-            // NO scope value. Without this row the two hints below are numerically
-            // identical and the test cannot tell their baselines apart, which is how
-            // more_in_workspace shipped measuring from the wrong one.
-            let mut foreign = sample_row("c", "outside-umbrella");
-            foreign.abs_path = std::path::PathBuf::from("/other/ghost/c.md");
-            artifact::upsert(&cat, &foreign).unwrap();
-            cat
-        };
-
-        // Without umbrella: more_in_workspace hint must NOT appear — other repos are unrelated.
-        let ctx = mk_ctx(make_cat());
-        let v_default = call(&ctx, json!({"filter": {"kind": {"eq": "spec"}}}))
-            .await
-            .unwrap();
-        assert_eq!(v_default["count"].as_u64(), Some(1));
-        assert!(
-            v_default["hints"]["more_in_workspace"].is_null(),
-            "no umbrella → more_in_workspace hint must be absent"
-        );
-
-        // With umbrella: more_in_workspace hint must appear.
-        let ctx_umbrella = TestToolContextBuilder::new(make_cat())
-            .with_root(crate::librarian::workspace::Root {
-                name: "code-explorer".into(),
-                path: "/tmp/code-explorer".into(),
-            })
-            .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-                name: "main".into(),
-                members: vec![
-                    std::path::PathBuf::from("/test/code-explorer"),
-                    std::path::PathBuf::from("/test/agents"),
-                ],
-            }])
-            .with_current_project(Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: std::path::PathBuf::from("/test/code-explorer"),
-                    git_root: std::path::PathBuf::from("/test/code-explorer"),
-                    main_root: None,
-                    umbrella: Some("main".into()),
-                },
-            ))
-            .build();
-        let v_umbrella = call(&ctx_umbrella, json!({"filter": {"kind": {"eq": "spec"}}}))
-            .await
-            .unwrap();
-        assert_eq!(v_umbrella["count"].as_u64(), Some(1));
-        // The two hints measure from DIFFERENT baselines, so with one row in each
-        // region they must both be 1. Measuring more_in_workspace from `here` — the
-        // shipped defect — makes it 2 and this assertion is what catches it.
-        assert_eq!(
-            v_umbrella["hints"]["more_in_umbrella"].as_u64(),
-            Some(1),
-            "the in-umbrella row is reachable by widening; got hints: {}",
-            v_umbrella["hints"]
-        );
-        assert_eq!(
-            v_umbrella["hints"]["more_in_workspace"].as_u64(),
-            Some(1),
-            "exactly the out-of-umbrella row lies beyond the reachable ceiling; \
-             got hints: {}",
-            v_umbrella["hints"]
-        );
-        // Unreachable rows get no `expand` entry, and the reachable one is offered
-        // exactly once — pushing the same string per hint read as two remedies for one.
-        let expand: Vec<&str> = v_umbrella["hints"]["expand"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|s| s.as_str()).collect())
-            .unwrap_or_default();
-        assert_eq!(
-            expand,
-            vec!["scope=\"all\""],
-            "expand must offer the reachable widening once and nothing for the \
-             unreachable surplus"
-        );
-        assert!(
-            !v_umbrella["hints"]["more_in_workspace_hint"].is_null(),
-            "an unreachable count must carry the action that does work"
-        );
-
-        // The contract the old code broke: following `expand` must deliver the
-        // reachable count. count + more_in_umbrella, NOT + more_in_workspace.
-        let v_all = call(
-            &ctx_umbrella,
-            json!({"filter": {"kind": {"eq": "spec"}}, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(v_all["scope"]["applied"], "umbrella");
-        let reachable = v_umbrella["count"].as_u64().unwrap()
-            + v_umbrella["hints"]["more_in_umbrella"].as_u64().unwrap();
-        assert_eq!(
-            v_all["count"].as_u64(),
-            Some(reachable),
-            "scope=\"all\" must return exactly what the expand hint promised"
-        );
-        assert_eq!(v_all["count"].as_u64(), Some(2));
-    }
-
-    #[tokio::test]
-    async fn scope_all_does_not_self_reference_expand_hint() {
-        // BUG (docs/issues/archive/2026-07-17-artifact-find-ignores-workspace-pin.md,
-        // sub-finding #2): passing scope="all" aliases to umbrella
-        // (applied="umbrella"). build_hints counted rows OUTSIDE the umbrella —
-        // unreachable, since "all" always re-aliases to umbrella — and emitted
-        // expand:["scope=\"all\""], suggesting the exact param already passed.
-        // At the broadest reachable scope there is nothing to widen to.
-        let cat = Catalog::open_in_memory().unwrap();
-        // One row INSIDE the umbrella, one OUTSIDE it (a foreign / ghost repo,
-        // mirroring the deleted-repo + /tmp rows the real shared catalog holds).
-        let mut inside = sample_row("a", "in-umbrella");
-        inside.abs_path = std::path::PathBuf::from("/test/agents/x/y.md");
-        artifact::upsert(&cat, &inside).unwrap();
-        let mut outside = sample_row("b", "outside-umbrella");
-        outside.abs_path = std::path::PathBuf::from("/other/ghost/z.md");
-        artifact::upsert(&cat, &outside).unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-                name: "main".into(),
-                members: vec![
-                    std::path::PathBuf::from("/test/code-explorer"),
-                    std::path::PathBuf::from("/test/agents"),
-                ],
-            }])
-            .with_current_project(Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: std::path::PathBuf::from("/test/code-explorer"),
-                    git_root: std::path::PathBuf::from("/test/code-explorer"),
-                    main_root: None,
-                    umbrella: Some("main".into()),
-                },
-            ))
-            .build();
-
-        let v = call(
-            &ctx,
-            json!({"filter": {"kind": {"eq": "spec"}}, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-        // scope="all" aliases to umbrella → only the in-umbrella row is reachable.
-        assert_eq!(v["scope"]["applied"], "umbrella");
-        assert_eq!(v["count"].as_u64(), Some(1));
-        // No widen hint at the broadest reachable scope; in particular no
-        // count of the unreachable extra-umbrella row.
-        assert!(
-            v["hints"]["more_in_workspace"].is_null(),
-            "at umbrella scope there is nothing broader to reach; got hints: {}",
-            v["hints"]
-        );
-        // And crucially the expand list must never suggest scope="all" — the
-        // very parameter that was passed (the self-referential bug).
-        let suggests_all = v["hints"]["expand"]
-            .as_array()
-            .is_some_and(|e| e.iter().any(|s| s == "scope=\"all\""));
-        assert!(
-            !suggests_all,
-            "expand must not suggest the already-passed scope=\"all\"; got hints: {}",
-            v["hints"]
-        );
-    }
-
-    #[tokio::test]
-    async fn clamps_oversized_limit() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "alpha")).unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"limit": 10_000_000})).await.unwrap();
-        assert!(v["count"].as_u64().unwrap() <= 500);
-    }
-
-    #[tokio::test]
-    async fn more_in_scope_signals_capped_page() {
-        // Regression for the silent-cap family: a limit-capped page must signal
-        // that more match in scope. docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md
-        let cat = Catalog::open_in_memory().unwrap();
-        for i in 0..3 {
-            artifact::upsert(&cat, &sample_row(&format!("id{i}"), &format!("t{i}"))).unwrap();
-        }
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"limit": 2})).await.unwrap();
-        assert_eq!(v["count"].as_u64(), Some(2), "page size stays items.len()");
-        assert_eq!(
-            v["hints"]["more_in_scope"].as_u64(),
-            Some(1),
-            "3 match, 2 returned → 1 more in scope"
-        );
-    }
-
-    #[tokio::test]
-    async fn no_more_in_scope_when_page_holds_everything() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "alpha")).unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({})).await.unwrap();
-        assert!(
-            v["hints"]["more_in_scope"].is_null(),
-            "nothing capped → no more_in_scope signal"
-        );
-    }
 
     fn bug_item(id: &str, status: &str) -> serde_json::Value {
         serde_json::json!({"id": id, "kind": "bug", "status": status, "title": "t"})
@@ -2452,1183 +1218,6 @@ mod tests {
         );
     }
 
-    /// docs/issues/archive/2026-08-17-artifact-find-is-silent-about-files-the-catalog-has-never-seen.md
-    ///
-    /// A file dropped onto disk without going through `doc(action="create")`
-    /// (a `create_file`, `Write`, or peer `git commit`) is invisible to `find` and
-    /// nothing in the response says so — the load-bearing half. Real disk I/O:
-    /// `git_root` must be a real tempdir since `count_disk_md` walks it for real.
-    #[tokio::test]
-    async fn unindexed_disk_files_surface_a_staleness_hint_then_clear_after_reindex() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().to_path_buf();
-        std::fs::write(root.join("indexed.md"), "# Indexed\n").unwrap();
-        std::fs::write(root.join("unindexed.md"), "# Unindexed\n").unwrap();
-
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut indexed = sample_row("indexed", "Indexed");
-        indexed.abs_path = root.join("indexed.md");
-        artifact::upsert(&cat, &indexed).unwrap();
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: root.clone(),
-                    git_root: root.clone(),
-                    main_root: None,
-                    umbrella: None,
-                },
-            ))
-            .build();
-
-        // The load-bearing assertion: this must fire BEFORE any reindex — a test
-        // that only checks post-reindex behaviour would pass today.
-        let out = call(&ctx, json!({})).await.unwrap();
-        assert_eq!(
-            out["hints"]["unindexed_files"].as_u64(),
-            Some(1),
-            "one file on disk has no catalog row: {:?}",
-            out["hints"]
-        );
-        assert!(
-            out["hints"]["unindexed_hint"]
-                .as_str()
-                .unwrap()
-                .contains("reindex"),
-            "hint must name the fix: {:?}",
-            out["hints"]
-        );
-
-        // Reindex for real, then the hint must clear and the new row must return.
-        let rules = crate::librarian::classify::default_rules().unwrap();
-        let ignore = globset::GlobSetBuilder::new().build().unwrap();
-        {
-            let cat = ctx.catalog.lock();
-            crate::librarian::indexer::index_repo_sync(
-                &cat, &rules, &root, &ignore, false, false, false,
-            )
-            .unwrap();
-        }
-
-        let out_after = call(&ctx, json!({})).await.unwrap();
-        assert!(
-            out_after["hints"].get("unindexed_files").is_none(),
-            "reindex must clear the staleness hint: {:?}",
-            out_after["hints"]
-        );
-        assert_eq!(
-            out_after["count"].as_u64(),
-            Some(2),
-            "both files are indexed now"
-        );
-    }
-
-    /// Step 2 of docs/issues/archive/2026-08-26-catalog-reindex-fails-closed-on-embedding-error.md:
-    /// the `catalog_meta` marker `reindex.rs` now persists (see
-    /// `librarian::tools::reindex::tests::an_embed_failure_persists_a_durable_catalog_meta_marker`)
-    /// is dead weight until something reads it back. `find` is the surface a caller
-    /// actually queries after the call that failed has already returned — same shape
-    /// as `unindexed_hint` above, sourced from a different signal.
-    #[tokio::test]
-    async fn catalog_degraded_hint_appears_after_a_persisted_embed_failure_then_clears() {
-        use crate::librarian::catalog::gc;
-
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "A")).unwrap();
-        gc::set_meta(&cat.conn, "last_reindex_embed_error_count", "2").unwrap();
-        gc::set_meta(
-            &cat.conn,
-            "last_reindex_embed_errors_sample",
-            r#"["a: embed failed: connection refused","b: embed failed: connection refused"]"#,
-        )
-        .unwrap();
-
-        let ctx = mk_ctx(cat);
-
-        let out = call(&ctx, json!({})).await.unwrap();
-        assert_eq!(
-            out["hints"]["catalog_degraded"].as_u64(),
-            Some(2),
-            "the persisted marker must surface on the very next find, not just the \
-             call that wrote it: {:?}",
-            out["hints"]
-        );
-        assert!(
-            out["hints"]["catalog_degraded_hint"]
-                .as_str()
-                .unwrap()
-                .contains("reindex"),
-            "hint must name the fix: {:?}",
-            out["hints"]
-        );
-
-        {
-            let cat = ctx.catalog.lock();
-            gc::set_meta(&cat.conn, "last_reindex_embed_error_count", "0").unwrap();
-            gc::set_meta(&cat.conn, "last_reindex_embed_errors_sample", "[]").unwrap();
-        }
-
-        let out_after = call(&ctx, json!({})).await.unwrap();
-        assert!(
-            out_after["hints"].get("catalog_degraded").is_none(),
-            "a clean reindex clearing the marker must clear the hint too: {:?}",
-            out_after["hints"]
-        );
-    }
-
-    /// Rows of a worktree that git lists but no registration names, for a document main also has
-    /// (`mine`, `wt`). `wt_session` picks the session: the worktree's or the main checkout's.
-    async fn find_in_unregistered_worktree(wt_session: bool) -> Value {
-        let (_tmp, root, wt) = crate::librarian::tools::testfixture::repo_with_worktree();
-        let root = std::fs::canonicalize(root).unwrap();
-        let wt = std::fs::canonicalize(wt).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        for (id, path) in [
-            ("mine", root.join("docs/t.md")),
-            ("wt", wt.join("docs/t.md")),
-        ] {
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(id)
-                    .with_abs_path(path.to_string_lossy().to_string())
-                    .build(),
-            )
-            .unwrap();
-        }
-        let project = if wt_session {
-            crate::librarian::current_project::CurrentProject {
-                abs_path: wt.clone(),
-                git_root: wt.clone(),
-                main_root: Some(root.clone()),
-                umbrella: None,
-            }
-        } else {
-            crate::librarian::current_project::CurrentProject {
-                abs_path: root.clone(),
-                git_root: root.clone(),
-                main_root: None,
-                umbrella: None,
-            }
-        };
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(project))
-            .build();
-        call(&ctx, json!({"scope": "project"})).await.unwrap()
-    }
-
-    fn found_ids(out: &Value) -> Vec<&str> {
-        out["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["id"].as_str().unwrap())
-            .collect()
-    }
-
-    /// The main checkout's `find` leaves out the rows of a worktree that only git registers.
-    #[tokio::test]
-    async fn a_main_checkout_find_excludes_the_rows_of_a_worktree_git_lists() {
-        let out = find_in_unregistered_worktree(false).await;
-        assert_eq!(found_ids(&out), ["mine"], "{out}");
-    }
-
-    /// A worktree session's `find` returns its own row for a document and not main's twin, with no
-    /// `worktree_of` link between them, and flags the row.
-    #[tokio::test]
-    async fn a_worktree_find_returns_its_own_row_and_not_the_main_twin_without_a_link() {
-        let out = find_in_unregistered_worktree(true).await;
-        assert_eq!(found_ids(&out), ["wt"], "{out}");
-        assert_eq!(out["items"][0]["overlay"], true, "{out}");
-    }
-
-    #[tokio::test]
-    async fn worktree_find_shadows_main_twin_and_flags_overlay() {
-        use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let main_id = {
-            let c = ctx.catalog.lock();
-            seed_main_tracker(&c)
-        };
-        let shadow_id = {
-            let c = ctx.catalog.lock();
-            crate::librarian::tools::worktree::test_support::seed_shadow(&c, &ctx, &main_id)
-        };
-        let out = call(&ctx, serde_json::json!({"scope": "repo"}))
-            .await
-            .unwrap();
-        let ids: Vec<&str> = out["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["id"].as_str().unwrap())
-            .collect();
-        assert!(ids.contains(&shadow_id.as_str()), "shadow visible: {ids:?}");
-        assert!(
-            !ids.contains(&main_id.as_str()),
-            "main twin suppressed: {ids:?}"
-        );
-        let shadow_item = out["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|i| i["id"] == shadow_id.as_str())
-            .unwrap();
-        assert_eq!(shadow_item["overlay"], true);
-        // Canonical Defect-2 regression: `here` (a raw scope COUNT) counts BOTH
-        // the shadow and its deduped main twin, but `items.len()` passed to
-        // `build_hints` is post-dedup — 1 tracker + 1 fork, scope=repo, default
-        // paging must page-complete with NO more_in_scope hint (nothing is left
-        // to page to).
-        assert!(
-            out["hints"].get("more_in_scope").is_none(),
-            "spurious more_in_scope after dedup: {:?}",
-            out["hints"]
-        );
-        assert!(
-            out["hints"].get("more_in_scope_hint").is_none(),
-            "spurious more_in_scope_hint after dedup: {:?}",
-            out["hints"]
-        );
-    }
-
-    /// A semantic page of a worktree session is filled by `semantic_find`, and the main twin its
-    /// shadow replaces is dropped after that. The page is then shorter than its `limit` for a
-    /// reason the caller cannot see, and a caller that reads a short page as the last one stops
-    /// early. The hint names the number of rows dropped after the page was filled.
-    #[tokio::test]
-    async fn a_semantic_page_that_dropped_a_row_after_it_was_filled_says_how_many() {
-        use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
-        let mut ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let (main_id, shadow_id) = {
-            let c = ctx.catalog.lock();
-            let main_id = seed_main_tracker(&c);
-            let shadow_id =
-                crate::librarian::tools::worktree::test_support::seed_shadow(&c, &ctx, &main_id);
-            // Both sit on the auth axis, so a query for auth ranks both.
-            seed_vec(&c, &main_id, 0);
-            seed_vec(&c, &shadow_id, 0);
-            (main_id, shadow_id)
-        };
-        ctx.embedding = Some(Arc::new(EmbeddingService::new(Arc::new(MockEmbedder))));
-        ctx.artifact_store = Some(Arc::new(
-            crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(&ctx.catalog)),
-        ));
-
-        let out = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 2, "scope": "repo"}),
-        )
-        .await
-        .unwrap();
-
-        let ids: Vec<&str> = out["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|i| i["id"].as_str())
-            .collect();
-        assert_eq!(ids, [shadow_id.as_str()], "the main twin is dropped: {out}");
-        assert!(!ids.contains(&main_id.as_str()));
-        assert_eq!(out["hints"]["dropped_after_page"], json!(1), "{out}");
-        assert!(
-            out["hints"]["dropped_after_page_hint"]
-                .as_str()
-                .is_some_and(|h| h.contains("shorter than `limit`")),
-            "{out}"
-        );
-    }
-
-    /// Silent at zero: a page that dropped nothing carries no `dropped_after_page`, so the hint
-    /// is not noise on every query.
-    #[tokio::test]
-    async fn a_semantic_page_that_dropped_nothing_carries_no_dropped_after_page() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("auth-doc", "Authentication Guide")).unwrap();
-        seed_vec(&cat, "auth-doc", 0);
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-
-        let out = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 5, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(out["items"].as_array().unwrap().len(), 1, "{out}");
-        assert!(out["hints"].get("dropped_after_page").is_none(), "{out}");
-    }
-
-    /// A worktree session pages `find` with `offset`. The main twins its shadows replace sort
-    /// BEFORE the real rows (`ORDER BY updated_at DESC`), so the SQL page and offset must already
-    /// be in the post-dedup frame: otherwise a page comes back short, `more_in_scope` is lowered
-    /// by every twin before the offset, and a caller that stops on its absence drops rows.
-    /// Bug 1e665fdadfd8bf4d.
-    #[tokio::test]
-    async fn worktree_paging_is_exact_when_main_twins_sort_before_the_real_rows() {
-        use crate::librarian::ids::artifact_id_from_abs;
-        use crate::librarian::tools::worktree::test_support::{seed_shadow, wt_ctx};
-
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let seed = |cat: &Catalog, path: String, updated_at: i64| -> String {
-            let id = artifact_id_from_abs(std::path::Path::new(&path));
-            artifact::upsert(
-                cat,
-                &TestArtifactRowBuilder::new(&id)
-                    .with_abs_path(path)
-                    .with_updated_at(updated_at)
-                    .build(),
-            )
-            .unwrap();
-            id
-        };
-        let mut expected: std::collections::BTreeSet<String> = Default::default();
-        {
-            let c = ctx.catalog.lock();
-            // Four main twins, newer than anything else, then forked into shadows (updated_at =
-            // now, which sorts after the twins and before the real rows).
-            for n in 0..4 {
-                let twin = seed(
-                    &c,
-                    format!("/repo/docs/trackers/t{n}.md"),
-                    4_000_000_000_000 + n,
-                );
-                expected.insert(seed_shadow(&c, &ctx, &twin));
-            }
-            for n in 0..8 {
-                expected.insert(seed(&c, format!("/repo/docs/other/r{n}.md"), 1_000_000 + n));
-            }
-        }
-        assert_eq!(expected.len(), 12, "4 shadows + 8 real rows are visible");
-
-        let limit = 5usize;
-        let mut seen: Vec<String> = Vec::new();
-        let mut offset = 0usize;
-        for _ in 0..6 {
-            let out = call(
-                &ctx,
-                json!({"scope": "repo", "limit": limit, "offset": offset}),
-            )
-            .await
-            .unwrap();
-            let page: Vec<String> = out["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|i| i["id"].as_str().unwrap().to_string())
-                .collect();
-            let remaining = expected.len() - seen.len() - page.len();
-            assert!(
-                !page.is_empty() || remaining == 0,
-                "an empty page at offset {offset} while {remaining} rows remain"
-            );
-            seen.extend(page);
-            assert_eq!(
-                out["hints"]["more_in_scope"].as_u64().unwrap_or(0) as usize,
-                remaining,
-                "more_in_scope at offset {offset}: {:?}",
-                out["hints"]
-            );
-            if remaining == 0 {
-                break;
-            }
-            offset += limit;
-        }
-        let unique: std::collections::BTreeSet<String> = seen.iter().cloned().collect();
-        assert_eq!(seen.len(), unique.len(), "a row came back twice: {seen:?}");
-        assert_eq!(
-            unique, expected,
-            "paging must return the visible rows exactly"
-        );
-    }
-    /// Every count of the hints is in the post-dedup frame, not only `more_in_scope`. A worktree
-    /// session with one shadow pair, no archived row and nothing outside its project must report
-    /// none of `hidden_archived`, `more_in_repo` and `more_in_umbrella`: the twin is not hidden, not
-    /// elsewhere in the repository and not in the umbrella, it is the row the shadow replaces.
-    /// Bug 3da0c4251d56a2b9.
-    #[tokio::test]
-    async fn worktree_hints_do_not_count_the_main_twin_a_shadow_replaces() {
-        use crate::librarian::ids::artifact_id_from_abs;
-        use crate::librarian::tools::worktree::test_support::{seed_shadow, wt_ctx};
-
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        {
-            let c = ctx.catalog.lock();
-            let path = "/repo/docs/trackers/t0.md";
-            let twin = artifact_id_from_abs(std::path::Path::new(path));
-            artifact::upsert(
-                &c,
-                &TestArtifactRowBuilder::new(&twin)
-                    .with_abs_path(path.to_string())
-                    .with_updated_at(1_000_000)
-                    .build(),
-            )
-            .unwrap();
-            seed_shadow(&c, &ctx, &twin);
-        }
-
-        let out = call(&ctx, json!({"scope": "project"})).await.unwrap();
-
-        assert_eq!(out["count"], 1, "only the shadow is shown: {out}");
-        for key in ["hidden_archived", "more_in_repo", "more_in_umbrella"] {
-            assert!(
-                out["hints"].get(key).is_none(),
-                "`{key}` counts the main twin the shadow replaces: {:?}",
-                out["hints"]
-            );
-        }
-    }
-
-    /// A worktree session's twin exclusion is AND-merged with the caller's filter, never put in
-    /// its place: the filter still decides which rows come back.
-    // mutation: make `excluding_shadowed_twins` return the twin leaf alone when a filter is given.
-    #[tokio::test]
-    async fn a_worktree_find_keeps_the_callers_filter_beside_the_twin_exclusion() {
-        use crate::librarian::ids::artifact_id_from_abs;
-        use crate::librarian::tools::worktree::test_support::{seed_shadow, wt_ctx};
-
-        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
-        let seed = |cat: &Catalog, path: &str, kind: &str| -> String {
-            let id = artifact_id_from_abs(std::path::Path::new(path));
-            artifact::upsert(
-                cat,
-                &TestArtifactRowBuilder::new(&id)
-                    .with_abs_path(path.to_string())
-                    .with_kind(kind)
-                    .with_updated_at(1_000_000)
-                    .build(),
-            )
-            .unwrap();
-            id
-        };
-        let plan = {
-            let c = ctx.catalog.lock();
-            let twin = seed(&c, "/repo/docs/trackers/t0.md", "spec");
-            seed_shadow(&c, &ctx, &twin);
-            seed(&c, "/repo/docs/other/s.md", "spec");
-            seed(&c, "/repo/docs/other/p.md", "plan")
-        };
-
-        let out = call(
-            &ctx,
-            json!({"scope": "repo", "filter": {"kind": {"eq": "plan"}}}),
-        )
-        .await
-        .unwrap();
-
-        let ids: Vec<&str> = out["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            ids,
-            [plan.as_str()],
-            "only the plan matches the filter: {out}"
-        );
-    }
-
-    #[tokio::test]
-    async fn non_worktree_find_does_not_dedup_or_flag_despite_worktree_of_link() {
-        // A worktree_of link existing in the catalog must never affect a plain
-        // (non-worktree) session's find results — the dedup is gated on
-        // `main_root.is_some()`, not merely on whether a matching link exists.
-        use crate::librarian::catalog::links::{self, LinkRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("main-1", "Main")).unwrap();
-        artifact::upsert(&cat, &sample_row("shadow-1", "Shadow")).unwrap();
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: "shadow-1".into(),
-                dst_id: "main-1".into(),
-                rel: "worktree_of".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-
-        let ctx = mk_ctx(cat);
-        let out = call(
-            &ctx,
-            json!({"filter": {"id": {"in": ["main-1", "shadow-1"]}}}),
-        )
-        .await
-        .unwrap();
-        let items = out["items"].as_array().unwrap();
-        let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
-        assert!(ids.contains(&"main-1"), "main not suppressed: {ids:?}");
-        assert!(ids.contains(&"shadow-1"), "shadow not suppressed: {ids:?}");
-        for item in items {
-            assert!(
-                item.get("overlay").is_none(),
-                "no overlay flag for non-worktree session: {item:?}"
-            );
-        }
-    }
-
-    struct MockEmbedder;
-
-    /// Park a unit vector for `id` on axis `axis` in the sqlite-vec table.
-    /// `MockEmbedder` puts an "auth" query on axis 0 and everything else on axis
-    /// 1, so `axis` selects whether a fixture is near or far from an auth query.
-    ///
-    /// **CHUNK-KEYED since Task 8.** `knn` reads `artifact_vec_v2`, whose ids
-    /// are chunk ids, and `semantic_find` resolves each back to its artifact
-    /// through `artifact_chunk`. Seeding v2 under an ARTIFACT id leaves every
-    /// candidate unresolvable, and the failure shows
-    /// up as an empty page rather than an error, so it reads like a ranking bug.
-    fn seed_vec(cat: &Catalog, id: &str, axis: usize) {
-        let built = crate::librarian::catalog::chunk::build_chunks(id, "# T\n\nbody\n", 2048, 0);
-        let rows = crate::librarian::catalog::chunk::replace_chunks(cat, id, &built).unwrap();
-        let mut v = vec![0.0f32; 768];
-        v[axis] = 1.0;
-        let blob: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
-        cat.conn
-            .execute(
-                "INSERT OR REPLACE INTO artifact_vec_v2 (id, embedding) VALUES (?1, ?2)",
-                rusqlite::params![rows[0].chunk_id, blob],
-            )
-            .unwrap();
-    }
-
-    #[async_trait::async_trait]
-    impl codescout_embed::Embedder for MockEmbedder {
-        fn dimensions(&self) -> usize {
-            768
-        }
-        async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<codescout_embed::Embedding>> {
-            Ok(texts
-                .iter()
-                .map(|t| {
-                    let mut v = vec![0.0f32; 768];
-                    if t.contains("auth") {
-                        v[0] = 1.0;
-                    } else {
-                        v[1] = 1.0;
-                    }
-                    v
-                })
-                .collect())
-        }
-    }
-
-    #[tokio::test]
-    async fn semantic_search_returns_closest_artifact_first() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("auth-doc", "Authentication Guide")).unwrap();
-        artifact::upsert(&cat, &sample_row("deploy-doc", "Deployment Runbook")).unwrap();
-
-        // Was two hand-rolled INSERTs into `artifact_vec`. `seed_vec` owns the
-        // chunk-keyed shape now, so there is ONE place to change when the
-        // storage grain moves again — this duplication is exactly why the grain
-        // change had a second site to fix.
-        seed_vec(&cat, "auth-doc", 0);
-        seed_vec(&cat, "deploy-doc", 1);
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 10, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        let items = v["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2, "both artifacts should be returned");
-        assert_eq!(items[0]["id"], "auth-doc");
-    }
-
-    /// Seed `id` as a three-chunk ledger — a preamble plus `## W-1` and `## W-2`
-    /// entries — and park the chunk at `near_ix` on the auth axis while the rest
-    /// sit on axis 1. `None` puts **every** chunk on the auth axis, which is how a
-    /// test makes the per-artifact cap (rather than distance) the thing that drops
-    /// the siblings. Returns the chunk rows in `chunk_ix` order, so a caller names
-    /// the one it wants by POSITION and never by a literal id.
-    fn seed_entry_chunks(
-        cat: &Catalog,
-        id: &str,
-        near_ix: Option<usize>,
-    ) -> Vec<crate::librarian::catalog::chunk::ChunkRow> {
-        let body = "# T\n\nintro\n\n## W-1 — x\n\nalpha\n\n## W-2 — y\n\nbeta\n";
-        let built = crate::librarian::catalog::chunk::build_chunks(id, body, 2048, 0);
-        let rows = crate::librarian::catalog::chunk::replace_chunks(cat, id, &built).unwrap();
-        assert!(
-            rows.len() >= 3,
-            "fixture needs a preamble plus two entry chunks or the tests below stop \
-             discriminating, got {}",
-            rows.len()
-        );
-        for (i, r) in rows.iter().enumerate() {
-            let mut v = vec![0.0f32; 768];
-            v[if near_ix.is_none_or(|n| n == i) { 0 } else { 1 }] = 1.0;
-            let blob: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
-            cat.conn
-                .execute(
-                    "INSERT OR REPLACE INTO artifact_vec_v2 (id, embedding) VALUES (?1, ?2)",
-                    rusqlite::params![r.chunk_id, blob],
-                )
-                .unwrap();
-        }
-        rows
-    }
-
-    /// A hit must name the **entry** that matched, not the artifact's opening
-    /// lines. While the store was artifact-keyed the only thing a hit could say
-    /// was "somewhere in this file", which on a 9,000-line ledger restates the
-    /// retrieval problem rather than answering it.
-    ///
-    /// LOAD-BEARING: the near chunk is index **2**, not 0. Index 0 is the
-    /// preamble — precisely what an artifact-grain hit would report — so a fixture
-    /// whose nearest chunk is the preamble cannot tell the two grains apart, and
-    /// would pass on a tree where `matched` named line 1 unconditionally.
-    #[tokio::test]
-    async fn a_semantic_hit_names_the_entry_that_matched_not_the_preamble() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("ledger", "Gate Ledger")).unwrap();
-        let rows = seed_entry_chunks(&cat, "ledger", Some(2));
-        let expected = rows[2].clone();
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 3, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        let m = &v["items"][0]["matched"];
-        assert_eq!(
-            m["entry_token"],
-            json!("W-2"),
-            "a hit must name the entry it landed in: {v}"
-        );
-        assert_eq!(m["start_line"], json!(expected.start_line));
-        assert_eq!(m["end_line"], json!(expected.end_line));
-        assert!(
-            m["start_line"].as_u64().unwrap() > 1,
-            "line 1 is the preamble — an artifact-grain answer wearing a chunk-grain shape: {m}"
-        );
-        assert!(
-            m["snippet"].as_str().unwrap().contains("beta"),
-            "the snippet must be the matched chunk's own text, not the file's head: {m}"
-        );
-    }
-
-    /// Two chunks of ONE artifact in one page must each carry their own
-    /// `matched` span and `distance`.
-    ///
-    /// This is the case `max_per_artifact = 1` made unreachable, and the reason
-    /// raising the cap was blocked: `distance_by_id` and `chunk_by_id` were
-    /// `HashMap<artifact_id, _>`, so a second hit for the same artifact
-    /// OVERWROTE the first while `rows` kept both. Every item for that artifact
-    /// then rendered the LAST chunk's span — a wrong `matched` on a
-    /// plausible-looking item, never an error.
-    ///
-    /// LOAD-BEARING FIXTURE DETAIL: `seed_entry_chunks(.., None)` puts every
-    /// chunk on the same axis, so all three are equidistant and the CAP — not
-    /// distance — is what decides how many survive. Give one chunk a near axis
-    /// instead and the page holds a single hit, the collision cannot occur, and
-    /// this test passes against the defect it exists to catch.
-    ///
-    /// It pins the cap as well as the keying: at `max_per_artifact = 1` the page
-    /// holds one item and the first assertion fails. That coupling is deliberate
-    /// — the two are only correct together, and a future cap change should have
-    /// to come here and read this.
-    #[tokio::test]
-    async fn two_chunks_of_one_artifact_keep_their_own_matched_span() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("ledger", "Gate Ledger")).unwrap();
-        seed_entry_chunks(&cat, "ledger", None);
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 5, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        let items = v["items"].as_array().expect("items array");
-        assert_eq!(
-            items.len(),
-            2,
-            "one artifact should contribute exactly `max_per_artifact` = 2 hits: {v}"
-        );
-        assert_eq!(items[0]["id"], items[1]["id"], "both hits are one artifact");
-
-        let a = &items[0]["matched"];
-        let b = &items[1]["matched"];
-        assert!(
-            !a.is_null() && !b.is_null(),
-            "both hits must carry their matched span: {v}"
-        );
-        assert_ne!(
-            a["start_line"], b["start_line"],
-            "two chunks of one artifact rendered the SAME span — the side maps are \
-             keyed by artifact id and the second hit overwrote the first: {v}"
-        );
-        assert_ne!(
-            a["entry_token"], b["entry_token"],
-            "each hit must name the entry IT landed in, not the last one written: {v}"
-        );
-    }
-
-    /// A hit on a fragment says so, and hands back a handle that is not a line.
-    ///
-    /// Both halves matter and they fail differently. Without `part`/`of` a hit on
-    /// chunk 4 of 7 is indistinguishable from a hit on a whole short entry — the
-    /// span cannot carry it, since `end_line - start_line` describes the fragment.
-    /// Without a token-addressed `retrieve` the only recovery offered is the line
-    /// range, which is measurably wrong for 378 of 3,729 entry-bearing chunks in
-    /// this repo (`7695ad877b44e96a`, open): it resolves to the PREVIOUS entry.
-    ///
-    /// LOAD-BEARING: `chunk_size` cannot be set from the tool, so the fixture
-    /// forces a split by making one entry long rather than by shrinking the
-    /// budget. If a future edit makes this body fit in one chunk, the
-    /// `parts > 1` assertion fails loudly rather than passing vacuously at
-    /// `1 of 1`.
-    #[tokio::test]
-    async fn a_hit_on_a_fragment_says_which_part_and_offers_a_token_handle() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("ledger", "Gate Ledger")).unwrap();
-
-        let filler = "auth login flow session token exchange and refresh handling\n".repeat(80);
-        let body = format!("# T\n\nintro\n\n## W-1 — x\n\nalpha\n\n## W-2 — y\n\n{filler}");
-        let built = crate::librarian::catalog::chunk::build_chunks("ledger", &body, 2048, 0);
-        let rows =
-            crate::librarian::catalog::chunk::replace_chunks(&cat, "ledger", &built).unwrap();
-        let w2_parts = rows
-            .iter()
-            .filter(|r| r.entry_token.as_deref() == Some("W-2"))
-            .count();
-        assert!(
-            w2_parts > 1,
-            "fixture must split W-2 or the part/of assertion is vacuous; got {w2_parts}"
-        );
-        for r in &rows {
-            let mut v = vec![0.0f32; 768];
-            v[0] = 1.0;
-            let blob: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
-            cat.conn
-                .execute(
-                    "INSERT OR REPLACE INTO artifact_vec_v2 (id, embedding) VALUES (?1, ?2)",
-                    rusqlite::params![r.chunk_id, blob],
-                )
-                .unwrap();
-        }
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 5, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        let m = &v["items"][0]["matched"];
-        let tok = m["entry_token"].as_str().expect("a hit names its entry");
-        assert_eq!(
-            m["of"].as_u64(),
-            Some(w2_parts as u64),
-            "a fragment must say how many parts its entry has: {v}"
-        );
-        assert!(
-            m["part"]
-                .as_u64()
-                .is_some_and(|p| p >= 1 && p <= w2_parts as u64),
-            "part must be a 1-based index within of: {m}"
-        );
-        let retrieve = m["retrieve"].as_str().expect("a recovery action");
-        assert!(
-            retrieve.contains(&format!("heading=\"{tok}\"")),
-            "the handle must address the entry by TOKEN — a line number is the thing \
-             that decays under edits above it: {retrieve}"
-        );
-        assert!(
-            !retrieve.contains("start_line"),
-            "the handle must not fall back to line addressing: {retrieve}"
-        );
-    }
-
-    /// An artifact answering the query more times than the cap allows appears
-    /// only `max_per_artifact` times, and the page has to say so. The dropped
-    /// chunks are not absent from the corpus, only from the page, and nothing
-    /// else in the response distinguishes those two states — which is
-    /// `cluster/capped-result-presented-as-complete`.
-    ///
-    /// LOAD-BEARING FIXTURE HEADROOM: `seed_entry_chunks` builds exactly three
-    /// chunks, so at `max_per_artifact = 2` this fixture has ONE chunk of slack.
-    /// Raise the cap to 3 and `cap_suppressed` becomes 0 — the assertions below
-    /// would still pass on `items.len()` while testing nothing about suppression
-    /// at all, because there would be nothing left to suppress. A cap change must
-    /// widen the fixture here, not just retune these two numbers.
-    #[tokio::test]
-    async fn suppressed_sibling_chunks_are_reported_rather_than_silently_dropped() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("ledger", "Gate Ledger")).unwrap();
-        // Every chunk on the auth axis, so all three are candidates and the
-        // per-artifact CAP is what removes the surplus rather than distance.
-        seed_entry_chunks(&cat, "ledger", None);
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 5, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            v["items"].as_array().unwrap().len(),
-            2,
-            "at most `max_per_artifact` = 2 chunks per artifact: {v}"
-        );
-        assert_eq!(
-            v["hints"]["cap_suppressed"],
-            json!(1),
-            "the third sibling chunk was dropped and the page must say how many: {}",
-            v["hints"]
-        );
-        assert!(
-            v["hints"]["cap_suppressed_hint"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("doc(action=\"get\""),
-            "the hint must name the recovery action, not only the condition: {}",
-            v["hints"]
-        );
-    }
-
-    /// The control for the hint above — the case where it must stay **silent**.
-    /// Without it a `cap_suppressed` that fired unconditionally would look correct
-    /// in every other test here, and the field's whole value is that its absence
-    /// means something.
-    #[tokio::test]
-    async fn a_page_with_nothing_suppressed_says_nothing() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("auth-doc", "Authentication Guide")).unwrap();
-        artifact::upsert(&cat, &sample_row("deploy-doc", "Deployment Runbook")).unwrap();
-        seed_vec(&cat, "auth-doc", 0);
-        seed_vec(&cat, "deploy-doc", 1);
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 10, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(v["items"].as_array().unwrap().len(), 2);
-        assert!(
-            v["hints"].get("cap_suppressed").is_none(),
-            "single-chunk artifacts suppress nothing, so the field must be absent: {}",
-            v["hints"]
-        );
-    }
-
-    /// The snippet is bounded **and says so when it cuts** — both directions in
-    /// one test, because a marker is only informative if its absence is too. A
-    /// snippet that always carried the marker satisfies the first assertion and
-    /// tells a reader nothing; the second assertion is what makes the first mean
-    /// "this one was cut" rather than "snippets have a suffix".
-    #[tokio::test]
-    async fn a_cut_snippet_says_it_was_cut_and_an_uncut_one_does_not() {
-        fn seed_one_chunk(cat: &Catalog, id: &str, body: &str) {
-            let built = crate::librarian::catalog::chunk::build_chunks(id, body, 8192, 0);
-            let rows = crate::librarian::catalog::chunk::replace_chunks(cat, id, &built).unwrap();
-            assert_eq!(
-                rows.len(),
-                1,
-                "this fixture wants exactly one chunk for {id}"
-            );
-            let mut v = vec![0.0f32; 768];
-            v[0] = 1.0;
-            let blob: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
-            cat.conn
-                .execute(
-                    "INSERT OR REPLACE INTO artifact_vec_v2 (id, embedding) VALUES (?1, ?2)",
-                    rusqlite::params![rows[0].chunk_id, blob],
-                )
-                .unwrap();
-        }
-
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("long", "Long Entry")).unwrap();
-        artifact::upsert(&cat, &sample_row("short", "Short Entry")).unwrap();
-        let long_body = format!("## W-9 — t\n\n{}\n", "padding ".repeat(200));
-        assert!(
-            long_body.chars().count() > 480,
-            "fixture must exceed SNIPPET_CHARS or nothing is cut, got {}",
-            long_body.chars().count()
-        );
-        seed_one_chunk(&cat, "long", &long_body);
-        seed_one_chunk(&cat, "short", "## W-8 — t\n\nshort body\n");
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 10, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        let items = v["items"].as_array().unwrap();
-        let snip = |id: &str| -> String {
-            items
-                .iter()
-                .find(|i| i["id"] == id)
-                .unwrap_or_else(|| panic!("{id} missing from {v}"))["matched"]["snippet"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        };
-
-        let long_snip = snip("long");
-        assert!(
-            long_snip.contains("snippet truncated"),
-            "a cut snippet that does not say it was cut is a capped result presented as \
-             complete: {long_snip:?}"
-        );
-        assert!(
-            long_snip.chars().count() < long_body.chars().count(),
-            "the bound must actually bind"
-        );
-
-        let short_snip = snip("short");
-        assert!(
-            !short_snip.contains("snippet truncated"),
-            "an uncut snippet must not claim it was cut, or the marker means nothing: \
-             {short_snip:?}"
-        );
-        assert!(
-            short_snip.contains("short body"),
-            "an uncut snippet is the whole chunk: {short_snip:?}"
-        );
-    }
-
-    /// The distance must reach the caller, per item. Before this, `semantic_find`
-    /// widened `k` until it could fill the page and returned rows in KNN order
-    /// with the magnitude discarded — ordering survived, magnitude did not — so a
-    /// caller could not tell a strong match from the least-bad remainder.
-    ///
-    /// BUG docs/issues/archive/2026-08-27-semantic-find-fills-the-page-past-relevance-with-no-score.md
-    #[tokio::test]
-    async fn semantic_items_carry_a_distance_that_ascends_with_rank() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("auth-doc", "Authentication Guide")).unwrap();
-        artifact::upsert(&cat, &sample_row("deploy-doc", "Deployment Runbook")).unwrap();
-        seed_vec(&cat, "auth-doc", 0);
-        seed_vec(&cat, "deploy-doc", 1);
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 10, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        let items = v["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
-        let d0 = items[0]["distance"]
-            .as_f64()
-            .unwrap_or_else(|| panic!("no distance on the top item: {}", items[0]));
-        let d1 = items[1]["distance"]
-            .as_f64()
-            .unwrap_or_else(|| panic!("no distance on the second item: {}", items[1]));
-        assert!(
-            d0 < d1,
-            "distance must ascend with rank (lower is closer): {d0} then {d1}"
-        );
-    }
-
-    /// A non-semantic query must NOT grow a `distance` field. It has no query
-    /// vector, so any number here would be fabricated.
-    #[tokio::test]
-    async fn a_plain_filter_query_carries_no_distance() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("auth-doc", "Authentication Guide")).unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"filter": {"id": {"eq": "auth-doc"}}}))
-            .await
-            .unwrap();
-        let items = v["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert!(
-            items[0].get("distance").is_none(),
-            "no query vector exists, so no distance may be reported: {}",
-            items[0]
-        );
-    }
-
-    /// A small corpus is EXHAUSTED, not filter-starved, and the two must not be
-    /// conflated: `semantic_starved` claims the filter removed the nearest
-    /// matches, which is false here and would send a reader hunting a filter that
-    /// is not the problem.
-    ///
-    /// This is also the control for the starvation hint — it is the case where the
-    /// hint must stay silent, and without it a hint that fired unconditionally
-    /// would look correct in every other test.
-    #[tokio::test]
-    async fn a_short_page_from_a_small_corpus_reports_exhausted_not_starved() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("auth-doc", "Authentication Guide")).unwrap();
-        artifact::upsert(&cat, &sample_row("deploy-doc", "Deployment Runbook")).unwrap();
-        seed_vec(&cat, "auth-doc", 0);
-        seed_vec(&cat, "deploy-doc", 1);
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "limit": 10, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(v["items"].as_array().unwrap().len(), 2);
-        assert_eq!(
-            v["hints"]["semantic_exhausted"], true,
-            "a page short of its limit must say the search ran out: {}",
-            v["hints"]
-        );
-        assert!(
-            v["hints"].get("semantic_starved").is_none(),
-            "a 2-row corpus is not filter starvation: {}",
-            v["hints"]
-        );
-    }
-
-    /// **The load-bearing test.** A filter that excludes the nearest matches must
-    /// say so, rather than silently backfilling the page with the least-bad
-    /// remainder and presenting it in the same shape as a satisfied query.
-    ///
-    /// This is the reported symptom: a query whose true best matches are `kind:
-    /// bug`, filtered to `kind: tracker`, returned a full page of unrelated
-    /// trackers with `hints: {}` — and read as "nothing indexed covers this."
-    /// Only the unfiltered control revealed the corpus answered it at #1.
-    ///
-    /// The fixture needs MORE than the first `k` candidates for the widen path to
-    /// be reachable at all. **That floor moved in Task 8** — `k` now starts at
-    /// `(target * 5 * max_per_artifact.max(1)).max(200)`, so with `limit: 2` it is
-    /// 200, not the 100 it was when this test was written. The seed count went
-    /// 150 -> 250 to stay above it. Re-derive this number if either constant
-    /// changes: below the floor the store returns fewer rows than `k`,
-    /// `store_exhausted` fires on the first pass, and the test goes GREEN while
-    /// asserting nothing at all about starvation.
-    ///
-    /// BUG docs/issues/archive/2026-08-27-semantic-find-fills-the-page-past-relevance-with-no-score.md
-    #[tokio::test]
-    async fn a_filter_that_excludes_the_nearest_matches_reports_starvation() {
-        let cat = Catalog::open_in_memory().unwrap();
-
-        // 250 "note" artifacts sitting ON the auth axis — these are the nearest
-        // neighbours of an auth query, and the filter below removes every one.
-        // The count is LOAD-BEARING: it must exceed the initial `k`, now 200.
-        for i in 0..250 {
-            let id = format!("note-{i}");
-            let mut row = sample_row(&id, "Auth Note");
-            row.kind = "note".into();
-            artifact::upsert(&cat, &row).unwrap();
-            seed_vec(&cat, &id, 0);
-        }
-        // Two trackers far away on the other axis — the least-bad remainder.
-        for i in 0..2 {
-            let id = format!("tracker-{i}");
-            let mut row = sample_row(&id, "Unrelated Tracker");
-            row.kind = "tracker".into();
-            artifact::upsert(&cat, &row).unwrap();
-            seed_vec(&cat, &id, 1);
-        }
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "kind": "tracker", "limit": 2, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        // The rows themselves are still the right answer — returning the nearest
-        // survivors is defensible. Returning them UNLABELLED was the bug.
-        assert_eq!(v["items"].as_array().unwrap().len(), 2);
-        let starved = v["hints"]["semantic_starved"].as_u64().unwrap_or_else(|| {
-            panic!(
-                "a filter that removed all 250 nearest rows must report starvation: {}",
-                v["hints"]
-            )
-        });
-        assert!(starved >= 1, "widening count must be reported: {starved}");
-        assert!(
-            v["hints"]["semantic_starved_hint"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("without the filter"),
-            "the hint must name the recovery action, not just the condition: {}",
-            v["hints"]
-        );
-    }
-
-    /// The KNN candidate cap is a limit of the search, not of the corpus. A selective filter over
-    /// more candidates than the cap holds leaves a short page, and the hint used to say "this is
-    /// every matching ARTIFACT that exists", although two trackers existed that the page did not
-    /// show. The page may be short for that reason; it must not claim to be complete.
-    ///
-    /// The fixture has more notes than the sqlite-vec cap (`max_knn_k` 4096) so the cap is reached
-    /// before the filter finds a tracker.
-    // mutation: pass `false` for the capped state at the call; leave the capped hint as the
-    // exhausted one.
-    #[tokio::test]
-    async fn a_page_short_because_the_candidate_cap_was_reached_does_not_claim_to_be_complete() {
-        let cat = Catalog::open_in_memory().unwrap();
-        for i in 0..4100 {
-            let id = format!("note-{i}");
-            let mut row = sample_row(&id, "Auth Note");
-            row.kind = "note".into();
-            artifact::upsert(&cat, &row).unwrap();
-            seed_vec(&cat, &id, 0);
-        }
-        for i in 0..2 {
-            let id = format!("tracker-{i}");
-            let mut row = sample_row(&id, "Unrelated Tracker");
-            row.kind = "tracker".into();
-            artifact::upsert(&cat, &row).unwrap();
-            seed_vec(&cat, &id, 1);
-        }
-
-        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
-        let ctx = mk_ctx_with_embedder(cat, svc);
-        let v = call(
-            &ctx,
-            json!({"semantic": "auth login flow", "kind": "tracker", "limit": 2, "scope": "all"}),
-        )
-        .await
-        .unwrap();
-
-        let hints = &v["hints"];
-        assert_eq!(hints["semantic_candidates_capped"], json!(true), "{hints}");
-        let text = hints["semantic_exhausted_hint"]
-            .as_str()
-            .unwrap_or_default();
-        assert!(
-            !text.contains("every matching"),
-            "a capped search cannot claim to have seen every artifact: {text}"
-        );
-    }
-
     // mutation: return the same text for both states; claim completeness in the capped one.
     #[test]
     fn the_exhausted_hint_claims_completeness_only_when_the_corpus_ran_out() {
@@ -3644,389 +1233,5 @@ mod tests {
             capped.contains("without `semantic`"),
             "names the recovery: {capped}"
         );
-    }
-
-    #[tokio::test]
-    async fn augmented_true_returns_only_augmented() {
-        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("plain", "Plain")).unwrap();
-        artifact::upsert(&cat, &sample_row("aug", "Augmented")).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: "aug".to_string(),
-                prompt: "p".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, json!({"augmented": true})).await.unwrap();
-        let items = result["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "aug");
-    }
-
-    #[tokio::test]
-    async fn augmented_true_with_no_augmentations_still_reports_scope_and_catalog() {
-        // A zero from `augmented=true` used to short-circuit to
-        // `{count: 0, items: [], scope: null, hints: {}}` — stripping every diagnostic
-        // that separates "nothing is augmented" from "this session resolved another
-        // project's scope" or "this session opened a different catalog file", from
-        // exactly the one response that needed them. On 2026-08-23 that bare zero was
-        // read as repo-wide augmentation loss and filed high-severity with an
-        // "Established" root cause; the catalog's own created_at/updated_at columns
-        // later showed all 21 rows present throughout.
-        // docs/issues/archive/2026-08-23-research-index-tracker-has-no-augmentation.md
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("plain", "Plain")).unwrap();
-        artifact::upsert(&cat, &sample_row("other", "Other")).unwrap();
-        let ctx = mk_ctx(cat);
-
-        let result = call(&ctx, json!({"augmented": true})).await.unwrap();
-
-        assert_eq!(result["count"], 0, "nothing is augmented, so no rows");
-        assert!(
-            !result["scope"].is_null(),
-            "the scope block must survive the empty-augmentation path — it is what \
-             tells the caller WHICH world the zero describes: {result}"
-        );
-        assert_eq!(
-            result["catalog"]["total"], 2,
-            "catalog counts must ride along, so a populated catalog with no \
-             augmentations is distinguishable from an empty or wrong one: {result}"
-        );
-        assert!(
-            !result["hints"]["augmented_zero_is_catalog_wide"].is_null(),
-            "the zero must declare itself catalog-wide rather than scope-limited: {result}"
-        );
-    }
-
-    #[tokio::test]
-    async fn augmented_zero_says_how_many_augmentations_the_catalog_holds() {
-        // The shape the 2026-08-23 incident actually hit: `augmented=true` matched
-        // nothing, the scope block WAS populated, and the zero was still read as
-        // repo-wide loss. A zero that does not say "N exist, none here" cannot be
-        // told apart from a zero that means "none exist anywhere" — and the rows in
-        // question had been present since 2026-07-05.
-        // docs/issues/archive/2026-08-23-research-index-tracker-has-no-augmentation.md
-        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut spec = sample_row("aug-spec", "Augmented spec");
-        spec.kind = "spec".to_string();
-        artifact::upsert(&cat, &spec).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: "aug-spec".to_string(),
-                prompt: "p".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-
-        // Augmented, but excluded by the kind filter — the "not where you looked" case.
-        let result = call(&ctx, json!({"augmented": true, "kind": "tracker"}))
-            .await
-            .unwrap();
-
-        assert_eq!(result["count"], 0, "no augmented *tracker* exists");
-        let hint = &result["hints"]["augmented_present_but_out_of_scope"];
-        assert_eq!(
-            hint["augmented_in_catalog"], 1,
-            "the zero must carry the catalog-wide augmentation count, which is what \
-             separates 'excluded by this query' from 'destroyed': {result}"
-        );
-    }
-
-    #[tokio::test]
-    async fn result_rows_surface_entry_collection_for_augmented_artifacts() {
-        // The bug this pins: nothing in a `find` result says whether a tracker takes
-        // append_entry(entry_collection=...) (rows) or append_entry(anchor_heading=...)
-        // (body sections), so a caller has to probe with a separate `get` first.
-        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("plain", "Plain")).unwrap();
-        artifact::upsert(&cat, &sample_row("rows", "Row-collection tracker")).unwrap();
-        artifact::upsert(&cat, &sample_row("prose", "Body-section tracker")).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: "rows".to_string(),
-                prompt: "p".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some("findings".to_string()),
-            },
-        )
-        .unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: "prose".to_string(),
-                prompt: "p".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, json!({})).await.unwrap();
-        let items = result["items"].as_array().unwrap();
-        let by_id = |id: &str| items.iter().find(|it| it["id"] == id).unwrap();
-
-        assert_eq!(
-            by_id("rows")["entry_collection"],
-            json!("findings"),
-            "{items:?}"
-        );
-        assert_eq!(
-            by_id("prose")["entry_collection"],
-            json!(null),
-            "augmented with no collection must still report the key, as null: {items:?}"
-        );
-        assert!(
-            by_id("plain").get("entry_collection").is_none(),
-            "a non-augmented row must not carry the key at all: {items:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn augmented_false_returns_only_non_augmented() {
-        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("plain", "Plain")).unwrap();
-        artifact::upsert(&cat, &sample_row("aug", "Augmented")).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: "aug".to_string(),
-                prompt: "p".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, json!({"augmented": false})).await.unwrap();
-        let items = result["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "plain");
-    }
-
-    #[tokio::test]
-    async fn kind_shortcut_filters_by_kind() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        fn row(id: &str, kind: &str) -> ArtifactRow {
-            TestArtifactRowBuilder::new(id)
-                .with_abs_path(format!("/test/code-explorer/{id}.md"))
-                .with_kind(kind)
-                .with_title(id)
-                .build()
-        }
-        upsert(&cat, &row("spec-1", "spec")).unwrap();
-        upsert(&cat, &row("plan-1", "plan")).unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, json!({"kind": "spec"})).await.unwrap();
-        let items = result["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "spec-1");
-    }
-
-    #[tokio::test]
-    async fn kind_and_filter_combine_with_and() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        fn row(id: &str, kind: &str, status: &str) -> ArtifactRow {
-            TestArtifactRowBuilder::new(id)
-                .with_abs_path(format!("/test/code-explorer/{id}.md"))
-                .with_kind(kind)
-                .with_status(status)
-                .with_title(id)
-                .build()
-        }
-        upsert(&cat, &row("spec-active", "spec", "active")).unwrap();
-        upsert(&cat, &row("spec-draft", "spec", "draft")).unwrap();
-        upsert(&cat, &row("plan-active", "plan", "active")).unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(
-            &ctx,
-            json!({
-                "kind": "spec",
-                "filter": {"status": {"eq": "active"}},
-                "include_archived": true
-            }),
-        )
-        .await
-        .unwrap();
-        let items = result["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "spec-active");
-    }
-
-    #[tokio::test]
-    async fn status_shortcut_filters_by_status() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        fn row(id: &str, status: &str) -> ArtifactRow {
-            TestArtifactRowBuilder::new(id)
-                .with_abs_path(format!("/test/code-explorer/{id}.md"))
-                .with_status(status)
-                .with_title(id)
-                .build()
-        }
-        upsert(&cat, &row("a", "active")).unwrap();
-        upsert(&cat, &row("d", "draft")).unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, json!({"status": "active", "include_archived": true}))
-            .await
-            .unwrap();
-        let items = result["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "a");
-    }
-
-    #[tokio::test]
-    async fn cold_call_returns_catalog_field() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        let now = chrono::Utc::now().timestamp_millis();
-        upsert(
-            &cat,
-            &ArtifactRow {
-                id: "a1".into(),
-                abs_path: std::path::PathBuf::from("/test/code-explorer/docs/a1.md"),
-                kind: "tracker".into(),
-                status: "draft".into(),
-                title: None,
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: now,
-                updated_at: now,
-                file_mtime: now,
-                file_sha256: "".into(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, serde_json::json!({})).await.unwrap();
-        assert!(
-            result["catalog"].is_object(),
-            "cold call must include catalog field"
-        );
-        assert_eq!(result["catalog"]["total"], 1);
-        assert_eq!(result["catalog"]["by_kind"]["tracker"], 1);
-        assert_eq!(result["catalog"]["augmented"], 0);
-    }
-
-    #[tokio::test]
-    async fn find_with_kind_filter_omits_catalog_field() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        let now = chrono::Utc::now().timestamp_millis();
-        upsert(
-            &cat,
-            &ArtifactRow {
-                id: "a1".into(),
-                abs_path: std::path::PathBuf::from("/test/code-explorer/docs/a1.md"),
-                kind: "tracker".into(),
-                status: "draft".into(),
-                title: None,
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: now,
-                updated_at: now,
-                file_mtime: now,
-                file_sha256: "".into(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, serde_json::json!({"kind": "tracker"}))
-            .await
-            .unwrap();
-        assert!(
-            result.get("catalog").is_none() || result["catalog"].is_null(),
-            "filtered find must not include catalog field"
-        );
-    }
-    #[tokio::test]
-    async fn scope_all_blocked_without_umbrella() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "A")).unwrap();
-        let ctx = mk_ctx(cat);
-        let err = call(&ctx, json!({"scope": "all"})).await.unwrap_err();
-        assert!(
-            err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-                .is_some(),
-            "scope=all without umbrella must be RecoverableError, got: {err}"
-        );
-        assert!(
-            err.to_string().contains("umbrella"),
-            "error must mention umbrella"
-        );
-    }
-
-    #[tokio::test]
-    async fn scope_all_allowed_with_umbrella() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &sample_row("a", "A")).unwrap();
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(crate::librarian::workspace::Root {
-                name: "code-explorer".into(),
-                path: "/tmp/code-explorer".into(),
-            })
-            .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-                name: "main".into(),
-                members: vec![std::path::PathBuf::from("/test/code-explorer")],
-            }])
-            .with_current_project(Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: std::path::PathBuf::from("/test/code-explorer"),
-                    git_root: std::path::PathBuf::from("/test/code-explorer"),
-                    main_root: None,
-                    umbrella: Some("main".into()),
-                },
-            ))
-            .build();
-        let result = call(&ctx, json!({"scope": "all"})).await.unwrap();
-        assert_eq!(result["count"].as_u64(), Some(1));
     }
 }

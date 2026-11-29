@@ -778,10 +778,10 @@ async fn doctor_status_and_reindex_with_no_project_are_not_gated() {
     }
 }
 
-/// A context that does not read derived (`Absent`) keeps every old arm with no project: the door
-/// is no refusal and `find` answers from the old catalog.
+/// A context that does not read derived (`Absent`) with no project gets no no-project refusal from
+/// the door; `find` refuses it as a context that does not read the derived index.
 #[tokio::test]
-async fn an_absent_context_with_no_project_still_answers_from_the_old_arm() {
+async fn an_absent_context_with_no_project_is_refused_as_not_reading_the_index() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     let cat = Catalog::open_in_memory().unwrap();
@@ -794,11 +794,14 @@ async fn an_absent_context_with_no_project_still_answers_from_the_old_arm() {
     assert!(ctx.current_project.is_none());
 
     assert!(derived_checkout_for_read(&ctx).unwrap().is_none());
-    let found = super::artifact::Artifact
+    let err = super::artifact::Artifact
         .call(&ctx, json!({"action": "find", "scope": "all"}))
         .await
-        .unwrap();
-    assert!(found.to_string().contains(OLD_ONLY), "{found}");
+        .expect_err("a context that does not read the derived index is refused");
+    let text = format!("{err:#}");
+    assert!(text.contains("does not read the derived index"), "{text}");
+    assert!(!text.contains("no project is active"), "{text}");
+    assert!(!text.contains(OLD_ONLY), "{text}");
 }
 
 // E7e-2: a hex id the derived index does not hold refuses in a Checkout context.

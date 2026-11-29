@@ -8,17 +8,13 @@ write rules are in the [Librarian & Artifact Guide](librarian.md).
 
 `doc(find)` and `librarian(context)` default to the active project and hide archived and
 superseded rows. The response's `scope` block names the scope applied; its `hints` block
-counts the rows left out (`more_in_repo`, `more_in_umbrella`, `hidden_archived`), and
-`expand` names the arguments that fetch them.
+counts the rows left out (`more_in_repo`, `hidden_archived`), and `expand` names the
+arguments that fetch them.
 
-`more_in_workspace` is not in `expand`: it counts rows beyond the umbrella, which no `scope`
-reaches (in `doc(find)` `all` means the umbrella; in `librarian(context)` it is literal). To
-read them, activate the owning project.
-
-A call that reads a checkout's derived index reports neither `more_in_umbrella` nor
-`more_in_workspace`. At `project` and `repo` scope a project in an umbrella gets
-`widen_to_umbrella` instead, also outside `expand`: `members` counts the umbrella's members
-(not documents) and `call` is `scope="umbrella"`.
+At `project` and `repo` scope a project in an umbrella gets `widen_to_umbrella`, outside
+`expand`: `members` counts the umbrella's members (not documents) and `call` is
+`scope="umbrella"`. In `doc(find)` `all` means the umbrella; in `librarian(context)` it is
+literal.
 
 On a derived-index checkout, `doc(action="find", semantic=…)` at `project` or `repo` scope
 reads the checkout's own vectors, and the page carries `semantic_coverage: {embedded,

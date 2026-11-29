@@ -4622,15 +4622,17 @@ mod tests {
         }
     }
 
-    /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a vector store that
-    /// hold every entry of two boxes: the query lists the entries of the box asked for and no
+    /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a derived vector
+    /// store that hold every entry of two boxes: the query lists the entries of the box asked for and no
     /// entry of the other, each with its status, as `memory(box=…, query=…)` lists them.
     #[tokio::test]
     async fn find_meaning_through_the_librarian_door_ranks_the_entries_of_a_real_index() {
         use super::super::door::LibrarianDoor;
-        use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-        use crate::librarian::artifact_store::ArtifactVectorStore;
-        use crate::librarian::catalog::{chunk, Catalog};
+        use crate::librarian::catalog::Catalog;
+        use crate::librarian::derived_vectors::test_support::{
+            InMemoryDerivedFactory, InMemoryDerivedStore,
+        };
+        use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
         use crate::librarian::embedding::EmbeddingService;
         use crate::librarian::tools::TestToolContextBuilder;
         use crate::librarian::workspace::{Root, WorkspaceConfig};
@@ -4662,10 +4664,9 @@ mod tests {
         }
         let project =
             crate::librarian::current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
-        // The entries are filed on an opted-in checkout (a `doc` write needs one, E7c-1), which
-        // reads its derived index; the query below runs on the old catalog's index, as a session
-        // of a checkout that has not opted in reads it. Two contexts over one tree: the writer's
-        // `box_add` makes the files, the reader's reindex rows them.
+        // The entries are filed on an opted-in checkout (a `doc` write needs one, E7c-1); the
+        // query below reads the same checkout's derived index and its vector store. Two contexts
+        // over one tree: the writer's `box_add` makes the files, the reader ranks them.
         crate::librarian::derived::testkit::committed_checkout(
             &root,
             &[(
@@ -4691,33 +4692,14 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("adding {title}: {e:#}"));
         }
-        let store = Arc::new(InMemoryArtifactStore::default());
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: root.clone(),
-            })
-            .with_current_project(Arc::new(project))
-            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-            .with_artifact_store(store.clone())
-            .build();
-        crate::librarian::indexer::index_repo_sync(
-            &ctx.catalog.lock(),
-            &ctx.rules,
-            &root,
-            &globset::GlobSet::empty(),
-            false,
-            false,
-            false,
-        )
-        .unwrap();
-        let door = LibrarianDoor::new(&ctx).unwrap();
-        // Chunk and embed every catalog row, as a reindex with an embedder does.
-        let rows: Vec<(String, String)> = {
-            let cat = ctx.catalog.lock();
-            let mut stmt = cat
+        // Embed every chunk of the checkout's derived index, as a derived reindex with an
+        // embedder does.
+        let store = Arc::new(InMemoryDerivedStore::new());
+        let chunks: Vec<(String, String)> = {
+            let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
+            let mut stmt = fresh
                 .conn
-                .prepare("SELECT id, abs_path FROM artifact")
+                .prepare("SELECT chunk_id, rel_path FROM chunk")
                 .unwrap();
             let rows = stmt
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -4726,25 +4708,41 @@ mod tests {
                 .collect();
             rows
         };
-        for (id, abs_path) in rows {
-            let text = std::fs::read_to_string(&abs_path).unwrap();
-            let chunks = {
-                let cat = ctx.catalog.lock();
-                let built = chunk::build_chunks(&id, &text, 2048, 0);
-                chunk::replace_chunks(&cat, &id, &built).unwrap()
-            };
-            for c in chunks {
-                store
-                    .upsert(
-                        &root.to_string_lossy(),
-                        &c.chunk_id,
-                        &c.artifact_id,
-                        &VECTOR,
-                    )
-                    .await
-                    .unwrap();
-            }
-        }
+        assert!(chunks.len() >= 3, "precondition: the index has chunks");
+        let items: Vec<DerivedVector<'_>> = chunks
+            .iter()
+            .map(|(id, rel)| DerivedVector {
+                chunk_id: id,
+                rel_path: rel,
+                vector: &VECTOR,
+            })
+            .collect();
+        store.upsert(&items).await.unwrap();
+        // And the markers a derived reindex records beside them, so the page reports full coverage.
+        let mut markers = crate::librarian::derived::vectors::open_in(&root).unwrap();
+        crate::librarian::derived::vectors::record(
+            &mut markers,
+            "in-memory",
+            "",
+            &chunks
+                .iter()
+                .map(|(id, _)| (id.clone(), "hash".to_string()))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        drop(markers);
+        let store: Arc<dyn DerivedVectorStore> = store;
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_derived_reads()
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+            .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)))
+            .build();
+        let door = LibrarianDoor::new(&ctx).unwrap();
 
         let out = find_through(&door, "probe", &strings(&["--meaning", "retries"]), false)
             .await

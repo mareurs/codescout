@@ -31,7 +31,6 @@
 
 use super::{context, doctor, find, get, link_scan, TestToolContextBuilder, ToolContext};
 use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-use crate::librarian::artifact_store::ArtifactVectorStore;
 use crate::librarian::catalog::{artifact, augmentation, Catalog};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -154,20 +153,12 @@ const NO_PROJECT: &[(&str, &str)] = &[(
 )];
 
 /// Sites that build a relative spelling from the layout (`Fx::rel`), which is lossy for a
-/// non-UTF-8 name, so what they would read is not the layout's file; and the three sites that
-/// return STORED text for a seeded row, which for a lossy stored path is judged by the reindex,
-/// not at read time (review round 3, R3-6: refusing it at read time hid every ordinary file below
-/// a non-UTF-8 name). Those three are the accepted window; the reindex cell is
+/// non-UTF-8 name, so what they would read is not the layout's file; and the site that returns
+/// STORED text for a seeded row, which for a lossy stored path is judged by the reindex, not at
+/// read time (review round 3, R3-6: refusing it at read time hid every ordinary file below a
+/// non-UTF-8 name). That one is the accepted window; the reindex cell is
 /// `a_non_utf8_path_row_is_withheld_and_removed_without_copying_its_text`.
 const LOSSY: &[(&str, &str)] = &[
-    (
-        "find_semantic",
-        "stored text of a lossy path: judged by the reindex (R3-6 window)",
-    ),
-    (
-        "find_title",
-        "stored text of a lossy path: judged by the reindex (R3-6 window)",
-    ),
     (
         "backfill_stored",
         "stored text of a lossy path: judged by the reindex (R3-6 window)",
@@ -539,20 +530,6 @@ pub(super) type SiteFn =
 pub(super) fn read_sites() -> Vec<(&'static str, &'static str, SiteFn)> {
     vec![
         ("walk", "#1 indexer walk", |fx| Box::pin(site_walk(fx))),
-        ("context", "#8 librarian(context) file anchor", |fx| {
-            Box::pin(site_context(fx))
-        }),
-        (
-            "context_entry",
-            "#9 librarian(context) entry anchor",
-            |fx| Box::pin(site_context_entry(fx)),
-        ),
-        ("find_semantic", "#14 doc(find) semantic snippet", |fx| {
-            Box::pin(site_find_semantic(fx))
-        }),
-        ("find_title", "#15 doc(find) stored title", |fx| {
-            Box::pin(site_find_title(fx))
-        }),
         ("backfill_disk", "#3 backfill, no stored chunks", |fx| {
             Box::pin(site_backfill_disk(fx))
         }),
@@ -610,50 +587,6 @@ async fn site_walk(fx: &Fx) -> bool {
         )
         .unwrap();
     queued || stored > 0
-}
-
-async fn site_context(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = seed(&ctx, &fx.md, None);
-    out_anyhow(context::call(&ctx, json!({"anchor_id": id})).await)
-}
-
-async fn site_context_entry(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = seed(&ctx, &fx.md, None);
-    ctx.catalog
-        .lock()
-        .conn
-        .execute(
-            "UPDATE artifact SET slug = 'probe' WHERE id = ?1",
-            rusqlite::params![id],
-        )
-        .unwrap();
-    out_anyhow(context::call(&ctx, json!({"anchor_id": "probe:T-1"})).await)
-}
-
-async fn site_find_semantic(fx: &Fx) -> bool {
-    let (e, _) = svc(4);
-    let (ctx, store) = ctx_for(fx, Some(e));
-    let id = seed(&ctx, &fx.md, None);
-    let pid = fx
-        .project
-        .as_ref()
-        .map(|(p, _)| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    for item in seed_chunks(&ctx, &id) {
-        store
-            .upsert(&pid, &item.chunk_id, &id, &[0.5, 0.5, 0.5, 0.5])
-            .await
-            .unwrap();
-    }
-    out_anyhow(find::call(&ctx, json!({"semantic": "anything", "limit": 20})).await)
-}
-
-async fn site_find_title(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    seed(&ctx, &fx.md, Some(&format!("{MARK} title")));
-    out_anyhow(find::call(&ctx, json!({"limit": 50})).await)
 }
 
 async fn site_backfill_disk(fx: &Fx) -> bool {
@@ -931,7 +864,7 @@ async fn read_door_deny_child() {
     // `~/.ssh`): the commit scan indexes the clean committed file, and the body read through the
     // door is refused. The refusal is `body_error`, the preview is null, and every field a walk
     // takes from the file is withheld.
-    failures.extend(get_refuses_a_deny_listed_checkout_file(&home).await);
+    failures.extend(derived_reads_refuse_a_deny_listed_checkout_file(&home).await);
     println!("DENY-CHILD-RAN");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -940,11 +873,12 @@ async fn read_door_deny_child() {
 // Repository configuration files (#25): fixed names under the project root.
 // ---------------------------------------------------------------------------------------------
 
-/// `doc(get)` of a clean committed document of an opted-in checkout rooted below the fake `home`'s
-/// `.ssh` (so its file is on the read deny-list): what the call shows, as failures. The answer is
-/// `Ok` with `body_error` set, a null preview, a null for each of `ROW_FIELDS_FROM_FILE`, and none
-/// of the file's text anywhere.
-async fn get_refuses_a_deny_listed_checkout_file(home: &Path) -> Vec<String> {
+/// `doc(get)`, `doc(find)` and `librarian(context)` of a clean committed document of an opted-in
+/// checkout rooted below the fake `home`'s `.ssh` (so its file is on the read deny-list): what the
+/// calls show, as failures. `get` answers `Ok` with `body_error` set, a null preview, a null for
+/// each of `ROW_FIELDS_FROM_FILE`; `find` drops the document and counts the drop; none of them
+/// shows any of the file's text.
+async fn derived_reads_refuse_a_deny_listed_checkout_file(home: &Path) -> Vec<String> {
     use crate::librarian::derived::guard::IGNORE_LINE;
     use crate::librarian::derived::testkit::committed_checkout;
     use crate::librarian::tools::testfixture::{derived_ctx, plain};
@@ -962,7 +896,7 @@ async fn get_refuses_a_deny_listed_checkout_file(home: &Path) -> Vec<String> {
         Err(e) => {
             return vec![format!(
                 "get of a deny-listed checkout file was refused whole: {e:#}"
-            )]
+            )];
         }
     };
     if !got["body_error"]
@@ -983,6 +917,36 @@ async fn get_refuses_a_deny_listed_checkout_file(home: &Path) -> Vec<String> {
     }
     if has(&got) {
         failures.push(format!("get: the file's text came out: {got}"));
+    }
+    // `doc(find)` and `librarian(context)` of the same checkout read the file through the same
+    // door: a listing drops the refused document and counts the drop, and no surface prints its
+    // text.
+    match find::call(&ctx, json!({})).await {
+        Ok(listed) => {
+            if has(&listed) {
+                failures.push(format!("find: the file's text came out: {listed}"));
+            }
+            if listed["hints"]["dropped_after_page"] != json!(1) {
+                failures.push(format!(
+                    "find: the dropped document is not counted: {listed}"
+                ));
+            }
+        }
+        Err(e) => failures.push(format!(
+            "find of a deny-listed checkout file was refused whole: {e:#}"
+        )),
+    }
+    for (name, args) in [
+        ("context topic", json!({"topic": MARK})),
+        ("context anchor", json!({"anchor_id": "secret"})),
+    ] {
+        let shown = match context::call(&ctx, args).await {
+            Ok(c) => c.to_string(),
+            Err(e) => format!("{e:#}"),
+        };
+        if has(&shown) {
+            failures.push(format!("{name}: the file's text came out: {shown}"));
+        }
     }
     failures
 }
@@ -1519,7 +1483,6 @@ async fn a_non_utf8_path_row_is_withheld_and_removed_without_copying_its_text() 
         "{v}"
     );
     assert_nothing_of_the_target_remains(&ctx, &p, None, &v);
-    assert_no_surface_prints_the_mark(&ctx).await;
 }
 
 /// R2-5: the reclaimed row's cascaded `entry_cite` delete. Its PAYLOAD must not carry the slug or
@@ -1575,110 +1538,6 @@ async fn a_reclaimed_rows_cascaded_citation_delete_carries_no_slug_in_its_payloa
     assert!(leaking.is_empty(), "{leaking:?}");
 }
 
-/// A refused row (the link out was made after indexing, no reindex yet) whose stored fields are
-/// the target's. Returns the context, its id, and the path.
-fn refused_row_with_stored_fields() -> (tempfile::TempDir, ToolContext, String, Fx) {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = std::fs::canonicalize(tmp.path()).unwrap();
-    let p = project(&b);
-    target(&b.join("out"));
-    ln(b.join("out/x.md"), &p.join("docs/x.md"));
-    let fxv = fx(&p, &p.join("docs"), None);
-    let (ctx, _) = ctx_for(&fxv, None);
-    let id = seed(&ctx, &fxv.md, Some(&format!("{MARK} title")));
-    ctx.catalog
-        .lock()
-        .conn
-        .execute(
-            "UPDATE artifact SET kind = ?2, status = ?3, topic = ?4, tags = ?5, owners = ?6, \
-             time_scope = ?7 WHERE id = ?1",
-            rusqlite::params![
-                id,
-                format!("{MARK}kind"),
-                format!("{MARK}status"),
-                format!("{MARK}topic"),
-                format!("[\"{MARK}tag\"]"),
-                format!("[\"{MARK}owner\"]"),
-                format!("{MARK}timescope")
-            ],
-        )
-        .unwrap();
-    (tmp, ctx, id, fxv)
-}
-
-/// R2-3: every surface that prints a row's stored fields, for a refused row in the WINDOW before
-/// the first post-fix reindex. `doc(find)` drops such a row from its page.
-#[tokio::test]
-async fn no_surface_prints_the_stored_fields_of_a_refused_row() {
-    let (_tmp, ctx, _id, _fxv) = refused_row_with_stored_fields();
-    let mut leaks: Vec<String> = Vec::new();
-    fn check(leaks: &mut Vec<String>, name: &str, v: String) {
-        if v.contains(MARK) {
-            leaks.push(format!("{name}: {}", &v[..v.len().min(400)]));
-        }
-    }
-    // The PAGE (the items). In the window a cold call's `catalog.by_kind` and its hints still
-    // count the row under its stored kind (round 3, R3-8: no catalog scan); the first post-fix
-    // reindex closes that, `no_oracle_on_a_pre_fix_row_after_one_reindex`.
-    check(
-        &mut leaks,
-        "find",
-        format!(
-            "{}",
-            find::call(&ctx, json!({"limit": 50})).await.unwrap()["items"]
-        ),
-    );
-    // The count-and-hints oracle (a filter on a withheld field answering through `count` or
-    // `more_in_scope`) is NOT closed in this window since round 3 (R3-8): it is closed by the
-    // first post-fix reindex, `no_oracle_on_a_pre_fix_row_after_one_reindex`.
-    assert!(leaks.is_empty(), "{}", leaks.join("\n"));
-}
-/// R2-3: a semantic `doc(find)` with no filter is not scanned for withheld rows; its page drops a
-/// refused row that still holds file values (a masked item would still say it ranked).
-#[tokio::test]
-async fn a_semantic_find_drops_a_refused_row_that_holds_file_values() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = std::fs::canonicalize(tmp.path()).unwrap();
-    let p = project(&b);
-    target(&b.join("out"));
-    ln(b.join("out/x.md"), &p.join("docs/x.md"));
-    let fxv = fx(&p, &p.join("docs"), None);
-    let (e, _) = svc(4);
-    let (ctx, store) = ctx_for(&fxv, Some(e));
-    let id = seed(&ctx, &fxv.md, Some(&format!("{MARK} title")));
-    let pid = p.to_string_lossy().into_owned();
-    for item in seed_chunks(&ctx, &id) {
-        store
-            .upsert(&pid, &item.chunk_id, &id, &[0.5, 0.5, 0.5, 0.5])
-            .await
-            .unwrap();
-    }
-    let out = find::call(&ctx, json!({"semantic": "anything", "limit": 20}))
-        .await
-        .unwrap();
-    let text = format!("{out}");
-    assert!(
-        !text.contains(&id) && !text.contains(MARK),
-        "the refused row ranked on the page: {text}"
-    );
-}
-
-/// The control for the withholding: a plain row's stored title IS returned by `doc(find)`.
-#[tokio::test]
-async fn find_still_returns_the_title_of_a_plain_row() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = std::fs::canonicalize(tmp.path()).unwrap();
-    let p = project(&b);
-    target(&p.join("docs"));
-    let fxv = fx(&p, &p.join("docs"), None);
-    let (ctx, _) = ctx_for(&fxv, None);
-    seed(&ctx, &fxv.md, Some(&format!("{MARK} title")));
-    let f = find::call(&ctx, json!({"filter": {"title": {"contains": MARK}}}))
-        .await
-        .unwrap();
-    assert_eq!(f["count"].as_u64(), Some(1), "{f}");
-}
-
 // ---------------------------------------------------------------------------------------------
 // Review round 3. The premise: a stored row's text is tainted by WHEN it was ingested. A post-fix
 // walk reads only through the door, so only a pre-fix row can hold text from outside, and the
@@ -1709,18 +1568,6 @@ fn cite_from(ctx: &ToolContext, id: &str) {
             [&slug],
         )
         .unwrap();
-}
-
-/// A cold `doc(find)` and `librarian(context)` on the marker print nothing of it.
-async fn assert_no_surface_prints_the_mark(ctx: &ToolContext) {
-    let f = find::call(ctx, json!({"limit": 50})).await.unwrap();
-    let c = context::call(ctx, json!({"topic": MARK})).await.unwrap();
-    for (name, out) in [("find", f.to_string()), ("context", c.to_string())] {
-        assert!(
-            !out.contains(MARK),
-            "{name} prints the target's text: {out}"
-        );
-    }
 }
 
 /// The pre-fix state of a row KEPT for its history (an augmentation): the walk read the target, so
@@ -1762,6 +1609,17 @@ async fn kept_after_one_reindex() -> (
     (tmp, ctx, id, p, v)
 }
 
+/// R2-3/R2-4 after round 3: once the first post-fix reindex has run, a pre-fix row whose stored
+/// fields hold the target's text has them cleared, and nothing of the target remains in the
+/// catalog, the chunks, the vectors or the audit trail. (`find` and `context` list the derived
+/// index, which holds no stored field of an old row; their door is
+/// `derived_reads_refuse_a_deny_listed_checkout_file`.)
+#[tokio::test]
+async fn a_pre_fix_row_after_one_reindex_holds_nothing_of_its_target() {
+    let (_tmp, ctx, id, p, v) = kept_after_one_reindex().await;
+    assert_nothing_of_the_target_remains(&ctx, &p, Some(&id), &v);
+}
+
 /// R3-1: a pre-fix row below a DIRECTORY link out whose target directory was then removed (the
 /// directory link dangles). ONE reindex removes it and elides its trail.
 #[tokio::test]
@@ -1777,77 +1635,6 @@ async fn a_row_below_a_dangling_directory_link_is_removed_without_copying_its_te
         "{v}"
     );
     assert_nothing_of_the_target_remains(&ctx, &p, None, &v);
-    assert_no_surface_prints_the_mark(&ctx).await;
-}
-
-/// R2-3/R2-4 after round 3: once the first post-fix reindex has run, a pre-fix row has null file
-/// fields, and a filter on any of them answers as a filter matching nothing does (count AND hints).
-#[tokio::test]
-async fn no_oracle_on_a_pre_fix_row_after_one_reindex() {
-    let (_tmp, ctx, id, p, v) = kept_after_one_reindex().await;
-    assert_nothing_of_the_target_remains(&ctx, &p, Some(&id), &v);
-    for field in [
-        "title",
-        "topic",
-        "status",
-        "kind",
-        "time_scope",
-        "tags",
-        "owners",
-    ] {
-        let by = |needle: &str| json!({"filter": {field: {"contains": needle}}});
-        let hit = find::call(&ctx, by(MARK)).await.unwrap();
-        let miss = find::call(&ctx, by("no-row-has-this-zq")).await.unwrap();
-        assert_eq!(
-            (&hit["count"], &hit["hints"]),
-            (&miss["count"], &miss["hints"]),
-            "a `{field} contains` filter answers about the pre-fix row: {hit}"
-        );
-    }
-    assert_no_surface_prints_the_mark(&ctx).await;
-    // The kept row is listed, cleared, and says why its fields are absent (reviewer's M4).
-    let f = find::call(&ctx, json!({"limit": 50})).await.unwrap();
-    let item = f["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["id"] == json!(id))
-        .cloned()
-        .unwrap_or_else(|| panic!("the kept row is listed: {f}"));
-    assert!(
-        item["withheld"]
-            .as_str()
-            .is_some_and(|w| w.contains("outside the repository root")),
-        "{item}"
-    );
-}
-
-/// R3-2 (reshaped in round 4, R4-5): `librarian(context, topic=X)` selects candidates by stored
-/// title and topic. The state is one where context DOES count the row before the reindex (no
-/// embedder, so no semantic ranking returns it for any topic), asserted first; after ONE reindex it
-/// answers about the pre-fix row as about no row at all.
-#[tokio::test]
-async fn context_counts_nothing_of_a_pre_fix_row_after_one_reindex() {
-    let (_tmp, ctx, id, _fxv) = refused_row_with_stored_fields();
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, json!({"note": "mine"}))).unwrap();
-    let ask = |topic: &'static str| context::call(&ctx, json!({"topic": topic}));
-    let (hit, miss) = (
-        ask(MARK).await.unwrap(),
-        ask("no-row-has-this-zq").await.unwrap(),
-    );
-    assert_ne!(
-        hit["overflow"], miss["overflow"],
-        "precondition: before the reindex context counts the pre-fix row"
-    );
-    super::reindex::call(&ctx, json!({"scope": "project"}))
-        .await
-        .unwrap();
-    let (hit, miss) = (
-        ask(MARK).await.unwrap(),
-        ask("no-row-has-this-zq").await.unwrap(),
-    );
-    assert_eq!(hit["overflow"], miss["overflow"], "{hit}");
-    assert!(!has(&hit), "{hit}");
 }
 
 /// R3-3: a shadow row of a worktree session is seeded from the main row. After ONE reindex of
@@ -1921,7 +1708,7 @@ async fn a_shadow_seeded_from_a_pre_fix_row_after_one_reindex_holds_nothing_of_i
 }
 
 /// R3-6: an ORDINARY repository file whose directory name is not valid UTF-8 (no link anywhere)
-/// is found, and its title returned. Round 2 refused every such stored path at read time.
+/// is indexed, and its title kept. Round 2 refused every such stored path at read time.
 #[tokio::test]
 #[cfg_attr(
     target_os = "macos",
@@ -1940,13 +1727,19 @@ async fn an_ordinary_file_below_a_non_utf8_name_is_found_and_kept() {
     super::reindex::call(&ctx, json!({"scope": "project"}))
         .await
         .unwrap();
-    let ff = find::call(
-        &ctx,
-        json!({"filter": {"title": {"contains": "plainnonutf"}}}),
+    let ff = crate::librarian::catalog::find::find(
+        &ctx.catalog.lock(),
+        &crate::librarian::catalog::find::FindOpts {
+            filter: Some(
+                serde_json::from_value(json!({"title": {"contains": "plainnonutf"}})).unwrap(),
+            ),
+            limit: 50,
+            offset: 0,
+        },
+        0,
     )
-    .await
     .unwrap();
-    assert_eq!(ff["count"].as_u64(), Some(1), "{ff}");
+    assert_eq!(ff.len(), 1, "{ff:?}");
     let r2 = super::reindex::call(&ctx, json!({"scope": "project"}))
         .await
         .unwrap();

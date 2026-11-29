@@ -1367,13 +1367,13 @@ mod tests {
             "create bytes"
         );
 
-        // `find`, over a session whose door reads old-catalog rows.
-        let (_a, _root_a, ctx_a) = fixture();
-        let made_a = make(&ctx_a, "probe.md", "## Probe\n\noriginal\n").await;
+        // `find`, over an opted-in checkout.
+        let (_a, _root_a, ctx_a) =
+            derived_session(&[("probe.md", &note_text("probe.md", "## Probe\n\noriginal\n"))]);
         let plain = find_probe(&ctx_a, json!({})).await;
         let stray = find_probe(&ctx_a, json!({"id": "nothing-has-this-key"})).await;
         assert_eq!(stray, plain, "find");
-        assert_eq!(plain["items"][0]["id"], json!(made_a), "{plain}");
+        assert_eq!(plain["items"][0]["rel_path"], json!("probe.md"), "{plain}");
     }
     // --- E4a: a read target over the derived index -------------------------------------------
 

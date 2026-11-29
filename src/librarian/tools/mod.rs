@@ -777,19 +777,20 @@ pub(crate) fn derived_checkout_for_read(
 /// `workspace_state_at`): the project it reads, with `Ok(None)` (a context that does not read the
 /// derived index, a test's) refused in one recoverable line, since no point reader has an
 /// old-catalog arm to fall back on. Transitional: it goes with `DerivedSource::Absent`, when
-/// `Ok(None)` cannot occur.
+/// `Ok(None)` cannot occur. `find` and `context` refuse a [`DerivedScope::Absent`] with the same
+/// line.
 pub(crate) fn require_derived_read(
     ctx: &ToolContext,
 ) -> Result<&crate::librarian::current_project::CurrentProject> {
     derived_checkout_for_read(ctx)?.ok_or_else(no_derived_read_refusal)
 }
 
-/// The refusal of a point read of a context that does not read the derived index. One line, no
-/// path, ending with what to do. Transitional, like [`require_derived_read`].
+/// The refusal of a read of a context that does not read the derived index. One line, no path,
+/// ending with what to do. Transitional, like [`require_derived_read`].
 fn no_derived_read_refusal() -> anyhow::Error {
     LibrarianRecoverableError::new(
-        "this context does not read the derived index, and a point read has no other source; run \
-         it in a project checkout",
+        "this context does not read the derived index, and a read has no other source; run it in \
+         a project checkout",
     )
 }
 

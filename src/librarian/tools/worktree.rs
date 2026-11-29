@@ -1,6 +1,6 @@
 //! The read side of the old-catalog worktree overlay: which shadow rows a worktree holds
 //! (`shadow_main_pairs`), which main rows they replace (`shadowed_main_ids`) and which registered
-//! worktree roots a session must not see (`overlay_exclusions`, `is_under_any`). The rows and
+//! worktree roots a session must not see (`overlay_exclusions`). The rows and
 //! registrations it reads are already in the catalog; nothing here writes them.
 
 use anyhow::Result;
@@ -12,15 +12,11 @@ use crate::util::fs::RepoPath;
 
 pub(crate) const LINEAGE_REL: &str = "worktree_of";
 
-fn under(path: &str, root: &str) -> bool {
-    path == root || path.starts_with(&format!("{root}/"))
-}
-
 /// Every (main_id, shadow_id) lineage pair whose SHADOW lives under
 /// `worktree_root`. The LIKE pattern is wildcard-escaped (via
 /// `descendant_path_like`), so a root containing `%`/`_` never
 /// false-matches a sibling (e.g. `.worktrees/fix_1` vs `.worktrees/fixe1`).
-/// Used by `find`'s overlay dedup so this
+/// Used by [`session_shadow_pairs`] so this
 /// escaping lives in exactly one place.
 pub(crate) fn shadow_main_pairs(
     cat: &Catalog,
@@ -128,19 +124,6 @@ pub(crate) fn session_shadow_pairs(
         }
     }
     Ok(pairs)
-}
-
-/// True iff `abs_path` sits inside any of `roots` (as produced by
-/// [`overlay_exclusions`]). For candidate paths that never went through a
-/// scope clause — the anchor-graph and semantic paths in `context` — this is
-/// the only thing standing between a foreign worktree's shadow row and the
-/// caller's result set.
-pub(crate) fn is_under_any(abs_path: &std::path::Path, roots: &[String]) -> bool {
-    if roots.is_empty() {
-        return false;
-    }
-    let p = RepoPath::from(abs_path).into_string();
-    roots.iter().any(|r| under(&p, r))
 }
 
 /// Main-checkout ids that THIS session's worktree already shadows — drop them

@@ -409,11 +409,7 @@ async fn discover(
 fn item_doc(id: String, item: &crate::librarian::tools::find::PageItem) -> PackDoc {
     PackDoc {
         id,
-        rel_path: item
-            .derived
-            .as_ref()
-            .map(|d| d.rel_path.clone())
-            .unwrap_or_default(),
+        rel_path: item.derived.rel_path.clone(),
         kind: item.row.kind.clone(),
         status: item.row.status.clone(),
         title: item.row.title.clone(),
@@ -614,7 +610,9 @@ fn entry_pack(
     let paths = query::documents_with_key(&fresh.conn, key)?;
     let [rel_path] = paths.as_slice() else {
         return Err(refuse(if paths.is_empty() {
-            format!("`anchor_id`: no document of this checkout has the key `{key}`; doc(action=\"find\") lists the keys")
+            format!(
+                "`anchor_id`: no document of this checkout has the key `{key}`; doc(action=\"find\") lists the keys"
+            )
         } else {
             format!(
                 "`anchor_id`: the key `{key}` is held by {} documents of this checkout, so it names no entry; rename one of them",

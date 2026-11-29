@@ -1,10 +1,10 @@
 //! `doc(find)` over the checkout's derived index (E4a Task 6, E4b-2 Task 8): a structured `find`
 //! at scope `project` or `repo` lists the checkout's committed files and working tree, with their
 //! keys, filtered as E4a-R19 rules and ordered as E4a-R9 rules, and `more_in_repo` is counted from
-//! the same index (E4b2-R11); the scopes `umbrella` and `all` and the other widening hints stay on
-//! the old catalog. A semantic `find` stays on the old catalog in these tests' contexts, which have
-//! no derived vector store: on an opted-in checkout with one, a semantic `find` at scope `project`
-//! or `repo` reads the derived index (E5a-R6, `find_semantic_derived`).
+//! the same index (E4b2-R11); the scopes `umbrella` and `all` read the opted-in members' indexes. A
+//! semantic `find` needs a derived vector store: on an opted-in checkout with one it reads the
+//! derived index (E5a-R6, `find_semantic_derived`), without one it is refused for the missing
+//! backend.
 //!
 //! Every test that reads the index builds a temp project that is its own opted-in git repository
 //! (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.
@@ -323,26 +323,6 @@ async fn find_derived_rel_path_at_scope_umbrella_is_relative_to_the_items_repo()
     }
 }
 
-/// E4c1-Global Constraints: a project that has not opted in reads the old catalog, which shows
-/// no `key` and no `rel_path` in `find`: the key set is today's.
-// mutation: put `key` or `rel_path` into an old-catalog item.
-#[tokio::test]
-async fn the_old_catalog_read_paths_gain_no_new_field() {
-    fn keys(v: &Value) -> BTreeSet<&str> {
-        v.as_object().unwrap().keys().map(String::as_str).collect()
-    }
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let row = old_row(&root, "docs/plan.md", "Old title");
-    let ctx = old_ctx(plain(&root), &[row], "r");
-
-    let v = found(&ctx, json!({})).await;
-    assert_eq!(
-        keys(&v["items"][0]),
-        BTreeSet::from(["abs_path", "id", "kind", "status", "title", "updated_at"]),
-        "{v}"
-    );
-}
-
 /// The key set of the JSON object `v`.
 fn key_set(v: &Value) -> BTreeSet<&str> {
     v.as_object()
@@ -558,42 +538,6 @@ async fn find_derived_claim_hint_names_references() {
     assert_eq!(unclaimed, want, "{v}");
 }
 
-/// E4c2-R5, Review Focus 5: a project that is not opted in reads the old catalog, and its `find`
-/// items keep today's exact key set, `id` and `abs_path` included, for a uniquely keyed document
-/// and for one whose key is shared alike.
-// mutation: apply the reference rule on the old path (drop `id` or `abs_path` there).
-#[tokio::test]
-async fn the_old_catalog_read_paths_are_unchanged() {
-    let rels = [
-        "docs/plan.md",
-        "docs/agents/cursor.md",
-        "docs/manual/src/agents/cursor.md",
-    ];
-    let (_tmp, root) = opted_in(&rels.map(|rel| (rel, PLAN)));
-    let rows: Vec<ArtifactRow> = rels.iter().map(|rel| old_row(&root, rel, "Old")).collect();
-    let ctx = old_ctx(plain(&root), &rows, "r");
-    assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
-
-    let v = found(&ctx, json!({})).await;
-    assert_eq!(v["count"], 3, "{v}");
-    for rel in rels {
-        let i = item(&v, &root, rel);
-        assert_eq!(
-            key_set(i),
-            BTreeSet::from(["abs_path", "id", "kind", "status", "title", "updated_at"]),
-            "{i}"
-        );
-        assert_eq!(
-            (&i["id"], &i["abs_path"]),
-            (
-                &json!(id_at(&root, rel)),
-                &json!(root.join(rel).display().to_string())
-            ),
-            "{i}"
-        );
-    }
-}
-
 /// Review Focus 3: a status edited in the working tree, and a document `doc(create)` wrote and
 /// nothing committed, are what a status filter sees.
 #[tokio::test]
@@ -797,8 +741,7 @@ async fn rel_path_filters_match_and_a_range_op_has_the_old_message_and_the_deriv
         );
     }
 
-    // An empty page with a `rel_path` filter scans no disk and so never names `reindex`; the
-    // same call on the old catalog does (the root is named as the old scan looks it up).
+    // An empty page with a `rel_path` filter scans no disk and so never names `reindex`.
     let empty = json!({"and": [{"rel_path": {"contains": "plans/"}}, {"kind": {"eq": "nothing"}}]});
     let named = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(Root {
@@ -810,12 +753,6 @@ async fn rel_path_filters_match_and_a_range_op_has_the_old_message_and_the_deriv
         .build();
     let v = found(&named, json!({"filter": empty})).await;
     assert_eq!(v["count"], 0, "{v}");
-    let old = old_ctx(plain(&root), &[], "checkout");
-    let e = find(&old, json!({"filter": empty})).await.unwrap_err();
-    assert!(
-        format!("{e:#}").contains("reindex"),
-        "precondition: the old path scans the disk here: {e:#}"
-    );
 }
 
 #[tokio::test]
@@ -1047,10 +984,10 @@ async fn a_worktree_session_lists_its_own_checkout() {
     );
 }
 
-/// `semantic` reads the old catalog; scope `repo` reads the checkout's index (E4b2-R9, E4b2-R11;
-/// E4a read it from the old catalog).
+/// A structured `find` reads the checkout's index at scope `project` and at scope `repo` (E4b2-R9,
+/// E4b2-R11).
 #[tokio::test]
-async fn semantic_reads_the_old_catalog_and_scope_repo_reads_the_index() {
+async fn a_structured_find_reads_the_index_and_scope_repo_reads_the_whole_checkout() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let rows = [old_row(&root, "docs/plan.md", "Old title")];
     let ctx = derived_ctx(plain(&root), &rows);
@@ -1068,12 +1005,6 @@ async fn semantic_reads_the_old_catalog_and_scope_repo_reads_the_index() {
         v["items"][0]["key"], "plan",
         "a derived item has its key: {v}"
     );
-
-    // `semantic` over an empty vector store: the old catalog's path answers with nothing, where
-    // the derived page would list the document.
-    let semantic = semantic_ctx(&root, &rows);
-    let v = found(&semantic, json!({"semantic": "plan"})).await;
-    assert_eq!(v["count"], 0, "not routed to the derived page: {v}");
 }
 
 #[tokio::test]
@@ -1151,37 +1082,6 @@ pub(crate) fn subdirectory(root: &Path, dir: &str) -> CurrentProject {
         main_root: None,
         umbrella: None,
     }
-}
-
-/// A context that reads `root`'s derived index and searches `semantic` over an empty vector store,
-/// its old catalog holding `rows`.
-fn semantic_ctx(root: &Path, rows: &[ArtifactRow]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    let store_catalog = Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap()));
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
-        .with_embedding(Arc::new(
-            crate::librarian::embedding::EmbeddingService::new(
-                crate::librarian::embedding::test_support::CountingEmbedder::new(768),
-            ),
-        ))
-        .with_artifact_store(Arc::new(
-            crate::librarian::artifact_store::SqliteVecArtifactStore::new(store_catalog),
-        ))
-        .build();
-    assert!(
-        derived_checkout(&ctx).unwrap().is_some(),
-        "precondition: the context reads the checkout's derived index"
-    );
-    ctx
 }
 
 /// E4b2-R9: `repo` is the current checkout without the subdirectory prefix. A subdirectory
@@ -1372,26 +1272,6 @@ async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
     assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
 }
 
-/// E4b2-R11: `semantic` stays on the old catalog (E5) at scope `repo` as at scope `project`: over
-/// an empty vector store it answers with nothing, where the derived page would list the document.
-// mutation: send `semantic` to the derived index at scope `repo`.
-#[tokio::test]
-async fn find_semantic_stays_on_the_old_catalog_at_scope_repo() {
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = semantic_ctx(&root, &[old_row(&root, "docs/plan.md", "Old title")]);
-    for scope in ["project", "repo"] {
-        let v = found(&ctx, json!({"semantic": "plan", "scope": scope})).await;
-        assert_eq!(
-            v["count"], 0,
-            "{scope}: not routed to the derived page: {v}"
-        );
-        assert!(
-            v["hints"].get("more_in_scope").is_none() && v["hints"].get("more_in_repo").is_none(),
-            "{scope}: the semantic path's hints, not the derived page's counts: {v}"
-        );
-    }
-}
-
 /// A checkout that is a bare repository has no working tree, so no derived index: at scope `repo`,
 /// as at scope `project` (E4a), the call is refused as a non-checkout by `open_fresh`, with a text
 /// that names no absolute path, never answered from the old catalog.
@@ -1437,10 +1317,10 @@ async fn find_scope_repo_on_a_checkout_that_is_a_bare_repository_is_refused_as_a
     }
 }
 
-/// The old SQL path and the derived page answer one fixture with the same documents where E4a-R19
-/// intends parity, and each ruled divergence is pinned on its own. The old catalog holds the same
-/// facts the index holds (one row per document, built from the index), so a difference is the
-/// engines', not the data's.
+/// The SQL engine over the old catalog (`catalog::find::find`) and the derived page answer one
+/// fixture with the same documents where E4a-R19 intends parity, and each ruled divergence is
+/// pinned on its own. The old catalog holds the same facts the index holds (one row per document,
+/// built from the index), so a difference is the engines', not the data's.
 #[tokio::test]
 async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
     let plan = md(
@@ -1503,18 +1383,19 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
     let sql = |filter: Value| {
         let old = &old;
         async move {
-            let v = crate::librarian::tools::find::call(
-                old,
-                json!({"filter": filter, "include_archived": true, "limit": 500}),
+            crate::librarian::catalog::find::find(
+                &old.catalog.lock(),
+                &crate::librarian::catalog::find::FindOpts {
+                    filter: Some(parse(filter.clone())),
+                    limit: 500,
+                    offset: 0,
+                },
+                0,
             )
-            .await
-            .unwrap_or_else(|e| panic!("sql {filter}: {e:#}"));
-            v["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|i| i["id"].as_str().unwrap().to_string())
-                .collect::<BTreeSet<String>>()
+            .unwrap_or_else(|e| panic!("sql {filter}: {e:#}"))
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<BTreeSet<String>>()
         }
     };
     let index = |filter: Value| {
@@ -1765,31 +1646,10 @@ fn repo_paths(v: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Each old-catalog item's `repo` (`-` when it has none) and its absolute path, in page order: the
-/// old catalog's items show no `rel_path`.
-fn old_repo_paths(v: &Value) -> Vec<(String, String)> {
-    v["items"]
-        .as_array()
-        .unwrap_or_else(|| panic!("no items: {v}"))
-        .iter()
-        .map(|i| {
-            (
-                i["repo"].as_str().unwrap_or("-").to_string(),
-                i["abs_path"].as_str().unwrap().to_string(),
-            )
-        })
-        .collect()
-}
-
 /// `(repo, rel)` as [`repo_paths`] lists it: a derived item names its checkout by `repo` and
 /// shows no absolute path.
 fn at(repo: &str, rel: &str) -> (String, String) {
     (repo.to_string(), rel.to_string())
-}
-
-/// `(repo, root/rel)` as [`old_repo_paths`] lists it.
-fn old_at(repo: &str, root: &Path, rel: &str) -> (String, String) {
-    (repo.to_string(), root.join(rel).display().to_string())
 }
 
 /// E4b2-R9, R11: an umbrella of two opted-in checkouts lists the documents of both from their
@@ -2281,43 +2141,6 @@ async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
     );
 }
 
-/// A context that does not read derived (`DerivedSource::Absent`, the default of a test context)
-/// answers scope
-/// `umbrella` from the old catalog exactly as before: no `repo`, no store hint.
-// mutation: read the members' indexes whatever the context's source.
-#[tokio::test]
-async fn find_on_a_non_checkout_context_reads_the_old_catalog_at_umbrella_scope() {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = base_of(&tmp);
-    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
-    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
-    let ctx = umbrella_ctx(
-        in_umbrella(&alpha),
-        &[&alpha, &beta],
-        &[
-            old_row(&alpha, "docs/old-a.md", "Old a"),
-            old_row(&beta, "docs/old-b.md", "Old b"),
-        ],
-        false,
-    );
-
-    let v = found(&ctx, json!({"scope": "umbrella"})).await;
-    let mut got = old_repo_paths(&v);
-    got.sort();
-    assert_eq!(
-        got,
-        [
-            old_at("-", &alpha, "docs/old-a.md"),
-            old_at("-", &beta, "docs/old-b.md")
-        ],
-        "{v}"
-    );
-    for absent in ["scope_store", "not_opted_in", "checkouts_pending"] {
-        assert!(v["hints"].get(absent).is_none(), "{absent}: {v}");
-    }
-    assert!(v.get("partial").is_none(), "{v}");
-}
-
 /// E4b2-R9 and the old ids (E4a-R8): a session in a linked worktree reads its OWN checkout for its
 /// main checkout's member, and that checkout's items carry the ids of the session's own rule
 /// (`old_ids`: the main checkout's path), not `OldIds::for_root` of the worktree; another
@@ -2634,25 +2457,457 @@ async fn an_umbrella_find_refusal_for_a_member_git_cannot_read_names_that_member
     assert!(!msg.contains(&*base.to_string_lossy()), "{msg}");
 }
 
-/// E4b2-R11: a call on the old catalog keeps every widening hint as it was, counted from the old
-/// catalog, and has no `widen_to_umbrella`: that hint is the derived path's.
-// mutation: emit `widen_to_umbrella` on the old catalog; drop one of the old hints there.
+// ---------------------------------------------------------------------------------------------
+// E7e-5: the contracts of `find` that the old catalog's arm pinned, driven through the derived arm.
+// ---------------------------------------------------------------------------------------------
+
+/// The message of the recoverable librarian refusal `e`, with its hint when it has one.
+fn librarian_refusal(e: &anyhow::Error) -> String {
+    e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+        .unwrap_or_else(|| panic!("not a recoverable librarian refusal: {e:#}"));
+    format!("{e:#}")
+}
+
+/// A context that reads the checkout at `root` with an embedder and no derived vector store.
+fn embedder_without_store(
+    root: &Path,
+) -> (
+    ToolContext,
+    Arc<crate::librarian::embedding::test_support::CountingEmbedder>,
+) {
+    let embedder = crate::librarian::embedding::test_support::CountingEmbedder::new(768);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(Arc::new(plain(root)))
+        .with_derived_reads()
+        .with_embedding(Arc::new(
+            crate::librarian::embedding::EmbeddingService::new(embedder.clone()),
+        ))
+        .build();
+    (ctx, embedder)
+}
+
+/// A semantic `find` in a context with an embedder and no vector store is refused for the missing
+/// backend, before the query is embedded; the refusal is recoverable and names the offline backend.
+// mutation: answer an empty page; embed the query before the refusal.
 #[tokio::test]
-async fn an_old_catalog_call_keeps_every_widening_hint_as_before() {
-    let tmp = tempfile::tempdir().unwrap();
-    let ctx = three_member_umbrella(&tmp, false, true);
+async fn find_semantic_without_a_vector_store_refuses_with_the_backend_text() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let (ctx, embedder) = embedder_without_store(&root);
+
+    for scope in ["project", "repo"] {
+        let e = find(&ctx, json!({"semantic": "plan", "scope": scope}))
+            .await
+            .unwrap_err();
+        let text = librarian_refusal(&e);
+        assert!(
+            text.starts_with("artifact semantic search backend unavailable"),
+            "{scope}: {text}"
+        );
+        assert!(text.contains("vector_backend"), "{scope}: {text}");
+    }
+    assert_eq!(embedder.calls(), 0, "the query is never embedded");
+}
+
+/// A semantic `find` with no embedder is a recoverable refusal naming the retry without `semantic`.
+// mutation: drop the embedder check (the call reaches the store check).
+#[tokio::test]
+async fn semantic_without_embedder_is_recoverable() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let e = find(&ctx, json!({"semantic": "some query"}))
+        .await
+        .unwrap_err();
+
+    let text = librarian_refusal(&e);
+    assert!(
+        text.contains("semantic search requires an embedding service"),
+        "recoverable, so the agent can retry without `semantic`: {text}"
+    );
+    assert!(
+        text.contains("Retry without the `semantic` param"),
+        "{text}"
+    );
+}
+
+/// A context that does not read the derived index is refused in one recoverable line, at every
+/// scope, and says what to do: a read has no other source.
+// mutation: answer an empty page for a context that does not read the derived index.
+#[tokio::test]
+async fn find_on_a_context_that_does_not_read_the_derived_index_is_refused() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = old_ctx(plain(&root), &[old_row(&root, "docs/plan.md", "Old")], "r");
+    assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
+
+    for args in [
+        json!({}),
+        json!({"scope": "repo"}),
+        json!({"semantic": "plan"}),
+    ] {
+        let e = find(&ctx, args.clone()).await.unwrap_err();
+        let text = librarian_refusal(&e);
+        assert!(
+            text.contains("does not read the derived index"),
+            "{args}: {text}"
+        );
+        assert!(
+            !text.contains(root.to_str().unwrap()),
+            "names no path: {text}"
+        );
+    }
+}
+
+/// A leaf written `{op: {field, value}` is repaired into `{field: {op: value}}`, the query runs as
+/// corrected, and the correction rides back so the agent learns the canonical shape.
+// mutation: refuse the inverted leaf; run the query unrepaired; drop the correction note.
+#[tokio::test]
+async fn repairs_inverted_filter_and_notes_correction() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/a.md", &md("spec", "active", "or-tools guide", "")),
+        ("docs/b.md", &md("spec", "active", "unrelated", "")),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(
+        &ctx,
+        json!({"filter": {"contains": {"field": "title", "value": "or-tools"}}}),
+    )
+    .await;
+
+    assert_eq!(
+        v["count"].as_u64(),
+        Some(1),
+        "the repaired query matches: {v}"
+    );
+    assert!(v["corrections"]["filter"].is_array(), "{v}");
+}
+
+/// A top-level `rel_path` is lifted into a `contains` filter that narrows the query, and the lift
+/// is reported: `eq` on a path as displayed would match nothing, and a silent lift is the same
+/// defect as a silent drop. The distractor makes `count == 1` mean the filter was honoured.
+// mutation: drop the top-level `rel_path`; lift it as `eq`; report no correction.
+#[tokio::test]
+async fn lifts_top_level_rel_path_into_a_contains_filter() {
+    let doc = md("spec", "active", "D", "");
+    let (_tmp, root) = opted_in(&[
+        ("docs/open-issue-work-queue.md", &doc),
+        ("docs/tracker-hygiene-log.md", &doc),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({"rel_path": "open-issue-work-queue.md"})).await;
+
+    assert_eq!(rels(&v, &root), ["docs/open-issue-work-queue.md"], "{v}");
+    assert!(
+        v["corrections"]["filter"].is_array(),
+        "the lift is reported: {v}"
+    );
+}
+
+/// The lift ANDs into an explicit `filter` and narrows inside the AND: a caller who passes both
+/// does not silently lose one.
+// mutation: let the lift replace the explicit filter, or the filter replace the lift.
+#[tokio::test]
+async fn lifted_rel_path_combines_with_an_explicit_filter() {
+    let doc = md("spec", "active", "the queue", "");
+    let (_tmp, root) = opted_in(&[
+        ("docs/open-issue-work-queue.md", &doc),
+        ("docs/open-issue-archive.md", &doc),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let both = found(
+        &ctx,
+        json!({"rel_path": "open-issue", "filter": {"title": {"contains": "queue"}}}),
+    )
+    .await;
+    assert_eq!(
+        both["count"].as_u64(),
+        Some(2),
+        "both clauses apply: {both}"
+    );
+
+    let narrowed = found(
+        &ctx,
+        json!({"rel_path": "work-queue", "filter": {"title": {"contains": "queue"}}}),
+    )
+    .await;
+    assert_eq!(
+        rels(&narrowed, &root),
+        ["docs/open-issue-work-queue.md"],
+        "the rel_path clause narrows inside the AND: {narrowed}"
+    );
+}
+
+/// A bug page carries the claim hint through the real call path, with the literal claim call and
+/// the release call that clears every field the claim wrote; a page of another kind stays quiet.
+// mutation: drop the hint from the response; drop `release_call`; claim a third `claimed_*` field.
+#[tokio::test]
+async fn a_bug_page_carries_the_claim_and_release_calls_through_the_real_call_path() {
+    let (_tmp, root) = opted_in(&[
+        (
+            "docs/one-bug.md",
+            &md("bug", "open", "a bug nobody holds", ""),
+        ),
+        ("docs/spec.md", &md("spec", "active", "S", "")),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({"kind": "bug"})).await;
+    assert_eq!(v["count"].as_u64(), Some(1), "{v}");
+    let hint = &v["hints"]["claimable"];
+    assert_eq!(hint["unclaimed"][0].as_str(), Some("one-bug"), "{v}");
+    let claim = hint["call"].as_str().expect("the literal claim call");
+    assert!(claim.contains("\"status\": \"taken\""), "{claim}");
+    let release = hint["release_call"]
+        .as_str()
+        .expect("the hint prints the release call, not a sentence about it");
+    for want in [
+        "\"claimed_by\": null",
+        "\"claimed_at\": null",
+        "\"status\": \"investigating\"",
+    ] {
+        assert!(
+            release.contains(want),
+            "release must contain {want}: {release}"
+        );
+    }
+    assert_eq!(
+        claim.matches("\"claimed_").count(),
+        2,
+        "the claim writes a `claimed_*` field the release call does not clear: {claim}"
+    );
+
+    let quiet = found(&ctx, json!({"filter": {"kind": {"eq": "spec"}}})).await;
+    assert!(quiet["hints"]["claimable"].is_null(), "{quiet}");
+}
+
+/// An oversized `limit` is clamped to the cap.
+// mutation: pass the limit through unclamped.
+#[tokio::test]
+async fn clamps_oversized_limit() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({"limit": 10_000_000})).await;
+
+    assert!(v["count"].as_u64().unwrap() <= crate::librarian::tools::find::MAX_LIMIT as u64);
+}
+
+/// A page that holds everything carries no `more_in_scope` and no `dropped_after_page`: a hint on
+/// every query would be ignored.
+// mutation: always report `more_in_scope`; always report `dropped_after_page`.
+#[tokio::test]
+async fn no_more_in_scope_when_page_holds_everything() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = found(&ctx, json!({})).await;
-    assert_eq!(v["count"], 1, "alpha's old row: {v}");
-    assert_eq!(v["hints"]["more_in_umbrella"], json!(2), "{v}");
-    assert_eq!(v["hints"]["more_in_workspace"], json!(1), "{v}");
+
     assert!(
-        v["hints"]["more_in_workspace_hint"].as_str().is_some(),
+        v["hints"]["more_in_scope"].is_null(),
+        "nothing capped, so no more_in_scope signal: {v}"
+    );
+    assert!(
+        v["hints"].get("dropped_after_page").is_none(),
+        "a page that dropped nothing is silent: {v}"
+    );
+}
+
+/// The `kind` and `status` shortcuts equal a filter on the field, and combine with `filter` by AND.
+// mutation: OR the shortcut with the filter; ignore the shortcut.
+#[tokio::test]
+async fn the_kind_and_status_shortcuts_combine_with_filter_by_and() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/spec-active.md", &md("spec", "active", "SA", "")),
+        ("docs/spec-draft.md", &md("spec", "draft", "SD", "")),
+        ("docs/plan-active.md", &md("plan", "active", "PA", "")),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let sorted = |v: &Value| {
+        let mut r = rels(v, &root);
+        r.sort();
+        r
+    };
+
+    let by_kind = found(&ctx, json!({"kind": "spec"})).await;
+    assert_eq!(
+        sorted(&by_kind),
+        ["docs/spec-active.md", "docs/spec-draft.md"],
+        "{by_kind}"
+    );
+    let both = found(
+        &ctx,
+        json!({"kind": "spec", "filter": {"status": {"eq": "active"}}, "include_archived": true}),
+    )
+    .await;
+    assert_eq!(sorted(&both), ["docs/spec-active.md"], "{both}");
+    let by_status = found(&ctx, json!({"status": "active", "include_archived": true})).await;
+    assert_eq!(
+        sorted(&by_status),
+        ["docs/plan-active.md", "docs/spec-active.md"],
+        "{by_status}"
+    );
+}
+
+/// The marker `reindex` persists after an embedding failure surfaces on the very next `find`, names
+/// the fix, and clears when a clean reindex clears the marker.
+// mutation: drop the `catalog_degraded` hint; keep it after the marker is zeroed.
+#[tokio::test]
+async fn catalog_degraded_hint_appears_after_a_persisted_embed_failure_then_clears() {
+    use crate::librarian::catalog::gc;
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    {
+        let cat = ctx.catalog.lock();
+        gc::set_meta(&cat.conn, "last_reindex_embed_error_count", "2").unwrap();
+    }
+
+    let out = found(&ctx, json!({})).await;
+    assert_eq!(out["hints"]["catalog_degraded"].as_u64(), Some(2), "{out}");
+    assert!(
+        out["hints"]["catalog_degraded_hint"]
+            .as_str()
+            .unwrap()
+            .contains("reindex"),
+        "the hint names the fix: {out}"
+    );
+
+    {
+        let cat = ctx.catalog.lock();
+        gc::set_meta(&cat.conn, "last_reindex_embed_error_count", "0").unwrap();
+    }
+    let after = found(&ctx, json!({})).await;
+    assert!(after["hints"].get("catalog_degraded").is_none(), "{after}");
+}
+
+/// A structured page carries no `distance`: there is no query vector to measure against.
+// mutation: report a distance on a structured page.
+#[tokio::test]
+async fn a_plain_filter_query_carries_no_distance() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({"filter": {"key": {"eq": "plan"}}})).await;
+
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{v}");
+    assert!(items[0].get("distance").is_none(), "{}", items[0]);
+}
+
+/// A filtered `find` has no `catalog` summary: only a cold call carries it.
+// mutation: add the catalog summary to every page.
+#[tokio::test]
+async fn find_with_kind_filter_omits_catalog_field() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({"kind": "spec"})).await;
+
+    assert!(v.get("catalog").is_none() || v["catalog"].is_null(), "{v}");
+}
+
+/// `augmented=true` with nothing augmented keeps the scope block and the catalog counts and
+/// declares the zero catalog-wide: a bare zero was once read as data loss.
+// mutation: short-circuit the empty-augmentation path to a bare zero.
+#[tokio::test]
+async fn augmented_true_with_no_augmentations_still_reports_scope_and_catalog() {
+    let (_tmp, root) = opted_in(&[("docs/a.md", PLAN), ("docs/b.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({"augmented": true})).await;
+
+    assert_eq!(v["count"], 0, "nothing is augmented: {v}");
+    assert!(!v["scope"].is_null(), "the scope block survives: {v}");
+    assert_eq!(v["catalog"]["total"], 2, "{v}");
+    assert!(
+        !v["hints"]["augmented_zero_is_catalog_wide"].is_null(),
+        "the zero declares itself catalog-wide: {v}"
+    );
+}
+
+/// `augmented=true` that matches nothing while the catalog holds augmentations says how many: the
+/// count separates "excluded by this query" from "destroyed".
+// mutation: drop `augmented_present_but_out_of_scope`.
+#[tokio::test]
+async fn augmented_zero_says_how_many_augmentations_the_catalog_holds() {
+    let (_tmp, root) = opted_in(&[("docs/a.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[old_row(&root, "docs/a.md", "A")]);
+    augment(&ctx, &id_at(&root, "docs/a.md"));
+
+    // Augmented, but excluded by the kind filter: the "not where you looked" case.
+    let v = found(&ctx, json!({"augmented": true, "kind": "tracker"})).await;
+
+    assert_eq!(v["count"], 0, "{v}");
+    assert_eq!(
+        v["hints"]["augmented_present_but_out_of_scope"]["augmented_in_catalog"], 1,
         "{v}"
     );
-    assert_eq!(v["hints"]["expand"], json!(["scope=\"all\""]), "{v}");
-    assert!(
-        v["hints"].get("widen_to_umbrella").is_none(),
-        "the old catalog has its own counts: {v}"
-    );
+}
+
+/// A result row surfaces the `entry_collection` of its augmentation: a collection name, `null` for
+/// an augmented document with none, and no key at all for a document that is not augmented.
+// mutation: drop the key; emit it on a plain row; render a missing collection as absent.
+#[tokio::test]
+async fn result_rows_surface_entry_collection_for_augmented_artifacts() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/plain.md", PLAN),
+        ("docs/rows.md", PLAN),
+        ("docs/prose.md", PLAN),
+    ]);
+    let rows = ["plain", "rows", "prose"].map(|k| old_row(&root, &format!("docs/{k}.md"), k));
+    let ctx = derived_ctx(plain(&root), &rows);
+    {
+        let cat = ctx.catalog.lock();
+        for (key, collection) in [("rows", Some("findings")), ("prose", None)] {
+            augmentation::upsert(
+                &cat,
+                &AugmentationRow {
+                    artifact_id: id_at(&root, &format!("docs/{key}.md")),
+                    prompt: "p".to_string(),
+                    params: "{}".to_string(),
+                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                    updated_at: "2026-01-01T00:00:00.000Z".to_string(),
+                    params_schema: None,
+                    append_mode: false,
+                    history_cap: None,
+                    entry_collection: collection.map(str::to_string),
+                },
+            )
+            .unwrap();
+        }
+    }
+
+    let v = found(&ctx, json!({})).await;
+
+    let by_key = |key: &str| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["rel_path"] == format!("docs/{key}.md"))
+            .unwrap_or_else(|| panic!("{key}: {v}"))
+    };
+    assert_eq!(by_key("rows")["entry_collection"], json!("findings"), "{v}");
+    assert_eq!(by_key("prose")["entry_collection"], json!(null), "{v}");
+    assert!(by_key("plain").get("entry_collection").is_none(), "{v}");
+}
+
+/// A main checkout lists its own documents and never those of a linked worktree under it: the
+/// worktree's files, its uncommitted edits included, belong to the session that works there.
+// mutation: list the working tree below the checkout's root, nested worktrees included.
+#[tokio::test]
+async fn a_main_checkout_find_never_lists_a_linked_worktrees_documents() {
+    let (_tmp, main, wt, _project) = linked_worktree(&[("docs/a.md", PLAN)]);
+    std::fs::write(wt.join("docs/only-in-the-worktree.md"), PLAN).unwrap();
+    let ctx = derived_ctx(plain(&main), &[]);
+
+    let v = found(&ctx, json!({"scope": "repo"})).await;
+
+    assert_eq!(rels(&v, &main), ["docs/a.md"], "{v}");
+    assert_eq!(v["count"], 1, "{v}");
 }

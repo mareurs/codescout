@@ -2049,9 +2049,11 @@ mod tests {
     use tempfile::TempDir;
 
     use crate::librarian::adapter::adapters_for;
-    use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-    use crate::librarian::artifact_store::ArtifactVectorStore;
-    use crate::librarian::catalog::{chunk, Catalog};
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::derived_vectors::test_support::{
+        InMemoryDerivedFactory, InMemoryDerivedStore,
+    };
+    use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
     use crate::librarian::embedding::EmbeddingService;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
@@ -2074,15 +2076,15 @@ mod tests {
     }
 
     /// A git checkout in a tempdir, the real `doc` tool (the registered adapter) over a catalog
-    /// that has the checkout as its one root and a vector store, and the core context a `memory`
-    /// call hands down. The boxes are made through `doc` itself.
+    /// that has the checkout as its one root and a derived vector store, and the core context a
+    /// `memory` call hands down. The boxes are made through `doc` itself.
     struct Fixture {
         _tmp: TempDir,
         root: PathBuf,
         doc: Arc<dyn Tool>,
         ctx: ToolContext,
         lib: Arc<crate::librarian::tools::ToolContext>,
-        store: Arc<InMemoryArtifactStore>,
+        store: Arc<InMemoryDerivedStore>,
     }
 
     /// Mirrors `core_ctx_for_guard` in `src/librarian/adapter.rs`: the adapter reads the active
@@ -2119,7 +2121,7 @@ mod tests {
     /// addresses the document (E4c-2).
     async fn derived_fixture() -> Fixture {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
-        assemble(tmp, root, true, vec![]).await
+        assemble(tmp, root, true, true, vec![]).await
     }
 
     /// [`derived_fixture`] in an umbrella whose other member has not opted in, so the checkout's
@@ -2135,24 +2137,29 @@ mod tests {
             name: "u".into(),
             members: vec![root.clone(), sibling],
         };
-        assemble(tmp, root, true, vec![umbrella]).await
+        assemble(tmp, root, true, true, vec![umbrella]).await
     }
 
     async fn assemble(
         tmp: TempDir,
         root: PathBuf,
         derived: bool,
+        vectors: bool,
         umbrellas: Vec<crate::librarian::workspace::Umbrella>,
     ) -> Fixture {
-        let store = Arc::new(InMemoryArtifactStore::default());
+        let store = Arc::new(InMemoryDerivedStore::new());
         let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
             })
             .with_umbrellas(umbrellas)
-            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-            .with_artifact_store(store.clone());
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))));
+        if vectors {
+            let derived_store: Arc<dyn DerivedVectorStore> = store.clone();
+            builder =
+                builder.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(derived_store)));
+        }
         if derived {
             builder = builder.with_derived_reads();
         }
@@ -2281,14 +2288,14 @@ mod tests {
         names
     }
 
-    /// Chunks and embeds every catalog row, as a reindex with an embedder does, so `doc(find,
-    /// semantic=…)` has something to hit.
+    /// Embeds every chunk of the checkout's derived index into its derived vector store, as a
+    /// derived reindex with an embedder does, so `doc(find, semantic=…)` has something to hit.
     async fn embed_all(fx: &Fixture) {
-        let rows: Vec<(String, String)> = {
-            let cat = fx.lib.catalog.lock();
-            let mut stmt = cat
+        let chunks: Vec<(String, String)> = {
+            let fresh = crate::librarian::derived::reader::open_fresh(&fx.root).unwrap();
+            let mut stmt = fresh
                 .conn
-                .prepare("SELECT id, abs_path FROM artifact")
+                .prepare("SELECT chunk_id, rel_path FROM chunk")
                 .unwrap();
             let rows = stmt
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -2297,25 +2304,27 @@ mod tests {
                 .collect();
             rows
         };
-        for (id, abs_path) in rows {
-            let text = read(&abs_path);
-            let chunks = {
-                let cat = fx.lib.catalog.lock();
-                let built = chunk::build_chunks(&id, &text, 2048, 0);
-                chunk::replace_chunks(&cat, &id, &built).unwrap()
-            };
-            for c in chunks {
-                fx.store
-                    .upsert(
-                        &fx.root.to_string_lossy(),
-                        &c.chunk_id,
-                        &c.artifact_id,
-                        &VECTOR,
-                    )
-                    .await
-                    .unwrap();
-            }
-        }
+        let items: Vec<DerivedVector<'_>> = chunks
+            .iter()
+            .map(|(id, rel)| DerivedVector {
+                chunk_id: id,
+                rel_path: rel,
+                vector: &VECTOR,
+            })
+            .collect();
+        fx.store.upsert(&items).await.unwrap();
+        // The markers a derived reindex records beside the vectors: the page reports full coverage.
+        let mut markers = crate::librarian::derived::vectors::open_in(&fx.root).unwrap();
+        crate::librarian::derived::vectors::record(
+            &mut markers,
+            "in-memory",
+            "",
+            &chunks
+                .iter()
+                .map(|(id, _)| (id.clone(), "hash".to_string()))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
     }
 
     fn titles(answer: &Value) -> Vec<String> {
@@ -3989,7 +3998,7 @@ mod tests {
             .call(
                 json!({
                     "action": "find", "semantic": "alpha", "limit": 50,
-                    "filter": { "rel_path": { "contains": format!("{}/", box_dir(fx, "notes")) } }
+                    "filter": { "rel_path": { "contains": "docs/boxes/notes/notes/" } }
                 }),
                 &fx.ctx,
             )
@@ -3999,7 +4008,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|i| i["id"].as_str())
+            .filter_map(|i| i["rel_path"].as_str())
             .collect();
         let distinct: std::collections::HashSet<&str> = ids.iter().copied().collect();
         assert!(
@@ -4091,8 +4100,8 @@ mod tests {
         make_box(&fx, "notes").await;
         add(&fx, "notes", "Alpha entry", "alpha\n").await;
         // Files in a nested folder of the box are rows of the box folder that are not entries.
-        // `doc(create)` refuses to make one, so they are written on disk and indexed as a reindex
-        // would index them.
+        // `doc(create)` refuses to make one, so they are written on disk; the derived index lists
+        // the working tree.
         for i in 0..12 {
             let dir = fx.root.join(format!("docs/boxes/notes/notes/sub{i}"));
             std::fs::create_dir_all(&dir).unwrap();
@@ -4102,26 +4111,13 @@ mod tests {
             )
             .unwrap();
         }
-        {
-            let cat = fx.lib.catalog.lock();
-            crate::librarian::indexer::index_repo_sync(
-                &cat,
-                &crate::librarian::classify::default_rules().unwrap(),
-                &fx.root,
-                &globset::GlobSet::empty(),
-                false,
-                false,
-                false,
-            )
-            .unwrap();
-        }
         embed_all(&fx).await;
         let raw = fx
             .doc
             .call(
                 json!({
                     "action": "find", "semantic": "alpha", "limit": 50,
-                    "filter": { "rel_path": { "contains": format!("{}/", box_dir(&fx, "notes")) } }
+                    "filter": { "rel_path": { "contains": "docs/boxes/notes/notes/" } }
                 }),
                 &fx.ctx,
             )
@@ -4132,7 +4128,7 @@ mod tests {
             .unwrap()
             .iter()
             .filter(|i| {
-                i["abs_path"]
+                i["rel_path"]
                     .as_str()
                     .is_some_and(|p| p.ends_with("page.md"))
             })
@@ -5921,13 +5917,13 @@ mod tests {
         }
     }
 
-    /// E4c-2: a box query on an opted-in checkout whose context has no derived vector store, so a
-    /// semantic `find` is answered from the old catalog (items with `abs_path`, no `rel_path`)
-    /// while the readme's `get` head carries `rel_path` and no `abs_path` (E4c2-R3). The
-    /// repository-relative folder filter matches the old catalog's absolute paths, and the entries
-    /// are found. The old catalog holds the entries' rows only where rows are kept, so the checkout
-    /// is in a mixed umbrella (E6b Task 12); the stopped twin is
-    /// [`box_query_on_a_stopped_checkout_with_no_derived_vector_store_finds_no_row`].
+    /// E4c-2: a box query on an opted-in checkout reads the derived semantic page (items with
+    /// `rel_path`, no `abs_path`) while the readme's `get` head carries `rel_path` and no
+    /// `abs_path` (E4c2-R3): the repository-relative folder filter matches the entries' paths and
+    /// the entries are found. The checkout is in a mixed umbrella (E6b Task 12), whose old
+    /// catalog holds the entries' rows; the derived page ranks the index, not those rows. With no
+    /// derived vector store the query is refused
+    /// ([`box_query_on_a_checkout_with_no_derived_vector_store_is_refused_for_the_backend`]).
     #[tokio::test]
     async fn box_query_on_the_derived_path_finds_its_entries() {
         let fx = mixed_derived_fixture().await;
@@ -5951,9 +5947,9 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            semantic["items"][0]["abs_path"].is_string()
-                && semantic["items"][0].get("rel_path").is_none(),
-            "precondition: a semantic item has abs_path and no rel_path: {semantic}"
+            semantic["items"][0]["rel_path"].is_string()
+                && semantic["items"][0].get("abs_path").is_none(),
+            "precondition: a semantic item has rel_path and no abs_path: {semantic}"
         );
 
         let answer = box_query(&door_over(&fx, doc).await, "notes", "alpha", 10)
@@ -5969,34 +5965,21 @@ mod tests {
         );
     }
 
-    /// The stopped twin of [`box_query_on_the_derived_path_finds_its_entries`] (E6b Task 12): on a
-    /// solo opted-in checkout `create` rows no entry, so a semantic `find` answered from the old
-    /// catalog (no derived vector store) holds none of them, and the query answers no entry, naming
-    /// the box. The derived semantic page serves such a checkout
-    /// ([`a_box_query_reads_derived_items_named_by_rel_path_and_key`]).
+    /// A box query on a checkout whose context has no derived vector store is refused for the
+    /// missing backend, naming the offline one: the semantic page is ranked from that store, and an
+    /// empty answer would read as a box with nothing in it.
     #[tokio::test]
-    async fn box_query_on_a_stopped_checkout_with_no_derived_vector_store_finds_no_row() {
-        let fx = derived_fixture().await;
+    async fn box_query_on_a_checkout_with_no_derived_vector_store_is_refused_for_the_backend() {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let fx = assemble(tmp, root, true, false, vec![]).await;
         make_box(&fx, "notes").await;
         add(&fx, "notes", "Alpha one", "alpha\n").await;
-        embed_all(&fx).await;
-        let rows: i64 = fx
-            .lib
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            rows, 0,
-            "precondition: the stopped checkout's creates wrote no row"
+
+        let err = err_text(box_query(&door(&fx).await, "notes", "alpha", 10).await);
+
+        assert!(
+            err.contains("artifact semantic search backend unavailable"),
+            "{err}"
         );
-
-        let answer = box_query(&door(&fx).await, "notes", "alpha", 10)
-            .await
-            .unwrap();
-
-        assert_eq!(answer["count"], json!(0), "{answer}");
-        assert!(answer.to_string().contains("`notes`"), "{answer}");
     }
 }
