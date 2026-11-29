@@ -18,9 +18,9 @@ use serde_json::{json, Value};
 
 use super::batch::{self, Verdict, BATCH_DIR};
 use super::flush::{
-    flush, head_commit, held_once, hold_exists, liveness_from, run_lines, swept_sessions,
-    verdict_of, Flusher,
+    flush, head_commit, held_once, hold_exists, run_lines, swept_sessions, verdict_of, Flusher,
 };
+use super::liveness::liveness_from;
 use super::open::one_line_bytes;
 use super::{Answer, BoxArgs};
 use crate::cli::hot_view::{one_line, Outcome};
@@ -726,7 +726,7 @@ mod tests {
         let asked = std::cell::Cell::new(0);
         let liveness = |_: &str| {
             asked.set(asked.get() + 1);
-            super::super::flush::Liveness::Dead
+            super::super::liveness::Liveness::Dead
         };
         let due = swept_sessions(t.repo.path(), &set, &liveness, SystemTime::now()).unwrap();
         assert!(due.is_empty());

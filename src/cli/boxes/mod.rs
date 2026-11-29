@@ -66,6 +66,7 @@ pub mod flush;
 pub mod judge;
 #[cfg(test)]
 mod judge_fixtures;
+mod liveness;
 pub mod migrate;
 mod names;
 pub use names::reserved_words;
