@@ -23,11 +23,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::doc_ref::{
-    classify, hex_not_held_where_instead, resolve_for_read, Input, ReadResolution,
-};
+use super::doc_ref::{classify, resolve_for_read, Input, ReadResolution};
 use super::get_derived::read_fresh;
-use super::{LibrarianRecoverableError, ToolContext};
+use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
 use crate::librarian::catalog::artifact;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::diff::{scope_of, Scope};
@@ -96,6 +94,7 @@ impl WriteTarget {
             Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
                 message: rename(&refusal.message),
                 hint: refusal.hint.as_deref().map(rename),
+                kind: refusal.kind,
             }),
             Err(e) => anyhow::anyhow!(rename(&format!("{e:#}"))),
         }
@@ -148,25 +147,38 @@ pub(crate) async fn resolve_for_write(
 ) -> Result<WriteTarget> {
     classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
-    resolve_in(ctx, project, &fresh, field, text)
+    resolve_in(ctx, project, &fresh, field, FieldRole::Subject, text)
 }
 
-/// Resolve each `(field, text)` of `refs` as [`resolve_for_write`] resolves one, over one index
+/// What a field of a write names: the document the call writes, or one it only refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldRole {
+    /// The call's own document (`id` of `update`, `delete`, `augment`, `move`, `append_entry` and
+    /// `event_create`; `src_id` of `link`): repeating the call in the checkout that holds the
+    /// document works for it.
+    Subject,
+    /// A document the call only refers to (`dst_id`, `event.also_mutates[i]`,
+    /// `event.payload.target_artifact_id`).
+    Reference,
+}
+
+/// Resolve each `(field, role, text)` of `refs` as [`resolve_for_write`] resolves one (a
+/// [`FieldRole::Subject`] field), over one index
 /// read, and hand that read back for the caller's further lookups. Every text is classified before
 /// the index is read; a refusal is the first refused ref's, led by its field (a refusal of the
 /// classification comes before one of the index).
 pub(crate) async fn resolve_many(
     ctx: &ToolContext,
     project: &CurrentProject,
-    refs: &[(&str, &str)],
+    refs: &[(&str, FieldRole, &str)],
 ) -> Result<(Fresh, Vec<WriteTarget>)> {
-    for (field, text) in refs {
+    for (field, _, text) in refs {
         classify(field, text)?;
     }
     let fresh = read_fresh(project, Ok).await?;
     let resolutions = refs
         .iter()
-        .map(|(field, text)| resolve_in(ctx, project, &fresh, field, text))
+        .map(|(field, role, text)| resolve_in(ctx, project, &fresh, field, *role, text))
         .collect::<Result<Vec<_>>>()?;
     Ok((fresh, resolutions))
 }
@@ -180,13 +192,14 @@ pub(crate) fn resolve_in(
     project: &CurrentProject,
     fresh: &Fresh,
     field: &str,
+    role: FieldRole,
     text: &str,
 ) -> Result<WriteTarget> {
     let input = classify(field, text)?;
     let resolution = resolve_for_read(ctx, project, fresh, field, text)
         .map_err(|e| name_a_deleted_document(field, &input, fresh, e))
         .map_err(|e| match &input {
-            Input::Hex(id) => a_field_that_is_not_the_subject_cannot_name_it(field, id, e),
+            Input::Hex(id) => a_field_that_is_not_the_subject_cannot_name_it(field, role, id, e),
             Input::Document(_) => e,
         })?;
     let ReadResolution::Checkout(target) = resolution;
@@ -242,7 +255,7 @@ pub(crate) async fn resolve_for_delete(
 ) -> Result<DeleteResolution> {
     let input = classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
-    let refusal = match resolve_in(ctx, project, &fresh, field, text) {
+    let refusal = match resolve_in(ctx, project, &fresh, field, FieldRole::Subject, text) {
         Ok(resolution) => return Ok(DeleteResolution::Write(resolution)),
         Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => e,
         Err(e) => return Err(e),
@@ -295,28 +308,22 @@ pub(crate) async fn resolve_for_delete(
     }
 }
 
-/// Whether `field` names the document the call writes (`id` of `update`, `delete`, `augment`,
-/// `move`, `append_entry` and `event_create`; `src_id` of `link`): repeating the call in the
-/// checkout that holds the document works for it. Every other field names a document the call only
-/// refers to (`dst_id`, `event.also_mutates[i]`, `event.payload.target_artifact_id`).
-fn is_the_calls_subject(field: &str) -> bool {
-    matches!(field, "id" | "src_id")
-}
-
 /// The refusal `e` of a hex id the index does not hold, for a field that is not the call's subject:
 /// the read text says to repeat the call with `workspace=<the checkout that holds it>`, which cannot
 /// work when the field is not the call's own document, so it says the field cannot name it. Any
-/// other refusal, and any refusal of the subject, is `e` unchanged.
+/// other refusal (matched by its [`RefusalKind`], never by its words), and any refusal of the
+/// subject, is `e` unchanged.
 fn a_field_that_is_not_the_subject_cannot_name_it(
     field: &str,
+    role: FieldRole,
     id: &str,
     e: anyhow::Error,
 ) -> anyhow::Error {
-    if is_the_calls_subject(field) {
+    if role == FieldRole::Subject {
         return e;
     }
     match e.downcast::<LibrarianRecoverableError>() {
-        Ok(refusal) if refusal.message.contains(&hex_not_held_where_instead()) => refused(
+        Ok(refusal) if refusal.kind == Some(RefusalKind::HexNotHeld) => refused(
             field,
             format!(
                 "the document with id `{id}` is not a document of this checkout's derived index, \
@@ -667,12 +674,15 @@ mod tests {
         let ctx = derived_ctx(plain(&root), &[other]);
         let project = ctx.current_project.as_deref().unwrap();
         let hex = id_at(&root, "docs/other.md");
-        let refs = [("src_id", "plan"), ("dst_id", hex.as_str())];
+        let refs = [
+            ("src_id", FieldRole::Subject, "plan"),
+            ("dst_id", FieldRole::Reference, hex.as_str()),
+        ];
 
         let (fresh, many) = resolve_many(&ctx, project, &refs).await.unwrap();
 
         let mut alone = Vec::new();
-        for (field, text) in refs {
+        for (field, _, text) in refs {
             alone.push(resolve_for_write(&ctx, project, field, text).await.unwrap());
         }
         assert_eq!(many, alone);
@@ -685,9 +695,9 @@ mod tests {
         );
 
         let with_old_only = [
-            ("src_id", "plan"),
-            ("dst_id", hex.as_str()),
-            ("id", "0123456789abcdef"),
+            ("src_id", FieldRole::Subject, "plan"),
+            ("dst_id", FieldRole::Reference, hex.as_str()),
+            ("id", FieldRole::Subject, "0123456789abcdef"),
         ];
         let Err(err) = resolve_many(&ctx, project, &with_old_only).await else {
             panic!("an id only the old catalog holds is refused");
@@ -707,8 +717,8 @@ mod tests {
     /// document (`id`, `src_id`) may be repeated in the checkout that holds it (`workspace=` over
     /// MCP, `--project` from the CLI); a field the call only refers to (`dst_id`, `also_mutates`,
     /// `target_artifact_id`) cannot, so it says the call cannot name the id.
-    /// Mutation: make `is_the_calls_subject` always true (the second class goes red) or always
-    /// false (the first goes red).
+    /// Mutation: make the door treat every role as the subject (the second class goes red) or as a
+    /// reference (the first goes red).
     #[tokio::test]
     async fn a_hex_id_the_index_does_not_hold_is_told_the_remedy_its_field_can_use() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -717,7 +727,7 @@ mod tests {
         let unknown = "0123456789abcdef";
 
         for field in ["id", "src_id"] {
-            let msg = field_refusal(&ctx, project, field, unknown).await;
+            let msg = field_refusal(&ctx, project, field, FieldRole::Subject, unknown).await;
             let repeat = crate::librarian::tools::doc_ref::hex_not_held_where_instead();
             assert!(msg.starts_with(&format!("`{field}`: ")), "{msg}");
             assert!(msg.contains(&repeat), "{field}: {msg}");
@@ -731,7 +741,7 @@ mod tests {
             "event.also_mutates[0]",
             "event.payload.target_artifact_id",
         ] {
-            let msg = field_refusal(&ctx, project, field, unknown).await;
+            let msg = field_refusal(&ctx, project, field, FieldRole::Reference, unknown).await;
             assert!(msg.starts_with(&format!("`{field}`: ")), "{msg}");
             assert!(
                 msg.contains("so this call cannot name it"),
@@ -744,14 +754,95 @@ mod tests {
         }
     }
 
+    /// The door recognises the refusal of a hex id the checkout does not hold by its kind, not by
+    /// its words: other words with the kind are rewritten for a field the call only refers to; the
+    /// where-instead words without the kind are not.
+    /// Mutation: ignore `kind` in the door and match nothing (the first assertion goes red).
+    #[test]
+    fn a_hex_refusal_is_recognised_by_its_kind_not_its_text() {
+        let id = "0123456789abcdef";
+        let refusal = |message: String, kind: Option<RefusalKind>| {
+            anyhow::Error::new(LibrarianRecoverableError {
+                message,
+                hint: None,
+                kind,
+            })
+        };
+        let text_of = |e: anyhow::Error| e.downcast::<LibrarianRecoverableError>().unwrap().message;
+
+        let rewritten = a_field_that_is_not_the_subject_cannot_name_it(
+            "dst_id",
+            FieldRole::Reference,
+            id,
+            refusal("other words".into(), Some(RefusalKind::HexNotHeld)),
+        );
+        let msg = text_of(rewritten);
+        assert!(
+            msg.starts_with("`dst_id`: ") && msg.contains("so this call cannot name it"),
+            "{msg}"
+        );
+
+        // The same words without the kind are another refusal: unchanged.
+        let words = crate::librarian::tools::doc_ref::hex_not_held_where_instead();
+        let untouched = a_field_that_is_not_the_subject_cannot_name_it(
+            "dst_id",
+            FieldRole::Reference,
+            id,
+            refusal(words.clone(), None),
+        );
+        assert_eq!(text_of(untouched), words);
+
+        // Another kind is another refusal: unchanged.
+        let other_kind = a_field_that_is_not_the_subject_cannot_name_it(
+            "dst_id",
+            FieldRole::Reference,
+            id,
+            refusal("other words".into(), Some(RefusalKind::HexNotInIndex)),
+        );
+        assert_eq!(text_of(other_kind), "other words");
+    }
+
+    /// The role the caller passes decides whether a field is the call's own document, not the
+    /// field's name: a field named `id` that only refers is rewritten; a field named `dst_id` that
+    /// is the subject is not.
+    /// Mutation: decide by the field name again (`id` subject, `dst_id` not): both assertions go red.
+    #[test]
+    fn a_field_role_not_a_field_name_decides_the_subject() {
+        let id = "0123456789abcdef";
+        let held = || {
+            anyhow::Error::new(
+                LibrarianRecoverableError {
+                    message: "repeat elsewhere".into(),
+                    hint: None,
+                    kind: None,
+                }
+                .with_kind(RefusalKind::HexNotHeld),
+            )
+        };
+        let text_of = |e: anyhow::Error| e.downcast::<LibrarianRecoverableError>().unwrap().message;
+
+        let reference =
+            a_field_that_is_not_the_subject_cannot_name_it("id", FieldRole::Reference, id, held());
+        assert!(text_of(reference).contains("so this call cannot name it"));
+
+        let subject = a_field_that_is_not_the_subject_cannot_name_it(
+            "dst_id",
+            FieldRole::Subject,
+            id,
+            held(),
+        );
+        assert_eq!(text_of(subject), "repeat elsewhere");
+    }
+
     /// The refusal text of `text` named by `field`.
     async fn field_refusal(
         ctx: &ToolContext,
         project: &CurrentProject,
         field: &str,
+        role: FieldRole,
         text: &str,
     ) -> String {
-        let Err(err) = resolve_many(ctx, project, &[(field, text)]).await else {
+        let Err(err) = resolve_many(ctx, project, &[(field, role, text)]).await else {
             panic!("{field}: an id the index does not hold is refused");
         };
         err.downcast::<LibrarianRecoverableError>()
@@ -767,14 +858,14 @@ mod tests {
 
         for refs in [
             [
-                ("src_id", "plan"),
-                ("dst_id", "nothing-has-this"),
-                ("also", "nor-this"),
+                ("src_id", FieldRole::Subject, "plan"),
+                ("dst_id", FieldRole::Reference, "nothing-has-this"),
+                ("also", FieldRole::Reference, "nor-this"),
             ],
             [
-                ("src_id", "plan"),
-                ("dst_id", "0123456789ABCDEF"),
-                ("also", "nothing-has-this"),
+                ("src_id", FieldRole::Subject, "plan"),
+                ("dst_id", FieldRole::Reference, "0123456789ABCDEF"),
+                ("also", FieldRole::Reference, "nothing-has-this"),
             ],
         ] {
             let Err(err) = resolve_many(&ctx, project, &refs).await else {

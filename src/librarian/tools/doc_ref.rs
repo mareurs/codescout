@@ -16,7 +16,7 @@
 //! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
 //! (E4a-R8). Both share [`classify`], the validation half of the old resolver.
 
-use super::{LibrarianRecoverableError, ToolContext};
+use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::cite_text::{
     another_repository_refusal, chosen_rows_under, document_id_of, document_id_of_with_remedy,
@@ -461,10 +461,12 @@ fn read_by_hex(
     fresh: &Fresh,
     id: String,
 ) -> Result<ReadResolution> {
-    let not_held = |id: &str, instead: &str| {
-        refused(format!(
-            "the document with id `{id}` {HEX_NOT_IN_INDEX}: {instead}"
-        ))
+    let not_held = |id: &str, instead: &str, kind: RefusalKind| {
+        anyhow::Error::new(LibrarianRecoverableError {
+            message: format!("the document with id `{id}` {HEX_NOT_IN_INDEX}: {instead}"),
+            hint: None,
+            kind: Some(kind),
+        })
     };
     let stored = {
         let cat = ctx.catalog.lock();
@@ -488,7 +490,11 @@ fn read_by_hex(
                 }));
             }
         }
-        return Err(not_held(&id, &hex_not_held_where_instead()));
+        return Err(not_held(
+            &id,
+            &hex_not_held_where_instead(),
+            RefusalKind::HexNotHeld,
+        ));
     };
     // The row's path under this checkout, or, in a linked-worktree session, under the main
     // checkout (`in_main`): the remedy of a refusal differs between the two.
@@ -503,7 +509,11 @@ fn read_by_hex(
     // A row under neither root is another repository's or another worktree's: this checkout's
     // index does not hold it, and it is called in the checkout that does.
     let Some((rel_path, in_main)) = inside else {
-        return Err(not_held(&id, &hex_not_held_where_instead()));
+        return Err(not_held(
+            &id,
+            &hex_not_held_where_instead(),
+            RefusalKind::HexNotHeld,
+        ));
     };
     if query::document_at(&fresh.conn, &rel_path)?.is_none() {
         // A file of this checkout the index keeps no document for (outside the key space, a
@@ -514,7 +524,7 @@ fn read_by_hex(
             } else {
                 HEX_SKIPPED_WHERE_INSTEAD.to_string()
             };
-            return Err(not_held(&id, &instead));
+            return Err(not_held(&id, &instead, RefusalKind::HexNotInIndex));
         }
         // A file of the main checkout that this worktree has no document for may be held there, and
         // the call can be made there; a path of this checkout the index neither holds nor skips, or
@@ -524,12 +534,15 @@ fn read_by_hex(
                 std::fs::symlink_metadata(main.join(&rel_path))
                     .is_ok_and(|meta| meta.file_type().is_file())
             });
-        let instead = if main_has_the_file {
-            hex_not_held_where_instead()
+        let (instead, kind) = if main_has_the_file {
+            (hex_not_held_where_instead(), RefusalKind::HexNotHeld)
         } else {
-            HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string()
+            (
+                HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string(),
+                RefusalKind::HexNotInIndex,
+            )
         };
-        return Err(not_held(&id, &instead));
+        return Err(not_held(&id, &instead, kind));
     }
     Ok(ReadResolution::Checkout(ReadTarget {
         old_id: old_id_for(ctx, project, &rel_path)?,
@@ -617,13 +630,10 @@ fn refused(message: String) -> anyhow::Error {
 /// (an internal one) passes through unchanged.
 fn name_the_field(field: &str, e: anyhow::Error) -> anyhow::Error {
     match e.downcast::<LibrarianRecoverableError>() {
-        Ok(refusal) => {
-            let message = format!("`{field}`: {}", refusal.message);
-            match refusal.hint {
-                Some(hint) => LibrarianRecoverableError::with_hint(message, hint),
-                None => LibrarianRecoverableError::new(message),
-            }
-        }
+        Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
+            message: format!("`{field}`: {}", refusal.message),
+            ..refusal
+        }),
         Err(other) => other,
     }
 }

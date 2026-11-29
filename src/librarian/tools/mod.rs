@@ -46,6 +46,20 @@ pub(crate) const HIDDEN_STATUSES: &[&str] = &["archived", "superseded", "retired
 pub struct LibrarianRecoverableError {
     pub message: String,
     pub hint: Option<String>,
+    /// The class of a refusal that a caller must tell apart from its siblings, set by the code
+    /// that builds it. A caller matches this, never the words of `message`.
+    pub kind: Option<RefusalKind>,
+}
+
+/// The refusals of a hex id that a door recognises by class ([`LibrarianRecoverableError::kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The id names no document of this checkout's derived index, and the document may be held by
+    /// another checkout: the remedy is to repeat the call there (`doc_ref::hex_not_held_where_instead`).
+    HexNotHeld,
+    /// The id names no document of this checkout's derived index, and no other checkout is the
+    /// remedy (a file the index skips, or one it does not hold).
+    HexNotInIndex,
 }
 
 impl std::fmt::Display for LibrarianRecoverableError {
@@ -71,6 +85,7 @@ impl LibrarianRecoverableError {
         anyhow::Error::new(Self {
             message: msg.into(),
             hint: None,
+            kind: None,
         })
     }
 
@@ -78,7 +93,16 @@ impl LibrarianRecoverableError {
         anyhow::Error::new(Self {
             message: msg.into(),
             hint: Some(hint.into()),
+            kind: None,
         })
+    }
+
+    /// This refusal, classed as `kind`.
+    pub fn with_kind(self, kind: RefusalKind) -> Self {
+        Self {
+            kind: Some(kind),
+            ..self
+        }
     }
 }
 

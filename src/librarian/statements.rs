@@ -252,6 +252,7 @@ pub fn parse_validity(section_text: &str) -> Result<Option<Validity>, LibrarianR
                 hint: Some(format!(
                     "Use `dated YYYY-MM-DD`. The three forms are: {FORMS}"
                 )),
+                kind: None,
             });
         }
         return Ok(Some(Validity::Dated(d.to_string())));
@@ -274,6 +275,7 @@ pub fn parse_validity(section_text: &str) -> Result<Option<Validity>, LibrarianR
                         "Name the event that ends validity: `conditional — <event>`. A \
                          condition nobody named can only produce \"go re-read this\". {FORMS}"
                     )),
+                    kind: None,
                 });
             }
             return Ok(Some(Validity::Conditional {
@@ -285,6 +287,7 @@ pub fn parse_validity(section_text: &str) -> Result<Option<Validity>, LibrarianR
     Err(LibrarianRecoverableError {
         message: format!("`**Valid:** {rest}` is not a known class"),
         hint: Some(format!("The three forms are: {FORMS}")),
+        kind: None,
     })
 }
 

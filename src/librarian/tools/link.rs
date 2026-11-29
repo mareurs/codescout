@@ -93,6 +93,7 @@ pub(super) fn lower_error(
         Some(lower) => anyhow::Error::new(LibrarianRecoverableError {
             message: format!("{lead}: {}", without_path(&lower.message, path, label)),
             hint: lower.hint.as_deref().map(|h| without_path(h, path, label)),
+            kind: lower.kind,
         }),
         None => LibrarianRecoverableError::new(format!(
             "{lead}: {}",

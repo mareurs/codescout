@@ -1204,6 +1204,7 @@ pub(crate) fn write_field_to_file(
                 Ok(r) => anyhow::Error::new(LibrarianRecoverableError {
                     message: without_path(&r.message, abs_path, &shown),
                     hint: r.hint.map(|h| without_path(&h, abs_path, &shown)),
+                    kind: r.kind,
                 }),
                 Err(r) => anyhow::anyhow!(without_path(&format!("{r:#}"), abs_path, &shown)),
             },

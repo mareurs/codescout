@@ -421,6 +421,7 @@ pub(crate) fn with_sentence(e: anyhow::Error, sentence: &str) -> anyhow::Error {
         Some(lower) => anyhow::Error::new(LibrarianRecoverableError {
             message: format!("{}. {sentence}", lower.message.trim_end_matches('.')),
             hint: lower.hint.clone(),
+            kind: lower.kind,
         }),
         None => anyhow::anyhow!("{}. {sentence}", format!("{e:#}").trim_end_matches('.')),
     }

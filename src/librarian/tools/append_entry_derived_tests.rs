@@ -1338,3 +1338,37 @@ async fn a_write_with_no_project_is_refused() {
     assert!(msg.contains("no project is active"), "{msg}");
     assert_eq!(count(&ctx, "artifact"), 0);
 }
+
+/// The cite door recognises a refusal of a hex id the index does not hold by its kind, not its
+/// words: any hex kind is told to cite by path; a refusal of no kind keeps its own words and gets
+/// the cite-by-path hint.
+/// Mutation: ignore `kind` in the door and match nothing (the first assertion goes red).
+#[test]
+fn a_hex_cite_refusal_is_recognised_by_its_kind_not_its_text() {
+    use super::{LibrarianRecoverableError, RefusalKind};
+    let id = "0123456789abcdef";
+    for kind in [RefusalKind::HexNotHeld, RefusalKind::HexNotInIndex] {
+        let e = anyhow::Error::new(
+            LibrarianRecoverableError {
+                message: "other words".into(),
+                hint: None,
+                kind: None,
+            }
+            .with_kind(kind),
+        );
+        let msg = refusal(Err(super::append_entry_derived::cite_refusal(id, e)));
+        assert_cite_refusal(&msg, id);
+    }
+
+    let untyped = anyhow::Error::new(LibrarianRecoverableError {
+        message: "is not in this checkout's derived index".into(),
+        hint: None,
+        kind: None,
+    });
+    let msg = refusal(Err(super::append_entry_derived::cite_refusal(id, untyped)));
+    assert!(
+        msg.contains("is not in this checkout's derived index")
+            && !msg.contains("so it cannot be cited"),
+        "{msg}"
+    );
+}

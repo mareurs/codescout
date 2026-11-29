@@ -19,5 +19,6 @@ pub(super) fn params_write_refusal(doc: &str) -> LibrarianRecoverableError {
              skill), and record new entries in a box (codescout box <key> add)"
         ),
         hint: None,
+        kind: None,
     }
 }

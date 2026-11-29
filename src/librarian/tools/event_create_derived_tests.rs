@@ -543,7 +543,7 @@ async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
 /// fields the call only refers to: repeating the call elsewhere cannot make them resolve, so the
 /// refusal says the call cannot name them and gives no `workspace=` remedy; the call's own `id`
 /// keeps it.
-/// Mutation: make `write_target::is_the_calls_subject` true for every field.
+/// Mutation: make `write_target::FieldRole::Reference` fall to the subject's remedy.
 #[tokio::test]
 async fn a_field_that_is_not_the_subject_is_not_told_to_repeat_the_call_elsewhere() {
     let (_tmp, root) = opted_in(&[(NOTES, NOTES_TEXT), (PLAN, PLAN_TEXT)]);

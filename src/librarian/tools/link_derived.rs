@@ -38,7 +38,7 @@ use super::link::{
 };
 use super::old_row::{ensure_old_row, OldRowFacts};
 use super::update::write_field_to_file;
-use super::write_target::{name_answer, resolve_many, WriteTarget};
+use super::write_target::{name_answer, resolve_many, FieldRole, WriteTarget};
 use super::ToolContext;
 use crate::librarian::catalog::link_text::{is_superseding, label_for_rel};
 use crate::librarian::catalog::{events, links};
@@ -51,7 +51,10 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
     let (fresh, resolved) = resolve_many(
         ctx,
         project,
-        &[("src_id", &a.src_id), ("dst_id", &a.dst_id)],
+        &[
+            ("src_id", FieldRole::Subject, &a.src_id),
+            ("dst_id", FieldRole::Reference, &a.dst_id),
+        ],
     )
     .await?;
     let [src, dst]: [WriteTarget; 2] = resolved

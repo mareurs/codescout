@@ -44,7 +44,7 @@ use super::event_create::{
 };
 use super::old_row::{ensure_old_row, refresh_old_row_at, OldRowFacts};
 use super::update::{refuse_field_write, write_field_to_file};
-use super::write_target::{resolve_many, WriteTarget};
+use super::write_target::{resolve_many, FieldRole, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::dual_write::{without_path, TwinWhat, TwinWrite};
 use crate::librarian::catalog::event_text::{
@@ -62,9 +62,10 @@ const FIELD_WHAT: TwinWhat = TwinWhat {
     added: "frontmatter value",
 };
 
-/// A ref of the call, as typed, with the field that carries it.
+/// A ref of the call, as typed, with the field that carries it and the role it plays.
 struct Ref<'a> {
     field: String,
+    role: FieldRole,
     text: &'a str,
 }
 
@@ -77,17 +78,23 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
         .flatten();
     let mut refs = vec![Ref {
         field: "id".to_string(),
+        role: FieldRole::Subject,
         text: &a.artifact_id,
     }];
     refs.extend(mutates.iter().enumerate().map(|(i, text)| Ref {
         field: format!("event.also_mutates[{i}]"),
+        role: FieldRole::Reference,
         text,
     }));
     refs.extend(superseded.map(|text| Ref {
         field: "event.payload.target_artifact_id".to_string(),
+        role: FieldRole::Reference,
         text,
     }));
-    let pairs: Vec<(&str, &str)> = refs.iter().map(|r| (r.field.as_str(), r.text)).collect();
+    let pairs: Vec<(&str, FieldRole, &str)> = refs
+        .iter()
+        .map(|r| (r.field.as_str(), r.role, r.text))
+        .collect();
     let (fresh, resolved) = resolve_many(ctx, project, &pairs).await?;
     let mut resolved = resolved.into_iter();
     let target = resolved
@@ -441,6 +448,7 @@ pub(super) fn undone(
         Some(hint) => anyhow::Error::new(LibrarianRecoverableError {
             message: text,
             hint,
+            kind: None,
         }),
         None => anyhow::anyhow!(text),
     }

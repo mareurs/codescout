@@ -23,10 +23,10 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::doc_ref::{resolve_for_read, ReadResolution, HEX_NOT_IN_INDEX};
+use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::old_row::{ensure_old_row, refresh_old_row_if_present, OldRowFacts};
-use super::write_target::{resolve_many, WriteTarget};
-use super::{LibrarianRecoverableError, ToolContext};
+use super::write_target::{resolve_many, FieldRole, WriteTarget};
+use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
 use crate::librarian::catalog::augmentation::{self, PendingSection};
 use crate::librarian::catalog::cite_text::{grammar_form_of, with_cites};
 use crate::librarian::catalog::dual_write::{
@@ -71,7 +71,8 @@ pub(super) async fn call(
     project: &CurrentProject,
     req: Request<'_>,
 ) -> Result<Value> {
-    let (fresh, mut resolved) = resolve_many(ctx, project, &[("id", req.id)]).await?;
+    let (fresh, mut resolved) =
+        resolve_many(ctx, project, &[("id", FieldRole::Subject, req.id)]).await?;
     let target = resolved
         .pop()
         .ok_or_else(|| anyhow::anyhow!("internal: the resolver answered no ledger"))?;
@@ -130,6 +131,33 @@ const CITE_BY_PATH: &str = "Cite a document of this checkout by its repo-relativ
                             suffix of it is enough): a 16-hex id names a document only while \
                             this checkout's derived index holds it.";
 
+/// The refusal `e` of the 16-hex cite `raw` ([`cite_by_id`]): a refusal of a hex id the index does
+/// not hold (matched by its [`RefusalKind`], never by its words) says the id cannot be cited and
+/// gets [`CITE_BY_PATH`]; any other keeps its words and gets [`CITE_BY_PATH`] where it has no hint.
+pub(super) fn cite_refusal(raw: &str, e: anyhow::Error) -> anyhow::Error {
+    match e.downcast::<LibrarianRecoverableError>() {
+        Ok(refusal)
+            if matches!(
+                refusal.kind,
+                Some(RefusalKind::HexNotHeld | RefusalKind::HexNotInIndex)
+            ) =>
+        {
+            LibrarianRecoverableError::with_hint(
+                format!(
+                    "`cites`: the document with id `{raw}` is not a document of this \
+                     checkout's derived index, so it cannot be cited"
+                ),
+                CITE_BY_PATH,
+            )
+        }
+        Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
+            hint: refusal.hint.or_else(|| Some(CITE_BY_PATH.to_string())),
+            ..refusal
+        }),
+        Err(e) => e,
+    }
+}
+
 /// A 16-hex cite: the id of a document the index holds ([`resolve_for_read`]), stored as given. A
 /// refusal is led by `cites` and carries [`CITE_BY_PATH`] where it has no hint of its own: an id
 /// only the old catalog holds (R2: a row outside this checkout, or a file the index keeps out) and
@@ -140,24 +168,8 @@ fn cite_by_id(
     fresh: &Fresh,
     raw: &str,
 ) -> Result<DerivedCite> {
-    let resolution = resolve_for_read(ctx, project, fresh, "cites", raw).map_err(|e| {
-        match e.downcast::<LibrarianRecoverableError>() {
-            Ok(refusal) if refusal.message.contains(HEX_NOT_IN_INDEX) => {
-                LibrarianRecoverableError::with_hint(
-                    format!(
-                        "`cites`: the document with id `{raw}` is not a document of this \
-                         checkout's derived index, so it cannot be cited"
-                    ),
-                    CITE_BY_PATH,
-                )
-            }
-            Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
-                hint: refusal.hint.or_else(|| Some(CITE_BY_PATH.to_string())),
-                ..refusal
-            }),
-            Err(e) => e,
-        }
-    })?;
+    let resolution =
+        resolve_for_read(ctx, project, fresh, "cites", raw).map_err(|e| cite_refusal(raw, e))?;
     let ReadResolution::Checkout(target) = resolution;
     let Some(doc) = query::document_at(&fresh.conn, &target.rel_path)? else {
         anyhow::bail!(
@@ -304,6 +316,7 @@ fn read_ledger(ctx: &ToolContext, path: &std::path::Path, label: &str) -> Result
                 Ok(r) => anyhow::Error::new(LibrarianRecoverableError {
                     message: without_path(&r.message, path, label),
                     hint: r.hint.map(|h| without_path(&h, path, label)),
+                    kind: r.kind,
                 }),
                 Err(r) => anyhow::anyhow!(without_path(&format!("{r:#}"), path, label)),
             },
@@ -388,6 +401,7 @@ fn undone(twin: &TwinWrite, e: anyhow::Error) -> anyhow::Error {
         Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
             message: twin.undo(&WHAT, &refusal.message).to_string(),
             hint: refusal.hint,
+            kind: refusal.kind,
         }),
         Err(e) => twin.undo(&WHAT, format!("{e:#}")),
     }
