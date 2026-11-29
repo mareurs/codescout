@@ -499,6 +499,7 @@ async fn find_semantic_anchors(
         rerank: true,
         exclude_languages: vec!["markdown".to_string()],
         exclude_paths: Vec::new(),
+        path: None,
         archived: Default::default(),
     };
     let hits = client.search_code(project_id, query, opts).await?;

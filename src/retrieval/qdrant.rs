@@ -436,36 +436,8 @@ impl QdrantWrap {
             anyhow::bail!("{collection} has no file_path payload index to facet on");
         }
 
-        let chunks = self
-            .client
-            .count(
-                CountPointsBuilder::new(collection)
-                    .filter(filter.clone())
-                    .exact(true),
-            )
-            .await
-            .context("project_index_stats count")?
-            .result
-            .map(|r| r.count)
-            .unwrap_or(0);
-        if chunks == 0 {
-            return Ok((0, 0));
-        }
-
-        let files = self
-            .client
-            .facet(
-                FacetCountsBuilder::new(collection, "file_path")
-                    .filter(filter)
-                    .limit(chunks)
-                    .exact(true),
-            )
-            .await
-            .context("project_index_stats facet")?
-            .hits
-            .len();
-
-        Ok((chunks as usize, files))
+        let (chunks, files) = self.indexed_file_facets(collection, filter).await?;
+        Ok((chunks as usize, files.len()))
     }
 
     /// The enumerating path of [`Self::project_index_stats`]: scroll every chunk of the
@@ -598,13 +570,24 @@ impl QdrantWrap {
         disable_sparse: bool,
         exclude_languages: &[String],
         exclude_paths: &[String],
+        path: Option<&str>,
     ) -> Result<Vec<crate::retrieval::search::Hit>> {
-        let filter = build_query_filter(
+        let mut filter = build_query_filter(
             project_id,
             overlay_project_id,
             exclude_languages,
             exclude_paths,
         );
+
+        if let Some(path) = path {
+            let paths = self
+                .matching_indexed_paths(collection, project_id, overlay_project_id, path)
+                .await?;
+            if paths.is_empty() {
+                return Ok(Vec::new());
+            }
+            filter.must.push(Condition::matches("file_path", paths));
+        }
 
         let resp = if disable_sparse {
             // Pure dense ANN — no fusion, no sparse leg.
@@ -669,6 +652,77 @@ impl QdrantWrap {
             .collect();
 
         Ok(hits)
+    }
+
+    async fn matching_indexed_paths(
+        &self,
+        collection: &str,
+        project_id: &str,
+        overlay_project_id: Option<&str>,
+        path: &str,
+    ) -> Result<Vec<String>> {
+        use crate::retrieval::code_store::matches_path;
+        use qdrant_client::qdrant::facet_value::Variant;
+
+        // The keyword index supports exact values. Resolve the directory to the
+        // file paths actually present in the searched index, including the delta.
+        let scope = build_query_filter(project_id, overlay_project_id, &[], &[]);
+        let (_, facets) = match self.indexed_file_facets(collection, scope).await {
+            Ok(inventory) => inventory,
+            Err(err) => {
+                tracing::debug!(error = %err, "file_path facet unavailable; reading indexed chunk refs");
+                let mut paths = std::collections::BTreeSet::new();
+                for id in [Some(project_id), overlay_project_id].into_iter().flatten() {
+                    for entry in self.scroll_chunk_refs(collection, id).await? {
+                        if matches_path(path, &entry.file_path) {
+                            paths.insert(entry.file_path);
+                        }
+                    }
+                }
+                return Ok(paths.into_iter().collect());
+            }
+        };
+        Ok(facets
+            .into_iter()
+            .filter_map(|hit| match hit.value?.variant? {
+                Variant::StringValue(file) if matches_path(path, &file) => Some(file),
+                _ => None,
+            })
+            .collect())
+    }
+
+    async fn indexed_file_facets(
+        &self,
+        collection: &str,
+        filter: Filter,
+    ) -> Result<(u64, Vec<qdrant_client::qdrant::FacetHit>)> {
+        let count = self
+            .client
+            .count(
+                CountPointsBuilder::new(collection)
+                    .filter(filter.clone())
+                    .exact(true),
+            )
+            .await
+            .context("count chunks for file_path facet")?
+            .result
+            .map_or(0, |response| response.count);
+        if count == 0 {
+            return Ok((0, Vec::new()));
+        }
+        // Each chunk contributes at most one distinct file_path.
+        let files = self
+            .client
+            .facet(
+                FacetCountsBuilder::new(collection, "file_path")
+                    .filter(filter)
+                    .limit(count)
+                    .exact(true),
+            )
+            .await
+            .context("enumerate indexed file paths")?
+            .hits;
+        Ok((count, files))
     }
 
     pub async fn delete_points(&self, collection: &str, ids: &[String]) -> Result<()> {
@@ -1042,6 +1096,7 @@ mod tests {
                 true,
                 &[],
                 &["src/drop.rs".to_string()],
+                None,
             )
             .await
             .expect("query");
@@ -1381,6 +1436,7 @@ mod tests {
                 false,
                 &[],
                 &["src/drop.rs".to_string()],
+                None,
             )
             .await
             .expect("query");
@@ -1399,6 +1455,87 @@ mod tests {
 
         // Cleanup.
         wrap.client.delete_collection(coll).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn qdrant_hybrid_query_path_filter_restricts_both_overlay_legs() {
+        use crate::retrieval::code_store::CodeVectorStore;
+        use crate::retrieval::embedder::{EmbedOutput, SparseVector};
+        use crate::retrieval::payload::CodePayload;
+
+        let wrap = QdrantWrap::connect("http://localhost:6334").await.unwrap();
+        let coll = format!("test_hybrid_path_filter_{}", uuid::Uuid::new_v4());
+        wrap.ensure_collection(&coll, 2).await.unwrap();
+        let changed = "buddy/changed.rs";
+        let make = |scope: &str, file: &str, dense, weight| {
+            (
+                CodePayload {
+                    project_id: scope.into(),
+                    file_path: file.into(),
+                    language: "rust".into(),
+                    start_line: 1,
+                    end_line: 2,
+                    ast_header: String::new(),
+                    content: format!("{scope}:{file}"),
+                    content_hash: "h".into(),
+                    last_indexed_commit: String::new(),
+                    chunk_id: format!("{scope}:{file}"),
+                },
+                EmbedOutput {
+                    dense,
+                    sparse: SparseVector {
+                        indices: vec![1],
+                        values: vec![weight],
+                    },
+                },
+            )
+        };
+        wrap.upsert_chunks(
+            &coll,
+            &[
+                make("main", "buddy-old/outside.rs", vec![1.0, 0.0], 9.0),
+                make("main", changed, vec![1.0, 0.0], 8.0),
+                make("delta", "other/overflow.rs", vec![1.0, 0.0], 7.0),
+                make("delta", changed, vec![0.0, 1.0], 1.0),
+            ],
+        )
+        .await
+        .unwrap();
+
+        let sparse = SparseVector {
+            indices: vec![1],
+            values: vec![1.0],
+        };
+        let mut runs = Vec::new();
+        for (dense_only, limit) in [(true, 1), (false, 1), (false, 8)] {
+            runs.push(
+                wrap.query_overlay(
+                    &coll,
+                    "main",
+                    "delta",
+                    &[1.0, 0.0],
+                    &sparse,
+                    limit,
+                    1.0,
+                    dense_only,
+                    &[],
+                    &[changed.to_string()],
+                    Some("buddy"),
+                )
+                .await,
+            );
+        }
+        wrap.client.delete_collection(&coll).await.unwrap();
+        for run in runs {
+            let hits = run.unwrap();
+            assert_eq!(
+                hits.iter()
+                    .map(|hit| hit.chunk_id.as_str())
+                    .collect::<Vec<_>>(),
+                [format!("delta:{changed}")]
+            );
+        }
     }
 
     /// C1, end to end against a live Qdrant: the worktree delta must earn its
@@ -1517,6 +1654,7 @@ mod tests {
                 false,
                 &[],
                 &excl,
+                None,
             )
             .await
             .expect("main query");
@@ -1532,6 +1670,7 @@ mod tests {
                 false,
                 &[],
                 &[],
+                None,
             )
             .await
             .expect("delta query");
@@ -1585,6 +1724,7 @@ mod tests {
                 false,
                 &[],
                 &excl,
+                None,
             )
             .await
             .expect("union query");

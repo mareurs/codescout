@@ -19,6 +19,15 @@ use crate::retrieval::search::Hit;
 use anyhow::Result;
 use async_trait::async_trait;
 
+/// Match an index-relative file or descendants at a component boundary.
+#[cfg(any(feature = "server-stack", test))]
+pub(crate) fn matches_path(scope: &str, file_path: &str) -> bool {
+    file_path == scope
+        || file_path
+            .strip_prefix(scope)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
 /// Operations the code-search index + query paths perform against a vector store.
 ///
 /// `collection` names the logical index (e.g. `code_chunks`); the Qdrant impl maps
@@ -65,6 +74,7 @@ pub trait CodeVectorStore: Send + Sync {
         disable_sparse: bool,
         exclude_languages: &[String],
         exclude_paths: &[String],
+        path: Option<&str>,
     ) -> Result<Vec<Hit>>;
 
     /// Query `project_id` **and** `overlay_project_id` as ONE ranking, with
@@ -119,6 +129,7 @@ pub trait CodeVectorStore: Send + Sync {
         disable_sparse: bool,
         exclude_languages: &[String],
         exclude_paths: &[String],
+        path: Option<&str>,
     ) -> Result<Vec<Hit>> {
         let primary = self
             .query(
@@ -131,6 +142,7 @@ pub trait CodeVectorStore: Send + Sync {
                 disable_sparse,
                 exclude_languages,
                 exclude_paths,
+                path,
             )
             .await?;
         // The overlay excludes nothing: it holds exactly the paths main was
@@ -146,6 +158,7 @@ pub trait CodeVectorStore: Send + Sync {
                 disable_sparse,
                 exclude_languages,
                 &[],
+                path,
             )
             .await?;
         Ok(crate::retrieval::search::merge_hits(
@@ -340,6 +353,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
         disable_sparse: bool,
         exclude_languages: &[String],
         exclude_paths: &[String],
+        path: Option<&str>,
     ) -> Result<Vec<Hit>> {
         self.hybrid_query(
             collection,
@@ -352,6 +366,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
             disable_sparse,
             exclude_languages,
             exclude_paths,
+            path,
         )
         .await
     }
@@ -379,6 +394,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
         disable_sparse: bool,
         exclude_languages: &[String],
         exclude_paths: &[String],
+        path: Option<&str>,
     ) -> Result<Vec<Hit>> {
         self.hybrid_query(
             collection,
@@ -391,6 +407,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
             disable_sparse,
             exclude_languages,
             exclude_paths,
+            path,
         )
         .await
     }
@@ -590,6 +607,7 @@ mod tests {
             _disable_sparse: bool,
             exclude_languages: &[String],
             exclude_paths: &[String],
+            path: Option<&str>,
         ) -> Result<Vec<Hit>> {
             let mut scored: Vec<(f32, CodePayload)> = self
                 .chunks
@@ -598,6 +616,7 @@ mod tests {
                 .filter(|(p, _)| p.project_id == project_id)
                 .filter(|(p, _)| !exclude_languages.contains(&p.language))
                 .filter(|(p, _)| !exclude_paths.contains(&p.file_path))
+                .filter(|(p, _)| path.is_none_or(|scope| matches_path(scope, &p.file_path)))
                 .map(|(p, v)| (cosine(dense, v), p.clone()))
                 .collect();
             scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -720,6 +739,7 @@ mod tests {
                 true,
                 &[],
                 &[],
+                None,
             )
             .await
             .unwrap();
@@ -875,6 +895,7 @@ mod tests {
                 true,
                 &["markdown".to_string()],
                 &[],
+                None,
             )
             .await
             .unwrap();
@@ -920,6 +941,7 @@ mod tests {
                 true,
                 &[],
                 &["src/drop.rs".to_string()],
+                None,
             )
             .await
             .unwrap();
@@ -994,6 +1016,7 @@ mod tests {
                 true,
                 &[],
                 &["src/dirty.rs".to_string()],
+                None,
             )
             .await
             .unwrap();

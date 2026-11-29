@@ -48,6 +48,7 @@ ranked chunks with file path and line range.
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `query` | string | yes | — | Natural language description or code snippet to search for |
+| `path` | string | no | — | Exact file or directory relative to the selected index root, such as `buddy/`. Applied before ranking and paging. |
 | `limit` | integer | no | `10` | Maximum number of results to return |
 | `offset` | integer | no | `0` | Skip this many results (for pagination) |
 | `scope` | string | no | `"project"` | `"project"`, `"libraries"` for all libraries, `"lib:<name>"` for one, `"all"` for everything |

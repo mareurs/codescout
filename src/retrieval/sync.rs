@@ -1639,6 +1639,7 @@ mod tests {
             _disable_sparse: bool,
             _excl: &[String],
             _paths: &[String],
+            _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
             Ok(vec![])
         }
@@ -3201,6 +3202,7 @@ mod tests {
             _disable_sparse: bool,
             _excl: &[String],
             _paths: &[String],
+            _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
             Ok(vec![])
         }
@@ -3327,6 +3329,7 @@ mod tests {
             _disable_sparse: bool,
             _excl: &[String],
             _paths: &[String],
+            _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
             Ok(vec![])
         }
@@ -3887,6 +3890,7 @@ mod tests {
             rerank: false,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
+            path: None,
             archived: Default::default(),
         };
         let found = client

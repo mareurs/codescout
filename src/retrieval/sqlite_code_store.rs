@@ -40,6 +40,62 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Score only eligible rows. The ordinary vec0 KNN has a global k ceiling,
+/// which can return zero for a small path even if that path contains matches.
+fn query_within_path(
+    conn: &Connection,
+    project_id: &str,
+    dense: &[f32],
+    limit: usize,
+    exclude_languages: &[String],
+    exclude_paths: &[String],
+    path: &str,
+) -> Result<Vec<Hit>> {
+    // '0' follows '/' in ASCII, so this range is precisely the "path/" prefix.
+    // Two disjoint index lookups let SQLite use file_path in both index scans.
+    let descendant_start = format!("{path}/");
+    let descendant_end = format!("{path}0");
+    let mut stmt = conn.prepare(
+        "WITH scoped AS (
+             SELECT * FROM code_chunk WHERE project_id = ?2 AND file_path = ?3
+             UNION ALL
+             SELECT * FROM code_chunk
+             WHERE project_id = ?2 AND file_path >= ?4 AND file_path < ?5
+         )
+         SELECT vec_distance_L2(v.embedding, vec_f32(?1)) AS distance,
+                c.chunk_id, c.file_path, c.start_line, c.end_line, c.content
+         FROM scoped c CROSS JOIN code_vec v ON v.chunk_id = c.chunk_id
+         WHERE c.language NOT IN (SELECT value FROM json_each(?6))
+           AND c.file_path NOT IN (SELECT value FROM json_each(?7))
+         ORDER BY distance, c.chunk_id LIMIT ?8",
+    )?;
+    let rows = stmt.query_map(
+        rusqlite::params![
+            dense_blob(dense),
+            project_id,
+            path,
+            descendant_start,
+            descendant_end,
+            serde_json::to_string(exclude_languages)?,
+            serde_json::to_string(exclude_paths)?,
+            limit as i64,
+        ],
+        |row| {
+            let distance: f32 = row.get(0)?;
+            Ok(Hit {
+                chunk_id: row.get(1)?,
+                file_path: row.get(2)?,
+                start_line: row.get(3)?,
+                end_line: row.get(4)?,
+                content: row.get(5)?,
+                score: 1.0 / (1.0 + distance),
+                rerank_score: None,
+            })
+        },
+    )?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 pub struct SqliteVecCodeStore {
     dir: PathBuf,
     /// One cached connection per project id. `vec0` connections are `!Sync`, so
@@ -75,7 +131,8 @@ impl SqliteVecCodeStore {
                  content      TEXT NOT NULL,
                  content_hash TEXT NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS idx_code_chunk_project ON code_chunk(project_id);",
+             CREATE INDEX IF NOT EXISTS idx_code_chunk_project ON code_chunk(project_id);
+             CREATE INDEX IF NOT EXISTS idx_code_chunk_path ON code_chunk(project_id, file_path);",
         )
     }
 
@@ -256,6 +313,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
         _disable_sparse: bool,
         exclude_languages: &[String],
         exclude_paths: &[String],
+        path: Option<&str>,
     ) -> Result<Vec<Hit>> {
         let conn = self.conn_for(project_id)?;
         let conn = conn.lock();
@@ -269,6 +327,17 @@ impl CodeVectorStore for SqliteVecCodeStore {
             .unwrap_or(false);
         if !has_vec {
             return Ok(Vec::new());
+        }
+        if let Some(path) = path {
+            return query_within_path(
+                &conn,
+                project_id,
+                dense,
+                limit,
+                exclude_languages,
+                exclude_paths,
+                path,
+            );
         }
         // KNN on the dense leg, then hydrate payload + filter language/path in Rust.
         // `language` and `file_path` live in the JOINed code_chunk, not the vec0
@@ -537,6 +606,7 @@ mod tests {
                 true,
                 &[],
                 &[],
+                None,
             )
             .await
             .unwrap();
@@ -653,6 +723,7 @@ mod tests {
                 true,
                 &[],
                 &[],
+                None,
             )
             .await
             .unwrap();
@@ -708,6 +779,7 @@ mod tests {
                 true,
                 &["markdown".to_string()],
                 &[],
+                None,
             )
             .await
             .unwrap();
@@ -759,6 +831,7 @@ mod tests {
                 true,
                 &[],
                 &["b.rs".to_string()],
+                None,
             )
             .await
             .unwrap();
@@ -821,6 +894,7 @@ mod tests {
                 true,
                 &[],
                 &["near.rs".to_string()],
+                None,
             )
             .await
             .unwrap();
@@ -876,6 +950,7 @@ mod tests {
                 true,
                 &[],
                 &excluded,
+                None,
             )
             .await
             .unwrap();
@@ -920,10 +995,49 @@ mod tests {
                 true,
                 &[],
                 &excluded,
+                None,
             )
             .await
             .expect("a k above the vec0 ceiling must never reach sqlite-vec");
         assert!(hits.is_empty(), "every chunk is excluded: {hits:?}");
+    }
+
+    #[tokio::test]
+    async fn scoped_search_reaches_a_chunk_past_the_global_vec0_ceiling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+        let mut chunks: Vec<_> = (0..=VEC0_K_MAX)
+            .map(|i| {
+                let file = format!("buddy-old/{i}.rs");
+                (
+                    payload(&file, "proj", &file, "rust", "h"),
+                    embed(vec![1.0, 0.0]),
+                )
+            })
+            .collect();
+        chunks.push((
+            payload("inside", "proj", "buddy/inside.rs", "rust", "h"),
+            embed(vec![0.0, 1.0]),
+        ));
+        store.upsert_chunks("c", &chunks).await.unwrap();
+
+        let hits = store
+            .query(
+                "c",
+                "proj",
+                &[1.0, 0.0],
+                &empty_sparse(),
+                1,
+                3.0,
+                true,
+                &[],
+                &[],
+                Some("buddy"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file_path, "buddy/inside.rs");
     }
 
     #[tokio::test]
@@ -988,6 +1102,7 @@ mod tests {
                 true,
                 &[],
                 &[],
+                None,
             )
             .await
             .unwrap();

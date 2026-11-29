@@ -224,6 +224,82 @@ fn files(out: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn path_filter_ranks_within_the_directory_before_paging() {
+    let fx = linked_worktree_with_main_index();
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    for i in 0..8 {
+        seed(&store, &format!("buddy-old/outside{i}.rs"), "rust").await;
+    }
+    let inside = "buddy/scripts/inside.rs";
+    let second = "buddy/scripts/second.rs";
+    seed_with(&store, inside, "rust", vec![0.0, 1.0, 0.0]).await;
+    seed_with(&store, second, "rust", vec![-1.0, 0.0, 0.0]).await;
+
+    let page = run(
+        &fx,
+        &fx.main,
+        json!({ "path": "./buddy/", "limit": 1 }),
+        Index::Normal,
+    )
+    .await;
+    assert_eq!(files(&page), [inside], "{page}");
+    let page_two = run(
+        &fx,
+        &fx.main,
+        json!({ "path": "buddy", "limit": 1, "offset": 1 }),
+        Index::Normal,
+    )
+    .await;
+    assert_eq!(files(&page_two), [second], "{page_two}");
+
+    let exact = run(&fx, &fx.main, json!({ "path": second }), Index::Normal).await;
+    assert_eq!(files(&exact), [second], "{exact}");
+}
+
+#[tokio::test]
+async fn path_filter_names_the_scope_on_an_empty_first_page() {
+    let fx = linked_worktree_with_main_index();
+    std::fs::create_dir(fx.main.join("unindexed")).unwrap();
+
+    let page = run(
+        &fx,
+        &fx.main,
+        json!({ "path": "unindexed/" }),
+        Index::Normal,
+    )
+    .await;
+    assert!(files(&page).is_empty(), "{page}");
+    assert!(
+        page["hint"].as_str().unwrap_or("").contains("unindexed"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn path_filter_composes_with_worktree_and_doc_filters() {
+    let fx = linked_worktree_with_main_index();
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    seed(&store, "src/readme.md", "markdown").await;
+    let docs = search(&fx, json!({ "path": "docs/", "archived": "only" })).await;
+    assert_eq!(files(&docs), [ARCHIVED], "{docs}");
+    let code = search(&fx, json!({ "path": "src/", "include_docs": false })).await;
+    assert_eq!(files(&code), [LIVE], "{code}");
+    let modified = search(&fx, json!({ "path": CHANGED })).await;
+    assert!(files(&modified).is_empty(), "{modified}");
+}
+
+#[tokio::test]
+async fn path_filter_rejects_non_relative_paths() {
+    let fx = linked_worktree_with_main_index();
+    let ctx = ctx_for(&fx.main).await;
+
+    for path in ["../buddy", "/home/buddy", "C:\\buddy"] {
+        let result = prepare(&json!({ "query": "cleanup", "path": path }), &ctx).await;
+        assert!(result.is_err(), "accepted {path:?}");
+    }
+}
+
+#[tokio::test]
 async fn includes_live_trackers_by_default_and_can_search_only_code() {
     let fx = linked_worktree_with_main_index();
     let store = SqliteVecCodeStore::at(fx.store_dir.clone());

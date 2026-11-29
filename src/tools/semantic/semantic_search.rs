@@ -735,6 +735,7 @@ impl Tool for SemanticSearch {
             "required": ["query"],
             "properties": {
                 "query": { "type": "string", "description": "Natural language or code snippet to search for" },
+                "path": { "type": "string", "description": "Search only this file or directory, relative to the selected index root (e.g. src/)." },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
                 "scope": {
@@ -777,10 +778,50 @@ pub(super) struct Prepared {
     limit_note: Option<String>,
     offset: usize,
     archived: ArchiveMode,
+    path: Option<String>,
     library_id: Option<String>,
     project_id: String,
     root: Option<std::path::PathBuf>,
     backend: crate::retrieval::code_store::VectorBackend,
+}
+
+fn resolve_path(input: &Value) -> anyhow::Result<Option<String>> {
+    let Some(value) = input.get("path") else {
+        return Ok(None);
+    };
+    let invalid = || {
+        crate::tools::RecoverableError::with_hint(
+            "Invalid path filter",
+            "Set path to a file or directory relative to the search index root, for example \"src/\".",
+        )
+    };
+    let path = value.as_str().ok_or_else(invalid)?.replace('\\', "/");
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    if path.trim().is_empty()
+        || path.starts_with('/')
+        || path.contains('\0')
+        || parts.contains(&"..")
+        || parts.first().is_some_and(
+            |part| matches!(part.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()),
+        )
+    {
+        return Err(invalid().into());
+    }
+    Ok((!parts.is_empty()).then(|| parts.join("/")))
+}
+
+fn apply_empty_path_hint(out: &mut Value, path: Option<&str>, offset: usize) {
+    let Some(path) = path else {
+        return;
+    };
+    if offset == 0 && out.get("hint").is_none() && out["total"] == 0 {
+        out["hint"] = json!(format!(
+            "No indexed chunks matched path {path:?} with the current filters."
+        ));
+    }
 }
 
 fn resolve_archive_mode(input: &Value) -> anyhow::Result<ArchiveMode> {
@@ -812,6 +853,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
     let (limit, limit_note) = super::limit::resolve_limit(input)?;
     let offset = super::offset::resolve_offset(input, limit)?;
     let archived = resolve_archive_mode(input)?;
+    let path = resolve_path(input)?;
 
     // Phase 7 (narrow): stack is the only retrieval backend for code search.
     // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
@@ -908,6 +950,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
         limit_note,
         offset,
         archived,
+        path,
         library_id,
         project_id,
         root,
@@ -928,6 +971,7 @@ pub(super) async fn execute(
         limit_note,
         offset,
         archived,
+        path,
         library_id,
         project_id,
         root,
@@ -948,6 +992,7 @@ pub(super) async fn execute(
             vec!["markdown".to_string()]
         },
         exclude_paths: Vec::new(),
+        path: path.clone(),
         archived,
     };
     if let Some(p) = ctx.progress.as_ref() {
@@ -1075,6 +1120,7 @@ pub(super) async fn execute(
                     }
                     apply_approximate_note(&mut out, &plan);
                     apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
+                    apply_empty_path_hint(&mut out, path.as_deref(), offset);
                     if let Some(note) = index_skip_note(root.as_deref()) {
                         out["index_degraded_note"] = serde_json::json!(note);
                     }
@@ -1176,6 +1222,7 @@ pub(super) async fn execute(
             }
             apply_worktree_plan_notes(&mut out, &plan);
             apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
+            apply_empty_path_hint(&mut out, path.as_deref(), offset);
             if let Some(note) = index_skip_note(root.as_deref()) {
                 out["index_degraded_note"] = serde_json::json!(note);
             }
@@ -1263,6 +1310,7 @@ pub(super) async fn execute(
         out["limit_note"] = serde_json::json!(note);
     }
     apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
+    apply_empty_path_hint(&mut out, path.as_deref(), offset);
     Ok(out)
 }
 
@@ -2219,6 +2267,7 @@ mod classify_search_error_tests {
                 true,
                 &[],
                 &[],
+                None,
             )
             .await
             .expect_err("a 5-wide query against a 3-wide index must fail")
@@ -2398,6 +2447,7 @@ mod worktree_search_tests {
             rerank: false,
             exclude_languages: vec!["markdown".to_string()],
             exclude_paths: Vec::new(),
+            path: None,
             archived: ArchiveMode::Exclude,
         };
         let plan = ApproximateMainPlan {

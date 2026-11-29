@@ -50,6 +50,8 @@ pub struct SearchOpts {
     /// the lite store). Set by worktree search to paths the worktree changed;
     /// empty = no filter.
     pub exclude_paths: Vec<String>,
+    /// Exact file or directory relative to the index root.
+    pub path: Option<String>,
     /// Which archived paths may contribute to this page.
     pub archived: ArchiveMode,
 }
@@ -62,6 +64,7 @@ impl SearchOpts {
             rerank: true,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
+            path: None,
             archived: ArchiveMode::Exclude,
         }
     }
@@ -75,6 +78,7 @@ impl Default for SearchOpts {
             rerank: true,
             exclude_languages: Vec::new(),
             exclude_paths: Vec::new(),
+            path: None,
             archived: ArchiveMode::Exclude,
         }
     }
@@ -210,6 +214,7 @@ impl RetrievalClient {
                             self.config.disable_sparse,
                             &opts.exclude_languages,
                             &opts.exclude_paths,
+                            opts.path.as_deref(),
                         )
                         .await?
                 }
@@ -225,6 +230,7 @@ impl RetrievalClient {
                             self.config.disable_sparse,
                             &opts.exclude_languages,
                             &opts.exclude_paths,
+                            opts.path.as_deref(),
                         )
                         .await?
                 }
@@ -545,6 +551,7 @@ pub(crate) mod dim_guard_tests {
             _disable_sparse: bool,
             _excl: &[String],
             _paths: &[String],
+            _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
             self.queried.store(true, Ordering::SeqCst);
             Ok(vec![])
@@ -925,6 +932,7 @@ mod archived_filter_tests {
             _disable_sparse: bool,
             _excl: &[String],
             _paths: &[String],
+            _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
             Ok(self.answer(limit))
         }
@@ -941,6 +949,7 @@ mod archived_filter_tests {
             _disable_sparse: bool,
             _excl: &[String],
             _paths: &[String],
+            _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
             Ok(self.answer(limit))
         }
