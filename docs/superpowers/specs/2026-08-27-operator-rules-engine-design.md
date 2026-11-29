@@ -10,6 +10,12 @@ tags:
 - claude-md
 - injection
 - engine-5
+anchors:
+- src/operator_rules/mod.rs#compile sha256:4fefa7e41279f58a52f6d41462398db8803be87ea488879f74b238a52ad310ec
+- src/operator_rules/mod.rs#check sha256:04d0648b8b182ce2630d335291e76ed534ebf007dc96260f561bd2f08d408ed3
+- src/operator_rules/budget.rs#check_budget sha256:41c9714c222c88768aa3a9bfe691a3d6ebe3d3730bcfae43a4d63678e8261eb4
+- src/operator_rules/route.rs#route_in sha256:397e83a49ccad727310da5d39cde521cefb5db82824df9eec6cfc6d460b57c7f
+- src/engines/emitters.rs#emit_operator_rules sha256:ad1435547a4d50d04c35fdcb6864635dd327a20af0c73c250a4bedffd006c90a
 ---
 
 > **Engine 5 of a six-engine programme.** The programme is described in § *Where this
