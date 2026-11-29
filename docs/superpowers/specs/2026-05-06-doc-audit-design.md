@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Doc Audit Design — 2026-05-06
 
 Comprehensive audit and update of all internal and external codescout documentation.
