@@ -6,9 +6,10 @@ created: 2026-11-29
 entry_kind: idea
 log:
 - '2026-11-29 open created codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
+- '2026-11-29 edited:when codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
 source: 'operator, 2026-11-29: an orchestrator that watches all sessions'
 status_since: 2026-11-29
-when: later
+when: next
 ---
 
 **Valid:** dated 2026-11-29
