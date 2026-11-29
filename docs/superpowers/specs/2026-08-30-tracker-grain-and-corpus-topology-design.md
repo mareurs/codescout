@@ -11,6 +11,11 @@ tags:
 - token-budget
 - trackers
 topic: librarian
+anchors:
+- src/librarian/tools/link_scan/extract.rs#entry_sections sha256:f54c48c1f89e53d03c49802ca5074124cc4fc19bcb222f12b7537f8550ecce9a
+- src/librarian/tools/link_scan/mod.rs#call sha256:c8915c4a15755a516c29254df360123bee10f17204920829e991e3f5a6c60ea9
+- src/librarian/tools/legibility_scan/mod.rs#call sha256:b4cd5b9952e05aab90a0cfd85d071c9af6c86cc5fddb9c5a1401c5601e6b380f
+- src/prompts/guide_index.rs#parse_declarations sha256:d116bbc6455ca049b53f6553441616e69e15bfe347e555dbfe12f4b2e8c97df2
 ---
 
 ## Summary
