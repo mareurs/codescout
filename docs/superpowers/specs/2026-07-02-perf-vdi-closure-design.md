@@ -1,3 +1,9 @@
+---
+anchors:
+- src/tools/config/mod.rs#check_has_index_cached sha256:d0193727ccf6d4d738a3f86736c75f4e86fe8b3ecbe55fb996dd0c4a62dd3544
+- src/lsp/mod.rs#client_within_budget sha256:9021e3cafa893a3b2869eff6dba3a5d430ad65fbdcf429685c4eae8c5f7932d1
+---
+
 # Design — Perf Sprint + VDI Closure
 
 **Date:** 2026-07-02 · **Status:** approved · **Owner:** marius
