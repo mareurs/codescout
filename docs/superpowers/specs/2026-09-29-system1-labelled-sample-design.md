@@ -7,6 +7,11 @@ tags:
 - system1
 - measurement
 - labelling
+anchors:
+- scripts/measure/sampler.py#classify sha256:e4ef32e06056ac305d23cff525100f5e1d6832e12910c7e222255fbf8fcbe966
+- scripts/measure/sampler.py#frame sha256:ca24762eaa01f2cd7bda3c6bbcdaa9ec35a391f235be9f71d02d3c66636451b5
+- scripts/measure/sampler.py#draw sha256:a1022b9a364d00617d82b91cf759a0d107b7e2749e1ed4a48cfbbad740e4d21c
+- scripts/measure/transcripts.py#exclusions sha256:aa6dec8a6adec0542dafbb823cb4caa2f8d29b6bf0c9e5bf47d0b4ccc2f5c49f
 ---
 
 # System 1 labelled sample — design
