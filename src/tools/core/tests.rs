@@ -4553,6 +4553,68 @@ async fn a_write_outside_the_two_folders_teaches_nothing() {
     );
 }
 
+/// A repository with `.git`, the member `crates/member` (file `src/a.rs`) and the spec
+/// `docs/superpowers/specs/s.md` at the repository root; the spec anchors `crates/member/src/a.rs`
+/// when `anchored`. Returns the repository and a context pinned to the member.
+async fn member_project(anchored: bool) -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+    let repo_tmp = tempfile::tempdir().unwrap();
+    let repo = repo_tmp.path().canonicalize().unwrap();
+    let member = repo.join("crates/member");
+    std::fs::create_dir_all(member.join(".codescout")).unwrap();
+    std::fs::create_dir_all(member.join("src")).unwrap();
+    std::fs::write(member.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    // The repository's boxes: the engine finds the repository by its `docs/boxes`.
+    write_anchored_box(&repo, &[]);
+    let anchors = if anchored {
+        format!(
+            "anchors:\n- crates/member/src/a.rs#a sha256:{}\n",
+            "c".repeat(64)
+        )
+    } else {
+        String::new()
+    };
+    let spec = repo.join("docs/superpowers/specs/s.md");
+    std::fs::create_dir_all(spec.parent().unwrap()).unwrap();
+    std::fs::write(
+        spec,
+        format!("---\nstatus: draft\ntitle: Lifetimes\n{anchors}---\n# Spec\n"),
+    )
+    .unwrap();
+    let (_tmp, _root, mut ctx) = anchored_project().await;
+    ctx.workspace_override = Some(member);
+    (repo_tmp, repo, ctx)
+}
+
+#[tokio::test]
+async fn a_call_pinned_to_a_workspace_member_pushes_the_specs_of_the_repository() {
+    let (_repo_tmp, _repo, ctx) = member_project(true).await;
+    let text = path_call(&PathTool::new(0), &ctx, "src/a.rs")
+        .await
+        .unwrap();
+    assert!(
+        text.contains("documents that rest on crates/member/src/a.rs"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- docs/superpowers/specs/s.md: Lifetimes"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_write_pinned_to_a_workspace_member_teaches_a_spec_of_the_repository() {
+    let (_repo_tmp, repo, ctx) = member_project(false).await;
+    let doc = repo.join("docs/superpowers/specs/s.md");
+    let text = teach_call(&DocWriteTool { mode: 0 }, &ctx, doc.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        text.contains(&teach_line("docs/superpowers/specs/s.md")),
+        "{text}"
+    );
+}
+
 /// The path rule on its own, so each clause has a test that reds when it goes.
 #[test]
 fn the_anchored_path_rule_normalises_or_skips() {
