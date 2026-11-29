@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use super::document::{in_scope, read_doc_anchors};
+use super::hash_text;
 use crate::librarian::lifecycle::timeline::load::WorktreeHasher;
 use crate::librarian::lifecycle::timeline::{anchor_list_reasons, Reason};
 
@@ -18,6 +19,10 @@ pub struct DocDrift {
     pub total: usize,
     /// Only [`Reason::AnchorChanged`] and [`Reason::AnchorGone`], in anchor order.
     pub reasons: Vec<Reason>,
+    /// An opaque name of this state of drift: it differs when a target is changed in one state and
+    /// gone in another, and when an anchor was written again with another stored hash. A reader
+    /// that was shown one state must be shown the next.
+    pub state: String,
 }
 
 /// The drift of the spec or plan at `rel_path` (relative to `root`, `/`-separated). `None` unless
@@ -36,17 +41,39 @@ pub fn doc_drift(root: &Path, rel_path: &str) -> Option<DocDrift> {
     }
     let hasher = WorktreeHasher::new(root);
     let reasons = anchor_list_reasons(&doc.anchors, &|t| hasher.hash(t));
-    (!reasons.is_empty()).then(|| DocDrift {
+    if reasons.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<String> = reasons
+        .iter()
+        .map(|r| {
+            let (kind, target) = match r {
+                Reason::AnchorChanged { target } => ("changed", target),
+                Reason::AnchorGone { target, .. } => ("gone", target),
+                _ => ("other", &String::new()),
+            };
+            let stored = doc
+                .anchors
+                .iter()
+                .find(|a| a.target.to_string() == *target)
+                .map_or("", |a| a.hash.as_str());
+            format!("{kind} {target} {stored}")
+        })
+        .collect();
+    lines.sort_unstable();
+    let state = hash_text(&lines.join("\n"))[..16].to_string();
+    Some(DocDrift {
         doc: rel_path.to_string(),
         total: doc.anchors.len(),
         reasons,
+        state,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
+    use crate::librarian::lifecycle::anchor::{parse_target, target_text};
 
     const A_RS: &str = "fn f() { 1 }\nfn g() { 2 }\n";
     const SPEC: &str = "docs/superpowers/specs/s.md";
@@ -154,6 +181,38 @@ mod tests {
     fn a_spec_with_no_anchors_has_no_drift() {
         let dir = repo(SPEC, "draft", &[]);
         assert!(doc_drift(dir.path(), SPEC).is_none());
+    }
+
+    #[test]
+    fn the_state_tells_a_changed_target_from_a_gone_one_and_one_stored_hash_from_another() {
+        let drifted = A_RS.replace("{ 1 }", "{ 100 }");
+        // Changed, as written.
+        let dir = repo(SPEC, "draft", &two_anchors());
+        write(dir.path(), "src/a.rs", &drifted);
+        let changed = doc_drift(dir.path(), SPEC).unwrap();
+        // The same target, gone.
+        write(dir.path(), "src/a.rs", "fn g() { 2 }\n");
+        let gone = doc_drift(dir.path(), SPEC).unwrap();
+        assert_ne!(changed.state, gone.state, "changed and gone differ");
+        // The same target, changed, against another stored hash (the anchor was re-written).
+        let other = repo(
+            SPEC,
+            "draft",
+            &[
+                item("src/a.rs#f", Some("fn f() { 7 }\nfn g() { 2 }\n")),
+                item("src/a.rs#g", Some(A_RS)),
+            ],
+        );
+        write(other.path(), "src/a.rs", &drifted);
+        let rewritten = doc_drift(other.path(), SPEC).unwrap();
+        assert_eq!(rewritten.reasons, changed.reasons, "premise: same reasons");
+        assert_ne!(
+            changed.state, rewritten.state,
+            "another stored hash differs"
+        );
+        // The same state twice is the same.
+        let again = doc_drift(other.path(), SPEC).unwrap();
+        assert_eq!(rewritten.state, again.state);
     }
 
     #[test]

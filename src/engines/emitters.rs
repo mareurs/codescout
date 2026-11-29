@@ -248,9 +248,10 @@ pub(crate) const STALE_BLOCK_MAX: usize = 400;
 
 /// Engine `stale-anchors`. The drift of the live spec or plan the call names
 /// (`PostCtx::doc_drift`, judged by `call_content` before the ledger lock) arrives as one
-/// trailing block, once per ledger and per state of drift, under
-/// `stale-anchors:<doc>|<target>,<target>…` (the targets sorted). A later change of another
-/// anchor of the same document is a new state and shows again. Declines when the call names no
+/// trailing block, once per ledger and per state of drift, under `stale-anchors:<doc>|<state>`
+/// (`DocDrift::state`: the drifted targets, whether each is changed or gone, and the hash each
+/// anchor stores). A later change of another anchor, a target that went from changed to gone, or
+/// an anchor written again and changed again is a new state and shows again. Declines when the call names no
 /// drifted document, or the ledger holds this state. Never sets a hint.
 pub(crate) fn emit_stale_anchors(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
     let Some(drift) = ctx.doc_drift else {
@@ -259,18 +260,7 @@ pub(crate) fn emit_stale_anchors(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) ->
     if drift.reasons.is_empty() {
         return Emitted::Declined;
     }
-    let mut targets: Vec<&str> = drift
-        .reasons
-        .iter()
-        .filter_map(|r| match r {
-            Reason::AnchorChanged { target } | Reason::AnchorGone { target, .. } => {
-                Some(target.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    targets.sort_unstable();
-    let key = format!("stale-anchors:{}|{}", drift.doc, targets.join(","));
+    let key = format!("stale-anchors:{}|{}", drift.doc, drift.state);
     if ledger.contains(&key) {
         return Emitted::Declined;
     }
@@ -284,9 +274,26 @@ pub(crate) fn emit_stale_anchors(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) ->
     })
 }
 
-/// The one line of a `stale-anchors` block. A changed target is repaired by `--reaffirm`; a gone
-/// target cannot be re-hashed, so its line names `--anchor`. The list keeps as many items as fit
-/// within [`STALE_BLOCK_MAX`] and counts the rest as `+k more`.
+/// The most bytes of a gone target's `why` that a `stale-anchors` block keeps.
+const STALE_WHY_MAX: usize = 60;
+
+/// `s` cut to at most `max` bytes on a character boundary, with `…` where it was cut.
+fn cut_to(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max.saturating_sub('…'.len_utf8());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
+
+/// The one line of a `stale-anchors` block. The document is named once, in the repair command. A
+/// changed target is repaired by `--reaffirm`; a gone target cannot be re-hashed, so its line
+/// names `--anchor`. The list keeps as many items as fit within [`STALE_BLOCK_MAX`] and counts the
+/// rest as `+k more`; when not even the first item fits whole, it is cut so that the first target
+/// is still named.
 fn stale_block_text(drift: &DocDrift) -> String {
     let doc = &drift.doc;
     let n = drift.reasons.len();
@@ -295,12 +302,14 @@ fn stale_block_text(drift: &DocDrift) -> String {
         .iter()
         .filter_map(|r| match r {
             Reason::AnchorChanged { target } => Some(format!("{target} changed")),
-            Reason::AnchorGone { target, why } => Some(format!("{target} gone ({why})")),
+            Reason::AnchorGone { target, why } => {
+                Some(format!("{target} gone ({})", cut_to(why, STALE_WHY_MAX)))
+            }
             _ => None,
         })
         .collect();
     let head = format!(
-        "\n<!-- anchors of {doc}: {n} of {} changed since written: ",
+        "\n<!-- {n} of {} anchors changed since written: ",
         drift.total
     );
     let repair = if drift
@@ -308,29 +317,38 @@ fn stale_block_text(drift: &DocDrift) -> String {
         .iter()
         .any(|r| matches!(r, Reason::AnchorGone { .. }))
     {
-        "--anchor <targets> (a gone target needs a new one) -->".to_string()
+        "--anchor <targets> (a gone target needs a new one) -->"
     } else {
-        "--reaffirm -->".to_string()
+        "--reaffirm -->"
     };
     let tail = format!(
         ". Check them against the code before you build on this document; \
          then codescout anchors {doc} {repair}"
     );
-    let mut text = String::new();
-    for shown in (0..=items.len()).rev() {
+    let compose = |list: &str| format!("{head}{list}{tail}");
+    for shown in (1..=items.len()).rev() {
         let mut list = items[..shown].join("; ");
         if shown < items.len() {
-            if shown > 0 {
-                list.push_str("; ");
-            }
-            list.push_str(&format!("+{} more", items.len() - shown));
+            list.push_str(&format!("; +{} more", items.len() - shown));
         }
-        text = format!("{head}{list}{tail}");
+        let text = compose(&list);
         if text.len() <= STALE_BLOCK_MAX {
-            break;
+            return text;
         }
     }
-    text
+    // Not even the first item fits whole: cut it, if a useful part of it fits.
+    let rest = if items.len() > 1 {
+        format!("; +{} more", items.len() - 1)
+    } else {
+        String::new()
+    };
+    let room = STALE_BLOCK_MAX
+        .saturating_sub(compose("").len())
+        .saturating_sub(rest.len());
+    if room >= 24 {
+        return compose(&format!("{}{rest}", cut_to(&items[0], room)));
+    }
+    compose(&format!("+{} more", items.len()))
 }
 
 #[cfg(test)]
@@ -880,10 +898,22 @@ mod tests {
     }
 
     fn drift(total: usize, reasons: Vec<Reason>) -> DocDrift {
+        let mut targets: Vec<&str> = reasons
+            .iter()
+            .filter_map(|r| match r {
+                Reason::AnchorChanged { target } | Reason::AnchorGone { target, .. } => {
+                    Some(target.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        targets.sort_unstable();
+        let state = targets.join(",");
         DocDrift {
             doc: SPEC.to_string(),
             total,
             reasons,
+            state,
         }
     }
 
@@ -916,7 +946,7 @@ mod tests {
         ));
         assert_eq!(
             text,
-            "\n<!-- anchors of docs/superpowers/specs/s.md: 1 of 3 changed since written: \
+            "\n<!-- 1 of 3 anchors changed since written: \
              src/a.rs#f changed. Check them against the code before you build on this \
              document; then codescout anchors docs/superpowers/specs/s.md --reaffirm -->"
         );
@@ -935,7 +965,7 @@ mod tests {
         ));
         assert!(
             text.contains(
-                "2 of 3 changed since written: src/a.rs#f changed; src/a.rs#g gone (no symbol g)."
+                "2 of 3 anchors changed since written: src/a.rs#f changed; src/a.rs#g gone (no symbol g)."
             ),
             "{text}"
         );
@@ -1005,12 +1035,87 @@ mod tests {
             "{} bytes: {text}",
             text.len()
         );
-        assert!(text.contains("12 of 12 changed since written"), "{text}");
+        assert!(
+            text.contains("12 of 12 anchors changed since written"),
+            "{text}"
+        );
         assert!(text.contains(" more"), "{text}");
         assert!(
             text.contains("method_1 changed"),
             "the first target is listed: {text}"
         );
+    }
+
+    #[test]
+    fn the_same_targets_in_another_state_show_again() {
+        let v = json!({});
+        let first = drift(3, vec![changed("src/a.rs#f")]);
+        let mut again = drift(3, vec![changed("src/a.rs#f")]);
+        again.state = "f re-anchored, then changed again".to_string();
+        let mut ledger = GuideLedger::default();
+        stale_text(emit_stale_anchors(&stale_ctx(&v, &first), &mut ledger));
+        stale_text(emit_stale_anchors(&stale_ctx(&v, &again), &mut ledger));
+    }
+
+    /// A real document name appears once in the block, so the targets keep their room.
+    #[test]
+    fn a_real_spec_name_and_a_long_gone_target_still_name_the_target_within_400_bytes() {
+        let v = json!({});
+        let mut d = drift(
+            1,
+            vec![gone(
+                "src/librarian/lifecycle/anchor/drift.rs#doc_drift",
+                "cannot anchor a symbol in `data.xyz`: no symbol grammar for this file type \
+                 (anchor the whole file with `data.xyz`)",
+            )],
+        );
+        d.doc = "docs/superpowers/specs/2026-11-29-anchored-specs-design.md".to_string();
+        let text = stale_text(emit_stale_anchors(
+            &stale_ctx(&v, &d),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            text.len() <= STALE_BLOCK_MAX,
+            "{} bytes: {text}",
+            text.len()
+        );
+        assert!(
+            text.contains("src/librarian/lifecycle/anchor/drift.rs#doc_drift gone"),
+            "the target is named: {text}"
+        );
+        assert!(text.contains("--anchor <targets>"), "{text}");
+    }
+
+    #[test]
+    fn a_very_long_document_name_keeps_the_block_within_400_bytes() {
+        let v = json!({});
+        let mut d = drift(1, vec![changed("src/a.rs#f")]);
+        d.doc = format!("docs/superpowers/plans/2026-11-27-{}.md", "x".repeat(80));
+        let text = stale_text(emit_stale_anchors(
+            &stale_ctx(&v, &d),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            text.len() <= STALE_BLOCK_MAX,
+            "{} bytes: {text}",
+            text.len()
+        );
+    }
+
+    #[test]
+    fn a_long_why_is_cut_on_a_character_boundary() {
+        let v = json!({});
+        let d = drift(1, vec![gone("src/a.rs#g", &"é".repeat(200))]);
+        let text = stale_text(emit_stale_anchors(
+            &stale_ctx(&v, &d),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            text.len() <= STALE_BLOCK_MAX,
+            "{} bytes: {text}",
+            text.len()
+        );
+        assert!(text.contains("src/a.rs#g gone (é"), "{text}");
     }
 
     #[test]

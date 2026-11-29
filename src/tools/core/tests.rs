@@ -4314,8 +4314,7 @@ fn the_anchored_path_rule_normalises_or_skips() {
 // ---- stale-anchors: a call that names a drifted spec or plan ----
 
 const DRIFT_SPEC: &str = "docs/superpowers/specs/s.md";
-const DRIFT_LINE: &str = "anchors of docs/superpowers/specs/s.md: 1 of 1 changed since written: \
-                          src/a.rs#f changed";
+const DRIFT_LINE: &str = "1 of 1 anchors changed since written: src/a.rs#f changed";
 
 /// A project whose spec `docs/superpowers/specs/s.md` is anchored at `src/a.rs#f`, committed
 /// to disk as written. With `drifted`, f's body is then rewritten. With `box_entry`, a box entry
@@ -4381,7 +4380,10 @@ async fn the_second_read_by_the_same_agent_has_no_line() {
     let first = path_call(&tool, &ctx, DRIFT_SPEC).await.unwrap();
     assert!(first.contains(DRIFT_LINE), "{first}");
     let second = path_call(&tool, &ctx, DRIFT_SPEC).await.unwrap();
-    assert!(!second.contains("anchors of "), "{second}");
+    assert!(
+        !second.contains("anchors changed since written"),
+        "{second}"
+    );
 }
 
 #[tokio::test]
@@ -4390,7 +4392,7 @@ async fn a_read_of_a_fresh_spec_has_no_line() {
     let text = path_call(&PathTool::new(0), &ctx, DRIFT_SPEC)
         .await
         .unwrap();
-    assert!(!text.contains("anchors of "), "{text}");
+    assert!(!text.contains("anchors changed since written"), "{text}");
 }
 
 #[tokio::test]
@@ -4400,5 +4402,5 @@ async fn a_read_of_the_code_file_still_gets_the_box_line_and_no_stale_line() {
         .await
         .unwrap();
     assert!(text.contains(ANCHORED_E2E_HEADER), "{text}");
-    assert!(!text.contains("anchors of "), "{text}");
+    assert!(!text.contains("anchors changed since written"), "{text}");
 }
