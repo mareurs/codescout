@@ -103,7 +103,13 @@ A document under `docs/superpowers/specs/` or `docs/superpowers/plans/` may carr
 
 ### S3 — Edit time: the existing push, wider corpus
 
-`anchored_at` also indexes the live documents of S1, and skips hidden folders (`stat_markdown` walks into `.buddy/` and `.claude/` today). `AnchoredEntry` gains the document's path when it is not a box entry, and the push block says "documents that rest on {path}" with each document's title, and asks the editing agent to amend a document whose statement the change alters, in the same commit. The re-hash is not part of this block: it belongs to the reader (S5, below). The once-per-agent ledger key is `anchored:<rel path of the document>`.
+`anchored_at` also indexes the live specs and plans of S1: the Markdown files under `docs/superpowers/specs` and `plans` whose frontmatter `status` is not an ended one and that carry at least one anchor that reads. A folder whose name starts with `.` is not entered. `AnchoredEntry` carries the document's path in `doc` and no box key. The index lists box entries first, then documents by path.
+
+A call that names a file pushes the documents anchored at it in a second trailing block of the engine `anchored-entries`, after the box block:
+
+`<!-- documents that rest on {path}, once per agent. If your change alters what one states, amend it in the same commit -->` and one line `- {doc}: {title}` per document.
+
+The block holds at most 400 bytes with its leading newline: it shows as many documents as fit, at least one, cuts a title to 50 bytes, and ends in `+k more arrive on the next call that names this file` when some are left. A document whose path alone is too long keeps its whole path and loses its title. The title is the frontmatter `title`, else the first `# ` heading, else the file stem. The once-per-agent ledger key is `anchored:<rel path of the document>`, and a document not shown is not stamped. The block asks for an amendment and gives no re-hash command: the re-hash belongs to the reader (S5).
 
 **Change scenarios absorbed:** a session edits `templates.rs` through codescout tools and is told that the lifetimes spec rests on it, before it commits.
 **Confidence:** high; the index already fingerprints the files it reads, so two more folders cost stat calls.

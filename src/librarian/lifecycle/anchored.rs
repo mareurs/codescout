@@ -629,6 +629,14 @@ mod tests {
             cache.as_ref().unwrap()[root].1.values().map(Vec::len).sum()
         };
         assert!(!files.is_empty(), "the instrument measured no files");
+        for file in [
+            "src/cli/boxes/templates.rs",
+            "src/librarian/lifecycle/layout.rs",
+        ] {
+            for e in anchored_at(root, file).iter().filter(|e| e.is_document()) {
+                println!("{file} <- {} ({})", e.doc.as_deref().unwrap_or(""), e.title);
+            }
+        }
         let mut documents = Vec::new();
         for dir in DOC_ROOTS {
             stat_documents(root, dir, &mut documents);

@@ -4274,6 +4274,85 @@ async fn a_failed_call_delivers_nothing_and_the_next_success_does() {
     assert!(text.contains("- notes/notes e1: T"), "{text}");
 }
 
+// ---- anchored-entries: a spec anchored at a file arrives at the call that names it ----
+
+const DOCS_E2E_HEADER: &str = "<!-- documents that rest on src/a.rs, once per agent. \
+                               If your change alters what one states, amend it in the same commit -->";
+
+/// Writes the spec `docs/superpowers/specs/s.md`, titled `Lifetimes` and in `status`, anchored at
+/// `src/a.rs#a`.
+fn write_anchored_spec(root: &std::path::Path, status: &str) {
+    let path = root.join("docs/superpowers/specs/s.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        format!(
+            "---\nstatus: {status}\ntitle: Lifetimes\nanchors:\n- src/a.rs#a sha256:{}\n---\n# Spec\n",
+            "c".repeat(64)
+        ),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_read_of_a_file_a_spec_is_anchored_at_carries_the_document_line() {
+    let (_tmp, root, ctx) = anchored_project().await;
+    write_anchored_spec(&root, "draft");
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        text.contains(&format!(
+            "\n{DOCS_E2E_HEADER}\n- docs/superpowers/specs/s.md: Lifetimes"
+        )),
+        "{text}"
+    );
+    let again = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        !again.contains("documents that rest on"),
+        "once per ledger: {again}"
+    );
+}
+
+#[tokio::test]
+async fn an_archived_spec_is_not_pushed() {
+    let (_tmp, root, ctx) = anchored_project().await;
+    write_anchored_spec(&root, "archived");
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        text.contains("box entries anchored at src/a.rs"),
+        "the control: {text}"
+    );
+    assert!(!text.contains("documents that rest on"), "{text}");
+}
+
+#[tokio::test]
+async fn a_box_entry_and_a_spec_at_one_file_give_two_blocks() {
+    let (_tmp, root, ctx) = anchored_project().await;
+    write_anchored_spec(&root, "draft");
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    let boxes = text.find("box entries anchored at src/a.rs").expect(&text);
+    let docs = text.find("documents that rest on src/a.rs").expect(&text);
+    assert!(boxes < docs, "box entries come first: {text}");
+    let again = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        !again.contains("box entries anchored") && !again.contains("documents that rest on"),
+        "{again}"
+    );
+}
+
+#[tokio::test]
+async fn a_call_that_names_the_spec_itself_gets_no_document_line() {
+    let (_tmp, root, ctx) = anchored_project().await;
+    write_anchored_spec(&root, "draft");
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "docs/superpowers/specs/s.md")
+        .await
+        .unwrap();
+    assert!(!text.contains("documents that rest on"), "{text}");
+}
+
 /// The path rule on its own, so each clause has a test that reds when it goes.
 #[test]
 fn the_anchored_path_rule_normalises_or_skips() {
