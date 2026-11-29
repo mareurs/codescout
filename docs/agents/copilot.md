@@ -32,14 +32,20 @@ without per-project config. Edit `~/.config/Code/User/mcp.json` (create if it do
     "codescout": {
       "type": "stdio",
       "command": "codescout",
-      "args": ["start"]
+      "args": ["start"],
+      "cwd": "${workspaceFolder}"
     }
   },
   "inputs": []
 }
 ```
 
-> **Note:** VS Code uses `"servers"` not `"mcpServers"`. If `cargo` is not in PATH, use the
+> **Note:** VS Code may not have `~/.cargo/bin` on its PATH. If the server does not connect,
+> set `command` to the full path of the binary. `"cwd": "${workspaceFolder}"` starts the server in the project you have open.
+> Without it VS Code launches the server from your home directory, which is not a project.
+> The same definition works for every project, so no per-project path is needed.
+>
+> VS Code uses `"servers"` not `"mcpServers"`. If `cargo` is not in PATH, use the
 > full path as the `command` value (e.g. `~/.cargo/bin/codescout`).
 
 **Alternative: per-project registration** — create `.vscode/mcp.json` in your project root

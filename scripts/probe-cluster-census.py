@@ -59,7 +59,17 @@ import pathlib
 import re
 import sys
 
-_HERE = pathlib.Path(__file__).resolve().parent
+
+def _hook_dir() -> pathlib.Path:
+    """`scripts/` of the repository: $CODESCOUT_PROJECT (`codescout py` sets it), else the git
+    toplevel of the working directory. It does not depend on where this file is."""
+    import subprocess
+
+    env = os.environ.get("CODESCOUT_PROJECT")
+    if env:
+        return pathlib.Path(env) / "scripts"
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return pathlib.Path(top.stdout.strip() or os.getcwd()) / "scripts"
 
 
 def _load_gate():
@@ -68,7 +78,7 @@ def _load_gate():
     It is hyphenated, so it is not importable by name; and it guards `main()` behind
     `if __name__ == "__main__"`, so importing it runs nothing.
     """
-    path = _HERE / "pre-commit-ledger-counts.py"
+    path = _hook_dir() / "pre-commit-ledger-counts.py"
     spec = importlib.util.spec_from_file_location("_ledger_counts", path)
     if spec is None or spec.loader is None:  # pragma: no cover - unreachable in-tree
         raise SystemExit(f"cannot load {path}")
