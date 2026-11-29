@@ -9,6 +9,12 @@ tags:
 - schema
 - progressive-disclosure
 topic: tool parameter surface
+anchors:
+- src/tools/core/param_alias.rs#normalize_params sha256:4a2393e323267dc03a8e89ce0c2122baeb65be7c68e1462d39c6e2d9ea59a1c2
+- src/tools/core/param_alias.rs#correction_notice sha256:f977a70f800482ce8b6695aa7b9676397b5e1a9c71f9724bed9417bf57b90dc6
+- src/tools/core/types.rs#Tool/param_aliases sha256:dfddc4cd6ed5543759d07b1d7dc09b6f7994bc3d19297862ac359353db6bd868
+- src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
+- src/fs/mod.rs#PATH_PARAM_ALIAS_MAP sha256:233a8ad44114624d8cad99fd248fd2c32b162e9bae3d4a485a2d0535b23e4a23
 ---
 
 # Parameter alias collapse — advertise one name, correct the rest at runtime
