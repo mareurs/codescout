@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Master Catch-Up Design
 
 **Date:** 2026-05-06
