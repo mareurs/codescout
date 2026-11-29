@@ -1,3 +1,9 @@
+---
+anchors:
+- src/tools/onboarding.rs#onboarding_version_stale sha256:304fb24779abd192967695638dc81eeddc7a96f098c4adaa6e6b41256ac1d3ff
+- src/prompts/builders.rs#build_prompt_refresh_subagent_prompt sha256:3fd7f4c927a4f4d46c11d35ee0730c8f593a3ce3a94caf451bcb4b160497c80a
+---
+
 # Onboarding Versioning
 
 **Date:** 2026-03-26
