@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Do agents act on the anchored-specs lines, and how many live specs carry anchors?
+tags:
+- probe
 created: 2026-11-29
 entry_kind: probe
 log:
