@@ -9,6 +9,12 @@ tags:
 - tool-surface
 - ledgers
 topic: python script runner
+anchors:
+- src/cli/py/run.rs#run_script sha256:d3a8f749a1fee397793a6e19f85b86af377067afb9fbd04d532f0b1a71dec16c
+- src/cli/py/env.rs#expected_stamp sha256:d8466465bf5b4411a8bd65af9d1faf32272a2557e4bb0aa5563a75269bf936ee
+- src/cli/py/env.rs#project_key sha256:4ba2fe7912614add934f5763043661a28ef9d22b7392f41e8fbcbc57af1859e3
+- src/cli/call.rs#run_tool sha256:63114232ebf3fae37093c75fd4eb5013d9d1b9e5506b5c98f1f9392d99c2e5b9
+- src/tools/invocation_context.rs#apply_to_shell sha256:eadf4dba01b054ba5a28fb13c13827856110130d1abe71506da96d8e2cbcd355
 ---
 
 # Python script runner (`codescout py`): design
