@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Onboarding Buffered Output with Client-Aware Dispatch
 
 **Date:** 2026-03-29
