@@ -8,6 +8,11 @@ tags:
   - codescout-companion
   - trackers
 topic: constitution-tracker
+anchors:
+- src/librarian/tools/constitution_check.rs#find_matching_rules sha256:5d9674365e8b2ae9006c6c28d897089936d78c2cb092cf6c3eb43d4d81b48802
+- src/librarian/tools/constitution_check.rs#find_global_rules sha256:67f438599bb58a0177bb06a7b2d1c849a73a2db74603d4aef0566b1c98aa92c7
+- src/cli/constitution_check.rs#run sha256:107f738e84037102d27a5948798afc7cb691096e641d0c643548d504caa0c508
+- src/librarian/tools/tracker_design.rs#archetype_constitution sha256:665c97f81b585a600a03b3a1ef1ba787702ea62af68936e63f3d938813e04d82
 ---
 
 # Constitution tracker — mechanically-enforced, context-conditional rules
