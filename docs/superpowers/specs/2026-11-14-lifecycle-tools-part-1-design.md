@@ -9,6 +9,7 @@ anchors:
 - src/librarian/tools/lifecycle_update.rs#entry_update sha256:6427d8cc67bcb0749a27e5add41e9b02142b3132b846b4fb05d5d6f17713eefe
 - src/librarian/tools/get_table.rs#readme_table sha256:8c0fca27bfd35c835d326d8780acb95d71b822d48af24e35baa2e055cbdf3f36
 - src/librarian/lifecycle/collection.rs#load_collection sha256:3507fc07b50838c152e63a26f3d93a43cc424d623e6fc392aa696da98fc804a9
+- src/librarian/lifecycle/write.rs#update_entry sha256:f081a55d75c1744271b296351cdb352b576328cc22348533014f1677e82efeef
 ---
 
 # Tracker lifecycle tools, part 1: entry and collection create, entry update and the collection table on the id-addressed `doc` tools (design)
