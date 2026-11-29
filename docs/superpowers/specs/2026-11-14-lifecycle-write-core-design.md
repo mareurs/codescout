@@ -3,6 +3,9 @@ id: '0904b912ffaffdf6'
 kind: spec
 status: active
 title: 'Tracker lifecycle write core: the pure functions behind doc(create) and doc(update) for entries (design)'
+anchors:
+- src/librarian/lifecycle/entry.rs#validate_entry sha256:23e3c56507e18af8c96b7c8c833e0c0391194e41e9ffdde4576b71ffc7e8146d
+- src/librarian/lifecycle/entry.rs#parse_entry sha256:0489aaa66a779e0b3c7d1d2850d0541704d1289e3dce00ab56727fbd5c105a22
 ---
 
 # Tracker lifecycle write core: the pure functions behind `doc(create)` and `doc(update)` for entries (design)
