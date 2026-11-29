@@ -169,7 +169,7 @@ The exact `name_path` string in the fourth test must be the one `Source::cut` re
 
 - [ ] **Step 3: Implement the module**
 
-Parse frontmatter with the crate's `frontmatter::parse` (as `write.rs` does). `live` reads `status` as a string and checks `ENDED_STATUSES`. `resolve_target` reads the file under `root` with the read door or `std::fs::read_to_string` (it is a read).
+Parse frontmatter with the crate's `frontmatter::parse` (as `write.rs` does). `live` reads `status` as a string and checks `ENDED_STATUSES`. `resolve_target` reads the file under `root` through the read door (`crate::librarian::read_door::for_project(root).text(..)`): the gate `no_librarian_production_read_bypasses_the_read_door` refuses a raw `std::fs` read in `src/librarian/`.
 
 - [ ] **Step 4: Run `cargo test --lib anchor::document` — all pass**
 
