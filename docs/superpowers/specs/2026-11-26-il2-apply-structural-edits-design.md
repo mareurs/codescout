@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # IL-2 stops refusing: a structural edit_file edit is applied unless it leaves a parse error
 
 Date: 2026-11-26. Size: a small change. Status: approach chosen by the user in conversation (variant 2 of three); this short design awaits approval.
