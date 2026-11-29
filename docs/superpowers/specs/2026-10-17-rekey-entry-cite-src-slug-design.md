@@ -11,6 +11,12 @@ tags:
 - graft
 - design
 topic: A catalog primitive that moves entry_cite rows from one artifact slug to another
+anchors:
+- src/librarian/catalog/graft.rs#graft_rows sha256:dde0bedb1040d4a29599d1375c3e7e7eef01cf79486587707f8331fbd0dc614a
+- src/librarian/catalog/graft.rs#refuse_if_handover_would_strand_citations sha256:9ec04d4e0cdf582fc7c6b54e60f19b09d5ba5d3a923d9eb52ec0b71a0ecdf937
+- src/librarian/catalog/artifact.rs#ensure_slug sha256:f1770822f3586c477c1d832373d6c9bf0fa95341fb1a8cba7fae8313142f8abd
+- src/librarian/catalog/augmentation.rs#resolve_cite_ref sha256:f497c4580de866eeee43aefa8b539dfba7ee39a73801ea2efaaff4399d71b3c2
+- src/librarian/catalog/gc.rs#apply_rehome sha256:836017c173779247444c42c7e725f31ab2fb52203df03abb4cdee9f0ddb62202
 ---
 
 # Re-keying `entry_cite.src_slug` — design
