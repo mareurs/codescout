@@ -103,7 +103,7 @@ A document under `docs/superpowers/specs/` or `docs/superpowers/plans/` may carr
 
 ### S3 — Edit time: the existing push, wider corpus
 
-`anchored_at` also indexes the live documents of S1, and skips hidden folders (`stat_markdown` walks into `.buddy/` and `.claude/` today). `AnchoredEntry` gains the document's path when it is not a box entry, and the push block says "documents anchored at {path}" with the title and the repair command. The once-per-agent ledger key is `anchored:<rel path of the document>`.
+`anchored_at` also indexes the live documents of S1, and skips hidden folders (`stat_markdown` walks into `.buddy/` and `.claude/` today). `AnchoredEntry` gains the document's path when it is not a box entry, and the push block says "documents that rest on {path}" with each document's title, and asks the editing agent to amend a document whose statement the change alters, in the same commit. The re-hash is not part of this block: it belongs to the reader (S5, below). The once-per-agent ledger key is `anchored:<rel path of the document>`.
 
 **Change scenarios absorbed:** a session edits `templates.rs` through codescout tools and is told that the lifetimes spec rests on it, before it commits.
 **Confidence:** high; the index already fingerprints the files it reads, so two more folders cost stat calls.
