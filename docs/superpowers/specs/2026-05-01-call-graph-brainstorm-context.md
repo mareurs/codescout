@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Call Graph (A) — Pre-Brainstorm Context
 
 **Purpose:** Resume brainstorm for item A from `docs/socraticode-borrow-tracker.md` in a
