@@ -1,3 +1,12 @@
+---
+anchors:
+- src/tools/markdown/edit_markdown.rs#plan_batch sha256:53dbb686e4269f245dee378022c3d1985d4b2d02c8a42ad8050a48696de4f2d7
+- src/tools/markdown/edit_markdown.rs#detect_overlaps sha256:0fe011098df8a6df1e3722a3d681158815b8d81ca19226b1dc6fcc04230fb715
+- src/tools/markdown/edit_markdown.rs#apply_planned_edits sha256:ce491898d7646a3a08a316501f8fbb406a3a73c0e463d8a19b4ef293712833d9
+- src/tools/markdown/edit_markdown.rs#PlannedEdit sha256:4989793d59198a65a211bbba2a56aa0e220b929944b49cc6b42ff5f0d29ceeeb
+- src/tools/markdown/edit_markdown.rs#plan_section_edit sha256:fd3231a8a86a9a49d29c0835bce353a5778e67bfa7f290d88da4a458fb434a1a
+---
+
 # Design — `edit_markdown` batch-mode order-independence
 
 **Date:** 2026-07-17
