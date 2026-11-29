@@ -1,11 +1,12 @@
 ---
 kind: entry
-status: open
+status: check-proposed
 title: A spec's mechanism paragraph named Lifecycle::Temp and Lifetime::Scratch after a9c76f40f removed them, and nothing re-checks a spec against the code
 created: 2026-11-29
 entry_kind: claim
 log:
 - '2026-11-29 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-11-29 open -> check-proposed codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 status_since: 2026-11-29
 ---
 
