@@ -3,6 +3,12 @@ id: '915baae7e8ad70bd'
 kind: spec
 status: draft
 title: 'IL-3 retirement: run the producer to completion, pipe the capture, return a handle to all of it'
+anchors:
+- src/tools/command_summary.rs#tee_splice_point sha256:bc1a7981ca07a39a90c8a47e0c7aa5148566a20c1719df859d6e53178c88e2af
+- src/tools/command_summary.rs#detect_terminal_filter sha256:005dd1204bca31b44f12768bc5869505f0f72c220ca45f5889475ec452f9c9c8
+- src/tools/run_command/inner.rs#inject_tee_in sha256:046697599d99f58460868e603826705fd481ae6444e98e40aa402ef3866fed8e
+- src/util/path_security.rs#detect_il3_violation sha256:12cb5f68022a4c665a7eacc20a52be44706cf0cd2838bec71ec977fa309f8d35
+- src/tools/run_command/output.rs#read_capture sha256:68ed4964d4edd42ceedc1552bbc18e1f4f104d34168b746cfc80a363cf6864fd
 ---
 
 # IL-3 retirement: run the producer to completion, pipe the capture, return a handle to all of it
