@@ -7,6 +7,11 @@ tags:
 - attribution
 - file-provenance
 - performance
+anchors:
+- bundled/write_targets.py#static_targets sha256:bc6c4983873c370cc8e1e205108feb7ca32338969f6c9700362a86116ce536c6
+- bundled/write_targets.py#with_targets sha256:9b8833debc09d563f7a9d6e50f6691d24fd2982f4f8122e0c32e30dd77d740b9
+- bundled/file-provenance.py#catalog_targets sha256:597669e350d31eda1aca2aab91a0da3c6496d70542ff5b4b3876ca3fc9527c18
+- bundled/provenance_records.py#Operation sha256:b8521c36c6bb1fcc921b596c8aab0d23b0a97da318ebd45352628de89799a48a
 ---
 
 # Store each operation's write targets in the history cache, output kept identical
