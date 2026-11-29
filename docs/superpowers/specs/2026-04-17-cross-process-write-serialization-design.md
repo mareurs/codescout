@@ -1,3 +1,10 @@
+---
+anchors:
+- src/agent/write_guard.rs#WriteGuard sha256:4e37e795d56a7614499ba469721a2ec9eab29f69ffef87ea3b98f5f1e0089347
+- src/agent/write_guard.rs#acquire sha256:9d86f46351225385356c0dd559c445bab3a4dc01d9cf5082ed5138bccaad2d0d
+- src/agent/write_guard.rs#open_lock_file sha256:03b828551d742567ce44f58e044b860bdcc9882ff4ca2e7549626e5cc99e0b43
+---
+
 # Cross-Process Write Serialization — Design
 
 **Date:** 2026-04-17
