@@ -3,6 +3,11 @@ id: '9374133a8f8e9edc'
 kind: spec
 status: draft
 title: 'ADR box: a repository template for a self-healing ledger of decisions, and the migration of docs/adrs: design'
+anchors:
+- docs/boxes/knowledge/adr/scripts/check.py#findings sha256:12df1a8038ceb3f32ea304f16ab036775f012306e9f3ab4b109b63cfea8f22da
+- docs/boxes/knowledge/adr/scripts/check.py#_anchor_findings sha256:c885f3a8945cf4425f489c9439f1cfa6dc1118035de4e851ea83d1b4d73c9c17
+- docs/boxes/knowledge/adr/scripts/heal.py sha256:b75c3c9416b3fedb37051e1b0f7b23480b78239b8ea9fd452bf1022ced705d3a
+- src/librarian/lifecycle/schema.rs#StatusClass/needs_revisit sha256:8627593aa80d3d67709fbcb8f6db08820f0be4926a429559515a370b315b541d
 ---
 
 # ADR box: design
