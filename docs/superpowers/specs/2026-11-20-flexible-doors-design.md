@@ -10,6 +10,12 @@ tags:
 - input-repair
 - tool-surface
 topic: flexible doors
+anchors:
+- src/cli/call.rs#call_tool sha256:cbd71f501ee9e3ffb6a3ab81b4495a612b1125feb646cf989b1b3ae5f2da1952
+- src/tools/core/param_alias.rs#normalize_params sha256:4a2393e323267dc03a8e89ce0c2122baeb65be7c68e1462d39c6e2d9ea59a1c2
+- src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
+- src/tools/core/types.rs#merge_param_corrections sha256:5c35ee1678f251a51682dfadd06d9efebb5619a6f436067f579e2ea3d6254220
+- src/librarian/tools/update.rs#apply_body_edits sha256:7973ebe80fcd70eed4b8a077504057cb7578af416b7f7e27b02be796779cffa1
 ---
 
 # Flexible doors: repair an input that has one sensible reading, at the two entry points, and report every repair (design)
