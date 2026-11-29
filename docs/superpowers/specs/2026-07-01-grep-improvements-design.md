@@ -1,3 +1,10 @@
+---
+anchors:
+- src/tools/grep.rs#build_grep_regex sha256:6bcccdd43373e87045d3a98e938d96a4e939afafe0b3f9e5cb6ec8ffe20e9cb6
+- src/tools/grep.rs#enclosing_symbol sha256:81d771ff1e9c79c80f05f7b9f9479231fdeb48b04c7408e773979ceaaccae67a
+- src/tools/grep.rs#grep_in_buffer sha256:3e6e5258e9f23f41f39f1f9733ef13f4dcf86b93b5cca137b64d14eceb266651
+---
+
 # Design — grep improvements: index-aware hits, parity flags, overflow ergonomics, correctness
 
 - **Date:** 2026-07-01
