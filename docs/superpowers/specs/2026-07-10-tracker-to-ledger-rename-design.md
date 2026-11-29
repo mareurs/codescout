@@ -1,10 +1,19 @@
 ---
-title: "tracker" → "ledger" rename — eval-gated design
-date: 2026-07-10
-status: active
 kind: spec
-owners: [marius]
-tags: [taxonomy, librarian, prompt-eval, rename]
+status: active
+title: '"tracker" → "ledger" rename — eval-gated design'
+owners:
+- marius
+tags:
+- taxonomy
+- librarian
+- prompt-eval
+- rename
+anchors:
+- src/librarian/tools/tracker_design.rs#call sha256:1227553ff1f2baf8b5776490d63bdbaa0e1b92f773b5ae5949f8b131a54ac99a
+- src/librarian/tools/librarian.rs#Librarian/call sha256:27fe75ab04d9f8e53ae1257ce9bb612f368eaa58b95dadd211faae33fdc16019
+- src/librarian/tools/create.rs#call sha256:ec0252fe90a9ab6614577a5179c2b933ba6324d0e1ca50b64cc9e7f3206c2499
+date: 2026-07-10
 ---
 
 # "tracker" → "ledger" rename — eval-gated design
