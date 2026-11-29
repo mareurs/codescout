@@ -1,0 +1,425 @@
+//! `codescout anchors <doc>` — show, set or re-hash the anchors of a spec or a plan.
+//!
+//! A document under `docs/superpowers/specs` or `plans` may carry `anchors:` in its frontmatter:
+//! the code symbols it rests on, each with the hash of its text. With no flag the command shows
+//! each anchor as `fresh`, `changed` or `gone`. `--anchor <target>` replaces the list;
+//! `--reaffirm` re-hashes the targets the document holds. The command writes the document and
+//! commits nothing: it prints the `git add … && git commit …` line to run.
+//!
+//! A refusal is one line on stdout: `NOT DONE — <reason>; <next step>`, exit code 2.
+
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use serde_json::json;
+
+use crate::librarian::current_project::lookup_git_root;
+use crate::librarian::lifecycle::anchor::document::{in_scope, read_doc_anchors, resolve_target};
+use crate::librarian::lifecycle::anchor::{prepare, Anchor};
+use crate::librarian::lifecycle::timeline::load::{AnchorState, WorktreeHasher};
+use crate::librarian::lifecycle::write::set_document_anchors;
+use crate::util::fs::atomic_write;
+
+#[derive(Debug, Args)]
+pub struct AnchorsArgs {
+    /// The spec or plan, relative to the project root (or the working directory) or absolute.
+    pub doc: PathBuf,
+    /// A target the document rests on: `path#symbol`, `path.md#heading`, `path`, or `path:line`
+    /// (the symbol that holds the line). Repeat the flag. The given targets replace the list.
+    #[arg(long = "anchor")]
+    pub anchors: Vec<String>,
+    /// Re-hash the targets the document already holds, as they are committed now.
+    #[arg(long)]
+    pub reaffirm: bool,
+    /// Project root override (defaults to cwd). The git root at or above it is used.
+    #[arg(long)]
+    pub project: Option<PathBuf>,
+    /// Emit one JSON object on stdout instead of text.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// What a run decided and what it prints. [`run`] prints it and exits with `code`.
+#[derive(Debug)]
+pub struct Outcome {
+    /// `0` done, `2` not done.
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+fn not_done(reason: &str) -> Outcome {
+    Outcome {
+        code: 2,
+        stdout: format!("NOT DONE — {reason}\n"),
+        stderr: String::new(),
+    }
+}
+
+pub fn evaluate(args: &AnchorsArgs, cwd: &Path) -> Outcome {
+    match evaluate_inner(args, cwd) {
+        Ok(out) => out,
+        Err(reason) => not_done(&reason),
+    }
+}
+
+fn evaluate_inner(args: &AnchorsArgs, cwd: &Path) -> Result<Outcome, String> {
+    if args.reaffirm && !args.anchors.is_empty() {
+        return Err("give --anchor or --reaffirm, not both; run it once for each".into());
+    }
+    let start = args.project.clone().unwrap_or_else(|| cwd.to_path_buf());
+    let start = std::fs::canonicalize(&start).map_err(|e| {
+        format!(
+            "cannot resolve {}: {e}; give --project a directory",
+            start.display()
+        )
+    })?;
+    let root = lookup_git_root(&start).ok_or_else(|| {
+        format!(
+            "{} is not inside a git repository; run it in the project",
+            start.display()
+        )
+    })?;
+    let rel = doc_rel(&root, &start, &args.doc)?;
+    if !in_scope(&rel) {
+        return Err(format!(
+            "{rel} is not under docs/superpowers/specs or plans; a box entry takes \
+             codescout box <key> add|reaffirm --anchor"
+        ));
+    }
+    let text = std::fs::read_to_string(root.join(&rel))
+        .map_err(|e| format!("cannot read {rel}: {e}; give a document that exists"))?;
+    if args.anchors.is_empty() && !args.reaffirm {
+        return Ok(show(&root, &rel, &text, args.json));
+    }
+    set(args, &root, &rel, &text)
+}
+
+/// The repo-relative, `/`-separated path of `doc`, taken from `start` when it is relative.
+fn doc_rel(root: &Path, start: &Path, doc: &Path) -> Result<String, String> {
+    let abs = if doc.is_absolute() {
+        doc.to_path_buf()
+    } else {
+        start.join(doc)
+    };
+    let abs = std::fs::canonicalize(&abs).unwrap_or(abs);
+    let rel = abs.strip_prefix(root).map_err(|_| {
+        format!(
+            "{} is outside the project {}; give a document inside it",
+            doc.display(),
+            root.display()
+        )
+    })?;
+    Ok(rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/"))
+}
+
+fn status_of(text: &str) -> Option<String> {
+    crate::librarian::frontmatter::parse(text)
+        .ok()
+        .and_then(|(fm, _)| fm)
+        .and_then(|fm| fm.status)
+}
+
+fn show(root: &Path, rel: &str, text: &str, json: bool) -> Outcome {
+    let doc = read_doc_anchors(text);
+    let hasher = WorktreeHasher::new(root);
+    let mut rows: Vec<(String, &'static str, String)> = Vec::new();
+    for a in &doc.anchors {
+        let (state, why) = match hasher.hash(&a.target) {
+            AnchorState::Hash(h) if h == a.hash => ("fresh", String::new()),
+            AnchorState::Hash(_) => ("changed", "its text differs from the anchored hash".into()),
+            AnchorState::Gone(why) => ("gone", why),
+        };
+        rows.push((a.target.to_string(), state, why));
+    }
+    for item in &doc.unread {
+        rows.push((
+            item.clone(),
+            "unread",
+            "not a target with a 64-hex sha256".into(),
+        ));
+    }
+    let liveness = if doc.live {
+        "live".to_string()
+    } else {
+        format!("ended ({})", status_of(text).unwrap_or_default())
+    };
+    let stdout = if json {
+        let anchors: Vec<_> = rows
+            .iter()
+            .map(|(t, s, w)| json!({"target": t, "state": s, "why": w}))
+            .collect();
+        format!(
+            "{}\n",
+            json!({"doc": rel, "anchors": anchors, "live": doc.live, "liveness": liveness})
+        )
+    } else if rows.is_empty() {
+        "no anchors; codescout anchors <doc> --anchor path#symbol (or path:line)\n"
+            .replace("<doc>", rel)
+    } else {
+        let mut s = String::new();
+        for (t, state, why) in &rows {
+            if why.is_empty() {
+                s.push_str(&format!("{t} {state}\n"));
+            } else {
+                s.push_str(&format!("{t} {state} ({why})\n"));
+            }
+        }
+        s.push_str(&format!("{liveness}\n"));
+        s
+    };
+    Outcome {
+        code: 0,
+        stdout,
+        stderr: String::new(),
+    }
+}
+
+fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome, String> {
+    let mut notes = Vec::new();
+    let raw: Vec<String> = if args.reaffirm {
+        let held = read_doc_anchors(text).anchors;
+        if held.is_empty() {
+            return Err(format!("{rel} has no anchors; give them with --anchor"));
+        }
+        held.iter().map(|a| a.target.to_string()).collect()
+    } else {
+        let mut targets = Vec::new();
+        for t in &args.anchors {
+            let (target, note) = resolve_target(root, t)?;
+            notes.extend(note);
+            targets.push(target);
+        }
+        targets
+    };
+    let anchors: Vec<Anchor> = prepare(root, &raw).map_err(|e| e.to_string())?;
+    let new = set_document_anchors(text, &anchors)
+        .map_err(|p| format!("cannot write the anchors of {rel}: {p:?}"))?;
+    atomic_write(&root.join(rel), &new).map_err(|e| format!("cannot write {rel}: {e}"))?;
+    let commit = format!("git add -- {rel} && git commit -m 'docs: anchors of {rel}' -- {rel}");
+    let stdout = if args.json {
+        let targets: Vec<String> = anchors.iter().map(|a| a.target.to_string()).collect();
+        format!(
+            "{}\n",
+            json!({"doc": rel, "wrote": targets, "notes": notes, "commit": commit})
+        )
+    } else {
+        let mut s = String::new();
+        for n in &notes {
+            s.push_str(n);
+            s.push('\n');
+        }
+        s.push_str(&format!(
+            "wrote {} anchor(s) to {rel}; run:\n{commit}\n",
+            anchors.len()
+        ));
+        s
+    };
+    Ok(Outcome {
+        code: 0,
+        stdout,
+        stderr: String::new(),
+    })
+}
+
+pub async fn run(args: AnchorsArgs) -> anyhow::Result<()> {
+    use std::io::Write;
+
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let out = evaluate(&args, &cwd);
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(out.stdout.as_bytes());
+    let _ = stdout.flush();
+    eprint!("{}", out.stderr);
+    if out.code != 0 {
+        std::process::exit(out.code);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    const SPEC: &str = "docs/superpowers/specs/s.md";
+    const A_RS: &str = "fn f() {\n    let x = 1;\n}\n\nfn g() {}\n";
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn write(dir: &Path, rel: &str, text: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn commit_all(dir: &Path, msg: &str) {
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", msg]);
+    }
+
+    /// A repo with `src/a.rs` and an unanchored spec, both committed.
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        write(dir.path(), "src/a.rs", A_RS);
+        write(
+            dir.path(),
+            SPEC,
+            "---\nkind: spec\nstatus: draft\ntitle: S\n---\n\n# S\n",
+        );
+        commit_all(dir.path(), "init");
+        dir
+    }
+
+    fn args(doc: &str, anchors: &[&str], reaffirm: bool) -> AnchorsArgs {
+        AnchorsArgs {
+            doc: PathBuf::from(doc),
+            anchors: anchors.iter().map(|s| s.to_string()).collect(),
+            reaffirm,
+            project: None,
+            json: false,
+        }
+    }
+
+    fn spec_text(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join(SPEC)).unwrap()
+    }
+
+    #[test]
+    fn showing_a_spec_with_no_anchors_teaches_the_command() {
+        let dir = repo();
+        let out = evaluate(&args(SPEC, &[], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("no anchors; codescout anchors"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[test]
+    fn anchor_writes_the_list_and_prints_the_commit_line() {
+        let dir = repo();
+        let out = evaluate(&args(SPEC, &["src/a.rs#f"], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(spec_text(dir.path()).contains("src/a.rs#f sha256:"));
+        assert!(
+            out.stdout
+                .contains("git add -- docs/superpowers/specs/s.md"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[test]
+    fn a_path_line_target_is_understood_and_said() {
+        let dir = repo();
+        let out = evaluate(&args(SPEC, &["src/a.rs:2"], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("understood src/a.rs:2 as src/a.rs#f"),
+            "{}",
+            out.stdout
+        );
+        assert!(spec_text(dir.path()).contains("src/a.rs#f sha256:"));
+    }
+
+    fn anchored_then_changed() -> tempfile::TempDir {
+        let dir = repo();
+        let out = evaluate(&args(SPEC, &["src/a.rs#f"], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(dir.path(), "anchor");
+        write(
+            dir.path(),
+            "src/a.rs",
+            "fn f() {\n    let x = 2;\n}\n\nfn g() {}\n",
+        );
+        commit_all(dir.path(), "change f");
+        dir
+    }
+
+    #[test]
+    fn show_reports_changed_after_the_symbol_body_changes() {
+        let dir = anchored_then_changed();
+        let out = evaluate(&args(SPEC, &[], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(out.stdout.contains("src/a.rs#f changed"), "{}", out.stdout);
+        assert!(out.stdout.contains("live"), "{}", out.stdout);
+    }
+
+    #[test]
+    fn reaffirm_rehashes_the_held_targets() {
+        let dir = anchored_then_changed();
+        let out = evaluate(&args(SPEC, &[], true), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(dir.path(), "reaffirm");
+        let out = evaluate(&args(SPEC, &[], false), dir.path());
+        assert!(out.stdout.contains("src/a.rs#f fresh"), "{}", out.stdout);
+    }
+
+    #[test]
+    fn reaffirm_on_a_spec_with_no_anchors_is_refused() {
+        let dir = repo();
+        let out = evaluate(&args(SPEC, &[], true), dir.path());
+        assert_eq!(out.code, 2);
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+    }
+
+    #[test]
+    fn a_document_outside_scope_is_refused_with_the_box_verb() {
+        let dir = repo();
+        write(dir.path(), "docs/notes.md", "# n\n");
+        commit_all(dir.path(), "notes");
+        let out = evaluate(&args("docs/notes.md", &["src/a.rs#f"], false), dir.path());
+        assert_eq!(out.code, 2);
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(out.stdout.contains("codescout box <key>"), "{}", out.stdout);
+    }
+
+    #[test]
+    fn an_uncommitted_target_file_is_refused_by_prepare() {
+        let dir = repo();
+        write(dir.path(), "src/a.rs", "fn f() {\n    let x = 9;\n}\n");
+        let out = evaluate(&args(SPEC, &["src/a.rs#f"], false), dir.path());
+        assert_eq!(out.code, 2);
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(!spec_text(dir.path()).contains("anchors:"));
+    }
+
+    #[test]
+    fn anchor_and_reaffirm_together_are_refused() {
+        let dir = repo();
+        let out = evaluate(&args(SPEC, &["src/a.rs#f"], true), dir.path());
+        assert_eq!(out.code, 2);
+        assert!(out.stdout.contains("not both"), "{}", out.stdout);
+    }
+}

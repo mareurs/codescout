@@ -213,6 +213,13 @@ enum Commands {
     /// when clean, 1 on problems, 2 and prints `NOT CHECKED — <reason>` when it cannot ask.
     KeyGate(codescout::cli::key_gate::KeyGateArgs),
 
+    /// Show, set or re-hash the anchors of a spec or plan under `docs/superpowers/specs` or
+    /// `plans`: the code symbols it rests on, each with the hash of its text. With no flag it
+    /// prints each anchor as `fresh`, `changed` or `gone`; `--anchor <target>` replaces the list;
+    /// `--reaffirm` re-hashes the held targets. It commits nothing and prints the commit line.
+    /// Exits 0 when done, 2 and prints `NOT DONE — <reason>` when it is not.
+    Anchors(codescout::cli::anchors::AnchorsArgs),
+
     /// Read-only: print the live hot entries of one lifecycle collection (the open ones, and the
     /// blocked or deferred ones whose revisit date has passed). Exits 0 when it printed the view;
     /// exits 2 and prints `NOT SHOWN — <reason>` when it could not. Exit 2 with EMPTY stdout is
@@ -790,6 +797,9 @@ async fn run_main() -> Result<()> {
         }
         Commands::KeyGate(args) => {
             codescout::cli::key_gate::run(args).await?;
+        }
+        Commands::Anchors(args) => {
+            codescout::cli::anchors::run(args).await?;
         }
         Commands::HotView(args) => {
             codescout::cli::hot_view::run(args).await?;
