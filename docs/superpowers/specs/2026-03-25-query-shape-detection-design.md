@@ -1,3 +1,9 @@
+---
+anchors:
+- src/tools/core/guards.rs#is_regex_like sha256:0ec0a72f779a08168d906ba26b5dd725a4a29dd918cd8a504acbca1f5949586c
+- src/tools/grep.rs#build_grep_regex sha256:6bcccdd43373e87045d3a98e938d96a4e939afafe0b3f9e5cb6ec8ffe20e9cb6
+---
+
 # Query-Shape Detection for Code Search Tools
 
 **Date:** 2026-03-25
