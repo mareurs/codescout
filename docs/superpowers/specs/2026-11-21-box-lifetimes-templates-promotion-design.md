@@ -48,7 +48,7 @@ What the measurement showed:
 - **The resident root is not session scratch.** Of its 131 directories (99.9 GB), about 55% are cited from git, about 8% are fully regenerable, at least 37 hold seals or manifests of paid runs, and repository copies for eval arms are 70% of the bytes in the four shards measured by size. A scratch box under the same root must not share a retention rule with them.
 - **Decisions sit in temporary places.** At least 16 resident directories hold the only copy of a ruling (an SDD `progress.md`), a review verdict or a prepayment report. Handoffs were rare: 0 to 2% of the sampled session-log writes.
 
-What changes: operator decision 5, D4 (the expiry and the caller with no session id), the Constraints line on removal, the kinds of the `scratch` template in D6, and tests 6, 9 and 10. Only the scratch box changes. Evidence (cited or sealed directories) and workspaces (repository copies, build trees) under the resident root are out of scope here; their retention is the bug above.
+What changes: operator decision 5, D1 § How the binary sees it (the `Temp` mechanism is gone from the code), D4 (the expiry and the caller with no session id), the Constraints line on removal, the kinds of the `scratch` template in D6, and tests 6, 9 and 10. Only the scratch box changes. Evidence (cited or sealed directories) and workspaces (repository copies, build trees) under the resident root are out of scope here; their retention is the bug above.
 
 ## Evidence (measured 2026-11-21 at `experiments` `5be8babde`)
 
@@ -151,9 +151,15 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 **Revisit-when:** the resident cache is cleared and open scratch entries are lost; or work moves between machines within one session.
 **Confidence:** medium. The place is settled by an existing convention. Whether the write path works outside a project root is not verified (see "Not verified").
 
-**How the binary sees it:** a scratch box is a `Temp` collection under a second root. The root is `<resident root>/<repo>/boxes/<session id>/`, and the box is `docs/trackers/temp/scratch/` inside it, so `load_collection(root, "scratch")` loads it with no change to the loader (`load_collection_dir` accepts only a folder that `place()` maps to `docs/trackers/<lifecycle>/<key>`). No fourth `Lifecycle` variant is added. The `scratch` template carries `exit_when: the session ends`, because `parse_schema` requires an exit condition for `Temp`.
+**How the binary sees it** (rewritten 2026-11-29; the text of 2026-11-21 named a `Temp` collection at `docs/trackers/temp/scratch/`, which the code no longer has). Commit `a9c76f40f` (2026-11-24, `docs/superpowers/specs/2026-11-24-box-collections-design.md`) made `lifetime` a required readme key and left one enum, `schema::Lifetime { Ledger, Stream }`. It removed `Lifecycle::Temp` and `templates::Lifetime::Scratch` because no template declared `lifetime: scratch`. That was a cleanup, not a decision against this box. Today:
 
-`temp/` inside the repository keeps its parked state. This design gives it no new meaning.
+- a readme or template with `lifetime: scratch` is refused (`take_lifetime`, `src/cli/boxes/templates.rs:168`: "must be stream or ledger");
+- a folder `docs/trackers/temp/` under a root is the old layout, and every box command refuses with `OLD_LAYOUT` (`src/librarian/lifecycle/layout.rs:24`, `old_layout` at line 36), so the old inner path must not be used;
+- `place()` (`layout.rs:126`) places collections under `docs/boxes/<box>/<collection>`.
+
+The plan picks one of two shapes. (a) `Lifetime::Scratch` comes back as a third value, the readme says `lifetime: scratch`, and the expiry of D4 keys on it. (b) The box is a `stream`, and the second root alone makes it scratch. Shape (a) keeps the lifetime in the readme, where the collections design put it. Shape (b) adds no enum value but gives the root a meaning, which the collections design moved away from. The writer recommends (a), with medium confidence.
+
+`temp/` is no longer a lifetime anywhere: a `docs/trackers/temp/` folder is the old layout.
 
 ### D2 — One rule for how an entry ends
 
