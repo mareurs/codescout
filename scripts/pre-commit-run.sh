@@ -217,6 +217,12 @@ run "refuse a commit citing an artifact id nothing resolves" \
 # degrades open and loudly on a missing or stale binary and on a gate that cannot ask.
 run "refuse a commit that creates a new document-key problem" scripts/pre-commit-key-space.sh
 
+# Self-gating (exits 0 when the commit stages nothing), read-only, never compiles, and it WARNS
+# rather than refuses: it asks an existing `codescout anchor-gate --staged`, which reads git alone.
+# It degrades open and loudly on a missing or stale binary and on a gate that cannot ask.
+run "warn when a commit removes code that a live document is anchored at" \
+    scripts/pre-commit-anchor-gate.sh
+
 # Self-gating (exits 0 when the commit stages no rename), and it WARNS rather than refuses.
 # Placed here, not folded into the foreign-index guard, because that guard has five early
 # `exit 0` paths and builds its rename maps after all of them -- `215a5cad` was a pathspec

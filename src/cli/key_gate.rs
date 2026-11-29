@@ -117,7 +117,7 @@ fn parse_listing(raw: &[u8]) -> Listing {
 /// Run git at `root` and return its stdout; a non-zero exit is an error carrying its stderr.
 /// The environment is inherited on purpose: inside a hook `GIT_INDEX_FILE` names the index the
 /// commit will use.
-fn git_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(crate) fn git_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = git_raw(root, args)?;
     if !out.status.success() {
         bail!(
@@ -129,7 +129,7 @@ fn git_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-fn git_raw(root: &Path, args: &[&str]) -> Result<std::process::Output> {
+pub(crate) fn git_raw(root: &Path, args: &[&str]) -> Result<std::process::Output> {
     Command::new("git")
         .arg("-C")
         .arg(root)

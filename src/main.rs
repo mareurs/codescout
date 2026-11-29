@@ -220,6 +220,12 @@ enum Commands {
     /// Exits 0 when done, 2 and prints `NOT DONE — <reason>` when it is not.
     Anchors(codescout::cli::anchors::AnchorsArgs),
 
+    /// Warn when the staged commit removes, moves or renames code that a live spec or plan under
+    /// `docs/superpowers/specs` or `plans` is anchored at (see `codescout anchors`). Reads git
+    /// only (`--staged` is required) and never refuses a commit. Exits 0 with no warning, 1 with
+    /// warnings on stdout, 2 and prints `NOT CHECKED — <reason>` when it cannot ask.
+    AnchorGate(codescout::cli::anchor_gate::AnchorGateArgs),
+
     /// Read-only: print the live hot entries of one lifecycle collection (the open ones, and the
     /// blocked or deferred ones whose revisit date has passed). Exits 0 when it printed the view;
     /// exits 2 and prints `NOT SHOWN — <reason>` when it could not. Exit 2 with EMPTY stdout is
@@ -800,6 +806,9 @@ async fn run_main() -> Result<()> {
         }
         Commands::Anchors(args) => {
             codescout::cli::anchors::run(args).await?;
+        }
+        Commands::AnchorGate(args) => {
+            codescout::cli::anchor_gate::run(args).await?;
         }
         Commands::HotView(args) => {
             codescout::cli::hot_view::run(args).await?;
