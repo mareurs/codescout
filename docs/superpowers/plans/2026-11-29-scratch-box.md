@@ -105,7 +105,7 @@ Set and restore env vars in each test (the repository's test-isolation rule); us
 
 - [ ] **Step 3: Run both — they fail to compile**
 
-- [ ] **Step 4: Implement `resident.rs`** (git through `std::process::Command` with `GIT_DIR`/`GIT_WORK_TREE` removed, as `key_gate::git_raw` does; `realpath -m` semantics = canonicalize the existing prefix and join the rest).
+- [ ] **Step 4: Implement `resident.rs`** (git through `std::process::Command` with every variable of `crate::util::git_env::GIT_REDIRECTING_ENV` removed; `key_gate::git_raw` removes none, so do not copy it; `realpath -m` semantics = canonicalize the existing prefix and join the rest).
 
 - [ ] **Step 5: Run — all pass. Commit**
 
