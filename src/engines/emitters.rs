@@ -207,9 +207,11 @@ pub(crate) const ANCHORED_SHOWN: usize = 3;
 
 /// The most bytes the documents block of one answer may take, its leading newline included. A
 /// document whose path alone does not fit still arrives, on a line of its own.
+// cap-class: NOT_A_CAP — bounds the documents hint block; the tool result it follows reaches the caller whole, and a document not shown arrives on the next call
 pub(crate) const DOCS_BLOCK_MAX: usize = 400;
 
 /// The most bytes of a document's title that the documents block keeps.
+// cap-class: NOT_A_CAP — bounds the title text inside that hint; the document's path is always named whole
 const DOCS_TITLE_MAX: usize = 50;
 
 /// Engine `anchored-entries`. What rests on the file the call names (`PostCtx::anchored`, looked
@@ -302,7 +304,7 @@ fn documents_block_text(path: &str, docs: &[(&str, &str, String)]) -> (String, u
     for n in (1..=docs.len()).rev() {
         let text = compose(n);
         // `trailing_block` puts one newline before the text; the limit counts it.
-        if text.len() + 1 <= DOCS_BLOCK_MAX {
+        if text.len() < DOCS_BLOCK_MAX {
             return (text, n);
         }
     }
