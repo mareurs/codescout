@@ -1,3 +1,12 @@
+---
+anchors:
+- src/tools/symbol/call_graph/mod.rs#CallGraph sha256:79d374df5e124cbd51931c281b34d19d8aa2f1532c8967b5e7f3a98c8cc2b1cd
+- src/tools/symbol/call_graph/traversal.rs#bfs sha256:78a9bea42b82e250654b926b9f3a7c8687931ab1a1c880576e93794d684fb500
+- src/tools/symbol/call_edges/resolver.rs#resolve_one_hop sha256:ae88cb00a5fbb0b282bc55229bafc55ce84e153bb6e87b0355268d5f2eb61b4d
+- src/tools/symbol/call_edges/cache.rs#EdgeCache sha256:df63d5aa7fe4b4cadd5e777f7af92b34414d5ce0094b7f29a7661cfa3b8fe10b
+- src/tools/symbol/call_edges/ts_classifier.rs#position_is_call sha256:03f16a1da96b316a72f9caec7f6363f0cd4be651d6dd39e1f2627c40ec9d3ee8
+---
+
 # Call Graph (item A) — Design
 
 **Status:** Design (post-brainstorm). Implementation plan to follow via `superpowers:writing-plans`.
