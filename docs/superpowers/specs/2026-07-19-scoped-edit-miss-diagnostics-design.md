@@ -1,3 +1,10 @@
+---
+anchors:
+- src/tools/markdown/edit_markdown.rs#diagnose_scoped_miss sha256:a6ff9964ff0f5b8c08277ad3404424b3ccef24515569fe737f4d7ab098d17b5e
+- src/tools/markdown/edit_markdown.rs#plan_scoped_edit sha256:86c9b31137b5898958eded360667187c20a1f4dc6c99d9802e4063b54a468d0c
+- src/librarian/tools/update.rs#apply_body_edits sha256:7973ebe80fcd70eed4b8a077504057cb7578af416b7f7e27b02be796779cffa1
+---
+
 # Design — Closest-match diagnostics for scoped-edit misses
 
 **Date:** 2026-07-19
