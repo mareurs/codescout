@@ -5,6 +5,11 @@ status: draft
 title: Harness-delivered hints — design
 owners:
 - marius
+anchors:
+- src/symbol/declaration.rs#declaration_changed sha256:df814983b6f36da0d417af20f8b142990aa813be99fd43c38cf5d593fa340f33
+- src/tools/symbol/callers_check.rs#check_callers sha256:b080d2c24f39eb5488fe10f3605c2628ee6630aa212e1bd2478997fcfd4ea351
+- src/tools/symbol/edit_code.rs#verify_callers_hint sha256:495f371d3405e8b4dd1e55666a87475942b959ecd79a24e7198ce87a97b854cd
+- src/tools/symbol/edit_code.rs#attach_advice sha256:701c5ca9c18432e3acdb72c344fa913d55c7a6a68537cb82fa47ce5c19d42d24
 ---
 
 # Harness-delivered hints — design
