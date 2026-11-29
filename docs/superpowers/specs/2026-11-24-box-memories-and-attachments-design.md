@@ -1,3 +1,12 @@
+---
+anchors:
+- src/cli/boxes/files.rs#attach sha256:b1f103bfd7b643a8be146e25583be6aa44da40be207f6104311ec52233ea127f
+- src/cli/boxes/files.rs#ensure_hidden_ignored sha256:70eeb21c6d219ad5c4e3f336c53a6bc39a792edfc2811d82a521e5bd6b471d55
+- src/cli/boxes/files.rs#hidden_in_worktree sha256:39cebfc6eab015dede7a638e0978b2afa2cc53107bc3dfca611d9c957af35dfd
+- src/librarian/lifecycle/layout.rs#place sha256:8ca4c387dca62cd0ad4e6eaa86b5d3f84d41873097dbb71c2d00086409720203
+- src/librarian/lifecycle/schema.rs#KEY_MEMORY_KINDS sha256:48bbd6d43b6e9f625d4d40785bb67d07fd3ac3c532021ec67ff274ab338a2510
+---
+
 # A box holds its memories and the files of its entries
 
 Date: 2026-11-24. Status: approved by the operator on 2026-11-24; revised the same day for the `.hidden` folder (commit by default, `--hidden` the exception), at the operator's direction.
