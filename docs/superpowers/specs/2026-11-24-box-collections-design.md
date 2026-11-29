@@ -1,3 +1,11 @@
+---
+anchors:
+- src/librarian/lifecycle/address.rs#Address sha256:9097b9dfe78687d75d675bb75aab32bc8e950f45fc508f5eb118073b0cfddeca
+- src/librarian/lifecycle/address.rs#parse_target sha256:aaa8a107af4ac754d6ab2b999e5d5a12166131e9f1f684a8e6be3122091940cc
+- src/librarian/lifecycle/layout.rs#place sha256:8ca4c387dca62cd0ad4e6eaa86b5d3f84d41873097dbb71c2d00086409720203
+- src/librarian/lifecycle/relayout.rs#plan_relayout sha256:d7a4a5613dd4d54d5e59726f559a44c32b75b49a2577072432cc40d022c1d0df
+---
+
 # Box collections: a box is a folder of collections, and lifetime is a property
 
 Status: approved by the operator on 2026-11-24. Corrected the same day after the plan's
