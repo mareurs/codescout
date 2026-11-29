@@ -17,4 +17,6 @@ status_since: 2026-11-29
 
 **Expected:** a retention rule that knows which directories are still cited or sealed, and reports the rest before it removes them. The session scratch box of `docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md` (D1, not built) lives under the same root, with a 14-day expiry-with-notice for dead sessions agreed by the operator on 2026-11-29; the two rules should be one.
 
+**KNOWN, narrower:** the open issue `db0811b084ccb409` (docs/issues/2026-11-14-root-fs-96pct-no-reclaim-lifecycle-for-experiment-artifacts.md, severity high) covers the reclaim lifecycle of all experiment artifacts, resident caches among them, and lists what a cleanup must not touch. This entry adds the 2026-11-29 measurement and the link to the scratch box expiry; fix both under one rule.
+
 **Found by:** a session-log mining session in claude-plugins (2026-11-29).
