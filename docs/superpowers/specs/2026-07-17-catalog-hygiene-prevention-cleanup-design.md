@@ -1,3 +1,11 @@
+---
+anchors:
+- src/librarian/tools/temp_write_guard.rs#guard_temp_workspace_write sha256:756d0523c18d4f9efd760a76c8f7c6a288d6c8d9c63dec6bbb68283705870887
+- src/librarian/catalog/mod.rs#catalog_db_path sha256:ce0ae80c7601e9fe515f37691aa9801d9f11be1cd9c4580a1ac1ab294bc451d9
+- src/librarian/tools/doctor.rs#prune_dead_root sha256:755402ad83d1a69baa995232e498a5714c3ec424dfcd9979acca47ff0dc39f8b
+- src/librarian/tools/doctor.rs#derive_dead_roots sha256:81f42ecbee9c3ee7641db53fd06ef0c7cb8e942d2fd76db1cf4779ea79a17358
+---
+
 # Design — Catalog hygiene: temp-write prevention + batch dead-root cleanup
 
 - **Date:** 2026-07-17
