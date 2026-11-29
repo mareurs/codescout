@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Research Skills Design
 
 **Date:** 2026-04-20
