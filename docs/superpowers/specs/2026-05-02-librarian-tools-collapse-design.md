@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Librarian Tools Collapse: 16 → 5
 
 **Date:** 2026-05-02
