@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # read_markdown Render Redesign — Round 2 Eval
 
 **Date:** 2026-05-15
