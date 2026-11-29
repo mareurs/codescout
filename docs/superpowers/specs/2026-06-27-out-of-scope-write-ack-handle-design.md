@@ -10,6 +10,13 @@ tags:
   - write-tools
   - friction
 created: 2026-06-27
+anchors:
+- src/tools/core/write_ack.rs#resolve_write_or_capture sha256:8bc940a706c6d263e050f75e9abb407f0ad6599689c317be7e6d6b4ab193f43d
+- src/tools/core/write_ack.rs#maybe_replay_ack sha256:7af70d4837ebd8845ca2e39e7ad02657e149336e63e853380b3451452b0929b5
+- src/util/path_security.rs#classify_write_path sha256:9f90b871068ea4a8276d60f8d8bc45bd47b46e77b3f6a19999116242187f1339
+- src/util/path_security.rs#WritePathDecision sha256:741656b9255204a733b84a60a86b5e9f705b4dbb65aa600bec181d5768e69b91
+- src/tools/output_buffer.rs#PendingAck sha256:06071549fd857b491fb6a315e401470e8f84ac1694bdaf7f00be7a007fd7d67b
+- src/tools/output_buffer.rs#PendingAckWrite sha256:6834ffb438fa7f3e21147283f85a141839beaaeef8ec2afb8bd43ac60e900e7a
 ---
 
 # Out-of-scope write ack handle
