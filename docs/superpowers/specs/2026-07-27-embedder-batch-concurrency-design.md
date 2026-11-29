@@ -1,3 +1,11 @@
+---
+anchors:
+- src/retrieval/embedder.rs#EmbedderHttp/embed_batch sha256:725289bc16937bf7f80cfe75a8fd1515c960da84ec071d19ea095ee677b7e059
+- src/retrieval/embedder.rs#EmbedderHttp/embed_one_batch sha256:7b4049d64475438d108fe2d5492096b8ac4984f32728fb004dfbe3bad7ee6e5b
+- src/retrieval/embedder.rs#EmbedderHttp/resolve_batch_size sha256:e00641c582a090d7164e2e9d71b3b42280f141eb869061c8f8a5e3032bee0252
+- src/retrieval/sync.rs#impl crate::retrieval::client::RetrievalClient/sync_project sha256:602a574e76aaf1488e9ed379584dda1ab61b0d3cde635cdd057ce824157d59dc
+---
+
 # Design — Embedder batch sizing + bounded request concurrency
 
 **Status:** design approved 2026-07-27 · branch `experiments` · **two sequenced stages**
