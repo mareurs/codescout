@@ -1,3 +1,11 @@
+---
+anchors:
+- src/tools/run_command/attribution.rs#wip_author_diagnostic_in sha256:aa8c80e72a8410e397d7ff1500c24534b34fa5c92d8ea734d64b0ad14dc00af9
+- src/usage/attribution_outcome.rs#record sha256:39e890748f578acf65bf28d3330b42235ace6edb292c7ed41ed4a95504380cce
+- src/usage/attribution_outcome.rs#Outcome sha256:dc827c6111fb72e55cd7117dfdd2b1ba73f9643ddb2202af3e384f835bc9e8b0
+- src/usage/db.rs#open_db sha256:c5bde7c3c659abaca239acbc9afd19588acbf5e2ad16e601a73feb8432896158
+---
+
 # Record the red-attribution outcome in `usage.db`, never in the response
 
 Date: 2026-11-01. Size: a small change. Bug: `c8c8040d3735ae4c`.
