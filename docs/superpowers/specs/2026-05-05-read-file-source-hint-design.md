@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # read_file source-range hint gate
 
 **Date:** 2026-05-05
