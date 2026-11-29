@@ -1,11 +1,12 @@
 ---
 kind: entry
 status: open
-title: 'box-lifetimes spec: D1 built the scratch box on a Temp collection that commit a9c76f40f removed three days later'
+title: 'box-lifetimes spec: D1 built the scratch box on Lifecycle::Temp and Lifetime::Scratch, which two commits removed three days later'
 created: 2026-11-29
 entry_kind: friction
 log:
 - '2026-11-29 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-11-29 edited:title codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 status_since: 2026-11-29
 ---
 
