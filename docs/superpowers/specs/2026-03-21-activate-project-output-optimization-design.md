@@ -1,3 +1,9 @@
+---
+anchors:
+- src/tools/config/mod.rs#build_activation_response sha256:2dc08d14de36d0f72bece0555baf1fb05cf690200bc5a39a9ba61cc2a8e7497a
+- src/agent/mod.rs#Agent/activate_within_workspace sha256:0a059b26a1089618ba38d5c206da72c6eea9b025a15aceb4a43b778d98ae88a7
+---
+
 # activate_project Output Optimization
 
 **Date:** 2026-03-21
