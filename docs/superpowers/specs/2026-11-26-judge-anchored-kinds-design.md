@@ -1,3 +1,12 @@
+---
+anchors:
+- src/librarian/lifecycle/schema.rs#CollectionSchema/judged sha256:ce1176176fc708e009b8c05821633a7255669be38da6c2d23361fd2d2bc51609
+- src/librarian/lifecycle/timeline/mod.rs#assess_anchors sha256:11a814e6c8fd4431399c72dd36ecfe2f083f4a0368162c2e4bc2addf5dc292df
+- src/cli/boxes/judge.rs#judge_box_with sha256:6a40eb19a9c3cfcb2b7f491ce338ea33520ad60b133bd24058dc72399d58bd5d
+- src/cli/boxes/timeline.rs#box_views sha256:d88689d7fac26de50483bd86880bde6862162f12a2059dcd497bcbf10247596a
+- src/cli/boxes/check.rs#judged_kind_problems sha256:1c7e689279d0c3610305e8baa33e4403b6c5a24e33efdadf69aa4a2e02e3b0f4
+---
+
 # Judge every anchored kind that a box declares: one concept, an anchored entry
 
 Date: 2026-11-26. Size: a project (about 8 touch points, one new readme key). Status: awaiting approval.
