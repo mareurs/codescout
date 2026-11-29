@@ -12,6 +12,13 @@ tags:
 - design
 topic: null
 time_scope: null
+anchors:
+- src/peer/protocol.rs#PeerEnvelope sha256:1fd92f3abf0787d07aa03b26f06dfdf32e4b7b2f10c985a8034c3847c9e76904
+- src/peer/server.rs#PEER_EXPOSED_TOOLS sha256:576edf78e618428c922615553e7c845d49348ad4eafd49c74cd0f6df54ec3f21
+- src/peer/server.rs#handle_tool_call_inner sha256:383acf0e6a27e296887c1c7536b853e5377483a548927a18153f7c45d57fd6e1
+- src/peer/server.rs#build_server_for sha256:22b5911938b4dac7f1e34385bc3d0f657970c037401020ccd98c769aeb1a8fb2
+- src/peer/launch.rs#ensure_peer_serve sha256:790b8eb88fa39465ff720afeb6c49c58bd83c0302df777012a9147899acf211d
+- src/peer/registry.rs#Registry sha256:125bcb86a4374edbdecc1ecba0acfad16d1182eb38c4eeb326f90c6e8df8b38d
 ---
 
 # Peer Delegation Protocol — Design Spec
