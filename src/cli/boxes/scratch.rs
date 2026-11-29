@@ -735,15 +735,8 @@ impl Scratch<'_> {
             Some(key) if filed.code != 2 => key,
             _ => return Ok(filed),
         };
-        let not_committed = (filed.code != 0).then(|| {
-            let why = match flat(&reason) {
-                why if why.is_empty() => "exit 1".to_string(),
-                why => why,
-            };
-            format!(
-                "the target entry {target_key} is filed in {to}, but its commit step failed ({why}); stderr names its files, commit those left in the working tree by hand"
-            )
-        });
+        let not_committed =
+            (filed.code != 0).then(|| not_committed_line(&target_key, &to, &flat(&reason)));
         let closed = format!("**Promoted to:** {to}, entry {target_key}");
         let marked = self
             .closed_text(&loaded, &found.text, PROMOTED, Some(&closed))
@@ -769,12 +762,7 @@ impl Scratch<'_> {
             }
             Err(why) => {
                 out.code = 1;
-                let line = format!(
-                    "the target entry {target_key} is filed, and the scratch entry {} is not marked promoted ({why}); close it by hand: codescout box {} close {} dropped",
-                    found.key,
-                    self.named(),
-                    found.key
-                );
+                let line = not_marked_line(&target_key, &found.key, &why, &self.named());
                 if self.json {
                     out.stdout = with_keys(&out.stdout, &[("scratch_not_marked", json!(line))]);
                 } else {
@@ -840,6 +828,25 @@ struct Found {
     kind: String,
     path: PathBuf,
     text: String,
+}
+
+/// The line for a promote whose target answered with exit 1 and a key: the entry is filed, and a
+/// step after the filing failed. A failed commit leaves the files in the working tree; a failed step
+/// after a good commit leaves nothing to commit.
+fn not_committed_line(target_key: &str, to: &str, why: &str) -> String {
+    let why = if why.is_empty() { "exit 1" } else { why };
+    if why.starts_with("commit step failed after the commit succeeded") {
+        format!("the target entry {target_key} is filed and committed in {to}, but a later step failed ({why})")
+    } else {
+        format!("the target entry {target_key} is filed in {to}, but its commit step failed ({why}); stderr names its files, commit those left in the working tree by hand")
+    }
+}
+
+/// The line for a promote whose target filed the entry but whose source could not be marked.
+fn not_marked_line(target_key: &str, entry: &str, why: &str, named: &str) -> String {
+    format!(
+        "the target entry {target_key} is filed, and the scratch entry {entry} is not marked promoted ({why}); close it by hand: codescout box {named} close {entry} dropped"
+    )
 }
 
 /// The key of the entry an `add` filed: the first line of its text, or its `key` under `--json`;
@@ -1556,6 +1563,32 @@ mod tests {
             .unwrap_or_else(|| panic!("a line says the target is filed: {out:?}"));
         assert!(said.contains("no commits today"), "{said}");
         assert!(said.contains("; "), "a reason and a next step: {said}");
+    }
+
+    // mutation: print the working-tree next step when the commit already succeeded, or drop `--session`
+    // from the close-by-hand line of another session's box.
+    #[test]
+    fn the_promote_lines_name_the_next_step_that_is_true() {
+        let failed = not_committed_line("k1", "k", "no commits today");
+        assert!(
+            failed.contains("commit those left in the working tree"),
+            "{failed}"
+        );
+        let stands = not_committed_line(
+            "k1",
+            "k",
+            "commit step failed after the commit succeeded: r",
+        );
+        assert!(stands.contains("filed and committed in k"), "{stands}");
+        assert!(!stands.contains("working tree"), "{stands}");
+        assert!(not_committed_line("k1", "k", "").contains("(exit 1)"));
+        let marked = not_marked_line("k1", "e1", "disk full", "scratch --session s-0");
+        assert!(
+            marked.ends_with(
+                "close it by hand: codescout box scratch --session s-0 close e1 dropped"
+            ),
+            "{marked}"
+        );
     }
 
     // mutation: take the key of any answer, a refusal that exits 1 included (the scratch entry would be

@@ -1,7 +1,7 @@
 ---
 lifetime: scratch
 singleton: true
-summary: session notes, outside git; removed within 14 days of its last change once the session stops
+summary: session notes, outside git; removed 14+ days after its last change, once the session stops
 version: 1
 entry_kinds:
 - note

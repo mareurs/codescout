@@ -2941,11 +2941,14 @@ mod tests {
             .lines()
             .find(|l| l.trim_start().starts_with("scratch"))
             .unwrap();
-        assert!(
-            scratch.contains("one per session, made by codescout box scratch add"),
-            "{scratch}"
-        );
+        assert!(scratch.contains("one per session"), "{scratch}");
         assert!(!scratch.contains("one per repository"), "{scratch}");
+        assert!(
+            out.stdout
+                .contains("scratch: made by codescout box scratch add --title <title>\n"),
+            "{}",
+            out.stdout
+        );
     }
 
     #[test]

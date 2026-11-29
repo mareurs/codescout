@@ -107,8 +107,8 @@ pub fn list(root: &Path, json: bool) -> Outcome {
                     cell.push_str(" (repo)");
                 }
                 if t.lifetime == Lifetime::Scratch {
-                    // `box new` refuses a scratch template: the first `scratch add` makes the box.
-                    cell.push_str(" one per session, made by codescout box scratch add");
+                    // `box new` refuses a scratch template; a line below the table says what makes the box.
+                    cell.push_str(" one per session");
                 } else if t.singleton {
                     cell.push_str(" one per repository");
                 }
@@ -130,6 +130,13 @@ pub fn list(root: &Path, json: bool) -> Outcome {
                 "  {:<name_w$}   {cell:<cell_w$}   {}\n",
                 t.name, t.summary
             ));
+        }
+        if loaded
+            .templates
+            .iter()
+            .any(|t| t.lifetime == Lifetime::Scratch)
+        {
+            out.push_str("scratch: made by codescout box scratch add --title <title>\n");
         }
         for (entry, reason) in &loaded.broken {
             out.push_str(&format!(
@@ -1606,7 +1613,7 @@ mod tests {
         assert!(!text.contains('\u{1b}'), "{text:?}");
         assert_eq!(
             text.lines().count(),
-            templates::builtin().len() + 2,
+            templates::builtin().len() + 3,
             "{text:?}"
         );
         let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
