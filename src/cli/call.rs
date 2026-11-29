@@ -34,7 +34,7 @@
 //! refusal `text` lists every requested field); an
 //! input that is not JSON is recorded as `{"_door":{"unparsed":"<first 2000 characters>"}}`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::Args;
@@ -477,6 +477,17 @@ async fn run_recorded_tail(
             record.cc_session_id.as_deref(),
             record.hints_dir.clone(),
         );
+        let root = std::env::current_dir()
+            .ok()
+            .and_then(|d| crate::librarian::current_project::lookup_git_root(&d));
+        attach_door_teach(
+            &mut answer,
+            tool,
+            &input,
+            record.cc_session_id.as_deref(),
+            record.hints_dir.clone(),
+            root.as_deref(),
+        );
         answer
     })
 }
@@ -501,6 +512,64 @@ async fn run_tool(
 /// Where the guide ledgers live: the directory the MCP server keeps its own in.
 pub(crate) fn guide_hints_dir() -> Option<PathBuf> {
     crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("guide_hints"))
+}
+
+/// The writer's line, through the door: a `doc create` whose answer names a live spec or plan with
+/// no anchors carries the S6 line, once per session and document.
+pub(crate) fn attach_door_teach(
+    answer: &mut Value,
+    tool: &str,
+    input: &Value,
+    session: Option<&str>,
+    dir: Option<PathBuf>,
+    root: Option<&Path>,
+) {
+    let (Some(session), Some(root)) = (session.filter(|s| !s.is_empty()), root) else {
+        return;
+    };
+    if tool != "doc" || input.get("action").and_then(Value::as_str) != Some("create") {
+        return;
+    }
+    let Some(rel) = answer
+        .get("rel_path")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    if !crate::librarian::lifecycle::anchor::document::lacks_anchors(root, &rel) {
+        return;
+    }
+    let mut ledger = GuideLedger::load(&format!("door-{session}"), dir);
+    let text = {
+        let ctx = PostCtx {
+            selector: None,
+            value: answer,
+            content_topic: None,
+            overflowing: false,
+            anchored_path: None,
+            anchored: &[],
+            doc_drift: None,
+            doc_unanchored: Some(&rel),
+        };
+        match crate::engines::emitters::emit_anchor_teach(&ctx, &mut ledger) {
+            Emitted::Claimed(emission) => emission
+                .blocks
+                .iter()
+                .filter_map(|block| block.as_text().map(|t| t.text.trim_start().to_string()))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Emitted::Declined => String::new(),
+        }
+    };
+    if text.is_empty() {
+        return;
+    }
+    let joined = match answer.get("_guide").and_then(Value::as_str) {
+        Some(earlier) if !earlier.is_empty() => format!("{earlier}\n{text}"),
+        _ => text,
+    };
+    answer["_guide"] = Value::String(joined);
 }
 
 /// Adds the guide section an MCP call of the same shape would receive, as a `_guide` string on the
@@ -835,6 +904,127 @@ mod guide_tests {
         let dir = tempfile::tempdir().unwrap();
         let hints = dir.path().join("guide_hints");
         (dir, Some(hints))
+    }
+
+    // ---- the writer's line, through the door: `doc create` of a spec with no anchors ----
+
+    const TEACH_SPEC: &str = "docs/superpowers/specs/s.md";
+
+    fn root_with_spec(text: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(TEACH_SPEC);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+        dir
+    }
+
+    fn created() -> Value {
+        json!({"key": "s", "rel_path": TEACH_SPEC})
+    }
+
+    fn create() -> Value {
+        json!({"action": "create", "kind": "spec", "rel_path": TEACH_SPEC})
+    }
+
+    #[test]
+    fn a_created_spec_with_no_anchors_gets_the_line_once_per_session() {
+        let root = root_with_spec("---\nstatus: draft\n---\n# S\n");
+        let (_dir, hints) = hints();
+        let mut first = created();
+        attach_door_teach(
+            &mut first,
+            "doc",
+            &create(),
+            Some("sess-1"),
+            hints.clone(),
+            Some(root.path()),
+        );
+        let text = guide(&first).expect("the first create carries the line");
+        assert!(
+            text.contains(&format!(
+                "codescout anchors {TEACH_SPEC} --anchor path#symbol (or path:line)"
+            )),
+            "{text}"
+        );
+        assert_eq!(
+            first["rel_path"],
+            json!(TEACH_SPEC),
+            "the result is still there"
+        );
+        let mut again = created();
+        attach_door_teach(
+            &mut again,
+            "doc",
+            &create(),
+            Some("sess-1"),
+            hints.clone(),
+            Some(root.path()),
+        );
+        assert_eq!(again, created(), "the same document twice adds nothing");
+        let mut other_session = created();
+        attach_door_teach(
+            &mut other_session,
+            "doc",
+            &create(),
+            Some("sess-2"),
+            hints,
+            Some(root.path()),
+        );
+        assert!(guide(&other_session).is_some(), "another session is taught");
+    }
+
+    #[test]
+    fn the_line_joins_a_guide_the_answer_already_carries() {
+        let root = root_with_spec("# S\n");
+        let (_dir, hints) = hints();
+        let mut a = created();
+        a["_guide"] = json!("an earlier guide");
+        attach_door_teach(
+            &mut a,
+            "doc",
+            &create(),
+            Some("s"),
+            hints,
+            Some(root.path()),
+        );
+        let text = guide(&a).unwrap();
+        assert!(text.starts_with("an earlier guide\n"), "{text}");
+        assert!(text.contains("this document has no anchors"), "{text}");
+    }
+
+    #[test]
+    fn nothing_is_added_for_an_anchored_spec_another_action_another_tool_or_no_session() {
+        let hash = "0".repeat(64);
+        let anchored = root_with_spec(&format!(
+            "---\nstatus: draft\nanchors:\n- src/a.rs#f sha256:{hash}\n---\n"
+        ));
+        let bare = root_with_spec("---\nstatus: draft\n---\n");
+        let (_dir, hints) = hints();
+        let cases: [(&Path, &str, Value, Option<&str>); 5] = [
+            (anchored.path(), "doc", create(), Some("s")),
+            (bare.path(), "doc", json!({"action": "find"}), Some("s")),
+            (bare.path(), "doc", json!({"action": "update"}), Some("s")),
+            (bare.path(), "librarian", create(), Some("s")),
+            (bare.path(), "doc", create(), None),
+        ];
+        for (root, tool, input, session) in cases {
+            let mut a = created();
+            attach_door_teach(&mut a, tool, &input, session, hints.clone(), Some(root));
+            assert_eq!(a, created(), "{tool} {input} {session:?}");
+        }
+        let mut control = created();
+        attach_door_teach(
+            &mut control,
+            "doc",
+            &create(),
+            Some("s"),
+            hints,
+            Some(bare.path()),
+        );
+        assert!(
+            guide(&control).is_some(),
+            "the control: the bare spec teaches"
+        );
     }
 
     #[test]

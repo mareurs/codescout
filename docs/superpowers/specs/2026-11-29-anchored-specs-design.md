@@ -148,7 +148,7 @@ When a codescout write tool that names the document in its `path` (`edit_file`, 
 
 `<!-- this document has no anchors, once per agent. Anchor each symbol its mechanism rests on: codescout anchors {doc} --anchor path#symbol (or path:line) -->`
 
-The trigger is a successful write (`Tool::is_write`) that names the document in its `path` and is not held for an ack. A read, a failed write and a held write give no block. A document counts as having no anchors when its frontmatter has no `anchors:` key that reads and no item under it that does not read; one with anchors, an ended status, a hidden folder or a path outside `specs` and `plans` gets no block. A new empty spec gets the block at once. A document made or changed through the `doc` door (`codescout call doc`, which names `rel_path` or `id`, not `path`) gets no block.
+The trigger is a successful write (`Tool::is_write`) that names the document in its `path` and is not held for an ack. A read, a failed write and a held write give no block. A document counts as having no anchors when its frontmatter has no `anchors:` key that reads and no item under it that does not read; one with anchors, an ended status, a hidden folder or a path outside `specs` and `plans` gets no block. A new empty spec gets the block at once. A `doc create` through the door (`codescout call doc`) teaches the same line, once per session and document, in the answer's `_guide` string; it needs a session id, as every door guide does. A `doc update` names an `id`, not a path, and gets no block.
 
 **Confidence:** medium; whether agents act on it is the measurement below.
 
