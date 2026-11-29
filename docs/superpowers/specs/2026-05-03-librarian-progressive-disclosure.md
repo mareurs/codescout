@@ -1,3 +1,11 @@
+---
+anchors:
+- src/librarian/tools/create.rs#call sha256:ec0252fe90a9ab6614577a5179c2b933ba6324d0e1ca50b64cc9e7f3206c2499
+- src/librarian/tools/find.rs#call sha256:c2fb46789079739f23eb77d847879d306e2a1999dd842c60850a4b0d52ce0aa3
+- src/librarian/tools/find_derived.rs#DerivedPage/catalog_summary sha256:1a77b5fdd0ab0c65eca9cc96e5322494360c66faaa4efa9015df1227d1f3b710
+- src/librarian/tools/artifact.rs#impl Tool for Artifact/description sha256:c0b5ca48fe43e4fe06fbe44adf31b8bded79f4b520f780b96a70d1d7da2365eb
+---
+
 # Librarian Progressive Disclosure & Tracker Terminology
 
 **Date:** 2026-05-03
