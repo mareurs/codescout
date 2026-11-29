@@ -1,3 +1,12 @@
+---
+anchors:
+- src/cli/boxes/readme.rs#print_once sha256:39222babdcfe84d3ff42e66af888ce7d196dd592f7fe5394617096a7e6ad3bb3
+- src/cli/boxes/readme.rs#compose sha256:1f0aed9605f40ab923101cd809938d8ce815c07055ffcfcfda0bef01bd0058ae
+- src/cli/boxes/readme.rs#budget_line sha256:14930f48514251557cf27fb36840b160b54ec9524e7abec9b628459a3fa4747e
+- src/librarian/lifecycle/write.rs#split_sections sha256:8b76b6bc9d1e3b26237f5d7b6e730fcb72b63d3c578154744fca69accd0bf493
+- src/cli/boxes/open.rs#open_box sha256:948c98154a96d6efe2f88bcedfddc3559be28fc64d9a20bac3d7951d3ebc3a62
+---
+
 # A box's readme is paid for once per session, and shared text lives once
 
 Date: 2026-11-28. Status: approved by the operator on 2026-11-28. Size: a project.
