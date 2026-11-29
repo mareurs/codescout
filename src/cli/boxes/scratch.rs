@@ -1969,6 +1969,36 @@ mod expiry_tests {
         assert!(!e.boxes().join(EXPIRED_LOG).exists());
     }
 
+    // mutation: ask the liveness of another id than the box's own (the caller's, or the first box's): a
+    // live session's box would expire, or a dead one's be kept.
+    #[tokio::test]
+    async fn the_liveness_asked_is_that_of_the_boxs_own_session() {
+        let e = E::new();
+        e.add("s-1", "Live open").await;
+        e.add("s-2", "Dead open").await;
+        e.add("s-3", "The callers own").await;
+        for id in ["s-1", "s-2", "s-3"] {
+            e.age(id, 30 * DAY);
+        }
+        let liveness = |id: &str| match id {
+            "s-1" => Liveness::Live { pid: 7 },
+            "s-2" => Liveness::Dead,
+            other => panic!("liveness asked of {other:?}, which no box of the sweep belongs to"),
+        };
+        let lines = e.sweep(Some("s-3"), &liveness);
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-2".into(),
+                open: 1,
+                action: ScratchAction::Expired { dropped: 1 },
+            }]
+        );
+        assert!(e.dir("s-1").is_dir(), "the live session's box is kept");
+        assert!(!e.dir("s-2").exists(), "the dead session's box expires");
+        assert!(e.dir("s-3").is_dir(), "the caller's own box is kept");
+    }
+
     // mutation: expire at 13 days, or compute the expiry from the readme alone.
     #[tokio::test]
     async fn a_dead_box_with_open_entries_13_days_old_is_listed_with_its_expiry() {
