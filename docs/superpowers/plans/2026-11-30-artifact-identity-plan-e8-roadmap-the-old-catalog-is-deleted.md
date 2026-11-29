@@ -1,0 +1,71 @@
+# E8 roadmap: the old catalog is deleted
+
+> **For agentic workers:** this is a roadmap, not a task plan. Each slice gets its own plan, written when the slice starts, from the tree as it then is. Use superpowers:subagent-driven-development per slice plan.
+
+**Goal:** Delete the old catalog (`src/librarian/catalog/`, the machine-wide `catalog.db`), its writers and readers, the shadow diff and the cutover tool, so the derived index and the committed files are the only store.
+
+**Architecture:** Seven slices, each merged on its own and each leaving a green tree. First move the live code out of `catalog/`, then take the live writers and readers off the old catalog, then delete the dead code, and only after the one-time migration delete the tool that performs it.
+
+**Spec:** `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`; decisions D9, D11, D12 in `docs/research/2026-11-22-artifact-identity-e6-e8-remeasure.md`; ADR `docs/boxes/knowledge/adr/2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone.md`; ADR `docs/boxes/knowledge/adr/2026-11-29-the-catalog-audit-trail-is-deleted-with-the-old-catalog-git.md`; state memo `.codescout/memories/artifact-identity-state.md` (STATE 2026-11-29, E7e-5, holds the E8 list).
+
+## What the scout and the controller found (2026-11-30)
+
+Measured on `experiments` at `05b0ec800`. "Checked" means the controller read the lines in this session; "scout" means a read-only scout reported it and the controller did not re-read it.
+
+- **The old catalog is not only dead modules.** `src/librarian/catalog/` is about 25,000 lines with 451 tests, and 116 non-test and test files outside `catalog/` and `cutover/` still import it (scout). It also holds `artifact_chunk`, `artifact_vec_v2`, `catalog_audit`, `catalog_meta`, `entry_cite` (scout, from `schema.sql`, `mod.rs`, `audit/mod.rs`).
+- **Every write path still opens an old-catalog transaction** (checked, `ctx.catalog.lock()` / `cat.conn` in non-test code): `event_create_derived.rs` (lines 138, 187, 321, 410), `link_derived.rs` (197, 201), `create.rs` (804, 855), `update.rs` (632, 667), `delete.rs` (five sites), `augment.rs` (five sites), `append_entry_derived.rs` (104-106: it resolves an entry citation `slug:local` with `augmentation::resolve_cite_ref(&cat.conn, raw)` and `cite_text::grammar_form_of(&cat.conn, ...)`).
+- **The hex-id door reads old rows** (checked): `doc_ref.rs` `read_by_hex` (`artifact::get(&cat, &id)`, then `scope_of`) and `write_target.rs` (the `Input::Hex` arm, same shape). `scope_of` and `Scope` live in `derived/old_catalog.rs` (checked) and reach the door through `derived/diff.rs`.
+- **Startup couples three things to the catalog** (checked, `src/librarian/mod.rs` `build_tool_context_with`): it opens `Catalog::open_with_workspace`, loads the global `workspace.toml` in the same call, and builds `derived_vectors` as `Some` only when the old `artifact_store` was built (`artifact_store_present.then(...)`). A Qdrant failure at startup sets the old store to `None` and so disables the derived vectors. `try_build_runtime_with` (`adapter.rs`) returns `None` on any error, which removes `doc`, `librarian` and the box route of `memory`.
+- **Several `catalog/` files are not catalog code** (scout, partly re-read): the text grammars `event_text.rs` and `link_text.rs` (imports read: frontmatter, fences, relations only); `rekey.rs` (needs `augmentation::{entry_high_water_key, raw_declared_prefixes}`); `dual_write.rs` and `augmentation.rs` and `cite_text.rs` are each a text half that live code needs plus a database half that dies (`cite_text::grammar_form_of(conn, ...)` is database code; `with_cites`, `cites_line` and `CITES_LABEL` are text). `chunk.rs` holds `build_chunks`, `ChunkRow`, `ChunkGrain`, `embed_input_hash` that `derived/build.rs` uses. `find.rs` holds `ChunkHit` and `K_CAP`. `artifact.rs` holds `ArtifactRow`, which `preview/*` and `get_derived.rs` use.
+- **The tracker CLI still imports cutover and shadow-diff code** (scout): `cli/trackers.rs` lines 26-34, `tracker_migration/inventory.rs:22`, `tracker_migration/plan.rs:37`, `cli/trackers/tests.rs:2`. D9 called this E8b; it is not done.
+- **Doctor is a hybrid** (scout): five `fix=` modes need the old database; ten row-upkeep checks and five catalog-only checks read it; the catalog-health block reads it.
+- **Machine files** (checked by `ls`, not opened): `~/.local/share/librarian/catalog.db` 556,568,576 bytes; `catalog.db.bak-20260831-preintegration` 39,854,080; `catalog.db.bak-20261111-after-identity-plan-a` 529,911,808; `.old-catalog-snapshot-wOiaYa/catalog.db` 542,203,904 (looks like a leaked snapshot, not confirmed); cutover reports; `vector-cache.db` 248,438,784 is not part of the catalog and stays. The repository's `.codescout/librarian.db` is a 0-byte stray.
+
+## Decisions
+
+Operator, 2026-11-30:
+- **O1.** The audit trail is deleted (ADR `2026-11-29-the-catalog-audit-trail-is-deleted-with-the-old-catalog-git`). The committed `.codescout/audit/*.jsonl` shards stay in git and are read by nothing.
+- **O2.** The migration run starts with a read-only census of every git root that holds rows; the operator then names the repositories to export. Nothing is committed into another repository until the operator says so.
+- **O3.** Plan shape: this roadmap, then one plan per slice (the operator did not answer; the controller recommended it and proceeds).
+
+Controller rulings (2026-11-30; cost if wrong in each):
+- **R1.** The global `workspace.toml` (`roots`, `umbrellas`, `rules`) keeps loading at startup as it does now; only the catalog open goes. Cost: a broken global file still disables the librarian, as today.
+- **R2.** `doctor fix=export_augmentations` stays until the migration run is done, then goes with `cutover`. Cost: one dead fix mode lives until E8-6.
+- **R3.** After E8-2, `doctor` reads only checkouts that are served by the derived index; a checkout with no index is named in `served` with its state and no check runs (the rule the umbrella already follows). Cost: a non-member checkout is not reported by `doctor` any more.
+- **R4.** The migration can run with any binary that still has `cutover`, so no pinned build is needed before E8-6; E8-5 keeps `cutover` working on a real old database by raw SQL.
+
+## Decision still needed from the operator
+
+- **H1. What happens to a 16-hex artifact id after the catalog goes?** Today `doc(get id=<hex>)`, `src_id` and `dst_id` resolve a hex id through the old row (`read_by_hex`, `write_target.rs`). The 16 hex characters are the first 16 of the SHA-256 of the row's absolute path (scout, from `schema.sql`; the code also computes it in `artifact_id_from_abs`). Options: (a) refuse every hex id in one line that names the key remedy (simplest; no old row to ask; consistent with D11); (b) resolve a hex id by hashing the absolute path of each document of the index (works only for a document at its current path on this machine). Recommended: (a). This decides whether `scope_of` and `Scope` move (b) or die (a), and it is needed before the E8-2 plan.
+
+## Slices
+
+Each slice leaves a green tree, passes the gate once at integration, and merges only on the operator's word. Order is binding except where a note says a slice can move.
+
+| Slice | What it does | Deletes | Waits for |
+|---|---|---|---|
+| **E8-0** live code leaves `catalog/` | Moves items that live code needs, with no behaviour change: the grammar files, the text halves of `dual_write`, `augmentation` and `cite_text`, `rekey`, the pure half of `chunk`, `ChunkHit` and `K_CAP`, `ArtifactRow` with its builder, the vector backend selector of `artifact_store.rs`. Adds a guard test that fails when a moved item is imported from its old path. Plan: `2026-11-30-artifact-identity-plan-e8-0-live-code-leaves-the-catalog-module.md`. | nothing | nothing |
+| **E8-1** the live writers drop their old row | Removes the old-catalog transaction from `create`, `update`, `delete`, `augment`, `event_create_derived`, `link_derived`, `append_entry_derived`; ports the `slug:local` entry-citation resolution to the derived index; deletes `ensure_old_row`, `refresh_old_row_if_present`, `old_rows_maintained`, `row_upkeep.rs`, `old_row.rs`, the old reindex phase, `indexer.rs`, the `backfill-chunks` CLI, the old artifact vector stores, the `catalog_frontmatter_sync` hook; decouples `derived_vectors` from `artifact_store`. Highest risk: it changes live write paths. | about 15,000 lines | E8-0 |
+| **E8-2** the live readers drop the catalog | Removes `get`'s observations, augmentation and commits reads, the `find` `augmented` filter and `catalog_degraded`, `tracker_design`'s `list_all_ids` walk, `audit_doc_refs`' old ids, `status`' catalog progress rows, `preview/memory.rs`' observations; applies H1; deletes the five `doctor fix=` modes, the ten row-upkeep checks, the catalog-only checks and the catalog-health block (R2 keeps `export_augmentations`); rewords the `without_a_catalog_row` refusals with the typed `RefusalKind`. | readers, doctor surface | E8-1, H1 |
+| **E8-3** the audit trail goes (O1) | Deletes `catalog/audit/`, `tools/audit_log.rs`, the `audit_log` action, doctor's audit block, `tests/audit_shards_cross_machine.rs`; re-measures `TOOL_SURFACE_CHAR_BUDGET`. Can run before E8-2. | about 4,600 lines | E8-1 |
+| **E8-4** `ToolContext.catalog` is removed | Adds a fixture seam that builds a context with no catalog, drops the field and the startup open (R1 keeps the workspace load). 542 fixture occurrences, 198 builder sites (scout). Split by directory. | the field, the open | E8-1, E8-2, E8-3 |
+| **E8-5** `catalog/` is deleted | Freezes a minimal old-schema fixture and inlines `row_from_sql`, `AugmentationRow`, `AUGMENTATION_COLUMNS` into `cutover/` (R4), then deletes `catalog/` (about 25,000 lines, 451 tests minus the moved ones), `graft.rs`, `migrate_v6.rs`. | `catalog/` | E8-4 |
+| **E8-6** the migration source goes | After the migration run (O2): moves the tracker CLI's cutover imports into `tracker_migration/` (D9 E8b), then deletes `cutover/`, `cli/cutover.rs`, `cli/derive_shadow.rs`, `derived/diff.rs`, `derived/old_catalog.rs`, `catalog_degraded`, `DocSource::of_members`, `worktree_registration`, and the cutover manual and guide pages; lists the machine files to remove. | the migration tool | the migration run |
+
+## Operator actions that stay outside every slice
+
+- The migration run (O2): the census, the repository list, each export commit into another repository, and the point of no return that `trackers apply` is. I stop and ask before each.
+- Removing the machine files above and any Qdrant collections named `artifact_chunks_*`. Irreversible and outside the repository: I list them and never delete them.
+- The plugin changes from E7e-4 that must land with the release: `claude-plugins` `goal-stop-hook.mjs` and `tracker-hygiene/SKILL.md`; after the release, every MCP server needs `/mcp`.
+
+## Carried from E7e-5 (the E8 list)
+
+`timemachine_full_chain` stays ignored until E8; `catalog_degraded`; `DocSource::of_members` and its `Default`; `ReadResolution` (one variant); `get_table::load_root_and_rel_path` dead refusals; `ReplayedState.seeded_from_current_row` and `status_from_current_row`; `cross_root_cites_edges: None` and `Scope::All` in `DoctorScope::new`; `scope_fallback` (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`); `without_a_catalog_row` (bug `2026-11-29-without-a-catalog-row-maps-an-unknown-artifact-id-error-that`); the E8 text pass (`bundled/file-provenance.py:533`, `adapter.rs` "the old path (no served)", `derived/diff.rs` comments, `docs/TAXONOMY.md:91`, `artifact-cutover.md` history phrases); the suspect ADR `2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone` (its anchor `ROWS_STOPPED_REMEDY` is gone).
+
+## Review focus for the whole of E8
+
+- A write that used to leave an old row now leaves none: no verb may fail, hang or lose a file write because the old catalog is absent or locked.
+- A repository that never opted in is refused in one line on every read and write; no verb opens a catalog for it.
+- The librarian still starts when `catalog.db` does not exist and when it is unreadable.
+- No agent-visible text names the catalog, `reindex` "so the catalog reads the file", or `audit_log`.
+- Every deleted test names a twin or the contract it pinned, as in E7e-5.
