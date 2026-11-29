@@ -1,3 +1,10 @@
+---
+anchors:
+- src/config/project.rs#default_embed_model sha256:0f2fe7045a988e2d53a400275a2904b763f51c895b0242246db36417f8469e6e
+- crates/codescout-embed/src/lib.rs#create_embedder_with_config sha256:f5c336d3ed19d0eceb61670917580fa41a39fdb0b8bb162b37f8a355a1083398
+- crates/codescout-embed/src/remote.rs#RemoteEmbedder/openai sha256:e284fbdd56cdb59eba374064963dc8666fe428cbdf6c08d103035fd7352a4970
+---
+
 # Embedding Simplification Design
 
 > Supersedes: `2026-03-31-unified-embedding-config-design.md`
