@@ -1,3 +1,12 @@
+---
+anchors:
+- src/retrieval/client.rs#RetrievalClient sha256:d3a8f7a4fa12172e735703729122c688b98047d109e2a1663a15aeaef3bbbd66
+- src/retrieval/search.rs#SearchOpts sha256:936f8ebcdaedd7a011923b6fbfc52f1098594afae3ba1fd5dc4cab744a114db6
+- src/retrieval/search.rs#Hit sha256:5e4f3ec40d12f8caf04fd2f3b39c2cfcc8354d2efa6665db604ea2485e6a20ef
+- src/retrieval/sync.rs#SyncOpts sha256:f4036ed6948fa7dac29d44f9a9e90fc7c99a150d70a4baaeb254f67a3fd74d86
+- src/retrieval/sync.rs#SyncReport sha256:cabdd70fc7e63d4f209f7500ed1d7ea4ec5085c47625e8228536dfceb3c7491d
+---
+
 # Retrieval Stack Design — Docker-Compose Hybrid Retrieval
 
 **Date:** 2026-05-06
