@@ -10,6 +10,12 @@ tags:
 - cli
 - harness
 topic: box pattern for trackers
+anchors:
+- src/cli/boxes/commit.rs#commit_with sha256:14082c4d0e8990b7b323c04ff25b662fd139c20522409ecf87dacd028424c42d
+- src/cli/boxes/commit.rs#refusal sha256:b6d2b4d9045eb087baff9fd4bf6cffd6a0b020fb5fcdfe2de9b33d363ea2d678
+- src/cli/boxes/run_verb.rs#run_in_box sha256:39fe5cd1f78de062fc6a800b1df58d831466c2fc59beb0c4d1dc2584891ad3ec
+- src/cli/boxes/run_verb.rs#make_state_dir sha256:81e38762c9bc3b11387b3f25db4c6c7f9d4c636407b5602be9f505e7a087ea78
+- src/librarian/lifecycle/log.rs#LogItem sha256:2117113097013ae58e07dbb19a01f0f940025678a3f11c29673a5f63a6fe8884
 ---
 
 # Boxes: a folder that teaches its own use, with verbs run by `codescout py` (design)
