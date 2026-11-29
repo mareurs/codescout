@@ -862,7 +862,7 @@ fn a_blank_line_or_a_comment_inside_the_old_list_does_not_leave_old_anchors_behi
         );
         let out = set_document_anchors(&doc, std::slice::from_ref(&a)).unwrap();
         let read = crate::librarian::lifecycle::anchor::document::read_doc_anchors(&out);
-        assert_eq!(read.anchors, [a.clone()], "gap {gap:?}: {out}");
+        assert_eq!(read.anchors, std::slice::from_ref(&a), "gap {gap:?}: {out}");
         let cleared = set_document_anchors(&doc, &[]).unwrap();
         let (fm, _) = crate::librarian::frontmatter::parse(&cleared).unwrap();
         let fm = fm.expect("the frontmatter still parses after the list is cleared");
