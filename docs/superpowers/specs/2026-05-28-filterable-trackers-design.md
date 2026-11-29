@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Filterable Trackers — Design Spec
 
 - **Date:** 2026-05-28
