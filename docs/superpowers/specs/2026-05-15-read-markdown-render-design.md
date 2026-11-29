@@ -1,3 +1,11 @@
+---
+anchors:
+- src/tools/markdown/read_markdown.rs#format_read sha256:d30701964f03994662b1ba03c822d65b383f0dff6fa4944cf7a9cfdf74b66eb3
+- src/tools/markdown/read_markdown.rs#read_markdown_default_tiers sha256:e46be4a080e29692a3ba782d3553cdc725325f00a00f17b0466cd66826b57bab
+- src/tools/core/types.rs#HEADINGS_HARD_CAP sha256:46fda1a13c40473dcfa0c8d70d5cf1ece9d8917b094e816414348cce8f627a7c
+- src/tools/markdown/read_markdown.rs#read_markdown_single_heading sha256:23a058d3182fd1adc0703f042f29a208c21ad0f0015cbf5d70eee20f075fc4a0
+---
+
 # read_markdown render redesign
 
 **Status:** spec ready for review
