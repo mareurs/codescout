@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # IL-1 stops refusing: a source range read returns the range it was asked for
 
 Date: 2026-11-26. Size: a small change. Status: approved in conversation (revised the same day:
