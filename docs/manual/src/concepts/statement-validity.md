@@ -167,5 +167,5 @@ Hand-written entries are not covered. Nothing rewrites a file you edited yoursel
 
 - [Entry Citations](entry-citations.md) — the `PREFIX-N` id namespace these
   Statements live in
-- [link_scan](link-scan.md) — where definitions and citations are derived
+- [link_scan](link-scan.md) — the derived index derives definitions and citations; `link_scan` reports them
 - [Tool Usage Doctor](tool-usage-doctor.md) — the wider `doctor` surface

@@ -455,8 +455,8 @@ local data directory. Every checkout shares it. An old codescout binary never op
 The MCP server reads a checkout's documents from `.codescout/derived.db` once the root
 `.gitignore` committed at `HEAD` holds the line `/.codescout/derived.db*`. The committed
 line is the switch. The same line in `info/exclude` or in a global excludes file lets
-`build` run, but it does not switch the reads. A repository without the committed line
-reads the old catalog, as before.
+`build` run, but it does not switch the reads. A read on a checkout that has not committed
+the line is refused with one line telling what to commit.
 
 | Call | What it reads from the derived index |
 |---|---|
@@ -470,9 +470,11 @@ reads the old catalog, as before.
 | `librarian(link_scan)` | The citation edges of the index, plus the legacy citation forms of the files. |
 | `librarian(audit_doc_refs)` | The key of a document that a 16-hex id names, for the remedy. |
 
-These read the old catalog: `doc(find)` with `semantic`, `librarian(status)` and
-`librarian(context)`. The CLI (`codescout doc …` and `codescout call doc`) reads the
-derived index in a repository that has opted in, and the old catalog elsewhere: see
+`doc(find)` with `semantic` reads the vector store of the derived index, and
+`librarian(context)` reads the derived index. `librarian(status)` reports the progress of
+`reindex`; on a checkout that has not opted in it adds `not_opted_in_remedy`, the line to
+commit. The CLI (`codescout doc …` and `codescout call doc`) reads the derived index in a
+repository that has opted in, and refuses a read elsewhere as the server does: see
 [The CLI and `rel_path`](#the-cli-and-rel_path).
 
 The per-document readers (`get`, `event_list`, `graph`, `state_at`) resolve their `id` in
@@ -560,13 +562,12 @@ member checkout. The members are the entries of the `[[umbrella]]` block in the 
 `workspace.toml`, not a scan of repository names. Members with one git root are one
 checkout.
 
-A wider scope reads the derived index only when every member has opted in. One member
-that has not sends the whole call to the old catalog. The answer then has
-`hints.scope_store = "old_catalog"`, and `hints.not_opted_in` names those members. A
-member with no git repository is named by its directory, and `hints.not_opted_in_hint`
-tells you to run `git init` in it and commit its files. A page never mixes the two
-stores. `librarian(doctor)` is the exception: it serves each member from its own store
-(see [Doctor](#doctor)).
+A wider scope reads the derived index of each member that has opted in. A member that
+has not is skipped, and `hints.not_opted_in` names it. A member with no git repository is
+named by its directory, and `hints.not_opted_in_hint` tells you to run `git init` in it
+and commit its files. A member whose index is pending or failed is read by nothing and
+named in `hints.checkouts_pending` or `hints.checkouts_failed`. `librarian(doctor)` names
+every member with its state in `summary.served` (see [Doctor](#doctor)).
 
 `doc(find)` at scope `project` or `repo` adds
 `widen_to_umbrella: {"members": N, "call": "scope=\"umbrella\""}` when the project has an
@@ -640,8 +641,8 @@ exactly one document of that checkout holds, outside the scope.
 
 `librarian(link_scan, write=true)` is refused: the index derives every citation edge
 from the files each time it is read, so there is no row to write. To change an edge,
-edit the citing file. A `scope` other than `project` is refused, and `limit` is not
-used.
+edit the citing file. A `scope` other than `project` is refused, and `limit` is no
+parameter of `link_scan`.
 
 The report reads the edges of the index:
 
@@ -786,8 +787,7 @@ the workspace roots. In an ordinary session that is the git root. It is left out
 managed root holds the file. Where no index is derived, a `create` result is
 `{id, abs_path, rel_path, key}`; when no managed root holds the new file, `rel_path` is left
 out and `key` is `null`. A create of an entry in a collection adds `collection`.
-A read of the old catalog gains no field. On the derived path, [Keys in output](#keys-in-output)
-says which outputs drop `id` and `abs_path`.
+[Keys in output](#keys-in-output) says which outputs drop `id` and `abs_path`.
 
 `doc(link)`, `doc(augment)` and `doc(append_entry)` name the file they wrote by `key` and
 `rel_path` (see Keys in output), and are refused where no index is derived, so they have no other
@@ -804,7 +804,7 @@ output. The human mode of the CLI prints `ok`.
 In a repository that has opted in, the CLI reads the derived index of the checkout, as
 the server does. A read may write `<git root>/.codescout/derived.db`. In a directory
 with no git repository, and in a repository without the committed ignore line, a CLI
-read answers from the old catalog as before and creates no `derived.db`. A write answers by
+read is refused with the line to commit and creates no `derived.db`. A write answers by
 `key` in a repository that has opted in and by `abs_path` elsewhere (see Keys in output).
 
 Three things differ from a server call:
@@ -915,10 +915,6 @@ Every `id` field also takes a key or `[[key]]` as input. In a repository that ha
 [Writing through the derived index](#writing-through-the-derived-index)). They are refused in
 a repository that has not opted in. `get`, `graph`, `state_at` and `event_list` resolve a key over
 the derived index.
-
-**The old path.** A repository that has not opted in reads the old catalog. Its outputs
-keep `id` and `abs_path` wherever they have them, and its reads gain no `key` or
-`rel_path`.
 
 **What still shows a 16-hex id or an absolute path on the derived path**, and the plan
 that removes it:
