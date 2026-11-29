@@ -1,3 +1,12 @@
+---
+anchors:
+- src/tools/symbol/list_overview.rs#find_split_point sha256:047ee6a0c0c5791cebd6008c94b7c55bf16b2926e34102601c80c661107cc618
+- src/tools/symbol/list_overview.rs#count_files_by_subdir sha256:77a2db62ffeec05e7827210ff441ab72168b166490ca342657acce9f753a1a0b
+- src/tools/symbol/list_overview.rs#LIST_SYMBOLS_RECURSE_SMALL sha256:384d0f7fcc269bb352f2931765b66a4dc236db277b913612a14f5e6ee0d573a3
+- src/tools/symbol/list_overview.rs#LIST_SYMBOLS_RECURSE_MEDIUM sha256:33a938213ddce4593a8c540ab2c64e7b7101d979a70df447b54773894ff7f4b4
+- src/tools/symbol/list_overview.rs#LIST_SYMBOLS_MAX_SUBDIRS sha256:17706ea9ec5fca9f7501fe0a279a488bb359faf62818e88db17777c1590dd0a1
+---
+
 # list_symbols: Progressive Directory Overview
 
 **Date:** 2026-04-16
