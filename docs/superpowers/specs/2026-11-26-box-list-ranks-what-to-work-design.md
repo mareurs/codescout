@@ -1,3 +1,12 @@
+---
+anchors:
+- src/librarian/lifecycle/ranking.rs#hint sha256:ebdcae1cc3baf5bcf8a139e4e65684fa77b38638b09a516edb7dd3e8021dbe51
+- src/librarian/lifecycle/ranking.rs#rank_key sha256:1c3e51e34410012217568d60e0f439b0ffdf5382d99ceff7ff9a4ee2e92dcadc
+- src/librarian/lifecycle/hot_view.rs#hot_view sha256:eee9f62bdcaff4056cf3af245ca1c2ba8a0b9941afe08455436eced7c18911b2
+- src/librarian/lifecycle/listing.rs#rows sha256:5a812766aa581cdb4e17eb7296bfed30df2bc27eaccc89ad6185e7f32242fdf5
+- src/memory/intent/boxes.rs#box_set sha256:8e2a55a58a09532bb57c3acb9f0e50dc018b2a7f5429d5b67fdf91e1bb70fcd1
+---
+
 # Box list ranks what to work on — design
 
 Date: 2026-11-26. Status: draft, for the operator's approval. Builder check done; recon entries `[[2026-11-25-box-list-ranks-design-no-core-verb-moves-an-entry-between]]` and `[[2026-11-25-box-list-ranks-design-list-sorts-by-created-the-hot-view-by]]`.
