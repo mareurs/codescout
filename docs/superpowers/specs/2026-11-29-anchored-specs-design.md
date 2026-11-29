@@ -11,10 +11,10 @@ tags:
 topic: anchors on specs and plans
 anchors:
 - src/librarian/lifecycle/anchor/document.rs#in_scope sha256:f7df23d84d5c41c581ebddbd238559edce013eb406bec30a8e9f27986c58d6d9
-- src/librarian/lifecycle/anchor/drift.rs#doc_drift sha256:faabe85a5e216e6d2c5c4109cef9a6d84a472b1ba80911497717caf866c08bd7
+- src/librarian/lifecycle/anchor/drift.rs#doc_drift sha256:18b8d31ccb7b15d923826a29f77e8bff37976ef804c86388a40d8bb5ec4590cd
 - src/cli/anchor_gate.rs#judge sha256:7c77e30329986d29084ec7c10c3201ed63e806fc98fa982969fb9e8ddea14eb7
 - src/engines/emitters.rs#emit_stale_anchors sha256:f0d5fd7590f28858854266ca6cd7d1625fdaa4982f462acd7adefb19bfb7f2d3
-- src/cli/anchors.rs#set sha256:384ea3582992350f65b18e860c6c63ac3cc96da466d16d852885dc39f38b165e
+- src/cli/anchors.rs#set sha256:9586f8d47b26062d61322c8f8ba5e6e870872fc33e87f8a7762ee1a88c136deb
 - src/librarian/lifecycle/write.rs#set_document_anchors sha256:8653af99ca8f32774452eb1fdfa492475af1a423fee78b66e3c0f9f0cc2aebcb
 ---
 
@@ -93,7 +93,7 @@ A document under `docs/superpowers/specs/` or `docs/superpowers/plans/` may carr
 
 - `codescout anchors <doc>` prints each anchor with `fresh`, `changed` or `gone (why)`, and the document's live state.
 - `codescout anchors <doc> --anchor TARGET...` replaces the list with the given targets, hashed by `prepare`; it is also the repair after a change ("re-hash" = give the same targets again).
-- `codescout anchors <doc> --reaffirm` re-hashes the targets the document already holds.
+- `codescout anchors <doc> --reaffirm` re-hashes the targets the document already holds. A list that holds an item that does not read is refused, with the item named: `--anchor` gives the list again.
 - A target may be given as `path:line`. The command turns it into `path#name_path` of the innermost symbol that holds the line, and prints one line saying what it understood. Agents cite `path:line` in specs by habit; this accepts what they meant.
 - It writes through the same write core as `set_anchors` (calls Q2 of the builder check, writer's call): the frontmatter edit that sets or removes `anchors` becomes the shared core, and the entry check (`read_entry_ignoring_anchors`) moves to the box callers. For a spec the command requires only frontmatter that parses. A spec with no frontmatter gets a block that holds only `anchors:`; the command invents no `kind` or `status`, so such a spec stays live by S1.
 - It commits nothing and prints the git line to run, as the box verbs do.
