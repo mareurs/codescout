@@ -28,6 +28,8 @@ fields:
   tool:
     type: scalar
 hot_cap: 12
+rank:
+- "-severity"
 initial_status: inbox
 key_style: dated
 lifetime: ledger

@@ -23,6 +23,8 @@ fields:
   related:
     type: list
 hot_cap: 12
+rank:
+- "-severity"
 initial_status: open
 key_style: dated
 stale_after: 30d
