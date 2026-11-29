@@ -15,6 +15,7 @@ anchors:
 - src/cli/anchor_gate.rs#judge sha256:7c77e30329986d29084ec7c10c3201ed63e806fc98fa982969fb9e8ddea14eb7
 - src/engines/emitters.rs#emit_stale_anchors sha256:f0d5fd7590f28858854266ca6cd7d1625fdaa4982f462acd7adefb19bfb7f2d3
 - src/cli/anchors.rs#set sha256:384ea3582992350f65b18e860c6c63ac3cc96da466d16d852885dc39f38b165e
+- src/librarian/lifecycle/write.rs#set_document_anchors sha256:8653af99ca8f32774452eb1fdfa492475af1a423fee78b66e3c0f9f0cc2aebcb
 ---
 
 # Anchored specs
