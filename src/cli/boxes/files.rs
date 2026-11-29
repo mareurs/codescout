@@ -934,6 +934,56 @@ pub(super) struct EntryFile {
     pub bytes: u64,
     /// Below `.hidden/` (never committed), not below `files/`.
     pub hidden: bool,
+    /// Below `files/` and ignored by git (a `__pycache__/` file): a clone will not have it.
+    pub ignored: bool,
+}
+
+impl EntryFile {
+    /// How `show` labels the file.
+    fn state(&self) -> &'static str {
+        if self.hidden {
+            "hidden"
+        } else if self.ignored {
+            "ignored"
+        } else {
+            "committed"
+        }
+    }
+}
+
+/// The repo-relative `paths` that git ignores; a git that cannot run ignores none.
+fn git_ignored(root: &Path, paths: &[String]) -> HashSet<String> {
+    use std::process::Stdio;
+    if paths.is_empty() {
+        return HashSet::new();
+    }
+    let Ok(mut child) = git(root)
+        .args(["check-ignore", "--stdin", "-z"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return HashSet::new();
+    };
+    let input = paths.join("\0");
+    let mut stdin = child.stdin.take();
+    // A writer thread keeps a long list from filling the pipe while the output is read.
+    let writer = std::thread::spawn(move || {
+        if let Some(s) = stdin.as_mut() {
+            let _ = s.write_all(input.as_bytes());
+        }
+    });
+    let out = child.wait_with_output();
+    let _ = writer.join();
+    out.map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// A file found by [`walk_files`].
@@ -991,8 +1041,18 @@ pub(super) fn entry_files(root: &Path, collection_dir: &str, entry_key: &str) ->
                 rel: below.to_string_lossy().replace('\\', "/"),
                 bytes: f.bytes,
                 hidden,
+                ignored: false,
             });
         }
+    }
+    let repo_paths: Vec<String> = out
+        .iter()
+        .filter(|f| !f.hidden)
+        .map(|f| repo_path(dir, f))
+        .collect();
+    let ignored = git_ignored(root, &repo_paths);
+    for f in out.iter_mut().filter(|f| !f.hidden) {
+        f.ignored = ignored.contains(&repo_path(dir, f));
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
@@ -1032,7 +1092,7 @@ pub(super) fn file_lines(dir: &str, files: &[EntryFile]) -> String {
     }
     let mut text = String::from("files:\n");
     for f in files.iter().take(FILES_SHOWN) {
-        let state = if f.hidden { "hidden" } else { "committed" };
+        let state = f.state();
         text.push_str(&format!(
             "  - {} ({}, {state})\n",
             repo_path(dir, f),
@@ -1055,7 +1115,7 @@ pub(super) fn file_values(dir: &str, files: &[EntryFile]) -> Value {
                 json!({
                     "path": repo_path(dir, f),
                     "bytes": f.bytes,
-                    "state": if f.hidden { "hidden" } else { "committed" },
+                    "state": f.state(),
                 })
             })
             .collect(),
@@ -1654,6 +1714,24 @@ mod tests {
             .unwrap();
         assert!(out.status.success());
         d
+    }
+
+    #[test]
+    fn a_git_ignored_file_below_files_is_labelled_ignored_not_committed() {
+        let d = repo();
+        let root = d.path();
+        std::fs::write(root.join(".gitignore"), "__pycache__/\n").unwrap();
+        let folder = root.join(DIR).join("files/k");
+        std::fs::create_dir_all(folder.join("__pycache__")).unwrap();
+        std::fs::write(folder.join("a.py"), "x").unwrap();
+        std::fs::write(folder.join("__pycache__/a.pyc"), "x").unwrap();
+
+        let files = entry_files(root, DIR, "k");
+        let text = file_lines(DIR, &files);
+        assert!(text.contains("a.py (1 B, committed)"), "{text}");
+        assert!(text.contains("a.pyc (1 B, ignored)"), "{text}");
+        let json = file_values(DIR, &files).to_string();
+        assert!(json.contains("\"state\":\"ignored\""), "{json}");
     }
 
     fn ignore_of(d: &tempfile::TempDir) -> String {
