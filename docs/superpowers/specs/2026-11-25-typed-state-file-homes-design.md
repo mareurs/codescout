@@ -1,3 +1,9 @@
+---
+anchors:
+- src/librarian/catalog/event_text.rs#twin_home_refusal sha256:d2bac9d29730e793d59b4d77945fa7ef092ddc7adce848367e853b792f19f9cc
+- src/util/librarian_guard.rs#guard_not_librarian_managed sha256:e2fdee457d31177617a7b5a28c3b3f47256312303590f7fa6632bafa066bc112
+---
+
 # Typed state after D11: refusals on shared documents, the end of params ledgers (design)
 
 **Date:** 2026-11-25. **Parent:** `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`
