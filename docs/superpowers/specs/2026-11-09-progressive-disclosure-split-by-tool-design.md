@@ -1,3 +1,10 @@
+---
+anchors:
+- src/prompts/guides/progressive-disclosure.md sha256:fd9f7fea83280cf8fb531c9df7cb4374c121e3db0e83ed6e823f4abb8bb6e89a
+- src/engines/emitters.rs#emit_guide_sections sha256:15f7ff1850f8a26bb9af5228c25a0acf680dff5cd66269ef6fde599a2b2c5b01
+- src/prompts/mod.rs#SECTION_WAIVERS sha256:b3758abd078e716b35743cfd192bba9d51410a05baeda3b236797c76cd173a79
+---
+
 # progressive-disclosure split by overflowing tool (design)
 
 **Status:** approved by the operator 2026-11-09; built in `281ff16b3` (2026-11-10). Step 2 of the pilot in bug `614836bd53aac4c7` (`docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`, § Pilot, step 2). Measured result: grep 3,703 B, run_command 8,730 B, doc preamble 643 B wrapped; 5.1 MB saved over the census. The byte targets in Goals below were estimates and are superseded by those numbers. Step 1, the trim of the pipe-capture bullet, is done (`f34fbc8b3`).
