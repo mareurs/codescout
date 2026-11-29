@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: box new --json lists the scratch template with singleton true and no hint that box new refuses it
 anchors:
 - src/cli/boxes/new.rs sha256:da02fb0729eb7c03128b19039e228cb1ca298f62937f3ada017768022d575c55
+closed: 2026-11-29
 created: 2026-11-29
 entry_kind: bug
 log:
 - '2026-11-29 open created codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
 - '2026-11-29 edited:severity codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
+- '2026-11-29 open -> landed codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
+- '2026-11-29 landed -> fixed codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
 severity: low
 status_since: 2026-11-29
 ---
@@ -28,3 +31,12 @@ status_since: 2026-11-29
 **Tests added:** none yet.
 
 **Resume:** Add the field and a test that the JSON for scratch carries it and no other template does.
+
+## Fix provenance
+
+- **SHA:** `ca17afcd02aac441c47ed1f48f49693d4aaa8aed` (`experiments`)
+- **patch-id:** `ccbb38d3191d93391fba4b81dbee44268b420d70`
+
+## Closed
+
+`made_by` is in the JSON of the scratch template; test `box_new_json_says_what_makes_the_scratch_box_and_no_other_template_says_it`.
