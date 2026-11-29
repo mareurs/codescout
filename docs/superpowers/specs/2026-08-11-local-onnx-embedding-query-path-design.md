@@ -14,6 +14,12 @@ tags:
 - architecture
 - cross-crate-boundary
 topic: embedding-backend-selection
+anchors:
+- crates/codescout-embed/src/lib.rs#create_embedder_with_config sha256:f5c336d3ed19d0eceb61670917580fa41a39fdb0b8bb162b37f8a355a1083398
+- crates/codescout-embed/src/local.rs#LocalEmbedder/from_dir_blocking sha256:c7c969347d7d9592f81b614fd3522f685b2f929cfabbd78790f086e338b35892
+- src/retrieval/client.rs#RetrievalClient/build_embedder sha256:9a4f37ee11bbc17cfdcd801804dba55b863a9e5b4f3ec16235f71ef9b232e363
+- src/retrieval/client.rs#RetrievalClient/guard_sparse sha256:0d29de22797562ba5ded0d947fb9b169a6750e7d8b913f227cb108d5dc95e550
+- src/retrieval/embedder.rs#CodeEmbedderAdapter sha256:2f96f8cb84998956710ebdccfe90026afaf41f008b173648d1c5ce09248bf4cb
 ---
 
 # Design — Local ONNX embedding reaches the query path
