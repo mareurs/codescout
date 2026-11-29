@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Server Instructions Consolidation — Design
 
 **Date:** 2026-05-07
