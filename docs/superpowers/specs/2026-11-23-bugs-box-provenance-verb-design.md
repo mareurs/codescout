@@ -3,6 +3,11 @@ id: '2b054e22fe7b6f90'
 kind: spec
 status: draft
 title: 'Bugs box: a provenance verb writes the fix pair of a bug entry: design'
+anchors:
+- docs/boxes/quality/bugs/scripts/provenance.py sha256:3ebe64b2dc848da1e51d49de368c57e65b476243ab082661330c9ae361c3aa26
+- src/cli/py/codescout.py#_Git/patch_id sha256:0c9d7c4f1056aea47ab7ced66061745d2004bd9ff231851e58904e27fa7d6a48
+- src/librarian/tools/doctor.rs#structured_fix_pointers sha256:46145c4e82f9d7fdea5fb659ee206b40e711b817d1f710d36d48acad0e21d6ce
+- src/librarian/tools/doctor.rs#declares_fix_pair sha256:944382e0ee9230bb64419227dc6945b228144dde1de9ca518746dc7135e7b3e1
 ---
 
 # Bugs box: a provenance verb writes the fix pair of a bug entry
