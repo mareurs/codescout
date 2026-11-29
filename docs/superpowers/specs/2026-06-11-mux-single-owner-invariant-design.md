@@ -1,3 +1,11 @@
+---
+anchors:
+- src/lsp/manager.rs#reap_orphan_index_holder sha256:d2f0f62a336851f43b00c3dfa93e70244878e0ea78c2d862670c804136176a0c
+- src/lsp/manager.rs#is_test_runner_exe sha256:08506ccea295572c3987043b1aab58084d8af4ec76895648e7aa79cd3079880f
+- src/lsp/manager.rs#LspManager/get_or_start_via_mux sha256:638da62c248d4fc1395e960299b5ec693164073d3a6de61a97d7665918025cda
+- src/lsp/mux/process.rs#kill_process_group sha256:0cf660f7a3faa4468e7bb32c0bde19b7e2e7c830259934c47e647f8d748ebdb9
+---
+
 # Mux Single-Owner Invariant — Design Spec
 
 **ADR:** [[2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server]] (architectural decision +
