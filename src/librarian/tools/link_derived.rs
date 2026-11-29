@@ -40,9 +40,9 @@ use super::old_row::{ensure_old_row, OldRowFacts};
 use super::update::write_field_to_file;
 use super::write_target::{name_answer, resolve_many, FieldRole, WriteTarget};
 use super::ToolContext;
-use crate::librarian::catalog::link_text::{is_superseding, label_for_rel};
 use crate::librarian::catalog::{events, links};
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::text::link_text::{is_superseding, label_for_rel};
 
 /// `link` on `project`'s checkout. Both ends are documents of the index: an id
 /// only the old catalog holds is refused by the resolver (R2).

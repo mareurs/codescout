@@ -599,7 +599,7 @@ async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
 // mutation: read the old augmentation row's commit before the reviewed event's.
 #[tokio::test]
 async fn provenance_comes_from_the_newest_reviewed_event_only() {
-    use crate::librarian::catalog::event_text::{render_event_section, EventText};
+    use crate::librarian::text::event_text::{render_event_section, EventText};
 
     let event = |id: &str, at: i64, head: &str| EventText {
         id: id.to_owned(),
@@ -767,7 +767,7 @@ async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
 /// event below makes `freshness` "superseded" and `latest_event` the old row).
 #[tokio::test]
 async fn get_on_a_derived_checkout_reads_latest_event_and_freshness_from_the_sections() {
-    use crate::librarian::catalog::event_text::{render_event_section, EventText};
+    use crate::librarian::text::event_text::{render_event_section, EventText};
 
     // Far past the file's modification time, so a `reviewed` event after it makes it fresh.
     const FUTURE: i64 = 4_102_444_800_000;
@@ -872,7 +872,7 @@ async fn get_on_a_derived_checkout_reports_superseded_freshness_when_the_status_
 /// half of `Derived::superseded` (keep only the status).
 #[tokio::test]
 async fn get_on_a_derived_checkout_reports_a_supersession_that_a_later_event_follows() {
-    use crate::librarian::catalog::event_text::{render_event_section, EventText};
+    use crate::librarian::text::event_text::{render_event_section, EventText};
     let event = |id: &str, kind: &str, at: i64| EventText {
         id: id.to_owned(),
         kind: kind.to_owned(),

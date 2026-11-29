@@ -6,11 +6,11 @@
 //! line at the end of the entry's own text, written with the code of a live `doc(link)` call: the
 //! label `Cites` is the one `link_text::label_for_rel` gives the `cites` rel (a test pins it).
 
-use crate::librarian::catalog::event_text::parse_event_sections_spanned;
 use crate::librarian::cutover::entries::item;
 use crate::librarian::cutover::plan::{Class, Item, Status};
 use crate::librarian::derived::build::line_rels;
 use crate::librarian::lifecycle::relations::rel_of_label;
+use crate::librarian::text::event_text::parse_event_sections_spanned;
 use crate::librarian::tools::link_scan::extract::{entry_section_at, entry_sections};
 
 pub const REASON_WRITTEN: &str = "cites line written";
@@ -157,7 +157,7 @@ fn splice_cite(text: &str, local: &str, form: &str) -> Result<Option<String>, &'
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::link_text::label_for_rel;
+    use crate::librarian::text::link_text::label_for_rel;
 
     const REL: &str = "docs/ledger.md";
 
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn an_entry_that_holds_an_event_section_takes_the_line_before_it() {
-        use crate::librarian::catalog::event_text::{splice_event, EventText};
+        use crate::librarian::text::event_text::{splice_event, EventText};
         let event = EventText {
             id: "n-1".to_owned(),
             kind: "note".to_owned(),

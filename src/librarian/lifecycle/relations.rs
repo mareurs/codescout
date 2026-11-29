@@ -141,7 +141,7 @@ pub fn relations(doc: &str) -> Vec<Relation> {
 /// timeline use, so an event written into a box entry changes none of their findings, and it is
 /// the same rule as the derived index's (`derived::build::relation_rels`).
 pub fn relations_outside_events(doc: &str) -> Vec<Relation> {
-    use crate::librarian::catalog::event_text::parse_event_sections_spanned;
+    use crate::librarian::text::event_text::parse_event_sections_spanned;
     let spans: Vec<_> = parse_event_sections_spanned(doc)
         .into_iter()
         .map(|(_, span)| span)

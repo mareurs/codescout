@@ -709,13 +709,13 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::librarian::catalog::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::classify::load_rules;
     use crate::librarian::derived::build::{
         build_full, parse_document, rebuild, rules_from_commit, HistoryWork, PARSER_VERSION,
     };
     use crate::librarian::derived::schema::{dump_all, open, open_in_memory};
     use crate::librarian::derived::testkit::{commit_files, repo_with, FILE};
+    use crate::librarian::text::event_text::{render_event_section, EventSource, EventText};
 
     const ROOT: &str = "/fixture/root";
 

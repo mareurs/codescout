@@ -1085,10 +1085,10 @@ mod tests {
     #[ignore = "measurement: needs CODESCOUT_MEASURE_REPO, a scratch clone it may write to"]
     fn measure_reader_timings() {
         use crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS;
-        use crate::librarian::catalog::event_text::{render_event_section, EventText};
         use crate::librarian::catalog::Catalog;
         use crate::librarian::current_project::CurrentProject;
         use crate::librarian::derived::fanout::fanout_budget;
+        use crate::librarian::text::event_text::{render_event_section, EventText};
         use crate::librarian::tools::artifact::Artifact;
         use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
         use crate::librarian::tools::{

@@ -666,7 +666,7 @@ async fn a_note_on_a_ledger_that_code_reads_is_skipped_not_refused() {
     let twin = out["text_twin"].as_str().unwrap();
     assert!(
         twin.starts_with("skipped: ")
-            && twin.contains(crate::librarian::catalog::event_text::TWIN_READ_BY_PROGRAM),
+            && twin.contains(crate::librarian::text::event_text::TWIN_READ_BY_PROGRAM),
         "{out}"
     );
     assert_eq!(read(&root.join(REL)), LEDGER_TEXT);
@@ -805,8 +805,8 @@ async fn a_verdict_on_a_spec_without_the_flag_writes_the_twin() {
 /// derived index of the file defines the same entries as before (the section is no entry).
 #[tokio::test]
 async fn event_create_on_a_box_entry_writes_an_event_section() {
-    use crate::librarian::catalog::event_text::parse_event_sections;
     use crate::librarian::derived::testkit::{build_files, entry_tokens};
+    use crate::librarian::text::event_text::parse_event_sections;
 
     const BOX_ENTRY: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
     const BOX_ENTRY_TEXT: &str = "---\nkind: entry\nentry_kind: finding\ntitle: A finding\nstatus: open\nstatus_since: 2026-10-01\ncreated: 2026-10-01\nlog:\n- '2026-10-01 open created codescout:a'\n---\n\nBody.\n";
@@ -1251,7 +1251,7 @@ async fn a_note_also_writes_an_observation_row() {
 #[tokio::test]
 async fn a_verdict_resolves_an_intent_once() {
     use crate::librarian::catalog::event_edges;
-    use crate::librarian::catalog::event_text::parse_event_sections;
+    use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
     let intent = event(
         &ctx,
@@ -1401,7 +1401,7 @@ async fn a_field_patch_of_an_unwritable_field_is_refused_and_writes_no_event() {
 /// the frontmatter is untouched and the row describes the bytes written.
 #[tokio::test]
 async fn two_notes_keep_one_events_heading_and_call_order() {
-    use crate::librarian::catalog::event_text::parse_event_sections;
+    use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
 
     let first = event(&ctx, "notes", note("first")).await.unwrap();
@@ -1445,7 +1445,7 @@ async fn two_notes_keep_one_events_heading_and_call_order() {
 /// stop being read it would exist nowhere.
 #[tokio::test]
 async fn a_source_payload_is_written_into_the_section() {
-    use crate::librarian::catalog::event_text::parse_event_sections;
+    use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
 
     let out = event(
@@ -1569,7 +1569,7 @@ async fn an_unreadable_insertion_point_refuses_the_call_and_records_nothing() {
 /// A target of `also_mutates` is written into the section as its `[[key]]`, never as a path.
 #[tokio::test]
 async fn a_mutates_target_is_written_into_the_section_as_its_key() {
-    use crate::librarian::catalog::event_text::parse_event_sections;
+    use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT), (A, A_TEXT)]);
     let mut ev = note("changed things");
     ev["also_mutates"] = json!([id_at(&root, A)]);

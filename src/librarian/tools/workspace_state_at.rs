@@ -621,10 +621,10 @@ mod tests {
     // repositories, so a derived read never touches the developer's checkout.
     // -----------------------------------------------------------------------------------------
 
-    use crate::librarian::catalog::event_text::{render_event_section, EventText};
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::derived::reader::{open_fresh, Fresh};
     use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
+    use crate::librarian::text::event_text::{render_event_section, EventText};
     use crate::librarian::tools::find_derived::find_derived_tests as fdt;
     use crate::librarian::tools::find_derived::MEMBER_OPENER;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};

@@ -327,8 +327,8 @@ mod tests {
 #[cfg(test)]
 mod derived_tests {
     use super::*;
-    use crate::librarian::catalog::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::derived::testkit::opted_in;
+    use crate::librarian::text::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::derived_read::reference_of;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};

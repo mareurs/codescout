@@ -1548,9 +1548,9 @@ mod tests {
     #[cfg(unix)]
     mod random_edits {
         use super::*;
-        use crate::librarian::catalog::event_text::{render_event_section, EventText};
         use crate::librarian::derived::testkit::git;
         use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
+        use crate::librarian::text::event_text::{render_event_section, EventText};
 
         /// A linear congruential generator (Knuth's MMIX constants): the random test's one source of
         /// choices, so a seed replays its sequence exactly.

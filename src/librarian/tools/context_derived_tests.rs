@@ -559,8 +559,8 @@ fn reviewed(entry: &str, verdict: &str, without: &[&str]) -> String {
     for k in without {
         payload.as_object_mut().unwrap().remove(*k);
     }
-    crate::librarian::catalog::event_text::render_event_section(
-        &crate::librarian::catalog::event_text::EventText {
+    crate::librarian::text::event_text::render_event_section(
+        &crate::librarian::text::event_text::EventText {
             id: "ev-1".into(),
             kind: "reviewed".into(),
             created_at_ms: REVIEWED_AT_MS,
@@ -1372,8 +1372,8 @@ fn ledger_fx(
 
 /// A `reviewed` event section with the payload `payload`, made at `at_ms`.
 fn appraisal(id: &str, at_ms: i64, payload: Value) -> String {
-    crate::librarian::catalog::event_text::render_event_section(
-        &crate::librarian::catalog::event_text::EventText {
+    crate::librarian::text::event_text::render_event_section(
+        &crate::librarian::text::event_text::EventText {
             id: id.into(),
             kind: "reviewed".into(),
             created_at_ms: at_ms,

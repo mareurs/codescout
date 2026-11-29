@@ -58,7 +58,7 @@ fn run(docs: Vec<DocInput>) -> Vec<Finding> {
 /// as a second entry, a declared-field problem or a citation.
 #[test]
 fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
-    use crate::librarian::catalog::event_text::{parse_event_sections, splice_event, EventText};
+    use crate::librarian::text::event_text::{parse_event_sections, splice_event, EventText};
 
     const README: &str = "---\ntitle: R\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
     const PATH: &str = "docs/boxes/r/r/2026-10-01-a-finding.md";
@@ -77,7 +77,7 @@ fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
         payload: serde_json::json!({ "text": "seen again" }),
     };
     assert_eq!(
-        crate::librarian::catalog::event_text::twin_home_refusal(before_text, "note"),
+        crate::librarian::text::event_text::twin_home_refusal(before_text, "note"),
         None,
         "the rule under test: a box entry is a home"
     );
@@ -138,7 +138,7 @@ fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
 /// of the entry and `cited_target_closed` stays quiet, as the derived index does.
 #[test]
 fn an_event_naming_a_closed_target_adds_no_cited_target_closed_to_a_box_entry() {
-    use crate::librarian::catalog::event_text::{splice_event, EventText};
+    use crate::librarian::text::event_text::{splice_event, EventText};
 
     const README: &str = "---\ntitle: R\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
     const PATH: &str = "docs/boxes/r/r/2026-10-01-a-finding.md";

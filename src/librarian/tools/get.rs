@@ -1898,7 +1898,7 @@ mod tests {
     /// A document whose one event section is a `reviewed` event at `at_ms` that names `head` as its
     /// head commit.
     fn reviewed_doc(head: &str, at_ms: i64) -> String {
-        use crate::librarian::catalog::event_text::{render_event_section, EventText};
+        use crate::librarian::text::event_text::{render_event_section, EventText};
         let event = EventText {
             id: "ev1".to_owned(),
             kind: "reviewed".to_owned(),

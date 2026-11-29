@@ -349,7 +349,7 @@ mod tests {
     /// suspect than before.
     #[test]
     fn an_event_that_names_an_ended_decision_does_not_make_a_decision_suspect() {
-        use crate::librarian::catalog::event_text::{splice_event, EventText};
+        use crate::librarian::text::event_text::{splice_event, EventText};
         let mine = decision(
             "Mine",
             "open",

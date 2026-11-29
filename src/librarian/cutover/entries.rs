@@ -16,11 +16,11 @@ use crate::librarian::catalog::augmentation::{
     PendingSection,
 };
 use crate::librarian::catalog::dual_write::frontmatter_mark;
-use crate::librarian::catalog::event_text::{fence_for, one_line, EVENTS_HEADING};
-use crate::librarian::catalog::link_text::RELATIONS_HEADING;
 use crate::librarian::cutover::plan::{Class, Item, RewriteAdded, Status};
 use crate::librarian::frontmatter;
 use crate::librarian::preview::headings;
+use crate::librarian::text::event_text::{fence_for, one_line, EVENTS_HEADING};
+use crate::librarian::text::link_text::RELATIONS_HEADING;
 use crate::librarian::tools::link_scan::extract::entry_sections;
 
 /// The info string of the fenced block that holds an entry's params.

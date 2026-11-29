@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::dual_write::{TwinWhat, TwinWrite};
-use crate::librarian::catalog::link_text::{is_superseding, splice_relation};
 use crate::librarian::catalog::links;
+use crate::librarian::text::link_text::{is_superseding, splice_relation};
 
 #[derive(Deserialize)]
 pub(super) struct Args {
@@ -170,9 +170,9 @@ pub(super) fn refuse_shared_source(
     else {
         return Ok(());
     };
-    match crate::librarian::catalog::event_text::shared_document_refusal(&text) {
+    match crate::librarian::text::event_text::shared_document_refusal(&text) {
         Some(reason) => Err(LibrarianRecoverableError::new(
-            crate::librarian::catalog::event_text::refusal_on_shared("doc(link)", shown, reason),
+            crate::librarian::text::event_text::refusal_on_shared("doc(link)", shown, reason),
         )),
         None => Ok(()),
     }

@@ -10,13 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use crate::librarian::catalog::event_text::{
-    parse_event_sections, splice_event, twin_home_refusal, twin_kind_refusal, EventSource,
-    EventText,
-};
 use crate::librarian::cutover::entries::item;
 use crate::librarian::cutover::old_rows::{OldEvent, OldObservation};
 use crate::librarian::cutover::plan::{Class, Item, RewriteAdded, Status};
+use crate::librarian::text::event_text::{
+    parse_event_sections, splice_event, twin_home_refusal, twin_kind_refusal, EventSource,
+    EventText,
+};
 
 /// The start of the reason of a `skipped` row: its kind has no text twin, so the planner or the spec
 /// gives it another home later.
@@ -313,9 +313,9 @@ fn same_content(held: &EventText, section: &EventText) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::event_text::{parse_event_sections, EventSource, EventText};
     use crate::librarian::cutover::old_rows::OldSource;
     use crate::librarian::cutover::plan::{Class, Status};
+    use crate::librarian::text::event_text::{parse_event_sections, EventSource, EventText};
     use serde_json::{json, Value};
 
     const FLAGGED: &str = "---\nsingle_writer: true\n---\n\n# Doc\n";

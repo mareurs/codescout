@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::dual_write::TwinWhat;
-use crate::librarian::catalog::event_text::{EventSource, EventText};
 use crate::librarian::catalog::{event_edges, events, sources};
+use crate::librarian::text::event_text::{EventSource, EventText};
 
 fn any_value_schema(_g: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({})
@@ -350,7 +350,7 @@ pub(super) fn read_by_a_program_refusal(
     })?;
     let rel = abs_path.strip_prefix(&root).ok()?.to_string_lossy();
     crate::librarian::cutover::code_refs::read_by_a_program(&root, &rel)
-        .then_some(crate::librarian::catalog::event_text::TWIN_READ_BY_PROGRAM)
+        .then_some(crate::librarian::text::event_text::TWIN_READ_BY_PROGRAM)
 }
 
 /// The refusal of `resolves_intent_event_id` on an event that is not a `verdict`: it needs no row.

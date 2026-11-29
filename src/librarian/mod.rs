@@ -10,6 +10,8 @@ pub mod filter;
 pub mod requirements;
 
 pub mod catalog;
+#[cfg(test)]
+mod catalog_boundary_tests;
 
 pub mod frontmatter;
 pub mod ids;
@@ -45,6 +47,7 @@ pub mod workspace;
 
 pub mod current_project;
 
+pub mod text;
 pub mod tools;
 pub mod tracker_migration;
 

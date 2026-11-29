@@ -2975,8 +2975,8 @@ mod tests {
         assert!(text.contains("\"id\":\"observation-2\""), "{text}");
         assert!(!text.contains("\"id\":\"observation-1\""), "{text}");
     }
-    fn note_section(id: &str, text: &str) -> crate::librarian::catalog::event_text::EventText {
-        crate::librarian::catalog::event_text::EventText {
+    fn note_section(id: &str, text: &str) -> crate::librarian::text::event_text::EventText {
+        crate::librarian::text::event_text::EventText {
             id: id.to_owned(),
             kind: "note".to_owned(),
             created_at_ms: 1,
@@ -2994,10 +2994,10 @@ mod tests {
     /// `base` with the sections of `sections` spliced under its `## Events` heading.
     fn with_sections(
         base: &str,
-        sections: &[crate::librarian::catalog::event_text::EventText],
+        sections: &[crate::librarian::text::event_text::EventText],
     ) -> String {
         sections.iter().fold(base.to_owned(), |text, section| {
-            crate::librarian::catalog::event_text::splice_event(&text, section).unwrap()
+            crate::librarian::text::event_text::splice_event(&text, section).unwrap()
         })
     }
 

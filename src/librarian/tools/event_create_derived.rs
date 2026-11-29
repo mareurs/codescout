@@ -47,13 +47,13 @@ use super::update::{refuse_field_write, write_field_to_file};
 use super::write_target::{resolve_many, FieldRole, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::dual_write::{without_path, TwinWhat, TwinWrite};
-use crate::librarian::catalog::event_text::{
-    refusal_on_shared, shared_document_refusal, splice_event, twin_home_refusal, twin_kind_refusal,
-};
 use crate::librarian::catalog::events;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
+use crate::librarian::text::event_text::{
+    refusal_on_shared, shared_document_refusal, splice_event, twin_home_refusal, twin_kind_refusal,
+};
 
 /// How the error after a failed catalog write names a `status_change` or `field_patch` file write.
 const FIELD_WHAT: TwinWhat = TwinWhat {

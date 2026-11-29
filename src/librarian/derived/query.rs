@@ -1131,8 +1131,8 @@ mod tests {
 
     // The tests below read events, edges and history that the build wrote from committed files.
 
-    use crate::librarian::catalog::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::derived::testkit::{build_files, Built};
+    use crate::librarian::text::event_text::{render_event_section, EventSource, EventText};
 
     /// Event times: a base and a step of one minute, so that a bound lands on a known event.
     const E0: i64 = 1_794_637_800_000;

@@ -71,7 +71,6 @@ use super::schema::SCHEMA_VERSION;
 use super::worktree::LayerRow;
 use crate::librarian::augmentation_sidecar::{refuse_lexical_escape, AugmentationSidecar};
 use crate::librarian::catalog::chunk::{build_chunks, ChunkRow};
-use crate::librarian::catalog::event_text::{parse_event_sections_spanned, EventSpan, EventText};
 use crate::librarian::classify::{
     classify, default_rules, load_rules, CompiledRule, PROJECT_RULES_REL,
 };
@@ -85,6 +84,7 @@ use crate::librarian::indexer::first_h1;
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::relations::{rel_of_label, relation_labels};
 use crate::librarian::statements::Validity;
+use crate::librarian::text::event_text::{parse_event_sections_spanned, EventSpan, EventText};
 use crate::librarian::tools::doctor::{parse_declaration, Declaration};
 use crate::librarian::tools::link_scan::extract::entry_sections;
 
@@ -1464,7 +1464,6 @@ pub(super) fn json_array(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::event_text::{render_event_section, EventSource};
     use crate::librarian::derived::scan::open_commit;
     use crate::librarian::derived::schema::{
         dump_all, dump_tree, open as open_index, open_in_memory,
@@ -1472,6 +1471,7 @@ mod tests {
     use crate::librarian::derived::testkit::{
         clone_repo, git, repo_with, repo_with_commit, repo_with_raw_tree, FILE, LINK,
     };
+    use crate::librarian::text::event_text::{render_event_section, EventSource};
     use rusqlite::types::Value;
     use sha2::{Digest, Sha256};
 

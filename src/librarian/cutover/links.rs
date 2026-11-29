@@ -3,11 +3,11 @@
 //! A pure text step like [`events`](super::events): the line is written with the code of a live
 //! `doc(link)` call (`link_text::splice_relation`), so both write one format.
 
-use crate::librarian::catalog::event_text::shared_document_refusal;
-use crate::librarian::catalog::link_text::{label_for_rel, splice_relation};
 use crate::librarian::cutover::entries::item;
 use crate::librarian::cutover::events::REASON_NO_HOME;
 use crate::librarian::cutover::plan::{Class, Item, Status};
+use crate::librarian::text::event_text::shared_document_refusal;
+use crate::librarian::text::link_text::{label_for_rel, splice_relation};
 
 const REASON_NO_LABEL: &str = "the rel gives no relation label";
 const REASON_NO_FORM: &str = "the target has no name in the key space";
