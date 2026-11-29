@@ -1,3 +1,7 @@
+---
+status: archived
+---
+
 # Chat Background Sync & Index Status
 
 **Date:** 2026-03-14  
