@@ -1,3 +1,10 @@
+---
+anchors:
+- bundled/file-provenance.py#normalize sha256:287371bafd6c1ff3f7192e0e8f9c8a5903873d79514fd5a3d284d90c3dabc2a5
+- bundled/file-provenance.py#scan_provenance sha256:5fe3b38d16a5feafc98ffd0177142abc697a124071fcdcc74f521685ddda617b
+- bundled/file-provenance.py#write_targets sha256:3ec3dbc5b91ace4089653a49e8399808495e9bb604724554a1cc42d80896c77c
+---
+
 # Speed up the provenance scan's policy loop, output kept identical
 
 Date: 2026-11-01. Size: a small change. Bug: `c8c8040d3735ae4c`. Tracker entry: `bug-fix-session-log` [[bug-fix-session-log:F-206]].
