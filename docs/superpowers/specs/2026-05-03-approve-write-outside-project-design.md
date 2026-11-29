@@ -1,3 +1,12 @@
+---
+anchors:
+- src/tools/approve_write.rs#ApproveWrite sha256:5dc93fed4943847deb2d26a835fbee98189f275fc307e133321e110bf221054a
+- src/agent/mod.rs#ActiveProject sha256:1ab582cc59eefd7ad3d557c76c2c0e38ac200bbbd72c07c4b9c1baab7725274d
+- src/agent/mod.rs#Agent/add_session_write_root sha256:0cfde3dcf8a8818e09315d4a8eacb0bb88f3b4451de3c1391891f9b4f5fcec81
+- src/agent/mod.rs#Agent/session_write_roots_snapshot sha256:427b65b89dd0002ffe4ca8126a69e947452b0e0d23a93840c05f8dfbc82f4cce
+- src/util/path_security.rs#validate_write_path sha256:e61524894059094047011d384b785423409fc44a1c1b89725dff93b87cf31316
+---
+
 # Design: `approve_write` — Session-Scoped Write Access Outside Project Root
 
 **Date:** 2026-05-03
