@@ -25,8 +25,8 @@
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
 //! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
 //! new`), `flush` (`codescout box flush`), `migrate` (`codescout box migrate`, which moves the old
-//! tracker layout and is the one command besides `help` that runs on it), `scratch` (the folder
-//! scratch boxes live under),
+//! tracker layout and is the one command besides `help` that runs on it), `scratch` (`codescout box
+//! scratch`, the notes of the session in a box outside git: `scratch.rs`),
 //! `decisions` and `timeline` (the same two verbs over every box, with no key) are reserved, and so
 //! is every core verb name ([`root::is_reserved_key`]): no box has them.
 //!
@@ -79,6 +79,7 @@ pub mod readme;
 pub mod record;
 pub mod root;
 pub mod run_verb;
+mod scratch;
 mod skeleton;
 pub mod templates;
 pub mod timeline;
@@ -932,6 +933,34 @@ async fn make_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
         reason,
     }
 }
+
+/// [`evaluate_run`] for `codescout box scratch …` ([`scratch::run`]), which is async because
+/// `promote` files through the `doc` door of the checkout. It takes the same card, the same root and
+/// the same refusal reason, and its answer is `Answer::Whole`. A terminal stdin is read as empty, as
+/// in [`write`].
+async fn scratch_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    use std::io::IsTerminal;
+    let json = scratch::wants_json(args);
+    let card = core::first_box_call(session);
+    let root = project_root(args, cwd).ok();
+    let stdin = std::io::stdin();
+    let mut empty = std::io::empty();
+    let mut locked;
+    let input: &mut dyn std::io::Read = if stdin.is_terminal() {
+        &mut empty
+    } else {
+        locked = stdin.lock();
+        &mut locked
+    };
+    let out = scratch::run(args, cwd, session, input).await;
+    let reason = refusal_reason(&out.stdout);
+    Evaluated {
+        outcome: with_core(out, Answer::Whole, card, json),
+        root,
+        reason,
+    }
+}
+
 /// Whether the call runs a core write ([`core::WRITES`]): a box key, a write verb, and not a request
 /// for the help of that verb (any spelling of that is [`asks_for_help`], and writes nothing).
 fn is_write(args: &BoxArgs) -> bool {
@@ -1319,6 +1348,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         .and_then(|(input, root)| entry_facts::before(&root, &input));
     let mut done = if is_make(&args) {
         make_run(&args, &cwd, &session).await
+    } else if scratch::is_scratch(&args) {
+        scratch_run(&args, &cwd, &session).await
     } else if is_write(&args) {
         write_run(&args, &cwd, &session).await
     } else if is_meaning(&args) {

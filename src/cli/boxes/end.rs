@@ -284,13 +284,9 @@ fn ended(root: &Path, key: &str, today: NaiveDate, roots: &[PathBuf]) -> Result<
     match loaded.schema().lifetime {
         Lifetime::Stream => {}
         Lifetime::Scratch => {
-            return Err(Refusal {
-                reason: format!("`{address}` is a scratch box, and `end` is for a stream"),
-                hint: Some(
-                    "a scratch box is ended by its session; `end` writes `ended:` into the readme of a stream whose work is done"
-                        .into(),
-                ),
-            })
+            return Err(Refusal::new(format!(
+                "`{address}` is a scratch box, and `end` is for a stream; run codescout box scratch end"
+            )))
         }
         Lifetime::Ledger => {
             return Err(Refusal {
@@ -784,6 +780,28 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(r.path().join("docs/boxes/l/l/readme.md")).unwrap(),
+            before,
+            "nothing written"
+        );
+    }
+
+    // mutation: put the remedy of a scratch box on a second line, or name no runnable command.
+    #[test]
+    fn end_on_a_scratch_box_is_refused_with_the_scratch_verb() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/sc/sc/readme.md",
+            "---\ntitle: Sc\nlifetime: scratch\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        let before = std::fs::read_to_string(r.path().join("docs/boxes/sc/sc/readme.md")).unwrap();
+        let out = end_of(&r, "sc", false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "NOT DONE — `sc/sc` is a scratch box, and `end` is for a stream; run codescout box scratch end\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(r.path().join("docs/boxes/sc/sc/readme.md")).unwrap(),
             before,
             "nothing written"
         );

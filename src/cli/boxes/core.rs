@@ -209,15 +209,30 @@ impl Session {
     /// Resolve the native root once. A Codex child uses its root session, and two
     /// simultaneous native roots leave no unambiguous owner.
     pub fn from_env() -> Session {
-        let native = |name| std::env::var(name).ok().filter(|id| !id.is_empty());
-        let id = match (native("CLAUDE_CODE_SESSION_ID"), native("CODEX_SESSION_ID")) {
+        let native = |name| std::env::var(name).ok();
+        Session::from_ids(
+            native("CLAUDE_CODE_SESSION_ID"),
+            native("CODEX_SESSION_ID"),
+            crate::cli::call::guide_hints_dir(),
+        )
+    }
+
+    /// [`Session::from_env`] with the values of `CLAUDE_CODE_SESSION_ID` and `CODEX_SESSION_ID`
+    /// given; an empty value counts as unset.
+    pub(super) fn from_ids(
+        claude: Option<String>,
+        codex: Option<String>,
+        hints_dir: Option<PathBuf>,
+    ) -> Session {
+        let set = |id: Option<String>| id.filter(|id| !id.is_empty());
+        let id = match (set(claude), set(codex)) {
             (Some(id), None) if Self::codex_root(&id).is_none() => Some(id),
             (None, Some(id)) if Self::valid_owner_id(&id) => {
                 Some(format!("{}{id}", Self::CODEX_BATCH_PREFIX))
             }
             _ => None,
         };
-        Session::new(id, crate::cli::call::guide_hints_dir())
+        Session::new(id, hints_dir)
     }
 
     // The prefix is outside the legacy owner grammar and safe as a filename on Windows.
@@ -440,6 +455,21 @@ mod tests {
             "{CARD}"
         );
         assert!(!CARD.contains("refuses writes"), "{CARD}");
+    }
+
+    // mutation: drop the Codex prefix, or take a Claude id beside a Codex one.
+    #[test]
+    fn from_ids_maps_a_codex_id_to_its_root_and_two_ids_to_no_session() {
+        let codex = Session::from_ids(None, Some("abc-123".into()), None);
+        assert_eq!(codex.id.as_deref(), Some("_codex-abc-123"));
+        let claude = Session::from_ids(Some("c-1".into()), Some(String::new()), None);
+        assert_eq!(claude.id.as_deref(), Some("c-1"));
+        assert_eq!(
+            Session::from_ids(Some("c-1".into()), Some("abc".into()), None).id,
+            None
+        );
+        assert_eq!(Session::from_ids(None, Some("-bad".into()), None).id, None);
+        assert_eq!(Session::from_ids(None, None, None).id, None);
     }
 
     #[test]

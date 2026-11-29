@@ -1,0 +1,1301 @@
+//! `codescout box scratch <verb>`: the notes of one agent session, in a box outside git.
+//!
+//! The box of a session is `<resident root>/<repo>/boxes/<session id>/` ([`resident::scratch_dir`]),
+//! laid out as a single-collection box of a checkout: the collection readme at
+//! `docs/boxes/scratch/scratch/readme.md`, made from the built-in template `scratch` by the first
+//! `add`, and one file per entry beside it. The verbs write with the pure functions of
+//! `lifecycle/write.rs` and the atomic writes of `util::fs`; they run no git command, make no commit
+//! and do not open the catalog. The one exception is `promote`, which files the entry in a box of the
+//! checkout through that box's own `add` ([`write::add`]).
+//!
+//! The session is [`Session::id`]; `--session <id>` on any verb but `add` addresses the box of another
+//! session (to close or promote what a finished session left).
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use chrono::{NaiveDate, Utc};
+use serde_json::{json, Value};
+
+use super::read::{self, resolve, rows};
+use super::record::Recorder;
+use super::templates;
+use super::{not_done, write, BoxArgs, Session};
+use crate::cli::hot_view::{one_line, Outcome};
+use crate::cli::text_fields::read_source;
+use crate::librarian::frontmatter;
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::collection::{
+    collection_readme, load_collection_dir, LoadedCollection,
+};
+use crate::librarian::lifecycle::resident;
+use crate::librarian::lifecycle::schema::{
+    StatusClass, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
+};
+use crate::librarian::lifecycle::write::{change_status, new_entry, EntryFile, NewEntry};
+use crate::util::fs::{atomic_write, write_new_utf8};
+
+/// The name of the template and of the box and collection inside a scratch folder.
+const SCRATCH: &str = "scratch";
+
+/// The collection folder inside a scratch folder.
+const COLLECTION_DIR: &str = "docs/boxes/scratch/scratch";
+
+/// The status `promote` sets; `close` does not take it.
+const PROMOTED: &str = "promoted";
+
+/// The kind of an entry added without `--kind`.
+const DEFAULT_KIND: &str = "note";
+
+// cap-class: NOT_A_CAP — bounds the attempts to find a free key for one add; when every suffix is
+// taken the add is refused by name, and nothing is cut short
+const MAX_KEY_SUFFIX: u32 = 100;
+
+/// The refusal of a call with no session id.
+const NO_SESSION: &str = "no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>";
+
+/// The verbs, in the order the refusal of an unknown one names them.
+const VERBS: &str = "add, list, show, close, promote, end";
+
+const USAGE: &str = concat!(
+    "codescout box scratch <verb>: this session's notes, outside git; nothing is committed\n",
+    "  add --title T [--kind note|todo|question|ruling] [--text body -]\n",
+    "  list            the open entries (--all: every entry); also with no verb\n",
+    "  show <entry> [--full]\n",
+    "  close <entry> done|dropped [--text reason -]\n",
+    "  promote <entry> --to BOX/COLL [--kind K]  file it in a box of the checkout\n",
+    "  end             remove the box; every entry closed or promoted first\n",
+    "  --session <id>  on any verb but add: the box of another session\n",
+);
+
+/// What the verbs need besides the words of the call: the checkout, where the box of a session
+/// is, who writes into the checkout, and the day.
+struct Place<'a> {
+    /// The git root of the checkout (`promote` files there).
+    root: &'a Path,
+    /// The scratch folder of a session id, or why there is none.
+    dir_of: &'a dyn Fn(&str) -> Result<PathBuf, String>,
+    rec: &'a Recorder,
+    today: NaiveDate,
+}
+
+/// Whether the call is `codescout box scratch …`.
+pub(super) fn is_scratch(args: &BoxArgs) -> bool {
+    !args.root_form && args.key.as_deref() == Some(SCRATCH)
+}
+
+/// The words of the call after the key (the verb first), without `--json`, and whether it asks
+/// for JSON: every word after `scratch` is the binary's.
+fn words_of(args: &BoxArgs) -> (Vec<String>, bool) {
+    let words: Vec<String> = args.verb.iter().chain(&args.args).cloned().collect();
+    read::without_json(&words, args.json)
+}
+
+/// Whether a `codescout box scratch …` call asks for JSON.
+pub(super) fn wants_json(args: &BoxArgs) -> bool {
+    words_of(args).1
+}
+
+/// Run `codescout box scratch <verb> …` from `cwd`: the box of a session lives under the resident
+/// root of the checkout that holds `cwd` (`$CODESCOUT_RESIDENT_ROOT`, see [`resident`]).
+pub(super) async fn run(
+    args: &BoxArgs,
+    cwd: &Path,
+    session: &Session,
+    stdin: &mut dyn Read,
+) -> Outcome {
+    let (words, json) = words_of(args);
+    let root = match super::project_root(args, cwd) {
+        Ok(root) => root,
+        Err(e) => {
+            return not_done(
+                json,
+                &format!(
+                    "{}; run codescout box scratch inside a git checkout",
+                    one_line(&e)
+                ),
+            )
+        }
+    };
+    let dir_of = |id: &str| resident::scratch_dir(&root, id);
+    let rec = Recorder::of(session);
+    let place = Place {
+        root: &root,
+        dir_of: &dir_of,
+        rec: &rec,
+        today: Utc::now().date_naive(),
+    };
+    run_in(&words, args.help, json, session, stdin, &place).await
+}
+
+/// [`run`] with the words of the call (the verb first) and the place given.
+async fn run_in(
+    words: &[String],
+    help: bool,
+    json: bool,
+    session: &Session,
+    stdin: &mut dyn Read,
+    place: &Place<'_>,
+) -> Outcome {
+    if help
+        || words.iter().any(|w| w == "--help" || w == "-h")
+        || words.first().is_some_and(|w| w == "help")
+    {
+        return usage(json);
+    }
+    // A flag in the place of the verb, or no word at all: the verb is `list`.
+    let (verb, rest) = match words.split_first() {
+        Some((verb, rest)) if !verb.starts_with('-') => (verb.as_str(), rest),
+        _ => ("list", words),
+    };
+    let (other, rest) = match take_session(rest) {
+        Ok(taken) => taken,
+        Err(why) => return not_done(json, &why),
+    };
+    if verb == "add" && other.is_some() {
+        return not_done(
+            json,
+            "`add` writes only the box of this session, and `--session` names another; drop --session",
+        );
+    }
+    let own = other.is_none();
+    let Some(id) = other.or_else(|| session.id.clone()) else {
+        return not_done(json, NO_SESSION);
+    };
+    let dir = match (place.dir_of)(&id) {
+        Ok(dir) => dir,
+        Err(why) => return not_done(json, &why),
+    };
+    let scratch = Scratch {
+        dir: &dir,
+        id: &id,
+        own,
+        json,
+        today: place.today,
+    };
+    if !VERBS.split(", ").any(|known| known == verb) {
+        return not_done(
+            json,
+            &format!("`{verb}` is not a verb of a scratch box; the verbs are {VERBS} (codescout box scratch --help)"),
+        );
+    }
+    if verb != "add" && !scratch.exists() {
+        return scratch.missing(verb == "list");
+    }
+    let done = match verb {
+        "add" => scratch.add(&rest, stdin),
+        "list" => read::list(&dir, SCRATCH, &rest, json),
+        "show" => read::show(&dir, SCRATCH, &rest, json),
+        "close" => scratch.close(&rest, stdin),
+        "promote" => scratch.promote(&rest, place).await,
+        _ => scratch.end(),
+    };
+    done.unwrap_or_else(|e| not_done(json, &one_line(&e)))
+}
+
+fn usage(json: bool) -> Outcome {
+    let stdout = if json {
+        format!("{}\n", json!({"shown": true, "help": USAGE}))
+    } else {
+        USAGE.to_string()
+    };
+    Outcome { code: 0, stdout }
+}
+
+/// `--session <id>` (or `--session=<id>`) taken out of `words`, wherever it stands; a second one
+/// is refused, and so is a flag without its value.
+fn take_session(words: &[String]) -> Result<(Option<String>, Vec<String>), String> {
+    let mut id = None;
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let word = &words[i];
+        let value = if word == "--session" {
+            i += 1;
+            Some(
+                words
+                    .get(i)
+                    .cloned()
+                    .ok_or("`--session` needs the id of a session: --session <id>".to_string())?,
+            )
+        } else {
+            word.strip_prefix("--session=").map(str::to_string)
+        };
+        match value {
+            Some(value) if id.is_some() => {
+                return Err(format!(
+                    "`--session` is given twice ({value:?} the second time); give it once"
+                ))
+            }
+            Some(value) => id = Some(value),
+            None => rest.push(word.clone()),
+        }
+        i += 1;
+    }
+    Ok((id, rest))
+}
+
+/// The box of one session, as one call sees it.
+struct Scratch<'a> {
+    /// The scratch folder of the session.
+    dir: &'a Path,
+    id: &'a str,
+    /// Whether it is the box of the session that calls.
+    own: bool,
+    json: bool,
+    today: NaiveDate,
+}
+
+/// What a write of a scratch verb leaves in the log of an entry.
+fn actor(id: &str) -> String {
+    format!("codescout:{id}")
+}
+
+/// A refusal of the write functions, on one line.
+fn problems_text(problems: &[crate::librarian::lifecycle::write::WriteProblem]) -> String {
+    problems
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// The value after the flag at `args[i]`, or why there is none.
+fn value_of(args: &[String], i: usize) -> Result<String, String> {
+    args.get(i + 1)
+        .cloned()
+        .ok_or_else(|| format!("`{}` needs a value", args[i]))
+}
+
+/// The `--text <field> <source>` at `args[i]` for the one field `field`: the text it reads.
+fn text_of(args: &[String], i: usize, field: &str, stdin: &mut dyn Read) -> Result<String, String> {
+    let (Some(given), Some(source)) = (args.get(i + 1), args.get(i + 2)) else {
+        return Err(format!(
+            "`--text` needs a field and a source: --text {field} - (`-` is stdin)"
+        ));
+    };
+    if given != field {
+        return Err(format!(
+            "this verb takes `--text {field} <source>`, not the field {given:?}; give --text {field} -"
+        ));
+    }
+    read_source(source, stdin)
+}
+
+impl Scratch<'_> {
+    fn readme(&self) -> PathBuf {
+        self.dir.join(COLLECTION_DIR).join("readme.md")
+    }
+
+    fn exists(&self) -> bool {
+        self.readme().is_file()
+    }
+
+    /// The answer for a verb on a session that has no box: `list` of the own session is an empty
+    /// list; anything else is refused with the next step.
+    fn missing(&self, list: bool) -> Outcome {
+        let add = "codescout box scratch add --title <t>";
+        if self.own && list {
+            let stdout = if self.json {
+                format!(
+                    "{}\n",
+                    json!({"shown": true, "key": SCRATCH, "entries": []})
+                )
+            } else {
+                format!("no scratch box for this session yet; {add} makes it\n")
+            };
+            return Outcome { code: 0, stdout };
+        }
+        let reason = if self.own {
+            format!("this session has no scratch box yet; {add} makes it")
+        } else {
+            let boxes = self.dir.parent().unwrap_or(self.dir);
+            format!(
+                "session {} has no scratch box; the sessions that have one are the folders of {}",
+                self.id,
+                boxes.display()
+            )
+        };
+        not_done(self.json, &reason)
+    }
+
+    fn load(&self) -> Result<LoadedCollection, anyhow::Error> {
+        Ok(load_collection_dir(self.dir, COLLECTION_DIR)?)
+    }
+
+    /// Make the box from the template `scratch` when it has no readme; whether this call made it.
+    /// A readme another call wrote first is kept.
+    fn ensure(&self) -> Result<bool, String> {
+        let readme = self.readme();
+        if readme.is_file() {
+            return Ok(false);
+        }
+        let template = templates::builtin()
+            .into_iter()
+            .find(|t| t.name == SCRATCH)
+            .ok_or("the binary has no built-in template scratch; reinstall codescout")?;
+        let title: String = self.id.chars().take(8).collect();
+        let mut extra = template.extra.clone();
+        extra.insert(KEY_LIFETIME.into(), json!(template.lifetime.name()));
+        extra.insert(KEY_TEMPLATE.into(), json!(template.name));
+        extra.insert(KEY_TEMPLATE_VERSION.into(), json!(template.version));
+        let body = template.body.replace("{title}", &title);
+        let text = collection_readme(&title, &extra, &body).map_err(|errs| {
+            errs.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })?;
+        match write_new_utf8(&readme, &text) {
+            Ok(()) => Ok(true),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && readme.symlink_metadata().is_ok() =>
+            {
+                Ok(false)
+            }
+            Err(e) => Err(format!(
+                "cannot write {}: {e}; make the folder writable",
+                readme.display()
+            )),
+        }
+    }
+
+    /// `add --title T [--kind K] [--text body SOURCE]`: one entry, under the first free key.
+    fn add(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
+        let (mut title, mut kind, mut body) = (None, None, None);
+        let mut notes = Vec::new();
+        let mut i = 0;
+        let parsed: Result<(), String> = (|| {
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--title" => {
+                        title = Some(value_of(args, i)?);
+                        i += 2;
+                    }
+                    "--kind" => {
+                        kind = Some(value_of(args, i)?);
+                        i += 2;
+                    }
+                    "--text" => {
+                        body = Some(text_of(args, i, "body", stdin)?);
+                        i += 3;
+                    }
+                    word if title.is_none() && !word.starts_with('-') => {
+                        notes.push(format!("read {word:?} as the title"));
+                        title = Some(word.to_string());
+                        i += 1;
+                    }
+                    word => {
+                        notes.push(format!(
+                            "ignored {word:?}: add takes --title, --kind and --text body"
+                        ));
+                        i += 1;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(why) = parsed {
+            return Ok(not_done(self.json, &why));
+        }
+        let Some(title) = title.filter(|t| !t.trim().is_empty()) else {
+            return Ok(not_done(
+                self.json,
+                "add needs a title; codescout box scratch add --title <t>",
+            ));
+        };
+        let made = match self.ensure() {
+            Ok(made) => made,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        let loaded = self.load()?;
+        let schema = loaded.schema();
+        let kind = kind.unwrap_or_else(|| DEFAULT_KIND.to_string());
+        if !schema.entry_kinds.contains(&kind) {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "{kind:?} is not a kind of a scratch box; give --kind {}",
+                    schema.entry_kinds.join(", --kind ")
+                ),
+            ));
+        }
+        let entry = new_entry(
+            schema,
+            &loaded.dir,
+            loaded.template.as_deref(),
+            &NewEntry {
+                entry_kind: &kind,
+                title: &title,
+                status: None,
+                tags: Vec::new(),
+                valid: None,
+                revisit_by: None,
+                fields: Default::default(),
+                body: body.as_deref(),
+            },
+            self.today,
+            &actor(self.id),
+        );
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(problems) => return Ok(not_done(self.json, &problems_text(&problems))),
+        };
+        let (key, path) = match self.write_free(&loaded.dir, &entry) {
+            Ok(written) => written,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        if made {
+            notes.push(format!(
+                "made the scratch box of session {} in {}",
+                self.id,
+                self.dir.display()
+            ));
+        }
+        let stdout = if self.json {
+            format!(
+                "{}\n",
+                json!({"done": true, "key": key.as_str(), "path": path.display().to_string()})
+            )
+        } else {
+            format!("{key}\n")
+        };
+        Ok(read::with_notes(
+            Outcome { code: 0, stdout },
+            &notes,
+            self.json,
+        ))
+    }
+
+    /// Write `entry` under its key, or, when a file holds that key, under the key with the first
+    /// free suffix `-2`, `-3`, …: two writers of one session never replace each other's entry.
+    fn write_free(
+        &self,
+        collection_dir: &str,
+        entry: &EntryFile,
+    ) -> Result<(Key, PathBuf), String> {
+        let mut key = entry.key.clone();
+        for suffix in 2..=MAX_KEY_SUFFIX + 1 {
+            let path = self.dir.join(collection_dir).join(format!("{key}.md"));
+            match write_new_utf8(&path, &entry.text) {
+                Ok(()) => return Ok((key, path)),
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        && path.symlink_metadata().is_ok() =>
+                {
+                    key = Key::parse(&format!("{}-{suffix}", entry.key)).map_err(|e| {
+                        format!("no free key after {}: {e}; give another title", entry.key)
+                    })?;
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "cannot write {}: {e}; make the folder writable",
+                        path.display()
+                    ))
+                }
+            }
+        }
+        Err(format!(
+            "the key {} and its {MAX_KEY_SUFFIX} suffixes are taken; give another title",
+            entry.key
+        ))
+    }
+
+    /// The entry `wanted` names, with its file and the text of the file.
+    fn entry(&self, loaded: &LoadedCollection, wanted: &str) -> Result<Found, String> {
+        let all = rows(loaded);
+        let row = resolve(&all, wanted, SCRATCH)?;
+        let path = self.dir.join(&row.node.rel_path);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}; check the file", path.display()))?;
+        Ok(Found {
+            key: row.node.key.to_string(),
+            status: row.node.meta.status.clone(),
+            live: row.live,
+            title: row.node.meta.title.clone(),
+            kind: row.node.meta.entry_kind.clone(),
+            path,
+            text,
+        })
+    }
+
+    /// `text` moved to `status`, with `closed` as its `## Closed` section when given.
+    fn closed_text(
+        &self,
+        loaded: &LoadedCollection,
+        text: &str,
+        status: &str,
+        closed: Option<&str>,
+    ) -> Result<String, String> {
+        let moved = change_status(
+            text,
+            loaded.schema(),
+            status,
+            None,
+            self.today,
+            &actor(self.id),
+        )
+        .map_err(|problems| problems_text(&problems))?;
+        Ok(match closed.map(str::trim).filter(|c| !c.is_empty()) {
+            Some(closed) => format!("{}\n\n## Closed\n\n{closed}\n", moved.trim_end()),
+            None => moved,
+        })
+    }
+
+    /// `close <entry> done|dropped [--text reason SOURCE]`.
+    fn close(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
+        let mut words = Vec::new();
+        let mut reason = None;
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--text" {
+                match text_of(args, i, "reason", stdin) {
+                    Ok(text) => reason = Some(text),
+                    Err(why) => return Ok(not_done(self.json, &why)),
+                }
+                i += 3;
+            } else {
+                words.push(args[i].as_str());
+                i += 1;
+            }
+        }
+        let (Some(wanted), Some(status)) = (words.first(), words.get(1)) else {
+            return Ok(not_done(
+                self.json,
+                "close needs an entry and a status; codescout box scratch close <entry> done|dropped",
+            ));
+        };
+        let loaded = self.load()?;
+        if *status == PROMOTED {
+            return Ok(not_done(
+                self.json,
+                "`promoted` is set by promote; run codescout box scratch promote <entry> --to <box>/<collection>",
+            ));
+        }
+        if loaded.schema().statuses.get(*status) != Some(&StatusClass::Terminal) {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "{status:?} does not close an entry of a scratch box; give done or dropped"
+                ),
+            ));
+        }
+        let found = match self.entry(&loaded, wanted) {
+            Ok(found) => found,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        if !found.live {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "{} is {} already; nothing to close",
+                    found.key, found.status
+                ),
+            ));
+        }
+        let text = match self.closed_text(&loaded, &found.text, status, reason.as_deref()) {
+            Ok(text) => text,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        atomic_write(&found.path, &text)?;
+        let stdout = if self.json {
+            format!(
+                "{}\n",
+                json!({"done": true, "key": found.key, "status": status})
+            )
+        } else {
+            format!("{} {status}\n", found.key)
+        };
+        Ok(Outcome { code: 0, stdout })
+    }
+
+    /// `promote <entry> --to <box>/<collection> [--kind K]`: the entry, whole, goes to a box of the
+    /// checkout through its own `add`, and only then is it `promoted` here.
+    async fn promote(&self, args: &[String], place: &Place<'_>) -> Result<Outcome, anyhow::Error> {
+        let (mut wanted, mut to, mut kind) = (None, None, None);
+        let mut notes = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            let arg = args[i].as_str();
+            let slot = match arg {
+                "--to" => Some(&mut to),
+                "--kind" => Some(&mut kind),
+                "--to-file" => {
+                    return Ok(not_done(
+                        self.json,
+                        "a scratch entry is promoted into a box of the checkout; give --to <box>/<collection>",
+                    ))
+                }
+                _ => None,
+            };
+            match slot {
+                Some(slot) => {
+                    match value_of(args, i) {
+                        Ok(value) => *slot = Some(value),
+                        Err(why) => return Ok(not_done(self.json, &why)),
+                    }
+                    i += 2;
+                }
+                None if wanted.is_none() && !arg.starts_with('-') => {
+                    wanted = Some(arg.to_string());
+                    i += 1;
+                }
+                None => {
+                    notes.push(format!(
+                        "ignored {arg:?}: promote takes an entry, --to and --kind"
+                    ));
+                    i += 1;
+                }
+            }
+        }
+        let (Some(wanted), Some(to)) = (wanted, to) else {
+            return Ok(not_done(
+                self.json,
+                "promote needs an entry and a target; codescout box scratch promote <entry> --to <box>/<collection>",
+            ));
+        };
+        let loaded = self.load()?;
+        let found = match self.entry(&loaded, &wanted) {
+            Ok(found) => found,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        if !found.live {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "{} is {} already; only an open entry is promoted",
+                    found.key, found.status
+                ),
+            ));
+        }
+        let body = frontmatter::parse(&found.text)
+            .map(|(_, body)| body.trim().to_string())
+            .unwrap_or_default();
+        let from = format!(
+            "**Promoted from:** scratch box of session {}, entry {}",
+            self.id, found.key
+        );
+        let body = if body.is_empty() {
+            format!("{from}\n")
+        } else {
+            format!("{body}\n\n{from}\n")
+        };
+        let kind = kind.unwrap_or_else(|| found.kind.clone());
+        let add_args: Vec<String> = [
+            "--title",
+            &found.title,
+            "--kind",
+            &kind,
+            "--text",
+            "body",
+            "-",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut reason = String::new();
+        let filed = write::add(
+            place.root,
+            &to,
+            &add_args,
+            self.json,
+            &mut body.as_bytes(),
+            &mut reason,
+            place.rec,
+        )
+        .await?;
+        if filed.code != 0 {
+            // The target's own refusal, and the scratch entry as it was.
+            return Ok(filed);
+        }
+        let target_key = target_key_of(&filed.stdout, self.json).unwrap_or_default();
+        let closed = format!("**Promoted to:** {to}, entry {target_key}");
+        let marked = self
+            .closed_text(&loaded, &found.text, PROMOTED, Some(&closed))
+            .and_then(|text| {
+                atomic_write(&found.path, &text)
+                    .map_err(|e| format!("cannot write {}: {e}", found.path.display()))
+            });
+        let mut out = filed;
+        match marked {
+            Ok(()) => {
+                if self.json {
+                    out.stdout = with_keys(
+                        &out.stdout,
+                        &[
+                            ("scratch_entry", json!(found.key)),
+                            ("scratch_status", json!(PROMOTED)),
+                        ],
+                    );
+                } else {
+                    out.stdout
+                        .push_str(&format!("scratch entry {}: promoted\n", found.key));
+                }
+            }
+            Err(why) => {
+                out.code = 1;
+                let line = format!(
+                    "the target entry {target_key} is filed, and the scratch entry {} is not marked promoted ({why}); close it by hand: codescout box scratch close {} dropped",
+                    found.key, found.key
+                );
+                if self.json {
+                    out.stdout = with_keys(&out.stdout, &[("scratch_not_marked", json!(line))]);
+                } else {
+                    out.stdout.push_str(&format!("{line}\n"));
+                }
+            }
+        }
+        Ok(read::with_notes(out, &notes, self.json))
+    }
+
+    /// `end`: remove the box when no entry is open, else refuse and name the open ones.
+    fn end(&self) -> Result<Outcome, anyhow::Error> {
+        let loaded = self.load()?;
+        let open: Vec<String> = rows(&loaded)
+            .iter()
+            .filter(|row| row.live)
+            .map(|row| row.node.key.to_string())
+            .chain(
+                loaded
+                    .node()
+                    .unparsed
+                    .iter()
+                    .map(|u| format!("{u} (does not parse)")),
+            )
+            .collect();
+        if !open.is_empty() {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "{} open: {}; close or promote each: codescout box scratch close <entry> done|dropped",
+                    if open.len() == 1 { "1 entry is".to_string() } else { format!("{} entries are", open.len()) },
+                    open.join(", ")
+                ),
+            ));
+        }
+        std::fs::remove_dir_all(self.dir)?;
+        let stdout = if self.json {
+            format!(
+                "{}\n",
+                json!({"done": true, "removed": self.dir.display().to_string()})
+            )
+        } else {
+            format!("removed the scratch box of session {}\n", self.id)
+        };
+        Ok(Outcome { code: 0, stdout })
+    }
+}
+
+/// An entry of a scratch box, read for a write.
+struct Found {
+    key: String,
+    status: String,
+    live: bool,
+    title: String,
+    kind: String,
+    path: PathBuf,
+    text: String,
+}
+
+/// The key of the entry an `add` filed: the first line of its text, or its `key` under `--json`.
+fn target_key_of(stdout: &str, json: bool) -> Option<String> {
+    if json {
+        let v: Value = serde_json::from_str(stdout.trim()).ok()?;
+        v.get("key")?.as_str().map(str::to_string)
+    } else {
+        stdout.lines().next().map(str::to_string)
+    }
+}
+
+/// The JSON object `stdout` with `keys` added; any other text is left as it is.
+fn with_keys(stdout: &str, keys: &[(&str, Value)]) -> String {
+    match serde_json::from_str::<Value>(stdout.trim()) {
+        Ok(Value::Object(mut object)) => {
+            for (name, value) in keys {
+                object.insert((*name).to_string(), value.clone());
+            }
+            format!("{}\n", Value::Object(object))
+        }
+        _ => stdout.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::boxes::tests::Repo;
+    use crate::librarian::lifecycle::collection::load_collection_dir;
+    use crate::librarian::lifecycle::schema::Lifetime;
+
+    /// A checkout, and a resident root outside it.
+    struct T {
+        checkout: Repo,
+        resident: tempfile::TempDir,
+    }
+
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 11, 29).unwrap()
+    }
+
+    fn session(id: &str) -> Session {
+        Session::new(Some(id.to_string()), None)
+    }
+
+    impl T {
+        fn new() -> T {
+            T {
+                checkout: Repo::new(),
+                resident: tempfile::tempdir().unwrap(),
+            }
+        }
+
+        /// The scratch folder of the session `id`.
+        fn dir(&self, id: &str) -> PathBuf {
+            resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id).unwrap()
+        }
+
+        fn entry_path(&self, id: &str, key: &str) -> PathBuf {
+            self.dir(id).join(COLLECTION_DIR).join(format!("{key}.md"))
+        }
+
+        /// `codescout box scratch <words>` as `session`, with `stdin`.
+        async fn call(&self, session: &Session, words: &[&str], stdin: &str) -> Outcome {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            let dir_of = |id: &str| {
+                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
+            };
+            let rec = Recorder::none();
+            let place = Place {
+                root: self.checkout.path(),
+                dir_of: &dir_of,
+                rec: &rec,
+                today: today(),
+            };
+            run_in(&words, false, false, session, &mut stdin.as_bytes(), &place).await
+        }
+
+        /// `add --title <title>` as `id`; the key it printed.
+        async fn add(&self, id: &str, title: &str) -> String {
+            let out = self
+                .call(&session(id), &["add", "--title", title], "")
+                .await;
+            assert_eq!(out.code, 0, "{out:?}");
+            out.stdout.lines().next().unwrap().to_string()
+        }
+
+        fn loaded(&self, id: &str) -> LoadedCollection {
+            load_collection_dir(&self.dir(id), COLLECTION_DIR).unwrap()
+        }
+
+        fn git_status(&self) -> String {
+            self.git(&["status", "--porcelain", "--untracked-files=all"])
+        }
+
+        /// An opted-in checkout, every file committed: what a real `add` of the checkout needs.
+        fn commit_all(&self) {
+            self.checkout
+                .write(".gitignore", "/.codescout/derived.db*\n");
+            self.git(&["add", "-A"]);
+            self.git(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "fixture",
+            ]);
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let mut cmd = std::process::Command::new("git");
+            cmd.args(args).current_dir(self.checkout.path());
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(var);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        }
+    }
+
+    fn status_of(t: &T, id: &str, key: &str) -> String {
+        let loaded = t.loaded(id);
+        let node = loaded.node();
+        let entry = node.entries.iter().find(|e| e.key.as_str() == key).unwrap();
+        entry.meta.status.clone()
+    }
+
+    // mutation: write the entry under the checkout root instead of the resident folder.
+    #[tokio::test]
+    async fn add_writes_outside_the_checkout_and_git_status_is_clean() {
+        let t = T::new();
+        let key = t.add("s-1", "First note").await;
+        assert_eq!(key, "2026-11-29-first-note");
+        let file = t.entry_path("s-1", &key);
+        assert!(file.is_file(), "{file:?}");
+        let repo = t.checkout.path().canonicalize().unwrap();
+        let resident = t.resident.path().canonicalize().unwrap();
+        assert!(
+            file.starts_with(
+                resident
+                    .join(repo.file_name().unwrap())
+                    .join("boxes/s-1/docs/boxes/scratch")
+            ),
+            "{file:?}"
+        );
+        assert!(!file.starts_with(&repo), "{file:?}");
+        assert_eq!(t.git_status(), "", "the checkout is untouched");
+        assert_eq!(t.loaded("s-1").node().entries.len(), 1);
+    }
+
+    // mutation: render the readme without the template's `lifetime`, or with a problem the loader
+    // reports.
+    #[tokio::test]
+    async fn the_first_add_creates_the_box_from_the_template() {
+        let t = T::new();
+        let out = t.call(&session("s-1"), &["add", "--title", "A"], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("made the scratch box of session s-1"),
+            "the first add says it made the box: {out:?}"
+        );
+        let readme =
+            std::fs::read_to_string(t.dir("s-1").join(COLLECTION_DIR).join("readme.md")).unwrap();
+        assert!(readme.contains("\nlifetime: scratch\n"), "{readme}");
+        assert!(readme.contains("\ntemplate: scratch\n"), "{readme}");
+        assert!(readme.contains("# Scratch: session s-1\n"), "{readme}");
+        let loaded = t.loaded("s-1");
+        assert!(
+            loaded.tree.problems.is_empty(),
+            "{:?}",
+            loaded.tree.problems
+        );
+        assert_eq!(loaded.schema().lifetime, Lifetime::Scratch);
+        // The second add does not say it again.
+        let again = t.call(&session("s-1"), &["add", "--title", "B"], "").await;
+        assert!(!again.stdout.contains("made the scratch box"), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn a_subagent_with_the_same_id_writes_into_the_same_box() {
+        let t = T::new();
+        let parent = t.add("s-1", "From the parent").await;
+        let child = t.add("s-1", "From the subagent").await;
+        assert_ne!(parent, child);
+        let boxes: Vec<_> = std::fs::read_dir(t.dir("s-1").parent().unwrap())
+            .unwrap()
+            .collect();
+        assert_eq!(boxes.len(), 1, "one box: {boxes:?}");
+        let loaded = t.loaded("s-1");
+        let mut keys: Vec<&str> = loaded
+            .node()
+            .entries
+            .iter()
+            .map(|e| e.key.as_str())
+            .collect();
+        keys.sort_unstable();
+        let mut want = [parent.as_str(), child.as_str()];
+        want.sort_unstable();
+        assert_eq!(keys, want);
+    }
+
+    // mutation: overwrite the file of the same key (atomic_write), or refuse the second add.
+    #[tokio::test]
+    async fn two_adds_in_the_same_second_give_two_keys() {
+        let t = T::new();
+        let first = t.add("s-1", "Same title").await;
+        let second = t.add("s-1", "Same title").await;
+        let third = t.add("s-1", "Same title").await;
+        assert_eq!(first, "2026-11-29-same-title");
+        assert_eq!(second, "2026-11-29-same-title-2");
+        assert_eq!(third, "2026-11-29-same-title-3");
+        for key in [&first, &second, &third] {
+            assert!(t.entry_path("s-1", key).is_file(), "{key}");
+        }
+        let loaded = t.loaded("s-1");
+        assert!(
+            loaded.tree.problems.is_empty(),
+            "{:?}",
+            loaded.tree.problems
+        );
+        assert_eq!(loaded.node().entries.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_codex_session_gets_its_root_sessions_box() {
+        let t = T::new();
+        let codex = Session::from_ids(None, Some("abc-123".to_string()), None);
+        let id = codex.id.clone().unwrap();
+        let out = t.call(&codex, &["add", "--title", "From codex"], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        assert!(t.entry_path(&id, key).is_file(), "box named by {id}");
+        assert_eq!(
+            t.dir(&id).file_name().unwrap().to_str().unwrap(),
+            "_codex-abc-123"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_session_id_is_refused_with_worklog() {
+        let t = T::new();
+        for words in [&["add", "--title", "T"][..], &["list"][..], &[][..]] {
+            let out = t.call(&Session::none(), words, "").await;
+            assert_eq!(out.code, 2, "{out:?}");
+            assert_eq!(
+                out.stdout,
+                "NOT DONE — no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>\n",
+                "{words:?}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(t.resident.path()).unwrap().count(),
+            0,
+            "nothing written"
+        );
+    }
+
+    /// A ledger `k/k` in the checkout with the entry kinds `kinds`.
+    fn ledger(t: &T, kinds: &str) {
+        t.checkout.write(
+            "docs/boxes/k/k/readme.md",
+            &format!(
+                "---\ntitle: K\nlifetime: ledger\nentry_kinds: [{kinds}]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n---\nThe readme body.\n"
+            ),
+        );
+    }
+
+    // mutation: promote without the body, without the last line, or leave the source open.
+    #[tokio::test]
+    async fn promote_writes_the_full_entry_and_marks_the_source_promoted() {
+        let t = T::new();
+        ledger(&t, "ruling, note");
+        t.commit_all();
+        let out = t
+            .call(
+                &session("s-1"),
+                &[
+                    "add",
+                    "--kind",
+                    "ruling",
+                    "--title",
+                    "Use one lock",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "One lock for every writer.\n\nThe second paragraph.\n",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let out = t
+            .call(&session("s-1"), &["promote", &key, "--to", "k"], "")
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = std::fs::read_to_string(
+            t.checkout
+                .path()
+                .join(format!("docs/boxes/k/k/{target_key}.md")),
+        )
+        .unwrap();
+        assert!(target.contains("\ntitle: Use one lock\n"), "{target}");
+        assert!(target.contains("\nentry_kind: ruling\n"), "{target}");
+        assert!(
+            target.contains("One lock for every writer.\n\nThe second paragraph.\n"),
+            "{target}"
+        );
+        assert!(
+            target.trim_end().ends_with(&format!(
+                "**Promoted from:** scratch box of session s-1, entry {key}"
+            )),
+            "{target}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+        let source = std::fs::read_to_string(t.entry_path("s-1", &key)).unwrap();
+        assert!(
+            source.contains(&format!(
+                "## Closed\n\n**Promoted to:** k, entry {target_key}\n"
+            )),
+            "{source}"
+        );
+        assert!(
+            out.stdout
+                .contains(&format!("scratch entry {key}: promoted")),
+            "{out:?}"
+        );
+    }
+
+    // mutation: mark the source promoted before the target answers, or whatever it answers.
+    #[tokio::test]
+    async fn a_refused_promote_leaves_the_source_byte_identical() {
+        let t = T::new();
+        ledger(&t, "finding");
+        t.commit_all();
+        let key = t.add("s-1", "A note").await;
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        // An unknown box, and a kind the target does not declare.
+        for to in [&["--to", "unknown/box"][..], &["--to", "k"][..]] {
+            let mut words = vec!["promote", key.as_str()];
+            words.extend_from_slice(to);
+            let out = t.call(&session("s-1"), &words, "").await;
+            assert_eq!(out.code, 2, "{to:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{to:?}: {out:?}");
+            assert_eq!(
+                std::fs::read(t.entry_path("s-1", &key)).unwrap(),
+                before,
+                "{to:?}"
+            );
+            assert_eq!(status_of(&t, "s-1", &key), "open");
+        }
+        assert!(
+            !t.checkout
+                .path()
+                .join("docs/boxes/k/k")
+                .read_dir()
+                .unwrap()
+                .any(|e| { e.unwrap().file_name() != "readme.md" }),
+            "no target entry"
+        );
+    }
+
+    // mutation: let `end` remove a box with an open entry, or keep one whose entries are all closed.
+    #[tokio::test]
+    async fn end_refuses_with_an_open_entry_and_removes_when_all_terminal() {
+        let t = T::new();
+        let open = t.add("s-1", "Still open").await;
+        let done = t.add("s-1", "Finished").await;
+        let out = t.call(&session("s-1"), &["close", &done, "done"], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let out = t.call(&session("s-1"), &["end"], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+        assert!(out.stdout.contains(&open), "names the open entry: {out:?}");
+        assert!(!out.stdout.contains(&done), "{out:?}");
+        assert!(t.dir("s-1").is_dir());
+        let out = t
+            .call(
+                &session("s-1"),
+                &["close", &open, "dropped", "--text", "reason", "-"],
+                "not needed\n",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = std::fs::read_to_string(t.entry_path("s-1", &open)).unwrap();
+        assert!(text.contains("\nstatus: dropped\n"), "{text}");
+        assert!(text.ends_with("## Closed\n\nnot needed\n"), "{text}");
+        let out = t.call(&session("s-1"), &["end"], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!t.dir("s-1").exists(), "the box is removed");
+    }
+
+    // mutation: ignore `--session`, or read it for `add` too.
+    #[tokio::test]
+    async fn session_flag_reads_another_sessions_box() {
+        let t = T::new();
+        t.add("s-0", "Left by the dead session").await;
+        let mine = t
+            .call(&session("s-1"), &["list", "--session", "s-0"], "")
+            .await;
+        assert_eq!(mine.code, 0, "{mine:?}");
+        assert!(mine.stdout.contains("Left by the dead session"), "{mine:?}");
+        let own = t.call(&session("s-1"), &["list"], "").await;
+        assert_eq!(own.code, 0, "{own:?}");
+        assert!(!own.stdout.contains("Left by the dead session"), "{own:?}");
+        // The flag before the verb, and no verb at all, read the same box.
+        let bare = t.call(&session("s-1"), &["--session", "s-0"], "").await;
+        assert!(bare.stdout.contains("Left by the dead session"), "{bare:?}");
+        // `add` writes only this session's box.
+        let out = t
+            .call(
+                &session("s-1"),
+                &["add", "--title", "X", "--session", "s-0"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(t.loaded("s-0").node().entries.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_session_flag_that_is_not_one_path_component_is_refused() {
+        let t = T::new();
+        for id in ["../x", ".hidden", "a/b", ""] {
+            let out = t
+                .call(&session("s-1"), &["list", "--session", id], "")
+                .await;
+            assert_eq!(out.code, 2, "{id:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{id:?}: {out:?}");
+            assert_eq!(out.stdout.lines().count(), 1, "{id:?}: {out:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn show_prints_an_entry_and_close_refuses_promoted() {
+        let t = T::new();
+        let out = t
+            .call(
+                &session("s-1"),
+                &[
+                    "add", "--kind", "question", "--title", "Why", "--text", "body", "-",
+                ],
+                "Because.\n",
+            )
+            .await;
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let shown = t.call(&session("s-1"), &["show", &key, "--full"], "").await;
+        assert_eq!(shown.code, 0, "{shown:?}");
+        assert!(shown.stdout.contains("Because."), "{shown:?}");
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        for words in [
+            &["close", key.as_str(), "promoted"][..],
+            &["close", key.as_str()][..],
+            &["close", key.as_str(), "open"][..],
+        ] {
+            let out = t.call(&session("s-1"), words, "").await;
+            assert_eq!(out.code, 2, "{words:?}: {out:?}");
+            assert_eq!(out.stdout.lines().count(), 1, "{words:?}: {out:?}");
+            assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verb_on_a_session_with_no_box_names_the_next_step() {
+        let t = T::new();
+        let own = t.call(&session("s-1"), &["list"], "").await;
+        assert_eq!(own.code, 0, "{own:?}");
+        assert!(
+            own.stdout.contains("codescout box scratch add --title"),
+            "{own:?}"
+        );
+        let out = t.call(&session("s-1"), &["end"], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("codescout box scratch add --title"),
+            "{out:?}"
+        );
+        let other = t
+            .call(&session("s-1"), &["list", "--session", "s-9"], "")
+            .await;
+        assert_eq!(other.code, 2, "{other:?}");
+        assert!(
+            other
+                .stdout
+                .starts_with("NOT DONE — session s-9 has no scratch box"),
+            "{other:?}"
+        );
+        let unknown = t.call(&session("s-1"), &["frobnicate"], "").await;
+        assert_eq!(unknown.code, 2, "{unknown:?}");
+        assert!(
+            unknown
+                .stdout
+                .contains("add, list, show, close, promote, end"),
+            "{unknown:?}"
+        );
+    }
+}
