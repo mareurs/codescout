@@ -83,12 +83,6 @@ fn fx() -> Fx {
         &fx.root,
         &["config", "core.hooksPath", hooks.to_str().unwrap()],
     );
-    // The checkout write lock's files are the lock's own; keep them out of `git status`.
-    std::fs::write(
-        fx.root.join(".git/info/exclude"),
-        "/.codescout/checkout.lock*\n/.codescout/box/state/\n",
-    )
-    .unwrap();
     commit_all(&fx);
     fx
 }
@@ -211,8 +205,31 @@ fn ok(o: &Output) -> &Output {
     o
 }
 
+/// Everything git sees of the checkout, ignored and untracked files included (the fixture ignores
+/// nothing, so a scratch call that writes any file inside the checkout shows here).
 fn status(fx: &Fx) -> String {
-    git(&fx.root, &["status", "--porcelain"])
+    git(
+        &fx.root,
+        &[
+            "status",
+            "--porcelain",
+            "--ignored",
+            "--untracked-files=all",
+        ],
+    )
+}
+
+/// Every file of the checkout outside `.git`, with its size, sorted: a second line of defence next to
+/// [`status`] (it does not depend on any ignore rule).
+fn listing(fx: &Fx) -> Vec<(PathBuf, u64)> {
+    files_under(&fx.root)
+        .into_iter()
+        .filter(|f| !f.starts_with(fx.root.join(".git")))
+        .map(|f| {
+            let len = std::fs::metadata(&f).unwrap().len();
+            (f, len)
+        })
+        .collect()
 }
 
 /// Every file below `dir` (not folders), sorted.
@@ -255,6 +272,7 @@ const DAY: Duration = Duration::from_secs(86_400);
 fn a_scratch_add_leaves_the_checkout_clean_and_lands_under_the_resident_root() {
     let fx = fx();
     assert_eq!(status(&fx), "", "the fixture starts clean");
+    let before = listing(&fx);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
 
     let o = boxed(
@@ -269,7 +287,8 @@ fn a_scratch_add_leaves_the_checkout_clean_and_lands_under_the_resident_root() {
         all(&o)
     );
 
-    assert_eq!(status(&fx), "", "git status --porcelain is empty");
+    assert_eq!(status(&fx), "", "git status --ignored is empty");
+    assert_eq!(listing(&fx), before, "no file of the checkout changed");
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     let files = files_under(&fx.collection_of("s-1"));
     let names: Vec<String> = files
@@ -296,6 +315,7 @@ fn a_scratch_add_leaves_the_checkout_clean_and_lands_under_the_resident_root() {
 #[test]
 fn a_second_process_with_the_same_id_adds_into_the_same_box() {
     let fx = fx();
+    let before = listing(&fx);
     let first = key_of(ok(&boxed(
         &fx,
         claude("s-1"),
@@ -321,12 +341,14 @@ fn a_second_process_with_the_same_id_adds_into_the_same_box() {
     let list = out(ok(&boxed(&fx, claude("s-1"), &["scratch", "list"])));
     assert!(list.contains(&first) && list.contains(&second), "{list}");
     assert_eq!(status(&fx), "");
+    assert_eq!(listing(&fx), before, "no file of the checkout changed");
 }
 
 // mutation: read only CLAUDE_CODE_SESSION_ID; the call then refuses for want of a session id.
 #[test]
 fn a_codex_session_id_alone_creates_that_sessions_box() {
     let fx = fx();
+    let before = listing(&fx);
     let ids = Ids {
         claude: None,
         codex: Some("codex-7"),
@@ -345,6 +367,7 @@ fn a_codex_session_id_alone_creates_that_sessions_box() {
         files_under(&fx.resident)
     );
     assert_eq!(status(&fx), "");
+    assert_eq!(listing(&fx), before, "no file of the checkout changed");
 }
 
 // mutation: leave the `Promoted from` line out of the body `promote` files, or file the title only.
@@ -516,6 +539,12 @@ fn the_root_json_lists_a_dead_sessions_box_under_scratch() {
 /// file is two hours old: the record is due for the sweep of any other call.
 fn with_due_record() -> Fx {
     let fx = fx();
+    // The checkout write lock's files and the batched records are the tool's own state.
+    std::fs::write(
+        fx.root.join(".git/info/exclude"),
+        "/.codescout/checkout.lock*\n/.codescout/box/state/\n",
+    )
+    .unwrap();
     let coll = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&coll).unwrap();
     std::fs::write(
