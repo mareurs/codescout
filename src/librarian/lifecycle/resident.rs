@@ -5,6 +5,8 @@
 //! Nothing here creates a directory, and nothing here mutates the process environment: the
 //! environment is read once, in [`resident_repo_root`], and the rest takes the root as an argument.
 
+use crate::util::git_env::GIT_REDIRECTING_ENV;
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -19,14 +21,24 @@ pub fn resident_repo_root(start: &Path) -> Result<PathBuf, String> {
 
 /// `<resident_repo_root>/boxes`: the folder whose children are the scratch boxes of sessions.
 pub fn scratch_boxes_dir(start: &Path) -> Result<PathBuf, String> {
-    Ok(resident_repo_root(start)?.join("boxes"))
+    scratch_boxes_dir_under(start, &default_root()?)
+}
+
+/// [`scratch_boxes_dir`] with the root given.
+pub fn scratch_boxes_dir_under(start: &Path, root: &Path) -> Result<PathBuf, String> {
+    Ok(resident_repo_root_under(start, root)?.join("boxes"))
 }
 
 /// `<scratch_boxes_dir>/<session_id>`. Refuses an id that is empty, holds `/` or `\`, or starts
 /// with `.`, because the id is one path component and must not escape or hide.
 pub fn scratch_dir(start: &Path, session_id: &str) -> Result<PathBuf, String> {
+    scratch_dir_under(start, &default_root()?, session_id)
+}
+
+/// [`scratch_dir`] with the root given.
+pub fn scratch_dir_under(start: &Path, root: &Path, session_id: &str) -> Result<PathBuf, String> {
     check_session_id(session_id)?;
-    Ok(scratch_boxes_dir(start)?.join(session_id))
+    Ok(scratch_boxes_dir_under(start, root)?.join(session_id))
 }
 
 fn check_session_id(id: &str) -> Result<(), String> {
@@ -39,13 +51,28 @@ fn check_session_id(id: &str) -> Result<(), String> {
 }
 
 fn default_root() -> Result<PathBuf, String> {
-    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-    if let Some(root) = set("CODESCOUT_RESIDENT_ROOT") {
+    default_root_from(
+        std::env::var_os("CODESCOUT_RESIDENT_ROOT").as_deref(),
+        std::env::var_os("XDG_CACHE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+/// The root from the three variables, as the script reads them; an empty value counts as unset.
+fn default_root_from(
+    resident: Option<&OsStr>,
+    xdg: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> Result<PathBuf, String> {
+    fn set(v: Option<&OsStr>) -> Option<&OsStr> {
+        v.filter(|v| !v.is_empty())
+    }
+    if let Some(root) = set(resident) {
         return Ok(PathBuf::from(root));
     }
-    let cache = match set("XDG_CACHE_HOME") {
+    let cache = match set(xdg) {
         Some(x) => PathBuf::from(x),
-        None => match set("HOME") {
+        None => match set(home) {
             Some(h) => PathBuf::from(h).join(".cache"),
             None => return Err(
                 "HOME is not set; set CODESCOUT_RESIDENT_ROOT to a directory outside the checkout"
@@ -134,14 +161,20 @@ fn resolve(path: &Path) -> PathBuf {
     existing
 }
 
+/// `git -C <dir>` with every variable removed that makes git act on another repository.
+fn git_command(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir);
+    for v in GIT_REDIRECTING_ENV {
+        cmd.env_remove(v);
+    }
+    cmd
+}
+
 /// Trimmed stdout of `git -C <dir> <args>`, with the repository-selecting environment removed.
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = git_command(dir)
         .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -155,14 +188,7 @@ mod tests {
     use super::*;
 
     fn run(dir: &Path, args: &[&str]) {
-        let s = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .status()
-            .unwrap();
+        let s = git_command(dir).args(args).status().unwrap();
         assert!(s.success(), "git {args:?}");
     }
 
@@ -218,8 +244,64 @@ mod tests {
     fn a_dotdot_cannot_hide_a_root_inside_the_checkout() {
         let tmp = tempfile::tempdir().unwrap();
         let main = repo(tmp.path(), "main");
-        let sneaky = tmp.path().join("main/a/../../main/x");
-        assert!(resident_repo_root_under(&main, &sneaky).is_err());
+        // `nope` does not exist, so only a correct `..` resolution lands inside `main`.
+        let sneaky = tmp.path().join("nope/../main/x");
+        let err = resident_repo_root_under(&main, &sneaky).unwrap_err();
+        assert!(err.contains("inside the checkout"), "{err}");
+    }
+
+    #[test]
+    fn the_git_command_removes_every_redirecting_variable() {
+        let cmd = git_command(Path::new("."));
+        let envs: Vec<_> = cmd.get_envs().collect();
+        for v in GIT_REDIRECTING_ENV {
+            assert!(
+                envs.iter()
+                    .any(|(k, val)| *k == OsStr::new(v) && val.is_none()),
+                "{v} is not removed"
+            );
+        }
+    }
+
+    #[test]
+    fn the_success_paths_join_boxes_and_the_session_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = repo(tmp.path(), "main");
+        let root = tmp.path().join("r");
+        let repo_root = resident_repo_root_under(&main, &root).unwrap();
+        assert_eq!(
+            scratch_boxes_dir_under(&main, &root).unwrap(),
+            repo_root.join("boxes")
+        );
+        assert_eq!(
+            scratch_dir_under(&main, &root, "abc").unwrap(),
+            repo_root.join("boxes").join("abc")
+        );
+    }
+
+    #[test]
+    fn the_root_variables_win_in_order_and_empty_is_unset() {
+        fn o(s: &str) -> Option<&OsStr> {
+            Some(OsStr::new(s))
+        }
+        fn got(r: Option<&OsStr>, x: Option<&OsStr>, h: Option<&OsStr>) -> PathBuf {
+            default_root_from(r, x, h).unwrap()
+        }
+        assert_eq!(got(o("/a"), o("/x"), o("/h")), PathBuf::from("/a"));
+        assert_eq!(
+            got(None, o("/x"), o("/h")),
+            PathBuf::from("/x/codescout-resident")
+        );
+        assert_eq!(
+            got(None, None, o("/h")),
+            PathBuf::from("/h/.cache/codescout-resident")
+        );
+        assert_eq!(
+            got(o(""), o(""), o("/h")),
+            PathBuf::from("/h/.cache/codescout-resident")
+        );
+        let err = default_root_from(None, o(""), o("")).unwrap_err();
+        assert!(err.contains("HOME is not set; set "), "{err}");
     }
 
     #[test]
@@ -234,7 +316,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let main = repo(tmp.path(), "main");
         for id in ["", "a/b", "..", ".x", "a\\b"] {
-            assert!(scratch_dir(&main, id).is_err(), "{id:?}");
+            let err = scratch_dir_under(&main, &tmp.path().join("r"), id).unwrap_err();
+            assert!(err.contains("session id"), "{id:?}: {err}");
         }
     }
 

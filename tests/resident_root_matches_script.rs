@@ -10,14 +10,19 @@ fn the_rust_root_equals_the_one_the_script_prints() {
     let repo = tmp.path().join("some-repo");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {
-        let s = Command::new("git")
-            .arg("-C")
-            .arg(&repo)
-            .args(args)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .status()
-            .unwrap();
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(&repo);
+        for v in [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_WORK_TREE",
+            "GIT_PREFIX",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+        ] {
+            cmd.env_remove(v);
+        }
+        let s = cmd.args(args).status().unwrap();
         assert!(s.success());
     };
     git(&["init", "-q"]);
