@@ -1,3 +1,13 @@
+---
+anchors:
+- src/cli/boxes/names.rs#box_scripts_dir sha256:3622c1f13c17b633bbaa51435ab218c9c5c0bb5a0bfd0b0feb363a33c43660ba
+- src/cli/boxes/names.rs#scripts_rel sha256:495bc39f5a220667786df067f1b2c539bb6e6d88bc922c477d0ff00aed106afd
+- src/cli/boxes/on_box.rs#verb_home sha256:028ee5e12b378909b4b11d01280ae6d6f7d540312420d4d6a93992e1b4d339ff
+- src/librarian/lifecycle/file_contract.rs#evaluate sha256:69c6da91d0eda93093a79c5a8a960408e7b47e0ec77c419035ef8bb30fb4d1f5
+- src/librarian/lifecycle/file_contract.rs#gate_status sha256:411ae8a5c58e5c3a8af33b76ed6942cd7c4eae45a5c3b40889d6fed763060bfa
+- src/librarian/lifecycle/schema.rs#KEY_FILES sha256:bb9b93be939699ed73aa6b63c4bd2ab3f96c62e807c694699d7a9c6ab517bca3
+---
+
 # A box holds its own code: the self-contained box
 
 Date: 2026-11-27. Status: approved by the operator on 2026-11-27. Size: a project.
