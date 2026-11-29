@@ -9,6 +9,10 @@ tags:
   - cross-pollination
   - headroom
 created: 2026-06-26
+anchors:
+- src/tools/output_buffer.rs#OutputBuffer/store_tool sha256:4befc37c345253560e54e0dd4aa4d19948be52b2c89ea90873b8c77e1e10910c
+- src/tools/output_buffer.rs#OutputBuffer/evict_oldest_locked sha256:9531288d58169bd6dc28746cb14752f08e8970a3a71bd36bf79b623f4a11c8c4
+- src/tools/output_buffer.rs#BufferEntry sha256:7ecfcd3bac6c033f319222db9ac467679691fa9e95b17086442def1ab33f0a91
 ---
 
 # C-1 — Content-addressed dedup for `@tool_*` output buffers
