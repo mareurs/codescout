@@ -1,3 +1,11 @@
+---
+anchors:
+- src/librarian/tools/update.rs#prepare_file_edit sha256:c27f5b4c4c8f716cc362d1727e9110497f609f93d3b6e9ef57377392257081d2
+- src/librarian/tools/update.rs#add_report sha256:85ba86e9ad67c4944cf87cf49c4d54db8d815fc3c1cb7beaba7b2aae197caac0
+- src/librarian/tools/doctor.rs#declares_fix_pair sha256:944382e0ee9230bb64419227dc6945b228144dde1de9ca518746dc7135e7b3e1
+- src/librarian/tools/doctor.rs#refuse_unanchored_archive sha256:8f2854e072afbb6195a6ebcefe3fdbe4d7c1dfe1e4f11e32d6807356c28439c5
+---
+
 # Closing advisory: `doc update` tells the caller when a closed bug lacks its fix anchor
 
 Date: 2026-11-03. Bug: `dac13505b8e6cb5e`
