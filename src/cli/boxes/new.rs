@@ -69,6 +69,9 @@ pub const NEW_USAGE: &str = concat!(
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
 
+/// The command that makes a scratch box, which `box new` refuses: said in the text list and the JSON.
+const SCRATCH_MADE_BY: &str = "codescout box scratch add --title <title>";
+
 /// The templates, as text or as one JSON object. Always shown (exit 0): a file that is not a
 /// template is named with its reason (`broken:` in text, `"broken"` in JSON) and stops nothing.
 pub fn list(root: &Path, json: bool) -> Outcome {
@@ -78,13 +81,18 @@ pub fn list(root: &Path, json: bool) -> Outcome {
             .templates
             .iter()
             .map(|t| {
-                serde_json::json!({
+                let mut object = serde_json::json!({
                     "name": t.name,
                     "lifetime": t.lifetime.name(),
                     "singleton": t.singleton,
                     "summary": t.summary,
                     "origin": origin_name(t.origin),
-                })
+                });
+                // `box new` refuses a scratch template; the field says what makes the box.
+                if t.lifetime == Lifetime::Scratch {
+                    object["made_by"] = serde_json::json!(SCRATCH_MADE_BY);
+                }
+                object
             })
             .collect();
         let broken: Vec<_> = loaded
@@ -136,7 +144,7 @@ pub fn list(root: &Path, json: bool) -> Outcome {
             .iter()
             .any(|t| t.lifetime == Lifetime::Scratch)
         {
-            out.push_str("scratch: made by codescout box scratch add --title <title>\n");
+            out.push_str(&format!("scratch: made by {SCRATCH_MADE_BY}\n"));
         }
         for (entry, reason) in &loaded.broken {
             out.push_str(&format!(

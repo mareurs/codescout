@@ -2979,6 +2979,23 @@ mod tests {
         );
     }
 
+    // mutation: leave `made_by` out of the JSON of the scratch template, or add it to every template.
+    #[test]
+    fn box_new_json_says_what_makes_the_scratch_box_and_no_other_template_says_it() {
+        let r = Repo::new();
+        let v = parse(&call(&r, Some("new"), None, &[], false, true));
+        for t in v["templates"].as_array().unwrap() {
+            if t["name"] == "scratch" {
+                assert_eq!(
+                    t["made_by"], "codescout box scratch add --title <title>",
+                    "{t}"
+                );
+            } else {
+                assert!(t.get("made_by").is_none(), "{t}");
+            }
+        }
+    }
+
     #[test]
     fn box_new_under_json_is_one_object() {
         let r = Repo::new();
