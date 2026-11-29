@@ -296,6 +296,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     problems.extend(judged_kind_problems(loaded.schema()));
     problems.extend(shared_kind_problems(loaded.schema()));
     problems.extend(gone_anchor_problems(root, &loaded));
+    problems.extend(field_problems(&loaded));
     let log_disagreements = loaded
         .tree
         .collections
@@ -397,6 +398,28 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         files: file_report.findings,
         refs,
     })
+}
+
+/// `<entry path>: <problem>` for each field of an entry of `loaded` that the readme does not
+/// declare or whose value does not fit its declared type (`validate_entry`).
+fn field_problems(loaded: &LoadedCollection) -> Vec<String> {
+    use crate::librarian::lifecycle::entry::{validate_entry, EntryProblem};
+    loaded
+        .node()
+        .entries
+        .iter()
+        .flat_map(|e| {
+            validate_entry(loaded.schema(), &e.meta)
+                .into_iter()
+                .filter(|p| {
+                    matches!(
+                        p,
+                        EntryProblem::FieldType { .. } | EntryProblem::FieldUndeclared(_)
+                    )
+                })
+                .map(move |p| format!("{}: {p}", e.rel_path))
+        })
+        .collect()
 }
 
 /// The `ref` problems of the collection `loaded`, one line each. The readme is judged once
@@ -877,6 +900,31 @@ mod tests {
     /// A readme body of exactly `bytes` bytes: `x` and a closing newline.
     fn body_of(bytes: usize) -> String {
         format!("{}\n", "x".repeat(bytes - 1))
+    }
+
+    #[test]
+    fn a_field_value_of_the_wrong_type_is_a_finding() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            &README.replace(
+                "initial_status: open\n",
+                "initial_status: open\nfields:\n  sev: {type: enum, values: [low, high]}\n  n: {type: number}\n",
+            ),
+        );
+        r.write(
+            "docs/boxes/l/l/a.md",
+            "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nsev: bogus\nn: seven\n---\n",
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        let joined = f.problems.join("\n");
+        assert!(
+            joined.contains("a.md") && joined.contains("\"sev\""),
+            "{joined}"
+        );
+        assert!(joined.contains("\"n\""), "{joined}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
     }
 
     // The span the budget measures: the bytes after the frontmatter's closing `\n---\n`,
