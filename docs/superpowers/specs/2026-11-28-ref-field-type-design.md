@@ -1,3 +1,12 @@
+---
+anchors:
+- src/librarian/lifecycle/refs.rs#evaluate sha256:041eefc25f8ad3f1bc8587ef00d912554d38f694b2959b9126a63ccb2dca9514
+- src/librarian/lifecycle/schema.rs#FieldType sha256:9ea758ab735ea443dddf6ddbb68d0635ee8af44f76b37e488474984b653c1ac2
+- src/librarian/tools/create_lifecycle.rs#entry_mode sha256:11d38aa4b4d2295c3e23623f02926d1966526e9c56ff8eaa2f4c966557c2c209
+- src/librarian/tools/lifecycle_update.rs#entry_update sha256:6427d8cc67bcb0749a27e5add41e9b02142b3132b846b4fb05d5d6f17713eefe
+- src/librarian/lifecycle/refs.rs#RefProblem sha256:408ce54dbfcbdb97041f4332965761d1e8732db75a160901c016acdae7d33802
+---
+
 # The `ref` field type: an entry names an entry of another collection
 
 Date: 2026-11-28. Status: draft for approval. Part 3b of the self-contained box work.
