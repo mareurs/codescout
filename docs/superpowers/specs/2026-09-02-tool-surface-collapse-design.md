@@ -11,6 +11,12 @@ tags:
   - design
 topic: consolidating 26 MCP tools into 21 by renaming artifact to doc, folding its three siblings in, and folding the markdown tools into read_file/edit_file
 created: 2026-09-02
+anchors:
+- src/tools/core/types.rs#Tool/description_cap sha256:fcda83d2930071dd05598c960b5ebb93baf2fa0705247576b27f78dc02ad9a40
+- src/librarian/tools/artifact.rs#Artifact/call sha256:e8d5ad17d4de61e81597e7b304759cbe2941f1201a357d555c59e1a1c5ec6c6c
+- src/librarian/tools/artifact.rs#callable_actions sha256:9d058f8dfaceb60d805508c236bd3ef76c717b7a7716f765286d842f47538d9e
+- src/tools/markdown/read_markdown.rs#read sha256:39c56f6949c47dc31e41da7c90fbb2ead89aac7714484fa028bb28bd1cab2142
+- src/tools/markdown/edit_markdown.rs#edit sha256:6a4fc8c7e9f332e23ae07143277e6e4e253c7a7a322054633766a7c7d65854f2
 ---
 
 # Tool Surface Collapse — `doc` replaces the artifact family, markdown folds into the file tools
