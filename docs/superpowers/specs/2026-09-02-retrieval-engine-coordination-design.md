@@ -13,6 +13,13 @@ tags:
 - operator-surface
 - gate
 topic: prompt-surfaces
+anchors:
+- src/engines/coordinator.rs#run_post_in sha256:ea17bafdabd895536065fc717cbeb7d9b47023ce1079ff8fbe67bb9f0ce2947f
+- src/engines/mod.rs#ENGINES sha256:dee3190483c4da52e3a2aa1e954be01ce2fdca965a9a2ee51c7c9b9fa2a48e76
+- src/engines/mod.rs#EngineDecl sha256:5abf748b9942eb9f36b6dd74487eed933ab592069bb7f47ab4cc6b8d04e3fdf3
+- src/tools/core/types.rs#Tool/selector_key sha256:d073d8c6326aa8f8d326c42ef68d508d2073e176655136523d450c9c1cffbba7
+- src/prompts/guide_index.rs#parse_shape sha256:6a7924be0758c091b19e5348a42ec8f587cff1f53619e06b996063837b7dc2ee
+- src/tools/guide_ledger.rs#GuideLedger sha256:9c5b28176745c6333d1f2654bfc1b8691c35a662a261145f6c9caca0644a0cc9
 ---
 
 # Retrieval engine coordination — one selector, one ledger, one operator surface
