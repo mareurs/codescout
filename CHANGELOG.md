@@ -4,6 +4,10 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Removed — the old-catalog read arms (breaking)
+
+No read verb reads the old catalog now. A read on a checkout that has not committed `/.codescout/derived.db*` in `.gitignore` is refused in one line that names the line to commit; a read with no current project is refused in one line; neither falls back. `doctor` with no current project refuses in one line too, and its old-catalog scan is gone: an umbrella member whose index is pending, failed or unreadable is named in `summary.served` with its state, gets no row check, and is read by nothing. A member that has not opted in is skipped and named in `hints.not_opted_in`. `librarian(link_scan)` has no `limit` parameter: a call that passes one reports it in `ignored_params`. The `find` hints are `more_in_scope`, `more_in_repo`, `widen_to_umbrella` and `hidden_archived`; `more_in_umbrella`, `more_in_workspace` and the `scope="all"` expand are not emitted. A hex id that names a row outside the checkout still refuses with the same three texts (`id`, `src_id`, `dst_id`); the write and cite doors now recognise that refusal by a typed kind, not by its text.
+
 ### Removed — the refresh workflow (breaking)
 
 `doc(action="gather")`, `doc(action="list_stale")`, `doc(action="update", commit_refresh=true)`, `codescout doc refresh gather|list-stale` and `codescout doc update --commit-refresh` are gone, with the goal-tracker aggregation kernel and the `gather_from` sources. A tool call that names one is refused in one line (`gather` and `list_stale` point to `doc(action="get")` for a document's state and `doc(action="find")` for lists; `commit_refresh` says nothing was run and to resend without it); the CLI forms get clap's standard "unexpected argument" error. The rows of `shape_census.txt`, the cap probe and the probe scripts that named them are gone too.
