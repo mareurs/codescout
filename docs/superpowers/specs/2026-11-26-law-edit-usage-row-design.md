@@ -1,3 +1,12 @@
+---
+anchors:
+- src/cli/boxes/entry_facts.rs#before sha256:fa2260aed471eff1ec847e9e5db452b60387a926d96a2ad983100c5eab36d143
+- src/cli/boxes/entry_facts.rs#object sha256:59c88e8dc4ce658dc6ba3cee9d1f090c29f7cc29462aa91249f0f44a055259fc
+- src/cli/boxes/entry_facts.rs#anchors_state sha256:2ff8bcc0d91572dc83a1e7dcbd29a5034a255427f5423a3309a3f7282719cc17
+- src/cli/boxes/mod.rs#record_box_run sha256:8b32960ceccf1cc180da577e4d364570958e5c1bb3a8c00c0411d71422f366ac
+- src/librarian/lifecycle/timeline/mod.rs#anchor_reasons sha256:31d12b6545c076bfa186705931e7a5c2b4edea40ab09e0f5f599b1a3d2fac751
+---
+
 # A box verb that edits an anchored entry records what it edited in its usage row
 
 Date: 2026-11-26. Size: a small project (about 300 to 400 lines with tests). Status: awaiting approval.
