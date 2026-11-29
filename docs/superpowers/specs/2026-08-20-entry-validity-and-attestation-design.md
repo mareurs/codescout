@@ -10,6 +10,12 @@ tags:
 - attestation
 - statements
 - bitemporal
+anchors:
+- src/librarian/statements.rs#parse_validity sha256:32489585d318fc104d9a927b6879538e1e3f5d9c7c511d3ba9893fef2852fa9a
+- src/librarian/statements.rs#resolve_validity sha256:a648bf4572a5ffc4b3ef1427267ad654845ff3ab05f5383114dbda4bda5dab5a
+- src/librarian/tools/link_scan/extract.rs#entry_sections sha256:f54c48c1f89e53d03c49802ca5074124cc4fc19bcb222f12b7537f8550ecce9a
+- src/librarian/tools/context.rs#pack_entry_anchor sha256:16176ca87001cfa72e7aef6d31d7e80a4a661d584ec6243c9763c2aae908cee1
+- src/librarian/tools/context.rs#last_appraisal sha256:189e8079eb46722d6ff77ee147ab585969a4893543dab58c52b11b40b1ae7a5e
 ---
 
 # Statements — Validity, Provenance, and Attestation
