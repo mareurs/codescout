@@ -1,3 +1,11 @@
+---
+anchors:
+- src/prompts/mod.rs#OnboardingContext sha256:efc1446a59ea458b69c4ed4dcd0be2a1455f941d6e82ff705a0c7148ce9ebbf6
+- src/prompts/mod.rs#build_onboarding_prompt sha256:359710f11e48f231d53d37208a2586d436fe55372b7d96f8d74bc978f4ad4395
+- src/tools/onboarding.rs#gather_protected_memory_state sha256:c045b4924af5d8b6ed65087da29395748e15956df6b9dbab95fa06cf258a65e8
+- src/tools/onboarding.rs#gather_per_project_protected sha256:aa9188d805db389667339dccf19c92c573d26a3482504bd83cf2f56570779727
+---
+
 # Workspace-Aware Onboarding
 
 ## Status
