@@ -20,6 +20,7 @@ pub mod ranking;
 pub mod refs;
 pub mod relations;
 pub mod relayout;
+pub mod resident;
 pub mod scan;
 pub mod schema;
 pub mod table;
