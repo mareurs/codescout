@@ -11,16 +11,11 @@ status_since: 2026-11-29
 
 ## Now
 
-(2026-11-29, session `2911e011`, from git.) Steps 1 and 2 are built and on `experiments`: `codescout anchors`, the anchor gate and the lifetimes spec anchored (`f99d3f551`). S5 is built and on `experiments` (six commits, `b2dbd0806` to `75b86f1a6`): a call that names a live spec or plan whose anchors changed or are gone carries one line of at most 400 bytes, once per agent for each state of drift. A live check on a built server passed. The full gate has not run on this stream.
+(2026-11-29, session `2911e011`, from git at `f2f6e9051`.) Steps 1 and 2, S3, S5 and S6 are built and on `experiments`. S3 and S6 were built by session `c9d44e71`. S5 is six commits (`b2dbd0806` to `75b86f1a6`) plus its review minors in `f2f6e9051`: a path has one spelling, a duplicate anchor counts once, `-->` and line breaks in a target or reason cannot end or split the block, a block is shorter than 400 bytes, and a call that names no spec or plan spawns no document lookup. The full gate was green on 2026-11-29 at `2f7b541d0`; it has not run since `f2f6e9051`.
 
-The live specs are anchored: 26 of 27 live specs now carry 1 to 5 anchors, one commit each, all `fresh` on 2026-11-29. The one left out is `2026-05-09-bug-tracker-template-design.md`: it describes files and rules that no longer exist, so no symbol is true of it. Each anchored spec was read against the code first; a claim that was no longer true got no anchor. Several specs still describe the old `docs/trackers/` layout or removed code (`tracker-lifecycle`, `lifecycle-tools-part-1`, `frictions-box`, `box-pattern`, `entry-id-cross-host-collision` Component B, `entry-validity-and-attestation` Layer 5). Their prose was not changed.
+26 of the 27 live specs carry anchors, one commit each. The one left out is `2026-05-09-bug-tracker-template-design.md`: it describes files and rules that no longer exist, so no symbol is true of it. Several anchored specs still describe the old `docs/trackers/` layout or removed code (`tracker-lifecycle`, `lifecycle-tools-part-1`, `frictions-box`, `box-pattern`, `entry-id-cross-host-collision` Component B, `entry-validity-and-attestation` Layer 5); their prose was not changed.
 
-Open, in order:
-
-- Anchors for `src/librarian/lifecycle/write.rs` and `frontmatter.rs` on the specs `lifecycle-write-core`, `lifecycle-tools-part-1` and `anchored-specs-design`: `codescout anchors` refuses a file that differs from HEAD, and a peer had uncommitted edits there. Add them once the peer commits.
-- A plan for S3 (edit-time push), then S6 (writer's line).
-- The design spec's S5 text still has the old block head `anchors of {doc}:`; the built head is `N of M anchors changed since written: ...`.
-- Deferred minors of the S5 review: `spawn_blocking` on every call that names an existing file (test `in_scope` first), `-->` inside a target or reason closes the comment, `specs//s.md` gives a second ledger key, duplicate anchors count twice, a call that gets both the box block and the stale block has no test, the 400-byte check allows exactly 400.
+Open: nothing is owed on this stream. A reader who finds one of those specs stale amends the spec and runs `codescout anchors <doc> --reaffirm`. The measurements in the design spec (§ Measurement) start from 2026-11-29.
 
 ## Decisions
 
