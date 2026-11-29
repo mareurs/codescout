@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'test_the_template_names_the_four_evidence_labels fails: the frictions readme cites its template as a wikilink, the test wants entry-template.md'
 anchors:
 - docs/boxes/quality/frictions/readme.md sha256:e67cd9ae83681392e0204927ee71f086f3904e4eaaa04f50cf7b6afb35b7149d
+closed: 2026-11-29
 created: 2026-11-29
 entry_kind: bug
 log:
 - '2026-11-29 open created codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
+- '2026-11-29 open -> fixed codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
 status_since: 2026-11-29
 ---
 
@@ -22,3 +24,7 @@ status_since: 2026-11-29
 **Fix:** make the test accept the wikilink form (assert `[[entry-template` or resolve the citation), as the cutover work does for other docs.
 
 **Resume:** run the Python lane after the change.
+
+## Closed
+
+No longer reproduces. Verified 2026-11-29 on committed code at 1b1d8ef41 in a clean detached worktree of experiments: pytest tests/test_box_frictions_schema.py, 3 passed. Probably fixed by 317195ef2 (patch-id 6a9777e9ba1e); I did not bisect, so the cause is not confirmed.

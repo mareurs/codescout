@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'every_taxonomy_append_entry_recipe_is_one_the_code_accepts fails: two TAXONOMY rows route to trackers that moved'
 anchors:
 - docs/TAXONOMY.md sha256:d32b19fa778787db5c4d8e8590407fa9daab31ea393ab518cab58a1304f60cbb
+closed: 2026-11-29
 created: 2026-11-29
 entry_kind: bug
 log:
 - '2026-11-29 open created codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
+- '2026-11-29 open -> fixed codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
 status_since: 2026-11-29
 ---
 
@@ -22,3 +24,7 @@ status_since: 2026-11-29
 **Fix:** update the two rows to the new home, or drop them. The test says whose file it is: attribute it with `python3 bundled/file-provenance.py docs/TAXONOMY.md` before editing.
 
 **Resume:** re-run the test above after the rows change.
+
+## Closed
+
+No longer reproduces. Verified 2026-11-29 on committed code at 1b1d8ef41 in a clean detached worktree of experiments: cargo test --lib append_entry, 146 passed, 0 failed. Probably fixed by eaa72999b (patch-id 327d22b43f31); I did not bisect, so the cause is not confirmed.
