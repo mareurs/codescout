@@ -1857,23 +1857,24 @@ fn check_reports_a_readme_body_above_3000_bytes_through_the_binary() {
     );
 }
 
+// mutation: let `codescout box scratch check` reach a checkout box keyed `scratch`.
 #[test]
-fn check_notes_a_box_keyed_scratch_and_exits_0_through_the_binary() {
+fn a_box_keyed_scratch_is_shadowed_by_the_scratch_command_through_the_binary() {
     let fx = fixture();
     ledger_with_body(&fx, "scratch", 100);
     let out = boxed(&fx, &["scratch", "check"]);
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("no findings.\n"), "{stdout}");
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
     assert!(
-        stdout.contains("notes (1):\n- the key `scratch` is reserved"),
-        "{stdout}"
+        !stdout.contains("no findings"),
+        "the box is not reached: {stdout}"
     );
     let out = boxed(&fx, &["--json", "scratch", "check"]);
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(2));
     let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
-    assert_eq!(v["notes"].as_array().unwrap().len(), 1, "{v}");
-    assert_eq!(v["reserved_key"], serde_json::Value::Null, "{v}");
+    assert_eq!(v["done"], false, "{v}");
 }
 
 #[test]

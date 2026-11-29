@@ -936,14 +936,11 @@ async fn make_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
 }
 
 /// [`evaluate_run`] for `codescout box scratch …` ([`scratch::run`]), which is async because
-/// `promote` files through the `doc` door of the checkout. It takes the same card, the same root and
-/// the same refusal reason, and its answer is `Answer::Whole`. A terminal stdin is read as empty, as
-/// in [`write`].
+/// `promote` files through the `doc` door of the checkout. It takes the same root and the same
+/// refusal reason, and its answer is `Answer::Whole`, with no core card. A terminal stdin is read
+/// as empty, as in [`write`].
 async fn scratch_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     use std::io::IsTerminal;
-    let json = scratch::wants_json(args);
-    let card = core::first_box_call(session);
-    let root = project_root(args, cwd).ok();
     let stdin = std::io::stdin();
     let mut empty = std::io::empty();
     let mut locked;
@@ -953,6 +950,21 @@ async fn scratch_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
         locked = stdin.lock();
         &mut locked
     };
+    scratch_run_in(args, cwd, session, input).await
+}
+
+/// [`scratch_run`] with the input given.
+async fn scratch_run_in(
+    args: &BoxArgs,
+    cwd: &Path,
+    session: &Session,
+    input: &mut dyn std::io::Read,
+) -> Evaluated {
+    let json = scratch::wants_json(args);
+    // A scratch call teaches its own usage (`codescout box scratch --help`): it prints no core card
+    // and does not record one, so the next box call of the session still prints it.
+    let card = !scratch::is_scratch(args) && core::first_box_call(session);
+    let root = project_root(args, cwd).ok();
     let out = scratch::run(args, cwd, session, input).await;
     let reason = refusal_reason(&out.stdout);
     Evaluated {
@@ -3087,6 +3099,46 @@ mod tests {
         assert_eq!(v["core_card"], core::CARD, "{v}");
         assert_eq!(v["shown"], true);
         assert!(v.get("core").is_none(), "{v}");
+    }
+
+    // mutation: ask `first_box_call` in `scratch_run_in`; the scratch refusal then carries the card,
+    // and the next box call is no longer the first one.
+    #[tokio::test]
+    async fn a_scratch_call_prints_no_card_and_leaves_it_for_the_next_box_call() {
+        let r = Repo::new();
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("s-scratch-card", hints.path());
+        let args = BoxArgs {
+            key: Some("scratch".into()),
+            verb: Some("frobnicate".into()),
+            args: Vec::new(),
+            project: Some(r.path().to_path_buf()),
+            json: false,
+            help: false,
+            root_form: false,
+        };
+        let done = scratch_run_in(&args, r.path(), &s, &mut std::io::empty()).await;
+        assert_eq!(done.outcome.code, 2, "{:?}", done.outcome);
+        assert!(
+            done.outcome.stdout.starts_with("NOT DONE — "),
+            "{}",
+            done.outcome.stdout
+        );
+        assert_eq!(
+            done.outcome.stdout.lines().count(),
+            1,
+            "the refusal alone, no card: {}",
+            done.outcome.stdout
+        );
+        // The card was not recorded: the next box call prints it, once.
+        let first = call_in(&r, &s, Some("new"), None, &[], false);
+        assert!(
+            first.stdout.starts_with(&format!("{}\n", core::CARD)),
+            "{}",
+            first.stdout
+        );
+        let second = call_in(&r, &s, Some("new"), None, &[], false);
+        assert!(!second.stdout.contains(core::CARD), "{}", second.stdout);
     }
 
     #[test]

@@ -184,8 +184,7 @@ fn first_line(o: &Output) -> String {
     out(o).lines().next().unwrap_or_default().to_string()
 }
 
-/// The key of the entry a `scratch add --json` made. (A session's first call also prints the core
-/// card ahead of the plain text, so the plain text is not read for it.)
+/// The key of the entry a `scratch add --json` made.
 fn key_of(o: &Output) -> String {
     let text = out(o);
     let line = text
@@ -580,15 +579,18 @@ fn a_scratch_call_does_not_sweep_a_dead_sessions_due_record_and_moves_no_head() 
     );
 }
 
-// mutation: a verb outside the list falls through to `end`; an absent id is read as an empty one.
+// mutation: a verb outside the list falls through to `end`; an absent id is read as an empty one;
+// the first call of a session carries the core card after its refusal.
 #[test]
 fn an_unknown_verb_and_a_call_with_no_session_id_each_refuse_in_one_line() {
     let fx = fx();
-    // The first call of a session also teaches the core card, after the refusal; the second does not.
+    // The first call of a session is the refusal alone: a scratch call prints no core card.
     let o = boxed(&fx, claude("s-1"), &["scratch", "frobnicate"]);
     assert_eq!(o.status.code(), Some(2), "{}", all(&o));
-    assert!(first_line(&o).starts_with("NOT DONE"), "{}", all(&o));
-    assert!(first_line(&o).contains("frobnicate"), "{}", all(&o));
+    let text = all(&o);
+    assert_eq!(text.trim().lines().count(), 1, "{text}");
+    assert!(first_line(&o).starts_with("NOT DONE"), "{text}");
+    assert!(first_line(&o).contains("frobnicate"), "{text}");
     let o = boxed(&fx, claude("s-1"), &["scratch", "frobnicate"]);
     assert_eq!(o.status.code(), Some(2), "{}", all(&o));
     let text = all(&o);
@@ -606,4 +608,28 @@ fn an_unknown_verb_and_a_call_with_no_session_id_each_refuse_in_one_line() {
         "a refused call makes no box: {:?}",
         files_under(&fx.resident)
     );
+}
+
+// mutation: let the first scratch call of a session print the core card, or record it as shown (the
+// next box call of the session then prints no card).
+#[test]
+fn the_first_scratch_add_of_a_session_prints_no_core_card_and_leaves_it_for_the_next_box_call() {
+    let fx = fx();
+    let o = ok(&boxed(
+        &fx,
+        claude("s-card"),
+        &["scratch", "add", "--title", "First note"],
+    ))
+    .clone();
+    let text = out(&o);
+    assert!(!text.contains("box core:"), "{text}");
+    assert!(
+        first_line(&o).ends_with("-first-note"),
+        "the key comes first: {text}"
+    );
+    // The card is still owed: the next box call of the session prints it, once.
+    let o = ok(&boxed(&fx, claude("s-card"), &["new"])).clone();
+    assert!(out(&o).starts_with("box core: "), "{}", all(&o));
+    let o = ok(&boxed(&fx, claude("s-card"), &["new"])).clone();
+    assert!(!out(&o).contains("box core:"), "{}", all(&o));
 }
