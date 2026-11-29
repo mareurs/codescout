@@ -80,7 +80,8 @@ pub fn resolve_target(root: &Path, raw: &str) -> Result<(String, Option<String>)
     let Some((path, line)) = split_path_line(raw) else {
         return Ok((raw.to_string(), None));
     };
-    let text = std::fs::read_to_string(root.join(path))
+    let text = crate::librarian::read_door::for_project(root)
+        .text(&root.join(path))
         .map_err(|e| format!("cannot read {path} for {raw}: {e}"))?;
     let nowhere = || {
         format!("{raw}: line {line} of {path} is inside no symbol; give path#symbol to anchor one")
