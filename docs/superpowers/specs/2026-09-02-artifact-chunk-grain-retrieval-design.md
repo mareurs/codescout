@@ -2,12 +2,17 @@
 kind: spec
 status: active
 title: Chunk-grain retrieval for librarian artifacts
-owners: []
 tags:
-  - librarian
-  - embeddings
-  - semantic-search
-  - retrieval-grain
+- librarian
+- embeddings
+- semantic-search
+- retrieval-grain
+anchors:
+- src/librarian/catalog/find.rs#semantic_find sha256:c398ae7ba889fd4b6ad55bcac89b5fb969a99c9875e46a75e6903d425affa5ec
+- src/librarian/catalog/chunk.rs#build_chunks sha256:a14339bb77dab0d12f4a0103505f6653d85fb114af7d64167281f79b8df5d691
+- src/librarian/catalog/chunk.rs#replace_chunks sha256:959bf7f0ab8f2f48d9f1cf8c05f49713d00677aeb3b41837ccbda324e86b764d
+- src/librarian/catalog/chunk.rs#ChunkRow sha256:0bce9bf5abde6922875222385dc33b3bc77b17706e273726284269cb1e320899
+- src/librarian/indexer.rs#embed_queue_items sha256:e93c2467957a7dc12a0844cea89b8c10ac637afac9c151572a073713123313e9
 ---
 
 # Design — chunk-grain retrieval for librarian artifacts
