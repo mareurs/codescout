@@ -10,6 +10,11 @@ tags:
 - code-store-parity
 - design
 topic: worktree semantic search
+anchors:
+- src/retrieval/sync.rs#sync_worktree sha256:0317926294ccd67c2592633654437262c413cf33c42cbac736a4911139fd4cc4
+- src/retrieval/sync.rs#delta_project_id sha256:bd3c2394dd0168e132304a77a57213cbf9485a678f14c87920862b48746aeb13
+- src/retrieval/search.rs#SearchOpts sha256:936f8ebcdaedd7a011923b6fbfc52f1098594afae3ba1fd5dc4cab744a114db6
+- src/prompts/mod.rs#detect_worktree_info sha256:58a1f502e755bdc54588f959c6eee2a20d6ee678668063a2dd6befc21a4aef85
 ---
 
 # Worktree semantic search — reuse main's vectors with an exact-bytes bound
