@@ -1,3 +1,11 @@
+---
+anchors:
+- src/embed/ast_chunker.rs#build_metadata_header sha256:c2eafda97aee4b0e5d0d0c3a09adddc3de3525282db585820710bd8ee3eeb390
+- src/embed/ast_chunker.rs#extract_signature sha256:0d3fe93434bef9797cb8301dbc1c2cd2b97ab5de30eafcecbf658a3cbdffe2ca
+- src/embed/ast_chunker.rs#kind_keyword_for_node sha256:075795d830832f1ca45952e3911f752ea37b0bb3ec0a6aa644d3a0de7dc513ee
+- src/embed/ast_chunker.rs#nodes_to_chunks sha256:d4835680d4926a9c995eaf4efc70011e54992f08425e0388a197c93fe0e0bd1a
+---
+
 # Metadata-Enriched Chunks + Chunk Size Tune — Design
 
 **Date:** 2026-04-19
