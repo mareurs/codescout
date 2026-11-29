@@ -13,6 +13,10 @@ tags:
 - promotion
 - mineable
 topic: issue clusters and rule promotion
+anchors:
+- src/librarian/requirements.rs#check_tags sha256:082725a19b67eead2db4b2f1b3eadf70fdfa02529a307b7019d4c1af80715d18
+- src/librarian/requirements.rs#declared_values sha256:003ef951009b1696d11ce45d783b9002f206dd1605f2a53b8f0ef2f16848ca88
+- src/librarian/requirements.rs#enforce_on_create sha256:a7a46592f2ed330b39a28e1ea00681cf7b02a1731361e3a73d77b0883e534b05
 ---
 
 ## Summary
