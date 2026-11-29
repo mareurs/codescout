@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Spec: Grep Rules & Search Guidance Gaps
 
 **Date:** 2026-05-02  
