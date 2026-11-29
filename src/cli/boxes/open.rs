@@ -66,6 +66,7 @@ fn lifecycle_word(l: Lifetime) -> &'static str {
     match l {
         Lifetime::Ledger => "ledger",
         Lifetime::Stream => "stream",
+        Lifetime::Scratch => "scratch",
     }
 }
 

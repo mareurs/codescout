@@ -283,6 +283,15 @@ fn ended(root: &Path, key: &str, today: NaiveDate, roots: &[PathBuf]) -> Result<
     let address = loaded.address.to_string();
     match loaded.schema().lifetime {
         Lifetime::Stream => {}
+        Lifetime::Scratch => {
+            return Err(Refusal {
+                reason: format!("`{address}` is a scratch box, and `end` is for a stream"),
+                hint: Some(
+                    "a scratch box is ended by its session; `end` writes `ended:` into the readme of a stream whose work is done"
+                        .into(),
+                ),
+            })
+        }
         Lifetime::Ledger => {
             return Err(Refusal {
                 reason: format!("`{address}` is a ledger, and a ledger has no end"),

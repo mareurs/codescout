@@ -344,6 +344,8 @@ fn check_entry(
             // A stream is ended whole and judged by `StreamAllTerminal`, so a terminal entry of
             // one is never late by itself.
             Lifetime::Stream => {}
+            // A scratch box has no terminal-in-live-dir rule: it is not archived entry by entry.
+            Lifetime::Scratch => {}
         }
     }
 }
@@ -373,6 +375,8 @@ fn check_collection(collection: &CollectionNode, today: NaiveDate, out: &mut Vec
                 });
             }
         }
+        // A scratch box has no stream end and no ledger review cadence.
+        Lifetime::Scratch => {}
         Lifetime::Ledger => {
             let Some(days) = collection.schema.review_every_days else {
                 return;

@@ -12,19 +12,22 @@ use chrono::NaiveDate;
 
 use crate::librarian::frontmatter::Frontmatter;
 
-/// How a collection ages, as its readme says in `lifetime`: a ledger lives on, a stream must end.
+/// How a collection ages, as its readme says in `lifetime`: a ledger lives on, a stream must end,
+/// a scratch box belongs to one session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lifetime {
     Ledger,
     Stream,
+    Scratch,
 }
 
 impl Lifetime {
-    /// The word the readme spells: `ledger` or `stream`.
+    /// The word the readme spells: `ledger`, `stream` or `scratch`.
     pub fn name(self) -> &'static str {
         match self {
             Lifetime::Ledger => "ledger",
             Lifetime::Stream => "stream",
+            Lifetime::Scratch => "scratch",
         }
     }
 
@@ -33,6 +36,7 @@ impl Lifetime {
         match s {
             "ledger" => Some(Lifetime::Ledger),
             "stream" => Some(Lifetime::Stream),
+            "scratch" => Some(Lifetime::Scratch),
             _ => None,
         }
     }
@@ -346,6 +350,8 @@ pub enum SchemaError {
     ExitRequired,
     #[error("`exit_when` is not allowed on a ledger")]
     ExitRefused,
+    #[error("`exit_when` is not allowed on a scratch box: it ends with its session")]
+    ExitRefusedOnScratch,
     #[error("`ended` is allowed only on a stream")]
     EndedOnLedger,
     #[error("field name {name:?} is reserved (a table column or a frontmatter key no write can set); give the field another name")]
@@ -1143,7 +1149,11 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         if lifetime.requires_exit() && !exit_declared {
             errs.push(SchemaError::ExitRequired);
         } else if !lifetime.requires_exit() && exit_declared {
-            errs.push(SchemaError::ExitRefused);
+            errs.push(if lifetime == Lifetime::Scratch {
+                SchemaError::ExitRefusedOnScratch
+            } else {
+                SchemaError::ExitRefused
+            });
         }
         if !lifetime.requires_exit() && present(fm, KEY_ENDED).is_some() {
             errs.push(SchemaError::EndedOnLedger);
@@ -2021,6 +2031,33 @@ mod tests {
             )),
             "{errs:?}"
         );
+    }
+
+    #[test]
+    fn scratch_is_a_lifetime_spelled_scratch() {
+        assert_eq!(Lifetime::from_name("scratch"), Some(Lifetime::Scratch));
+        assert_eq!(Lifetime::Scratch.name(), "scratch");
+    }
+
+    #[test]
+    fn a_scratch_readme_needs_no_exit_when_and_refuses_one() {
+        let body = "title: S\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nlifetime: scratch\n";
+        let s = parse_schema(&fm(body)).unwrap();
+        assert_eq!(s.lifetime, Lifetime::Scratch);
+        let with_exit = format!("{body}exit_when: the session ends\n");
+        let errs = parse_schema(&fm(&with_exit)).unwrap_err();
+        assert!(
+            errs.contains(&SchemaError::ExitRefusedOnScratch),
+            "{errs:?}"
+        );
+        assert!(
+            SchemaError::ExitRefusedOnScratch
+                .to_string()
+                .contains("exit_when"),
+            "message names exit_when"
+        );
+        let with_ended = format!("{body}ended: 2026-12-01\n");
+        assert!(parse_schema(&fm(&with_ended)).is_err());
     }
 
     #[test]

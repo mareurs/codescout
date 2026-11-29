@@ -168,10 +168,10 @@ fn refuse_typed_keys(fm: &Frontmatter) -> Result<(), String> {
 fn take_lifetime(extra: &BTreeMap<String, Value>) -> Result<Lifetime, String> {
     let v = extra
         .get(KEY_LIFETIME)
-        .ok_or("`lifetime` is required: stream or ledger")?;
+        .ok_or("`lifetime` is required: stream, ledger or scratch")?;
     v.as_str()
         .and_then(Lifetime::from_name)
-        .ok_or_else(|| format!("`lifetime` {v} must be stream or ledger"))
+        .ok_or_else(|| format!("`lifetime` {v} must be stream, ledger or scratch"))
 }
 
 fn take_summary(extra: &mut BTreeMap<String, Value>) -> Result<String, String> {
@@ -871,9 +871,16 @@ mod tests {
         let readme = collection_readme("x", &w.extra, &w.body).unwrap();
         assert!(readme.contains("lifetime: stream\n"), "{readme}");
 
+        let forever = "---\nlifetime: forever\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let err = parse("notes", forever, Origin::Repo).unwrap_err();
+        assert!(err.contains("stream, ledger or scratch"), "{err}");
+    }
+
+    #[test]
+    fn take_lifetime_accepts_scratch() {
         let scratch = "---\nlifetime: scratch\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
-        let err = parse("notes", scratch, Origin::Repo).unwrap_err();
-        assert!(err.contains("stream or ledger"), "{err}");
+        let t = parse("notes", scratch, Origin::Repo).unwrap();
+        assert_eq!(t.lifetime, Lifetime::Scratch);
     }
 
     #[test]
@@ -884,7 +891,7 @@ mod tests {
             (ok.replace("lifetime: ledger\n", ""), "lifetime"),
             (
                 ok.replace("lifetime: ledger", "lifetime: forever"),
-                "stream or ledger",
+                "stream, ledger or scratch",
             ),
             (ok.replace("summary: s\n", ""), "summary"),
             (ok.replace("summary: s", "title: T\nsummary: s"), "title"),

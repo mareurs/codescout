@@ -360,6 +360,9 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String>
             return Err(refusal);
         }
     }
+    if t.lifetime == Lifetime::Scratch {
+        return Err("a scratch box is made by its first codescout box scratch add".into());
+    }
     if a.exit_when.is_some() && t.lifetime == Lifetime::Ledger {
         return Err("a ledger has no end condition: --exit-when belongs to a stream; drop --exit-when, or give a stream template".into());
     }
@@ -1665,6 +1668,10 @@ mod tests {
         assert!(door_input(&ledger, &with_exit)
             .unwrap_err()
             .contains("ledger"));
+        let mut scratch = worklog();
+        scratch.lifetime = Lifetime::Scratch;
+        let err = door_input(&scratch, &args_of(Some("a/b"), "T")).unwrap_err();
+        assert!(err.contains("codescout box scratch add"), "{err}");
     }
 
     fn with_files(rels: &[&str]) -> Template {
