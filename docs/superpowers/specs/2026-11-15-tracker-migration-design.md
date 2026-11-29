@@ -3,6 +3,12 @@ id: '4c4ab2c12c52d73e'
 kind: spec
 status: active
 title: 'Tracker migration (Plan L-E): an agent-run, user-approved move of flat trackers into lifecycle collections (design)'
+anchors:
+- src/librarian/tracker_migration/records.rs#split_source sha256:d2b8ad39a434d3c43ec3637c31f4b6165b53669bd59ef03c5dd0b7b265382f84
+- src/librarian/tracker_migration/rewrite.rs#rewrite_record_citations sha256:2f2a1e25fda019570211bf511cfc52149f9a6ab601c06cdd57fff82be8c63837
+- src/librarian/tracker_migration/check.rs#check_migration sha256:80c20ff4c227f71255d0977f207ca729d82cbcf88f06395290c5810ee66cd65c
+- src/librarian/tracker_migration/plan.rs#plan_migration sha256:06399ad5ceae099ae710df460a802a7625ba16bb888ada83d703dc10b9e8cc92
+- src/librarian/tracker_migration/dates.rs#derive_dates sha256:d94ae64b24f8e2a5793edcd8421eb60f56fd9ce4fa07b891673c797820119c11
 ---
 
 # Tracker migration (Plan L-E): an agent-run, user-approved move of flat trackers into lifecycle collections (design)
