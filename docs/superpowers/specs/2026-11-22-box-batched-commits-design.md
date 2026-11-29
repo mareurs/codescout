@@ -3,6 +3,12 @@ id: b7e110160d04e606
 kind: spec
 status: draft
 title: 'Batched box commits: a box commits its writes once per turn, and blob hashes prove whose they are: design'
+anchors:
+- src/cli/boxes/commit.rs#commit_with sha256:14082c4d0e8990b7b323c04ff25b662fd139c20522409ecf87dacd028424c42d
+- src/librarian/lifecycle/schema.rs#parse_commit sha256:3235523cf8ed06a35cd1f9ddf82c106c006792d51ad47d7b1063fc29dd77b7e9
+- src/cli/boxes/run_verb.rs#run_and_commit sha256:bed42d3ce91f51716bfbfd8265cbf24602113ccd783440122fb151bc9faaa15f
+- src/cli/boxes/run_verb.rs#make_state_dir sha256:81e38762c9bc3b11387b3f25db4c6c7f9d4c636407b5602be9f505e7a087ea78
+- src/librarian/session_registry.rs#SessionRegistry/resolve sha256:499104dad97391134cfd14fd95cdb086e5a684df941a3271a72ab975efbc6365
 ---
 
 # Batched box commits
