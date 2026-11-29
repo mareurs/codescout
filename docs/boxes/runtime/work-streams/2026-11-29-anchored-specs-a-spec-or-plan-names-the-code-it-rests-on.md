@@ -11,9 +11,14 @@ status_since: 2026-11-29
 
 ## Now
 
-(2026-11-29, written by claude-plugins session `8c541498`.) Build steps 1 and 2 are planned and not started. Execute `docs/superpowers/plans/2026-11-29-anchored-specs-steps-1-2.md` (subagent-driven recommended; Opus reviewers). Its Task 5 replays the real case and anchors the lifetimes spec.
+(2026-11-29, session `2911e011`, from git at `75b86f1a6`.) Steps 1 and 2 are built and on `experiments`: `codescout anchors`, the anchor gate and the lifetimes spec anchored (`f99d3f551`). S5 is built and on `experiments` (six commits, `b2dbd0806` to `75b86f1a6`): a call that names a live spec or plan whose anchors changed or are gone carries one line of at most 400 bytes, once per agent for each state of drift. A live check on a built server passed: the line came once on the first read and not on the second. The full gate has not run on this stream.
 
-After that, in order: S5 (read-time line), planned in `docs/superpowers/plans/2026-11-29-anchored-specs-s5-read-time-line.md`; then a plan for S3 (edit-time push), then S6 (writer's line); then anchor the specs with `status: active` or `approved`, one commit each.
+Open, in order:
+
+- Anchor the live specs that have no anchors, about five symbols each, one commit per spec (this session is on it).
+- A plan for S3 (edit-time push), then S6 (writer's line).
+- The design spec's S5 text still has the old block head `anchors of {doc}:`; the built head is `N of M anchors changed since written: ...`.
+- Deferred minors of the S5 review: `spawn_blocking` on every call that names an existing file (test `in_scope` first), `-->` inside a target or reason closes the comment, `specs//s.md` gives a second ledger key, duplicate anchors count twice, a call that gets both the box block and the stale block has no test, the 400-byte check allows exactly 400.
 
 ## Decisions
 
