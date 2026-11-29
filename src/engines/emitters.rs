@@ -317,6 +317,7 @@ fn documents_block_text(path: &str, docs: &[(&str, &str, String)]) -> (String, u
 }
 
 /// The most bytes one `stale-anchors` block may take, its leading newline included.
+// cap-class: NOT_A_CAP — bounds the one-line stale-anchors hint block; the tool result it follows reaches the caller whole
 pub(crate) const STALE_BLOCK_MAX: usize = 400;
 
 /// Engine `stale-anchors`. The drift of the live spec or plan the call names
@@ -348,6 +349,7 @@ pub(crate) fn emit_stale_anchors(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) ->
 }
 
 /// The most bytes of a gone target's `why` that a `stale-anchors` block keeps.
+// cap-class: NOT_A_CAP — bounds the reason text inside that hint; the gone target itself is always named
 const STALE_WHY_MAX: usize = 60;
 
 /// `s` cut to at most `max` bytes on a character boundary, with `…` where it was cut.
