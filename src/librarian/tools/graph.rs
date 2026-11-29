@@ -4,13 +4,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 
-use super::derived_read::{with_subject, DocNames, NodeNames, Read};
+use super::derived_read::{with_subject, DocNames, NodeNames};
 use super::doc_ref::OldIds;
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::links;
 use crate::librarian::derived::query;
-
-use rusqlite::OptionalExtension;
 
 #[derive(Deserialize)]
 struct Args {
@@ -32,11 +29,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         ));
     }
 
-    // E4b2-R3: over the checkout's derived index the walk follows the edge table of the document
-    // `id` names (E4b2-R12), through one open index; otherwise the old catalog's links, by the id
-    // as given (a context that does not read the derived index).
+    // E4b2-R3: the walk follows the edge table of the document `id` names (E4b2-R12), through one
+    // open index.
     let (depth, rels, include_events) = (a.depth, a.rels.clone(), a.include_events);
-    let read = with_subject(ctx, &a.id, move |fresh, target, ids| {
+    with_subject(ctx, &a.id, move |fresh, target, ids| {
         derived_graph(
             &fresh.conn,
             &target.rel_path,
@@ -46,11 +42,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             include_events,
         )
     })
-    .await?;
-    match read {
-        Read::Derived { value, .. } => Ok(value),
-        Read::OldCatalog(id) => old_graph(ctx, &a, &id),
-    }
+    .await
 }
 
 /// The graph of the document at `subject` over the derived index `conn` (E4b2-R12): breadth-first
@@ -180,168 +172,14 @@ fn derived_graph(
     }))
 }
 
-/// The graph of the old catalog from the artifact `id`.
-fn old_graph(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
-    let cat = ctx.catalog.lock();
-    let rels_filter = a.rels.as_deref();
-
-    let mut visited: HashSet<String> = HashSet::new();
-    let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-    let mut edges: Vec<Value> = Vec::new();
-
-    visited.insert(id.to_owned());
-    queue.push_back((id.to_owned(), 0));
-
-    let mut artifact_ids_ordered: Vec<String> = vec![id.to_owned()];
-
-    while let Some((current_id, current_depth)) = queue.pop_front() {
-        if current_depth >= a.depth {
-            continue;
-        }
-        let outgoing = links::outgoing(&cat, &current_id)?;
-        for link in outgoing {
-            if let Some(rels) = rels_filter {
-                if !rels.contains(&link.rel) {
-                    continue;
-                }
-            }
-            edges.push(json!({
-                "src": link.src_id,
-                "dst": link.dst_id,
-                "rel": link.rel,
-            }));
-            if !visited.contains(&link.dst_id) {
-                visited.insert(link.dst_id.clone());
-                artifact_ids_ordered.push(link.dst_id.clone());
-                queue.push_back((link.dst_id, current_depth + 1));
-            }
-        }
-    }
-
-    let mut nodes: Vec<Value> = visited
-        .iter()
-        .map(|id| json!({"node_type": "artifact", "id": id}))
-        .collect();
-
-    if a.include_events {
-        let mut visited_events: HashSet<String> = HashSet::new();
-        let mut visited_sources: HashSet<String> = HashSet::new();
-
-        for artifact_id in &artifact_ids_ordered {
-            let events = crate::librarian::catalog::events::timeline_for_artifact(
-                &cat,
-                artifact_id,
-                None,
-                None,
-                usize::MAX,
-            )?;
-            for ev in &events {
-                if visited_events.contains(&ev.id) {
-                    continue;
-                }
-                visited_events.insert(ev.id.clone());
-                nodes.push(json!({
-                    "node_type": "event",
-                    "id": ev.id,
-                    "artifact_id": ev.artifact_id,
-                    "kind": ev.kind,
-                }));
-
-                let event_outgoing =
-                    crate::librarian::catalog::event_edges::outgoing(&cat, &ev.id)?;
-                for ee in event_outgoing {
-                    if let Some(ref dst_event_id) = ee.dst_event_id {
-                        edges.push(json!({
-                            "src": ee.src_event_id,
-                            "dst": dst_event_id,
-                            "rel": ee.rel,
-                        }));
-                    } else if let Some(ref dst_artifact_id) = ee.dst_artifact_id {
-                        edges.push(json!({
-                            "src": ee.src_event_id,
-                            "dst": dst_artifact_id,
-                            "rel": ee.rel,
-                        }));
-                    } else if let Some(ref dst_source_id) = ee.dst_source_id {
-                        edges.push(json!({
-                            "src": ee.src_event_id,
-                            "dst": dst_source_id,
-                            "rel": ee.rel,
-                        }));
-                        if !visited_sources.contains(dst_source_id) {
-                            visited_sources.insert(dst_source_id.clone());
-                            let src_row: Option<(String, String, Option<String>)> = cat
-                                .conn
-                                .query_row(
-                                    "SELECT id, kind, uri FROM sources WHERE id=?1",
-                                    rusqlite::params![dst_source_id],
-                                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                                )
-                                .optional()?;
-                            if let Some((sid, skind, suri)) = src_row {
-                                nodes.push(json!({
-                                    "node_type": "source",
-                                    "id": sid,
-                                    "kind": skind,
-                                    "uri": suri,
-                                }));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(json!({
-        "nodes": nodes,
-        "edges": edges,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
-    use crate::librarian::catalog::links::{self, LinkRow};
     use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_ctx(cat: Catalog) -> ToolContext {
         TestToolContextBuilder::new(cat).build()
-    }
-
-    fn mk_row(id: &str) -> ArtifactRow {
-        TestArtifactRowBuilder::new(id).with_updated_at(1).build()
-    }
-
-    fn mk_link(src: &str, dst: &str, rel: &str) -> LinkRow {
-        LinkRow {
-            src_id: src.into(),
-            dst_id: dst.into(),
-            rel: rel.into(),
-            created_at: 0,
-        }
-    }
-
-    #[tokio::test]
-    async fn linear_chain_depth_2() {
-        // A→B→C→D via implements; seed=A depth=2 → nodes {A,B,C}, edges {A→B, B→C}
-        let cat = Catalog::open_in_memory().unwrap();
-        for id in ["a", "b", "c", "d"] {
-            artifact::upsert(&cat, &mk_row(id)).unwrap();
-        }
-        links::insert(&cat, &mk_link("a", "b", "implements")).unwrap();
-        links::insert(&cat, &mk_link("b", "c", "implements")).unwrap();
-        links::insert(&cat, &mk_link("c", "d", "implements")).unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"id": "a", "depth": 2})).await.unwrap();
-
-        let nodes = v["nodes"].as_array().unwrap();
-        let edges = v["edges"].as_array().unwrap();
-        assert_eq!(nodes.len(), 3, "expected 3 nodes (A, B, C)");
-        assert_eq!(edges.len(), 2, "expected 2 edges (A→B, B→C)");
     }
 
     #[tokio::test]
@@ -489,16 +327,13 @@ mod tests {
 #[cfg(test)]
 mod derived_tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
     use crate::librarian::catalog::event_text::{render_event_section, EventSource, EventText};
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::derived_read::reference_of;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-    use crate::librarian::tools::{LibrarianRecoverableError, TestToolContextBuilder, Tool};
+    use crate::librarian::tools::{LibrarianRecoverableError, Tool};
     use std::path::PathBuf;
-    use std::sync::Arc;
     use tempfile::TempDir;
 
     const E0: i64 = 1_794_637_800_000;
@@ -1184,175 +1019,6 @@ mod derived_tests {
                 triple("e1", "url:https://example.org/x", "triggered_by"),
             ],
             "one edge per event with a source, none for e4"
-        );
-    }
-
-    /// The ids of the old catalog's two artifacts in `old_ctx`.
-    const OLD_A: &str = "aaaaaaaaaaaaaaaa";
-    const OLD_B: &str = "bbbbbbbbbbbbbbbb";
-
-    /// A context in `root` that does NOT read the derived index, its old catalog holding the
-    /// artifacts `OLD_A` -> `OLD_B`.
-    fn old_ctx(root: &std::path::Path) -> ToolContext {
-        use crate::librarian::catalog::{artifact, links};
-        let cat = Catalog::open_in_memory().unwrap();
-        for id in [OLD_A, OLD_B] {
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(id).with_updated_at(1).build(),
-            )
-            .unwrap();
-        }
-        links::insert(
-            &cat,
-            &links::LinkRow {
-                src_id: OLD_A.into(),
-                dst_id: OLD_B.into(),
-                rel: "implements".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(plain(root)))
-            .build()
-    }
-
-    // mutation: read the edge table whenever the repository has one, whatever the context, or add
-    // `key` / `unresolved` to the old shape.
-    #[tokio::test]
-    async fn graph_with_no_derived_checkout_is_unchanged() {
-        let files = chain();
-        let (_tmp, root) = opted_in(&files_of(&files));
-        let ctx = old_ctx(&root);
-        assert!(
-            crate::librarian::tools::derived_checkout(&ctx)
-                .unwrap()
-                .is_none(),
-            "precondition: the context does not read the derived index"
-        );
-
-        let v = graphed(&ctx, json!({"id": OLD_A, "depth": 2})).await;
-
-        // The old code lists the nodes in a hash set's order: compare them sorted.
-        let mut nodes = v["nodes"].as_array().unwrap().clone();
-        nodes.sort_by_key(|n| n["id"].as_str().unwrap().to_owned());
-        assert_eq!(
-            nodes,
-            [
-                json!({"node_type": "artifact", "id": OLD_A}),
-                json!({"node_type": "artifact", "id": OLD_B}),
-            ],
-            "the old catalog's artifacts, in the old shape: {v}"
-        );
-        assert_eq!(
-            v["edges"],
-            json!([{"src": OLD_A, "dst": OLD_B, "rel": "implements"}])
-        );
-        assert_eq!(
-            v.as_object().unwrap().len(),
-            2,
-            "neither `unresolved` nor any other key joins the old shape: {v}"
-        );
-    }
-
-    // E4c2-R5: with no derived checkout, `graph`, `state_at` and `event_list` answer from the old
-    // catalog in the old shape: hex ids in every node, edge, event node, `supersession_chain` and
-    // `mutates_artifacts`, and no `key` or `supersession_keys`.
-    // mutation: route the old path through `DocNames` (a node gains `key` or loses `id`), or fill
-    // a reference field of the old path with a key.
-    #[tokio::test]
-    async fn graph_state_at_and_event_list_old_paths_are_unchanged() {
-        use crate::librarian::catalog::event_edges::{self, EdgeRow};
-        use crate::librarian::catalog::events::{self, TestEventRowBuilder};
-        let files = chain();
-        let (_tmp, root) = opted_in(&files_of(&files));
-        let ctx = old_ctx(&root);
-        assert!(
-            crate::librarian::tools::derived_checkout(&ctx)
-                .unwrap()
-                .is_none(),
-            "precondition: the context does not read the derived index"
-        );
-        {
-            let cat = ctx.catalog.lock();
-            events::insert(
-                &cat,
-                &TestEventRowBuilder::new(OLD_A, "superseded_by")
-                    .with_id("ev-old")
-                    .with_payload(format!(r#"{{"target_artifact_id":"{OLD_B}"}}"#))
-                    .with_created_at(7)
-                    .build(),
-            )
-            .unwrap();
-            event_edges::insert_many(
-                &cat,
-                &[EdgeRow {
-                    src_event_id: "ev-old".into(),
-                    dst_event_id: None,
-                    dst_artifact_id: Some(OLD_B.into()),
-                    dst_source_id: None,
-                    rel: "mutates".into(),
-                }],
-            )
-            .unwrap();
-        }
-
-        let g = graphed(
-            &ctx,
-            json!({"id": OLD_A, "depth": 2, "include_events": true}),
-        )
-        .await;
-        let mut nodes = g["nodes"].as_array().unwrap().clone();
-        nodes.sort_by_key(|n| n["id"].as_str().unwrap().to_owned());
-        assert_eq!(
-            nodes,
-            [
-                json!({"node_type": "artifact", "id": OLD_A}),
-                json!({"node_type": "artifact", "id": OLD_B}),
-                json!({"node_type": "event", "id": "ev-old", "artifact_id": OLD_A,
-                       "kind": "superseded_by"}),
-            ],
-            "{g}"
-        );
-        assert_eq!(
-            g["edges"],
-            json!([
-                {"src": OLD_A, "dst": OLD_B, "rel": "implements"},
-                {"src": "ev-old", "dst": OLD_B, "rel": "mutates"},
-            ]),
-            "{g}"
-        );
-
-        let mut state_args = json!({"id": OLD_A, "timestamp": 100});
-        state_args["action"] = json!("state_at");
-        let s = Artifact.call(&ctx, state_args).await.unwrap();
-        assert_eq!(s["supersession_chain"], json!([OLD_B]), "{s}");
-        assert!(
-            s.get("key").is_none() && s.get("supersession_keys").is_none(),
-            "{s}"
-        );
-
-        let mut list_args = json!({"id": OLD_A});
-        list_args["action"] = json!("event_list");
-        let l = Artifact.call(&ctx, list_args).await.unwrap();
-        assert_eq!(
-            l["items"],
-            json!([{
-                "id": "ev-old",
-                "kind": "superseded_by",
-                "payload": {"target_artifact_id": OLD_B},
-                "anchor_commit": null,
-                "head_commit": null,
-                "author": null,
-                "created_at": 7,
-                "parent_event_id": null,
-                "triggered_by_source": null,
-                "mutates_artifacts": [OLD_B],
-                "resolves_intent_id": null,
-                "resolved_by_verdict_id": null,
-            }]),
-            "{l}"
         );
     }
 }

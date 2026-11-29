@@ -3,10 +3,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::derived_read::{with_subject, DocNames, Read};
+use super::derived_read::{with_subject, DocNames};
 use super::doc_ref::{OldIds, ReadTarget};
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::{artifact, events};
 use crate::librarian::derived::at_commit::{self, AtCommit, Cutoff, CutoffSpec};
 use crate::librarian::derived::build::{ParsedDocument, NAME_COMMITTED};
 use crate::librarian::derived::query::{self, HistoryRow};
@@ -15,9 +14,8 @@ use crate::librarian::freshness::{self, Freshness, FreshnessInputs};
 use crate::librarian::identity::grammar::{parse_target, Reference};
 use crate::librarian::lifecycle::log::LogItem;
 
-/// Intermediate result of replaying events for a single artifact up to a cutoff.
-/// Returned by [`replay_state_at`] and consumed by both `artifact_state_at`
-/// and `workspace_state_at`.
+/// The state of one document at a cutoff, as `state_at` and `workspace_state_at` show it
+/// ([`state_from_parsed`]).
 pub(crate) struct ReplayedState {
     pub(crate) status: Value,
     pub(crate) frontmatter: Map<String, Value>,
@@ -28,148 +26,6 @@ pub(crate) struct ReplayedState {
     pub(crate) freshness_at_as_of: crate::librarian::freshness::Freshness,
     pub(crate) latest_event_summary: Option<Value>,
     pub(crate) supersession_chain: Vec<String>,
-}
-
-/// Resolve a commit hash or raw timestamp to a cutoff `i64` epoch-ms value.
-///
-/// For commit hashes, supports prefix matching (e.g. an 8-char short SHA
-/// resolves against the stored 40-char hash). Bug-tracker #8 / F-5 fix.
-/// Ambiguous prefixes (matching ≥2 commits) return an explicit error
-/// listing the conflicting SHAs.
-pub(crate) fn resolve_cutoff_ts(
-    ctx: &ToolContext,
-    commit: Option<&str>,
-    timestamp: Option<i64>,
-) -> Result<i64> {
-    if let Some(hash) = commit {
-        let cat = ctx.catalog.lock();
-        // Find all hashes that start with the supplied prefix. LIMIT 2 keeps
-        // the ambiguity check cheap — we only need to know if there's 1 or
-        // many.
-        let mut stmt = cat
-            .conn
-            .prepare("SELECT hash, authored_at FROM commits WHERE hash LIKE ?1 || '%' LIMIT 2")?;
-        let rows: Vec<(String, Option<i64>)> = stmt
-            .query_map(rusqlite::params![hash], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
-            })?
-            .filter_map(|r| r.ok())
-            .collect();
-        match rows.len() {
-            0 => Err(crate::tools::RecoverableError::with_hint(
-                format!("commit {hash} not indexed"),
-                "Run librarian(action=\"reindex\") to index recent commits (it backfills the commits table that commit= reads), or pass `timestamp` (ms epoch) instead of `commit`.",
-            )
-            .into()),
-            1 => rows[0]
-                .1
-                .ok_or_else(|| anyhow!("commit {hash} has no authored_at timestamp")),
-            _ => Err(anyhow!(
-                "commit prefix {hash} is ambiguous (matches at least {} and {}); \
-                 use a longer prefix or the full 40-char SHA",
-                rows[0].0,
-                rows[1].0
-            )),
-        }
-    } else {
-        Ok(timestamp.unwrap())
-    }
-}
-
-/// Replay all events for `art` up to (and including) `cutoff_ts`, returning
-/// the reconstructed state and freshness-at-as-of.
-///
-/// Caller must hold the catalog lock and pass `&Catalog` directly.
-pub(crate) fn replay_state_at(
-    cat: &crate::librarian::catalog::Catalog,
-    art: &crate::librarian::catalog::artifact::ArtifactRow,
-    cutoff_ts: i64,
-) -> Result<ReplayedState> {
-    // Push the cutoff into SQL via `until` so we don't pull post-cutoff
-    // events just to drop them in Rust.
-    let mut filtered =
-        events::timeline_for_artifact(cat, &art.id, None, Some(cutoff_ts), usize::MAX)?;
-    // timeline_for_artifact returns newest-first; reverse for chronological replay.
-    filtered.reverse();
-
-    // Seed frontmatter from the current artifact row (fallback for un-patched fields).
-    let mut frontmatter = crate::librarian::catalog::artifact::build_frontmatter_map(art);
-
-    let mut latest_event_row: Option<events::EventRow> = None;
-    let mut latest_reviewed_at: Option<i64> = None;
-    let mut superseded = false;
-    let mut superseded_by: Option<String> = None;
-    // The fields an event up to the cutoff set; every other field is still the row's value.
-    let mut replayed: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    for ev in filtered {
-        let p: Value = serde_json::from_str(&ev.payload).unwrap_or(Value::Null);
-        match ev.kind.as_str() {
-            "status_change" => {
-                if let Some(s) = p.get("to").and_then(|v| v.as_str()) {
-                    frontmatter.insert("status".into(), Value::String(s.into()));
-                    replayed.insert("status".into());
-                }
-            }
-            "field_patch" => {
-                if let (Some(field), Some(to)) = (
-                    p.get("field").and_then(|v| v.as_str()),
-                    p.get("to").cloned(),
-                ) {
-                    frontmatter.insert(field.into(), to);
-                    replayed.insert(field.into());
-                }
-            }
-            "reviewed" => {
-                latest_reviewed_at = Some(ev.created_at);
-            }
-            "superseded_by" => {
-                // Set by the kind, not by the payload: an event with no readable target still says the
-                // artifact was superseded, and nothing later undoes it.
-                superseded = true;
-                superseded_by = p
-                    .get("target_artifact_id")
-                    .and_then(|v| v.as_str())
-                    .map(String::from);
-            }
-            _ => {}
-        }
-        latest_event_row = Some(ev);
-    }
-
-    let freshness_at_as_of =
-        crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-            superseded,
-            latest_reviewed_at,
-            file_updated_at: art.file_mtime,
-            topo_distance_from_head: None,
-            freshness_horizon: crate::librarian::freshness::FRESHNESS_HORIZON_DEFAULT,
-        });
-
-    let supersession_chain: Vec<String> = superseded_by.into_iter().collect();
-    let status_now = frontmatter.get("status").cloned().unwrap_or(Value::Null);
-
-    let latest_event_summary = latest_event_row.as_ref().map(|e| {
-        json!({
-            "id": e.id,
-            "kind": e.kind,
-            "created_at": e.created_at,
-            "head_commit": e.head_commit,
-        })
-    });
-
-    Ok(ReplayedState {
-        status: status_now,
-        seeded_from_current_row: frontmatter
-            .keys()
-            .filter(|k| !replayed.contains(*k))
-            .cloned()
-            .collect(),
-        frontmatter,
-        freshness_at_as_of,
-        latest_event_summary,
-        supersession_chain,
-    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -202,11 +58,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         _ => {}
     }
 
-    // E4b2-R3: over the checkout's derived index the state is read from the document's blob at the
-    // cutoff commit (E4b2-R6 to R8); otherwise the old catalog's events are replayed, by the id as
-    // given (a context that does not read the derived index).
+    // E4b2-R3: the state is read from the document's blob at the cutoff commit (E4b2-R6 to R8).
     let (given, commit, timestamp) = (a.artifact_id.clone(), a.commit.clone(), a.timestamp);
-    let read = with_subject(ctx, &a.artifact_id, move |fresh, target, ids| {
+    with_subject(ctx, &a.artifact_id, move |fresh, target, ids| {
         let spec = match (commit.as_deref(), timestamp) {
             (Some(prefix), _) => CutoffSpec::Commit(prefix),
             (None, Some(ms)) => CutoffSpec::TimestampMs(ms),
@@ -214,83 +68,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         };
         derived_state_at(fresh, target, ids, &given, spec)
     })
-    .await?;
-    match read {
-        Read::Derived { value, .. } => Ok(value),
-        Read::OldCatalog(id) => old_state_at(ctx, &a, &id),
-    }
-}
-
-/// The state of the old catalog's artifact `id` at the cutoff `a` names: its events replayed
-/// ([`replay_state_at`]).
-fn old_state_at(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
-    let cutoff_ts = resolve_cutoff_ts(ctx, a.commit.as_deref(), a.timestamp)?;
-
-    let (state, freshness_now, refusal) = {
-        use rusqlite::{params, OptionalExtension};
-        let cat = ctx.catalog.lock();
-        let art = artifact::get(&cat, id)?.ok_or_else(|| anyhow!("artifact not found: {}", id))?;
-        let state = replay_state_at(&cat, &art, cutoff_ts)?;
-
-        let superseded =
-            crate::librarian::catalog::events::has_kind(&cat, &art.id, "superseded_by")?;
-        let latest_reviewed_now: Option<i64> = cat
-            .conn
-            .query_row(
-                "SELECT MAX(created_at) FROM events \
-                 WHERE artifact_id=?1 AND kind='reviewed'",
-                params![art.id],
-                |r| r.get::<_, Option<i64>>(0),
-            )
-            .optional()?
-            .flatten();
-
-        let fn_now =
-            crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-                superseded,
-                latest_reviewed_at: latest_reviewed_now,
-                file_updated_at: art.file_mtime,
-                topo_distance_from_head: None,
-                freshness_horizon: crate::librarian::freshness::FRESHNESS_HORIZON_DEFAULT,
-            });
-
-        let refusal = crate::librarian::read_door::listing_refusal(
-            &crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx)),
-            &art,
-        );
-        (state, fn_now, refusal)
-    };
-
-    // A row the read door refuses replays from the values a walk took from the file behind the
-    // link: those are withheld (review round 2, R2-3).
-    let mut state = state;
-    let withheld = refusal.map(|why| {
-        for k in crate::librarian::read_door::ROW_FIELDS_FROM_FILE {
-            state.frontmatter.remove(*k);
-        }
-        state.status = Value::Null;
-        let kept = &state.frontmatter;
-        state
-            .seeded_from_current_row
-            .retain(|k| kept.contains_key(k));
-        format!("{why:#}")
-    });
-
-    let mut out = json!({
-        "as_of": cutoff_ts,
-        "status_at_as_of": state.status,
-        "frontmatter": Value::Object(state.frontmatter),
-        "seeded_from_current_row": state.seeded_from_current_row,
-        "freshness_at_as_of": state.freshness_at_as_of,
-        "freshness_now": freshness_now,
-        "freshness_changed": state.freshness_at_as_of != freshness_now,
-        "latest_event_at_as_of": state.latest_event_summary,
-        "supersession_chain": state.supersession_chain,
-    });
-    if let Some(w) = withheld {
-        out["withheld"] = json!(w);
-    }
-    Ok(out)
+    .await
 }
 
 /// The note `status_at_as_of` carries when an entry's log decided it (E4b2-R6).
@@ -599,8 +377,8 @@ pub(crate) struct DerivedState {
 /// - The status is that of the newest `log` item dated on or before the cutoff's UTC date (a
 ///   later item of one date wins), else the frontmatter status in the cutoff commit; an entry's
 ///   `status_note` says which.
-/// - `frontmatter` holds the keys `catalog::artifact::build_frontmatter_map` gives an artifact
-///   row, from the parsed metadata, with `status` the status at the cutoff.
+/// - `frontmatter` holds `status`, `title`, `kind`, `tags`, `owners`, `topic` and `time_scope`,
+///   from the parsed metadata, with `status` the status at the cutoff.
 /// - The latest event and the freshness inputs are the event sections created at or before
 ///   `cutoff.time_ms`; the newest is the latest by `created_at_ms`, then lower in the file.
 /// - Freshness is `superseded` when the status at the cutoff is; else `unknown` with a note when
@@ -749,204 +527,8 @@ const SUPERSEDES: &str = "supersedes";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{
-        upsert as art_insert, ArtifactRow, TestArtifactRowBuilder,
-    };
-    use crate::librarian::catalog::commits::{upsert_many, CommitRow};
-    use crate::librarian::catalog::events::{insert as ev_insert, EventRow, TestEventRowBuilder};
     use crate::librarian::tools::event_create::tests::mk_ctx;
     use tempfile::TempDir;
-
-    fn art(id: &str) -> ArtifactRow {
-        TestArtifactRowBuilder::new(id).build()
-    }
-
-    fn seed(ctx: &ToolContext, id: &str) {
-        let cat = ctx.catalog.lock();
-        art_insert(&cat, &art(id)).unwrap();
-    }
-
-    fn ev(artifact_id: &str, kind: &str, payload: Value, ts: i64) -> EventRow {
-        TestEventRowBuilder::new(artifact_id, kind)
-            .with_payload(payload.to_string())
-            .with_created_at(ts)
-            .build()
-    }
-
-    #[tokio::test]
-    async fn replay_status_change() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed(&ctx, "a1");
-
-        // Write a status_change event at ts=10
-        {
-            let cat = ctx.catalog.lock();
-            ev_insert(
-                &cat,
-                &ev(
-                    "a1",
-                    "status_change",
-                    json!({"from": "active", "to": "done"}),
-                    10,
-                ),
-            )
-            .unwrap();
-        }
-
-        // Query at ts=20 — event is visible → status should be "done"
-        let result = call(&ctx, json!({"artifact_id": "a1", "timestamp": 20}))
-            .await
-            .unwrap();
-        assert_eq!(
-            result["status_at_as_of"], "done",
-            "at ts=20 status should be done"
-        );
-
-        // Query at ts=5 — event not yet seen → status should be "active" (seeded)
-        let result = call(&ctx, json!({"artifact_id": "a1", "timestamp": 5}))
-            .await
-            .unwrap();
-        assert_eq!(
-            result["status_at_as_of"], "active",
-            "at ts=5 status should be active"
-        );
-    }
-    /// The row is as the event left it, `done`; the cutoff is before the event. Nothing says what
-    /// the status was then, so the result names it as the row's value of today.
-    #[tokio::test]
-    async fn a_status_changed_only_after_the_cutoff_is_named_as_taken_from_the_current_row() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        {
-            let cat = ctx.catalog.lock();
-            let row = TestArtifactRowBuilder::new("c1")
-                .with_status("done")
-                .build();
-            art_insert(&cat, &row).unwrap();
-            ev_insert(&cat, &ev("c1", "status_change", json!({"to": "done"}), 10)).unwrap();
-        }
-
-        let before = call(&ctx, json!({"artifact_id": "c1", "timestamp": 5}))
-            .await
-            .unwrap();
-        let seeded = before["seeded_from_current_row"].as_array().unwrap();
-        assert!(seeded.contains(&json!("status")), "{before}");
-
-        let after = call(&ctx, json!({"artifact_id": "c1", "timestamp": 20}))
-            .await
-            .unwrap();
-        let seeded = after["seeded_from_current_row"].as_array().unwrap();
-        assert!(!seeded.contains(&json!("status")), "{after}");
-        assert_eq!(after["status_at_as_of"], "done", "{after}");
-    }
-
-    /// A field an event patched by the cutoff is replayed, so it is not named; the fields no event
-    /// touched are, and the field a later event patches is named at a cutoff before it.
-    #[tokio::test]
-    async fn only_the_fields_no_event_set_by_the_cutoff_are_named_as_seeded() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        {
-            let cat = ctx.catalog.lock();
-            let row = TestArtifactRowBuilder::new("c2").with_title("Now").build();
-            art_insert(&cat, &row).unwrap();
-            let patch = json!({"field": "title", "to": "Now"});
-            ev_insert(&cat, &ev("c2", "field_patch", patch, 10)).unwrap();
-        }
-
-        let after = call(&ctx, json!({"artifact_id": "c2", "timestamp": 20}))
-            .await
-            .unwrap();
-        let seeded: Vec<&str> = after["seeded_from_current_row"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect();
-        assert!(!seeded.contains(&"title"), "{after}");
-        assert!(
-            seeded.contains(&"status") && seeded.contains(&"kind"),
-            "{after}"
-        );
-
-        let before = call(&ctx, json!({"artifact_id": "c2", "timestamp": 5}))
-            .await
-            .unwrap();
-        let seeded = before["seeded_from_current_row"].as_array().unwrap();
-        assert!(seeded.contains(&json!("title")), "{before}");
-    }
-
-    #[tokio::test]
-    async fn superseded_by_listed_in_chain() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed(&ctx, "b1");
-
-        {
-            let cat = ctx.catalog.lock();
-            ev_insert(
-                &cat,
-                &ev(
-                    "b1",
-                    "superseded_by",
-                    json!({"target_artifact_id": "other"}),
-                    5,
-                ),
-            )
-            .unwrap();
-        }
-
-        let result = call(&ctx, json!({"artifact_id": "b1", "timestamp": 10}))
-            .await
-            .unwrap();
-        let chain = result["supersession_chain"].as_array().unwrap();
-        assert!(!chain.is_empty(), "supersession_chain should not be empty");
-        assert_eq!(chain[0], "other");
-    }
-
-    /// Nothing in the event model undoes a supersession, so an event written after it (a note, a
-    /// field patch) must not hide it. `freshness_at_as_of` follows the cutoff: before the
-    /// supersession the artifact is not superseded, after it it is, whatever came later.
-    // mutation: pass the kind of the newest event to `compute`, as the callers did; read the
-    // supersession from the events after the cutoff.
-    #[tokio::test]
-    async fn a_later_event_does_not_hide_a_supersession() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed(&ctx, "c1");
-        {
-            let cat = ctx.catalog.lock();
-            ev_insert(
-                &cat,
-                &ev(
-                    "c1",
-                    "superseded_by",
-                    json!({"target_artifact_id": "other"}),
-                    5,
-                ),
-            )
-            .unwrap();
-            ev_insert(&cat, &ev("c1", "note", json!({"text": "later"}), 7)).unwrap();
-        }
-
-        let after = call(&ctx, json!({"artifact_id": "c1", "timestamp": 10}))
-            .await
-            .unwrap();
-        assert_eq!(after["freshness_at_as_of"], json!("superseded"), "{after}");
-        assert_eq!(after["freshness_now"], json!("superseded"), "{after}");
-
-        let before = call(&ctx, json!({"artifact_id": "c1", "timestamp": 3}))
-            .await
-            .unwrap();
-        assert_ne!(
-            before["freshness_at_as_of"],
-            json!("superseded"),
-            "{before}"
-        );
-        assert_eq!(before["freshness_now"], json!("superseded"), "{before}");
-        assert_eq!(before["freshness_changed"], json!(true), "{before}");
-    }
 
     /// The `(message, hint)` a refused call carries. Both refusals under test are input-driven,
     /// so they must arrive as `crate::tools::RecoverableError`: a bare `anyhow!` reaches the wire
@@ -960,36 +542,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unindexed_commit_is_recoverable_and_names_the_real_reindex_action() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed(&ctx, "e1");
-
-        let (msg, hint) = refusal(
-            call(&ctx, json!({"artifact_id": "e1", "commit": "0000000"}))
-                .await
-                .unwrap_err(),
-        );
-        assert_eq!(msg, "commit 0000000 not indexed");
-        assert!(
-            hint.contains("librarian(action=\"reindex\")"),
-            "the hint must name the real reindex action; got: {hint}"
-        );
-        assert!(
-            !msg.contains("librarian_reindex") && !hint.contains("librarian_reindex"),
-            "`librarian_reindex` is not a tool; got msg: {msg}, hint: {hint}"
-        );
-        assert!(
-            hint.contains("timestamp"),
-            "the hint must offer the cutoff that needs no index; got: {hint}"
-        );
-    }
-
-    #[tokio::test]
     async fn requires_exactly_one_of_commit_timestamp() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed(&ctx, "c1");
 
         // Both supplied, then neither supplied: the same refusal, and each must be a
         // recoverable one that carries a corrected call.
@@ -1015,62 +570,6 @@ mod tests {
             );
         }
     }
-
-    #[tokio::test]
-    async fn commit_lookup_uses_authored_at() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed(&ctx, "d1");
-
-        // Insert commit row: hash="abc", authored_at=15
-        {
-            let cat = ctx.catalog.lock();
-            upsert_many(
-                &cat,
-                &[CommitRow {
-                    hash: "abc".into(),
-                    git_root: "/r".into(),
-                    authored_at: Some(15),
-                    subject: None,
-                    topo_order: None,
-                }],
-            )
-            .unwrap();
-
-            // Event at ts=10 (before authored_at=15) — should be visible
-            ev_insert(
-                &cat,
-                &ev(
-                    "d1",
-                    "status_change",
-                    json!({"from": "active", "to": "done"}),
-                    10,
-                ),
-            )
-            .unwrap();
-
-            // Event at ts=20 (after authored_at=15) — should NOT be visible
-            ev_insert(
-                &cat,
-                &ev(
-                    "d1",
-                    "status_change",
-                    json!({"from": "done", "to": "archived"}),
-                    20,
-                ),
-            )
-            .unwrap();
-        }
-
-        // Query at commit "abc" → authored_at=15 → only first event visible
-        let result = call(&ctx, json!({"artifact_id": "d1", "commit": "abc"}))
-            .await
-            .unwrap();
-        assert_eq!(
-            result["status_at_as_of"], "done",
-            "at commit abc (authored_at=15) status should be done, not archived"
-        );
-    }
 }
 
 /// `doc(state_at)` over the checkout's derived index (E4b-2 Task 6): the state is the document's
@@ -1084,15 +583,13 @@ mod derived_tests {
     use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
     use crate::librarian::catalog::event_text::{render_event_section, EventText};
     use crate::librarian::catalog::events::TestEventRowBuilder;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::derived::build::parse_document;
     use crate::librarian::derived::guard::IGNORE_LINE;
     use crate::librarian::derived::testkit::git;
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-    use crate::librarian::tools::{TestToolContextBuilder, Tool};
+    use crate::librarian::tools::Tool;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
     use tempfile::TempDir;
 
     /// A committer time of the fixtures, in seconds: 2023-11-14 22:13:20 UTC.
@@ -1321,7 +818,7 @@ mod derived_tests {
         assert_eq!(by_hex, v, "a key and the hex id read one document");
     }
 
-    // mutation: replay the old catalog's `field_patch` or `status_change` events over the text.
+    // mutation: apply the old catalog's `field_patch` or `status_change` events over the text.
     #[tokio::test]
     async fn state_at_does_not_replay_a_field_patch_event() {
         let h = History::new();
@@ -1358,10 +855,12 @@ mod derived_tests {
                 )
                 .unwrap();
             }
-            // Precondition: the old replay applies them.
-            let replayed = replay_state_at(&cat, &row, T0 * 1000).unwrap();
-            assert_eq!(replayed.frontmatter["title"], "Patched");
-            assert_eq!(replayed.status, "archived");
+            // Precondition: the old catalog holds both events, so an answer that ignores them
+            // does so by reading the file, not for lack of rows.
+            let held =
+                crate::librarian::catalog::events::timeline_for_artifact(&cat, &id, None, None, 10)
+                    .unwrap();
+            assert_eq!(held.len(), 2, "{} rows", held.len());
         }
 
         let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
@@ -2015,74 +1514,6 @@ mod derived_tests {
                 assert_eq!(text, old_text, "{args}: the refusal of today");
             }
         }
-    }
-
-    /// A context in `root` that does NOT read the derived index, its old catalog holding an
-    /// artifact row at `abs` with `id` and a `status_change` event at 10 ms.
-    fn old_ctx(root: &Path, id: &str, abs: PathBuf) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        crate::librarian::catalog::artifact::upsert(
-            &cat,
-            &TestArtifactRowBuilder::new(id).with_abs_path(abs).build(),
-        )
-        .unwrap();
-        crate::librarian::catalog::events::insert(
-            &cat,
-            &TestEventRowBuilder::new(id, "status_change")
-                .with_id("old-event")
-                .with_payload(r#"{"from":"active","to":"done"}"#)
-                .with_created_at(10)
-                .build(),
-        )
-        .unwrap();
-        TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(plain(root)))
-            .build()
-    }
-
-    // mutation: read the file at a commit whenever the repository has one, whatever the context.
-    #[tokio::test]
-    async fn state_at_with_no_derived_checkout_is_unchanged() {
-        let h = History::new();
-        h.commit(T0, &[(NOTES, &status("active"))]);
-        let id = id_at(&h.root, NOTES);
-        let ctx = old_ctx(&h.root, &id, h.root.join(NOTES));
-        assert!(
-            crate::librarian::tools::derived_checkout(&ctx)
-                .unwrap()
-                .is_none(),
-            "precondition: the context does not read the derived index"
-        );
-
-        let v = stated(&ctx, json!({"id": id, "timestamp": 20})).await;
-
-        assert_eq!(v["status_at_as_of"], "done", "the old replay: {v}");
-        assert_eq!(v["as_of"], 20);
-        assert_eq!(
-            v["latest_event_at_as_of"]["id"], "old-event",
-            "the old catalog's event: {v}"
-        );
-        assert!(v.get("as_of_commit").is_none(), "{v}");
-        // P12: the old path's whole top level stays as it was; the derived path's `id` rule does
-        // not reach it.
-        let top: std::collections::BTreeSet<&str> =
-            v.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(
-            top,
-            [
-                "as_of",
-                "freshness_at_as_of",
-                "freshness_changed",
-                "freshness_now",
-                "frontmatter",
-                "latest_event_at_as_of",
-                "seeded_from_current_row",
-                "status_at_as_of",
-                "supersession_chain",
-            ]
-            .into(),
-            "{v}"
-        );
     }
 
     // E4c1-R4: `state_at` (it already has `key`) and `graph` nodes get NO `rel_path`: a top-level

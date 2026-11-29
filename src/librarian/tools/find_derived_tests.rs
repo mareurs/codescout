@@ -324,7 +324,7 @@ async fn find_derived_rel_path_at_scope_umbrella_is_relative_to_the_items_repo()
 }
 
 /// E4c1-Global Constraints: a project that has not opted in reads the old catalog, which shows
-/// no `key` and no `rel_path` in `get`, `find` or `workspace_state_at`: the key sets are today's.
+/// no `key` and no `rel_path` in `find`: the key set is today's.
 // mutation: put `key` or `rel_path` into an old-catalog item.
 #[tokio::test]
 async fn the_old_catalog_read_paths_gain_no_new_field() {
@@ -333,7 +333,6 @@ async fn the_old_catalog_read_paths_gain_no_new_field() {
     }
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let row = old_row(&root, "docs/plan.md", "Old title");
-    let id = row.id.clone();
     let ctx = old_ctx(plain(&root), &[row], "r");
 
     let v = found(&ctx, json!({})).await;
@@ -341,62 +340,6 @@ async fn the_old_catalog_read_paths_gain_no_new_field() {
         keys(&v["items"][0]),
         BTreeSet::from(["abs_path", "id", "kind", "status", "title", "updated_at"]),
         "{v}"
-    );
-
-    let mut args = json!({"action": "get", "id": id});
-    let got = Artifact.call(&ctx, args.take()).await.unwrap();
-    assert!(
-        !keys(&got).contains("rel_path") && !keys(&got).contains("key"),
-        "{got}"
-    );
-    assert_eq!(got["id"], json!(id), "{got}");
-    // The whole key set of today's old-catalog get.
-    assert_eq!(
-        keys(&got),
-        BTreeSet::from([
-            "abs_path",
-            "augmentation",
-            "created_at",
-            "freshness",
-            "frontmatter_lines",
-            "id",
-            "kind",
-            "latest_event",
-            "owners",
-            "preview",
-            "provenance",
-            "status",
-            "tags",
-            "time_scope",
-            "title",
-            "topic",
-            "updated_at",
-        ]),
-        "{got}"
-    );
-
-    let wsa = crate::librarian::tools::workspace_state_at::call(
-        &ctx,
-        json!({"timestamp": 1_900_000_000_000i64}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(wsa["artifacts"].as_array().unwrap().len(), 1, "{wsa}");
-    assert_eq!(
-        keys(&wsa["artifacts"][0]),
-        BTreeSet::from([
-            "abs_path",
-            "freshness_at_as_of",
-            "freshness_changed",
-            "freshness_now",
-            "id",
-            "kind",
-            "latest_event_at_as_of",
-            "status_at_as_of",
-            "status_from_current_row",
-            "supersession_chain",
-        ]),
-        "{wsa}"
     );
 }
 
@@ -616,8 +559,8 @@ async fn find_derived_claim_hint_names_references() {
 }
 
 /// E4c2-R5, Review Focus 5: a project that is not opted in reads the old catalog, and its `find`
-/// items, `get` head and `workspace_state_at` artifacts keep today's exact key sets, `id` and
-/// `abs_path` included, for a uniquely keyed document and for one whose key is shared alike.
+/// items keep today's exact key set, `id` and `abs_path` included, for a uniquely keyed document
+/// and for one whose key is shared alike.
 // mutation: apply the reference rule on the old path (drop `id` or `abs_path` there).
 #[tokio::test]
 async fn the_old_catalog_read_paths_are_unchanged() {
@@ -647,64 +590,6 @@ async fn the_old_catalog_read_paths_are_unchanged() {
                 &json!(root.join(rel).display().to_string())
             ),
             "{i}"
-        );
-    }
-
-    let got = Artifact
-        .call(
-            &ctx,
-            json!({"action": "get", "id": id_at(&root, "docs/plan.md")}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        key_set(&got),
-        BTreeSet::from([
-            "abs_path",
-            "augmentation",
-            "created_at",
-            "freshness",
-            "frontmatter_lines",
-            "id",
-            "kind",
-            "latest_event",
-            "owners",
-            "preview",
-            "provenance",
-            "status",
-            "tags",
-            "time_scope",
-            "title",
-            "topic",
-            "updated_at",
-        ]),
-        "{got}"
-    );
-
-    let wsa = crate::librarian::tools::workspace_state_at::call(
-        &ctx,
-        json!({"timestamp": 1_900_000_000_000i64}),
-    )
-    .await
-    .unwrap();
-    let artifacts = wsa["artifacts"].as_array().unwrap();
-    assert_eq!(artifacts.len(), 3, "{wsa}");
-    for a in artifacts {
-        assert_eq!(
-            key_set(a),
-            BTreeSet::from([
-                "abs_path",
-                "freshness_at_as_of",
-                "freshness_changed",
-                "freshness_now",
-                "id",
-                "kind",
-                "latest_event_at_as_of",
-                "status_at_as_of",
-                "status_from_current_row",
-                "supersession_chain",
-            ]),
-            "{wsa}"
         );
     }
 }

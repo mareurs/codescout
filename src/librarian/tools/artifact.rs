@@ -523,6 +523,17 @@ pub(crate) mod tests {
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
     }
 
+    /// A context that reads the derived index of an opted-in checkout (its temp directory goes
+    /// with the guard): the read verbs refuse any other context before they read their arguments.
+    fn derived_probe_ctx() -> (tempfile::TempDir, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        (tmp, ctx)
+    }
+
     // ---- the checkout write lock (E6b-R22, R27) ----
 
     const LOCKED_REL: &str = "docs/alpha.md";
@@ -1081,6 +1092,9 @@ pub(crate) mod tests {
     async fn every_action_labelled_schema_key_is_honored_by_that_action() {
         use crate::tools::param_probe::assert_all_honored;
 
+        let (_tmp, ctx) = derived_probe_ctx();
+        let ctx = std::sync::Arc::new(ctx);
+
         // Floor is **action/key pairs**, not keys, and measured not chosen: 100 pairs over
         // the 18 actions, read 2026-11-14 from `sweep`'s own `checked`: `create`'s
         // `collection` adds one to the 99 read 2026-09-17. 99 was 95 over 17
@@ -1104,7 +1118,10 @@ pub(crate) mod tests {
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],
-            |args| async move { Artifact.call(&mk_ctx(), args).await },
+            |args| {
+                let ctx = ctx.clone();
+                async move { Artifact.call(&ctx, args).await }
+            },
         )
         .await;
     }
@@ -1200,7 +1217,7 @@ pub(crate) mod tests {
     /// caller can see which kind of value was wrong.
     #[tokio::test]
     async fn a_string_where_a_boolean_is_expected_is_refused_naming_the_type() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = derived_probe_ctx();
         let err = Artifact
             .call(
                 &ctx,

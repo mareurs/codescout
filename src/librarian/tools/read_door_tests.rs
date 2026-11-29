@@ -539,7 +539,6 @@ pub(super) type SiteFn =
 pub(super) fn read_sites() -> Vec<(&'static str, &'static str, SiteFn)> {
     vec![
         ("walk", "#1 indexer walk", |fx| Box::pin(site_walk(fx))),
-        ("get", "#7 doc(get)", |fx| Box::pin(site_get(fx))),
         ("context", "#8 librarian(context) file anchor", |fx| {
             Box::pin(site_context(fx))
         }),
@@ -611,65 +610,6 @@ async fn site_walk(fx: &Fx) -> bool {
         )
         .unwrap();
     queued || stored > 0
-}
-
-/// The file lines `doc(get)` accepts for `start_line`/`end_line` on `doc_text()`: its first body
-/// line to its last. Derived, not written as numbers, so a change to the fixture's frontmatter or
-/// tail cannot push the probe's range out of the body, where `doc(get)` refuses it and the probe
-/// reads nothing.
-fn body_span() -> (usize, usize) {
-    let text = doc_text();
-    let first = text
-        .lines()
-        .position(|l| l == format!("# {MARK} title"))
-        .expect("doc_text has a title line")
-        + 1;
-    (first, text.lines().count())
-}
-
-/// The line-slice call `site_get` probes with: the whole body, as file lines.
-async fn get_body_lines(ctx: &ToolContext, id: &str) -> anyhow::Result<serde_json::Value> {
-    let (first, last) = body_span();
-    get::call(
-        ctx,
-        json!({"id": id, "start_line": first, "end_line": last}),
-    )
-    .await
-}
-
-async fn site_get(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = seed(&ctx, &fx.md, None);
-    let full = get::call(&ctx, json!({"id": id, "full": true})).await;
-    let lines = get_body_lines(&ctx, &id).await;
-    let section = get::call(&ctx, json!({"id": id, "heading": "## A"})).await;
-    out_anyhow(full) || out_anyhow(lines) || out_anyhow(section)
-}
-
-/// `site_get` ORs three selectors, and a refusal reads as "no marker" exactly as a safe door does.
-/// So the line probe is only a probe if its range reads the body. Control: on a layout that admits
-/// the file, the derived range returns the marker; the range the probe used to send (1-40, which
-/// starts inside the frontmatter and ends past the body) is refused.
-#[tokio::test]
-async fn get_line_probe_range_reads_the_body_and_the_old_range_is_refused() {
-    let layout = layouts()
-        .into_iter()
-        .find(|l| l.verdict == Verdict::Admit)
-        .expect("at least one layout admits the file");
-    let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
-    let fx = (layout.build)(&base);
-    let (ctx, _) = ctx_for(&fx, None);
-    let id = seed(&ctx, &fx.md, None);
-    let read = get_body_lines(&ctx, &id)
-        .await
-        .expect("the probe range lies inside the body, so doc(get) must not refuse it");
-    assert!(has(&read), "the slice returned no marker: {read}");
-    let old = get::call(&ctx, json!({"id": id, "start_line": 1, "end_line": 40})).await;
-    assert!(
-        old.is_err(),
-        "1-40 is outside the body, so doc(get) refuses it: {old:?}"
-    );
 }
 
 async fn site_context(fx: &Fx) -> bool {
@@ -1402,10 +1342,6 @@ async fn an_outward_row_with_history_is_kept_and_cleared_of_everything_its_targe
         aug.is_some_and(|a| a.params.contains("mine")),
         "history is kept"
     );
-    let got = get::call(&ctx, json!({"id": id, "full": true}))
-        .await
-        .unwrap();
-    assert!(!has(&got), "a kept row shows nothing of its target: {got}");
     assert_nothing_of_the_target_remains(&ctx, &p, Some(&id), &v);
     // Idempotent: a second reindex keeps the row, writes nothing new, and still leaves nothing.
     let v2 = super::reindex::call(&ctx, json!({"scope": "project"}))
@@ -1443,10 +1379,6 @@ async fn a_row_below_a_directory_swapped_for_an_outward_link_is_kept_and_cleared
     assert_eq!(chunk_count(&ctx, &id), 0);
     assert_eq!(store.chunks_under(&id), 0);
     assert_eq!(row.title, None);
-    let got = get::call(&ctx, json!({"id": id, "full": true}))
-        .await
-        .unwrap();
-    assert!(!has(&got), "{got}");
     assert_nothing_of_the_target_remains(&ctx, &p, Some(&id), &v);
 }
 
@@ -1535,7 +1467,7 @@ async fn a_non_utf8_path_row_is_withheld_and_removed_without_copying_its_text() 
         "{v}"
     );
     assert_nothing_of_the_target_remains(&ctx, &p, None, &v);
-    assert_no_surface_prints_the_mark(&ctx, &id).await;
+    assert_no_surface_prints_the_mark(&ctx).await;
 }
 
 /// R2-5: the reclaimed row's cascaded `entry_cite` delete. Its PAYLOAD must not carry the slug or
@@ -1623,22 +1555,16 @@ fn refused_row_with_stored_fields() -> (tempfile::TempDir, ToolContext, String, 
 }
 
 /// R2-3: every surface that prints a row's stored fields, for a refused row in the WINDOW before
-/// the first post-fix reindex. `doc(find)` drops such a row from its page, `doc(get)` and `doc(state_at)` print it with the fields withheld (time scope included,
-/// round 3, R3-10).
+/// the first post-fix reindex. `doc(find)` drops such a row from its page.
 #[tokio::test]
 async fn no_surface_prints_the_stored_fields_of_a_refused_row() {
-    let (_tmp, ctx, id, _fxv) = refused_row_with_stored_fields();
+    let (_tmp, ctx, _id, _fxv) = refused_row_with_stored_fields();
     let mut leaks: Vec<String> = Vec::new();
     fn check(leaks: &mut Vec<String>, name: &str, v: String) {
         if v.contains(MARK) {
             leaks.push(format!("{name}: {}", &v[..v.len().min(400)]));
         }
     }
-    check(
-        &mut leaks,
-        "get",
-        format!("{}", get::call(&ctx, json!({"id": id})).await.unwrap()),
-    );
     // The PAGE (the items). In the window a cold call's `catalog.by_kind` and its hints still
     // count the row under its stored kind (round 3, R3-8: no catalog scan); the first post-fix
     // reindex closes that, `no_oracle_on_a_pre_fix_row_after_one_reindex`.
@@ -1653,26 +1579,6 @@ async fn no_surface_prints_the_stored_fields_of_a_refused_row() {
     // The count-and-hints oracle (a filter on a withheld field answering through `count` or
     // `more_in_scope`) is NOT closed in this window since round 3 (R3-8): it is closed by the
     // first post-fix reindex, `no_oracle_on_a_pre_fix_row_after_one_reindex`.
-    check(
-        &mut leaks,
-        "state_at",
-        format!(
-            "{}",
-            super::state_at::call(&ctx, json!({"id": id, "timestamp": 9_999_999_999_999i64}))
-                .await
-                .unwrap()
-        ),
-    );
-    check(
-        &mut leaks,
-        "workspace_state_at",
-        format!(
-            "{}",
-            super::workspace_state_at::call(&ctx, json!({"timestamp": 9_999_999_999_999i64}))
-                .await
-                .unwrap()
-        ),
-    );
     assert!(leaks.is_empty(), "{}", leaks.join("\n"));
 }
 /// R2-3: a semantic `doc(find)` with no filter is not scanned for withheld rows; its page drops a
@@ -1705,36 +1611,16 @@ async fn a_semantic_find_drops_a_refused_row_that_holds_file_values() {
     );
 }
 
-/// R2-4: a pre-fix row whose outward link now DANGLES. `doc(get)` withholds its stored title as
-/// `doc(find)` does (the door's predicate refuses a dangling link); it used to return the title
-/// because the read failed with "not found" rather than a refusal.
+/// The control for the withholding: a plain row's stored title IS returned by `doc(find)`.
 #[tokio::test]
-async fn get_withholds_the_stored_title_of_a_dangling_link_row() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = std::fs::canonicalize(tmp.path()).unwrap();
-    let p = project(&b);
-    std::fs::create_dir_all(b.join("out")).unwrap();
-    ln(b.join("out/x.md"), &p.join("docs/x.md"));
-    let fxv = fx(&p, &p.join("docs"), None);
-    let (ctx, _) = ctx_for(&fxv, None);
-    let id = seed(&ctx, &fxv.md, Some(&format!("{MARK} title")));
-    let g = get::call(&ctx, json!({"id": id})).await.unwrap();
-    assert!(!has(&g), "{g}");
-    assert!(g["body_error"].is_string(), "the refusal is said: {g}");
-}
-
-/// The control for the withholding: a plain row's stored title IS returned by `doc(get)`.
-#[tokio::test]
-async fn get_still_returns_the_title_of_a_plain_row() {
+async fn find_still_returns_the_title_of_a_plain_row() {
     let tmp = tempfile::tempdir().unwrap();
     let b = std::fs::canonicalize(tmp.path()).unwrap();
     let p = project(&b);
     target(&p.join("docs"));
     let fxv = fx(&p, &p.join("docs"), None);
     let (ctx, _) = ctx_for(&fxv, None);
-    let id = seed(&ctx, &fxv.md, Some(&format!("{MARK} title")));
-    let g = get::call(&ctx, json!({"id": id})).await.unwrap();
-    assert_eq!(g["title"], json!(format!("{MARK} title")), "{g}");
+    seed(&ctx, &fxv.md, Some(&format!("{MARK} title")));
     let f = find::call(&ctx, json!({"filter": {"title": {"contains": MARK}}}))
         .await
         .unwrap();
@@ -1773,20 +1659,11 @@ fn cite_from(ctx: &ToolContext, id: &str) {
         .unwrap();
 }
 
-/// `doc(get)` of `id`, a cold `doc(find)` and `librarian(context)` on the marker print nothing of
-/// it.
-async fn assert_no_surface_prints_the_mark(ctx: &ToolContext, id: &str) {
-    let g = match get::call(ctx, json!({"id": id})).await {
-        Ok(v) => v.to_string(),
-        Err(e) => format!("{e:#}"),
-    };
+/// A cold `doc(find)` and `librarian(context)` on the marker print nothing of it.
+async fn assert_no_surface_prints_the_mark(ctx: &ToolContext) {
     let f = find::call(ctx, json!({"limit": 50})).await.unwrap();
     let c = context::call(ctx, json!({"topic": MARK})).await.unwrap();
-    for (name, out) in [
-        ("get", g),
-        ("find", f.to_string()),
-        ("context", c.to_string()),
-    ] {
+    for (name, out) in [("find", f.to_string()), ("context", c.to_string())] {
         assert!(
             !out.contains(MARK),
             "{name} prints the target's text: {out}"
@@ -1848,7 +1725,7 @@ async fn a_row_below_a_dangling_directory_link_is_removed_without_copying_its_te
         "{v}"
     );
     assert_nothing_of_the_target_remains(&ctx, &p, None, &v);
-    assert_no_surface_prints_the_mark(&ctx, &id).await;
+    assert_no_surface_prints_the_mark(&ctx).await;
 }
 
 /// R2-3/R2-4 after round 3: once the first post-fix reindex has run, a pre-fix row has null file
@@ -1875,7 +1752,7 @@ async fn no_oracle_on_a_pre_fix_row_after_one_reindex() {
             "a `{field} contains` filter answers about the pre-fix row: {hit}"
         );
     }
-    assert_no_surface_prints_the_mark(&ctx, &id).await;
+    assert_no_surface_prints_the_mark(&ctx).await;
     // The kept row is listed, cleared, and says why its fields are absent (reviewer's M4).
     let f = find::call(&ctx, json!({"limit": 50})).await.unwrap();
     let item = f["items"]
@@ -1891,22 +1768,6 @@ async fn no_oracle_on_a_pre_fix_row_after_one_reindex() {
             .is_some_and(|w| w.contains("outside the repository root")),
         "{item}"
     );
-    for (name, out) in [
-        (
-            "state_at",
-            super::state_at::call(&ctx, json!({"id": id, "timestamp": 9_999_999_999_999i64}))
-                .await
-                .unwrap(),
-        ),
-        (
-            "workspace_state_at",
-            super::workspace_state_at::call(&ctx, json!({"timestamp": 9_999_999_999_999i64}))
-                .await
-                .unwrap(),
-        ),
-    ] {
-        assert!(!has(&out), "{name} prints the target's text: {out}");
-    }
 }
 
 /// R3-2 (reshaped in round 4, R4-5): `librarian(context, topic=X)` selects candidates by stored
@@ -2027,7 +1888,6 @@ async fn an_ordinary_file_below_a_non_utf8_name_is_found_and_kept() {
     super::reindex::call(&ctx, json!({"scope": "project"}))
         .await
         .unwrap();
-    let id = crate::librarian::ids::artifact_id_from_abs(&docs.join("x.md"));
     let ff = find::call(
         &ctx,
         json!({"filter": {"title": {"contains": "plainnonutf"}}}),
@@ -2035,8 +1895,6 @@ async fn an_ordinary_file_below_a_non_utf8_name_is_found_and_kept() {
     .await
     .unwrap();
     assert_eq!(ff["count"].as_u64(), Some(1), "{ff}");
-    let g = get::call(&ctx, json!({"id": id})).await.unwrap();
-    assert_eq!(g["title"].as_str(), Some("plainnonutf title"), "{g}");
     let r2 = super::reindex::call(&ctx, json!({"scope": "project"}))
         .await
         .unwrap();

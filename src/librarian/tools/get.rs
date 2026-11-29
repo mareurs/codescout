@@ -3,9 +3,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::{artifact, augmentation, entry_cite, links, observations};
-use rusqlite;
-use rusqlite::OptionalExtension;
+use crate::librarian::catalog::{augmentation, observations};
 
 use crate::librarian::frontmatter;
 use crate::librarian::preview::headings;
@@ -289,19 +287,8 @@ impl Args {
     }
 }
 
-/// The old catalog's refusal of an id it holds no row for.
-pub(crate) fn unknown_id_refusal(id: &str) -> anyhow::Error {
-    LibrarianRecoverableError::new(format!(
-        "unknown artifact id '{id}'. If this id came from an earlier call, an \
-         doc(action=\"move\") since then will have re-keyed it (id = \
-         sha256(abs_path)); find it by path with doc(action=\"find\", \
-         filter={{\"rel_path\": {{\"contains\": …}}}}, include_archived=true). If \
-         it was never seen before, run librarian(action=\"reindex\")."
-    ))
-}
-
-/// `links_direction` as given (`None` is `both`), refused unless it is `out`, `in` or `both`: one
-/// refusal for the old path and the derived one (E4d-R6).
+/// `links_direction` as given (`None` is `both`), refused unless it is `out`, `in` or `both`
+/// (E4d-R6).
 pub(super) fn checked_links_direction(direction: Option<&str>) -> Result<&str> {
     let direction = direction.unwrap_or("both");
     if !matches!(direction, "out" | "in" | "both") {
@@ -320,16 +307,6 @@ struct LatestEvent {
     kind: String,
     created_at: i64,
     head_commit: Option<String>,
-}
-
-/// The event facts of a derived subject (E4b2-R5): read from its event sections, so a derived
-/// `get` and `event_list` show one store.
-struct DerivedEvents {
-    latest_event: Option<LatestEvent>,
-    latest_reviewed_at: Option<i64>,
-    reviewed_head_commit: Option<String>,
-    /// `superseded_by` anywhere in the history, or `status: superseded` (`get_derived::Derived`).
-    superseded: bool,
 }
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
@@ -354,77 +331,37 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     }
 
-    // The subject, chosen once: a document of the checkout's derived index, or an old-catalog row.
-    // Every old-catalog read below is by `id`, the subject's (old) id, never by the caller's text
-    // `a.id`, which on the derived path can be a key (E4a-R8).
-    // The events of a derived subject are its event sections, not old-catalog rows: `latest_event`
-    // and the freshness inputs, read with the index open (E4b2-R5). So are its links: the index's
-    // edges, read over the same open index (E4d-R6); an old-catalog subject reads its links below.
+    // The subject: a document of the checkout's derived index. Every old-catalog read below is by
+    // `id`, the subject's (old) id, never by the caller's text `a.id`, which can be a key (E4a-R8).
+    // The events of the subject are its event sections, not old-catalog rows: `latest_event` and
+    // the freshness inputs, read with the index open (E4b2-R5). So are its links: the index's
+    // edges, read over the same open index (E4d-R6).
     let want_links = a.include_links.unwrap_or(false);
     let link_query = want_links.then(|| super::get_derived::LinkQuery {
         direction: a.links_direction.clone(),
         rel: a.links_rel.clone(),
     });
-    let (id, derived_row, derived_head, derived_events, derived_links, derived_aug) =
-        match super::get_derived::subject(ctx, &a.id, link_query.as_ref()).await? {
-            super::get_derived::Subject::OldCatalog(id) => (id, None, None, None, None, None),
-            super::get_derived::Subject::Derived(derived) => {
-                let super::get_derived::Derived {
-                    row,
-                    head,
-                    latest_event,
-                    latest_reviewed_at,
-                    reviewed_head_commit,
-                    augmentation,
-                    superseded,
-                    links,
-                } = *derived;
-                let events = DerivedEvents {
-                    latest_event: latest_event.map(|e| LatestEvent {
-                        id: e.event_id,
-                        kind: e.kind,
-                        created_at: e.created_at_ms,
-                        head_commit: e.head_commit,
-                    }),
-                    latest_reviewed_at,
-                    reviewed_head_commit,
-                    superseded,
-                };
-                (
-                    row.id.clone(),
-                    Some(row),
-                    Some(head),
-                    Some(events),
-                    links,
-                    augmentation,
-                )
-            }
-        };
+    let super::get_derived::Derived {
+        row,
+        head: derived_head,
+        latest_event,
+        latest_reviewed_at,
+        reviewed_head_commit: refreshed_at_commit,
+        augmentation: derived_aug,
+        superseded,
+        links: derived_links,
+    } = super::get_derived::subject(ctx, &a.id, link_query.as_ref()).await?;
+    let id = row.id.clone();
+    let latest_event_row = latest_event.map(|e| LatestEvent {
+        id: e.event_id,
+        kind: e.kind,
+        created_at: e.created_at_ms,
+        head_commit: e.head_commit,
+    });
 
     let want_observations = a.include_observations.unwrap_or(false);
-    // The old catalog's links serve an old-catalog subject only.
-    let want_old_links = want_links && derived_links.is_none();
-    let (
-        row,
-        observations_json,
-        links_json,
-        entry_links_json,
-        latest_event_row,
-        superseded,
-        latest_reviewed_at,
-        aug,
-        refreshed_at_commit,
-        commits_behind_head,
-        head_commit,
-    ) = {
+    let (observations_json, aug, commits_behind_head, head_commit) = {
         let cat = ctx.catalog.lock();
-        let row = match derived_row {
-            Some(r) => r,
-            None => match artifact::get(&cat, &id)? {
-                Some(r) => r,
-                None => return Err(unknown_id_refusal(&id)),
-            },
-        };
 
         let observations_json = if want_observations {
             let obs = observations::list_for_artifact(&cat, &id)?;
@@ -441,103 +378,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let links_json = if want_old_links {
-            let direction = checked_links_direction(a.links_direction.as_deref())?;
-            let rel_filter = a.links_rel.as_deref();
-
-            let outgoing_items: Vec<Value> = if direction == "out" || direction == "both" {
-                links::outgoing(&cat, &id)?
-                    .into_iter()
-                    .filter(|l| rel_filter.is_none_or(|r| l.rel == r))
-                    .map(|l| json!({"dst_id": l.dst_id, "rel": l.rel}))
-                    .collect()
-            } else {
-                vec![]
-            };
-
-            let incoming_items: Vec<Value> = if direction == "in" || direction == "both" {
-                links::incoming(&cat, &id)?
-                    .into_iter()
-                    .filter(|l| rel_filter.is_none_or(|r| l.rel == r))
-                    .map(|l| json!({"src_id": l.src_id, "rel": l.rel}))
-                    .collect()
-            } else {
-                vec![]
-            };
-
-            Some(json!({
-                "outgoing": outgoing_items,
-                "incoming": incoming_items,
-            }))
-        } else {
-            None
-        };
-
-        let entry_links_json = if want_old_links {
-            let slug: Option<String> = cat
-                .conn
-                .query_row(
-                    "SELECT slug FROM artifact WHERE id = ?1",
-                    rusqlite::params![id],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .flatten();
-            let in_by_id = entry_cite::incoming(&cat, &id)?;
-            let (out_rows, in_like) = match &slug {
-                Some(s) => (
-                    entry_cite::outgoing(&cat, s)?,
-                    entry_cite::incoming_like(&cat, &format!("{s}:%"))?,
-                ),
-                None => (vec![], vec![]),
-            };
-            let out_items: Vec<Value> = out_rows
-                .into_iter()
-                .map(|e| json!({"src_local": e.src_local, "dst_ref": e.dst_ref, "rel": e.rel}))
-                .collect();
-            let in_items: Vec<Value> = in_by_id
-                .into_iter()
-                .chain(in_like)
-                .map(|e| json!({"src": format!("{}:{}", e.src_slug, e.src_local), "rel": e.rel}))
-                .collect();
-            if out_items.is_empty() && in_items.is_empty() {
-                None
-            } else {
-                Some(json!({"outgoing": out_items, "incoming": in_items}))
-            }
-        } else {
-            None
-        };
-
-        // A supersession is read from the whole history, not from the newest event: a note
-        // written after it must not hide it. The derived arm applies the same rule over the
-        // document's event sections (`get_derived::Derived::superseded`).
-        let (latest_event_row, superseded, latest_reviewed_at) = match &derived_events {
-            Some(events) => (
-                events.latest_event.clone(),
-                events.superseded,
-                events.latest_reviewed_at,
-            ),
-            None => (
-                crate::librarian::catalog::events::latest_for_artifact(&cat, &id)?.map(|e| {
-                    LatestEvent {
-                        id: e.id,
-                        kind: e.kind,
-                        created_at: e.created_at,
-                        head_commit: e.head_commit,
-                    }
-                }),
-                crate::librarian::catalog::events::has_kind(&cat, &id, "superseded_by")?,
-                cat.conn
-                    .query_row(
-                        "SELECT MAX(created_at) FROM events WHERE artifact_id=?1 AND kind='reviewed'",
-                        rusqlite::params![&id],
-                        |r| r.get::<_, Option<i64>>(0),
-                    )
-                    .unwrap_or(None),
-            ),
-        };
-
         let aug = augmentation::get(&cat, &id)?;
 
         // Server-computed provenance (finding 7): report staleness from an unforgeable
@@ -551,22 +391,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 .ok()
                 .flatten()
         });
-        // refreshed_at_commit: the commit of the newest `reviewed` event (server-written); None
-        // when the document has none.
-        let refreshed_at_commit = match &derived_events {
-            Some(events) => events.reviewed_head_commit.clone(),
-            None => cat
-                .conn
-                .query_row(
-                    "SELECT head_commit FROM events \
-                     WHERE artifact_id=?1 AND kind='reviewed' AND head_commit IS NOT NULL \
-                     ORDER BY created_at DESC, id DESC LIMIT 1",
-                    rusqlite::params![&id],
-                    |r| r.get::<_, Option<String>>(0),
-                )
-                .ok()
-                .flatten(),
-        };
+        // `refreshed_at_commit` is the commit of the newest `reviewed` event section that
+        // carries one; `None` when the document has none.
         let commits_behind_head = match (
             git_root_str.as_deref(),
             refreshed_at_commit.as_deref(),
@@ -580,47 +406,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             _ => None,
         };
 
-        (
-            row,
-            observations_json,
-            links_json,
-            entry_links_json,
-            latest_event_row,
-            superseded,
-            latest_reviewed_at,
-            aug,
-            refreshed_at_commit,
-            commits_behind_head,
-            head_commit,
-        )
+        (observations_json, aug, commits_behind_head, head_commit)
     };
 
-    // The head block: the derived index's (`get_derived`), else the old catalog row's.
-    let mut out = match derived_head {
-        Some(head) => head,
-        None => json!({
-            "id": row.id,
-            "abs_path": row.abs_path.display().to_string(),
-            "kind": row.kind,
-            "status": row.status,
-            "title": row.title,
-            "owners": row.owners,
-            "tags": row.tags,
-            "topic": row.topic,
-            "time_scope": row.time_scope,
-            "created_at": row.created_at,
-            "updated_at": row.updated_at,
-        }),
-    };
+    // The head block: the derived index's (`get_derived`).
+    let mut out = derived_head;
 
     if let Some(v) = observations_json {
         out["observations"] = v;
-    }
-    if let Some(v) = links_json {
-        out["links"] = v;
-    }
-    if let Some(v) = entry_links_json {
-        out["entry_links"] = v;
     }
     if let Some(derived) = derived_links {
         out["links"] = derived.links;
@@ -995,11 +788,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
-    use crate::librarian::catalog::links::{self, LinkRow};
     use crate::librarian::catalog::observations::{self, ObservationRow};
     use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
-    use std::sync::Arc;
 
     fn mk_ctx(cat: Catalog) -> ToolContext {
         TestToolContextBuilder::new(cat).build()
@@ -1010,126 +801,6 @@ mod tests {
             .with_title(id.to_uppercase())
             .with_updated_at(1)
             .build()
-    }
-
-    #[tokio::test]
-    async fn get_with_links_and_observations() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        artifact::upsert(&cat, &mk_row("b")).unwrap();
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: "a".into(),
-                dst_id: "b".into(),
-                rel: "implements".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        observations::insert(
-            &cat,
-            &ObservationRow {
-                id: None,
-                artifact_id: "a".into(),
-                text: "note".into(),
-                source: None,
-                created_at: 0,
-            },
-        )
-        .unwrap();
-
-        let ctx = mk_ctx(cat);
-        let v = call(
-            &ctx,
-            json!({"id": "a", "include_links": true, "include_observations": true}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(v["id"], "a");
-        assert_eq!(
-            v["links"]["outgoing"].as_array().unwrap().len(),
-            1,
-            "expected 1 outgoing link"
-        );
-        assert_eq!(
-            v["observations"].as_array().unwrap().len(),
-            1,
-            "expected 1 observation"
-        );
-        // Preview is null here because mk_ctx has no roots configured.
-        assert!(v["preview"].is_null());
-    }
-
-    #[tokio::test]
-    async fn get_missing_returns_null() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = mk_ctx(cat);
-        let err = call(&ctx, json!({"id": "nonexistent"}))
-            .await
-            .expect_err("unknown id must error, not return null");
-        assert!(
-            err.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-                .is_some(),
-            "unknown-id error must be recoverable (isError:false), not a fatal bail"
-        );
-        let msg = err.to_string();
-        assert!(
-            msg.contains("nonexistent"),
-            "error must name the id verbatim: {msg}"
-        );
-        assert!(
-            msg.contains("reindex"),
-            "error must point at the never-indexed recovery path: {msg}"
-        );
-        assert!(
-            msg.contains("move") && msg.contains("find"),
-            "error must point at the moved/re-keyed recovery path: {msg}"
-        );
-    }
-
-    /// `doc(get)` reads a supersession from the whole history: a note written after it does not
-    /// bring the artifact back to `unknown`, `stale` or `fresh`.
-    // mutation: pass only the newest event to the freshness rule.
-    #[tokio::test]
-    async fn get_reports_a_supersession_that_a_later_event_follows() {
-        use crate::librarian::catalog::events::{insert, TestEventRowBuilder};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        insert(
-            &cat,
-            &TestEventRowBuilder::new("a", "superseded_by")
-                .with_payload(json!({"target_artifact_id": "b"}).to_string())
-                .with_created_at(5)
-                .build(),
-        )
-        .unwrap();
-        insert(
-            &cat,
-            &TestEventRowBuilder::new("a", "note")
-                .with_payload(json!({"text": "later"}).to_string())
-                .with_created_at(7)
-                .build(),
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert_eq!(v["freshness"], json!("superseded"), "{v}");
-        assert_eq!(v["latest_event"]["kind"], json!("note"), "{v}");
-    }
-
-    #[tokio::test]
-    async fn get_existing_artifact_with_empty_body_is_distinguishable_from_unknown_id() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert!(
-            v.is_object(),
-            "an artifact that exists must return an object, never null — \
-             otherwise a fix that errors on both cases would still pass: {v}"
-        );
     }
 
     #[tokio::test]
@@ -1170,39 +841,35 @@ mod tests {
         assert!(res.is_err(), "inverted line range must error");
     }
 
-    use crate::librarian::workspace::Root;
     use std::fs;
     use tempfile::TempDir;
 
-    /// Helper: build a context with one root pointing at a tempdir.
-    /// Rewrites any pre-existing rows' `abs_path` from the placeholder
-    /// `/test/r/...` (set by `mk_row`) to point under the new tempdir,
-    /// so files written into `dir.path()` resolve correctly.
-    fn mk_ctx_with_root(cat: Catalog) -> (ToolContext, TempDir) {
-        let dir = tempfile::tempdir().unwrap();
-        // Forward-slash — see the note in context.rs's mk_ctx: the catalog's
-        // abs_path column is forward-slash by invariant.
-        let new_prefix = format!("{}/", crate::util::fs::to_forward_slash(dir.path()));
-        cat.conn
-            .execute(
-                "UPDATE artifact SET abs_path = REPLACE(abs_path, '/test/r/', ?1)",
-                rusqlite::params![new_prefix],
-            )
-            .unwrap();
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "r".into(),
-                path: dir.path().to_path_buf(),
-            })
-            .build();
-        (ctx, dir)
+    /// A temp project that is its own opted-in git repository, and a context that reads its
+    /// derived index. A file a test writes below `path()` is a document of the index (the working
+    /// tree is read), its key the file stem: `a.md` is `a`.
+    struct Checkout {
+        _tmp: TempDir,
+        root: std::path::PathBuf,
+    }
+
+    impl Checkout {
+        fn path(&self) -> &std::path::Path {
+            &self.root
+        }
+    }
+
+    fn checkout() -> (ToolContext, Checkout) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        (ctx, Checkout { _tmp: tmp, root })
     }
 
     #[tokio::test]
     async fn full_true_returns_body_within_cap() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\nShort body.\n",
@@ -1216,9 +883,7 @@ mod tests {
 
     #[tokio::test]
     async fn full_true_triggers_overflow_over_cap() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let mut body = String::from("---\nkind: spec\n---\n\n");
         body.push_str("# Top\n\n");
         body.push_str("## Section One\n\n");
@@ -1251,9 +916,7 @@ mod tests {
     /// test makes it deliberate without changing it.
     #[tokio::test]
     async fn full_true_over_cap_still_stubs_the_preview() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let mut body = String::from("---\nkind: spec\n---\n\n");
         body.push_str("# Top\n\n");
         body.push_str("## Section One\n\n");
@@ -1338,9 +1001,7 @@ mod tests {
 
     #[tokio::test]
     async fn heading_targeted_read_returns_single_section() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# Title\n\n## Alpha\n\nalpha body\n\n## Beta\n\nbeta body\n",
@@ -1357,9 +1018,7 @@ mod tests {
 
     #[tokio::test]
     async fn heading_missing_sets_meta_flag() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nx\n",
@@ -1385,9 +1044,7 @@ mod tests {
     /// assertion — that is what makes this test able to fail.
     #[tokio::test]
     async fn a_missing_heading_forwards_the_available_headings_hint() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## Alpha\n\nx\n\n## Beta\n\ny\n",
@@ -1421,9 +1078,7 @@ mod tests {
     /// ONCE, rather than per member, an observable property instead of an untested claim.
     #[tokio::test]
     async fn missing_plural_headings_forward_one_shared_hint() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## Alpha\n\nx\n\n## Beta\n\ny\n",
@@ -1461,9 +1116,7 @@ mod tests {
     /// success is noise in the envelope this whole work stream exists to shrink.
     #[tokio::test]
     async fn a_resolved_heading_carries_no_hint() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## Alpha\n\nx\n\n## Beta\n\ny\n",
@@ -1496,9 +1149,7 @@ mod tests {
     /// docs/issues/archive/2026-09-01-a-scoped-read-is-billed-the-full-heading-map.md
     #[tokio::test]
     async fn heading_miss_keeps_the_full_preview_not_the_stub() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n",
@@ -1527,9 +1178,7 @@ mod tests {
     /// docs/issues/archive/2026-08-27-artifact-get-reports-a-doubly-defined-heading-as-missing.md
     #[tokio::test]
     async fn duplicate_heading_reports_ambiguous_not_missing() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n\n## A\n\nsecond\n",
@@ -1577,9 +1226,7 @@ mod tests {
     /// under test computes — see the bug file's own "## Tests added" section.
     #[tokio::test]
     async fn heading_map_lines_are_file_relative_not_body_relative() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let fixture = "---\nkind: spec\n---\n\n# Title\n\n## Alpha\n\nalpha body\n";
         fs::write(dir.path().join("a.md"), fixture).unwrap();
 
@@ -1604,9 +1251,7 @@ mod tests {
     /// literal file lines, independently counted from the fixture text.
     #[tokio::test]
     async fn ambiguous_heading_occurrences_are_file_relative() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let fixture =
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n\n## A\n\nsecond\n";
         fs::write(dir.path().join("a.md"), fixture).unwrap();
@@ -1636,9 +1281,7 @@ mod tests {
     /// it names, and which a caller holding a body-relative number needs.
     #[tokio::test]
     async fn response_reports_frontmatter_line_count_for_offset_conversion() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let fixture = "---\nkind: spec\n---\n\n# T\n\nbody\n";
         fs::write(dir.path().join("a.md"), fixture).unwrap();
 
@@ -1651,9 +1294,7 @@ mod tests {
 
     #[tokio::test]
     async fn response_reports_zero_frontmatter_lines_when_there_is_no_frontmatter() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(dir.path().join("a.md"), "# T\n\nbody\n").unwrap();
 
         let v = call(&ctx, json!({"id": "a"})).await.unwrap();
@@ -1669,9 +1310,7 @@ mod tests {
     /// convert it. Not answered with silence.
     #[tokio::test]
     async fn a_line_outside_the_body_is_refused_naming_the_valid_span() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         // 10-line frontmatter block + 1 blank separator, then a 3-line body ("## Only", "", "body").
         let fixture =
             "---\nkind: spec\na: 1\nb: 2\nc: 3\nd: 4\ne: 5\nf: 6\ng: 7\n---\n\n## Only\n\nbody\n";
@@ -1719,9 +1358,7 @@ mod tests {
     /// docs/issues/archive/2026-09-24-residual-doc-get-line-range-frame-decision.md
     #[tokio::test]
     async fn a_heading_maps_line_fed_back_as_start_line_returns_that_heading() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let fixture =
             "---\nkind: spec\n---\n\n# Title\n\n## Alpha\n\nalpha body\n\n## Beta\n\nbeta body\n";
         fs::write(dir.path().join("a.md"), fixture).unwrap();
@@ -1760,9 +1397,7 @@ mod tests {
     /// `missing`, not `ambiguous`. Pairs with `heading_missing_sets_meta_flag` above.
     #[tokio::test]
     async fn absent_heading_still_reports_missing_not_ambiguous() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## A\n\nsecond\n",
@@ -1780,9 +1415,7 @@ mod tests {
     /// told the heading is ambiguous and still cannot read either section.
     #[tokio::test]
     async fn heading_with_occurrence_returns_the_named_match() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n\n## A\n\nsecond\n",
@@ -1805,9 +1438,7 @@ mod tests {
     /// `occurrence` — but it must still not file an ambiguous member under `missing`.
     #[tokio::test]
     async fn multi_heading_selector_separates_ambiguous_from_missing() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n\n## A\n\nsecond\n",
@@ -1846,9 +1477,7 @@ mod tests {
     /// identical to a correct guard.
     #[tokio::test]
     async fn headings_selector_stub_applies_when_all_members_resolve() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n",
@@ -1873,9 +1502,7 @@ mod tests {
     /// fail this one.
     #[tokio::test]
     async fn headings_selector_restores_preview_on_missing_member() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n",
@@ -1898,9 +1525,7 @@ mod tests {
     /// would pass the test above but fail this one.
     #[tokio::test]
     async fn headings_selector_restores_preview_on_ambiguous_member() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# T\n\n## A\n\nfirst\n\n## B\n\nb\n\n## A\n\nsecond\n",
@@ -1921,9 +1546,7 @@ mod tests {
 
     #[tokio::test]
     async fn line_slice_returns_requested_range() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         // `start_line`/`end_line` count FILE lines, the frame grep, link_scan and this tool's own
         // heading map use, so a number from any of them can be sent back as it is.
         // NOTE: no blank line between the closing `---` and the content, so the frontmatter
@@ -1955,11 +1578,7 @@ mod tests {
 
     #[tokio::test]
     async fn preview_present_by_default() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = mk_row("a");
-        row.kind = "spec".into();
-        artifact::upsert(&cat, &row).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# A\n\nHello world.\n",
@@ -1985,11 +1604,7 @@ mod tests {
     /// present.
     #[tokio::test]
     async fn preview_is_stubbed_when_a_body_selector_is_present() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = mk_row("a");
-        row.kind = "doc".into();
-        artifact::upsert(&cat, &row).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let mut md =
             String::from("# T\n\n## One\n\nalpha\n\n## Two\n\nbravo\n\n## Three\n\ncharlie\n");
         for i in 0..21 {
@@ -2030,11 +1645,7 @@ mod tests {
     /// backfill `total_headings` from the array it is about to discard.
     #[tokio::test]
     async fn stub_preview_backfills_total_headings_under_the_cap() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = mk_row("a");
-        row.kind = "doc".into();
-        artifact::upsert(&cat, &row).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         std::fs::write(
             dir.path().join("a.md"),
             "# T\n\n## One\n\nalpha\n\n## Two\n\nbravo\n\n## Three\n\ncharlie\n",
@@ -2061,11 +1672,7 @@ mod tests {
     /// entirely passes the test above — absence assertions are monotone under removal.
     #[tokio::test]
     async fn preview_headings_are_still_shipped_when_no_body_selector() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = mk_row("a");
-        row.kind = "doc".into();
-        artifact::upsert(&cat, &row).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         std::fs::write(
             dir.path().join("a.md"),
             "# T\n\n## One\n\nalpha\n\n## Two\n\nbravo\n\n## Three\n\ncharlie\n",
@@ -2081,37 +1688,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preview_null_when_file_missing() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, _dir) = mk_ctx_with_root(cat);
-        // Note: file was never written.
-
-        let v = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert!(v["preview"].is_null());
-        assert!(v["body_error"].as_str().is_some());
-    }
-
-    #[tokio::test]
-    async fn preview_null_when_repo_not_in_roots() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let ctx = mk_ctx(cat); // roots: vec![], row abs_path is /test/r/a.md (nonexistent)
-
-        let v = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert!(v["preview"].is_null());
-        // New model: file existence is the only criterion. The placeholder
-        // path /test/r/a.md doesn't exist on disk, so body_error is set.
-        assert!(v["body_error"].as_str().is_some());
-    }
-
-    #[tokio::test]
     async fn end_to_end_plan_across_all_modes() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = mk_row("pl");
-        row.kind = "plan".into();
-        artifact::upsert(&cat, &row).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("pl.md"),
             "---\nkind: plan\n---\n\n\
@@ -2155,27 +1733,36 @@ mod tests {
 
     #[tokio::test]
     async fn memory_kind_does_not_deadlock_on_preview() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let mut row = mk_row("m");
-        row.kind = "memory".into();
-        artifact::upsert(&cat, &row).unwrap();
-        observations::insert(
-            &cat,
-            &ObservationRow {
-                id: None,
-                artifact_id: "m".into(),
-                text: "test observation".into(),
-                source: None,
-                created_at: 100,
-            },
-        )
-        .unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         std::fs::write(
             dir.path().join("m.md"),
             "---\nkind: memory\n---\n\nMemory body.\n",
         )
         .unwrap();
+        // The observation belongs to the old row of the document, read by its old id.
+        let id = crate::librarian::tools::testfixture::id_at(dir.path(), "m.md");
+        {
+            let cat = ctx.catalog.lock();
+            artifact::upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&id)
+                    .with_abs_path(dir.path().join("m.md"))
+                    .with_kind("memory")
+                    .build(),
+            )
+            .unwrap();
+            observations::insert(
+                &cat,
+                &ObservationRow {
+                    id: None,
+                    artifact_id: id.clone(),
+                    text: "test observation".into(),
+                    source: None,
+                    created_at: 100,
+                },
+            )
+            .unwrap();
+        }
 
         // This call would deadlock if `call` holds the catalog lock across
         // `preview::extract` on a memory-kind artifact.
@@ -2205,9 +1792,7 @@ mod tests {
         // the `###` so it no longer contains "slug", or query an exact heading, and the two
         // coincide — the assertion is then satisfied by echoing the request and proves
         // nothing.
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# Title\n\n### One slug, two spellings\n\nbody\n\n## Index\n\nindex body\n",
@@ -2228,9 +1813,7 @@ mod tests {
 
     #[tokio::test]
     async fn body_meta_line_count_reflects_returned_body_for_heading() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# Title\n\n## Alpha\n\nline1\nline2\n\n## Beta\n\nbeta1\nbeta2\nbeta3\n",
@@ -2256,9 +1839,7 @@ mod tests {
 
     #[tokio::test]
     async fn multi_heading_selector_finds_all_sections() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n# Title\n\n## Alpha\n\nalpha body\n\n## Beta\n\nbeta body\n\n## Gamma\n\ngamma body\n",
@@ -2285,9 +1866,7 @@ mod tests {
         // A normally-created file has a blank separator line between the frontmatter's closing
         // `---` and the body content. It is not part of the body, so the first body line is the
         // line AFTER it, and a range that starts there must return "L1", not an empty string.
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         let fixture = "---\nkind: spec\n---\n\nL1\nL2\nL3\nL4\nL5\n";
         fs::write(dir.path().join("a.md"), fixture).unwrap();
 
@@ -2310,9 +1889,7 @@ mod tests {
         // "## SI-23 — <long descriptive title>". Callers naturally address a
         // section by its short id; that must fuzzy-match like read_file/
         // edit_markdown, not require the full heading text verbatim.
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let (ctx, dir) = mk_ctx_with_root(cat);
+        let (ctx, dir) = checkout();
         fs::write(
             dir.path().join("a.md"),
             "---\nkind: spec\n---\n\n## SI-23 — Even the per-cell count is isolation\n\nbody23\n\n## SI-2 — Weight semantics\n\nbody2\n",
@@ -2330,132 +1907,60 @@ mod tests {
 
     #[tokio::test]
     async fn artifact_get_includes_freshness_unknown_by_default() {
-        use crate::librarian::catalog::events;
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let ctx = mk_ctx(cat);
+        let (ctx, dir) = checkout();
+        fs::write(dir.path().join("a.md"), "---\nkind: spec\n---\n\nBody.\n").unwrap();
         let res = call(&ctx, json!({"id": "a"})).await.unwrap();
         assert_eq!(res["freshness"], "unknown");
         assert!(res["latest_event"].is_null());
-        let _ = events::latest_for_artifact; // keep import used
     }
 
-    #[tokio::test]
-    async fn artifact_get_freshness_after_reviewed_event() {
-        use crate::librarian::catalog::events;
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        // Seed a reviewed event directly.
-        events::insert(
-            &cat,
-            &events::EventRow {
-                id: "ev1".into(),
-                artifact_id: "a".into(),
-                kind: "reviewed".into(),
-                payload: "{}".into(),
-                anchor_commit: None,
-                head_commit: None,
-                author: None,
-                created_at: 1,
-            },
+    /// A document whose one event section is a `reviewed` event at `at_ms` that names `head` as its
+    /// head commit.
+    fn reviewed_doc(head: &str, at_ms: i64) -> String {
+        use crate::librarian::catalog::event_text::{render_event_section, EventText};
+        let event = EventText {
+            id: "ev1".to_owned(),
+            kind: "reviewed".to_owned(),
+            created_at_ms: at_ms,
+            author: None,
+            anchor_commit: None,
+            head_commit: Some(head.to_owned()),
+            parent: None,
+            resolves: None,
+            source: None,
+            mutates: Vec::new(),
+            payload: json!({}),
+        };
+        format!(
+            "---\nkind: spec\n---\n\n# A\n\n## Events\n\n{}",
+            render_event_section(&event)
+        )
+    }
+
+    /// The old catalog's `commits` of the checkout at `root`: `c_old` at topo order 0 and `c_head`
+    /// at `head_order`.
+    fn seed_commits(ctx: &ToolContext, root: &std::path::Path, head_order: i64) {
+        use crate::librarian::catalog::commits::{self, CommitRow};
+        let gr = crate::util::fs::RepoPath::from(root).into_string();
+        let row = |hash: &str, at: i64, order: i64| CommitRow {
+            hash: hash.into(),
+            git_root: gr.clone(),
+            authored_at: Some(at),
+            subject: None,
+            topo_order: Some(order),
+        };
+        commits::upsert_many(
+            &ctx.catalog.lock(),
+            &[row("c_old", 1, 0), row("c_head", 2, head_order)],
         )
         .unwrap();
-        let ctx = mk_ctx(cat);
-        let res = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert_eq!(res["freshness"], "fresh");
-        assert_eq!(res["latest_event"]["kind"], "reviewed");
-    }
-
-    #[tokio::test]
-    async fn get_includes_augmentation_when_present() {
-        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("aug-art")).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: "aug-art".to_string(),
-                prompt: "Keep updated".to_string(),
-                params: r#"{"format":"table"}"#.to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(&ctx, json!({"id": "aug-art"})).await.unwrap();
-        let aug = &result["augmentation"];
-        assert_eq!(aug["prompt"], "Keep updated");
-        for gone in [
-            "params",
-            "refresh_count",
-            "last_refreshed_at",
-            "refreshed_at_commit",
-        ] {
-            assert!(aug.get(gone).is_none(), "{gone} is not in the block: {aug}");
-        }
-    }
-
-    /// Helper: context with a real current_project so provenance HEAD resolution works.
-    fn mk_ctx_with_project(cat: Catalog, git_root: std::path::PathBuf) -> ToolContext {
-        use crate::librarian::current_project::CurrentProject;
-        TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(CurrentProject {
-                abs_path: git_root.clone(),
-                git_root,
-                main_root: None,
-                umbrella: None,
-            }))
-            .build()
     }
 
     #[tokio::test]
     async fn artifact_get_includes_provenance_keys() {
-        use crate::librarian::catalog::commits::{self, CommitRow};
-        use crate::librarian::catalog::events;
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let root = std::path::PathBuf::from("/test/repo");
-        let gr = crate::util::fs::RepoPath::from(&root).into_string();
-        commits::upsert_many(
-            &cat,
-            &[
-                CommitRow {
-                    hash: "c_old".into(),
-                    git_root: gr.clone(),
-                    authored_at: Some(1),
-                    subject: None,
-                    topo_order: Some(0),
-                },
-                CommitRow {
-                    hash: "c_head".into(),
-                    git_root: gr.clone(),
-                    authored_at: Some(2),
-                    subject: None,
-                    topo_order: Some(5),
-                },
-            ],
-        )
-        .unwrap();
-        events::insert(
-            &cat,
-            &events::EventRow {
-                id: "ev1".into(),
-                artifact_id: "a".into(),
-                kind: "reviewed".into(),
-                payload: "{}".into(),
-                anchor_commit: None,
-                head_commit: Some("c_old".into()),
-                author: None,
-                created_at: 100,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx_with_project(cat, root);
+        let (ctx, dir) = checkout();
+        fs::write(dir.path().join("a.md"), reviewed_doc("c_old", 100)).unwrap();
+        seed_commits(&ctx, dir.path(), 5);
         let res = call(&ctx, json!({"id": "a"})).await.unwrap();
         assert_eq!(res["provenance"]["refreshed_at_commit"], "c_old");
         assert_eq!(res["provenance"]["head_commit"], "c_head");
@@ -2464,49 +1969,15 @@ mod tests {
 
     #[tokio::test]
     async fn artifact_get_stale_when_commits_behind_horizon() {
-        use crate::librarian::catalog::commits::{self, CommitRow};
-        use crate::librarian::catalog::events;
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap(); // file_mtime = 0
-        let root = std::path::PathBuf::from("/test/repo");
-        let gr = crate::util::fs::RepoPath::from(&root).into_string();
-        commits::upsert_many(
-            &cat,
-            &[
-                CommitRow {
-                    hash: "c_old".into(),
-                    git_root: gr.clone(),
-                    authored_at: Some(1),
-                    subject: None,
-                    topo_order: Some(0),
-                },
-                CommitRow {
-                    hash: "c_head".into(),
-                    git_root: gr.clone(),
-                    authored_at: Some(2),
-                    subject: None,
-                    topo_order: Some(100),
-                },
-            ],
+        let (ctx, dir) = checkout();
+        // The review is dated after the file's own time, so freshness reaches the commit-distance
+        // check (distance 100 > horizon 50 => stale).
+        fs::write(
+            dir.path().join("a.md"),
+            reviewed_doc("c_old", 4_000_000_000_000),
         )
         .unwrap();
-        // Reviewed event at c_old, created_at 100 > file_mtime 0, so freshness reaches
-        // the commit-distance check (distance 100 > horizon 50 => stale).
-        events::insert(
-            &cat,
-            &events::EventRow {
-                id: "ev1".into(),
-                artifact_id: "a".into(),
-                kind: "reviewed".into(),
-                payload: "{}".into(),
-                anchor_commit: None,
-                head_commit: Some("c_old".into()),
-                author: None,
-                created_at: 100,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx_with_project(cat, root);
+        seed_commits(&ctx, dir.path(), 100);
         let res = call(&ctx, json!({"id": "a"})).await.unwrap();
         assert_eq!(res["provenance"]["commits_behind_head"].as_i64(), Some(100));
         assert_eq!(res["freshness"], "stale");
@@ -2515,24 +1986,35 @@ mod tests {
     #[tokio::test]
     async fn get_includes_entry_collection_in_augmentation() {
         use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: "a".into(),
-                prompt: "p".into(),
-                params: "{\"rows\":[]}".into(),
-                created_at: "0".into(),
-                updated_at: "0".into(),
-                params_schema: None,
-                append_mode: true,
-                history_cap: Some(10),
-                entry_collection: Some("rows".into()),
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
+        let (ctx, dir) = checkout();
+        fs::write(dir.path().join("a.md"), "---\nkind: spec\n---\n\nBody.\n").unwrap();
+        // The document has no sidecar shape, so the old row's shape serves.
+        let id = crate::librarian::tools::testfixture::id_at(dir.path(), "a.md");
+        {
+            let cat = ctx.catalog.lock();
+            artifact::upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&id)
+                    .with_abs_path(dir.path().join("a.md"))
+                    .build(),
+            )
+            .unwrap();
+            augmentation::upsert(
+                &cat,
+                &AugmentationRow {
+                    artifact_id: id.clone(),
+                    prompt: "p".into(),
+                    params: "{\"rows\":[]}".into(),
+                    created_at: "0".into(),
+                    updated_at: "0".into(),
+                    params_schema: None,
+                    append_mode: true,
+                    history_cap: Some(10),
+                    entry_collection: Some("rows".into()),
+                },
+            )
+            .unwrap();
+        }
         let res = call(&ctx, json!({"id": "a"})).await.unwrap();
         assert_eq!(res["augmentation"]["entry_collection"], "rows");
         assert_eq!(res["augmentation"]["append_mode"], true);
@@ -2541,201 +2023,24 @@ mod tests {
 
     #[tokio::test]
     async fn get_omits_augmentation_when_absent() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("plain-art")).unwrap();
-        let ctx = mk_ctx(cat);
+        let (ctx, dir) = checkout();
+        fs::write(
+            dir.path().join("plain-art.md"),
+            "---\nkind: spec\n---\n\nBody.\n",
+        )
+        .unwrap();
         let result = call(&ctx, json!({"id": "plain-art"})).await.unwrap();
         assert!(result["augmentation"].is_null());
     }
 
     #[tokio::test]
-    async fn include_links_direction_out_hides_incoming() {
-        use crate::librarian::catalog::links as lcat;
-        let cat = Catalog::open_in_memory().unwrap();
-        let base = mk_row("center");
-        let src = mk_row("other");
-        artifact::upsert(&cat, &base).unwrap();
-        artifact::upsert(&cat, &src).unwrap();
-        lcat::insert(
-            &cat,
-            &lcat::LinkRow {
-                src_id: "center".into(),
-                dst_id: "other".into(),
-                rel: "implements".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        lcat::insert(
-            &cat,
-            &lcat::LinkRow {
-                src_id: "other".into(),
-                dst_id: "center".into(),
-                rel: "supersedes".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(
-            &ctx,
-            json!({"id": "center", "include_links": true, "links_direction": "out"}),
-        )
-        .await
-        .unwrap();
-        let outgoing = result["links"]["outgoing"].as_array().unwrap();
-        let incoming = result["links"]["incoming"].as_array().unwrap();
-        assert_eq!(outgoing.len(), 1);
-        assert_eq!(incoming.len(), 0);
-    }
-
-    #[tokio::test]
-    async fn include_links_rel_filters_by_rel_type() {
-        use crate::librarian::catalog::links as lcat;
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        artifact::upsert(&cat, &mk_row("b")).unwrap();
-        artifact::upsert(&cat, &mk_row("c")).unwrap();
-        lcat::insert(
-            &cat,
-            &lcat::LinkRow {
-                src_id: "a".into(),
-                dst_id: "b".into(),
-                rel: "implements".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        lcat::insert(
-            &cat,
-            &lcat::LinkRow {
-                src_id: "a".into(),
-                dst_id: "c".into(),
-                rel: "supersedes".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let result = call(
-            &ctx,
-            json!({"id": "a", "include_links": true, "links_rel": "implements"}),
-        )
-        .await
-        .unwrap();
-        let outgoing = result["links"]["outgoing"].as_array().unwrap();
-        assert_eq!(outgoing.len(), 1);
-        assert_eq!(outgoing[0]["rel"], "implements");
-    }
-    #[tokio::test]
-    async fn include_links_surfaces_entry_cite_edges() {
-        use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        cat.conn
-            .execute("UPDATE artifact SET slug='tracker-a' WHERE id='a'", [])
-            .unwrap();
-        entry_cite::insert_with(
-            &cat.conn,
-            &EntryCiteRow {
-                src_slug: "tracker-a".into(),
-                src_local: "W-1".into(),
-                dst_ref: "some-target".into(),
-                rel: "cites".into(),
-                origin: "write".into(),
-                created_at: 1,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"id": "a", "include_links": true}))
-            .await
-            .unwrap();
-        assert_eq!(v["entry_links"]["outgoing"].as_array().unwrap().len(), 1);
-        assert_eq!(v["entry_links"]["outgoing"][0]["dst_ref"], "some-target");
-    }
-
-    #[tokio::test]
-    async fn include_links_surfaces_entry_cite_incoming_via_like() {
-        use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        artifact::upsert(&cat, &mk_row("b")).unwrap();
-        cat.conn
-            .execute("UPDATE artifact SET slug='tracker-a' WHERE id='a'", [])
-            .unwrap();
-        cat.conn
-            .execute("UPDATE artifact SET slug='tracker-b' WHERE id='b'", [])
-            .unwrap();
-        entry_cite::insert_with(
-            &cat.conn,
-            &EntryCiteRow {
-                src_slug: "tracker-b".into(),
-                src_local: "W-1".into(),
-                dst_ref: "tracker-a:F-3".into(),
-                rel: "cites".into(),
-                origin: "write".into(),
-                created_at: 1,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"id": "a", "include_links": true}))
-            .await
-            .unwrap();
-        assert_eq!(v["entry_links"]["incoming"].as_array().unwrap().len(), 1);
-        assert_eq!(v["entry_links"]["incoming"][0]["src"], "tracker-b:W-1");
-    }
-
-    #[tokio::test]
-    async fn include_links_surfaces_incoming_for_slugless_target() {
-        use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("src")).unwrap();
-        artifact::upsert(&cat, &mk_row("tgt")).unwrap();
-        cat.conn
-            .execute("UPDATE artifact SET slug='src-tracker' WHERE id='src'", [])
-            .unwrap();
-        // 'tgt' is deliberately left slug-less.
-        entry_cite::insert_with(
-            &cat.conn,
-            &EntryCiteRow {
-                src_slug: "src-tracker".into(),
-                src_local: "F-1".into(),
-                dst_ref: "tgt".into(),
-                rel: "cites".into(),
-                origin: "write".into(),
-                created_at: 1,
-            },
-        )
-        .unwrap();
-        let ctx = mk_ctx(cat);
-        let v = call(&ctx, json!({"id": "tgt", "include_links": true}))
-            .await
-            .unwrap();
-        assert_eq!(v["entry_links"]["incoming"].as_array().unwrap().len(), 1);
-        assert_eq!(v["entry_links"]["incoming"][0]["src"], "src-tracker:F-1");
-    }
-
-    #[tokio::test]
-    async fn invalid_links_direction_errors() {
-        use crate::librarian::catalog::Catalog;
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("x")).unwrap();
-        let ctx = mk_ctx(cat);
-        let err = call(
-            &ctx,
-            json!({"id": "x", "include_links": true, "links_direction": "sideways"}),
-        )
-        .await;
-        assert!(err.is_err());
-    }
-
-    #[tokio::test]
     async fn entry_filter_on_a_document_with_no_entry_table_is_refused() {
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("plain")).unwrap();
-        let ctx = mk_ctx(cat);
+        let (ctx, dir) = checkout();
+        fs::write(
+            dir.path().join("plain.md"),
+            "---\nkind: spec\n---\n\nBody.\n",
+        )
+        .unwrap();
         let err = call(
             &ctx,
             json!({

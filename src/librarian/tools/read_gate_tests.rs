@@ -394,6 +394,67 @@ fn a_context_without_derived_reads_is_not_refused() {
         .is_none());
 }
 
+/// A context that does not read derived (`Absent`) is refused by the point readers (`get`, `graph`,
+/// `state_at`, `event_list`, `workspace_state_at`), in one recoverable line that names no path;
+/// none of them reads the old catalog (its row of `docs/plan.md` holds a title only the old
+/// catalog has, and the answer would carry it). The verbs are called directly, so the refusal is
+/// the verb's own and not the door's.
+/// Mutation: make a verb's `with_subject` / `subject` give an old-catalog answer back on `Ok(None)`.
+#[tokio::test]
+async fn a_context_that_does_not_read_derived_refuses_a_point_read() {
+    let (_tmp, root, _ctx, id) = not_opted_in();
+    let cat = Catalog::open_in_memory().unwrap();
+    artifact::upsert(
+        &cat,
+        &super::find_derived::find_derived_tests::old_row(&root, "docs/plan.md", OLD_ONLY),
+    )
+    .unwrap();
+    let absent = TestToolContextBuilder::new(cat)
+        .with_current_project(Arc::new(plain(&root)))
+        .build();
+    assert!(derived_checkout_for_read(&absent).unwrap().is_none());
+    let calls: Vec<(&str, anyhow::Result<Value>)> = vec![
+        ("get", super::get::call(&absent, json!({"id": id})).await),
+        (
+            "graph",
+            super::graph::call(&absent, json!({"id": id, "depth": 1})).await,
+        ),
+        (
+            "state_at",
+            super::state_at::call(
+                &absent,
+                json!({"artifact_id": id, "timestamp": 9_999_999_999_999i64}),
+            )
+            .await,
+        ),
+        (
+            "event_list",
+            super::timeline::call(&absent, json!({"artifact_id": id})).await,
+        ),
+        (
+            "workspace_state_at",
+            super::workspace_state_at::call(&absent, json!({"timestamp": 9_999_999_999_999i64}))
+                .await,
+        ),
+    ];
+    for (verb, got) in calls {
+        let text = match got {
+            Ok(answer) => panic!("{verb} answered a context that does not read derived: {answer}"),
+            Err(e) => message(e, verb),
+        };
+        assert!(
+            text.contains("does not read the derived index"),
+            "{verb}: {text}"
+        );
+        assert!(!text.contains('\n'), "{verb}: one line: {text}");
+        assert!(
+            !text.contains(root.to_str().unwrap()),
+            "{verb}: no absolute path: {text}"
+        );
+        assert!(!text.contains(OLD_ONLY), "{verb}: {text}");
+    }
+}
+
 /// The table of read verbs against what the code exposes, as `write_guard_tests.rs` pins the
 /// writers: every action of `doc` that `librarian_call_is_write` calls a read, and every action of
 /// `librarian`, is gated here or excluded with a reason, and nothing else is. A read verb added to

@@ -1,17 +1,14 @@
 //! `doc(action="get")` on a lifecycle collection readme: the response gains the collection's
 //! entry table, and with `entry_filter` the matching rows as flat JSON (see `get_table`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use super::testfixture::repo_with_worktree;
-use super::{TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
-use crate::librarian::catalog::Catalog;
-use crate::librarian::current_project::CurrentProject;
-use crate::librarian::workspace::Root;
+use super::testfixture::{derived_ctx, id_at, plain};
+use super::ToolContext;
+use crate::librarian::derived::testkit::opted_in;
 
 const README: &str = "docs/boxes/d/d/readme.md";
 const HEADER: &str = "| Entry | Kind | Status | Created | Closed | Archived |";
@@ -37,36 +34,31 @@ fn write(root: &Path, rel: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// A context that reads the derived index of the checkout at `root`.
 fn mk_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .build()
+    derived_ctx(plain(root), &[])
 }
 
-/// A temp project holding `files`.
-fn project(files: &[(&str, &str)]) -> TempDir {
-    let tmp = TempDir::new().unwrap();
-    for (rel, text) in files {
-        write(tmp.path(), rel, text);
+/// A temp project that is its own opted-in git repository holding `files`; `path` is its root.
+struct Project {
+    _tmp: TempDir,
+    root: PathBuf,
+}
+
+impl Project {
+    fn path(&self) -> &Path {
+        &self.root
     }
-    tmp
 }
 
-/// Give the file at `rel` under `root` a catalog row, as a reindex would. Returns its id.
-fn seed(ctx: &ToolContext, root: &Path, rel: &str, kind: &str) -> String {
-    let abs = root.join(rel);
-    let id = crate::librarian::ids::artifact_id_from_abs(&abs);
-    let row = TestArtifactRowBuilder::new(&id)
-        .with_abs_path(abs)
-        .with_kind(kind)
-        .with_status("active")
-        .with_title("Decisions")
-        .build();
-    artifact::upsert(&ctx.catalog.lock(), &row).unwrap();
-    id
+fn project(files: &[(&str, &str)]) -> Project {
+    let (tmp, root) = opted_in(files);
+    Project { _tmp: tmp, root }
+}
+
+/// The id of the file at `rel` under `root`, which a hex `id` names over the derived index.
+fn seed(_ctx: &ToolContext, root: &Path, rel: &str, _kind: &str) -> String {
+    id_at(root, rel)
 }
 
 async fn get(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {
@@ -74,7 +66,7 @@ async fn get(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {
 }
 
 /// The ledger with two live entries: `2026-11-02-b` open in `ui`, `2026-11-01-a` done in `db`.
-fn two_entry_project() -> TempDir {
+fn two_entry_project() -> Project {
     project(&[
         (README, LEDGER),
         (
@@ -117,7 +109,11 @@ async fn a_readme_id_returns_the_table() {
             "| [[2026-11-01-a]] A | decision | done | 2026-11-01 | 2026-11-03 |  |",
         ]
     );
-    assert_eq!(out["id"], json!(id), "the rest of the response is today's");
+    assert_eq!(
+        out["title"],
+        json!("Decisions"),
+        "the rest of the response is today's"
+    );
 }
 
 #[tokio::test]
@@ -504,29 +500,21 @@ async fn an_ended_collections_readme_gives_a_table() {
 /// `2026-11-01-main` only in the main checkout.
 #[tokio::test]
 async fn the_table_is_built_from_the_sessions_checkout() {
-    let (_tmp, main, worktree) = repo_with_worktree();
-    write(&main, README, LEDGER);
+    let (_tmp, main, worktree, project) =
+        crate::librarian::derived::testkit::linked_worktree(&[(README, LEDGER)]);
     write(
         &main,
         "docs/boxes/d/d/2026-11-01-main.md",
         &entry("Main", "open", "2026-11-01", ""),
     );
-    write(&worktree, README, LEDGER);
     write(
         &worktree,
         "docs/boxes/d/d/2026-11-02-wt.md",
         &entry("Wt", "open", "2026-11-02", ""),
     );
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_current_project(std::sync::Arc::new(CurrentProject {
-            abs_path: worktree.clone(),
-            git_root: worktree.clone(),
-            main_root: Some(main.clone()),
-            umbrella: None,
-        }))
-        .build();
-    // The row is the main checkout's, as a reindex there would make it. `main` is no managed
-    // root of this session: only its `main_root` gives the row a repo-relative path.
+    let ctx = derived_ctx(project, &[]);
+    // The id is the main checkout's, as a reindex there would make it: the session reads the
+    // readme of its own checkout.
     let id = seed(&ctx, &main, README, "collection");
 
     let out = get(&ctx, json!({"id": id})).await.unwrap();
@@ -534,38 +522,6 @@ async fn the_table_is_built_from_the_sessions_checkout() {
     let t = table(&out);
     assert!(t.contains("[[2026-11-02-wt]] Wt"), "{t}");
     assert!(!t.contains("2026-11-01-main"), "{t}");
-}
-/// A main-checkout session reading the readme row of a collection in a NESTED worktree checkout
-/// (`<main>/.worktrees/x/docs/boxes/...`) gets that worktree's table: the first managed root
-/// (main) gives `.worktrees/x/docs/boxes/...`, which places as nothing, so the root is narrowed
-/// to the worktree that holds the file.
-#[tokio::test]
-async fn a_main_session_gets_the_table_of_a_readme_in_a_nested_worktree() {
-    let (_tmp, main, worktree) = repo_with_worktree();
-    write(&worktree, README, LEDGER);
-    write(
-        &worktree,
-        "docs/boxes/d/d/2026-11-02-wt.md",
-        &entry("Wt", "open", "2026-11-02", ""),
-    );
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: main.clone(),
-        })
-        .with_current_project(std::sync::Arc::new(CurrentProject {
-            abs_path: main.clone(),
-            git_root: main.clone(),
-            main_root: None,
-            umbrella: None,
-        }))
-        .build();
-    let id = seed(&ctx, &worktree, README, "collection");
-
-    let out = get(&ctx, json!({"id": id})).await.unwrap();
-
-    let t = table(&out);
-    assert!(t.contains("[[2026-11-02-wt]] Wt"), "{t}");
 }
 
 /// A readme whose schema fails gives the loader's readable problems, never a table.
@@ -598,63 +554,6 @@ async fn a_broken_collection_returns_readable_problems_not_a_table() {
     assert!(out.get("table").is_none(), "{out}");
     assert!(out.to_string().contains("What we decided."), "{out}");
 }
-/// A readme the session's checkout does not hold (a collection made on main after the worktree
-/// branched, or a row whose file is gone) gives no table. The refusal names the checkout and the
-/// call that still reads the catalogued file, and that call works.
-#[tokio::test]
-async fn a_readme_missing_from_the_sessions_checkout_names_full_true() {
-    let (_tmp, main, worktree) = repo_with_worktree();
-    write(&main, README, LEDGER);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: main.clone(),
-        })
-        .with_current_project(std::sync::Arc::new(CurrentProject {
-            abs_path: worktree.clone(),
-            git_root: worktree.clone(),
-            main_root: Some(main.clone()),
-            umbrella: None,
-        }))
-        .build();
-    let id = seed(&ctx, &main, README, "collection");
-
-    let text = format!("{:#}", get(&ctx, json!({"id": id})).await.unwrap_err());
-    assert!(
-        text.contains("has no readme in this session's checkout"),
-        "{text}"
-    );
-    assert!(text.contains("pass full=true"), "{text}");
-    assert_one_remedy(&text);
-
-    let out = get(&ctx, json!({"id": id, "full": true})).await.unwrap();
-    assert!(out.get("table").is_none(), "{out}");
-    assert!(
-        out.to_string().contains("What we decided."),
-        "main's prose: {out}"
-    );
-}
-
-/// A stale row: the readme was deleted by hand. The same refusal, and `full=true` still answers
-/// with today's `body_error`.
-#[tokio::test]
-async fn a_readme_gone_from_disk_names_full_true() {
-    let tmp = two_entry_project();
-    let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), README, "collection");
-    std::fs::remove_file(tmp.path().join(README)).unwrap();
-
-    let text = format!("{:#}", get(&ctx, json!({"id": id})).await.unwrap_err());
-    assert!(
-        text.contains("has no readme in this session's checkout"),
-        "{text}"
-    );
-    assert_one_remedy(&text);
-
-    let out = get(&ctx, json!({"id": id, "full": true})).await.unwrap();
-    assert!(out["body_error"].is_string(), "{out}");
-}
-
 /// An entry file with the bytes `\xff\xfe` (not UTF-8), written below `root`.
 fn write_non_utf8(root: &Path, rel: &str) {
     let path = root.join(rel);
@@ -823,33 +722,6 @@ async fn entry_filter_with_a_heading_gives_the_section_and_the_entries() {
             .collect();
         assert_eq!(keys, [&json!("2026-11-02-b")], "{selector}");
     }
-}
-
-/// A readme no managed root holds cannot be given a repo-relative path, so its collection
-/// cannot be loaded: that is refused, never answered with prose in silence. An entry outside
-/// every root keeps today's `get`.
-#[tokio::test]
-async fn a_readme_below_no_managed_root_is_refused_and_an_entry_is_not() {
-    let elsewhere = two_entry_project();
-    let home = TempDir::new().unwrap();
-    let ctx = mk_ctx(home.path());
-    let readme_id = seed(&ctx, elsewhere.path(), README, "collection");
-    let entry_id = seed(
-        &ctx,
-        elsewhere.path(),
-        "docs/boxes/d/d/2026-11-02-b.md",
-        "entry",
-    );
-
-    let text = format!(
-        "{:#}",
-        get(&ctx, json!({"id": readme_id})).await.unwrap_err()
-    );
-    assert!(text.contains("no managed root"), "{text}");
-    assert_one_remedy(&text);
-
-    let out = get(&ctx, json!({"id": entry_id})).await.unwrap();
-    assert!(out.get("table").is_none(), "{out}");
 }
 
 #[tokio::test]

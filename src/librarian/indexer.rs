@@ -7068,8 +7068,7 @@ kind = "memory"
     /// key refused with "does not name one document", although only one of the two files exists.
     #[test]
     fn a_kept_vanished_row_is_stamped_missing_and_gives_up_the_key_of_the_moved_file() {
-        use crate::librarian::catalog::cite_text::{document_id_of, KeyUse};
-        use crate::librarian::identity::grammar::parse_target;
+        use crate::librarian::catalog::cite_text::chosen_rows_under;
         let (tmp, cat, old_id) = one_spec_catalog();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
@@ -7104,10 +7103,16 @@ kind = "memory"
             None,
             "the row of the file that exists is not"
         );
+        // The catalog's view of the repository holds one row for the key `a`: the file that exists.
+        let held = chosen_rows_under(&cat.conn, root).unwrap();
         assert_eq!(
-            document_id_of(&cat.conn, root, None, &parse_target("a"), KeyUse::Read).unwrap(),
-            new_id,
+            held.get("other/docs/specs/a.md"),
+            Some(&new_id),
             "the key names the document that exists"
+        );
+        assert!(
+            !held.values().any(|id| *id == old_id),
+            "the stamped row is gone from the view: {held:?}"
         );
     }
 

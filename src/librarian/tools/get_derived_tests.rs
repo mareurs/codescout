@@ -6,21 +6,16 @@
 
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::Arc;
 
 use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::events::{self, TestEventRowBuilder};
 use crate::librarian::catalog::links::{self, LinkRow};
 use crate::librarian::catalog::observations::{self, ObservationRow};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::tools::artifact::Artifact;
 use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
-use crate::librarian::tools::{
-    derived_checkout, LibrarianRecoverableError, TestToolContextBuilder, Tool, ToolContext,
-};
-use crate::librarian::workspace::Root;
+use crate::librarian::tools::{LibrarianRecoverableError, Tool, ToolContext};
 
 /// A document with every frontmatter field the head block shows.
 const PLAN: &str =
@@ -736,11 +731,11 @@ async fn a_hex_id_copied_from_a_derived_find_is_got() {
     assert!(v.get("id_note").is_none(), "no key, no note: {v}");
 }
 
-/// An id from `scope=umbrella|all` (a row of another repository) is refused by a context that reads
-/// the derived index, and served from the old catalog by a context without the derived read.
+/// An id from `scope=umbrella|all` (a row of another repository) is refused: it is not in this
+/// checkout's derived index.
 /// Mutation: return the old catalog for the outside row in `read_by_hex`.
 #[tokio::test]
-async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read_and_served_by_an_absent_one() {
+async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
     const FAR: &str = "fedcba9876543210";
     let (tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let elsewhere = std::fs::canonicalize(tmp.path())
@@ -749,27 +744,8 @@ async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read_and_served_
     std::fs::create_dir_all(elsewhere.join("docs")).unwrap();
     std::fs::write(elsewhere.join("docs/far.md"), "# Far\n\nfar body\n").unwrap();
     let row = old_row(FAR, &elsewhere, "docs/far.md", "Far");
-    let ctx_with = |derived: bool| {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &row).unwrap();
-        let builder = TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "o".into(),
-                path: elsewhere.clone(),
-            })
-            .with_current_project(Arc::new(plain(&root)));
-        if derived {
-            builder.with_derived_reads().build()
-        } else {
-            builder.build()
-        }
-    };
+    let derived = derived_ctx(plain(&root), std::slice::from_ref(&row));
 
-    let derived = ctx_with(true);
-    assert!(
-        derived_checkout(&derived).unwrap().is_some(),
-        "precondition"
-    );
     let err = get(&derived, json!({"id": FAR}))
         .await
         .expect_err("a row of another repository is not in this checkout's index");
@@ -780,10 +756,6 @@ async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read_and_served_
             &crate::librarian::tools::doc_ref::hex_not_held_where_instead()
         )
     );
-    let v = got(&ctx_with(false), json!({"id": FAR})).await;
-    assert_eq!((&v["id"], &v["title"]), (&json!(FAR), &json!("Far")));
-    assert!(v.get("key").is_none(), "the old path invents no key: {v}");
-    assert!(v["preview"].is_object(), "the body was read: {v}");
 }
 
 /// E4b2-R5: `latest_event` and the freshness inputs (the newest `reviewed` event's time, and its
@@ -1034,7 +1006,7 @@ async fn get_links_on_the_derived_path_come_from_the_index() {
 }
 
 /// E4d-R6: the derived `links` carry a `links_note` that names what the index does not hold until
-/// the cutover writes it into files; the old path's answer has no note and keeps its links.
+/// the cutover writes it into files.
 // mutation: drop the note; name only the scanner's forms; put the note on the old path.
 #[tokio::test]
 async fn get_links_carry_a_note_that_names_the_unexported_forms() {
@@ -1069,27 +1041,4 @@ async fn get_links_carry_a_note_that_names_the_unexported_forms() {
         without.get("links_note").is_none(),
         "no links asked, no note: {without}"
     );
-
-    // The old path: the same repository read without the derived index keeps the catalog's link
-    // and carries no note.
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in &rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    let old_ctx = TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: root.clone(),
-        })
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
-    insert_catalog_link(&old_ctx, &root);
-    let plan_id = id_at(&root, "docs/plan.md");
-    let old = got(&old_ctx, json!({"id": plan_id, "include_links": true})).await;
-    assert_eq!(
-        old["links"]["outgoing"],
-        json!([{"dst_id": id_at(&root, "docs/other.md"), "rel": "implements"}]),
-        "{old}"
-    );
-    assert!(old.get("links_note").is_none(), "{old}");
 }

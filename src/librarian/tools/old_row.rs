@@ -369,41 +369,12 @@ pub(crate) fn refuse_without_augmentation(
     )
 }
 
-/// The step that does the work of a call that needs an old-catalog row, on a checkout whose rows
-/// are not kept (E6b-R25, E7c-1 R4): the call has no row to work on, and a reindex makes none
-/// there. The files are changed directly. It names no environment variable.
-pub(crate) const ROWS_STOPPED_REMEDY: &str = "edit the files directly";
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
     use crate::librarian::derived::query::DocumentRow;
     use crate::librarian::tools::TestToolContextBuilder;
-
-    /// R4: the remedy is a step the agent can take today, never a switch of the server: it names
-    /// no environment variable and no server restart.
-    #[test]
-    fn the_rows_stopped_remedy_names_no_environment_variable() {
-        let text = ROWS_STOPPED_REMEDY;
-        assert!(!text.contains("CODESCOUT_DERIVED_WRITES"), "{text}");
-        assert!(!text.to_lowercase().contains("rollback"), "{text}");
-        assert!(!text.contains("environment"), "{text}");
-        assert!(!text.contains("start the server"), "{text}");
-    }
-
-    /// R8: the remedy names no verb that asks no row: neither `move`, `rekey_prefix` nor `graft`
-    /// (`ROWS_STOPPED_REMEDY` is carried by the by-key refusals of the door).
-    /// Mutation: put "for a move: `git mv`" back into `ROWS_STOPPED_REMEDY`.
-    #[test]
-    fn the_rows_stopped_remedy_names_no_verb_that_asks_no_row() {
-        for verb in ["move", "rekey_prefix", "graft", "git mv"] {
-            assert!(
-                !ROWS_STOPPED_REMEDY.contains(verb),
-                "names `{verb}`: {ROWS_STOPPED_REMEDY}"
-            );
-        }
-    }
 
     fn target_of(abs_path: &Path) -> WriteTarget {
         WriteTarget {

@@ -3,25 +3,18 @@
 //! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a 16-hex id, a
 //! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`); so does
 //! `artifact_id`, the internal spelling of `id` for `event_list` and `state_at` ([`id_aliases`]).
-//! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb
-//! only ever sees an id and a hex id is read exactly as it was. The key is resolved in the
-//! repository of the session's current project, from the old catalog's rows
-//! (`cite_text::document_id_of`), for every action and every context but two: when the call reads
-//! the checkout's derived index ([`derived_checkout`](super::derived_checkout) is `Some`), the
-//! derived-read actions' `id` ([`DERIVED_READ_ACTIONS`]) is left as given and the action resolves
-//! it itself (E4a-R14, E4b2-R3); and the key fields of the write actions
-//! ([`DERIVED_WRITE_ACTIONS`]) are always left as given, for the verb to resolve over the index.
+//! Every verb resolves its own key field over the checkout's derived index: the derived-read
+//! actions' `id` ([`DERIVED_READ_ACTIONS`]) through [`resolve_for_read`] (E4a-R14, E4b2-R3), the
+//! write actions' key fields (`DERIVED_WRITE_ACTIONS`) in `write_target`.
+//! [`resolve_doc_refs`] is the door that refuses a derived-read call with no index to read.
 //!
 //! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
 //! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
-//! (E4a-R8). Both share [`classify`], the validation half of the old resolver.
+//! (E4a-R8). Both share [`classify`], the validation of a key field's form.
 
 use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
 use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::cite_text::{
-    another_repository_refusal, chosen_rows_under, document_id_of, document_id_of_with_remedy,
-    KeyUse,
-};
+use crate::librarian::catalog::cite_text::{another_repository_refusal, chosen_rows_under};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::diff::{scope_of, Scope};
@@ -37,20 +30,16 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The actions that read the checkout's derived index when the call does (E4a-R14, E4b2-R3): their
-/// `id` is left as given by [`resolve_doc_refs`] and resolved over the index by the action (`get`
-/// in `get_derived::subject`, the others through `derived_read::with_subject`).
-///
-/// An action joins this list in the commit that makes its tool call `with_subject`, not before: an
-/// action listed whose tool does not yet read the derived index would receive an unresolved key for
-/// a document the old catalog holds.
+/// The actions that read the checkout's derived index (E4a-R14, E4b2-R3): their `id` is resolved
+/// over the index by the action (`get` in `get_derived::subject`, the others through
+/// `derived_read::with_subject`), and [`resolve_doc_refs`] refuses a call of theirs that has no
+/// index to read.
 const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at"];
 
 /// The actions whose verb resolves its own key fields ([`key_fields`]) over the checkout's derived
-/// index (E6a-R2): [`resolve_doc_refs`] leaves them as given, in every context
-/// (`write_target::resolve_for_write`, `resolve_many`). A write action joins this list in the
-/// commit that gives its verb the derived write guard, not before: a listed action whose verb has
-/// none would receive an unresolved key.
+/// index (E6a-R2, `write_target::resolve_for_write`, `resolve_many`): the table that
+/// `write_guard_tests` reads to tell a write action from a read one.
+#[cfg(test)]
 pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 9] = [
     "update",
     "move",
@@ -76,73 +65,38 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
     }
 }
 
-/// Replace each key in the fields `args["action"]` reads ([`key_fields`]) by the id of the
-/// document it names; with no `action` string no field is read.
+/// The door of the key fields of `args["action"]` ([`key_fields`]): `args` is left as given.
 ///
-/// A field is read only when it is a non-empty string; a missing field, a value of another type
-/// and `""` are left for the verb's own error. Outer ASCII whitespace is trimmed, and a 16-hex id
-/// comes back trimmed with the catalog not read. Otherwise one `[[` ... `]]` pair is removed if
-/// there is one and the rest is read as a citation target:
-///
-/// - a document key resolves in the session's repository: for a plain session in its git root,
-///   for a linked-worktree session in the main checkout overlaid by the worktree (so the id is the
-///   one `find` lists there, see `document_id_of`);
-/// - an entry (`[[key:TOKEN]]`), anything the grammar does not read, and a key with no active
-///   project to resolve it in are refused, each with the correction.
-///
-/// A refusal is a [`LibrarianRecoverableError`] that names the field and does not start with
-/// "cite refused:". `args` is changed only when every field resolves.
-///
-/// When the call reads the checkout's derived index ([`derived_checkout`](super::derived_checkout)
-/// is `Some`), the `id` of a derived-read action ([`DERIVED_READ_ACTIONS`]) is left as given: the
-/// action resolves it over the index (E4a-R14, E4b2-R3). The key fields of a derived-write action
-/// ([`DERIVED_WRITE_ACTIONS`]) are left as given in every context, with `event_create`'s nested
-/// document fields (E6a-R2, E6b-R26).
-///
-/// The catalog lock is held only inside the resolver and released before this returns: the verbs
-/// lock the catalog themselves and the mutex is not reentrant.
+/// A derived-read action ([`DERIVED_READ_ACTIONS`]) resolves its own `id` over the checkout's
+/// derived index (E4a-R14, E4b2-R3), and a derived-write action (`DERIVED_WRITE_ACTIONS`) its own
+/// key fields, with `event_create`'s nested document fields (E6a-R2, E6b-R26). What this door does
+/// is refuse a derived-read call that has no index to read, before the verb opens anything: a
+/// call with no project, a checkout that has not opted in
+/// ([`derived_checkout_for_read`](super::derived_checkout_for_read)'s refusals), or a context that
+/// does not read the index ([`require_derived_read`](super::require_derived_read)). A field is read
+/// only when it is a non-empty string; any other value is left for the verb's own error.
 pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()> {
-    let Some(fields) = args.as_object_mut() else {
+    let Some(fields) = args.as_object() else {
         return Ok(());
     };
     let action = fields
         .get("action")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let mut resolved: Vec<(&str, String)> = Vec::new();
-    for &field in key_fields(&action).iter().chain(id_aliases(&action)) {
-        let Some(text) = fields.get(field).and_then(Value::as_str) else {
-            continue;
-        };
-        if text.is_empty() {
-            continue;
-        }
-        // E4a-R14, E4b2-R3: with the derived read active, a derived-read action resolves its own
-        // `id` (`get::call`; the others through `derived_read::with_subject`), and so its alias.
-        // A read action of a checkout that has not opted in is refused here, before any key is
-        // read from the old catalog (`derived_checkout_for_read`).
-        if (field == "id" || id_aliases(&action).contains(&field))
-            && matches!(key_use_of(&action), KeyUse::Read)
-            && super::derived_checkout_for_read(ctx)?.is_some()
-            && DERIVED_READ_ACTIONS.contains(&action.as_str())
-        {
-            continue;
-        }
-        // E6a-R2, E6b-R26: a derived-write action resolves its own key fields over the index
-        // (`write_target::resolve_for_write`, `resolve_many`; `link`'s `src_id` and `dst_id` too),
-        // and refuses a hex id the index does not hold (R2). On a checkout that has not opted in
-        // the verb refuses first (`derived_checkout_for_write`), so no key is resolved here.
-        if key_fields(&action).contains(&field) && DERIVED_WRITE_ACTIONS.contains(&action.as_str())
-        {
-            continue;
-        }
-        resolved.push((field, resolve_one(ctx, field, text, key_use_of(&action))?));
+        .unwrap_or_default();
+    if !DERIVED_READ_ACTIONS.contains(&action) {
+        return Ok(());
     }
-    // The document fields nested in `event_create`'s `event` are left as typed: the verb resolves
-    // them over the index with its `id` (E6b-R26).
-    for (field, id) in resolved {
-        fields.insert(field.to_string(), Value::String(id));
+    let names_a_document = key_fields(action)
+        .iter()
+        .chain(id_aliases(action))
+        .any(|field| {
+            fields
+                .get(*field)
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.is_empty())
+        });
+    if names_a_document {
+        super::require_derived_read(ctx)?;
     }
     Ok(())
 }
@@ -158,74 +112,6 @@ fn id_aliases(action: &str) -> &'static [&'static str] {
         "event_list" | "state_at" => &["artifact_id"],
         _ => &[],
     }
-}
-
-/// Whether `action` reads the document its key names or writes it. The actions this door resolves
-/// are `get`, `graph`, `state_at` and `event_list`, all reads: the key fields of every
-/// writer are left to its verb ([`DERIVED_WRITE_ACTIONS`]). The `Write` arm answers an action that
-/// joins [`key_fields`] without joining that list, and `document_id_of` refuses it a row whose
-/// file is gone (bug 9cc05c1207754967).
-fn key_use_of(action: &str) -> KeyUse {
-    match action {
-        "get" | "graph" | "state_at" | "event_list" => KeyUse::Read,
-        _ => KeyUse::Write,
-    }
-}
-
-/// The id `text` names, for the argument `field`, read from the old catalog: [`classify`], then
-/// the session's view of the repository (`document_id_of`), for a read or a write (`key_use`). On a
-/// checkout whose old-catalog rows are not kept (`row_upkeep::old_rows_maintained`), a refusal that
-/// a new row can clear names the remedy of a checkout that keeps no rows
-/// (`old_row::ROWS_STOPPED_REMEDY`, E6b-R25).
-pub(crate) fn resolve_one(
-    ctx: &ToolContext,
-    field: &str,
-    text: &str,
-    key_use: KeyUse,
-) -> Result<String> {
-    let reference = match classify(field, text)? {
-        Input::Hex(id) => return Ok(id),
-        Input::Document(reference) => reference,
-    };
-    let Some(project) = ctx.current_project.as_deref() else {
-        let trimmed = trimmed(text);
-        return Err(refused(format!(
-            "`{field}` is {trimmed:?}, a document key, but there is no active project, so there \
-             is no repository to resolve it in. Pass the 16-hex id, or activate the project; \
-             {}.",
-            super::CLI_PROJECT_REMEDY
-        )));
-    };
-    // The lock is taken for the resolver alone: the block ends before anything else runs.
-    let resolve = |remedy: Option<&str>| {
-        let cat = ctx.catalog.lock();
-        let (main_root, worktree_root) = match project.main_root.as_deref() {
-            None => (project.git_root.as_path(), None),
-            Some(main_root) => (main_root, Some(project.git_root.as_path())),
-        };
-        match remedy {
-            None => document_id_of(&cat.conn, main_root, worktree_root, &reference, key_use),
-            Some(remedy) => document_id_of_with_remedy(
-                &cat.conn,
-                main_root,
-                worktree_root,
-                &reference,
-                key_use,
-                remedy,
-            ),
-        }
-    };
-    let resolved = match resolve(None) {
-        // E6b-R25: on a checkout whose rows are not kept, a reindex makes no row (it skips its old
-        // phase there, `ROWS_NOT_MAINTAINED`), so a refusal a new row can clear names the step that
-        // needs none. The upkeep rule (it opens git) is asked on a refusal only, with no catalog
-        // lock held, never on a resolution that succeeds (M-7).
-        Err(_) if !super::row_upkeep::old_rows_maintained(ctx, &project.git_root) => {
-            resolve(Some(super::old_row::ROWS_STOPPED_REMEDY))
-        }
-        other => other,
-    };
-    resolved.map_err(|e| name_the_field(field, e))
 }
 
 /// What the text of a key field names, once its form is checked ([`classify`]).
@@ -583,7 +469,7 @@ impl OldIds {
 }
 
 /// [`OldIds`] for `project`'s session: in a linked-worktree session one read of the rows under
-/// the worktree (`chosen_rows_under`, as `document_id_of` reads them), no read otherwise. The
+/// the worktree (`chosen_rows_under`), no read otherwise. The
 /// batched form of [`old_id_for`], for a caller that needs the old id of many documents.
 pub(crate) fn old_ids(ctx: &ToolContext, project: &CurrentProject) -> Result<OldIds> {
     let worktree = match project.main_root.as_deref() {
@@ -709,70 +595,42 @@ mod tests {
             .message
     }
 
+    /// The message of the recoverable refusal `classify` gave for `text` in the argument `field`.
+    fn classify_refusal(field: &str, text: &str) -> String {
+        let err = classify(field, text).expect_err("the reference must be refused");
+        err.downcast::<LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
+            .message
+    }
+
+    /// A 16-hex id is read as it is, trimmed of outer whitespace: `classify` reads no catalog and no
+    /// project.
     #[test]
     fn hex_passes_through_without_a_catalog_read() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        // No row at all, and (second pass) no active project: only a hex id can pass.
-        for project in [true, false] {
-            let ctx = ctx_with_rows(&root, &[], project);
-            let out = resolved(
-                &ctx,
-                json!({"action": "event_list", "id": HEX, "artifact_id": format!(" {HEX}\n")}),
-            )
-            .unwrap();
-            assert_eq!(out["id"], HEX);
+        for text in [HEX.to_string(), format!(" {HEX}\n"), format!("\t{HEX} ")] {
             assert_eq!(
-                out["artifact_id"], HEX,
-                "the outer whitespace is trimmed off a hex id"
+                classify("id", &text).unwrap(),
+                Input::Hex(HEX.to_string()),
+                "{text:?}"
             );
-            let out = resolved(&ctx, json!({"action": "get", "id": format!("\t{HEX} ")})).unwrap();
-            assert_eq!(out["id"], HEX);
         }
     }
 
     #[test]
     fn a_bare_key_and_its_grammar_form_resolve_alike() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(
-            &root,
-            &[
-                ("id-conv", "docs/conventions.md"),
-                ("id-other", "docs/other.md"),
-            ],
-            true,
-        );
-
         for text in ["conventions", "[[conventions]]"] {
-            let out = resolved(&ctx, json!({"action": "get", "id": text})).unwrap();
-            assert_eq!(out["id"], "id-conv", "{text}");
+            assert_eq!(
+                classify("id", text).unwrap(),
+                Input::Document(parse_target("conventions")),
+                "{text}"
+            );
         }
-        let out = resolved(
-            &ctx,
-            json!({"action": "event_list", "id": "other", "artifact_id": "[[conventions]]",
-                   "limit": 5}),
-        )
-        .unwrap();
-        assert_eq!(
-            (
-                out["id"].as_str(),
-                out["artifact_id"].as_str(),
-                out["limit"].as_u64()
-            ),
-            (Some("id-other"), Some("id-conv"), Some(5)),
-            "id and artifact_id resolve, and nothing else is touched"
-        );
     }
 
     #[test]
     fn an_entry_reference_is_refused_naming_entry_id() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
         for text in ["[[conventions:F-3]]", "conventions:F-3"] {
-            let msg = refusal(&ctx, json!({"action": "get", "id": text}));
+            let msg = classify_refusal("id", text);
             assert!(
                 msg.contains("`id`")
                     && msg.contains("entry_id=\"F-3\"")
@@ -784,17 +642,13 @@ mod tests {
 
     #[test]
     fn a_path_is_refused_naming_find() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
         for text in [
             "docs/conventions.md",
             "/abs/docs/conventions.md",
             "F-3",
             "[[a b]]",
         ] {
-            let msg = refusal(&ctx, json!({"action": "get", "id": text}));
+            let msg = classify_refusal("id", text);
             assert!(
                 msg.contains("`id`") && msg.contains("neither a document key nor a 16-hex id"),
                 "{text}: {msg}"
@@ -810,75 +664,24 @@ mod tests {
 
     #[test]
     fn an_uppercase_key_is_refused_naming_the_lowercase_key() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
         for text in ["Conventions", "[[CONVENTIONS]]"] {
-            let msg = refusal(&ctx, json!({"action": "get", "id": text}));
+            let msg = classify_refusal("id", text);
             assert!(msg.contains("`conventions`"), "{text}: {msg}");
         }
     }
 
     #[test]
     fn outer_and_inner_whitespace_is_trimmed() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
         for text in [
             " [[ conventions ]] ",
             "\tconventions\n",
             "[[conventions]]  ",
         ] {
-            let out = resolved(&ctx, json!({"action": "get", "id": text})).unwrap();
-            assert_eq!(out["id"], "id-conv", "{text:?}");
-        }
-    }
-
-    #[test]
-    fn no_active_project_refuses_a_key_and_passes_hex() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], false);
-
-        let msg = refusal(&ctx, json!({"action": "get", "id": "conventions"}));
-        assert!(
-            msg.contains("no active project") && msg.contains("16-hex id"),
-            "{msg}"
-        );
-        assert_eq!(
-            resolved(&ctx, json!({"action": "get", "id": HEX})).unwrap()["id"],
-            HEX
-        );
-    }
-    /// E4c2-R9: a key with no active project names both remedies, the MCP one (activate the
-    /// project) and the CLI one (run inside the project, or `--project`), and keeps the 16-hex id
-    /// as the form that needs no project; a second key field is refused under its own name.
-    #[test]
-    fn the_no_project_refusal_names_the_cli_remedy_and_keeps_16_hex() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], false);
-
-        for (args, field) in [
-            (json!({"action": "get", "id": "conventions"}), "`id`"),
-            (
-                json!({"action": "event_list", "id": HEX, "artifact_id": "conventions"}),
-                "`artifact_id`",
-            ),
-        ] {
-            let msg = refusal(&ctx, args);
-            assert!(msg.starts_with(field), "{msg}");
-            for needle in [
-                "no active project",
-                "16-hex id",
-                "activate the project",
-                "run inside the project",
-                "--project",
-            ] {
-                assert!(msg.contains(needle), "{needle}: {msg}");
-            }
+            assert_eq!(
+                classify("id", text).unwrap(),
+                Input::Document(parse_target("conventions")),
+                "{text:?}"
+            );
         }
     }
 
@@ -902,65 +705,19 @@ mod tests {
 
     #[test]
     fn a_refused_key_names_its_field_and_does_not_say_cite_refused() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
-        // A key no document has, another repository's qualifier, an entry, a path.
-        let cases = [
-            ("artifact_id", "nothing-has-this-key"),
-            ("id", "[[other/conventions]]"),
-            ("id", "[[conventions:F-3]]"),
-            ("id", "docs/conventions.md"),
-        ];
-        for (field, text) in cases {
-            let action = if field == "id" { "get" } else { "event_list" };
-            let msg = refusal(&ctx, json!({ "action": action, field: text }));
-            assert!(msg.starts_with(&format!("`{field}`")), "{msg}");
-            assert!(!msg.contains("cite refused"), "{msg}");
+        // An entry, a qualified entry, a path and a wrong case, in each field a read takes.
+        for field in ["id", "artifact_id"] {
+            for text in [
+                "[[conventions:F-3]]",
+                "[[other/conventions:F-3]]",
+                "docs/conventions.md",
+                "Conventions",
+            ] {
+                let msg = classify_refusal(field, text);
+                assert!(msg.starts_with(&format!("`{field}`")), "{msg}");
+                assert!(!msg.contains("cite refused"), "{msg}");
+            }
         }
-        let unknown = refusal(&ctx, json!({"action": "get", "id": "nothing-has-this-key"}));
-        assert!(
-            unknown.contains("catalog") && unknown.contains("16-hex"),
-            "{unknown}"
-        );
-
-        // A key two documents share.
-        let shared = ctx_with_rows(
-            &root,
-            &[("id-a", "docs/a/notes.md"), ("id-b", "docs/b/notes.md")],
-            true,
-        );
-        let msg = refusal(&shared, json!({"action": "get", "id": "notes"}));
-        assert!(
-            msg.contains("docs/a/notes.md") && !msg.contains("cite refused"),
-            "{msg}"
-        );
-    }
-
-    #[test]
-    fn the_catalog_lock_is_free_when_resolution_returns() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
-        resolved(&ctx, json!({"action": "get", "id": "conventions"})).unwrap();
-        assert!(ctx.catalog.try_lock().is_some(), "held after a resolution");
-        resolved(&ctx, json!({"action": "get", "id": "nothing-has-this-key"})).unwrap_err();
-        assert!(ctx.catalog.try_lock().is_some(), "held after a refusal");
-    }
-
-    #[test]
-    fn a_failed_field_leaves_the_others_unresolved() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
-        let mut args = json!({"action": "event_list", "id": "conventions",
-                              "artifact_id": "nothing-has-this-key"});
-        let msg = resolve_doc_refs(&ctx, &mut args).unwrap_err().to_string();
-        assert!(msg.starts_with("`artifact_id`"), "{msg}");
-        assert_eq!(args["id"], "conventions", "no half-resolved arguments");
     }
 
     /// `create` and `find` read no document argument, and their `Args` drop a key they do not
@@ -982,16 +739,13 @@ mod tests {
         ] {
             assert_eq!(resolved(&ctx, args.clone()).unwrap(), args);
         }
-        // The fields an action reads still resolve beside a stray one.
-        let out = resolved(
+        // A `get` is a read: a context with no index to read refuses it, a stray field beside its
+        // `id` or not.
+        let msg = refusal(
             &ctx,
             json!({"action": "get", "id": "conventions", "dst_id": "conventions"}),
-        )
-        .unwrap();
-        assert_eq!(
-            (out["id"].as_str(), out["dst_id"].as_str()),
-            (Some("id-conv"), Some("conventions"))
         );
+        assert!(msg.contains("does not read the derived index"), "{msg}");
     }
 
     /// The actions that read a key in `id` are exactly the ones the schema's `id` description
@@ -1019,21 +773,15 @@ mod tests {
         }
     }
 
-    /// A 16-hex id written in brackets or in uppercase is an id, not a malformed key: the refusal
-    /// names the spelling that is accepted.
     #[test]
     fn a_bracketed_or_uppercase_hex_id_is_refused_naming_the_bare_lowercase_id() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
-
         for text in [
             "[[0123456789abcdef]]",
             " [[ 0123456789abcdef ]] ",
             "0123456789ABCDEF",
             "[[0123456789ABCDEF]]",
         ] {
-            let msg = refusal(&ctx, json!({"action": "get", "id": text}));
+            let msg = classify_refusal("id", text);
             assert!(
                 msg.starts_with("`id`") && msg.contains("id=\"0123456789abcdef\""),
                 "{text:?}: {msg}"
@@ -1045,16 +793,10 @@ mod tests {
         }
     }
 
-    /// An entry of a document qualified with a repository name: the correction does not prescribe
-    /// the qualified document, which another repository's name makes a refused value.
     #[test]
     fn a_qualified_entry_is_refused_without_prescribing_the_qualified_document() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "conventions.md")], true);
-
         for text in ["[[other/conventions:F-3]]", "other/conventions:F-3"] {
-            let msg = refusal(&ctx, json!({"action": "get", "id": text}));
+            let msg = classify_refusal("id", text);
             assert!(msg.starts_with("`id`"), "{msg}");
             assert!(!msg.contains("id=\"[[other/conventions]]\""), "{msg}");
             assert!(
@@ -1062,11 +804,6 @@ mod tests {
                     && msg.contains("id=\"[[conventions]]\"")
                     && msg.contains("entry_id=\"F-3\""),
                 "{msg}"
-            );
-            // The bare key it names for this repository's document is one that resolves.
-            assert_eq!(
-                resolved(&ctx, json!({"action": "get", "id": "[[conventions]]"})).unwrap()["id"],
-                "id-conv"
             );
         }
     }
@@ -1121,28 +858,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_by_key_equals_get_by_hex() {
-        let (_tmp, _root, ctx) = fixture();
-        let id = make(&ctx, "probe.md", "## Probe\n\noriginal\n").await;
+    async fn get_by_key_equals_get_by_form() {
+        let probe = note_text("probe.md", "## Probe\n\noriginal\n");
+        let (_tmp, _root, ctx) = derived_session(&[("probe.md", &probe)]);
 
-        let by_hex = Artifact
+        let by_key = Artifact
             .call(
                 &ctx,
-                json!({"action": "get", "id": id, "include_links": true}),
+                json!({"action": "get", "id": "probe", "include_links": true}),
             )
             .await
             .unwrap();
-        for text in ["probe", "[[probe]]", " [[ probe ]] "] {
-            let by_key = Artifact
+        for text in ["[[probe]]", " [[ probe ]] "] {
+            let by_form = Artifact
                 .call(
                     &ctx,
                     json!({"action": "get", "id": text, "include_links": true}),
                 )
                 .await
                 .unwrap();
-            assert_eq!(by_key, by_hex, "{text}");
+            assert_eq!(by_form, by_key, "{text}");
         }
-        assert_eq!(by_hex["id"], json!(id));
+        assert_eq!(by_key["key"], json!("probe"));
     }
 
     /// Two documents in a fresh directory; returns the context and both ids.
@@ -1289,72 +1026,6 @@ mod tests {
         }
     }
 
-    /// Everything a refused write must leave alone: the file, the artifact rows, the audit rows
-    /// and the audit verb.
-    fn trace(ctx: &ToolContext, file: &Path) -> (String, String, i64, String) {
-        let cat = ctx.catalog.lock();
-        let mut stmt = cat
-            .conn
-            .prepare(
-                "SELECT id, abs_path, status, title, updated_at, file_sha256 \
-                 FROM artifact ORDER BY id",
-            )
-            .unwrap();
-        let rows = stmt
-            .query_map([], |r| {
-                Ok(format!(
-                    "{:?}",
-                    (
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, i64>(4)?,
-                        r.get::<_, Option<String>>(5)?,
-                    )
-                ))
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap()
-            .join("\n");
-        let audit: i64 = cat
-            .conn
-            .query_row("SELECT count(*) FROM catalog_audit", [], |r| r.get(0))
-            .unwrap();
-        let verb: String = cat
-            .conn
-            .query_row("SELECT coalesce(verb, '') FROM audit_ctx", [], |r| r.get(0))
-            .unwrap();
-        (std::fs::read_to_string(file).unwrap(), rows, audit, verb)
-    }
-
-    #[tokio::test]
-    async fn a_refused_key_on_a_write_changes_nothing() {
-        let (_tmp, root, ctx) = fixture();
-        make(&ctx, "probe.md", "## Probe\n\noriginal\n").await;
-        ctx.catalog.lock().set_audit_verb("sentinel").unwrap();
-        let before = trace(&ctx, &root.join("probe.md"));
-        assert_eq!(before.3, "sentinel");
-
-        // The three refusals of the door's resolver (`get` is the read that resolves its key there): a key no document has, a path, and an entry.
-        for args in [
-            json!({"action": "get", "id": "nothing-has-this-key"}),
-            json!({"action": "get", "id": "docs/not-a-key.md"}),
-            json!({"action": "get", "id": "[[probe:F-1]]"}),
-        ] {
-            let err = Artifact
-                .call(&ctx, args.clone())
-                .await
-                .expect_err("must refuse");
-            let rec = err
-                .downcast_ref::<LibrarianRecoverableError>()
-                .unwrap_or_else(|| panic!("not recoverable: {err:#}"));
-            assert!(!rec.message.contains("cite refused"), "{}", rec.message);
-            assert_eq!(trace(&ctx, &root.join("probe.md")), before, "{args}");
-        }
-    }
-
     /// The `dst_artifact_id` of every `mutates` edge, in order.
     fn mutates_edges(ctx: &ToolContext) -> Vec<String> {
         let cat = ctx.catalog.lock();
@@ -1428,34 +1099,6 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("{kind}: a payload target is not a document: {e:#}"));
         }
-    }
-
-    /// Bug 9cc05c1207754967 (ruling P17): a file moved without `doc(move)` and before a reindex
-    /// leaves one old-catalog row with its key, at the old path. A read by that key still reaches
-    /// the row: `get` reports the missing file in `body_error`, and the door resolves the key, which refuses no read for a gone file. The writers resolve over the derived index and
-    /// never read the old row, so none of them is asked here.
-    #[tokio::test]
-    async fn a_read_by_a_key_whose_one_old_row_has_no_file_still_reaches_the_row() {
-        let (_tmp, root, ctx) = fixture();
-        make(&ctx, "src.md", "## Src\n\nx\n").await;
-        let stale = make(&ctx, "old/plan.md", "## P\n\nx\n").await;
-        std::fs::rename(root.join("old/plan.md"), root.join("plan.md")).unwrap();
-
-        let door = resolved(&ctx, json!({"action": "get", "id": "plan"}))
-            .unwrap_or_else(|e| panic!("a read by key of a row with no file: {e:#}"));
-        assert_eq!(door["id"], json!(stale), "{door}");
-
-        let got = Artifact
-            .call(&ctx, json!({"action": "get", "id": "plan"}))
-            .await
-            .unwrap_or_else(|e| panic!("get by key: {e:#}"));
-        assert_eq!(got["id"], json!(stale), "{got}");
-        assert!(
-            got["body_error"]
-                .as_str()
-                .is_some_and(|e| e.contains("No such file")),
-            "{got}"
-        );
     }
 
     /// M11: an `event` that is not an object, an `also_mutates` that is not an array, and an item
@@ -1662,20 +1305,25 @@ mod tests {
         assert!(listed.to_string().contains("by-alias-marker"), "{listed}");
     }
 
-    /// A key that names no document in `artifact_id` is refused by that field, as `id` is.
     #[tokio::test]
-    async fn an_unknown_key_in_artifact_id_is_refused_by_field_name() {
-        let (_tmp, _root, ctx) = fixture();
+    async fn an_unknown_key_in_artifact_id_is_refused_naming_the_key() {
+        let (_tmp, _root, ctx) = derived_session(&[]);
         for action in ["event_list", "state_at"] {
-            let refusal = Artifact
+            let err = Artifact
                 .call(
                     &ctx,
                     json!({"action": action, "artifact_id": "no-such-key", "timestamp": 1}),
                 )
                 .await
-                .expect_err("an unknown key must be refused")
-                .to_string();
-            assert!(refusal.contains("`artifact_id`"), "{action}: {refusal}");
+                .expect_err("an unknown key must be refused");
+            let refusal = err
+                .downcast_ref::<LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("{action}: a recoverable refusal, got: {err:#}"));
+            assert!(
+                refusal.message.contains("no-such-key"),
+                "{action}: {}",
+                refusal.message
+            );
         }
     }
 
@@ -1727,90 +1375,6 @@ mod tests {
         assert_eq!(stray, plain, "find");
         assert_eq!(plain["items"][0]["id"], json!(made_a), "{plain}");
     }
-    /// The ids `doc(find)` lists for the document at `rel`, in a session.
-    async fn found_ids(ctx: &ToolContext, rel: &str) -> Vec<String> {
-        let out = Artifact
-            .call(ctx, json!({"action": "find", "rel_path": rel}))
-            .await
-            .unwrap_or_else(|e| panic!("find {rel}: {e:#}"));
-        out["items"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .map(|item| item["id"].as_str().unwrap().to_string())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// The id a key resolves to in the session of `ctx`.
-    fn key_id(ctx: &ToolContext, key: &str) -> Result<String> {
-        resolved(ctx, json!({"action": "get", "id": key}))
-            .map(|args| args["id"].as_str().unwrap().to_string())
-    }
-
-    /// A main checkout `repo`, one linked worktree of it (`repo/.worktrees/feat`), and a session
-    /// that is first plain in `repo` (to create documents there) and then moved into the worktree
-    /// by [`enter_the_worktree`]. Documents in `rels` exist in both checkouts, as a worktree
-    /// holds git's checkout copy of each file.
-    async fn worktree_fixture(
-        rels: &[&str],
-    ) -> (
-        tempfile::TempDir,
-        PathBuf,
-        PathBuf,
-        ToolContext,
-        Vec<String>,
-    ) {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = git_root(tmp.path(), "repo");
-        std::fs::create_dir_all(repo.join(".git/worktrees/feat")).unwrap();
-        let wt = repo.join(".worktrees/feat");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(
-            wt.join(".git"),
-            format!("gitdir: {}/.git/worktrees/feat\n", repo.display()),
-        )
-        .unwrap();
-        let mut ctx = session_ctx(&repo);
-        let mut ids = Vec::new();
-        for rel in rels {
-            ids.push(make(&ctx, rel, "## Probe\n\noriginal\n").await);
-            let copy = wt.join(rel);
-            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-            std::fs::copy(repo.join(rel), copy).unwrap();
-        }
-        ctx.current_project = Some(Arc::new(CurrentProject {
-            abs_path: wt.clone(),
-            git_root: wt.clone(),
-            main_root: Some(repo.clone()),
-            umbrella: None,
-        }));
-        (tmp, repo, wt, ctx, ids)
-    }
-
-    /// In a linked-worktree session a key and `doc(find, rel_path=...)` name the same row. The
-    /// session reads the main checkout's rows overlaid by its own: before a write the key gives the
-    /// main id, as `find` lists it; a document created in the session is found by its key.
-    #[tokio::test]
-    async fn a_key_in_a_worktree_session_resolves_to_the_id_find_returns_there() {
-        let (_tmp, _repo, _wt, ctx, ids) = worktree_fixture(&["docs/plan.md"]).await;
-        let plan_main = ids[0].clone();
-
-        // Before any write: the main row, from both readings.
-        assert_eq!(
-            found_ids(&ctx, "docs/plan.md").await,
-            vec![plan_main.clone()]
-        );
-        assert_eq!(key_id(&ctx, "plan").unwrap(), plan_main);
-
-        // The document created in the session is found by its key, and find lists the same id.
-        let fresh = make(&ctx, "docs/fresh.md", "## Fresh\n\nnew\n").await;
-        assert_eq!(key_id(&ctx, "fresh").unwrap(), fresh);
-        assert_eq!(found_ids(&ctx, "docs/fresh.md").await, vec![fresh]);
-    }
-
     // --- E4a: a read target over the derived index -------------------------------------------
 
     use crate::librarian::derived::testkit::{linked_worktree, opted_in};
@@ -1882,7 +1446,7 @@ mod tests {
 
     /// A committed document the old catalog has no row for resolves by its key, bare or in the
     /// grammar, to its path and to the id E3's rule gives it; a file only the working tree holds
-    /// resolves too. The old path refuses the same key: only the derived index knows it.
+    /// resolves too: only the derived index knows them.
     #[test]
     fn a_key_resolves_to_a_committed_document_the_old_catalog_lacks() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -1901,12 +1465,6 @@ mod tests {
             read_at(&ctx, &fresh, "draft").unwrap(),
             in_checkout("docs/draft.md", &id_at(&root, "docs/draft.md"), false),
             "a working-tree document resolves by its key"
-        );
-        let old = ctx_at(&root, &[], false);
-        assert!(
-            refusal(&old, json!({"action": "get", "id": "plan"}))
-                .contains("no catalogued document"),
-            "precondition: the old catalog does not know the document"
         );
     }
     /// Review Focus 6 (E4c2-R6): a key of a write action in `DERIVED_WRITE_ACTIONS` (`move` included)
@@ -1957,8 +1515,7 @@ mod tests {
     /// E6a-R2: a key (or a bracketed key, or a hex id) in the key fields of every write action of
     /// `DERIVED_WRITE_ACTIONS` reaches the verb as typed, with no old row to resolve it, on an
     /// opted-in checkout and in a context that does not read the derived index (the verb refuses
-    /// that one, `derived_checkout_for_write`); an action outside the list is still resolved by the
-    /// door.
+    /// that one, `derived_checkout_for_write`); a read action is refused by the door there.
     #[test]
     fn a_write_by_key_reaches_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -2006,13 +1563,11 @@ mod tests {
                 "rekey_prefix"
             ]
         );
-        // A context that does not read the derived index leaves them to the verb too, and an
-        // action outside the list (`get`) is still resolved by the door there.
+        // A context that does not read the derived index leaves them to the verb too, and the door
+        // refuses a `get` there.
         let reads_old = ctx_at(&root, &rows, false);
-        assert_eq!(
-            resolved(&reads_old, json!({"action": "get", "id": "plan"})).unwrap()["id"],
-            json!(live)
-        );
+        assert!(refusal(&reads_old, json!({"action": "get", "id": "plan"}))
+            .contains("does not read the derived index"));
         for action in DERIVED_WRITE_ACTIONS {
             for &field in key_fields(action) {
                 assert_eq!(
@@ -2249,9 +1804,9 @@ mod tests {
 
     /// A hex id this checkout does not hold is refused naming the checkout and never `reindex`
     /// (E4a-R10): an old row inside the checkout for a file it does not hold, and an id that neither
-    /// the old catalog nor any derived document's old id matches. The old path keeps its own text.
-    #[tokio::test]
-    async fn a_hex_id_this_checkout_does_not_hold_is_refused() {
+    /// the old catalog nor any derived document's old id matches.
+    #[test]
+    fn a_hex_id_this_checkout_does_not_hold_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let gone = id_at(&root, "docs/gone.md");
         let ctx = ctx_at(&root, &[(&gone, abs(&root, "docs/gone.md"))], true);
@@ -2280,19 +1835,6 @@ mod tests {
         assert!(
             !gone_msg.contains("workspace="),
             "no remedy that cannot work: {gone_msg}"
-        );
-
-        // The old catalog's refusal of the same id is unchanged.
-        let old = ctx_at(&root, &[], false);
-        let old_text = crate::librarian::tools::get::call(&old, json!({"id": HEX}))
-            .await
-            .expect_err("the old catalog has no row")
-            .downcast::<LibrarianRecoverableError>()
-            .unwrap()
-            .message;
-        assert!(
-            old_text.starts_with(&format!("unknown artifact id '{HEX}'")),
-            "{old_text}"
         );
     }
 
@@ -2424,12 +1966,12 @@ mod tests {
         );
     }
 
-    /// E4a-R14: `get` resolves its own `id` when the derived read is active, so `resolve_doc_refs`
-    /// leaves it as given there, and only there (and in `update`, which has a derived arm): the `id`
-    /// of an action with neither is still resolved through the old catalog, and a context without
-    /// the derived read, or in a repository that has not opted in, resolves `get`'s key as E3 did.
+    /// E4a-R14: `get` resolves its own `id` over the derived index, so `resolve_doc_refs` leaves it
+    /// as given (and the key of `update` and `append_entry`, which have a derived arm), and refuses
+    /// a `get` that has no index to read: a context that does not read the derived index, or a
+    /// repository that has not opted in.
     #[test]
-    fn resolve_doc_refs_leaves_gets_id_alone_only_when_the_derived_read_is_active() {
+    fn resolve_doc_refs_leaves_ids_as_given_and_refuses_a_get_with_no_index_to_read() {
         use crate::librarian::derived::testkit::committed_checkout;
 
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
@@ -2452,15 +1994,17 @@ mod tests {
             assert_eq!(out["id"], text, "append_entry {text:?}");
         }
 
-        // Without the derived read, the same repository resolves get's key as E3 did.
+        // Without the derived read, the same repository is refused: a point read has no other
+        // source.
         let old = ctx_at(&root, &rows, false);
-        assert_eq!(
-            resolved(&old, json!({"action": "get", "id": "conventions"})).unwrap()["id"],
-            "id-conv"
+        let refusal_text = refusal(&old, json!({"action": "get", "id": "conventions"}));
+        assert!(
+            refusal_text.contains("does not read the derived index"),
+            "{refusal_text}"
         );
 
-        // A repository that has not opted in is refused at the door, before the old catalog
-        // resolves the key (E7e-1).
+        // A repository that has not opted in is refused at the door, before the verb opens
+        // anything (E7e-1).
         let tmp = tempfile::tempdir().unwrap();
         let plain_repo = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&plain_repo, &[("docs/conventions.md", "# C\n")]);
@@ -2481,10 +2025,10 @@ mod tests {
             "{refusal}"
         );
     }
-    /// `artifact_id` ([`id_aliases`]) takes `id`'s derived-read exemption: with the derived read
-    /// active, `event_list` and `state_at` leave it as given (`with_subject` resolves it over the
-    /// index), and without it the old catalog resolves it, as it resolves `id`.
-    // mutation: drop the `id_aliases(&action).contains(&field)` half of the exemption.
+    /// `artifact_id` ([`id_aliases`]) is read as `id` is: with the derived read active,
+    /// `event_list` and `state_at` leave it as given (`with_subject` resolves it over the index),
+    /// and without it they are refused.
+    // mutation: drop the `id_aliases(action)` half of the field list of `resolve_doc_refs`.
     #[test]
     fn artifact_id_is_left_as_given_only_when_the_derived_read_is_active() {
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
@@ -2501,20 +2045,21 @@ mod tests {
                     resolved(&derived, json!({"action": action, "artifact_id": text})).unwrap();
                 assert_eq!(out["artifact_id"], text, "{action} {text:?}");
             }
-            let out = resolved(
+            let msg = refusal(
                 &old,
                 json!({"action": action, "artifact_id": "conventions"}),
-            )
-            .unwrap();
-            assert_eq!(out["artifact_id"], "id-conv", "{action}");
+            );
+            assert!(
+                msg.contains("does not read the derived index"),
+                "{action}: {msg}"
+            );
         }
     }
 
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
-    /// the derived index, where the old resolver refuses a key of a document it has no row for. An
-    /// action that reads a key is in this list or in `DERIVED_WRITE_ACTIONS`, so none is left on the old
-    /// resolver in a derived context. An action joins the list in the commit that makes its call
-    /// `with_subject`.
+    /// the derived index, and is refused when the context does not read it. An action that reads
+    /// a key is in this list or in `DERIVED_WRITE_ACTIONS`, so none is left without a derived
+    /// reader.
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -2533,8 +2078,8 @@ mod tests {
 
                 let msg = refusal(&old, json!({"action": action, "id": text}));
                 assert!(
-                    msg.contains("no catalogued document"),
-                    "{action} {text:?}: the old resolver refuses a key it has no row for: {msg}"
+                    msg.contains("does not read the derived index"),
+                    "{action} {text:?}: a context that does not read the index is refused: {msg}"
                 );
             }
             // A missing `id` is left for the verb's own error.
@@ -2543,8 +2088,7 @@ mod tests {
         }
 
         // `event_list` (E4b-2 Task 4), `graph` (Task 5) and `state_at` (Task 6) are listed: their
-        // tools resolve the key over the index; the loop above shows the old resolver refusing it
-        // without a derived checkout, which is the contrast of the exemption.
+        // tools resolve the key over the index.
         for listed in ["event_list", "graph", "state_at"] {
             assert!(
                 DERIVED_READ_ACTIONS.contains(&listed),
@@ -2552,8 +2096,7 @@ mod tests {
             );
         }
 
-        // Every action that reads a key is in one of the two lists: no action is left on the old
-        // resolver in a derived context.
+        // Every action that reads a key is in one of the two lists.
         for action in crate::librarian::tools::artifact::callable_actions() {
             if key_fields(action).is_empty() {
                 continue;
@@ -2561,7 +2104,7 @@ mod tests {
             assert!(
                 DERIVED_READ_ACTIONS.contains(&action.as_str())
                     || DERIVED_WRITE_ACTIONS.contains(&action.as_str()),
-                "{action} reads a key and is in neither list: the old resolver would serve it"
+                "{action} reads a key and is in neither list: no derived verb resolves it"
             );
         }
     }
@@ -2571,17 +2114,14 @@ mod tests {
     /// tool that calls it is not part of the call).
     #[tokio::test]
     async fn with_subject_resolves_a_key_the_old_catalog_lacks() {
-        use crate::librarian::tools::derived_read::{with_subject, Read};
+        use crate::librarian::tools::derived_read::with_subject;
 
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let derived = ctx_at(&root, &[], true);
         for text in ["plan", "[[plan]]"] {
-            let got = with_subject(&derived, text, |_, _, _| Ok(()))
+            let target = with_subject(&derived, text, |_, target, _| Ok(target.clone()))
                 .await
                 .unwrap();
-            let Read::Derived { target, .. } = got else {
-                panic!("{text:?} reads the index: {got:?}");
-            };
             assert_eq!(
                 (
                     target.rel_path.as_str(),

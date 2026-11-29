@@ -17,24 +17,14 @@ use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::identity::grammar::{parse_target, Reference};
 
-/// What [`with_subject`] gives back.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Read<T> {
-    /// The read ran over the derived index: its value, and the document it read.
-    Derived { value: T, target: ReadTarget },
-    /// The old catalog's row with this id serves the call: the context does not read the derived
-    /// index (the id is as given).
-    OldCatalog(String),
-}
-
 /// `read` over the derived index, for the document `id` names.
 ///
-/// With no derived checkout ([`derived_checkout`] is `None`), [`Read::OldCatalog`] with `id` as
-/// given, and `read` does not run. Otherwise the index is opened and refreshed once
-/// ([`read_fresh`], on a blocking thread and with no catalog lock held, E4a-R20), `id` is resolved
-/// over it ([`resolve_for_read`]; its refusals never name `reindex`) and the old ids are read
-/// ([`old_ids`]), both on this side of the second hop because they take `&ToolContext`, which is
-/// not `'static`. `read` then runs on a second blocking thread, which owns the open index.
+/// The index is opened and refreshed once ([`read_fresh`], on a blocking thread and with no catalog
+/// lock held, E4a-R20), `id` is resolved over it ([`resolve_for_read`]; its refusals never name
+/// `reindex`) and the old ids are read ([`old_ids`]), both on this side of the second hop because
+/// they take `&ToolContext`, which is not `'static`. `read` then runs on a second blocking thread,
+/// which owns the open index. A context that does not read the derived index is refused
+/// ([`require_derived_read`](super::require_derived_read)) before anything is opened.
 ///
 /// A refusal of either hop is passed on; any other error of `read` becomes a recoverable refusal
 /// that carries its outermost message only, and its full chain is logged at `warn`. A panic of
@@ -43,20 +33,15 @@ pub(super) async fn with_subject<T: Send + 'static>(
     ctx: &ToolContext,
     id: &str,
     read: impl FnOnce(&Fresh, &ReadTarget, &OldIds) -> Result<T> + Send + 'static,
-) -> Result<Read<T>> {
-    let Some(project) = super::derived_checkout_for_read(ctx)? else {
-        return Ok(Read::OldCatalog(id.to_string()));
-    };
+) -> Result<T> {
+    let project = super::require_derived_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
     let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
     let ids = old_ids(ctx, project)?;
-    tokio::task::spawn_blocking(move || {
-        let value = read(&fresh, &target, &ids)?;
-        Ok(Read::Derived { value, target })
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
-    .map_err(refuse_unless_recoverable)
+    tokio::task::spawn_blocking(move || read(&fresh, &target, &ids))
+        .await
+        .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
+        .map_err(refuse_unless_recoverable)
 }
 
 /// The key of the one document of the index that a form `[[key]]` (or `[[repo/key]]` of this
@@ -454,10 +439,10 @@ mod tests {
             .build()
     }
 
-    /// With no derived checkout the subject is the old catalog's, `id` as given, and the closure
-    /// does not run: the path is not even opened as a derived index.
+    /// A context that does not read the derived index is refused in one recoverable line, before
+    /// the index is opened and before the closure runs.
     #[tokio::test]
-    async fn with_subject_with_no_derived_checkout_is_the_old_catalog() {
+    async fn with_subject_with_no_derived_checkout_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let ctx = old_only_ctx(&root);
         assert!(
@@ -468,12 +453,19 @@ mod tests {
         );
         for text in ["plan", " [[plan]]", "0123456789abcdef"] {
             let before = opens_of(&root);
-            let got = with_subject(&ctx, text, |_, _, _| -> Result<()> {
-                panic!("the closure must not run on the old catalog's path")
+            let err = with_subject(&ctx, text, |_, _, _| -> Result<()> {
+                panic!("the closure must not run for a context that does not read the index")
             })
             .await
-            .unwrap();
-            assert_eq!(got, Read::OldCatalog(text.to_string()), "{text:?}");
+            .expect_err("a context that does not read the index is refused");
+            let refusal = err
+                .downcast_ref::<LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("a recoverable refusal, got: {err:#}"));
+            assert!(
+                refusal.message.contains("does not read the derived index"),
+                "{text:?}: {}",
+                refusal.message
+            );
             assert_eq!(opens_of(&root), before, "{text:?}: the index was opened");
         }
     }
@@ -488,22 +480,25 @@ mod tests {
 
         let got = with_subject(&ctx, "plan", |fresh, target, _| {
             Ok((
-                target.rel_path.clone(),
-                crate::librarian::derived::query::documents(&fresh.conn)?.len(),
+                (
+                    target.rel_path.clone(),
+                    crate::librarian::derived::query::documents(&fresh.conn)?.len(),
+                ),
+                target.clone(),
             ))
         })
         .await
         .unwrap();
         assert_eq!(
             got,
-            Read::Derived {
-                value: ("docs/plan.md".to_string(), 1),
-                target: ReadTarget {
+            (
+                ("docs/plan.md".to_string(), 1),
+                ReadTarget {
                     rel_path: "docs/plan.md".to_string(),
                     old_id: id_at(&root, "docs/plan.md"),
                     hex_input: false,
                 },
-            }
+            )
         );
         assert_eq!(opens_of(&root), 1, "one call, one open");
 
@@ -527,23 +522,21 @@ mod tests {
                 target.old_id.clone(),
                 ids.id_for("docs/plan.md"),
                 ids.id_for("docs/b.md"),
+                target.rel_path.clone(),
             ))
         })
         .await
         .unwrap();
-        let Read::Derived { value, target } = got else {
-            panic!("a key of the index reads the index: {got:?}");
-        };
         assert_eq!(
-            value,
+            got,
             (
                 id_at(&main, "docs/plan.md"),
                 id_at(&main, "docs/plan.md"),
                 b_wt,
+                "docs/plan.md".to_string(),
             ),
             "the worktree's row for a forked document, the main checkout's id for the rest"
         );
-        assert_eq!(target.rel_path, "docs/plan.md");
     }
 
     /// An error of the closure is a recoverable refusal carrying its outermost message only; a
@@ -585,12 +578,12 @@ mod tests {
         );
     }
 
-    /// A 16-hex id follows `resolve_for_read`, not the old resolver: `resolve_doc_refs` passes a hex
-    /// id through for both, but over the index a hex id with no old row and no derived match, a
-    /// row inside the checkout the index neither holds nor skips, or a row outside both roots is
-    /// refused naming the checkout; a row of a document of the index resolves with `hex_input` set.
+    /// A 16-hex id follows `resolve_for_read`: over the index a hex id with no old row and no derived
+    /// match, a row inside the checkout the index neither holds nor skips, or a row outside both
+    /// roots is refused naming the checkout; a row of a document of the index resolves with
+    /// `hex_input` set.
     #[tokio::test]
-    async fn a_hex_id_follows_resolve_for_read_not_the_old_resolver() {
+    async fn a_hex_id_follows_resolve_for_read() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let plan = id_at(&root, "docs/plan.md");
         let gone = id_at(&root, "docs/gone.md");
@@ -606,22 +599,12 @@ mod tests {
             ],
         );
 
-        // The old resolver reads a hex id as it is, so it cannot refuse any of them.
-        let old = old_only_ctx(&root);
-        for hex in [plan.as_str(), gone.as_str(), outside.as_str(), unknown] {
-            let mut args = serde_json::json!({"action": "event_list", "id": hex});
-            super::super::doc_ref::resolve_doc_refs(&old, &mut args).unwrap();
-            assert_eq!(args["id"], hex, "the old resolver passes a hex id through");
-        }
-
-        match with_subject(&ctx, &plan, |_, _, _| Ok(())).await.unwrap() {
-            Read::Derived { target, .. } => {
-                assert_eq!(target.rel_path, "docs/plan.md");
-                assert!(target.hex_input);
-                assert_eq!(target.old_id, plan);
-            }
-            other => panic!("a hex id of a document of the index reads the index: {other:?}"),
-        }
+        let target = with_subject(&ctx, &plan, |_, target, _| Ok(target.clone()))
+            .await
+            .expect("a hex id of a document of the index reads the index");
+        assert_eq!(target.rel_path, "docs/plan.md");
+        assert!(target.hex_input);
+        assert_eq!(target.old_id, plan);
         let outside_err = with_subject(&ctx, &outside, |_, _, _| Ok(()))
             .await
             .expect_err("a row outside both roots is not in this checkout's index");

@@ -21,15 +21,6 @@ use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, EdgeRecord, EventRecord};
 use crate::librarian::derived::reader::{open_fresh, Fresh};
 
-/// What a `doc(get)` call reads.
-pub(super) enum Subject {
-    /// The old catalog's row with this id serves the whole call: the context does not read the
-    /// derived index (the id is the one `resolve_doc_refs` gave).
-    OldCatalog(String),
-    /// A document of the checkout's derived index.
-    Derived(Box<Derived>),
-}
-
 /// A document of the checkout's derived index, as `get::call` reads it.
 pub(super) struct Derived {
     /// `id` is the old id (E4a-R8), `abs_path` the git root joined with the document's path, the
@@ -149,23 +140,21 @@ fn links_of(
     Ok(DerivedLinks { links, entry_links })
 }
 
-/// The subject of `doc(get, id=<id>)`.
+/// The subject of `doc(get, id=<id>)`: a document of the checkout's derived index.
 ///
-/// With no derived checkout ([`derived_checkout`] is `None`), `id` as given, for the old catalog.
-/// Otherwise the checkout's index is opened and refreshed ([`open_fresh`], on a blocking thread and
-/// with no catalog lock held, E4a-R20) and `id` is resolved over it ([`resolve_for_read`], whose
-/// refusals never name `reindex`, E4a-R10). A refusal of the open is passed on; any other error of
-/// it becomes a recoverable refusal that carries its outermost message only (an inner git message
-/// can name an absolute path). With `links`, the document's links are read over the same open
-/// index ([`links_of`]).
+/// The checkout's index is opened and refreshed ([`read_fresh`], on a blocking thread and with no
+/// catalog lock held, E4a-R20) and `id` is resolved over it ([`resolve_for_read`], whose refusals
+/// never name `reindex`, E4a-R10). A context that does not read the derived index is refused
+/// ([`require_derived_read`](super::require_derived_read)). A refusal of the open is passed on;
+/// any other error of it becomes a recoverable refusal that carries its outermost message only (an
+/// inner git message can name an absolute path). With `links`, the document's links are read over
+/// the same open index ([`links_of`]).
 pub(super) async fn subject(
     ctx: &ToolContext,
     id: &str,
     links: Option<&LinkQuery>,
-) -> Result<Subject> {
-    let Some(project) = super::derived_checkout_for_read(ctx)? else {
-        return Ok(Subject::OldCatalog(id.to_string()));
-    };
+) -> Result<Derived> {
+    let project = super::require_derived_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
     let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
     let Some(document) = query::document_at(&fresh.conn, &target.rel_path)? else {
@@ -281,7 +270,7 @@ pub(super) async fn subject(
         file_sha256: String::new(),
         confidence: document.confidence,
     };
-    Ok(Subject::Derived(Box::new(Derived {
+    Ok(Derived {
         row,
         head,
         latest_event,
@@ -290,7 +279,7 @@ pub(super) async fn subject(
         augmentation,
         superseded,
         links,
-    })))
+    })
 }
 
 /// `read` over the derived index of `project`'s checkout, opened and refreshed by [`open_fresh`]:

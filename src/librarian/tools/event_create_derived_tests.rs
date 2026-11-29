@@ -834,11 +834,11 @@ async fn event_create_on_a_box_entry_writes_an_event_section() {
 }
 
 /// I-2 under I-1 (a): a note written in a worktree on a document the main checkout has a row
-/// for, with two events, goes on a plain row at the worktree path. `state_at` replays the history
-/// under the id that each session's readers key the document by (`old_id_for`): the worktree's
-/// row holds the note alone; the main checkout's row keeps its two events.
+/// for, with two events, goes on a plain row at the worktree path, the id that each session's
+/// readers key the document by (`old_id_for`): the worktree's row holds the note alone; the main
+/// checkout's row keeps its two events.
 #[tokio::test]
-async fn state_at_in_a_worktree_after_a_typed_write_reads_the_worktree_row() {
+async fn a_typed_write_in_a_worktree_goes_on_the_worktree_row() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
     let main_id = id_at(&main, PLAN);
     let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
@@ -873,12 +873,11 @@ async fn state_at_in_a_worktree_after_a_typed_write_reads_the_worktree_row() {
     assert_eq!(kinds_of(&ctx, &wt_id), ["note"]);
     {
         let cat = ctx.catalog.lock();
-        let row = artifact::get(&cat, &wt_id).unwrap().unwrap();
-        let state = super::state_at::replay_state_at(&cat, &row, i64::MAX).unwrap();
+        let latest = events::latest_for_artifact(&cat, &wt_id).unwrap();
         assert_eq!(
-            state.latest_event_summary.as_ref().map(|e| e["id"].clone()),
-            Some(json!(note_id)),
-            "the worktree's state_at replays the note last"
+            latest.map(|e| e.id),
+            Some(note_id),
+            "the worktree's row holds the note as its newest event"
         );
     }
     assert_eq!(
