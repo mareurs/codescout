@@ -12,6 +12,9 @@ related:
 brainstorm_specialists:
   - architecture-snow-lion
   - prompt-hamsa
+anchors:
+- src/librarian/tools/context_derived.rs#goal_filter sha256:ad083832e1e7eee58a6764e9466342728a2f85ba8227e30a1b7d2d0752681e57
+- src/librarian/tools/context_derived.rs#pack_derived sha256:4dc9c74de0df2c520f14cc30ed674bca48be15d46fee8e762e7c378a7e1d8183
 ---
 
 # Goal-Tracker Archetype — Design
