@@ -3,6 +3,11 @@ id: '8c85f7ea789fe0df'
 kind: spec
 status: draft
 title: 'One tracker model: every tracker is a box, and tracker-conventions keeps only what nothing else teaches (design)'
+anchors:
+- src/librarian/tools/append_entry.rs#call sha256:2a5a8222e254514586716c884fde68b317033510ee8ed5e3816cd3ed267a45c9
+- src/prompts/mod.rs#SECTION_WAIVERS sha256:b3758abd078e716b35743cfd192bba9d51410a05baeda3b236797c76cd173a79
+- src/prompts/guides/tracker-conventions.md sha256:dae7b11290b29942f01998684e1c4b997a4aee9cfa920b88aba1f6108de681cc
+- src/librarian/tools/mod.rs#rekey_prefix sha256:20f39b0b70f4ce309f1b465136a0ebe6cf4f7d984503d2809dacc890975a5b1f
 ---
 
 # One tracker model: every tracker is a box, and tracker-conventions keeps only what nothing else teaches (design)
