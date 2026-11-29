@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # API Naming Redesign — Parameter and Tool Names
 
 **Date:** 2026-03-25
