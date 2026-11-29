@@ -10,6 +10,11 @@ tags:
 - scaffolding
 - design
 topic: Shared tracker archiving preservation machinery
+anchors:
+- src/librarian/tools/link_scan/extract.rs#entry_sections sha256:f54c48c1f89e53d03c49802ca5074124cc4fc19bcb222f12b7537f8550ecce9a
+- src/librarian/tools/link_scan/extract.rs#EntrySection sha256:505a9aa08584485f077b0196a6287712773e5184a42cb4efd9737fff1f4d81a5
+- src/librarian/tools/append_entry.rs#call sha256:2a5a8222e254514586716c884fde68b317033510ee8ed5e3816cd3ed267a45c9
+- src/librarian/catalog/graft.rs#graft_rows sha256:dde0bedb1040d4a29599d1375c3e7e7eef01cf79486587707f8331fbd0dc614a
 ---
 
 # Tracker archiving scaffolding
