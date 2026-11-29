@@ -1,9 +1,9 @@
-//! The live entries of every box that anchors a file: the lookup a tool call that names a file
-//! uses to say which decisions rest on it.
+//! The live box entries and the live specs and plans that anchor a file: the lookup a tool call
+//! that names a file uses to say which decisions and documents rest on it.
 //!
 //! The index is built from every collection folder `docs/boxes/<box>/<collection>/` that has a
-//! readme, and cached per root. Each call stats
-//! the `.md` files of those folders and compares a fingerprint of `(path, mtime, len)`; only a
+//! readme and from the Markdown files under `docs/superpowers/specs` and `plans`, and cached per
+//! root. Each call stats those files and compares a fingerprint of `(path, mtime, len)`; only a
 //! mismatch reads and parses them again.
 
 use std::collections::hash_map::DefaultHasher;
@@ -51,14 +51,16 @@ impl AnchoredEntry {
     }
 }
 
-/// File (repo-relative, `/`) to the live entries anchored at it, in `(box_key, key)` order.
+/// File (repo-relative, `/`) to the live entries and documents anchored at it: box entries by
+/// `(box_key, key)`, then documents by path.
 type Index = HashMap<String, Vec<AnchoredEntry>>;
 
 /// The index of each root seen, with the fingerprint of the files it was built from.
 static INDEX: Mutex<Option<HashMap<PathBuf, (u64, Index)>>> = Mutex::new(None);
 
-/// Live entries of every box with an anchor on `rel_path` (forward slashes, relative to `root`),
-/// sorted by `(box_key, key)`. Never errors: an unreadable folder or file contributes nothing.
+/// Live box entries and documents with an anchor on `rel_path` (forward slashes, relative to
+/// `root`): box entries sorted by `(box_key, key)`, then documents sorted by path. Never errors:
+/// an unreadable folder or file contributes nothing.
 pub fn anchored_at(root: &Path, rel_path: &str) -> Vec<AnchoredEntry> {
     let boxes = box_dirs(root);
     let fingerprint = fingerprint(root, &boxes);
@@ -137,7 +139,10 @@ fn document_title(text: &str, rel: &str) -> String {
         Ok((fm, body)) => (fm, body),
         Err(_) => (None, text),
     };
-    if let Some(title) = fm.and_then(|f| f.title).map(|t| t.trim().to_string()) {
+    if let Some(title) = fm
+        .and_then(|f| f.title)
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+    {
         if !title.is_empty() {
             return title;
         }
@@ -565,6 +570,20 @@ mod tests {
             &format!("---\nstatus: draft\nanchors:\n- src/a.rs sha256:{HASH}\n---\nno heading\n"),
         );
         assert_eq!(anchored_at(t.path(), "src/a.rs"), [doc_found(SPEC, "s")]);
+    }
+
+    #[test]
+    fn a_title_on_several_lines_is_one_line() {
+        let t = tempfile::tempdir().unwrap();
+        write(
+            t.path(),
+            SPEC,
+            &format!(
+                "---\nstatus: draft\ntitle: |\n  line one\n  - line two\nanchors:\n- src/a.rs sha256:{HASH}\n---\n"
+            ),
+        );
+        let found = anchored_at(t.path(), "src/a.rs");
+        assert_eq!(found, [doc_found(SPEC, "line one - line two")]);
     }
 
     #[test]

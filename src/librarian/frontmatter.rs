@@ -429,6 +429,18 @@ pub fn upsert_int_line(doc: &str, key: &str, value: u64) -> Option<String> {
     None
 }
 
+/// The text after the colon of a top-level `key:` line, when `line` is that key spelled bare, in
+/// double or single quotes, with spaces allowed before the colon. `None` for another key, such as
+/// `key_extra:`.
+fn key_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(key).or_else(|| {
+        ['"', '\'']
+            .iter()
+            .find_map(|q| line.strip_prefix(*q)?.strip_prefix(key)?.strip_prefix(*q))
+    })?;
+    rest.trim_start_matches(' ').strip_prefix(':')
+}
+
 /// Set the top-level list `<key>:` to `items` as a block sequence, touching no other line of
 /// the document. Replaces the key's block in place, inserts it above the closing delimiter when
 /// the key is absent, and removes it when `items` is empty. Items are written as given, bare. The
@@ -448,7 +460,11 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
     } else {
         return None;
     };
-    let prefix = format!("{key}:");
+    let open_eol = if doc.starts_with("---\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let lines: Vec<&str> = doc[after_open..].split_inclusive('\n').collect();
     let mut offset = after_open;
     let mut found: Option<(usize, usize)> = None; // byte range of the key's block
@@ -457,16 +473,11 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
     while i < lines.len() {
         let trimmed = lines[i].trim_end_matches(['\r', '\n']);
         if trimmed == "---" {
-            let eol = if lines[i].ends_with("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            };
-            closing = Some((offset, eol));
+            closing = Some((offset, open_eol));
             break;
         }
-        if found.is_none() && trimmed.starts_with(&prefix) {
-            let value = trimmed[prefix.len()..].trim();
+        if let Some(value) = found.is_none().then(|| key_value(trimmed, key)).flatten() {
+            let value = value.trim();
             if !value.is_empty() && !(value.starts_with('[') && value.ends_with(']')) {
                 return None;
             }
@@ -1294,6 +1305,29 @@ mod tests {
         );
         let multi = "---\nanchors: [x,\n  y]\ntitle: T\n---\n";
         assert_eq!(splice_list_key(multi, "anchors", &items), None);
+    }
+
+    #[test]
+    fn splice_list_key_takes_its_line_ending_from_the_opening_delimiter() {
+        let doc = "---\r\ntitle: T\r\n---";
+        let items = vec!["a.rs#f sha256:1".to_string()];
+        assert_eq!(
+            splice_list_key(doc, "anchors", &items).unwrap(),
+            "---\r\ntitle: T\r\nanchors:\r\n- a.rs#f sha256:1\r\n---"
+        );
+    }
+
+    #[test]
+    fn splice_list_key_matches_the_key_in_its_yaml_spellings() {
+        let items = vec!["a.rs#f sha256:1".to_string()];
+        for key_line in ["anchors :", "\"anchors\":", "'anchors':"] {
+            let doc = format!("---\n{key_line}\n- x.rs#g sha256:2\ntitle: T\n---\n");
+            assert_eq!(
+                splice_list_key(&doc, "anchors", &items).unwrap(),
+                "---\nanchors:\n- a.rs#f sha256:1\ntitle: T\n---\n",
+                "{key_line}"
+            );
+        }
     }
 
     #[test]

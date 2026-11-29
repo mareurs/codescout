@@ -235,7 +235,7 @@ pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger)
     let fresh_docs: Vec<(&str, &str, String)> = documents
         .into_iter()
         .filter_map(|e| {
-            let doc = e.doc.as_deref()?;
+            let doc = e.doc.as_deref().filter(|d| *d != path)?;
             Some((doc, e.title.as_str(), format!("anchored:{doc}")))
         })
         .filter(|(_, _, key)| !ledger.contains(key))
@@ -278,8 +278,8 @@ pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger)
 /// The text of the documents block for `path` and how many of `docs` (`(path, title, key)`) it
 /// shows. It shows the most documents whose block, with the line that counts the rest, fits within
 /// [`DOCS_BLOCK_MAX`], and at least one. A title is cut to [`DOCS_TITLE_MAX`]. When even the first
-/// document does not fit, its line keeps the whole path and drops the title: a cut path names no
-/// file.
+/// document does not fit, its line keeps the whole path (a cut path names no file) and a title cut
+/// to the room left, or no title when less than 8 bytes are left.
 fn documents_block_text(path: &str, docs: &[(&str, &str, String)]) -> (String, usize) {
     let head = format!(
         "<!-- documents that rest on {path}, once per agent. \
@@ -308,13 +308,23 @@ fn documents_block_text(path: &str, docs: &[(&str, &str, String)]) -> (String, u
             return (text, n);
         }
     }
-    let mut text = format!("{head}\n- {}", docs[0].0);
-    if docs.len() > 1 {
-        text.push_str(&format!(
+    let more = if docs.len() > 1 {
+        format!(
             "\n+{} more arrive on the next call that names this file",
             docs.len() - 1
-        ));
-    }
+        )
+    } else {
+        String::new()
+    };
+    let lead = format!("{head}\n- {}", docs[0].0);
+    // The leading newline of the block counts. A title is worth keeping from 8 bytes up.
+    let room = DOCS_BLOCK_MAX.saturating_sub(1 + lead.len() + 2 + more.len());
+    let mut text = if room >= 8 {
+        format!("{lead}: {}", cut_to(docs[0].1, room))
+    } else {
+        lead
+    };
+    text.push_str(&more);
     (text, 1)
 }
 
@@ -1031,6 +1041,49 @@ mod tests {
         let title = line.split_once(": ").unwrap().1;
         assert!(title.len() <= DOCS_TITLE_MAX, "{title:?}");
         assert!(title.ends_with('…'), "{title:?}");
+    }
+
+    #[test]
+    fn a_title_is_cut_to_the_room_left_when_the_path_leaves_little() {
+        let v = json!({});
+        let path = format!("docs/superpowers/specs/{}.md", "p".repeat(203));
+        let entries = vec![AnchoredEntry::document(&path, &"x".repeat(100))];
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            blocks[0].len() <= DOCS_BLOCK_MAX,
+            "{} bytes",
+            blocks[0].len()
+        );
+        assert!(
+            blocks[0].contains(&format!("\n- {path}: ")),
+            "{}",
+            blocks[0]
+        );
+        let title = blocks[0]
+            .lines()
+            .last()
+            .unwrap()
+            .split_once(": ")
+            .unwrap()
+            .1;
+        assert!(title.len() >= 8 && title.ends_with('…'), "{title:?}");
+    }
+
+    #[test]
+    fn a_document_is_not_pushed_at_the_call_that_names_it() {
+        let v = json!({});
+        let entries = documents(1);
+        let mut c = anchored_ctx(&v, &entries);
+        c.anchored_path = Some("docs/superpowers/specs/d01.md");
+        let mut ledger = GuideLedger::default();
+        assert!(matches!(
+            emit_anchored_entries(&c, &mut ledger),
+            Emitted::Declined
+        ));
+        assert!(!ledger.contains("anchored:docs/superpowers/specs/d01.md"));
     }
 
     #[test]

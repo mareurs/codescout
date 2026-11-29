@@ -69,7 +69,8 @@ pub(crate) struct PostCtx<'a> {
     /// The call's `path`, relative to the project root with forward slashes, when it names a
     /// file `call_content` could look up; `None` otherwise.
     pub anchored_path: Option<&'a str>,
-    /// The live box entries anchored at `anchored_path`, in `(box_key, key)` order, looked up
+    /// The live box entries and the live specs and plans anchored at `anchored_path`, box entries
+    /// first in `(box_key, key)` order, then documents by path, looked up
     /// by `call_content` before it took the ledger lock. Empty when there is no path.
     pub anchored: &'a [crate::librarian::lifecycle::anchored::AnchoredEntry],
     /// The anchors of the spec or plan named by `anchored_path` that changed or are gone, judged
