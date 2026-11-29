@@ -29,8 +29,8 @@ pub fn scratch_boxes_dir_under(start: &Path, root: &Path) -> Result<PathBuf, Str
     Ok(resident_repo_root_under(start, root)?.join("boxes"))
 }
 
-/// `<scratch_boxes_dir>/<session_id>`. Refuses an id that is empty, holds `/` or `\`, or starts
-/// with `.`, because the id is one path component and must not escape or hide.
+/// `<scratch_boxes_dir>/<session_id>`. Refuses an id that [`check_session_id`] refuses, because the
+/// id is one path component and must not escape or hide.
 pub fn scratch_dir(start: &Path, session_id: &str) -> Result<PathBuf, String> {
     scratch_dir_under(start, &default_root()?, session_id)
 }
@@ -41,10 +41,22 @@ pub fn scratch_dir_under(start: &Path, root: &Path, session_id: &str) -> Result<
     Ok(scratch_boxes_dir_under(start, root)?.join(session_id))
 }
 
-fn check_session_id(id: &str) -> Result<(), String> {
+/// Whether `id` can name a scratch folder: one plain path component that does not hide, holds no
+/// control character, and is not [`EXPIRED_LOG`].
+pub fn check_session_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.contains('/') || id.contains('\\') || id.starts_with('.') {
         return Err(format!(
-            "session id '{id}' is not one plain path component; use an id without '/', '\\' or a leading '.'"
+            "session id {id:?} is not one plain path component; use an id without '/', '\\' or a leading '.'"
+        ));
+    }
+    if id.chars().any(char::is_control) {
+        return Err(format!(
+            "session id {id:?} holds a control character; use an id of printable characters"
+        ));
+    }
+    if id == EXPIRED_LOG {
+        return Err(format!(
+            "session id {id:?} is the name of the log of expired scratch boxes; use another id"
         ));
     }
     Ok(())
@@ -324,5 +336,27 @@ mod tests {
     #[test]
     fn a_plain_session_id_is_accepted_by_the_check() {
         assert!(check_session_id("abc-123_x.y").is_ok());
+    }
+
+    // mutation: drop the EXPIRED_LOG comparison; a session could then make its box where the log is.
+    #[test]
+    fn the_name_of_the_expired_log_is_refused_as_a_session_id() {
+        let err = check_session_id(EXPIRED_LOG).unwrap_err();
+        assert!(err.contains("session id"), "{err}");
+        assert!(err.contains(EXPIRED_LOG), "{err}");
+        assert!(err.contains("; "), "a reason and a next step: {err}");
+    }
+
+    // mutation: drop the control-character check; a newline would split a line of expired.log.
+    #[test]
+    fn a_session_id_with_a_control_character_is_refused() {
+        for id in ["a\nb", "a\tb", "a\rb", "a\u{7f}b", "\u{1b}[31m"] {
+            let err = check_session_id(id).unwrap_err();
+            assert!(err.contains("session id"), "{id:?}: {err}");
+            assert!(
+                !err.contains('\n') && !err.contains('\t'),
+                "one line: {err:?}"
+            );
+        }
     }
 }
