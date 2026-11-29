@@ -1,0 +1,609 @@
+//! `codescout box scratch`, through the real binary: the box of one session lives under the
+//! resident root, outside the checkout, so the checkout stays clean; the root view reports and
+//! expires the boxes of other sessions.
+//!
+//! Every spawned process gets its whole environment from its `Command` (`env_clear`, then only what
+//! the test names): `CODESCOUT_RESIDENT_ROOT` is a temp dir outside the checkout, `HOME` is an empty
+//! temp dir (no session registry, so every other session is `Unknown` and counts as gone), and the
+//! session id comes from the test, never from the developer's shell. The test process's own
+//! environment is never changed (`docs/conventions/test-env-isolation.md`, rule A).
+//!
+//! Run with: `cargo test --test cli_box_scratch`
+
+// Windows: not run, the runner is untested there by design.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
+
+struct Fx {
+    _tmp: tempfile::TempDir,
+    /// The checkout.
+    root: PathBuf,
+    /// `CODESCOUT_RESIDENT_ROOT`, outside the checkout.
+    resident: PathBuf,
+    home: PathBuf,
+    state: PathBuf,
+}
+
+impl Fx {
+    /// `<resident>/<repo>/boxes`: where the scratch boxes of the sessions are.
+    fn boxes(&self) -> PathBuf {
+        self.resident.join("proj").join("boxes")
+    }
+
+    /// The scratch folder of a session, and its collection folder.
+    fn collection_of(&self, session: &str) -> PathBuf {
+        self.boxes()
+            .join(session)
+            .join("docs/boxes/scratch/scratch")
+    }
+}
+
+/// A real git checkout `proj` with one commit, a resident root beside it, and an empty `HOME`.
+fn fx() -> Fx {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().to_path_buf();
+    let root = base.join("proj");
+    let resident = base.join("resident");
+    let home = base.join("home");
+    let state = base.join("state");
+    for d in [&root, &resident, &home, &state] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(
+        root.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = 1\n",
+    )
+    .unwrap();
+    // The opt-in line a `doc` write asks for (the batched ledger of `with_due_record` needs it).
+    std::fs::write(
+        root.join(".gitignore"),
+        ".hidden/\n/.codescout/derived.db*\n",
+    )
+    .unwrap();
+    std::fs::write(state.join("workspace.toml"), "").unwrap();
+    std::fs::write(state.join("no-startup.env"), "").unwrap();
+    let fx = Fx {
+        _tmp: tmp,
+        root,
+        resident,
+        home,
+        state,
+    };
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    git(&fx.root, &["config", "commit.gpgsign", "false"]);
+    let hooks = fx.root.join(".git/no-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    // The checkout write lock's files are the lock's own; keep them out of `git status`.
+    std::fs::write(
+        fx.root.join(".git/info/exclude"),
+        "/.codescout/checkout.lock*\n/.codescout/box/state/\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+    fx
+}
+
+/// `git` in `dir` with the variables that redirect git removed.
+fn git_command(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir);
+    for v in [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+    ] {
+        cmd.env_remove(v);
+    }
+    cmd
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_command(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn commit_all(fx: &Fx) {
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "state"]);
+}
+
+/// The ids a call runs as: the Claude Code one and the Codex one (each `None` is removed).
+#[derive(Clone, Copy, Default)]
+struct Ids<'a> {
+    claude: Option<&'a str>,
+    codex: Option<&'a str>,
+}
+
+fn claude(id: &str) -> Ids<'_> {
+    Ids {
+        claude: Some(id),
+        codex: None,
+    }
+}
+
+/// `codescout box <args>` in `dir`, with an environment made of nothing but what is named here.
+fn run_in(fx: &Fx, dir: &Path, ids: Ids<'_>, args: &[&str]) -> Output {
+    run_with(fx, dir, ids, args, None)
+}
+
+/// [`run_in`] with the file `stdin` (when given) as the standard input.
+fn run_with(fx: &Fx, dir: &Path, ids: Ids<'_>, args: &[&str], stdin: Option<&Path>) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    cmd.arg("box")
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &fx.home)
+        .env("CODESCOUT_RESIDENT_ROOT", &fx.resident)
+        .env("XDG_STATE_HOME", &fx.state)
+        .env("XDG_CACHE_HOME", fx.state.join("cache"))
+        .env("LIBRARIAN_WORKSPACE", fx.state.join("workspace.toml"))
+        .env("LIBRARIAN_DB", fx.state.join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", fx.state.join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1");
+    if let Some(id) = ids.claude {
+        cmd.env("CLAUDE_CODE_SESSION_ID", id);
+    }
+    if let Some(id) = ids.codex {
+        cmd.env("CODEX_SESSION_ID", id);
+    }
+    cmd.stdin(match stdin {
+        Some(path) => std::process::Stdio::from(std::fs::File::open(path).unwrap()),
+        None => std::process::Stdio::null(),
+    });
+    cmd.output().unwrap()
+}
+
+fn boxed(fx: &Fx, ids: Ids<'_>, args: &[&str]) -> Output {
+    run_in(fx, &fx.root, ids, args)
+}
+
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).to_string()
+}
+
+/// The first line of stdout.
+fn first_line(o: &Output) -> String {
+    out(o).lines().next().unwrap_or_default().to_string()
+}
+
+/// The key of the entry a `scratch add --json` made. (A session's first call also prints the core
+/// card ahead of the plain text, so the plain text is not read for it.)
+fn key_of(o: &Output) -> String {
+    let text = out(o);
+    let line = text
+        .lines()
+        .find(|l| l.starts_with('{'))
+        .unwrap_or_else(|| panic!("no JSON line: {text}"));
+    let v: serde_json::Value = serde_json::from_str(line).unwrap();
+    v["key"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{v}"))
+        .to_string()
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).to_string()
+}
+
+fn all(o: &Output) -> String {
+    format!("{}{}", out(o), err(o))
+}
+
+fn ok(o: &Output) -> &Output {
+    assert_eq!(o.status.code(), Some(0), "{}", all(o));
+    o
+}
+
+fn status(fx: &Fx) -> String {
+    git(&fx.root, &["status", "--porcelain"])
+}
+
+/// Every file below `dir` (not folders), sorted.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_dir() {
+                stack.push(e.path());
+            } else {
+                found.push(e.path());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Set the modification time of EVERY file below `dir` to `age` ago. Nothing may be written below
+/// `dir` afterwards: a write refreshes the time.
+fn age_files(dir: &Path, age: Duration) {
+    let then = SystemTime::now() - age;
+    for f in files_under(dir) {
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+    }
+}
+
+const DAY: Duration = Duration::from_secs(86_400);
+
+// mutation: write the scratch box under the checkout instead of the resident root; the status is
+// then dirty and the file is not under the resident root.
+#[test]
+fn a_scratch_add_leaves_the_checkout_clean_and_lands_under_the_resident_root() {
+    let fx = fx();
+    assert_eq!(status(&fx), "", "the fixture starts clean");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let o = boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "add", "--kind", "note", "--title", "x"],
+    );
+    ok(&o);
+    assert!(
+        !out(&o).trim().is_empty(),
+        "the key is printed: {}",
+        all(&o)
+    );
+
+    assert_eq!(status(&fx), "", "git status --porcelain is empty");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let files = files_under(&fx.collection_of("s-1"));
+    let names: Vec<String> = files
+        .iter()
+        .map(|f| f.file_name().unwrap().to_string_lossy().to_string())
+        .collect();
+    assert!(names.iter().any(|n| n == "readme.md"), "{names:?}");
+    assert!(
+        names.iter().any(|n| n.ends_with("-x.md")),
+        "the entry file is there: {names:?}"
+    );
+    assert!(
+        files.iter().all(|f| f.starts_with(&fx.resident)),
+        "{files:?}"
+    );
+    assert!(
+        !fx.root.join("docs").exists(),
+        "nothing was written under the checkout's docs"
+    );
+}
+
+// mutation: key the box by the process id or a fresh id per call instead of the session id; the
+// second call then makes another box.
+#[test]
+fn a_second_process_with_the_same_id_adds_into_the_same_box() {
+    let fx = fx();
+    let first = key_of(ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "add", "--json", "--title", "one"],
+    )));
+    let second = key_of(ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "add", "--json", "--title", "two"],
+    )));
+    assert_ne!(first, second);
+
+    let boxes: Vec<_> = std::fs::read_dir(fx.boxes())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(boxes, ["s-1"], "one box folder");
+    let entries = files_under(&fx.collection_of("s-1"))
+        .into_iter()
+        .filter(|f| f.file_name().unwrap() != "readme.md")
+        .count();
+    assert_eq!(entries, 2, "both entries are in the one box");
+    let list = out(ok(&boxed(&fx, claude("s-1"), &["scratch", "list"])));
+    assert!(list.contains(&first) && list.contains(&second), "{list}");
+    assert_eq!(status(&fx), "");
+}
+
+// mutation: read only CLAUDE_CODE_SESSION_ID; the call then refuses for want of a session id.
+#[test]
+fn a_codex_session_id_alone_creates_that_sessions_box() {
+    let fx = fx();
+    let ids = Ids {
+        claude: None,
+        codex: Some("codex-7"),
+    };
+    ok(&boxed(
+        &fx,
+        ids,
+        &["scratch", "add", "--title", "from codex"],
+    ));
+    // A Codex id names its folder with the prefix `_codex-`.
+    assert!(
+        fx.collection_of("_codex-codex-7")
+            .join("readme.md")
+            .is_file(),
+        "{:?}",
+        files_under(&fx.resident)
+    );
+    assert_eq!(status(&fx), "");
+}
+
+// mutation: leave the `Promoted from` line out of the body `promote` files, or file the title only.
+#[test]
+fn promote_files_the_whole_entry_in_the_target_with_a_promoted_from_line() {
+    let fx = fx();
+    // A ledger of the checkout to promote into.
+    let coll = fx.root.join("docs/boxes/runtime/runtime");
+    std::fs::create_dir_all(&coll).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/runtime/readme.md"),
+        "---\nkind: box\ntitle: runtime\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        coll.join("readme.md"),
+        "---\ntitle: runtime\nlifetime: ledger\nentry_kinds: [note, todo]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    let body_file = fx.state.join("body.txt");
+    std::fs::write(&body_file, "the full body of the note\nsecond line\n").unwrap();
+    let o = run_with(
+        &fx,
+        &fx.root,
+        claude("s-1"),
+        &[
+            "scratch",
+            "add",
+            "--json",
+            "--kind",
+            "note",
+            "--title",
+            "Keep this",
+            "--text",
+            "body",
+            "-",
+        ],
+        Some(&body_file),
+    );
+    let key = key_of(ok(&o));
+    assert!(!key.is_empty(), "{}", all(&o));
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let o = boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "promote", &key, "--to", "runtime/runtime"],
+    );
+    ok(&o);
+    assert!(out(&o).contains("promoted"), "{}", all(&o));
+
+    let targets: Vec<PathBuf> = files_under(&coll)
+        .into_iter()
+        .filter(|f| f.file_name().unwrap() != "readme.md")
+        .collect();
+    assert_eq!(targets.len(), 1, "{targets:?}");
+    let text = std::fs::read_to_string(&targets[0]).unwrap();
+    assert!(
+        text.contains("the full body of the note\nsecond line"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Promoted from") && text.contains("session s-1") && text.contains(&key),
+        "{text}"
+    );
+    assert!(text.contains("Keep this"), "{text}");
+    // The scratch entry is closed as promoted, and no longer listed as open.
+    let list = out(ok(&boxed(&fx, claude("s-1"), &["scratch", "list"])));
+    assert!(!list.contains(&key), "{list}");
+    let all_list = out(ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "list", "--all"],
+    )));
+    assert!(
+        all_list.contains(&key) && all_list.contains("promoted"),
+        "{all_list}"
+    );
+    // The target is in the working tree; whether it is committed is the target box's own policy.
+    let _ = head;
+}
+
+/// A session `id` with one open entry titled `title`, its whole folder `age` old.
+fn dead_box(fx: &Fx, id: &str, title: &str, age: Duration) {
+    ok(&boxed(
+        fx,
+        claude(id),
+        &["scratch", "add", "--title", title],
+    ));
+    age_files(&fx.boxes().join(id), age);
+}
+
+// mutation: TTL 14 -> 13 days (the 13-day box is then removed), or 14 -> 15 (the 14-day box stays).
+#[test]
+fn a_box_13_days_old_is_listed_and_a_box_14_days_old_is_removed_and_named_in_the_log() {
+    let fx = fx();
+    dead_box(&fx, "s-0", "thirteen", DAY * 13);
+    let root = out(ok(&boxed(&fx, claude("s-1"), &[])));
+    let line = root
+        .lines()
+        .find(|l| l.starts_with("scratch:"))
+        .unwrap_or_else(|| panic!("a scratch line is in the root view: {root}"));
+    assert!(line.contains("s-0"), "{line}");
+    assert!(line.contains("1 open"), "{line}");
+    assert!(fx.boxes().join("s-0").is_dir(), "the box stays");
+    assert!(!fx.boxes().join("expired.log").exists(), "no log yet");
+
+    // The same box, a day older: every file is set again, and nothing is written afterwards.
+    age_files(&fx.boxes().join("s-0"), DAY * 14 + Duration::from_secs(60));
+    let root = out(ok(&boxed(&fx, claude("s-1"), &[])));
+    let line = root
+        .lines()
+        .find(|l| l.starts_with("scratch:"))
+        .unwrap_or_else(|| panic!("a scratch line is in the root view: {root}"));
+    assert!(
+        line.contains("removed s-0") && line.contains("dropped 1"),
+        "{line}"
+    );
+    assert!(line.contains("expired.log"), "{line}");
+    assert!(!fx.boxes().join("s-0").exists(), "the box is gone");
+    let log = std::fs::read_to_string(fx.boxes().join("expired.log")).unwrap();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    let fields: Vec<&str> = log.lines().next().unwrap().split('\t').collect();
+    assert_eq!(fields.len(), 5, "{log:?}");
+    assert_eq!(fields[1], "s-0");
+    assert!(fields[2].contains("thirteen"), "the entry key: {log:?}");
+    assert_eq!(fields[3], "note");
+    assert_eq!(fields[4], "thirteen");
+}
+
+// mutation: drop the `Some(id) != own` filter of `report_and_expire`; the 20-day-old box of the
+// calling session is then removed by its own root view.
+#[test]
+fn the_root_view_skips_the_callers_own_box_however_old() {
+    let fx = fx();
+    dead_box(&fx, "s-1", "mine", DAY * 20);
+    let root = out(ok(&boxed(&fx, claude("s-1"), &[])));
+    assert!(
+        !root.lines().any(|l| l.starts_with("scratch:")),
+        "own box is not reported: {root}"
+    );
+    assert!(
+        fx.collection_of("s-1").join("readme.md").is_file(),
+        "own box stays"
+    );
+    assert!(!fx.boxes().join("expired.log").exists());
+    // Another session's root view does remove it.
+    let root = out(ok(&boxed(&fx, claude("s-2"), &[])));
+    assert!(root.contains("removed s-1"), "{root}");
+    assert!(!fx.boxes().join("s-1").exists());
+}
+
+// mutation: `--json` of the root view drops the `scratch` array.
+#[test]
+fn the_root_json_lists_a_dead_sessions_box_under_scratch() {
+    let fx = fx();
+    dead_box(&fx, "s-0", "listed", DAY * 2);
+    let v: serde_json::Value =
+        serde_json::from_str(&out(ok(&boxed(&fx, claude("s-1"), &["--json"])))).unwrap();
+    let arr = v["scratch"].as_array().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(arr.len(), 1, "{v}");
+    assert_eq!(arr[0]["session"], "s-0", "{v}");
+    assert_eq!(arr[0]["open"], 1, "{v}");
+}
+
+/// A checkout with one batched ledger `l/l` and an entry filed by the session `dead-1` whose record
+/// file is two hours old: the record is due for the sweep of any other call.
+fn with_due_record() -> Fx {
+    let fx = fx();
+    let coll = fx.root.join("docs/boxes/l/l");
+    std::fs::create_dir_all(&coll).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/l/readme.md"),
+        "---\nkind: box\ntitle: l\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        coll.join("readme.md"),
+        "---\ntitle: l\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\ncommit: batched\n---\nBody.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+    let body = fx.state.join("pending-body.txt");
+    std::fs::write(&body, "body\n").unwrap();
+    let o = run_with(
+        &fx,
+        &fx.root,
+        claude("dead-1"),
+        &[
+            "l", "add", "--kind", "f", "--title", "pending", "--text", "body", "-",
+        ],
+        Some(&body),
+    );
+    ok(&o);
+    let record = fx.root.join(".codescout/box/state/batched/dead-1.jsonl");
+    assert!(record.is_file(), "a record was made: {}", all(&o));
+    age_files(record.parent().unwrap(), Duration::from_secs(2 * 3600));
+    fx
+}
+
+// mutation: drop `scratch::is_scratch` from the early return of `pending::sweep`; the scratch call
+// then commits the dead session's entry.
+#[test]
+fn a_scratch_call_does_not_sweep_a_dead_sessions_due_record_and_moves_no_head() {
+    // The control: the same due record is swept by a call on a box of the checkout.
+    let control = with_due_record();
+    let before = git(&control.root, &["rev-parse", "HEAD"]);
+    ok(&boxed(&control, claude("s-1"), &["l", "list"]));
+    assert_ne!(
+        git(&control.root, &["rev-parse", "HEAD"]),
+        before,
+        "the record is due: a call on a box commits it"
+    );
+
+    let fx = with_due_record();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let o = boxed(&fx, claude("s-1"), &["scratch", "add", "--title", "x"]);
+    ok(&o);
+    assert!(!all(&o).contains("sweep:"), "{}", all(&o));
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        head,
+        "HEAD is unmoved"
+    );
+    assert!(
+        fx.root
+            .join(".codescout/box/state/batched/dead-1.jsonl")
+            .is_file(),
+        "the record stays"
+    );
+}
+
+// mutation: a verb outside the list falls through to `end`; an absent id is read as an empty one.
+#[test]
+fn an_unknown_verb_and_a_call_with_no_session_id_each_refuse_in_one_line() {
+    let fx = fx();
+    // The first call of a session also teaches the core card, after the refusal; the second does not.
+    let o = boxed(&fx, claude("s-1"), &["scratch", "frobnicate"]);
+    assert_eq!(o.status.code(), Some(2), "{}", all(&o));
+    assert!(first_line(&o).starts_with("NOT DONE"), "{}", all(&o));
+    assert!(first_line(&o).contains("frobnicate"), "{}", all(&o));
+    let o = boxed(&fx, claude("s-1"), &["scratch", "frobnicate"]);
+    assert_eq!(o.status.code(), Some(2), "{}", all(&o));
+    let text = all(&o);
+    assert_eq!(text.trim().lines().count(), 1, "{text}");
+    assert!(text.trim().starts_with("NOT DONE"), "{text}");
+
+    let o = boxed(&fx, Ids::default(), &["scratch"]);
+    assert_eq!(o.status.code(), Some(2), "{}", all(&o));
+    let text = all(&o);
+    assert_eq!(text.trim().lines().count(), 1, "{text}");
+    assert!(text.trim().starts_with("NOT DONE"), "{text}");
+    assert!(text.contains("session id"), "{text}");
+    assert!(
+        !fx.boxes().exists(),
+        "a refused call makes no box: {:?}",
+        files_under(&fx.resident)
+    );
+}
