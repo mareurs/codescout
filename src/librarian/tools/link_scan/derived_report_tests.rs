@@ -816,15 +816,17 @@ async fn the_window_never_changes_the_totals_or_the_per_kind_distribution() {
 }
 
 /// The session-log template every reconnaissance pass copies cites its numbers by the key of the
-/// ledger that defines them, so a copy never has somewhere wrong to bind: a ledger under another
-/// key defines every number the template cites, and the copying repo's own session log restarts
-/// at `F-1`. Reads the LIVE template file off disk, so a regression to
+/// ledger that defines them, qualified by the repo that holds that ledger
+/// (`[[codescout/reconnaissance-patterns:R-1]]`), so a copy never has somewhere wrong to bind: a
+/// ledger under another key defines every number the template cites, and the copying repo's own
+/// session log restarts at `F-1`. Reads the LIVE template file off disk, so a regression to
 /// citations that bind across documents fails here, not on an empty corpus.
 ///
-/// A bare token binds only inside the document that writes it, so the copy makes no `ambiguous`,
-/// `cross_repo` or `malformed` finding; its citations of ledgers the copy does not hold are
-/// `unknown_key` danglings.
-// mutation: bind a bare or stem-qualified token to a same-numbered entry of another document.
+/// The repo qualifier names a repo the copying checkout is not, so each of the two citations is a
+/// `cross_repo` finding and nothing else: no `ambiguous`, `malformed` or `dangling` finding, and
+/// no edge to a document of the copy's own repo (`file`, `entry`), whatever number it defines.
+// mutation: bind a bare, stem-qualified or repo-qualified token to a same-numbered entry of
+// another document.
 #[tokio::test]
 async fn session_log_template_citations_never_bind_to_a_foreign_repos_namesakes() {
     let template = std::fs::read_to_string(concat!(
@@ -851,31 +853,47 @@ async fn session_log_template_citations_never_bind_to_a_foreign_repos_namesakes(
     assert_eq!(
         (
             &counts["ambiguous"],
-            &counts["cross_repo"],
+            &counts["dangling"],
             &counts["malformed"]
         ),
         (&json!(0), &json!(0), &json!(0)),
         "{out:#}"
     );
     assert_eq!(
-        counts["dangling"],
+        counts["cross_repo"],
         json!(2),
-        "the template's two citations of ledgers the copy does not hold: {out:#}"
+        "the template's two repo-qualified citations of another repo's ledgers: {out:#}"
     );
-    // The citations of the copy name ledgers (`reconnaissance-patterns`, its archived entries) the
-    // copying repo does not hold under those keys: they are dangling, never bound to a document
-    // under another key that happens to define the same number.
-    assert!(
-        out["dangling"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|f| f["kind"] == json!("unknown_key")),
+    // Both citations of the copy name a ledger of another repo (`codescout/...`): they stay
+    // `cross_repo` findings, never bound to a document of the copy's repo that happens to define
+    // the same number (`other-patterns.md` holds R-1 and R-7).
+    let mut cited: Vec<&str> = out["cross_repo"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            assert_eq!(f["kind"], json!("cross_repo"), "{out:#}");
+            assert_eq!(f["rel"], json!("cites"), "{out:#}");
+            assert_eq!(
+                f["rel_path"],
+                json!("docs/trackers/topic-session-log.md"),
+                "{out:#}"
+            );
+            f["cited"].as_str().unwrap()
+        })
+        .collect();
+    cited.sort_unstable();
+    assert_eq!(
+        cited,
+        [
+            "[[codescout/reconnaissance-patterns-archived-entries:R-7]]",
+            "[[codescout/reconnaissance-patterns:R-1]]",
+        ],
         "{out:#}"
     );
     let kinds = counts["by_kind"].as_object().unwrap();
     assert!(
-        kinds.keys().all(|k| k == "local" || k == "unknown_key"),
+        kinds.keys().all(|k| k == "local" || k == "cross_repo"),
         "no citation of the template binds to another document (`file`, `entry`): {out:#}"
     );
 }
