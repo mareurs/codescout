@@ -8,6 +8,11 @@ tags:
 - lifecycle
 - cli
 topic: box lifetimes, templates and promotion
+anchors:
+- src/librarian/lifecycle/schema.rs#Lifetime sha256:cf78fcb4c0432cbd1863312a450a434594bffef2c625664bfc487ffa9cb16966
+- src/cli/boxes/templates.rs#take_lifetime sha256:eb9902a3d6711098fc7905b5410fb99b4586bb713376ba7a99bb21bbcefd11b9
+- src/cli/boxes/core.rs#Session/from_env sha256:bda50d85225d3854ccb02e655136bdc7ad97b54ba47128c0475c9cc2b67a3d54
+- src/librarian/lifecycle/layout.rs#place sha256:8ca4c387dca62cd0ad4e6eaa86b5d3f84d41873097dbb71c2d00086409720203
 ---
 
 # Box lifetimes, templates and promotion
