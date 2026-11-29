@@ -169,6 +169,8 @@ fn show(root: &Path, rel: &str, text: &str, json: bool) -> Outcome {
             "{}\n",
             json!({"doc": rel, "anchors": anchors, "live": doc.live, "liveness": liveness})
         )
+    } else if rows.is_empty() && !doc.live {
+        format!("no anchors; {rel} is {liveness}, so nothing rests on it\n")
     } else if rows.is_empty() {
         "no anchors; codescout anchors <doc> --anchor path#symbol (or path:line)\n"
             .replace("<doc>", rel)
@@ -346,6 +348,24 @@ mod tests {
         assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(
             out.stdout.contains("no anchors; codescout anchors"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[test]
+    fn showing_an_ended_spec_with_no_anchors_says_it_is_ended_not_how_to_anchor_it() {
+        let dir = repo();
+        write(
+            dir.path(),
+            SPEC,
+            "---\nstatus: done\n---\n\n# A finished record\n",
+        );
+        commit_all(dir.path(), "ended");
+        let out = evaluate(&args(SPEC, &[], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("ended (done)") && !out.stdout.contains("--anchor"),
             "{}",
             out.stdout
         );
