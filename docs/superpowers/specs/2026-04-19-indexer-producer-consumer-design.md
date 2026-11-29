@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Indexer Producer/Consumer Refactor — Design Spec
 
 **Date:** 2026-04-19
