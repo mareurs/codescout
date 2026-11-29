@@ -6,6 +6,8 @@ title: 'Tracker lifecycle write core: the pure functions behind doc(create) and 
 anchors:
 - src/librarian/lifecycle/entry.rs#validate_entry sha256:23e3c56507e18af8c96b7c8c833e0c0391194e41e9ffdde4576b71ffc7e8146d
 - src/librarian/lifecycle/entry.rs#parse_entry sha256:0489aaa66a779e0b3c7d1d2850d0541704d1289e3dce00ab56727fbd5c105a22
+- src/librarian/lifecycle/write.rs#change_status sha256:6e8d33a4599e283c2b8a705ee6f6e8b5dd031b21ef94bcd39bb0fa4d64514013
+- src/librarian/lifecycle/write.rs#new_entry sha256:881d705e9033c5d01abd11e22f572675fe585fcf4106d052da965252058f065e
 ---
 
 # Tracker lifecycle write core: the pure functions behind `doc(create)` and `doc(update)` for entries (design)
