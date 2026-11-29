@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Bash / Shell Full Support Design
 
 **Date:** 2026-04-17
