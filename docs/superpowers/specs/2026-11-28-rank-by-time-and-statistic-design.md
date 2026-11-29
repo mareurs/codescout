@@ -1,3 +1,12 @@
+---
+anchors:
+- src/librarian/lifecycle/ranking.rs#rank_key sha256:1c3e51e34410012217568d60e0f439b0ffdf5382d99ceff7ff9a4ee2e92dcadc
+- src/librarian/lifecycle/ranking.rs#rank_values sha256:02647a3ac001ca2fb6d1d0426119e8c1bcd8ab8b935e0311f4e3756cdebabfab
+- src/librarian/lifecycle/schema.rs#parse_ranking sha256:21577b9fcfefba29a1715bd7896ac98293426f4ad783233ef81062f271e59b4a
+- src/librarian/lifecycle/schema.rs#FieldType sha256:9ea758ab735ea443dddf6ddbb68d0635ee8af44f76b37e488474984b653c1ac2
+- src/librarian/lifecycle/entry.rs#fits sha256:3b0bf83f81884e55cdb4854fd67f6e59c5a09a860951fcbca8f8a57b1fb3cd16
+---
+
 # Ordering by time and by a statistic: `rank:` takes dates and numbers
 
 Date: 2026-11-28. Status: draft for approval. Part 3a of the self-contained box work (it was parked,
