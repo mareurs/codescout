@@ -243,12 +243,10 @@ async fn a_fully_opted_in_umbrella_skips_every_member() {
     assert_eq!(count(&ctx, "artifact"), 0, "{out}");
 }
 
-/// A target with no git repository has no checkout to ask about: a context that does not read
-/// derived (`DerivedSource::Absent`, the old arm) indexes it as before. A context that reads
-/// derived (E7e-1) refuses it as not a git repository with one `git init` clause, and writes no row.
+/// A target with no git repository has no checkout to ask about: the reindex refuses it as not a
+/// git repository with one `git init` clause (E7e-1), and writes no row.
 #[tokio::test]
-async fn a_target_with_no_git_repository_is_indexed_by_the_old_arm_and_refused_when_derived_reads_are_on(
-) {
+async fn a_target_with_no_git_repository_is_refused_as_not_a_git_repository() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
@@ -257,25 +255,13 @@ async fn a_target_with_no_git_repository_is_indexed_by_the_old_arm_and_refused_w
         // The temp directory lies inside a git repository: no target without one can be made.
         return;
     }
-    let build = |derived: bool| {
-        let builder =
-            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).with_root(Root {
-                name: "r".into(),
-                path: dir.clone(),
-            });
-        if derived {
-            builder.with_derived_reads().build()
-        } else {
-            builder.build()
-        }
-    };
-
-    let ctx = build(false);
-    let out = reindex(&ctx, "all").await;
-    assert!(out.get("old_phase_skipped").is_none(), "{out}");
-    assert!(has_row(&ctx, &dir, ALPHA), "{out}");
-
-    let ctx = build(true);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: dir.clone(),
+        })
+        .with_derived_reads()
+        .build();
     let err = super::reindex::call(&ctx, json!({"scope": "all"}))
         .await
         .expect_err("a target with no repository has not opted in");

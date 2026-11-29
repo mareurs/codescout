@@ -9,7 +9,7 @@ use codescout::librarian::{
     classify::load_rules,
     embedding::EmbeddingService,
     tools::{reindex, TempGuardEnv, ToolContext},
-    workspace::{Root, WorkspaceConfig},
+    workspace::{Root, Umbrella, WorkspaceConfig},
 };
 use codescout_embed::Embedder;
 use parking_lot::Mutex;
@@ -111,6 +111,31 @@ async fn a_service_set_to_zero_runs_one_request_in_flight() {
     assert_reindex_concurrency(Some(0), 1).await;
 }
 
+/// Make `root` a git repository that has opted in to the derived index: its `.gitignore` carries
+/// the catalog's ignore line and is committed alone.
+fn opt_in(root: &std::path::Path) {
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(root)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git(&["init", "--quiet"]);
+    std::fs::write(root.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    git(&["add", "--", ".gitignore"]);
+    git(&["commit", "--quiet", "-m", "opt in"]);
+}
+
 async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize) {
     let temp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(temp.path()).unwrap();
@@ -123,6 +148,7 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         )
         .unwrap();
     }
+    opt_in(&root);
     let embedder = Arc::new(ConcurrentEmbedder::default());
     let store = Arc::new(RecordingStore::default());
     let service = EmbeddingService::new(embedder.clone());
@@ -135,11 +161,16 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         workspace: Arc::new(WorkspaceConfig {
             roots: vec![Root {
                 name: "r".into(),
-                path: root,
+                path: root.clone(),
             }],
             ignore: vec![],
             rules: vec![],
-            umbrellas: vec![],
+            // An umbrella whose other member has no git repository keeps the checkout's old-catalog
+            // rows, which this test fills.
+            umbrellas: vec![Umbrella {
+                name: "u".into(),
+                members: vec![root.clone(), "/no-such-member-of-an-umbrella".into()],
+            }],
         }),
         rules: Arc::new(
             load_rules("[[rule]]\nglob = \"**/docs/specs/*.md\"\nkind = \"spec\"\n").unwrap(),
@@ -151,7 +182,7 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         temp_guard: TempGuardEnv::from_env(),
         progress: None,
-        derived: codescout::librarian::tools::DerivedSource::Absent,
+        derived: codescout::librarian::tools::DerivedSource::Checkout,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
     };

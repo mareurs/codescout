@@ -497,9 +497,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }));
     }
 
-    // The walk below lists the old catalog's trackers: a checkout that has not opted in is refused
-    // before it (`derived_checkout_for_read`). The named fetch above reads no catalog.
-    super::derived_checkout_for_read(ctx)?;
+    // The walk below lists the old catalog's trackers: a context with no checkout that has opted in
+    // is refused before it (`require_derived_read`). The named fetch above reads no catalog.
+    super::require_derived_read(ctx)?;
     let cat = ctx.catalog.lock();
 
     let tracker_ids = augmentation::list_all_ids(&cat)?;
@@ -549,27 +549,24 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::{augmentation, Catalog};
-    use crate::librarian::current_project::CurrentProject;
-    use crate::librarian::tools::TestToolContextBuilder;
+    use crate::librarian::catalog::augmentation;
     use jsonschema::validator_for;
-    use std::sync::Arc;
 
-    fn mk_ctx() -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(CurrentProject {
-                abs_path: std::path::PathBuf::from("/test/x/y"),
-                git_root: std::path::PathBuf::from("/test/x"),
-                main_root: None,
-                umbrella: None,
-            }))
-            .build()
+    /// A context that reads the derived index of a temp checkout that has opted in: the walk of
+    /// the old catalog's trackers refuses any other. The temp directory lives as long as the
+    /// first element.
+    fn mk_ctx() -> (tempfile::TempDir, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        (tmp, ctx)
     }
 
     #[tokio::test]
     async fn returns_design_envelope() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
         let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(v["design_version"], "1");
         assert!(v["system_prompt"].as_str().unwrap().len() > 1000);
@@ -591,7 +588,7 @@ mod tests {
     /// response restores the permanent overflow.
     #[tokio::test]
     async fn default_response_fits_inline() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
         // Seed a FULL catalog. An empty one understates the payload by several
         // KB, because `existing_trackers` is populated in production and not in
         // a bare fixture — a test that passes at 9.9KB against zero trackers
@@ -680,7 +677,7 @@ mod tests {
     /// `when_to_use` — only the bulky examples move behind a second call.
     #[tokio::test]
     async fn default_response_still_lists_every_archetype_to_choose_from() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
         let v = call(&ctx, json!({})).await.unwrap();
         let list = v["archetypes"].as_array().expect("archetypes array");
         assert_eq!(list.len(), 7, "all 7 must remain choosable inline");
@@ -700,7 +697,7 @@ mod tests {
     /// The other half of the split: one archetype, in full, on request.
     #[tokio::test]
     async fn named_archetype_returns_the_full_spec() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
         let v = call(&ctx, json!({ "archetype": "task_list" }))
             .await
             .unwrap();
@@ -718,7 +715,7 @@ mod tests {
     /// empty envelope the caller has to diagnose.
     #[tokio::test]
     async fn unknown_archetype_names_the_valid_ones() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
         let err = call(&ctx, json!({ "archetype": "nope" }))
             .await
             .expect_err("an unknown archetype must error");
@@ -731,7 +728,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_existing_trackers_only() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
         {
             let cat = ctx.catalog.lock();
             let now = chrono::Utc::now().timestamp_millis();
@@ -784,7 +781,7 @@ mod tests {
 
     #[tokio::test]
     async fn overflow_hint_when_above_cap() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
         {
             let cat = ctx.catalog.lock();
             let now = chrono::Utc::now().timestamp_millis();
@@ -909,7 +906,7 @@ mod tests {
     /// — so this test dies with the old line and lives with the new one.
     #[tokio::test]
     async fn a_malformed_argument_is_refused_rather_than_silently_dropped() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_ctx();
 
         let bad = call(&ctx, json!({"action": "tracker_design", "archetype": []})).await;
         let err = bad.expect_err(

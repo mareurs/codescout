@@ -351,6 +351,29 @@ impl TestToolContextBuilder {
         self
     }
 
+    /// Run the test as a checkout that reads its derived index and keeps its old-catalog rows: every
+    /// root and the session's git root (the ones already set, so call this after them) becomes a git
+    /// checkout that has opted in (`opt_in_in_place`), in an umbrella whose other member has no git
+    /// repository (`rows_kept_umbrella`, so `old_rows_maintained` holds), and the context reads
+    /// derived. For a test of the old catalog's writers, which a checkout whose rows are not kept
+    /// does not run.
+    pub(crate) fn with_kept_checkouts(mut self) -> Self {
+        let mut checkouts: Vec<std::path::PathBuf> =
+            self.roots.iter().map(|r| r.path.clone()).collect();
+        if let Some(cp) = &self.current_project {
+            checkouts.push(cp.git_root.clone());
+        }
+        checkouts.sort();
+        checkouts.dedup();
+        for root in checkouts {
+            testfixture::opt_in_in_place(&root);
+            self.umbrellas
+                .extend(testfixture::rows_kept_umbrella(&root));
+        }
+        self.derived = DerivedSource::Checkout;
+        self
+    }
+
     /// The project's `tool_timeout_secs` instead of the default: a fan-out waits half of it.
     pub(crate) fn with_tool_timeout_secs(mut self, secs: u64) -> Self {
         self.tool_timeout_secs = secs;

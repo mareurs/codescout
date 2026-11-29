@@ -297,6 +297,17 @@ mod tests {
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
     }
 
+    /// A context that reads the derived index of a temp checkout that has opted in; the temp
+    /// directory lives as long as the first element.
+    fn mk_checkout_ctx() -> (tempfile::TempDir, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        (tmp, ctx)
+    }
+
     /// Minimum type-valid args per action, shared by both probe directions.
     fn required(action: &str) -> serde_json::Map<String, Value> {
         let mut m = serde_json::Map::new();
@@ -490,8 +501,9 @@ mod tests {
 
     #[tokio::test]
     async fn tracker_design_routes_correctly() {
+        let (_tmp, ctx) = mk_checkout_ctx();
         let v = Librarian
-            .call(&mk_ctx(), serde_json::json!({"action": "tracker_design"}))
+            .call(&ctx, serde_json::json!({"action": "tracker_design"}))
             .await
             .unwrap();
         assert!(v["archetypes"].is_array());
@@ -516,7 +528,7 @@ mod tests {
     /// actions ran project-wide and the response never said the key was dropped.
     #[tokio::test]
     async fn an_undeclared_key_is_reported_as_ignored_and_a_declared_one_is_not() {
-        let ctx = mk_ctx();
+        let (_tmp, ctx) = mk_checkout_ctx();
         let out = Librarian
             .call(
                 &ctx,

@@ -290,33 +290,26 @@ pub(super) fn publish_progress(ctx: &ToolContext, p: &ReindexProgress) {
     }
 }
 
-/// Per target of a reindex: its name and whether it has no git repository, when the context reads
-/// derived and the target's checkout has not opted in (or has no repository to opt in); `None`
-/// for an opted-in target, for a checkout whose opt-in git cannot read (the old phase's own
-/// rule applies there), and for every target of a context that does not read derived (E7e-1).
+/// Per target of a reindex: its name and whether it has no git repository, when the target's
+/// checkout has not opted in (or has no repository to opt in); `None` for an opted-in target and
+/// for a checkout whose opt-in git cannot read (the old phase's own rule applies there).
 /// Names are checkout names ([`checkout_name`]) or a directory's, never a path.
 ///
 /// [`checkout_name`]: crate::librarian::derived::fanout::checkout_name
-fn unopted_targets(
-    ctx: &ToolContext,
-    targets: &[std::path::PathBuf],
-) -> Vec<Option<(String, bool)>> {
+fn unopted_targets(targets: &[std::path::PathBuf]) -> Vec<Option<(String, bool)>> {
     use crate::librarian::derived::fanout::{checkout_name, dir_name};
     targets
         .iter()
-        .map(|target| {
-            if ctx.derived != super::DerivedSource::Checkout {
-                return None;
-            }
-            match crate::librarian::current_project::lookup_git_root(target) {
+        .map(
+            |target| match crate::librarian::current_project::lookup_git_root(target) {
                 Some(git_root) => matches!(
                     crate::librarian::derived::guard::opted_in(&git_root),
                     Ok(false)
                 )
                 .then(|| (checkout_name(&git_root), false)),
                 None => Some((dir_name(target), true)),
-            }
-        })
+            },
+        )
         .collect()
 }
 
@@ -436,7 +429,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // has (a checkout without the committed line, or no git repository), it is refused here,
     // before anything is written to the old catalog; a target that has not, among others that
     // have, is skipped below and named in `old_phase_skipped`.
-    let unopted = unopted_targets(ctx, &targets);
+    let unopted = unopted_targets(&targets);
     if !targets.is_empty() && unopted.iter().all(Option::is_some) {
         return Err(reindex_refusal(effective_scope, &unopted));
     }
@@ -1255,6 +1248,7 @@ mod tests {
                 path: tmp_root,
             })
             .with_rules(rules)
+            .with_kept_checkouts()
             .build()
     }
 
@@ -1362,6 +1356,7 @@ mod tests {
                 )),
             ))
             .with_artifact_store(std::sync::Arc::new(InMemoryArtifactStore::default()))
+            .with_kept_checkouts()
             .build();
 
         let v = call(&ctx, json!({})).await.expect(
@@ -1460,6 +1455,7 @@ mod tests {
                 crate::librarian::embedding::EmbeddingService::new(std::sync::Arc::new(OkEmbedder)),
             ))
             .with_artifact_store(store.clone())
+            .with_kept_checkouts()
             .build();
 
         let v = call(&ctx, json!({"scope": "project"})).await.unwrap();
@@ -1532,6 +1528,7 @@ mod tests {
                 crate::librarian::embedding::EmbeddingService::new(std::sync::Arc::new(OkEmbedder)),
             ))
             .with_artifact_store(store.clone())
+            .with_kept_checkouts()
             .build();
 
         let id_of = |name: &str| {
@@ -1655,6 +1652,7 @@ mod tests {
         b.with_rules(rules)
             .with_embedding(Arc::new(svc))
             .with_artifact_store(store)
+            .with_kept_checkouts()
             .build()
     }
 
@@ -3002,6 +3000,7 @@ mod tests {
             .with_artifact_store(std::sync::Arc::new(
                 crate::librarian::artifact_store::test_support::InMemoryArtifactStore::default(),
             ))
+            .with_kept_checkouts()
             .build();
         ctx.progress = Some(crate::tools::progress::ProgressReporter::with_sink(
             sink.clone(),
@@ -3136,6 +3135,7 @@ mod tests {
             .with_artifact_store(std::sync::Arc::new(
                 crate::librarian::artifact_store::test_support::InMemoryArtifactStore::default(),
             ))
+            .with_kept_checkouts()
             .build();
 
         let v = call(&ctx, json!({"scope": "project"})).await.unwrap();
@@ -3219,6 +3219,7 @@ mod tests {
                 )),
             ))
             .with_artifact_store(std::sync::Arc::new(InMemoryArtifactStore::default()))
+            .with_kept_checkouts()
             .build();
 
         let v = call(&ctx, json!({})).await.unwrap();
@@ -3292,6 +3293,7 @@ mod tests {
                 )),
             ))
             .with_artifact_store(std::sync::Arc::new(InMemoryArtifactStore::default()))
+            .with_kept_checkouts()
             .build();
 
         call(&ctx, json!({})).await.unwrap();
@@ -3845,6 +3847,7 @@ mod tests {
                     umbrella: None,
                 },
             ))
+            .with_kept_checkouts()
             .build()
     }
 
@@ -3893,6 +3896,7 @@ mod tests {
                 path: root.to_path_buf(),
             })
             .with_rules(rules())
+            .with_kept_checkouts()
             .build();
         let v0 = call(&bare, json!({})).await.unwrap();
         assert!(
@@ -3915,6 +3919,7 @@ mod tests {
                 crate::librarian::embedding::EmbeddingService::new(Arc::new(OkEmbedder)),
             ))
             .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
+            .with_kept_checkouts()
             .build();
         let v1 = call(&ctx, json!({})).await.unwrap();
         assert_eq!(
@@ -4173,17 +4178,8 @@ mod tests {
         // `unknown_sample_note: "complete"` for a root it had deliberately not walked, which
         // reads exactly like an empty root and made a file created in a worktree permanently
         // unfindable with nothing saying why. The response must name the skipped root.
-        let tmp = TempDir::new().unwrap();
-        let main = tmp.path().join("main");
-        let wt = tmp.path().join("wt");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::create_dir_all(main.join(".git/worktrees/feat")).unwrap();
-        std::fs::write(
-            wt.join(".git"),
-            format!("gitdir: {}/.git/worktrees/feat\n", main.display()),
-        )
-        .unwrap();
-        std::fs::write(wt.join("a.md"), "# A\n").unwrap();
+        let (_tmp, _main, wt, _project) =
+            crate::librarian::derived::testkit::linked_worktree(&[("a.md", "# A\n")]);
         let ctx = mk_ctx(wt.clone(), "");
 
         let v = call(&ctx, json!({})).await.unwrap();
@@ -4254,6 +4250,7 @@ mod tests {
                 path: ws,
             })
             .with_temp_guard(env)
+            .with_kept_checkouts()
             .build();
 
         let err = call(&ctx, json!({})).await.expect_err(
@@ -4287,6 +4284,13 @@ mod tests {
         run(&["config", "user.name", "Test User"], &repo_path);
 
         // 3 commits
+        // The first commit carries the opt-in line, so the repository is a checkout that has opted
+        // in and the commit count stays three.
+        std::fs::write(
+            repo_path.join(".gitignore"),
+            format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+        )
+        .unwrap();
         for i in 1..=3u32 {
             std::fs::write(repo_path.join("f.md"), format!("v{i}")).unwrap();
             run(&["add", "."], &repo_path);
@@ -4301,6 +4305,7 @@ mod tests {
                 path: repo_path.clone(),
             })
             .with_rules(rules)
+            .with_kept_checkouts()
             .build();
 
         // Run reindex — this should backfill the commits table
@@ -4466,7 +4471,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_umbrella_reindex_with_no_opted_in_member_has_no_derived_embed() {
+    async fn an_umbrella_reindex_with_no_opted_in_member_is_refused_naming_each_member() {
         use crate::librarian::tools::find_derived::find_derived_tests::{
             base_of, in_umbrella, member_not_opted_in, umbrella_ctx,
         };
@@ -4474,8 +4479,8 @@ mod tests {
         let base = base_of(&tmp);
         let one = member_not_opted_in(&base, "one", "one");
         let two = member_not_opted_in(&base, "two", "two");
-        let build = |derived: bool| {
-            let mut ctx = umbrella_ctx(in_umbrella(&one), &[&one, &two], &[], derived);
+        let build = || {
+            let mut ctx = umbrella_ctx(in_umbrella(&one), &[&one, &two], &[], true);
             ctx.embedding = Some(Arc::new(
                 crate::librarian::embedding::EmbeddingService::new(
                     crate::librarian::embedding::test_support::CountingEmbedder::new(4),
@@ -4484,9 +4489,8 @@ mod tests {
             ctx.derived_vectors = Some(PerRootFactory::new(vec![]));
             ctx
         };
-        // E7e-1: no member has opted in, so a context that reads derived refuses; the
-        // context that does not (`Absent`, the old arm) answers as it did, with no `derived_embed`.
-        let err = call(&build(true), json!({"scope": "umbrella"}))
+        // E7e-1: no member has opted in, so the reindex refuses, naming each member.
+        let err = call(&build(), json!({"scope": "umbrella"}))
             .await
             .expect_err("no member has opted in");
         assert!(
@@ -4494,10 +4498,6 @@ mod tests {
                 .is_some_and(|e| e.message.contains("`one`") && e.message.contains("`two`")),
             "{err:#}"
         );
-        let base_out = call(&build(false), json!({"scope": "umbrella"}))
-            .await
-            .unwrap();
-        assert!(base_out.get("derived_embed").is_none(), "{base_out}");
     }
 
     #[tokio::test]

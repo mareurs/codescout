@@ -458,6 +458,13 @@ fn ctx_for(
     if let Some(e) = embedding {
         b = b.with_embedding(e);
     }
+    // The layout's project becomes a real opted-in checkout (its empty `.git` marker directory
+    // makes way for one) that keeps its old rows, so a reindex fills the old catalog and a read
+    // site reads the checkout.
+    if let Some((_, g)) = &fx.project {
+        let _ = std::fs::remove_dir(g.join(".git"));
+        b = b.with_kept_checkouts();
+    }
     (b.build(), store)
 }
 

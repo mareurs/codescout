@@ -144,10 +144,10 @@ root are preserved.
 | `project` (default) | Current sub-project only |
 | `repo` | Whole workspace root (all sub-projects under it) |
 | `umbrella` | All members of the declared umbrella for the current project |
-| `all` | Workspace-wide |
+| `all` | An alias for `umbrella` when the project has one, an error when it has none |
 
 Read tools surface a `scope` block + `hints` (`more_in_repo`,
-`more_in_workspace`) so the LLM can widen on demand. Reindex echoes its
+`widen_to_umbrella`) so the LLM can widen on demand. Reindex echoes its
 `scope` and resolved `targets` in the response.
 
 ## Per-project classifier overrides

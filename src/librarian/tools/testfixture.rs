@@ -425,12 +425,15 @@ fn catalog_snapshot_masks_a_time_column_stored_as_text() {
 }
 
 /// Make `root` a git checkout that has opted in to the derived read, in place: when it is not
-/// a repository yet it is made one (the directory is created); when its `HEAD` does not
+/// a repository yet it is made one (the directory is created; an empty `.git` directory, the
+/// stand-in a test leaves for a repository, makes way for one); when its `HEAD` does not
 /// carry the catalog's ignore line, the one `.gitignore` is committed with it. No other file is
 /// committed; the derived index lays the working tree over `HEAD`.
 pub(crate) fn opt_in_in_place(root: &std::path::Path) {
     use crate::librarian::derived::guard::{opted_in, IGNORE_LINE};
     use crate::librarian::derived::testkit::git;
+    // `remove_dir` removes only an empty directory: a real repository's `.git` stays.
+    let _ = std::fs::remove_dir(root.join(".git"));
     if !root.join(".git").exists() {
         std::fs::create_dir_all(root).unwrap();
         git(root, &["init", "--quiet"]);

@@ -572,9 +572,8 @@ stores. `librarian(doctor)` is the exception: it serves each member from its own
 `doc(find)` at scope `project` or `repo` adds
 `widen_to_umbrella: {"members": N, "call": "scope=\"umbrella\""}` when the project has an
 umbrella. `N` is the number of entries in the umbrella's `members`, whatever they hold.
-The call spells `scope="umbrella"`; the `expand` hint of the old catalog spells
-`scope="all"`. `more_in_umbrella`, `more_in_workspace` and `more_in_workspace_hint` are
-not given on the derived path.
+The call spells `scope="umbrella"`; no `more_in_umbrella` or `more_in_workspace` hint is
+given.
 
 ### Partial answers
 

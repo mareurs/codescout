@@ -60,12 +60,22 @@ and `hints` listing how many extra rows live at wider scopes:
 
 ```
 "hints": {
+  "more_in_scope": 4,
   "more_in_repo": 4,
-  "more_in_umbrella": 2,
+  "widen_to_umbrella": {"members": 2, "call": "scope=\"umbrella\""},
   "hidden_archived": 3,
-  "expand": ["scope=\"repo\"", "scope=\"all\""]
+  "expand": ["scope=\"repo\""]
 }
 ```
+
+- `more_in_scope` — matches in this scope beyond the returned page: raise `limit`,
+  page with `offset`, or narrow the filter.
+- `more_in_repo` — matches elsewhere in the enclosing git repo; `expand` names the
+  `scope` that fetches them.
+- `widen_to_umbrella` — at `project` and `repo` scope, a project with an umbrella
+  gets it: `members` is the number of members in the umbrella (not of documents),
+  `call` is `scope="umbrella"`. It is not in `expand`.
+- `hidden_archived` — archived/superseded matches the default hides.
 
 Widen by passing `scope: "repo" | "umbrella" | "all"`:
 
@@ -76,16 +86,6 @@ Widen by passing `scope: "repo" | "umbrella" | "all"`:
 - `all` — **an alias for `umbrella`** when the active project has one, and an
   error when it does not. Not a machine-wide escape hatch: umbrella is the
   widest scope any value reaches.
-
-Because of that alias, a `more_in_workspace` hint — catalog rows beyond the
-umbrella — is reported **without** an `expand` entry, since no `scope` value
-fetches them. Activate the owning project to read those.
-
-When the call reads a checkout's derived index, `more_in_umbrella` and
-`more_in_workspace` are not reported. At `project` and `repo` scope a project
-with an umbrella gets `widen_to_umbrella` instead: `members` is the number of
-members in the umbrella (not of documents), `call` is
-`scope="umbrella"`. It is not in `expand`.
 
 Surface archived rows with `include_archived: true`. An explicit `status`
 filter wins over the archived-hide default.

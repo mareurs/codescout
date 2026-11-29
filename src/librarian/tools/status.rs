@@ -99,17 +99,6 @@ async fn call_at(ctx: &ToolContext, now: i64) -> Result<Value> {
     Ok(out)
 }
 
-/// The answer over the old catalog's rows alone: what `status` says for a context that does not
-/// read derived.
-#[cfg(test)]
-fn base_at(ctx: &ToolContext, now: i64) -> Result<Value> {
-    let snap = {
-        let cat = ctx.catalog.lock();
-        reindex_progress::read_all(&cat.conn)?
-    };
-    Ok(assemble(snap, None, now))
-}
-
 fn assemble(snap: reindex_progress::Snapshot, derived: Option<DerivedRows>, now: i64) -> Value {
     let (live, dead): (Vec<_>, Vec<_>) = snap
         .runs
@@ -389,7 +378,12 @@ mod tests {
         // The one addition (E7e-1): the checkout is named with its remedy.
         assert!(got["not_opted_in_remedy"].is_string(), "{got:#}");
         got.as_object_mut().unwrap().remove("not_opted_in_remedy");
-        let want = base_at(&ctx_with(&rows), now).unwrap();
+        // The answer over the old catalog's rows alone, which `assemble` gives with no derived rows.
+        let want = {
+            let ctx = ctx_with(&rows);
+            let snap = reindex_progress::read_all(&ctx.catalog.lock().conn).unwrap();
+            assemble(snap, None, now)
+        };
         assert_eq!(
             serde_json::to_string(&got).unwrap(),
             serde_json::to_string(&want).unwrap()
