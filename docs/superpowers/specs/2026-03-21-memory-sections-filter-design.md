@@ -1,3 +1,9 @@
+---
+anchors:
+- src/memory/filter.rs#filter_sections sha256:ecabe89621b4e1c3472ee066879cd4144dce9a235f311a755d233c91bba762d5
+- src/memory/filter.rs#FilterResult sha256:92c63e28e1c63c4570ad6b3e4eb8609b9dc9113b54c17121f8fcdfc957c4bbf8
+---
+
 # Design: `sections` filter on `memory(action="read")`
 
 **Date:** 2026-03-21
