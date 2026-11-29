@@ -1,18 +1,21 @@
 ---
 kind: entry
-status: open
+status: exploring
 title: A session watcher reads every live session and tells the operator only what needs a person
 created: 2026-11-29
 entry_kind: idea
 log:
 - '2026-11-29 open created codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
 - '2026-11-29 edited:when codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
+- '2026-11-29 open -> exploring codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
 source: 'operator, 2026-11-29: an orchestrator that watches all sessions'
 status_since: 2026-11-29
 when: next
 ---
 
 **Valid:** dated 2026-11-29
+
+**Work moved (2026-11-29):** the operator widened this idea into the overseer: a web front with Claude Code behind it that watches, answers and gates every session. Its design, decisions and progress live in the box `overseer` of the repository `../overseer` (`codescout box --project ../overseer overseer`); design entry `2026-11-29-overseer-one-web-front-with-claude-code-behind-it-that`. This watcher is its piece 4.
 
 **Scope note:** this ledger holds the box and ledger system. The watcher reads session-bridge (claude-plugins) and git state, and it reports through boxes. Promote the session-bridge part to claude-plugins when it becomes a spec.
 
