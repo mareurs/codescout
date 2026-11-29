@@ -2,7 +2,7 @@
 //! unchanged.
 
 use super::population::{holds, key_violations, nested_checkout, nested_in};
-use super::tests::{seed_artifact, seed_session, TestProbe};
+use super::tests::{checkout_ctx, seed_artifact, seed_session, TestProbe};
 use super::*;
 use crate::librarian::catalog::artifact::{upsert as art_upsert, TestArtifactRowBuilder};
 use crate::librarian::catalog::Catalog;
@@ -74,7 +74,7 @@ async fn by_check_names_a_clean_check_with_zero_rather_than_omitting_it() {
 
     let cat = Catalog::open_in_memory().unwrap();
     seed_artifact(&cat, "1111111111111111", &path);
-    let ctx = TestToolContextBuilder::new(cat).build();
+    let ctx = checkout_ctx(cat, tmp.path());
 
     let report = call(&ctx, json!({})).await.unwrap();
     let by_check = report["summary"]["by_check"].as_object().unwrap();
@@ -86,27 +86,29 @@ async fn by_check_names_a_clean_check_with_zero_rather_than_omitting_it() {
              absence is the only signal left for 'did not run'. by_check={by_check:?}"
     );
 }
-/// E4d Task 2, the old-path snapshot (R10, C1), written and run green BEFORE the key
-/// checks existed: a repository that is not opted in keeps `summary.by_check`'s key set
-/// and every serialized row byte for byte. The key set is the declared checks at that
-/// commit, spelled out; the fixture's rows are fixed paths, so the bytes do not depend on
-/// the machine.
+/// E4d Task 2, the by_check key set and row bytes (R10, C1), written and run green BEFORE the key
+/// checks existed, on the old arm (E7e-5 moved it to a checkout that keeps its old rows): the
+/// key set is the declared checks at that commit, spelled out, plus the two key checks, which
+/// ran; the fixture's rows are fixed paths, so the bytes do not depend on the machine. The
+/// checkout is the one catalog root; its gone row is `missing_file`, the row of another
+/// repository is outside the scope and gives no row.
 #[tokio::test]
-async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
+async fn a_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("managed");
     let cat = Catalog::open_in_memory().unwrap();
-    seed_artifact(&cat, "aaaaaaaaaaaaaaaa", "/managed/root/gone.md");
+    seed_artifact(
+        &cat,
+        "aaaaaaaaaaaaaaaa",
+        &format!("{}/gone.md", root.display()),
+    );
     seed_artifact(&cat, "bbbbbbbbbbbbbbbb", "/elsewhere/repo/doc.md");
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_root(crate::librarian::workspace::Root {
-            name: "managed".to_string(),
-            path: PathBuf::from("/managed/root"),
-        })
-        .build();
+    let ctx = checkout_ctx(cat, &root);
     assert!(
         crate::librarian::tools::derived_checkout(&ctx)
             .unwrap()
-            .is_none(),
-        "precondition: the old path"
+            .is_some(),
+        "precondition: the checkout has opted in"
     );
 
     let report = call(&ctx, json!({})).await.unwrap();
@@ -135,6 +137,7 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
             "claim_without_claimant",
             "declared_root_missing",
             "dotdot_segment_in_abs_path",
+            "duplicate_key",
             "entry_cited_from_outside_but_undeclared",
             "entry_conditional_past_due",
             "entry_dated_stale",
@@ -144,6 +147,7 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
             "frontmatter_id_is_not_a_catalog_id",
             "frontmatter_id_mismatch",
             "frontmatter_status_mismatch",
+            "invalid_key",
             "missing_file",
             "non_terminal_status_with_fix_anchor",
             "open_bug_cited_from_source",
@@ -160,16 +164,17 @@ async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
             "unterminated_fence",
             "validity_unparseable",
         ],
-        "the old path's by_check key set is the declared checks"
+        "a report's by_check key set is the declared checks"
     );
+    assert_eq!(keys.len(), Check::ALL.len());
     assert_eq!(
-        serde_json::to_string(&report["violations"]).unwrap(),
-        concat!(
-            r#"[{"check":"missing_file","artifact_id":"bbbbbbbbbbbbbbbb","path":"/elsewhere/repo/doc.md","detail":"file does not exist on disk"},"#,
-            r#"{"check":"abs_path_outside_managed_roots","artifact_id":"bbbbbbbbbbbbbbbb","path":"/elsewhere/repo/doc.md","detail":"resolves under none of the 1 managed root(s), so doc(move) and doc(delete) will refuse this row. Expected if it belongs to another workspace; a defect if it should be under one of: /managed/root"},"#,
-            r#"{"check":"missing_file","artifact_id":"aaaaaaaaaaaaaaaa","path":"/managed/root/gone.md","detail":"file does not exist on disk"}]"#,
+        rooted(
+            &serde_json::to_string(&report["violations"]).unwrap(),
+            &root
         ),
-        "the old path's serialized rows are byte-identical (no `key` field)"
+        r#"[{"check":"missing_file","artifact_id":"aaaaaaaaaaaaaaaa","path":"$ROOT/gone.md","detail":"file does not exist on disk"}]"#,
+        "the serialized rows are byte-identical (no `key` field), and the other repository's row \
+         is outside the scope"
     );
 }
 /// A document with frontmatter and a fence that is never closed.
@@ -722,7 +727,7 @@ fn fg_rows(
 /// The file-grain fixture (E4d Task 3): one committed checkout whose files make the
 /// file-grain checks fire, and the old catalog's rows for its documents. `opt_in` commits
 /// the catalog's ignore line, so the repository reads its derived index; without it the
-/// repository has not opted in and doctor takes the old path. The root is
+/// repository has not opted in and doctor reports it as `not_opted_in`. The root is
 /// `<canonical temp dir>/fg-repo`.
 fn file_grain_fixture(
     opt_in: bool,
@@ -830,211 +835,10 @@ fn file_grain_ctx_with(
     }
 }
 
-/// [`file_grain_ctx`] over `DerivedSource::Absent`: the old doctor arm, which no production
-/// context reaches (a checkout that has not opted in is reported as `not_opted_in`, E7e-1). For
-/// the tests whose subject is that arm; E7e-5 deletes it and them together.
-fn file_grain_ctx_absent(
-    root: &std::path::Path,
-    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
-) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        art_upsert(&cat, row).unwrap();
-    }
-    TestToolContextBuilder::new(cat)
-        .with_root(crate::librarian::workspace::Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .with_current_project(std::sync::Arc::new(
-            crate::librarian::tools::testfixture::plain(root),
-        ))
-        .build()
-}
-
 /// `text` with every occurrence of the fixture's root written `$ROOT`, so a snapshot does not
 /// depend on the temp directory.
 fn rooted(text: &str, root: &std::path::Path) -> String {
     text.replace(&*root.to_string_lossy(), "$ROOT")
-}
-
-/// E4d Task 3, the old-path snapshot (C1), written and run green BEFORE Task 3's code: a
-/// repository that has not opted in keeps `violations`, `summary.by_check` and
-/// `summary.total` byte for byte, over a fixture whose files make 14 of the 20 file-grain
-/// checks fire. Only those named fields are compared (`catalog_health` holds maps that depend
-/// on the machine). The temp root is written `$ROOT` and the age of a `dated` entry
-/// `<N>d old` (it moves with the clock); every other byte of the serialized rows is pinned by
-/// its SHA-256, and each row's check, id and path are spelled out so a failure says which
-/// row moved.
-///
-/// Re-pinned when the doctor remedies stopped citing `tracker-conventions` sections: a row whose
-/// remedy cited one carries the new remedy text. The doctor code changed in those strings only.
-///
-/// E7e-1: the subject is the old arm (a context that does not read derived, `DerivedSource::Absent`);
-/// a checkout that has not opted in no longer reaches it (see
-/// `doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_and_runs_no_row_check`).
-#[tokio::test]
-async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
-    use sha2::{Digest, Sha256};
-
-    let (_tmp, root, rows) = file_grain_fixture(false);
-    let ctx = file_grain_ctx_absent(&root, &rows);
-    assert!(
-        crate::librarian::tools::derived_checkout(&ctx)
-            .unwrap()
-            .is_none(),
-        "precondition: the repository has not opted in"
-    );
-
-    let report = call(&ctx, json!({})).await.unwrap();
-
-    assert_eq!(report["summary"]["total"], 17);
-    assert_eq!(
-        serde_json::to_string(&report["summary"]["by_check"]).unwrap(),
-        concat!(
-            r#"{"abs_path_must_be_absolute":0,"abs_path_outside_managed_roots":0,"#,
-            r#""ads_colon_in_abs_path":0,"#,
-            r#""archived_fix_sha_unresolvable":3,"augmentation_declaration_unparseable":0,"#,
-            r#""augmentation_declared_but_absent":0,"backslash_in_abs_path":0,"#,
-            r#""backslash_in_git_root":0,"cited_prefix_with_no_definer":0,"#,
-            r#""claim_held_by_dead_session":0,"claim_held_by_live_session":0,"#,
-            r#""claim_unresolvable_here":0,"claim_without_claimant":1,"#,
-            r#""declared_root_missing":0,"dotdot_segment_in_abs_path":0,"#,
-            r#""entry_cited_from_outside_but_undeclared":1,"entry_conditional_past_due":1,"#,
-            r#""entry_dated_stale":1,"entry_defined_twice":1,"#,
-            r#""entry_prefix_declared_twice":2,"#,
-            r#""fix_anchor_missing_patch_id":1,"frontmatter_id_is_not_a_catalog_id":0,"#,
-            r#""frontmatter_id_mismatch":0,"frontmatter_status_mismatch":0,"#,
-            r#""missing_file":0,"#,
-            r#""non_terminal_status_with_fix_anchor":1,"open_bug_cited_from_source":0,"#,
-            r#""open_bug_under_live_edit":0,"#,
-            r#""premature_archive_citation":1,"#,
-            r#""retired_object_still_present":0,"retired_vector_collection_present":0,"#,
-            r#""row_behind_file":0,"sidecar_shape_drift":0,"sidecar_unparseable":0,"#,
-            r#""terminal_status_with_caveat":1,"#,
-            r#""terminal_status_without_fix_anchor":1,"unregistered_worktree_dir":0,"#,
-            r#""unterminated_fence":1,"validity_unparseable":1}"#,
-        ),
-        "the old path's by_check, keys and counts"
-    );
-    let shape: Vec<(String, String, String)> = report["violations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| {
-            (
-                v["check"].as_str().unwrap().to_string(),
-                v["artifact_id"].as_str().unwrap_or("null").to_string(),
-                rooted(v["path"].as_str().unwrap(), &root),
-            )
-        })
-        .collect();
-    let expected: Vec<(String, String, String)> = [
-        (
-            "entry_defined_twice",
-            "f000000000000001",
-            "docs/trackers/log.md",
-        ),
-        (
-            "entry_prefix_declared_twice",
-            "f000000000000007",
-            "docs/trackers/q1.md",
-        ),
-        (
-            "entry_prefix_declared_twice",
-            "f000000000000008",
-            "docs/trackers/q2.md",
-        ),
-        (
-            "premature_archive_citation",
-            "null",
-            "docs/notes/premature.md",
-        ),
-        (
-            "terminal_status_with_caveat",
-            "f00000000000000a",
-            "docs/issues/2026-01-01-caveat.md",
-        ),
-        (
-            "entry_conditional_past_due",
-            "f000000000000001",
-            "docs/trackers/log.md",
-        ),
-        (
-            "entry_dated_stale",
-            "f000000000000001",
-            "docs/trackers/log.md",
-        ),
-        (
-            "entry_cited_from_outside_but_undeclared",
-            "f000000000000001",
-            "docs/trackers/log.md",
-        ),
-        (
-            "validity_unparseable",
-            "f000000000000001",
-            "docs/trackers/log.md",
-        ),
-        (
-            "archived_fix_sha_unresolvable",
-            "f00000000000000b",
-            "docs/issues/2026-01-02-sha-only.md",
-        ),
-        (
-            "archived_fix_sha_unresolvable",
-            "f00000000000000c",
-            "docs/issues/2026-01-03-open-anchored.md",
-        ),
-        (
-            "archived_fix_sha_unresolvable",
-            "f00000000000000e",
-            "docs/issues/archive/2026-01-05-archived.md",
-        ),
-        (
-            "terminal_status_without_fix_anchor",
-            "f00000000000000a",
-            "docs/issues/2026-01-01-caveat.md",
-        ),
-        (
-            "fix_anchor_missing_patch_id",
-            "f00000000000000b",
-            "docs/issues/2026-01-02-sha-only.md",
-        ),
-        (
-            "non_terminal_status_with_fix_anchor",
-            "f00000000000000c",
-            "docs/issues/2026-01-03-open-anchored.md",
-        ),
-        (
-            "unterminated_fence",
-            "f00000000000000f",
-            "docs/notes/fence.md",
-        ),
-        (
-            "claim_without_claimant",
-            "f00000000000000d",
-            "docs/issues/2026-01-04-taken.md",
-        ),
-    ]
-    .iter()
-    .map(|(c, i, p)| (c.to_string(), i.to_string(), format!("$ROOT/{p}")))
-    .collect();
-    assert_eq!(shape, expected, "each row's check, id and path, in order");
-    let days = regex::Regex::new(r"\b\d+d old\b").unwrap();
-    let normalized = days
-        .replace_all(
-            &rooted(
-                &serde_json::to_string(&report["violations"]).unwrap(),
-                &root,
-            ),
-            "<N>d old",
-        )
-        .into_owned();
-    let digest = format!("{:x}", Sha256::digest(normalized.as_bytes()));
-    assert_eq!(
-        digest, "0127b2b72868e80f2349409006c1b0303305e9f1f8a0c7d695ca47d3caff80ed",
-        "the old path's serialized rows changed; they now read:\n{normalized}"
-    );
 }
 
 /// The checks that read the old catalog on every path (E4d-R9: rows, augmentation and
@@ -1085,6 +889,47 @@ fn assert_the_catalog_checks_ran(report: &Value) {
     assert_eq!(gone.len(), 1, "{gone:?}");
     assert_eq!(gone[0]["artifact_id"], FAILURE_GONE_ROW.0, "{gone:?}");
     assert_eq!(by_check["unterminated_fence"], 1, "{by_check:?}");
+}
+
+/// A report that refused nothing and read no row of the checkout it could not read (E7e-5): the
+/// checks that read no catalog row of a checkout are each a key of `by_check` (the catalog-row
+/// checks, [`ROW_UPKEEP_CHECKS`], are not: they ran on no checkout), the failure fixture's row
+/// whose file is gone is in no `missing_file` row, and the fixture's unterminated fence, a
+/// file-grain row of the old catalog, is in no row either.
+fn assert_no_row_of_the_failed_checkout_was_read(report: &Value) {
+    let by_check = report["summary"]["by_check"].as_object().unwrap();
+    for check in CATALOG_AND_NO_CATALOG_CHECKS {
+        assert_eq!(
+            by_check.contains_key(check),
+            !ROW_UPKEEP_CHECKS.contains(&check),
+            "{check}: a key exactly when it is not a catalog-row check: {by_check:?}"
+        );
+    }
+    assert!(!by_check.contains_key("missing_file"), "{by_check:?}");
+    assert_eq!(by_check["unterminated_fence"], 0, "{by_check:?}");
+    assert!(
+        rows_of(report, "missing_file").is_empty()
+            && rows_of(report, "unterminated_fence").is_empty(),
+        "{}",
+        report["violations"]
+    );
+    assert!(
+        !report["violations"]
+            .to_string()
+            .contains(FAILURE_GONE_ROW.0),
+        "the old row of the failed checkout is in no row: {}",
+        report["violations"]
+    );
+}
+
+/// `summary.served` names the one checkout `member`, served as `source`.
+fn assert_served_as(report: &Value, member: &str, source: &str) {
+    assert_eq!(
+        report["summary"]["served"],
+        json!([{"member": member, "source": source}]),
+        "{}",
+        report["summary"]
+    );
 }
 
 /// The old catalog's row of the failure fixtures whose file does not exist (Task 3a review
@@ -1160,10 +1005,9 @@ fn assert_the_key_checks_did_not_run(
 }
 
 /// R14: an opted-in repository whose derived index will not open (bytes that are not a
-/// database at the catalog path) still gets its report: checks 1-24 and 45-47 run against the
-/// old catalog, and the key checks are named in `summary.not_run` with the refusal and the
-/// checkout they did not cover. Run on a checkout that keeps its rows, so its
-/// old-catalog rows are kept and its catalog-row checks run (E6b-R20).
+/// database at the catalog path) still gets its report: the key checks are named in
+/// `summary.not_run` with the refusal and the checkout they did not cover, the checkout is
+/// `failed` in `served`, and no old-catalog row of it is read (E7e-5).
 // mutation: pass the refusal on (`?`) instead of recording it.
 #[tokio::test]
 async fn doctor_runs_catalog_checks_and_reports_not_run_when_the_index_will_not_open() {
@@ -1177,7 +1021,8 @@ async fn doctor_runs_catalog_checks_and_reports_not_run_when_the_index_will_not_
         .await
         .expect("a broken index must not refuse the report");
 
-    assert_the_catalog_checks_ran(&report);
+    assert_no_row_of_the_failed_checkout_was_read(&report);
+    assert_served_as(&report, FAILURE_REPO_NAME, "failed");
     assert_the_key_checks_did_not_run(&report, &root, FAILURE_REPO_NAME, BROKEN_INDEX_REFUSAL);
 }
 
@@ -1205,7 +1050,8 @@ async fn doctor_reports_not_run_when_the_derived_index_schema_is_newer() {
         .await
         .expect("an index of a newer schema must not refuse the report");
 
-    assert_the_catalog_checks_ran(&report);
+    assert_no_row_of_the_failed_checkout_was_read(&report);
+    assert_served_as(&report, FAILURE_REPO_NAME, "failed");
     assert_the_key_checks_did_not_run(
         &report,
         &root,
@@ -1231,7 +1077,8 @@ async fn doctor_reports_not_run_when_git_cannot_open_an_opted_in_repository() {
         .await
         .expect("a repository git cannot open must not refuse the report");
 
-    assert_the_catalog_checks_ran(&report);
+    assert_no_row_of_the_failed_checkout_was_read(&report);
+    assert_served_as(&report, "fg-repo", "failed");
     // Git cannot open it, so its name is its directory's.
     assert_the_key_checks_did_not_run(&report, &root, "fg-repo", "git cannot open the repository");
 }
@@ -1254,22 +1101,21 @@ async fn doctor_gives_a_report_when_git_cannot_open_a_repository_that_has_not_op
         .await
         .expect("a repository git cannot open must not refuse the report");
 
-    assert_the_catalog_checks_ran(&report);
+    assert_no_row_of_the_failed_checkout_was_read(&report);
     assert_eq!(
         report["summary"]["by_check"].as_object().unwrap().len(),
-        Check::ALL.len() - 2,
-        "the old path's key set"
+        Check::ALL.len() - 2 - ROW_UPKEEP_CHECKS.len(),
+        "every check but the two key checks and the catalog-row checks, which ran on no checkout"
     );
+    assert_served_as(&report, "fg-repo", "failed");
     assert_the_key_checks_did_not_run(&report, &root, "fg-repo", "git cannot open the repository");
 }
 
-/// `summary.not_run` is present exactly on a run that tried the derived path (R14): an empty
-/// list when every derived check ran, and absent on the old path. The derived run has writes
-/// off, so its checkout's old-catalog rows are kept and no catalog-row check is `not_run`
-/// (E6b-R20).
-// mutation: always publish `not_run`; publish it only when non-empty.
+/// `summary.not_run` is an empty list when every derived check ran (R14). The run is on a
+/// checkout whose old-catalog rows are kept, so no catalog-row check is `not_run` (E6b-R20).
+// mutation: publish `not_run` only when non-empty.
 #[tokio::test]
-async fn not_run_is_an_empty_list_on_a_derived_run_and_absent_on_the_old_path() {
+async fn not_run_is_an_empty_list_when_every_derived_check_ran() {
     let (_tmp, root, rows) = file_grain_fixture(true);
     let derived = call(&file_grain_ctx_rows_kept(&root, &rows), json!({}))
         .await
@@ -1282,16 +1128,6 @@ async fn not_run_is_an_empty_list_on_a_derived_run_and_absent_on_the_old_path() 
     );
     assert_eq!(derived["summary"]["by_check"]["duplicate_key"], 0);
     assert_eq!(derived["summary"]["by_check"]["invalid_key"], 0);
-
-    let (_tmp_old, old_root, old_rows) = file_grain_fixture(false);
-    let old = call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
-        .await
-        .unwrap();
-    assert!(
-        old["summary"].get("not_run").is_none(),
-        "the old path publishes no not_run: {}",
-        old["summary"]
-    );
 }
 
 /// The ten catalog-row checks E6b-R20 does not run on a checkout whose old-catalog rows are
@@ -1646,24 +1482,19 @@ fn parity_fixture() -> (
 /// The documents doctor reads for the session's checkout of `ctx`, as `call` gets them: the
 /// derived index's, from [`read_derived_checks`].
 async fn derived_docs_of(ctx: &ToolContext) -> DocSource {
-    match read_derived_checks(ctx, super::super::scope::Scope::Project).await {
-        DerivedChecks::Tried { docs, served, .. } => {
-            // Whether the index read is `served`, not `not_run`: a checkout whose old-catalog
-            // rows are no longer kept lists its catalog-row checks there (E6b-R20).
-            assert!(
-                served
-                    .iter()
-                    .all(|s| s.source == super::population::Source::Derived),
-                "the derived index must read: {served:?}"
-            );
-            assert!(
-                matches!(*docs, DocSource::Derived { .. }),
-                "an opted-in checkout is served from its index"
-            );
-            *docs
-        }
-        DerivedChecks::OldPath => panic!("precondition: the repository has opted in"),
-    }
+    let DerivedChecks { docs, served, .. } =
+        read_derived_checks(ctx, super::super::scope::Scope::Project)
+            .await
+            .unwrap();
+    // Whether the index read is `served`, not `not_run`: a checkout whose old-catalog
+    // rows are no longer kept lists its catalog-row checks there (E6b-R20).
+    assert!(
+        served
+            .iter()
+            .all(|s| s.source == super::population::Source::Derived),
+        "the derived index must read: {served:?}"
+    );
+    docs
 }
 
 /// Scans 25-44, run as `call` runs them, over the documents `docs` serves, at `scope=project`;
@@ -1677,7 +1508,7 @@ fn run_file_grain_scans(
     let cat = ctx.catalog.lock();
     let conn = &cat.conn;
     let mut s = scope::DoctorScope::new(super::super::scope::Scope::Project, ctx, conn).unwrap();
-    s.serve(docs, conn).unwrap();
+    s.serve(docs);
     let today = (chrono::Utc::now().date_naive()
         - chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
     .num_days();
@@ -1752,7 +1583,7 @@ async fn file_grain_checks_find_the_same_rows_from_either_population() {
     let sessions = [sessions];
 
     let old = rows_by_check(
-        &run_file_grain_scans(&ctx, DocSource::Old, &sessions, &probe),
+        &run_file_grain_scans(&ctx, DocSource::default(), &sessions, &probe),
         &root,
     );
     let derived_rows = run_file_grain_scans(&ctx, docs, &sessions, &probe);
@@ -2084,8 +1915,8 @@ fn run_file_grain_scans_runs_every_file_grain_scan_of_call() {
 }
 
 /// The derived index reads the checkout, not the catalog: a bug record the old catalog does
-/// not hold is checked on the derived path (its caveat and its missing fix anchor are
-/// reported) and is invisible on the old one.
+/// not hold is checked (its caveat and its missing fix anchor are reported); on a checkout that
+/// has not opted in not even the catalogued record is.
 #[tokio::test]
 async fn a_bug_record_outside_the_catalog_is_still_checked_on_the_derived_path() {
     const REL: &str = "docs/issues/2026-01-07-uncatalogued.md";
@@ -2123,31 +1954,12 @@ async fn a_bug_record_outside_the_catalog_is_still_checked_on_the_derived_path()
         let rows = report_rows(&unopted, check);
         assert!(rows.is_empty(), "{check}: {rows:?}");
     }
-    // The old arm (`Absent`, which E7e-5 deletes) still reads the catalog: only the catalogued
-    // record, never the one outside it.
-    let old = call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
-        .await
-        .unwrap();
-    for check in checks {
-        let rows = report_rows(&old, check);
-        assert_eq!(
-            rows.len(),
-            1,
-            "{check}: only the catalogued record: {rows:?}"
-        );
-        assert!(
-            !rows[0]["path"].as_str().unwrap().ends_with(REL),
-            "{rows:?}"
-        );
-    }
 }
 
 /// Ruling P14, `terminal_status_with_caveat` on the derived path: a `TRACKED` home named by a
 /// 16-hex id is an old id, resolved to the document of this checkout with that old id, and
 /// failing that through the old catalog by id; a home named by a key is resolved through the
 /// derived index. Silent while the home is open, reported once it is closed or found nowhere.
-/// The old path keeps its rule (the catalog by id; a key is no id), so there the homes the
-/// catalog lacks are all reported.
 // mutation: skip the derived old-id lookup; skip the key lookup; skip the catalog fallback.
 #[tokio::test]
 async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_key_on_the_derived_path(
@@ -2275,31 +2087,10 @@ async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_ke
         derived[2].1.contains("resolves to no artifact"),
         "{derived:?}"
     );
-
-    let (_tmp_old, old_root, old_rows) = file_grain_fixture_at(false, bugs, &bug_rows);
-    let old_rows = with_catalog_home(&old_root, old_rows);
-    let old = reported(
-        &call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
-            .await
-            .unwrap(),
-    );
-    let names: Vec<&str> = old.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "2026-02-01-by-id-open",
-            "2026-02-02-by-id-closed",
-            "2026-02-03-by-key-open",
-            "2026-02-04-by-key-closed",
-            "2026-02-06-nowhere"
-        ],
-        "the old path: the catalog by id only: {old:#?}"
-    );
 }
 
 /// Ruling P15: on the derived path `entry_prefix_declared_twice` names the rival ledger by its
-/// `rel_path` (G6: no absolute path as a document reference); the old path names it by its
-/// absolute path, as it did (its bytes are pinned by the old-path snapshot).
+/// `rel_path` (G6: no absolute path as a document reference).
 #[tokio::test]
 async fn entry_prefix_declared_twice_names_its_rival_by_rel_path_on_the_derived_path() {
     let rival_of = |report: &Value| -> String {
@@ -2321,20 +2112,6 @@ async fn entry_prefix_declared_twice_names_its_rival_by_rel_path_on_the_derived_
         "{derived}"
     );
     assert!(!derived.contains(&*root.to_string_lossy()), "{derived}");
-
-    let (_tmp_old, old_root, old_rows) = file_grain_fixture(false);
-    let old = rival_of(
-        &call(&file_grain_ctx_absent(&old_root, &old_rows), json!({}))
-            .await
-            .unwrap(),
-    );
-    assert!(
-        old.contains(&format!(
-            "claimed in this repository by {}.",
-            old_root.join("docs/trackers/q2.md").display()
-        )),
-        "{old}"
-    );
 }
 
 /// Whether one sentence of `text` (split at ". ") holds every one of `needles`.
@@ -2346,8 +2123,8 @@ fn a_sentence_holds(text: &str, needles: &[&str]) -> bool {
 /// E4d Task 5: the guide sections a `doctor` call is delivered state what its derived-path report
 /// holds, read from the code and not copied: every `summary` field a derived run adds to the old
 /// path's, the two key checks, every `served` source, the unit `by_check.duplicate_key` counts
-/// (one row per holder, P11), when a key check is a `by_check` key (P18), and which store serves a
-/// `pending` or `failed` checkout (P17).
+/// (one row per holder, P11), when a key check is a `by_check` key (P18), and what a `pending` or
+/// `failed` checkout gets (P17).
 // mutation: delete the derived-path paragraph of the librarian guide's doctor section.
 #[tokio::test]
 async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_gives() {
@@ -2367,19 +2144,21 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
     let derived = call(&derived_ctx(plain(&root), &[]), json!({}))
         .await
         .unwrap();
-    let old_tmp = tempfile::tempdir().unwrap();
-    let old = call(&file_grain_ctx_absent(old_tmp.path(), &[]), json!({}))
-        .await
-        .unwrap();
 
-    let keys = |r: &Value| -> BTreeSet<String> {
-        r["summary"].as_object().unwrap().keys().cloned().collect()
-    };
-    let added: Vec<String> = keys(&derived).difference(&keys(&old)).cloned().collect();
-    assert!(
-        !added.is_empty(),
-        "a derived run adds summary fields: {derived:#}"
-    );
+    // The summary fields the derived path adds to the counts every report carries.
+    let added = ["not_run", "served"];
+    let keys: BTreeSet<String> = derived["summary"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    for field in added {
+        assert!(
+            keys.contains(field),
+            "a derived run gives `summary.{field}`: {derived:#}"
+        );
+    }
     for field in &added {
         assert!(
             guide.contains(&format!("summary.{field}")),
@@ -2429,16 +2208,16 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
         "the guide says when a key check is a `by_check` key:\n{guide}"
     );
     assert!(
-        flat.contains("`pending` and `failed` are checked on the old catalog"),
-        "the guide says which store serves a pending or failed checkout:\n{guide}"
+        flat.contains("`pending` and `failed` are checked by nothing"),
+        "the guide says what a pending or failed checkout gets:\n{guide}"
     );
     assert!(
         flat.contains("A `not_opted_in` checkout contributes no old-catalog row to any check"),
         "the guide says what a checkout that has not opted in gets:\n{guide}"
     );
     assert!(
-        a_sentence_holds(&guide, &["`pending`", "old catalog"]),
-        "the guide says which store serves a pending or failed checkout:\n{guide}"
+        a_sentence_holds(&flat, &["`pending`", "no row of their checkout is read"]),
+        "the guide says no row of a pending or failed checkout is read:\n{guide}"
     );
 }
 
@@ -2447,8 +2226,7 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
 /// names the line to commit, and no row-upkeep check runs: the old row of a file that is gone
 /// (which `missing_file` would report on the old path) is in no violation, no `by_check` key and no
 /// `not_run` entry.
-// mutation: return `DerivedChecks::OldPath` for a Checkout context that has not opted in; leave
-// the checkout out of `stopped`; leave `summary.not_opted_in_remedy` out.
+// mutation: refuse a Checkout context that has not opted in; leave the checkout out of `stopped`; leave `summary.not_opted_in_remedy` out.
 #[tokio::test]
 async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_and_runs_no_row_check(
 ) {
@@ -2535,5 +2313,38 @@ async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_a
     );
     for (check, _, _) in not_run_of(&report) {
         assert!(!row_upkeep.contains(&check.as_str()), "{check}");
+    }
+}
+
+/// E7e-5 Task 4 (operator decision 4): `doctor` with no current project refuses in one line, as
+/// every other read does, before it reads anything. The context reads derived and has no project;
+/// every table of the old catalog is dropped, so a report that read it first would fail with "no
+/// such table" instead of refusing.
+// mutation: skip `refuse_no_project` in `call`.
+#[tokio::test]
+async fn doctor_with_no_current_project_refuses_in_one_line() {
+    use crate::librarian::tools::read_gate_tests::{assert_no_project_refusal, drop_every_table};
+
+    let cat = Catalog::open_in_memory().unwrap();
+    seed_artifact(&cat, "aaaaaaaaaaaaaaaa", "/managed/root/gone.md");
+    let ctx = TestToolContextBuilder::new(cat)
+        .with_derived_reads()
+        .build();
+    assert!(ctx.current_project.is_none(), "precondition: no project");
+    drop_every_table(&ctx);
+
+    for args in [
+        json!({}),
+        json!({"scope": "all"}),
+        json!({"scope": "repo"}),
+        json!({"scope": "umbrella"}),
+    ] {
+        let err = call(&ctx, args.clone())
+            .await
+            .expect_err("doctor with no project is refused");
+        let refusal = err
+            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("a recoverable refusal");
+        assert_no_project_refusal(&args.to_string(), &refusal.message);
     }
 }

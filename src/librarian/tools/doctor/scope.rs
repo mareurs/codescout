@@ -64,10 +64,6 @@ use shared_scope::{apply_scope, Scope};
 /// Nothing here can stand in for a fetch that never happened.
 #[derive(Debug)]
 pub(super) struct DoctorScope {
-    // Read by the report (`src/librarian/tools/doctor.rs`) to decide whether its hint
-    // collapses scoped-out rows. Re-verify with `cargo clippy` before re-adding
-    // `#[allow(dead_code)]` if this field's only reader is ever removed.
-    pub scope: Scope,
     /// Managed roots for the lexical half. Empty means everything is in scope and
     /// [`Self::contains`] short-circuits to `true` — and this is `Scope::All`'s case
     /// EXCLUSIVELY, not merely its normal one. `Scope::Project`/`Scope::Repo`/
@@ -165,8 +161,9 @@ pub(super) struct DoctorScope {
     /// `below_floor_in_scope` does: the scope is the one carrier every scan already receives,
     /// and the door remembers each file's deny-list answer for the whole run.
     door: crate::librarian::read_door::ReadDoor,
-    /// Where scans 25-44 take their documents from ([`super::DocSource`]): the old catalog, or the
-    /// member checkouts of the derived path, each from its own store (E4d Tasks 3b, 3c). Lives
+    /// Where scans 25-44 take their documents from ([`super::DocSource`]): the member checkouts,
+    /// each from its own derived index (E4d Tasks 3b, 3c); the old catalog's rows alone until
+    /// [`Self::serve`] gives it its members. Lives
     /// here for the reason `door` does: the scope is the one carrier every scan already receives,
     /// so a scan asks it for its population ([`Self::documents`]) and gates each row with
     /// [`Self::admit_doc`], and none of the fifteen scans or their direct-call tests gains a
@@ -174,12 +171,13 @@ pub(super) struct DoctorScope {
     docs: super::DocSource,
     /// The roots of the members whose old-catalog rows are not kept (E6b-R20, T13-I1,
     /// set by [`Self::skip_row_upkeep_under`]): a row of a [`super::Check::is_row_upkeep`] check
-    /// under one is skipped, never admitted and never tallied. Empty on the old path.
+    /// under one is skipped, never admitted and never tallied. Empty until set.
     stopped: Vec<PathBuf>,
-    /// The roots of the checkouts that have not opted in (E7e-1, set by
+    /// The roots of the checkouts nothing serves from their derived index (not opted in, pending,
+    /// failed; E7e-1, set by
     /// [`Self::serve_nothing_under`]): nothing serves them, so no row of the old catalog under one
     /// reaches any check: not a population ([`Self::documents`]), not a finding ([`Self::admit`]),
-    /// never tallied. Empty on the old path and for checkouts that opted in.
+    /// never tallied. Empty until set.
     unserved: Vec<PathBuf>,
 }
 
@@ -261,7 +259,6 @@ impl DoctorScope {
         };
 
         Ok(Self {
-            scope,
             roots,
             scoped_out: BTreeMap::new(),
             below_floor_in_scope: BTreeMap::new(),
@@ -273,34 +270,26 @@ impl DoctorScope {
             door: crate::librarian::read_door::ReadDoor::new(
                 crate::librarian::tools::managed_roots(ctx),
             ),
-            docs: super::DocSource::Old,
+            docs: super::DocSource::default(),
             stopped: Vec::new(),
             unserved: Vec::new(),
         })
     }
 
-    /// Serve scans 25-44 their documents from `docs` from here on (see the field doc). On the
-    /// derived path, at a scope with roots, the relevance exemption of a row about a document
-    /// (`admit_doc`) also reads the derived `cross_repo` edges
-    /// ([`super::DocSource::cross_root_cites`], resolved in each cited member's own store), and
+    /// Serve scans 25-44 their documents from `docs` from here on (see the field doc). At a scope
+    /// with roots, the relevance exemption of a row about a document (`admit_doc`) also reads the
+    /// derived `cross_repo` edges ([`super::DocSource::cross_root_cites`]), and
     /// `cross_root_cites_edges` counts them (E4d Task 3c). The catalog's `cited_from_here` stays
     /// as [`Self::new`] computed it, for the catalog checks (E4d-R9).
-    pub(super) fn serve(
-        &mut self,
-        docs: super::DocSource,
-        conn: &rusqlite::Connection,
-    ) -> Result<()> {
+    pub(super) fn serve(&mut self, docs: super::DocSource) {
         if !self.roots.is_empty() {
             let roots = &self.roots;
-            if let Some((cited, edges)) =
-                docs.cross_root_cites(conn, |path| containing_root(roots, path).is_some())?
-            {
-                self.cited_from_derived = cited;
-                self.cross_root_cites_edges = Some(edges);
-            }
+            let (cited, edges) =
+                docs.cross_root_cites(|path| containing_root(roots, path).is_some());
+            self.cited_from_derived = cited;
+            self.cross_root_cites_edges = Some(edges);
         }
         self.docs = docs;
-        Ok(())
     }
 
     /// Skip, from here on, the rows of the [`super::Check::is_row_upkeep`] checks under `roots`:
@@ -320,11 +309,6 @@ impl DoctorScope {
     /// Whether `abs_path` lies under a checkout that nothing serves ([`Self::serve_nothing_under`]).
     pub(super) fn serves_nothing(&self, abs_path: &str) -> bool {
         !self.unserved.is_empty() && containing_root(&self.unserved, Path::new(abs_path)).is_some()
-    }
-
-    /// The roots of [`Self::serve_nothing_under`].
-    pub(super) fn unserved(&self) -> &[PathBuf] {
-        &self.unserved
     }
 
     /// Whether a row of `check` at `abs_path` is skipped: `check` is a row-upkeep check and the
@@ -902,7 +886,6 @@ mod tests {
 
         let cat = ctx.catalog.lock();
         let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
-        assert_eq!(s.scope, Scope::Project, "the requested scope is retained, for callers that need to branch on it (e.g. an Umbrella-specific hint)");
         assert!(s.admit(
             "abs_path_outside_managed_roots",
             "mine",

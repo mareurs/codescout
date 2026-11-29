@@ -103,7 +103,7 @@ const EXCLUDED: [(&str, &str); 5] = [
     ),
     (
         "librarian.doctor",
-        "reports the state instead of refusing (E7e-1 Task 3)",
+        "reports the state of a checkout that has not opted in instead of refusing (E7e-1 Task 3); with no project it refuses (`doctor_with_no_current_project_refuses_in_one_line`)",
     ),
     (
         "librarian.status",
@@ -121,7 +121,7 @@ const EXCLUDED: [(&str, &str); 5] = [
 
 /// Drop every table of the context's old catalog, so a read that touches the catalog before it
 /// refuses fails with "no such table" instead of refusing.
-fn drop_every_table(ctx: &ToolContext) {
+pub(super) fn drop_every_table(ctx: &ToolContext) {
     let cat = ctx.catalog.lock();
     let tables: Vec<String> = cat
         .conn
@@ -649,7 +649,7 @@ fn no_project_ctx() -> (tempfile::TempDir, ToolContext) {
 
 /// The refusal text of a read with no project: what, where instead, one line, no path, not the
 /// opt-in text.
-fn assert_no_project_refusal(what: &str, msg: &str) {
+pub(super) fn assert_no_project_refusal(what: &str, msg: &str) {
     assert!(msg.contains("no project"), "{what} what: {msg}");
     assert!(msg.contains("workspace"), "{what} where instead: {msg}");
     assert!(msg.contains("repeat the call"), "{what}: {msg}");
@@ -757,13 +757,14 @@ async fn link_scan_write_true_with_no_project_writes_no_old_edge() {
     assert_eq!(catalog_snapshot(&ctx, tmp.path()), snapshot, "the catalog");
 }
 
-/// `doctor`, `status`, `reindex` and `audit_log` report the state: a Checkout context with no
-/// project does not get the no-project read refusal from any of them.
+/// `status`, `reindex` and `audit_log` report the state: a Checkout context with no project does
+/// not get the no-project read refusal from any of them. `doctor` reads the checkout's documents
+/// and is refused (`doctor_with_no_current_project_refuses_in_one_line`).
 #[tokio::test]
-async fn doctor_status_and_reindex_with_no_project_are_not_gated() {
+async fn status_reindex_and_audit_log_with_no_project_are_not_gated() {
     let (_tmp, ctx) = no_project_ctx();
 
-    for action in ["doctor", "status", "reindex", "audit_log"] {
+    for action in ["status", "reindex", "audit_log"] {
         let result = super::librarian::Librarian
             .call(&ctx, json!({"action": action}))
             .await;

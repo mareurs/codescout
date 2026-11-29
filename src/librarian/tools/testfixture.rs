@@ -423,3 +423,43 @@ fn catalog_snapshot_masks_a_time_column_stored_as_text() {
     assert!(first.contains("created_at=<t>"), "{first}");
     assert_eq!(first, second);
 }
+
+/// Make `root` a git checkout that has opted in to the derived read, in place: when it is not
+/// a repository yet it is made one (the directory is created); when its `HEAD` does not
+/// carry the catalog's ignore line, the one `.gitignore` is committed with it. No other file is
+/// committed; the derived index lays the working tree over `HEAD`.
+pub(crate) fn opt_in_in_place(root: &std::path::Path) {
+    use crate::librarian::derived::guard::{opted_in, IGNORE_LINE};
+    use crate::librarian::derived::testkit::git;
+    if !root.join(".git").exists() {
+        std::fs::create_dir_all(root).unwrap();
+        git(root, &["init", "--quiet"]);
+        git(root, &["config", "core.autocrlf", "false"]);
+        git(root, &["config", "core.excludesFile", "/dev/null"]);
+    }
+    if matches!(opted_in(root), Ok(true)) {
+        return;
+    }
+    let ignore = root.join(".gitignore");
+    let mut text = std::fs::read_to_string(&ignore).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(IGNORE_LINE);
+    text.push('\n');
+    std::fs::write(&ignore, text).unwrap();
+    git(root, &["add", "--", ".gitignore"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "opt in",
+        ],
+    );
+}

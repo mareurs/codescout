@@ -460,6 +460,116 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
     );
 }
 
+/// E7e-5 Task 4 (operator decision 5): a member whose index is pending or failed is named in
+/// `served` with its state, gets no row check, and its rows are never read from the old catalog.
+/// The umbrella is three members: `alpha` (opted in), `badgit` (its opt-in cannot be read: failed)
+/// and `slow` (still opening at the fan-out deadline: pending). The old catalog is poisoned for the
+/// two: each has a row of a file that is gone (`missing_file` if its rows were checked) and a row
+/// of a file with an unclosed fence (`unterminated_fence` if its documents were read from the old
+/// catalog). Neither may reach the report; `alpha`'s own gone row and its derived fence document
+/// still do (an unreadable opt-in keeps `alpha`'s old rows maintained, so its row checks run).
+// mutation: serve a pending or failed member from the old catalog again (leave its root out of
+// `unserved`); drop it from `served`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows() {
+    use super::derived_tests::ROW_UPKEEP_CHECKS;
+    use crate::librarian::catalog::artifact::upsert;
+    use crate::librarian::tools::row_upkeep::old_rows_maintained;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let fence = [("docs/notes/fence.md", FENCE)];
+    let alpha = member(&base, "alpha", "alpha", &fence);
+    let badgit = member(&base, "badgit", "badgit", &fence);
+    std::fs::write(
+        badgit.join(".git/config"),
+        "[core\n\trepositoryformatversion = x\n",
+    )
+    .unwrap();
+    let slow = member(&base, "slow", "slow", &fence);
+    open_fresh(&alpha).unwrap();
+    // 2 s: a fan-out budget of 1 s.
+    let ctx = umbrella_ctx_with(
+        in_umbrella(&alpha),
+        &[&alpha, &badgit, &slow],
+        &[],
+        true,
+        Some(2),
+    );
+    let file_row = |id: &str, root: &Path, rel: &str| {
+        TestArtifactRowBuilder::new(id)
+            .with_abs_path(root.join(rel))
+            .with_kind("spec")
+            .with_status("active")
+            .build()
+    };
+    {
+        let cat = ctx.catalog.lock();
+        for (root, gone, fenced) in [
+            (&alpha, "f0000000000000a1", "f0000000000000a2"),
+            (&badgit, "f0000000000000b1", "f0000000000000b2"),
+            (&slow, "f0000000000000c1", "f0000000000000c2"),
+        ] {
+            upsert(&cat, &gone_row(gone, root, "docs/gone.md")).unwrap();
+            if root != &alpha {
+                upsert(&cat, &file_row(fenced, root, "docs/notes/fence.md")).unwrap();
+            }
+        }
+    }
+    assert!(
+        old_rows_maintained(&ctx, &alpha),
+        "precondition: alpha keeps its old rows, so its row checks run"
+    );
+
+    let report = crate::librarian::tools::find_derived::MEMBER_OPENER
+        .scope(open_slowly, call(&ctx, json!({"scope": "umbrella"})))
+        .await
+        .expect("a member that cannot be read must not refuse the report");
+
+    assert_eq!(
+        served_of(&report),
+        pairs(&[
+            ("alpha", "derived"),
+            ("badgit", "failed"),
+            ("slow", "pending")
+        ])
+    );
+    let missing = rows(&report, "missing_file");
+    assert_eq!(
+        missing.len(),
+        1,
+        "only the opted-in member's gone row: {missing:?}"
+    );
+    assert_eq!(missing[0]["artifact_id"], "f0000000000000a1");
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[("-", "docs/notes/fence.md")]),
+        "{:#}",
+        report["violations"]
+    );
+    let text = report["violations"].to_string();
+    for poisoned in ["b1", "b2", "c1", "c2"] {
+        assert!(
+            !text.contains(&format!("f0000000000000{poisoned}")),
+            "a row of a pending or failed member was read: {text}"
+        );
+    }
+    assert!(
+        rows(&report, "unterminated_fence")
+            .iter()
+            .chain(missing.iter())
+            .all(|v| v.get("checkout").is_none()),
+        "no finding is about badgit or slow: {text}"
+    );
+    let by_check = report["summary"]["by_check"].as_object().unwrap();
+    for check in ROW_UPKEEP_CHECKS {
+        assert!(
+            by_check.contains_key(check),
+            "alpha's row checks ran: {check}: {by_check:?}"
+        );
+    }
+}
+
 /// E4d Task 5 fix 1 (I1, P25): a checkout of the scope that has not opted in is named by
 /// `summary.served` as `not_opted_in` (E7e-1) and is NOT in `summary.not_run`, though the key
 /// checks did not run on it; they ran on the derived member, so they are `by_check` keys. The one
@@ -985,13 +1095,11 @@ async fn a_worktree_and_its_main_checkout_each_price_their_own_entries() {
     );
 }
 
-/// E4d-R16: `served` is present exactly on a run that tried the derived path; a context that does
-/// not read derived (`DerivedSource::Absent`) gives no `served` (its report is the old one). A
-/// repository that has not opted in is on the derived path since E7e-1: `served` names it
-/// `not_opted_in`.
-// mutation: publish `served` on every run.
+/// E4d-R16: `served` names each member of a report: an opted-in checkout `derived`, a repository
+/// that has not opted in `not_opted_in` (E7e-1).
+// mutation: leave the checkout that has not opted in out of `served`.
 #[tokio::test]
-async fn served_is_present_exactly_on_a_run_that_tried_the_derived_path() {
+async fn served_names_an_opted_in_checkout_and_one_that_has_not_opted_in() {
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/n.md", KEY_DOC)]);
     let derived = call(&derived_ctx(plain(&root), &[]), json!({}))
         .await
@@ -1015,17 +1123,6 @@ async fn served_is_present_exactly_on_a_run_that_tried_the_derived_path() {
         pairs(&[("old", "not_opted_in")]),
         "{}",
         not_opted_in["summary"]
-    );
-    let old = call(
-        &umbrella_ctx(plain(&old_root), &[&old_root], &[], false),
-        json!({}),
-    )
-    .await
-    .unwrap();
-    assert!(
-        old["summary"].get("served").is_none(),
-        "the old path publishes no served: {}",
-        old["summary"]
     );
 }
 
@@ -1084,6 +1181,10 @@ async fn the_zero_cross_root_cites_hint_names_the_derived_edges_on_the_derived_p
     assert!(
         zero.contains("cross_repo") && zero.contains("[[repo/key]]"),
         "{zero}"
+    );
+    assert!(
+        zero.contains("committed name") && zero.contains(".codescout/repo.toml"),
+        "a cite into another repository is written from that repository's committed name: {zero}"
     );
     // Final review t5m4: at `scope=umbrella` every member is inside the scope, so the remedy names
     // a checkout outside it. mutation: say "another member checkout" again.

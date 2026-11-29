@@ -467,7 +467,13 @@ mod tests {
             crate::librarian::catalog::artifact::upsert(&cat, &row).unwrap();
         }
 
+        // `doctor` reads a checkout: the repository root is a real opted-in repository, in an
+        // umbrella that keeps its old rows, so the row-grain scan the assertions select runs.
+        crate::librarian::tools::testfixture::opt_in_in_place(&repo_root);
         let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
+            .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
+                &repo_root,
+            ))
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::current_project::CurrentProject {
                     abs_path: project_root.clone(),
@@ -476,6 +482,7 @@ mod tests {
                     umbrella: None,
                 },
             ))
+            .with_derived_reads()
             .build();
         let project_args = parse(&["--scope", "project"]).expect("accepted scope parses");
         let project =

@@ -143,8 +143,9 @@ A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitigno
 On a checkout that has not, `find`, `get`, `state_at`, `graph`, `event_list`,
 `context`, `link_scan`, `workspace_state_at` and `audit_doc_refs`
 at `project` scope are refused with that line to commit (no repository: `git init` hint);
-`tracker_design` is refused when it lists. With no project they are refused at every scope.
-`doctor` and `status` report the state, and `reindex` refuses when no target has opted in.
+`tracker_design` is refused when it lists. With no project they are refused at every scope, and
+so is `doctor`. `doctor` and `status` report the state of a checkout that has not opted in, and
+`reindex` refuses when no target has opted in.
 At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read the opted-in members, name the others in `hints.not_opted_in`, and refuse when none has opted in (`context` `all`: own, umbrella, roots).
 
 | Action | What it does |
@@ -176,8 +177,8 @@ The report is project-scoped too; a foreign finding appears only when a local ar
 cites it. On a derived-index checkout, file checks read each scope checkout (`project` adds a
 worktree's main checkout, `repo` every checkout, `umbrella` every member) from its own store;
 catalog-row checks read old rows. `summary.served` names each checkout's source (`derived`,
-`not_opted_in`, `pending`, `failed`); `pending` and `failed` are checked on the old catalog. A
-`not_opted_in` checkout contributes no old-catalog row to any check, and
+`not_opted_in`, `pending`, `failed`); `pending` and `failed` are checked by nothing: no row of
+their checkout is read. A `not_opted_in` checkout contributes no old-catalog row to any check, and
 `summary.not_opted_in_remedy` names the line to commit. Rows
 name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per holder:
 `by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check` keys

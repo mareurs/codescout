@@ -146,11 +146,15 @@ const WALK_DUP: (&str, &str) = (
 );
 
 /// With no active project `link_scan` reports no finding carrying the probe's cross-repository
-/// token (observed on R13, a plain file), so it cannot show the marker either way.
-const NO_PROJECT: &[(&str, &str)] = &[(
-    "link_scan",
-    "no active project: the probe's cross-repo token is not reported",
-)];
+/// token (observed on R13, a plain file), so it cannot show the marker either way, and `doctor`
+/// refuses the call (E7e-5), so it reads nothing.
+const NO_PROJECT: &[(&str, &str)] = &[
+    (
+        "link_scan",
+        "no active project: the probe's cross-repo token is not reported",
+    ),
+    ("doctor", "no active project: doctor refuses the call"),
+];
 
 /// Sites that build a relative spelling from the layout (`Fx::rel`), which is lossy for a
 /// non-UTF-8 name, so what they would read is not the layout's file; and the site that returns
@@ -629,7 +633,28 @@ async fn site_backfill_stored(fx: &Fx) -> bool {
 }
 
 async fn site_doctor(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
+    // `doctor` reads a checkout's derived index and refuses a context with no checkout: the
+    // layout's project becomes a real opted-in repository (its empty `.git` marker directory
+    // makes way for one), in an umbrella that keeps its old rows, so the row scans run.
+    let (p, g) = fx
+        .project
+        .clone()
+        .expect("a layout with no project skips the doctor site");
+    let _ = std::fs::remove_dir_all(g.join(".git"));
+    super::testfixture::opt_in_in_place(&g);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_rules(rules())
+        .with_current_project(Arc::new(
+            crate::librarian::current_project::CurrentProject {
+                abs_path: p,
+                git_root: g.clone(),
+                main_root: None,
+                umbrella: None,
+            },
+        ))
+        .with_umbrellas(super::testfixture::rows_kept_umbrella(&g))
+        .with_derived_reads()
+        .build();
     seed(&ctx, &fx.md, None);
     // A terminal bug row, so `terminal_status_with_caveat` (a scan that reads through the scope's
     // door, `DoctorScope::read_text`) echoes the target's `unverified:` caveat; the frontmatter

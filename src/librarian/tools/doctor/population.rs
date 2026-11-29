@@ -63,7 +63,7 @@ pub(super) struct DerivedDoc {
     pub(super) status: String,
     pub(super) old_id: String,
     pub(super) names: DocNames,
-    /// The index of its member in [`DocSource::Derived`]'s `members`.
+    /// The index of its member in [`DocSource`]'s `members`.
     pub(super) member: usize,
     /// The member's name when the member is not the session's own checkout.
     pub(super) checkout: Option<String>,
@@ -145,46 +145,34 @@ pub(super) struct Member {
     pub(super) cross_repo: Vec<CrossRepoCite>,
 }
 
-/// Where scans 25-44 take their documents from (E4d Task 3b, 3c).
-///
-/// `Old` is the old catalog: each scan runs its own query, as it did before this type existed, so
-/// a report that is not opted in (or whose derived indexes could not be read) is what it was (C1).
-/// `Derived` holds the member checkouts: a scan takes the derived documents of each member served
-/// from its index in place of the old catalog's rows of that checkout, and keeps the old catalog's
-/// rows of every other checkout (a member served from the old catalog, a checkout nested in a
-/// member, another repository).
+/// Where scans 25-44 take their documents from (E4d Task 3b, 3c): the member checkouts. A scan
+/// takes the derived documents of each member served from its index in place of the old catalog's
+/// rows of that checkout, and keeps the old catalog's rows of every other checkout (a checkout
+/// nested in a member, another repository). No member is served from the old catalog: a member
+/// that is not served from its index (not opted in, pending, failed) is in `unserved`, and no row
+/// of its checkout reaches a scan. A source with no member is the old catalog's rows alone, which
+/// is what a scope holds until [`DoctorScope::serve`](super::scope::DoctorScope::serve) gives it
+/// its members.
 #[derive(Debug, Default)]
-pub(super) enum DocSource {
-    #[default]
-    Old,
-    Derived {
-        members: Vec<Member>,
-        /// Directory -> the git root above it (`lookup_git_root`), asked once per directory for
-        /// the whole report, though each of the fifteen scans asks.
-        git_roots: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
-    },
+pub(super) struct DocSource {
+    members: Vec<Member>,
+    /// Directory -> the git root above it (`lookup_git_root`), asked once per directory for
+    /// the whole report, though each of the fifteen scans asks.
+    git_roots: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
 }
 
 impl DocSource {
-    /// `Derived` over `members`, or `Old` when none of them is served from its derived index (the
-    /// old catalog then serves every one, as `Old` does).
+    /// The source over `members`.
     pub(super) fn of_members(members: Vec<Member>) -> DocSource {
-        if members.iter().any(|m| m.source == Source::Derived) {
-            DocSource::Derived {
-                members,
-                git_roots: RefCell::default(),
-            }
-        } else {
-            DocSource::Old
+        DocSource {
+            members,
+            git_roots: RefCell::default(),
         }
     }
 
-    /// The member at `index`, on `Derived`.
+    /// The member at `index`.
     pub(super) fn member(&self, index: usize) -> Option<&Member> {
-        match self {
-            DocSource::Old => None,
-            DocSource::Derived { members, .. } => members.get(index),
-        }
+        self.members.get(index)
     }
 
     /// The member a catalog row at `path` belongs to: the deepest member root that holds it,
@@ -216,9 +204,9 @@ impl DocSource {
     /// catalog, selecting `abs_path` alone, `(id, abs_path)`, or `(id, abs_path, status)`; `keep`
     /// is the same selection over a derived document (its `WHERE`, as a predicate).
     ///
-    /// On `Old` this is the query's rows and nothing else. On `Derived` the query's rows of each
-    /// member served from its index are replaced by that member's derived documents `keep`
-    /// accepts, and the rest stay, each tagged with the member it belongs to (if any).
+    /// The query's rows of each member served from its index are replaced by that member's derived
+    /// documents `keep` accepts, and the rest stay, each tagged with the member it belongs to (if
+    /// any); with no member, the query's rows and nothing else.
     pub(super) fn documents(
         &self,
         conn: &rusqlite::Connection,
@@ -249,34 +237,33 @@ impl DocSource {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        if let DocSource::Derived { members, git_roots } = self {
-            out.retain_mut(
-                |d| match Self::member_of(members, git_roots, Path::new(&d.abs_path)) {
-                    Some(index) if members[index].source == Source::Derived => false,
-                    member => {
-                        d.member = member;
-                        true
-                    }
-                },
-            );
-            for member in members.iter().filter(|m| m.source == Source::Derived) {
-                out.extend(member.docs.iter().filter(|d| keep(d)).map(|d| ScanDoc {
-                    id: d.old_id.clone(),
-                    abs_path: member.root.join(&d.rel_path).to_string_lossy().into_owned(),
-                    status: d.status.clone(),
-                    names: Some(d.names.clone()),
-                    member: Some(d.member),
-                    checkout: d.checkout.clone(),
-                }));
-            }
-            out.sort_by(|a, b| a.abs_path.cmp(&b.abs_path));
+        let (members, git_roots) = (&self.members, &self.git_roots);
+        out.retain_mut(
+            |d| match Self::member_of(members, git_roots, Path::new(&d.abs_path)) {
+                Some(index) if members[index].source == Source::Derived => false,
+                member => {
+                    d.member = member;
+                    true
+                }
+            },
+        );
+        for member in members.iter().filter(|m| m.source == Source::Derived) {
+            out.extend(member.docs.iter().filter(|d| keep(d)).map(|d| ScanDoc {
+                id: d.old_id.clone(),
+                abs_path: member.root.join(&d.rel_path).to_string_lossy().into_owned(),
+                status: d.status.clone(),
+                names: Some(d.names.clone()),
+                member: Some(d.member),
+                checkout: d.checkout.clone(),
+            }));
         }
+        out.sort_by(|a, b| a.abs_path.cmp(&b.abs_path));
         Ok(out)
     }
 
     /// The status and key of the derived document whose old id is `id` (a hex id is an old id),
     /// looked up first in the checkout of `member` (else the session's own checkout), then in every
-    /// other member served from its index; `None` on `Old` or when no document has that old id.
+    /// other member served from its index; `None` when no document has that old id.
     /// The citer's checkout comes first because in a worktree session the worktree's copy and the
     /// main checkout's copy of a document have one old id (both hash the main checkout's path while
     /// the worktree has no catalog row): a record is judged against its own checkout's copy. An old
@@ -286,31 +273,25 @@ impl DocSource {
         id: &str,
         member: Option<usize>,
     ) -> Option<(&str, Option<&str>)> {
-        let DocSource::Derived { members, .. } = self else {
-            return None;
-        };
         let owner = match member {
-            Some(index) => members.get(index),
-            None => members.iter().find(|m| m.session),
+            Some(index) => self.members.get(index),
+            None => self.members.iter().find(|m| m.session),
         };
         owner
             .into_iter()
-            .chain(members.iter())
+            .chain(self.members.iter())
             .flat_map(|m| &m.docs)
             .find(|d| d.old_id == id)
             .map(|d| (d.status.as_str(), d.key.as_deref()))
     }
 
     /// The status of the one document whose key is `key` in the checkout of `member` (keys belong
-    /// to one repository), else in the session's own checkout, on `Derived`; `None` on `Old`, when
-    /// no document holds the key, or when several do (it names none of them).
+    /// to one repository), else in the session's own checkout; `None` when no document holds the
+    /// key, or when several do (it names none of them).
     pub(super) fn status_of_key(&self, key: &str, member: Option<usize>) -> Option<&str> {
-        let DocSource::Derived { members, .. } = self else {
-            return None;
-        };
         let owner = match member {
-            Some(index) => members.get(index)?,
-            None => members.iter().find(|m| m.session)?,
+            Some(index) => self.members.get(index)?,
+            None => self.members.iter().find(|m| m.session)?,
         };
         let mut holders = owner.docs.iter().filter(|d| d.key.as_deref() == Some(key));
         match (holders.next(), holders.next()) {
@@ -325,97 +306,37 @@ impl DocSource {
     /// report takes whole), it names a member by that member's repository name, exactly one
     /// document of that member holds the key, and that document is outside.
     ///
-    /// The cited member is read from its own store (E4d-R16): a member served from its index
-    /// through its derived documents, and any other member (not opted in, pending, failed)
-    /// through its old catalog rows, each keyed by its path below the member's root
-    /// ([`key_of`](crate::librarian::identity::key::key_of)), its catalog id the old id. A
-    /// citation of a repository no member serves resolves to nothing and is skipped (fail
-    /// closed). `None` on `Old`.
+    /// The cited member is read from its own derived documents (E4d-R16). A citation of a
+    /// repository no member serves from its index (not opted in, pending, failed, or no member at
+    /// all) resolves to nothing and is skipped (fail closed): no old-catalog row is read for it.
     pub(super) fn cross_root_cites(
         &self,
-        conn: &rusqlite::Connection,
         inside: impl Fn(&Path) -> bool,
-    ) -> Result<Option<(BTreeSet<String>, usize)>> {
-        let DocSource::Derived { members, git_roots } = self else {
-            return Ok(None);
-        };
+    ) -> (BTreeSet<String>, usize) {
         let within = |member: &Member, path: &Path| member.whole || inside(path);
-        // Member index -> (key, catalog id, abs_path) of its catalog rows, built on first need.
-        let mut catalog_keys: HashMap<usize, Vec<(String, String, String)>> = HashMap::new();
-        let mut catalog_rows: Option<Vec<(String, String)>> = None;
         let mut cited = BTreeSet::new();
         let mut edges = 0usize;
-        for source in members.iter().filter(|m| m.source == Source::Derived) {
+        for source in self.members.iter().filter(|m| m.source == Source::Derived) {
             for cite in &source.cross_repo {
                 if !within(source, &source.root.join(&cite.src_rel_path)) {
                     continue;
                 }
-                let derived = members
+                let Some(target) = self
+                    .members
                     .iter()
-                    .find(|m| m.source == Source::Derived && m.repo == cite.repo);
-                let (target, holder) = match derived {
-                    Some(target) => {
-                        let mut holders = target
-                            .docs
-                            .iter()
-                            .filter(|d| d.key.as_deref() == Some(cite.key.as_str()))
-                            .map(|d| (d.old_id.clone(), target.root.join(&d.rel_path)));
-                        match (holders.next(), holders.next()) {
-                            (Some(only), None) => (target, only),
-                            _ => continue,
-                        }
-                    }
-                    None => {
-                        let Some((index, target)) = members
-                            .iter()
-                            .enumerate()
-                            .find(|(_, m)| m.source != Source::Derived && m.repo == cite.repo)
-                        else {
-                            continue;
-                        };
-                        if !catalog_keys.contains_key(&index) {
-                            if catalog_rows.is_none() {
-                                let mut stmt = conn.prepare("SELECT id, abs_path FROM artifact")?;
-                                let rows = stmt
-                                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                                    .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
-                                catalog_rows = Some(rows);
-                            }
-                            let keyed = catalog_keys.entry(index).or_default();
-                            let root = target.root.to_string_lossy();
-                            for (id, abs_path) in catalog_rows.iter().flatten() {
-                                if Self::member_of(members, git_roots, Path::new(abs_path))
-                                    != Some(index)
-                                {
-                                    continue;
-                                }
-                                let Some(rel) = crate::librarian::tools::rel_path_below(
-                                    &root,
-                                    abs_path,
-                                    cfg!(windows),
-                                ) else {
-                                    continue;
-                                };
-                                if let Ok(key) = crate::librarian::identity::key::key_of(&rel) {
-                                    keyed.push((
-                                        key.as_str().to_string(),
-                                        id.clone(),
-                                        abs_path.clone(),
-                                    ));
-                                }
-                            }
-                        }
-                        let mut holders = catalog_keys[&index]
-                            .iter()
-                            .filter(|(key, _, _)| *key == cite.key)
-                            .map(|(_, id, abs_path)| (id.clone(), PathBuf::from(abs_path)));
-                        match (holders.next(), holders.next()) {
-                            (Some(only), None) => (target, only),
-                            _ => continue,
-                        }
-                    }
+                    .find(|m| m.source == Source::Derived && m.repo == cite.repo)
+                else {
+                    continue;
                 };
-                let (old_id, abs_path) = holder;
+                let mut holders = target
+                    .docs
+                    .iter()
+                    .filter(|d| d.key.as_deref() == Some(cite.key.as_str()))
+                    .map(|d| (d.old_id.clone(), target.root.join(&d.rel_path)));
+                let (old_id, abs_path) = match (holders.next(), holders.next()) {
+                    (Some(only), None) => only,
+                    _ => continue,
+                };
                 if within(target, &abs_path) {
                     continue;
                 }
@@ -423,7 +344,7 @@ impl DocSource {
                 edges += 1;
             }
         }
-        Ok(Some((cited, edges)))
+        (cited, edges)
     }
 }
 
@@ -489,31 +410,25 @@ pub(super) struct NotRun {
     scope: String,
 }
 
-/// What the derived half of a report gathered before the catalog lock (E4d-R14, R16, R17).
+/// What the derived half of a report gathered before the catalog lock (E4d-R14, R16, R17): the
+/// rows of the derived checks that ran, the checks that ran on at least one checkout, the checks
+/// that did not run on a checkout of the scope, each with its reason, where scans 25-44 take their
+/// documents from, how each member was served, and the roots of the members whose old-catalog rows
+/// are not kept (E6b-R20, T13-I1), whose rows the row-upkeep checks skip.
 #[derive(Debug)]
-pub(super) enum DerivedChecks {
-    /// The context does not read derived (`DerivedSource::Absent`, a test's): the old path, whose
-    /// `by_check` key set and rows are what they were before the derived checks existed (C1).
-    OldPath,
-    /// The derived path was tried: the rows of the derived checks that ran, the checks that ran on
-    /// at least one checkout, the checks that did not run on a checkout of the scope, each with
-    /// its reason, where scans 25-44 take their documents from, how each member was served, and
-    /// the roots of the members whose old-catalog rows are not kept (E6b-R20, T13-I1),
-    /// whose rows the row-upkeep checks skip.
-    Tried {
-        rows: Vec<Violation>,
-        ran: Vec<Check>,
-        not_run: Vec<NotRun>,
-        docs: Box<DocSource>,
-        served: Vec<Served>,
-        stopped: Vec<PathBuf>,
-        /// The roots of the members that have not opted in: nothing serves them, so no old-catalog
-        /// row under one reaches any check.
-        unserved: Vec<PathBuf>,
-        /// The one line naming the checkouts of the report that have not opted in and what to
-        /// commit; `None` when none.
-        remedy: Option<String>,
-    },
+pub(super) struct DerivedChecks {
+    pub(super) rows: Vec<Violation>,
+    pub(super) ran: Vec<Check>,
+    pub(super) not_run: Vec<NotRun>,
+    pub(super) docs: DocSource,
+    pub(super) served: Vec<Served>,
+    pub(super) stopped: Vec<PathBuf>,
+    /// The roots of the members that nothing serves from their derived index (not opted in,
+    /// pending, failed): no old-catalog row under one reaches any check.
+    pub(super) unserved: Vec<PathBuf>,
+    /// The one line naming the checkouts of the report that have not opted in and what to
+    /// commit; `None` when none.
+    pub(super) remedy: Option<String>,
 }
 
 /// A member before the fan-out: where it is, how it is named, what the scope makes of it, and
@@ -539,7 +454,7 @@ enum OptIn {
     /// Not opted in, or no git repository (`no_git`): nothing serves it, and its old-catalog rows
     /// are not checked (E7e-1).
     NotOptedIn { no_git: bool },
-    /// Its opt-in could not be read: the old catalog serves it, for this reason.
+    /// Its opt-in could not be read: nothing serves it, for this reason.
     Failed(String),
 }
 
@@ -712,15 +627,16 @@ fn member_docs(
 /// (E4d-R17), and never refuse the report for them (E4d-R14).
 ///
 /// A repository that has not opted in is a member of the plan served by nothing
-/// ([`Source::NotOptedIn`]), whatever its umbrella's members have done; only a context that does
-/// not read derived is [`DerivedChecks::OldPath`] (C1). Otherwise every member of [`plan_members`]
-/// is served from its own store
-/// (E4d-R16): the members that opted in are read by one fan-out against one deadline
-/// ([`read_members`], half the tool timeout), and a member that is pending at the deadline, whose
-/// index cannot be read, or whose opt-in git cannot read is served from the old catalog. A
-/// refusal of [`derived_checkout`](crate::librarian::tools::derived_checkout) is the session's
-/// own member failing: whether the repository opted in is not known, and a quiet old-path answer
-/// would hide that its key checks did not run.
+/// ([`Source::NotOptedIn`]), whatever its umbrella's members have done; a context that does not
+/// read derived is refused ([`no_derived_read_refusal`]). Otherwise every member of
+/// [`plan_members`] is served from its own derived index (E4d-R16): the members that opted in are
+/// read by one fan-out against one deadline ([`read_members`], half the tool timeout), and a member
+/// that is pending at the deadline, whose index cannot be read, or whose opt-in git cannot read is
+/// named in `served` with that state and served by nothing: its rows get no check and no old
+/// catalog row under it is read. A refusal of
+/// [`derived_checkout`](crate::librarian::tools::derived_checkout) is the session's own member
+/// failing: whether the repository opted in is not known, and a quiet answer would hide that its
+/// key checks did not run.
 ///
 /// The key checks run once per member of the scope served from its index (E4d-P2); a member of
 /// the scope served otherwise because its read did not finish or failed gets a `not_run` entry per
@@ -733,7 +649,7 @@ fn member_docs(
 /// per row-upkeep check with [`ROWS_NOT_MAINTAINED`]. Those checks ran when a member of the plan
 /// keeps its rows: a checkout of the report, or a member read for the exposure corpus whose rows
 /// the scope admits through the relevance exemption.
-pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> DerivedChecks {
+pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Result<DerivedChecks> {
     let derived: Vec<Check> = Check::ALL
         .iter()
         .copied()
@@ -746,21 +662,21 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
         .collect();
     let (cp, session_opt_in) = match crate::librarian::tools::derived_checkout(ctx) {
         // A checkout that has not opted in (E7e-1) is a member like the others: served by nothing,
-        // named in `served`, its rows not checked. `OldPath` is the context that does not read
-        // derived (a test's).
+        // named in `served`, its rows not checked. A context that does not read derived (a test's)
+        // has no member to name.
         Ok(None) => match (
             crate::librarian::tools::unopted_session(ctx),
             ctx.current_project.as_deref(),
         ) {
             (Some((_, no_git)), Some(cp)) => (cp, Ok(OptIn::NotOptedIn { no_git })),
-            _ => return DerivedChecks::OldPath,
+            _ => return Err(crate::librarian::tools::no_derived_read_refusal()),
         },
         Ok(Some(project)) => (project, Ok(OptIn::Read)),
         // `derived_checkout` refuses only with a current project (it answers `None` first
         // without one), so the checkout to name is there.
         Err(e) => match ctx.current_project.as_deref() {
             Some(cp) => (cp, Err(e)),
-            None => return DerivedChecks::OldPath,
+            None => return Err(e),
         },
     };
     let planned = plan_members(ctx, cp, scope, session_opt_in);
@@ -795,32 +711,10 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
     let mut unopted_no_git = Vec::new();
     let mut rows_ran = false;
     for (index, p) in planned.into_iter().enumerate() {
-        // E6b-R20 (T13-I1): asked here, before the report's catalog lock, of every member that
-        // reads its index. A member whose rows are not kept has them skipped by the row-upkeep
-        // checks; a checkout of the report also lists those checks in `not_run`. A member whose
-        // rows are kept (one whose opt-in failed) is where those checks ran. A member that has
-        // not opted in (E7e-1) has its rows skipped too, and is named by `not_opted_in_remedy`
-        // instead of by `not_run`.
-        let rows_kept = match p.state {
-            OptIn::Read => old_rows_maintained(ctx, &p.root),
-            OptIn::NotOptedIn { .. } => false,
-            OptIn::Failed(_) => true,
+        let not_opted_in = match p.state {
+            OptIn::NotOptedIn { no_git } => Some(no_git),
+            _ => None,
         };
-        if rows_kept {
-            rows_ran = true;
-        } else {
-            stopped.push(p.root.clone());
-        }
-        if let OptIn::NotOptedIn { no_git } = p.state {
-            unserved.push(p.root.clone());
-            if p.report {
-                unopted.push(p.name.clone());
-                if no_git {
-                    unopted_no_git.push(p.name.clone());
-                }
-            }
-        }
-        let unopted_member = matches!(p.state, OptIn::NotOptedIn { .. });
         let read = match p.state {
             OptIn::Read => {
                 let mut fanout = reads.next().expect("one read per member that opted in");
@@ -845,6 +739,31 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
             };
             Ok((index_read, ids))
         });
+        // A member served from its index is the one whose rows are asked about (E6b-R20,
+        // T13-I1), here, before the report's catalog lock: a member whose rows are not kept has
+        // them skipped by the row-upkeep checks, and a checkout of the report also lists those
+        // checks in `not_run`. A member nothing serves (not opted in, pending, failed) has its
+        // rows skipped too, and no old-catalog row under it reaches any check (E7e-1); a member
+        // that has not opted in is named by `not_opted_in_remedy` and one that is pending or
+        // failed by `served` and its key checks' `not_run` entries.
+        let served_from_index = read.is_ok();
+        let rows_kept = served_from_index && old_rows_maintained(ctx, &p.root);
+        if rows_kept {
+            rows_ran = true;
+        } else {
+            stopped.push(p.root.clone());
+        }
+        if !served_from_index {
+            unserved.push(p.root.clone());
+        }
+        if let Some(no_git) = not_opted_in {
+            if p.report {
+                unopted.push(p.name.clone());
+                if no_git {
+                    unopted_no_git.push(p.name.clone());
+                }
+            }
+        }
         let (source, docs, cross_repo) = match read {
             Ok((index_read, ids)) => {
                 if p.report {
@@ -871,7 +790,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
                 (source, Vec::new(), Vec::new())
             }
         };
-        if p.report && !rows_kept && !unopted_member {
+        if p.report && served_from_index && !rows_kept {
             not_run.extend(row_upkeep.iter().map(|c| NotRun {
                 check: c.as_str().to_string(),
                 reason: ROWS_NOT_MAINTAINED.to_string(),
@@ -901,16 +820,16 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
     if rows_ran {
         ran.extend(row_upkeep);
     }
-    DerivedChecks::Tried {
+    Ok(DerivedChecks {
         rows,
         ran,
         not_run,
-        docs: Box::new(DocSource::of_members(members)),
+        docs: DocSource::of_members(members),
         served,
         stopped,
         unserved,
         remedy: crate::librarian::tools::not_opted_in_line(&unopted, &unopted_no_git),
-    }
+    })
 }
 
 /// The key checks' rows for `problems` (the `problem` rows of one checkout), in the order the

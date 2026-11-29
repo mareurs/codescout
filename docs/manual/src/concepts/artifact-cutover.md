@@ -603,9 +603,10 @@ each checkout of the scope:
 The members of the umbrella are read at every scope, for the count of citations from
 outside a document. Each checkout is served from its own store, and
 `summary.served` lists them as `{member, source}`. `source` is `derived` (its index
-answered), `old_catalog` (it has not opted in, or it has no git repository), `pending`
+answered), `not_opted_in` (it has not opted in, or it has no git repository), `pending`
 (its index was not open at the fan-out deadline) or `failed` (its index could not be
-read). A `pending` or `failed` checkout is checked from the old catalog. The main
+read). A checkout that is not `derived` is named and checked by nothing: no row of it is
+read from the old catalog. A call with no current project is refused. The main
 checkout of a worktree session is named `<name> (main checkout)`.
 
 The checks of catalog rows (path forms, worktree rows, frontmatter ids, augmentations)

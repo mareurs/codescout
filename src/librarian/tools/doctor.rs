@@ -165,11 +165,9 @@ pub fn defect_count(violations: &[Violation]) -> usize {
 
 impl Check {
     /// Whether this check exists only on the derived path (E4d-R10): it reads the checkout's
-    /// derived `problem` table, so a run that does not read the derived index has not run it.
-    /// `summary.by_check` leaves such a check out on that run, which keeps the key set of an
-    /// old-path report byte-identical to what it was before the check existed. On a run that tried
-    /// the derived path the check is a key when it ran (`0` means it ran and found nothing);
-    /// otherwise it is in `summary.not_run`.
+    /// derived `problem` table, so a run that did not read a checkout's derived index has not run
+    /// it there. The check is a `summary.by_check` key when it ran on at least one checkout (`0`
+    /// means it ran and found nothing); otherwise it is in `summary.not_run`.
     ///
     /// Both are defects (neither is in [`Check::is_informational`]): a key two documents hold
     /// names neither alone, and a file name that gives no key leaves the document unaddressable by
@@ -185,7 +183,7 @@ impl Check {
     /// under such a checkout for these checks only ([`scope::DoctorScope::skip_row_upkeep_under`]);
     /// the params, augmentation, registration, commit and vector checks keep running, because
     /// their state still lives in the catalog. On a run that tried the derived path such a check
-    /// is a `by_check` key when it ran on at least one checkout; the old path runs it always.
+    /// is a `by_check` key when it ran on at least one checkout.
     pub(super) fn is_row_upkeep(self) -> bool {
         matches!(
             self,
@@ -839,6 +837,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         .await;
     }
 
+    // A report reads the checkout's derived index, so a call with no current project is refused
+    // here, before anything is read, as every other read is (E7e-5).
+    super::refuse_no_project(ctx)?;
+
     // Require, not Literal: `doctor` is a search-shaped surface like `find`, so
     // `all` without an umbrella is a request to widen with nothing to widen to.
     // `context` uses Literal because reaching across every project is its point.
@@ -877,9 +879,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // has moved) on a blocking thread, so they run here, before the catalog lock below, never under
     // it (E4d-R17): a refresh behind that lock would block every other catalog user. They never
     // refuse the report (E4d-R14): what could not run is named in `summary.not_run`, and the
-    // catalog checks below run either way. `OldPath` is a context that does not read derived, and it
-    // is also what keeps the derived checks out of `summary.by_check` (E4d-R10).
-    let derived_checks = read_derived_checks(ctx, effective_scope).await;
+    // catalog checks below run either way.
+    let derived_checks = read_derived_checks(ctx, effective_scope).await?;
     // `DoctorScope::new` takes the connection rather than locking `ctx.catalog` itself, so the
     // report holds the catalog lock once, from here to the `drop` below. In a linked-worktree
     // session `old_ids` (inside `read_derived_checks`) took and released its own short lock before
@@ -897,38 +898,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     all_violations.extend(declared_root_violations);
     all_violations.extend(unregistered_worktree_violations);
     all_violations.extend(retired_vector_violations);
-    // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14). The old
-    // path runs every row-upkeep check: the old catalog's rows are its store (E6b-R20).
-    let (derived_rows, ran, not_run, served, not_opted_in_remedy) = match derived_checks {
-        DerivedChecks::OldPath => {
-            let rows_ran = Check::ALL
-                .iter()
-                .copied()
-                .filter(|c| c.is_row_upkeep())
-                .collect();
-            (Vec::new(), rows_ran, None, None, None)
-        }
-        DerivedChecks::Tried {
-            rows,
-            ran,
-            not_run,
-            docs,
-            served,
-            stopped,
-            unserved,
-            remedy,
-        } => {
-            // Scans 25-44 read each member checkout from its own store (E4d-R16): its derived
-            // index when it was read, the old catalog otherwise.
-            doctor_scope.serve(*docs, &cat.conn)?;
-            // The row scans below skip the rows of a checkout whose rows are no longer kept, for
-            // the row-upkeep checks only (E6b-R20).
-            doctor_scope.skip_row_upkeep_under(stopped);
-            // A checkout that has not opted in contributes no old-catalog row to any check.
-            doctor_scope.serve_nothing_under(unserved);
-            (rows, ran, Some(not_run), Some(served), remedy)
-        }
-    };
+    // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14).
+    let DerivedChecks {
+        rows: derived_rows,
+        ran,
+        not_run,
+        docs,
+        served,
+        stopped,
+        unserved,
+        remedy: not_opted_in_remedy,
+    } = derived_checks;
+    // Scans 25-44 read each member checkout from its own derived index (E4d-R16); no member is
+    // read from the old catalog.
+    doctor_scope.serve(docs);
+    // The row scans below skip the rows of a checkout whose rows are no longer kept, for the
+    // row-upkeep checks only (E6b-R20).
+    doctor_scope.skip_row_upkeep_under(stopped);
+    // A checkout that nothing serves from its index (not opted in, pending, failed) contributes
+    // no old-catalog row to any check.
+    doctor_scope.serve_nothing_under(unserved);
     all_violations.extend(derived_rows);
     // Roots that belong to a workspace this machine knows about but is not
     // managing this session — the discriminator that lets the outside-roots check
@@ -1326,7 +1315,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `total == by_check.values().sum()` still holds — zeros add nothing —
     // which `summary_total_partitions_by_check` asserts.
     // E4d-R10, R14: a derived check is a key only when it ran; one that tried and could not is in
-    // `summary.not_run` instead, and the old path's key set is what it was before they existed.
+    // `summary.not_run` instead.
     // E6b-R20: a row-upkeep check likewise is a key when it ran on at least one checkout.
     let mut by_check: std::collections::BTreeMap<String, usize> = Check::ALL
         .iter()
@@ -1555,61 +1544,20 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // citation is designed to never become one ("edges do not span workspaces" —
     // src/librarian/tools/link_scan/resolve.rs). Naming a hint that cannot actually
     // help is the defect this repo has already measured once; this hint names the form
-    // that works.
-    //
-    // 2026-09-09 review round 1, Important 1: `Some(0)` and `None` are NOT the same
-    // state and must not share a hint. `None` (`Scope::All`) means the query never
-    // ran — `roots` was empty, so there was no boundary to cross in the first place —
-    // and the remedy below is specifically unreachable from that state: it tells the
-    // operator to create a local-to-foreign edge, but "local" needs an active project,
-    // which is exactly what is missing. An operator who follows it and re-runs gets
-    // the same reading forever, not because the remedy failed but because the query
-    // still never ran. So `None` gets a distinct, remedy-free note instead.
-    match doctor_scope.cross_root_cites_edges() {
-        // On the derived path the count reads the derived `cross_repo` edges (`DocSource::
-        // cross_root_cites`), not the catalog tables, and a write-mode link_scan is refused there.
-        Some(0) if matches!(doctor_scope.doc_source(), DocSource::Derived { .. }) => {
-            hint_parts.push(
-                "0 cross_root_cites_edges: no derived cross_repo edge crosses this scope's root \
-                 boundary, so DoctorScope::admit's relevance exemption has nothing to admit right \
-                 now — inert, not broken. To create one, cite a document of a checkout outside \
-                 this scope (at `scope=project`, an umbrella sibling) from one inside it as \
-                 [[repo/key]], using that \
-                 repository's committed name (.codescout/repo.toml) and a key exactly one of its \
-                 documents holds; the derived index reads the citation from the file."
-                    .to_string(),
-            );
-        }
-        Some(0) => {
-            hint_parts.push(
-                "0 cross_root_cites_edges: no cites edge (artifact_link or entry_cite) \
-                 crosses this scope's root boundary, so DoctorScope::admit's relevance \
-                 exemption has nothing to admit right now — inert on this catalog, not \
-                 broken. To create one: doc(action=\"append_entry\", cites=[...]) from a \
-                 local artifact naming a foreign one directly. A cite that append_entry \
-                 writes for a document \
-                 of another repository is the grammar text `[[repo/key]]`, using that \
-                 repository's committed name; a target repository with no committed \
-                 name refuses the append and needs .codescout/repo.toml there. \
-                 librarian(action=\"link_scan\", \
-                 scope=\"umbrella\", write=true) can also derive one from prose, but \
-                 only for a bare artifact id or an entry token that resolves uniquely \
-                 within a declared [[umbrella]] — a repo-qualified `<repo>:TOKEN` \
-                 citation will not become a cross-root edge that way, by design."
-                    .to_string(),
-            );
-        }
-        None => {
-            hint_parts.push(
-                "cross_root_cites_edges: not computed at this scope — Scope::All has \
-                 no root boundary to cross (nothing is out of scope), so the query \
-                 never ran. This is not a measured zero; there is no remedy to run \
-                 here. Activate a project, or pass an explicit scope, to get a real \
-                 count."
-                    .to_string(),
-            );
-        }
-        Some(_) => {}
+    // that works. The count reads the derived `cross_repo` edges (`DocSource::cross_root_cites`),
+    // not the catalog tables. It is `None` only at `Scope::All`, which a call reaches with no
+    // current project alone, and that call is refused.
+    if doctor_scope.cross_root_cites_edges() == Some(0) {
+        hint_parts.push(
+            "0 cross_root_cites_edges: no derived cross_repo edge crosses this scope's root \
+             boundary, so DoctorScope::admit's relevance exemption has nothing to admit right \
+             now — inert, not broken. To create one, cite a document of a checkout outside \
+             this scope (at `scope=project`, an umbrella sibling) from one inside it as \
+             [[repo/key]], using that \
+             repository's committed name (.codescout/repo.toml) and a key exactly one of its \
+             documents holds; the derived index reads the citation from the file."
+                .to_string(),
+        );
     }
     if hidden_rows > 0 {
         hint_parts.push(format!(
@@ -1686,30 +1634,28 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         json!(outside_roots_total),
     );
     if !outside_by_project.is_empty() {
-        // Below `Scope::All`, `outside_roots_by_project` collapses to the top
+        // `outside_roots_by_project` collapses to the top
         // `OUTSIDE_ROOTS_DISPLAY_LIMIT` roots by row count — on the live catalog this
         // map held 112 entries, ~114 lines of a 316-line health block. The tail is
         // reported in SIBLING fields (outside_roots_shown/_elided, outside_rows_elided),
         // never as pseudo-keys inside the map itself: every other value here is
         // rows-under-one-root, and a `_other_roots`/`_other_rows` pair would break
         // `sum(values())` for `outside_roots_by_project_counts_elided_rows_too` (below)
-        // and hand a key-iterating caller two fake roots. At `Scope::All` the map stays
-        // unabridged and both elided fields report 0 — Ruling 17 governs the metric,
-        // not the point at which the display is allowed to widen.
+        // and hand a key-iterating caller two fake roots. When the map is not collapsed both
+        // elided fields report 0 — Ruling 17 governs the metric, not the point at which the
+        // display is allowed to widen.
         // cap-class: RESULT_CAP doctor.outside_roots_display — probed
         const OUTSIDE_ROOTS_DISPLAY_LIMIT: usize = 10;
         let total_roots = outside_by_project.len();
-        // `Scope::All` is unreachable whenever a project is active: `resolve_scope`
-        // under `UmbrellaPolicy::Require` aliases an explicit `all` to
-        // `Scope::Umbrella` when the active project has an umbrella, and ERRORS
-        // when it does not. That is deliberate — it IS the user's ceiling (at most
-        // umbrella siblings, never the whole machine) — so do not "fix" it by
-        // loosening the policy. A caller who wants the full inventory regardless of
-        // scope already has a route: the response's own `limit`/`offset` paging, or
-        // reading `outside_roots_total`, which stays exact and unconditional at
-        // every scope.
-        let collapse = !matches!(doctor_scope.scope, super::scope::Scope::All)
-            && total_roots > OUTSIDE_ROOTS_DISPLAY_LIMIT;
+        // A call with no current project is refused, so `Scope::All` is never reached:
+        // `resolve_scope` under `UmbrellaPolicy::Require` aliases an explicit `all` to
+        // `Scope::Umbrella` when the active project has an umbrella, and ERRORS when it does
+        // not. That is deliberate — it IS the user's ceiling (at most umbrella siblings, never
+        // the whole machine) — so do not "fix" it by loosening the policy. A caller who wants
+        // the full inventory regardless of scope already has a route: the response's own
+        // `limit`/`offset` paging, or reading `outside_roots_total`, which stays exact and
+        // unconditional at every scope.
+        let collapse = total_roots > OUTSIDE_ROOTS_DISPLAY_LIMIT;
         if collapse {
             let mut by_count: Vec<(String, usize)> = outside_by_project.into_iter().collect();
             // Highest row count first; tie-break lexically so the displayed set is
@@ -1827,16 +1773,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         .to_json(),
         "scope_fallback": scope_fallback,
     });
-    // Present exactly on a run that tried the derived path (E4d-R14): `[]` when every derived
-    // check ran. Inserted after the object is built, so the old path's summary is untouched.
-    if let Some(not_run) = not_run {
-        report["summary"]["not_run"] = json!(not_run);
-    }
-    // Beside it, and on the same runs: the store each member checkout was served from (E4d-R16),
-    // so a count can be read for the checkouts it covers.
-    if let Some(served) = served {
-        report["summary"]["served"] = json!(served);
-    }
+    // `[]` when every derived check ran (E4d-R14).
+    report["summary"]["not_run"] = json!(not_run);
+    // Beside it: the store each member checkout was served from (E4d-R16), so a count can be read
+    // for the checkouts it covers.
+    report["summary"]["served"] = json!(served);
     // One line, only when a checkout of the report has not opted in (E7e-1): which, and what to
     // commit. The row-upkeep checks do not run on it, so its old rows are in no row of the report.
     if let Some(remedy) = not_opted_in_remedy {
@@ -3790,66 +3731,40 @@ fn entry_indegree(
     door: &crate::librarian::read_door::ReadDoor,
     conn: &rusqlite::Connection,
 ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
-    entry_indegree_except(door, conn, &[])
-}
-
-/// [`entry_indegree`] without the rows under `unserved`, the checkouts that have not opted in.
-fn entry_indegree_except(
-    door: &crate::librarian::read_door::ReadDoor,
-    conn: &rusqlite::Connection,
-    unserved: &[std::path::PathBuf],
-) -> Result<std::collections::BTreeMap<(String, String), usize>> {
     let mut stmt = conn.prepare("SELECT abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(String, String)>>>()?
-        .into_iter()
-        .filter(|(p, _)| {
-            unserved.is_empty()
-                || super::containing_root(unserved, std::path::Path::new(p)).is_none()
-        })
-        .collect();
-    entry_indegree_over(
-        door,
-        rows.into_iter()
-            .map(|(path, status)| (path, status, None))
-            .collect(),
-    )
+    let rows: Vec<(String, String, Option<RepoCopy>)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, None)))?
+        .collect::<rusqlite::Result<_>>()?;
+    entry_indegree_over(door, rows)
 }
 
-/// The exposure corpus of a report (Ruling 17, E4d-R4): [`entry_indegree`] over the old catalog on
-/// the old path; on the derived path over the population scans 25-44 read, NOT narrowed by the
-/// requested scope: every member checkout from its own store (the derived documents of each one
-/// served from its index, which every umbrella member is read for at every scope) and the old
-/// catalog's rows of every other checkout. A document the old catalog does not hold is priced,
-/// and so reaches the validity checks, like any other. A row of a checkout of the session's
-/// repository (the session's own, its main checkout, a linked worktree at `scope=repo`) carries
-/// its [`RepoCopy`]: those checkouts hold copies of one repository's documents, and the exposure
-/// count treats the copies of one document as one definer ([`entry_indegree_over`]).
+/// The exposure corpus of a report (Ruling 17, E4d-R4): the population scans 25-44 read, NOT
+/// narrowed by the requested scope: every member checkout from its own store (the derived
+/// documents of each one served from its index, which every umbrella member is read for at every
+/// scope) and the old catalog's rows of every other checkout. A document the old catalog does not
+/// hold is priced, and so reaches the validity checks, like any other. A row of a checkout of the
+/// session's repository (the session's own, its main checkout, a linked worktree at `scope=repo`)
+/// carries its [`RepoCopy`]: those checkouts hold copies of one repository's documents, and the
+/// exposure count treats the copies of one document as one definer ([`entry_indegree_over`]).
 fn entry_indegree_of(
     scope: &scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
-    match scope.doc_source() {
-        DocSource::Old => entry_indegree_except(scope.door(), conn, scope.unserved()),
-        DocSource::Derived { .. } => {
-            let corpus = scope.documents(
-                conn,
-                "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
-                |_| true,
-            )?;
-            entry_indegree_over(
-                scope.door(),
-                corpus
-                    .into_iter()
-                    .map(|d| {
-                        let copy = repo_copy(scope.doc_source(), &d);
-                        (d.abs_path, d.status, copy)
-                    })
-                    .collect(),
-            )
-        }
-    }
+    let corpus = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
+    entry_indegree_over(
+        scope.door(),
+        corpus
+            .into_iter()
+            .map(|d| {
+                let copy = repo_copy(scope.doc_source(), &d);
+                (d.abs_path, d.status, copy)
+            })
+            .collect(),
+    )
 }
 
 /// One copy of a document of the session's repository in the exposure corpus (E4d Task 3c): the
@@ -7828,6 +7743,7 @@ mod tests {
     use crate::librarian::catalog::artifact::{self, upsert as art_upsert, TestArtifactRowBuilder};
     use crate::librarian::catalog::worktree as reg;
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::tools::testfixture::opt_in_in_place;
     use crate::librarian::tools::testfixture::{
         git_fixture_with_commit, repo_with_registered_worktree,
     };
@@ -7868,8 +7784,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_applied_scope_is_echoed_in_the_response() {
+        let tmp = tempfile::tempdir().unwrap();
         let cat = Catalog::open_in_memory().unwrap();
-        let ctx = ctx_rooted_at(cat, std::path::Path::new("/tmp/whatever"));
+        let ctx = checkout_ctx(cat, tmp.path());
 
         let absent = call(&ctx, json!({})).await.unwrap();
         assert_eq!(
@@ -7883,26 +7800,15 @@ mod tests {
         assert_eq!(explicit["scope"]["applied"], "repo");
     }
 
-    /// The no-active-project path. `resolve_scope` widens `project`/`repo` to `All`
-    /// and sets the fallback flag; a caller must be able to see that their narrow
-    /// request came back broad, or they will read a machine-wide report as their own
-    /// project's.
-    #[tokio::test]
-    async fn a_project_request_without_an_active_project_reports_its_fallback() {
-        let ctx = unscoped_ctx();
-        let v = call(&ctx, json!({ "scope": "project" })).await.unwrap();
-        assert_eq!(v["scope"]["applied"], "all");
-        assert_eq!(
-            v["scope_fallback"],
-            json!(true),
-            "a silently widened scope is the defect this flag exists to prevent"
-        );
-    }
-
     #[tokio::test]
     async fn the_audit_block_names_the_host_and_the_unexported_delta() {
+        let tmp = tempfile::tempdir().unwrap();
         let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "1111111111111111", "/tmp/whatever/a.md");
+        seed_artifact(
+            &cat,
+            "1111111111111111",
+            &tmp.path().join("a.md").to_string_lossy(),
+        );
         // Task 6: `unexported_count` is now scoped to the current project's
         // repo root — without one, the seeded row's own insert audit row has
         // nothing to be counted against (no scope means no pending count,
@@ -7910,7 +7816,7 @@ mod tests {
         // fixture at the seeded artifact's own parent directory so it
         // resolves as this repo's row, same as `ctx_rooted_at` elsewhere in
         // this module.
-        let ctx = ctx_rooted_at(cat, std::path::Path::new("/tmp/whatever"));
+        let ctx = checkout_ctx(cat, tmp.path());
         let v = call(&ctx, json!({})).await.unwrap();
         let audit = &v["catalog_health"]["audit"];
         assert!(audit["host"].is_string(), "{audit}");
@@ -7949,7 +7855,7 @@ mod tests {
             &sibling_root.join("docs/theirs.md"),
             "# theirs\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = checkout_ctx(cat, &root);
 
         let out = call(&ctx, json!({})).await.unwrap();
 
@@ -8014,7 +7920,7 @@ mod tests {
             "# unknown\n",
         );
         seed_commit(&cat, "deadbeef", &known_root.to_string_lossy());
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = checkout_ctx(cat, &root);
 
         let out = call(&ctx, json!({})).await.unwrap();
 
@@ -8040,104 +7946,6 @@ mod tests {
         assert!(
             outside.keys().any(|k| k.contains("unknown-sibling")),
             "the scope-refused root must still be named: {outside:#?}"
-        );
-    }
-
-    /// Task 7 (relevance exemption), R4: the denominator
-    /// (`catalog_health.cross_root_cites_edges`) is published even when it is 0 — the
-    /// value measured on today's catalog, per the exemption's own field docs
-    /// (`doctor/scope.rs`) — and the zero-case hint names a remedy that R3 confirmed
-    /// actually works, not merely a metric sitting there unexplained.
-    /// `doc(action="append_entry", cites=[...])` is citation-form-agnostic;
-    /// `link_scan(scope="umbrella", ...)` alone only
-    /// derives an edge for a bare artifact id or an entry token, never a
-    /// repo-qualified `<repo>:TOKEN` one (`link_scan/resolve.rs`'s `CrossRepoToken`
-    /// arm — "edges do not span workspaces"). Asserting the hint names the
-    /// `append_entry`/`cites=` form, not merely `link_scan`, is what
-    /// keeps this test from passing a hint that sends the operator somewhere useless —
-    /// the exact defect class this repo has already measured once (see CLAUDE.md §
-    /// *Testing Discipline*, "loudness is a property of a path"). The hint also says what
-    /// the remedy needs for a cite into another repository: that repository's committed
-    /// name (`.codescout/repo.toml`), without which `append_entry` refuses the cite.
-    #[tokio::test]
-    async fn cross_root_cites_edges_is_published_at_zero_with_a_working_remedy() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("mine");
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_ledger(&cat, "mine", &root.join("docs/mine.md"), "# mine\n");
-        let ctx = ctx_rooted_at(cat, &root);
-
-        let out = call(&ctx, json!({})).await.unwrap();
-
-        assert_eq!(
-            out["catalog_health"]["cross_root_cites_edges"],
-            json!(0),
-            "the denominator must be published even at 0: {:#?}",
-            out["catalog_health"]
-        );
-        let hint = out["catalog_health"]["hint"]
-            .as_str()
-            .expect("hint must be a string");
-        assert!(
-            hint.contains("cross_root_cites_edges"),
-            "the zero-case hint must name the metric it explains: {hint}"
-        );
-        assert!(
-            hint.contains("append_entry") && hint.contains("cites="),
-            "the hint must name a citation-form-agnostic remedy (append_entry with \
-             cites=[...]), not only link_scan (which cannot resolve a repo-qualified \
-             citation into a cross-root edge): {hint}"
-        );
-        assert!(
-            hint.contains("[[repo/key]]")
-                && hint.contains("committed name")
-                && hint.contains(".codescout/repo.toml"),
-            "a cite into another repository is written as `[[repo/key]]` from that \
-             repository's committed name, and an unnamed target needs repo.toml: {hint}"
-        );
-        assert!(
-            !hint.contains("always-working") && !hint.contains("rel=\"cites\""),
-            "an unnamed foreign target refuses the append, so the remedy is not unconditional, \
-             and the tracker guide says never to hand-create `cites` edges: {hint}"
-        );
-    }
-
-    /// 2026-09-09 review round 1, Important 1: a plain `doctor()` call with no active
-    /// project resolves to `Scope::All` (`resolve_scope` returning `(Scope::All,
-    /// true)` — pinned by `a_project_request_without_an_active_project_reports_its_
-    /// fallback` above), which gives `DoctorScope::new` an empty `roots` and skips
-    /// `cross_root_cites` entirely — the query never runs. Before this fix, that
-    /// state published `cross_root_cites_edges: 0` and fired the SAME zero-case
-    /// remedy as a real measured zero: "run `doc(action=\"append_entry\",
-    /// cites=[...])`" — creating a local-to-foreign edge, which needs an active
-    /// project to be the local side of. An operator with none, following that
-    /// remedy exactly and re-running, gets the identical reading forever: not
-    /// because the remedy failed, but because the query the remedy is supposed to
-    /// move never ran either time. This test pins the fix: `null`, not `0`, and no
-    /// remedy sentence at all.
-    #[tokio::test]
-    async fn cross_root_cites_edges_is_null_with_no_remedy_when_scope_is_all() {
-        let ctx = unscoped_ctx();
-
-        let out = call(&ctx, json!({})).await.unwrap();
-
-        assert_eq!(
-            out["scope"]["applied"], "all",
-            "sanity check on the fixture: a plain call with no active project must \
-             resolve to Scope::All"
-        );
-        assert_eq!(
-            out["catalog_health"]["cross_root_cites_edges"],
-            serde_json::Value::Null,
-            "Scope::All never ran the query — this must read as \"not computed\", \
-             never as a measured zero: {:#?}",
-            out["catalog_health"]
-        );
-        let hint = out["catalog_health"]["hint"].as_str().unwrap_or_default();
-        assert!(
-            !hint.contains("append_entry") && !hint.contains("doc(action=\"link\""),
-            "no remedy sentence may fire at Scope::All — there is nothing an operator \
-             can do from here that a re-run would ever reflect: {hint}"
         );
     }
 
@@ -8411,7 +8219,7 @@ mod tests {
         // Stored hash describes exactly what is on disk.
         seed_hashed(&cat, tmp.path(), "clean.md", "same\n", b"same\n");
 
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
         let report = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -8997,7 +8805,7 @@ mod tests {
             "2222222222222222",
             &seed_file("agreeing.md", "active"),
         );
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
 
         let scan = call(&ctx, json!({})).await.unwrap();
         assert_eq!(
@@ -9108,7 +8916,7 @@ mod tests {
             &seed_file("c.md", Some("3333333333333333")),
         );
         seed_artifact(&cat, "4444444444444444", &seed_file("d.md", None));
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
 
         // Default scan: reports, mutates nothing.
         let scan = call(&ctx, json!({})).await.unwrap();
@@ -10307,6 +10115,23 @@ mod tests {
         });
         TestToolContextBuilder::new(cat)
             .with_current_project(cp)
+            .build()
+    }
+
+    /// A context whose session is the opted-in checkout at `root` ([`opt_in_in_place`](crate::librarian::tools::testfixture::opt_in_in_place)), reading
+    /// derived, in an umbrella that keeps the checkout's old-catalog rows (E6b-R18), so the
+    /// row-upkeep checks run on it; its old catalog is `cat`. The doctor tests that seed catalog
+    /// rows run on this (E7e-5): `doctor` reads no catalog row of a context with no checkout.
+    pub(super) fn checkout_ctx(cat: Catalog, root: &std::path::Path) -> ToolContext {
+        opt_in_in_place(root);
+        TestToolContextBuilder::new(cat)
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::tools::testfixture::plain(root),
+            ))
+            .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
+                root,
+            ))
+            .with_derived_reads()
             .build()
     }
 
@@ -12250,7 +12075,7 @@ mod tests {
             "",
             "## Fix\n\nNot implemented.",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = checkout_ctx(cat, &root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -13191,21 +13016,16 @@ mod tests {
     #[tokio::test]
     async fn outside_managed_roots_caps_the_list_but_not_the_count() {
         let cat = Catalog::open_in_memory().unwrap();
+        let (_tmp, outside, project) = worktree_session();
         // 25 rows under no managed root — comfortably past the 10-row sample.
         for i in 0..25 {
             seed_artifact(
                 &cat,
                 &format!("far-{i}"),
-                &format!("/elsewhere/repo/doc-{i}.md"),
+                &format!("{outside}/repo/doc-{i}.md"),
             );
         }
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(crate::librarian::workspace::Root {
-                name: "managed".to_string(),
-                path: PathBuf::from("/managed/root"),
-            })
-            .build();
+        let ctx = worktree_ctx(cat, project);
 
         let report = call(&ctx, json!({})).await.unwrap();
 
@@ -13246,9 +13066,42 @@ mod tests {
             .collect()
     }
 
-    /// Seed `n` outside-roots rows spread over two projects and return the ctx.
-    fn ctx_with_outside_rows(n: usize) -> ToolContext {
+    /// A session in a linked worktree of an opted-in repository: the session's project spans the
+    /// worktree and its main checkout (`Scope::Project`), and the main checkout is no managed
+    /// root, so a row under it lies inside the scope and outside every managed root. Returns the
+    /// temp dir, the main checkout's path (for the catalog's rows) and the session's project.
+    fn worktree_session() -> (
+        tempfile::TempDir,
+        String,
+        crate::librarian::current_project::CurrentProject,
+    ) {
+        let (tmp, main, _worktree, project) =
+            crate::librarian::derived::testkit::linked_worktree(&[]);
+        (tmp, main.to_string_lossy().into_owned(), project)
+    }
+
+    /// The context of [`worktree_session`]'s `project`, reading derived, in an umbrella that keeps
+    /// the main checkout's old rows (E6b-R18): `abs_path_outside_managed_roots` reports a row
+    /// under the main checkout.
+    fn worktree_ctx(
+        cat: Catalog,
+        project: crate::librarian::current_project::CurrentProject,
+    ) -> ToolContext {
+        let main = project.main_root.clone().unwrap();
+        TestToolContextBuilder::new(cat)
+            .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
+                &main,
+            ))
+            .with_current_project(std::sync::Arc::new(project))
+            .with_derived_reads()
+            .build()
+    }
+
+    /// Seed `n` outside-roots rows spread over two projects of the main checkout of
+    /// [`worktree_session`] and return the temp dir, the ctx, and the main checkout's path.
+    fn ctx_with_outside_rows(n: usize) -> (tempfile::TempDir, ToolContext, String) {
         let cat = Catalog::open_in_memory().unwrap();
+        let (tmp, outside, project) = worktree_session();
         for i in 0..n {
             let project = if i % 2 == 0 { "alpha" } else { "beta" };
             seed_artifact(
@@ -13256,15 +13109,11 @@ mod tests {
                 &format!("far-{i}"),
                 // Zero-padded so lexical order is also numeric order, which keeps
                 // the paging assertions readable.
-                &format!("/elsewhere/{project}/docs/doc-{i:03}.md"),
+                &format!("{outside}/{project}/docs/doc-{i:03}.md"),
             );
         }
-        TestToolContextBuilder::new(cat)
-            .with_root(crate::librarian::workspace::Root {
-                name: "managed".to_string(),
-                path: PathBuf::from("/managed/root"),
-            })
-            .build()
+        let ctx = worktree_ctx(cat, project);
+        (tmp, ctx, outside)
     }
 
     /// The elided rows must be reachable. Before this, `doctor` announced N
@@ -13273,7 +13122,7 @@ mod tests {
     /// docs/issues/archive/2026-08-08-doctor-outside-roots-sample-is-unranked-and-unreachable.md
     #[tokio::test]
     async fn outside_managed_roots_limit_reaches_every_elided_row() {
-        let ctx = ctx_with_outside_rows(25);
+        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
 
         let capped = call(&ctx, json!({})).await.unwrap();
         assert_eq!(outside_paths(&capped).len(), 10, "default sample");
@@ -13308,7 +13157,7 @@ mod tests {
     /// would silently repeat and drop rows.
     #[tokio::test]
     async fn outside_managed_roots_offset_pages_without_gaps_or_repeats() {
-        let ctx = ctx_with_outside_rows(25);
+        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
 
         let mut paged: Vec<String> = Vec::new();
         for page in 0..3 {
@@ -13333,7 +13182,7 @@ mod tests {
     /// after a VACUUM or a new index with no content change at all.
     #[tokio::test]
     async fn outside_managed_roots_sample_is_ordered_and_repeatable() {
-        let ctx = ctx_with_outside_rows(25);
+        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
 
         let first = outside_paths(&call(&ctx, json!({})).await.unwrap());
         let second = outside_paths(&call(&ctx, json!({})).await.unwrap());
@@ -13349,12 +13198,20 @@ mod tests {
     /// first) still tells the reader the whole shape.
     #[tokio::test]
     async fn outside_roots_by_project_counts_elided_rows_too() {
-        let ctx = ctx_with_outside_rows(25);
+        let (_tmp, ctx, outside) = ctx_with_outside_rows(25);
         let report = call(&ctx, json!({})).await.unwrap();
 
         let by_project = &report["catalog_health"]["outside_roots_by_project"];
-        assert_eq!(by_project["/elsewhere/alpha"], json!(13), "even indices");
-        assert_eq!(by_project["/elsewhere/beta"], json!(12), "odd indices");
+        assert_eq!(
+            by_project[format!("{outside}/alpha")],
+            json!(13),
+            "even indices"
+        );
+        assert_eq!(
+            by_project[format!("{outside}/beta")],
+            json!(12),
+            "odd indices"
+        );
 
         let counted: u64 = by_project
             .as_object()
@@ -13370,42 +13227,25 @@ mod tests {
         // The emitted sample really is clustered — which is exactly why the
         // aggregate has to exist.
         let shown = outside_paths(&report);
+        assert!(!shown.is_empty(), "the window has rows: {report:#}");
         assert!(
-            shown.iter().all(|p| p.starts_with("/elsewhere/alpha")),
+            shown
+                .iter()
+                .all(|p| p.starts_with(&format!("{outside}/alpha"))),
             "alphabetical order clusters the window: {shown:?}"
         );
     }
     /// Fourteen distinct outside-managed-roots project roots, each with a DISTINCT
     /// row count (root `k` gets `k + 1` rows, total 105), under an ACTIVE current
-    /// project so the default scope resolves to `Scope::Project` rather than
-    /// `Scope::All` — the collapse under test is a deliberate no-op at `Scope::All`.
-    /// `ctx_with_outside_rows` cannot exercise this: it spreads every row over
-    /// exactly two projects regardless of `n`, so `outside_roots_by_project` never
+    /// project at the default scope, `Scope::Project`: every row lies outside the project, so
+    /// the display collapses. `ctx_with_outside_rows` cannot exercise this: it spreads every
+    /// row over exactly two projects regardless of `n`, so `outside_roots_by_project` never
     /// exceeds the display limit there.
-    fn ctx_with_many_outside_roots() -> ToolContext {
-        seed_many_outside_roots(ctx_rooted_at(
-            Catalog::open_in_memory().unwrap(),
-            std::path::Path::new("/managed/project"),
-        ))
-    }
-
-    /// Same fourteen-root, distinct-row-count catalog as [`ctx_with_many_outside_roots`],
-    /// but with NO active current project — `resolve_scope` then leaves an explicit
-    /// `scope="all"` (or the defaulted scope) as literal `Scope::All` rather than
-    /// aliasing it to `Scope::Umbrella` (which `resolve_scope` does whenever
-    /// `current.umbrella` is `Some(..)`, and which still collapses — only `Scope::All`
-    /// is exempt). A current project WOULD also make `scope="all"` without a configured
-    /// umbrella an error (`an_explicit_all_scope_without_an_umbrella_is_refused`,
-    /// confirmed pre-existing behavior, not something this task changes).
-    fn ctx_with_many_outside_roots_no_active_project() -> ToolContext {
-        seed_many_outside_roots(
-            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-                .with_root(crate::librarian::workspace::Root {
-                    name: "managed".to_string(),
-                    path: PathBuf::from("/managed/project"),
-                })
-                .build(),
-        )
+    fn ctx_with_many_outside_roots() -> (tempfile::TempDir, ToolContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx =
+            seed_many_outside_roots(checkout_ctx(Catalog::open_in_memory().unwrap(), tmp.path()));
+        (tmp, ctx)
     }
 
     fn seed_many_outside_roots(ctx: ToolContext) -> ToolContext {
@@ -13444,7 +13284,7 @@ mod tests {
     /// re-deriving a fact already proven above it.
     #[tokio::test]
     async fn outside_roots_by_project_collapses_to_the_top_ten_by_count() {
-        let ctx = ctx_with_many_outside_roots();
+        let (_tmp, ctx) = ctx_with_many_outside_roots();
         let report = call(&ctx, json!({})).await.unwrap();
         let health = &report["catalog_health"];
 
@@ -13500,34 +13340,12 @@ mod tests {
         );
     }
 
-    /// At `Scope::All` the collapse is a deliberate no-op: the metric and the
-    /// display agree, and `outside_roots_elided`/`outside_rows_elided` are both 0
-    /// even though there are more than 10 roots — collapsing here would be exactly
-    /// the false negative Ruling 17 exists to avoid.
-    #[tokio::test]
-    async fn outside_roots_by_project_stays_unabridged_at_scope_all() {
-        let ctx = ctx_with_many_outside_roots_no_active_project();
-        let report = call(&ctx, json!({"scope": "all"})).await.unwrap();
-        let health = &report["catalog_health"];
-
-        assert_eq!(health["outside_roots_total"], json!(105));
-        let by_project = health["outside_roots_by_project"].as_object().unwrap();
-        assert_eq!(
-            by_project.len(),
-            14,
-            "scope=all must not collapse the display: {by_project:#?}"
-        );
-        assert_eq!(health["outside_roots_shown"], json!(14));
-        assert_eq!(health["outside_roots_elided"], json!(0));
-        assert_eq!(health["outside_rows_elided"], json!(0));
-    }
-
     /// docs/PROGRESSIVE_DISCOVERABILITY.md § Pattern 1: an overflow hint must
     /// name at least one parameter WITH a usable value. The old hint named none,
     /// because none existed.
     #[tokio::test]
     async fn outside_managed_roots_hint_names_a_parameter_that_reaches_the_rest() {
-        let ctx = ctx_with_outside_rows(25);
+        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
         let report = call(&ctx, json!({})).await.unwrap();
         let hint = report["catalog_health"]["hint"]
             .as_str()
@@ -13632,21 +13450,16 @@ mod tests {
     #[tokio::test]
     async fn summary_total_partitions_by_check() {
         let cat = Catalog::open_in_memory().unwrap();
+        let (_tmp, outside, project) = worktree_session();
         // Past the 10-row sample, so the truncation branch actually runs.
         for i in 0..25 {
             seed_artifact(
                 &cat,
                 &format!("far-{i}"),
-                &format!("/elsewhere/repo/doc-{i}.md"),
+                &format!("{outside}/repo/doc-{i}.md"),
             );
         }
-
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(crate::librarian::workspace::Root {
-                name: "managed".to_string(),
-                path: PathBuf::from("/managed/root"),
-            })
-            .build();
+        let ctx = worktree_ctx(cat, project);
 
         let report = call(&ctx, json!({})).await.unwrap();
 
@@ -14592,7 +14405,7 @@ mod tests {
         );
         seed_ledger(&cat, "out-c", &sibling_root.join("c.md"), "As is NN-4.\n");
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert!(
@@ -15495,7 +15308,8 @@ mod tests {
         let live_path = "C:/Windows";
         seed_artifact(&cat, "live", live_path);
 
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
         assert!(out["catalog_health"]["hidden_rows"].as_u64().unwrap() >= 1);
         assert_eq!(
@@ -15540,8 +15354,10 @@ mod tests {
                 main_root: None,
                 umbrella: None,
             });
+        opt_in_in_place(&new_root_path);
         let ctx = TestToolContextBuilder::new(cat)
             .with_current_project(current_project)
+            .with_derived_reads()
             .build();
 
         let out = call(&ctx, json!({})).await.unwrap();
@@ -15627,8 +15443,10 @@ mod tests {
                     main_root: None,
                     umbrella: None,
                 });
+            opt_in_in_place(&new_root_path);
             let ctx = TestToolContextBuilder::new(cat)
                 .with_current_project(current_project)
+                .with_derived_reads()
                 .build();
 
             let out = call(&ctx, json!({})).await.unwrap();
@@ -16194,11 +16012,12 @@ mod tests {
     }
 
     #[tokio::test]
-    // Runs on the old path on purpose: a derived run omits the row-upkeep keys, so the absence
-    // asserts below would be vacuous there.
+    // Runs on a checkout that keeps its rows on purpose: a run that stops them omits the
+    // row-upkeep keys, so the absence asserts below would be vacuous there.
     async fn doctor_reports_no_overlay_check() {
+        let tmp = tempfile::tempdir().unwrap();
         let cat = Catalog::open_in_memory().unwrap();
-        let ctx = ctx_rooted_at(cat, std::path::Path::new("/tmp/whatever"));
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
         let by_check = out["summary"]["by_check"].as_object().unwrap();
         assert!(
@@ -16303,7 +16122,7 @@ mod tests {
             stale,
         );
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -16397,7 +16216,7 @@ mod tests {
             stale,
         );
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
         let hint = out["catalog_health"]["hint"].as_str().unwrap_or_default();
         assert!(
@@ -16431,8 +16250,10 @@ mod tests {
             main_root: None,
             umbrella: None,
         });
+        opt_in_in_place(&cp.git_root);
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(cp)
+            .with_derived_reads()
             .build()
     }
 
@@ -16592,8 +16413,10 @@ root = "work/elsewhere/ghost"
             main_root: Some(std::path::PathBuf::from("/main/checkout")),
             umbrella: None,
         });
+        opt_in_in_place(&cp.git_root);
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(cp)
+            .with_derived_reads()
             .build();
 
         let out = call(&ctx, json!({})).await.unwrap();
@@ -16798,8 +16621,10 @@ root = "work/elsewhere/ghost"
             umbrella: None,
         });
         assert!(cp.main_root.is_some(), "main root must resolve from `.git`");
+        opt_in_in_place(&own);
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(cp)
+            .with_derived_reads()
             .build();
 
         let out = call(&ctx, json!({})).await.unwrap();
@@ -17595,7 +17420,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1\n");
         }
 
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -17637,7 +17462,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1 D-2 U-2\n");
         }
 
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         for check in [
@@ -17734,7 +17559,7 @@ root = "work/elsewhere/ghost"
              ## X-3 — theirs, undeclared\n\nno class\n",
         );
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
         let floor = &out["summary"]["below_exposure_floor"];
 
@@ -17909,7 +17734,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("out-citer-{i}"), &p, "see R-90\n");
         }
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -18617,7 +18442,7 @@ root = "work/elsewhere/ghost"
             "## R-71 — outside, malformed\n\n**Valid:** dated 2026-99-99\n",
         );
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -18732,7 +18557,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1\n");
         }
 
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -19355,7 +19180,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1\n");
         }
 
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -19376,7 +19201,7 @@ root = "work/elsewhere/ghost"
         let led = tmp.path().join("led.md");
         seed_ledger(&cat, "led", &led, "## R-1 — a\n\nbody\n");
 
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -20008,7 +19833,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-73\n");
         }
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         // Asserted as `0`, not as an absent key. This test used to read
@@ -20095,7 +19920,7 @@ root = "work/elsewhere/ghost"
             }
         }
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         let scoped = out["catalog_health"]["entry_validity_scoped_by_project"]
@@ -20281,7 +20106,7 @@ body
         let cat = Catalog::open_in_memory().unwrap();
         let body = "---\nentry_prefix: R\n---\n\n| ID | t |\n| R-7 | a |\n| R-7 | b |\n";
         seed_ledger(&cat, "bbbbbbbbbbbbbbbb", &root.join("docs/ledger.md"), body);
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = checkout_ctx(cat, &root);
         let out = call(&ctx, json!({})).await.unwrap();
         let found = violations_named(&out, "entry_defined_twice");
         assert_eq!(found.len(), 1, "{out:#?}");
@@ -20346,7 +20171,7 @@ body
             &sibling_root.join("docs/ledger.md"),
             dup_body,
         );
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
         let found = violations_named(&out, "entry_defined_twice");
         assert_eq!(
@@ -20354,17 +20179,17 @@ body
             1,
             "the sibling-root duplicate must be scoped out and the in-project one kept: {out:#?}"
         );
+        // The active project's document is read from its derived index: its row names it by
+        // `rel_path` below the checkout, never by an absolute path, and carries no `checkout`
+        // field (a row of another checkout would). The sibling's row would carry its own old id.
         assert_eq!(
-            found[0]["artifact_id"].as_str().unwrap(),
-            "bbbbbbbbbbbbbbbb",
+            found[0]["path"].as_str().unwrap(),
+            "docs/ledger.md",
             "the survivor must be the ACTIVE project's row: {found:#?}"
         );
         assert!(
-            found[0]["path"]
-                .as_str()
-                .unwrap()
-                .contains("active-project"),
-            "path must name the in-project file, not the sibling's: {found:#?}"
+            found[0].get("checkout").is_none() && found[0]["artifact_id"] != "cccccccccccccccc",
+            "the survivor must not be the sibling's row: {found:#?}"
         );
         let detail = found[0]["detail"].as_str().unwrap();
         assert!(detail.contains("R-147"), "{detail}");
@@ -20394,7 +20219,7 @@ body
             &tmp.path().join("ledger.md"),
             "---\nentry_prefix: R\n---\n\n# L\n\n## R-147 — one\n\n## R-148 — two\n",
         );
-        let ctx = ctx_rooted_at(cat, tmp.path());
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
         assert!(
             violations_named(&out, "entry_defined_twice").is_empty(),
@@ -20415,7 +20240,7 @@ body
             &tmp.path().join("notaledger.md"),
             "---\nkind: doc\n---\n\n# Design\n\n## R-147 — quoted\n\n## R-147 — quoted again\n",
         );
-        let ctx = ctx_rooted_at(cat, tmp.path());
+        let ctx = checkout_ctx(cat, tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
         assert!(
             violations_named(&out, "entry_defined_twice").is_empty(),
@@ -21167,7 +20992,7 @@ body
             "claimed_by: sid-0000-no-such-session-anywhere\n",
             "body\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = checkout_ctx(cat, &root);
 
         let out = call(&ctx, json!({})).await.unwrap();
         let violations = out["violations"].as_array().expect("violations array");
@@ -21214,7 +21039,7 @@ body
             "claimed_by: sid-0000-no-such-session-anywhere\n",
             "body\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = checkout_ctx(cat, &root);
 
         let out = call(&ctx, json!({})).await.unwrap();
 
