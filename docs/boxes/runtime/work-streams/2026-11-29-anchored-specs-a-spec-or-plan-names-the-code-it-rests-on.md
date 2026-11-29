@@ -11,11 +11,13 @@ status_since: 2026-11-29
 
 ## Now
 
-(2026-11-29, session `2911e011`, from git at `75b86f1a6`.) Steps 1 and 2 are built and on `experiments`: `codescout anchors`, the anchor gate and the lifetimes spec anchored (`f99d3f551`). S5 is built and on `experiments` (six commits, `b2dbd0806` to `75b86f1a6`): a call that names a live spec or plan whose anchors changed or are gone carries one line of at most 400 bytes, once per agent for each state of drift. A live check on a built server passed: the line came once on the first read and not on the second. The full gate has not run on this stream.
+(2026-11-29, session `2911e011`, from git.) Steps 1 and 2 are built and on `experiments`: `codescout anchors`, the anchor gate and the lifetimes spec anchored (`f99d3f551`). S5 is built and on `experiments` (six commits, `b2dbd0806` to `75b86f1a6`): a call that names a live spec or plan whose anchors changed or are gone carries one line of at most 400 bytes, once per agent for each state of drift. A live check on a built server passed. The full gate has not run on this stream.
+
+The live specs are anchored: 26 of 27 live specs now carry 1 to 5 anchors, one commit each, all `fresh` on 2026-11-29. The one left out is `2026-05-09-bug-tracker-template-design.md`: it describes files and rules that no longer exist, so no symbol is true of it. Each anchored spec was read against the code first; a claim that was no longer true got no anchor. Several specs still describe the old `docs/trackers/` layout or removed code (`tracker-lifecycle`, `lifecycle-tools-part-1`, `frictions-box`, `box-pattern`, `entry-id-cross-host-collision` Component B, `entry-validity-and-attestation` Layer 5). Their prose was not changed.
 
 Open, in order:
 
-- Anchor the live specs that have no anchors, about five symbols each, one commit per spec (this session is on it).
+- Anchors for `src/librarian/lifecycle/write.rs` and `frontmatter.rs` on the specs `lifecycle-write-core`, `lifecycle-tools-part-1` and `anchored-specs-design`: `codescout anchors` refuses a file that differs from HEAD, and a peer had uncommitted edits there. Add them once the peer commits.
 - A plan for S3 (edit-time push), then S6 (writer's line).
 - The design spec's S5 text still has the old block head `anchors of {doc}:`; the built head is `N of M anchors changed since written: ...`.
 - Deferred minors of the S5 review: `spawn_blocking` on every call that names an existing file (test `in_scope` first), `-->` inside a target or reason closes the comment, `specs//s.md` gives a second ledger key, duplicate anchors count twice, a call that gets both the box block and the stale block has no test, the 400-byte check allows exactly 400.
