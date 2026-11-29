@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Documentation Graduation & Gap-Fill — Design Spec
 
 **Date:** 2026-03-15
