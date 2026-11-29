@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Nav-tool Eval — Round 2 (2026-05-15)
 
 ## Summary

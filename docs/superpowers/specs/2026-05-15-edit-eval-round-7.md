@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # edit_eval — Round 7
 
 ## Tally

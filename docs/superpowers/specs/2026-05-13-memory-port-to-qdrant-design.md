@@ -1,3 +1,7 @@
+---
+status: shipped
+---
+
 # L-01 — Port `memory.*` from sqlite-vec to Qdrant `memories` collection
 
 **Valid:** dated 2026-10-01
