@@ -1,3 +1,10 @@
+---
+anchors:
+- src/logging.rs#rotate_diagnostic_logs sha256:8c1e83558ab1bf08bddd5474f1c9d7b801ce34efe9dc107253dd4ba419c72244
+- src/logging.rs#init sha256:3cab1deaaa2afaafe0a56a51f6006410e718f7d6399496d620974f0dee9d1f3c
+- src/logging.rs#generate_instance_id sha256:4a13b24e3d2e4aa9d2d4f67bb5b1e01860361c82723046e23bd37764669800c8
+---
+
 # Diagnostic Logging for Disconnect Debugging
 
 **Date:** 2026-03-19
