@@ -1,3 +1,13 @@
+---
+anchors:
+- src/prompts/mod.rs#PUBLIC_GUIDE_TOPICS sha256:c2da7e679af5ce243225bf939c26518d36ed34070b4807b6e01759030bfd70f1
+- src/prompts/mod.rs#GUIDE_TOPICS sha256:a3bdb0d3273aa6cd9619699377abe8ff89ad22adf7358bc70196312ebce5f07b
+- src/tools/core/guide_emit.rs#first_use_guide_gate sha256:d0efefa0c0bb14757d975c2b05180597e94110f722ec4ed64828ba6e8782b9f4
+- src/cli/boxes/core.rs#first_box_call sha256:f17009b0363575090692ef69e8a430c56e3887eac8001adc46cf76dbd2d0901b
+- src/cli/boxes/core.rs#help_text sha256:1147a947ce9f270bebe9fbafa07edb6363a42fe7dc31d67168d3fae6f82457e2
+- src/tools/guide.rs#GetGuide sha256:fb603aa86a7c3e23acc79f6fba11291bf756096cd6f962a8488c4f62410e39f2
+---
+
 # get_guide, box first — design
 
 Date: 2026-11-25. Owner: the operator. Supersedes, for its scope, the handoff plan
