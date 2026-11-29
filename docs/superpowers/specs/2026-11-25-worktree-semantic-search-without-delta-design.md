@@ -1,3 +1,12 @@
+---
+anchors:
+- src/tools/semantic/semantic_search.rs#classify_worktree_index_state sha256:727d069f0ec6f96d54731cb4a15a627b0741a0df23c67c579a6cb0aff18994db
+- src/tools/semantic/semantic_search.rs#approximate_main_plan sha256:2851a6327dc6bdb73200c0c2ffc5f7559d56adb34e26bf89ff3a2a52dc579c68
+- src/tools/semantic/semantic_search.rs#approximate_main_opts sha256:b0e2b1d2b1a77868dcd3c9e19aff631f32f73b23d0dc1249a927654350381cd7
+- src/tools/semantic/semantic_search.rs#worktree_approximate_note sha256:0ee0023acf55588398b5fc1b4e14919e9dca0323b310af2f04486ef62e842bd2
+- src/retrieval/index_state.rs#read_index_state sha256:5bc7c2ffb04559ce52ebd06081d618d3c8514843fc138539508da37fc2cf15f0
+---
+
 # semantic_search in a worktree with no delta index: design
 
 Date: 2026-11-25. Size: small change. Status: awaiting approval.
