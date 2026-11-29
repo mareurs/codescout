@@ -72,6 +72,21 @@ pub fn read_doc_anchors(text: &str) -> DocAnchors {
     out
 }
 
+/// Whether the spec or plan at `rel_path` (relative to `root`, `/`-separated) has no anchors to
+/// speak of: it is in scope, reads, is live, and holds neither an anchor nor an anchor item that
+/// does not read. Never fails: what cannot be read gives `false`.
+pub fn lacks_anchors(root: &Path, rel_path: &str) -> bool {
+    if !in_scope(rel_path) {
+        return false;
+    }
+    let door = crate::librarian::read_door::for_project(root);
+    let Ok(text) = door.text(&root.join(rel_path)) else {
+        return false;
+    };
+    let doc = read_doc_anchors(&text);
+    doc.live && doc.anchors.is_empty() && doc.unread.is_empty()
+}
+
 /// Turn a `path:N` target (`N` a 1-based line) into `path#<name_path>` of the innermost symbol
 /// that holds line `N` in the working-tree file, with the one-line note saying so. Any other
 /// `raw` passes through unchanged with no note. A line inside no symbol is refused with the line
@@ -124,6 +139,63 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("src/a.rs"), A_RS).unwrap();
         dir
+    }
+
+    /// A repo with `text` at `rel`.
+    fn repo_with_doc(rel: &str, text: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+        dir
+    }
+
+    const SPEC: &str = "docs/superpowers/specs/s.md";
+
+    #[test]
+    fn lacks_anchors_is_true_for_a_live_spec_with_no_anchors_key() {
+        for (rel, text) in [
+            (SPEC, "---\nstatus: draft\n---\n# Spec\n"),
+            (SPEC, "# No frontmatter at all\n"),
+            ("docs/superpowers/plans/p.md", "---\ntitle: P\n---\n"),
+        ] {
+            let dir = repo_with_doc(rel, text);
+            assert!(lacks_anchors(dir.path(), rel), "{rel}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn lacks_anchors_is_false_for_a_spec_that_has_anchors() {
+        let hash = "0".repeat(64);
+        let dir = repo_with_doc(
+            SPEC,
+            &format!("---\nstatus: draft\nanchors:\n- src/a.rs#f sha256:{hash}\n---\n"),
+        );
+        assert!(!lacks_anchors(dir.path(), SPEC));
+    }
+
+    #[test]
+    fn lacks_anchors_is_false_for_a_document_that_is_not_live_or_not_in_scope() {
+        for status in ENDED_STATUSES {
+            let dir = repo_with_doc(SPEC, &format!("---\nstatus: {status}\n---\n"));
+            assert!(!lacks_anchors(dir.path(), SPEC), "{status}");
+        }
+        for rel in [
+            "docs/superpowers/notes/n.md",
+            "docs/superpowers/plans/.buddy/p.md",
+            "docs/superpowers/specs/s.txt",
+        ] {
+            let dir = repo_with_doc(rel, "---\nstatus: draft\n---\n");
+            assert!(!lacks_anchors(dir.path(), rel), "{rel}");
+        }
+        let empty = tempfile::tempdir().unwrap();
+        assert!(!lacks_anchors(empty.path(), SPEC), "a missing file");
+    }
+
+    #[test]
+    fn lacks_anchors_is_false_when_the_key_holds_items_that_do_not_read() {
+        let dir = repo_with_doc(SPEC, "---\nstatus: draft\nanchors:\n- not an anchor\n---\n");
+        assert!(!lacks_anchors(dir.path(), SPEC));
     }
 
     #[test]
