@@ -13,10 +13,12 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 
+use super::liveness::Liveness;
 use super::read::{self, resolve, rows};
 use super::record::Recorder;
 use super::templates;
@@ -28,7 +30,7 @@ use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::{
     collection_readme, load_collection_dir, LoadedCollection,
 };
-use crate::librarian::lifecycle::resident;
+use crate::librarian::lifecycle::resident::{self, EXPIRED_LOG};
 use crate::librarian::lifecycle::schema::{
     StatusClass, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
 };
@@ -821,6 +823,247 @@ fn with_keys(stdout: &str, keys: &[(&str, Value)]) -> String {
     }
 }
 
+/// How long a scratch box of a session that is not live stays after its newest file changed.
+pub(super) const SCRATCH_TTL_DAYS: u64 = 14;
+
+/// A box with a file changed less than this long ago is never removed.
+pub(super) const SCRATCH_FRESH_GUARD_SECS: u64 = 3600;
+
+/// What the root view says of the scratch box of one other session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ScratchLine {
+    pub session: String,
+    /// The open entries, a file that does not parse counted as one.
+    pub open: usize,
+    pub action: ScratchAction,
+}
+
+/// What the sweep of the root view did with one scratch box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ScratchAction {
+    Listed { expires: NaiveDate },
+    RemovedTerminal,
+    Expired { dropped: usize },
+    KeptCannotLog { why: String },
+    KeptUnreadable { why: String },
+    KeptCannotRemove { why: String },
+}
+
+/// The report of the scratch boxes of the other sessions under `boxes_dir`, and their expiry, as
+/// the root view runs it at `now`.
+///
+/// Per box folder (skipping `own`, [`EXPIRED_LOG`] and any name [`resident::check_session_id`]
+/// refuses): a live session's box is left alone; a box with a file changed less than
+/// [`SCRATCH_FRESH_GUARD_SECS`] ago is only listed; a box whose entries are all terminal is removed;
+/// a box with open entries is listed until its newest file is [`SCRATCH_TTL_DAYS`] old, then each
+/// open entry gets one line in [`EXPIRED_LOG`] and, only when every line is written, the box is
+/// removed. A box that cannot be read is never removed. A missing or unreadable `boxes_dir` reports
+/// nothing.
+pub(super) fn report_and_expire(
+    boxes_dir: &Path,
+    own: Option<&str>,
+    liveness: &dyn Fn(&str) -> Liveness,
+    now: SystemTime,
+) -> Vec<ScratchLine> {
+    let Ok(read) = std::fs::read_dir(boxes_dir) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = read
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|id| {
+            id != EXPIRED_LOG && Some(id.as_str()) != own && resident::check_session_id(id).is_ok()
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.into_iter()
+        .filter_map(|id| {
+            let action = sweep_one(boxes_dir, &id, liveness, now)?;
+            Some(ScratchLine {
+                session: id,
+                open: action.0,
+                action: action.1,
+            })
+        })
+        .collect()
+}
+
+/// [`report_and_expire`] for the box of `id`: its open count and what was done, or `None` when the
+/// root view says nothing of it.
+fn sweep_one(
+    boxes_dir: &Path,
+    id: &str,
+    liveness: &dyn Fn(&str) -> Liveness,
+    now: SystemTime,
+) -> Option<(usize, ScratchAction)> {
+    if matches!(liveness(id), Liveness::Live { .. }) {
+        return None;
+    }
+    let dir = boxes_dir.join(id);
+    let newest = match newest_mtime(&dir) {
+        Ok(newest) => newest,
+        Err(why) => return Some((0, ScratchAction::KeptUnreadable { why })),
+    };
+    // A clock that puts a file in the future makes it fresh.
+    let age = newest.map(|t| now.duration_since(t).unwrap_or_default());
+    let fresh = age.is_some_and(|age| age.as_secs() < SCRATCH_FRESH_GUARD_SECS);
+    let loaded = match load_collection_dir(&dir, COLLECTION_DIR) {
+        Ok(loaded) => loaded,
+        Err(_) if fresh => return None,
+        Err(e) => {
+            return Some((
+                0,
+                ScratchAction::KeptUnreadable {
+                    why: flat(&e.to_string()),
+                },
+            ))
+        }
+    };
+    let all = rows(&loaded);
+    let open: Vec<_> = all.iter().filter(|row| row.live).collect();
+    let unparsed = &loaded.node().unparsed;
+    let count = open.len() + unparsed.len();
+    // `newest` is `Some` here: the readme loaded.
+    let newest = newest?;
+    let expires =
+        DateTime::<Utc>::from(newest + Duration::from_secs(SCRATCH_TTL_DAYS * 86_400)).date_naive();
+    if fresh {
+        return (count > 0).then_some((count, ScratchAction::Listed { expires }));
+    }
+    if count == 0 {
+        return Some((0, remove_box(&dir, ScratchAction::RemovedTerminal)));
+    }
+    if age.unwrap_or_default().as_secs() < SCRATCH_TTL_DAYS * 86_400 {
+        return Some((count, ScratchAction::Listed { expires }));
+    }
+    // A file that does not parse cannot be named in the log, so its box is never dropped.
+    if !unparsed.is_empty() {
+        return Some((
+            count,
+            ScratchAction::KeptUnreadable {
+                why: format!(
+                    "{} files do not parse: {}",
+                    unparsed.len(),
+                    unparsed.join(", ")
+                ),
+            },
+        ));
+    }
+    let date = DateTime::<Utc>::from(now).date_naive();
+    let lines: String = open
+        .iter()
+        .map(|row| {
+            format!(
+                "{date}\t{id}\t{}\t{}\t{}\n",
+                row.node.key,
+                flat(&row.node.meta.entry_kind),
+                flat(&row.node.meta.title)
+            )
+        })
+        .collect();
+    if let Err(e) = append_synced(&boxes_dir.join(EXPIRED_LOG), &lines) {
+        return Some((
+            count,
+            ScratchAction::KeptCannotLog {
+                why: flat(&e.to_string()),
+            },
+        ));
+    }
+    Some((
+        count,
+        remove_box(&dir, ScratchAction::Expired { dropped: count }),
+    ))
+}
+
+/// `done` when `dir` is removed (or another sweep removed it first), else why it is kept.
+fn remove_box(dir: &Path, done: ScratchAction) -> ScratchAction {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => done,
+        Err(_) if dir.symlink_metadata().is_err() => done,
+        Err(e) => ScratchAction::KeptCannotRemove {
+            why: flat(&format!("{}: {e}", dir.display())),
+        },
+    }
+}
+
+/// Append `text` to `log` and wait until it is on disk.
+fn append_synced(log: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)?;
+    file.write_all(text.as_bytes())?;
+    file.flush()?;
+    file.sync_data()
+}
+
+/// The latest modification time of any file below `dir`, at any depth (a folder's own time is not
+/// counted; a link counts as a file and is not followed); `None` when it holds no file.
+fn newest_mtime(dir: &Path) -> Result<Option<SystemTime>, String> {
+    let read = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut newest = None;
+    for entry in read {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = entry.path();
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let time = if kind.is_dir() {
+            newest_mtime(&path)?
+        } else {
+            let meta = path
+                .symlink_metadata()
+                .and_then(|m| m.modified())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            Some(meta)
+        };
+        newest = newest.max(time);
+    }
+    Ok(newest)
+}
+
+/// `text` on one line: every run of whitespace, a tab or a newline included, is one space.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The root view's lines of the scratch boxes of other sessions, one per box.
+pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
+    let mut text = String::new();
+    for line in lines {
+        let id = &line.session;
+        let id8: String = id.chars().take(8).collect();
+        let said = match &line.action {
+            ScratchAction::Listed { expires } => format!(
+                "{id8} {} open, expires {expires} (codescout box scratch --session {id} list)",
+                line.open
+            ),
+            ScratchAction::RemovedTerminal => format!("removed {id8} (every entry was terminal)"),
+            ScratchAction::Expired { dropped } => format!(
+                "removed {id8}, dropped {dropped} open entries (named in boxes/{EXPIRED_LOG})"
+            ),
+            ScratchAction::KeptCannotLog { why } => format!(
+                "kept {id8}: cannot write {EXPIRED_LOG} ({})",
+                flat(why)
+            ),
+            ScratchAction::KeptUnreadable { why } => format!(
+                "kept {id8}: cannot read it ({}); fix or remove its folder by hand (codescout box scratch --session {id} list)",
+                flat(why)
+            ),
+            ScratchAction::KeptCannotRemove { why } => format!(
+                "kept {id8}: cannot remove it ({}); remove its folder by hand",
+                flat(why)
+            ),
+        };
+        text.push_str("scratch: ");
+        text.push_str(&said);
+        text.push('\n');
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1332,5 +1575,427 @@ mod tests {
             )),
             "{out:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+    use crate::cli::boxes::tests::Repo;
+
+    const DAY: u64 = 86_400;
+
+    /// A checkout, a resident root outside it, and the moment the sweep runs.
+    struct E {
+        checkout: Repo,
+        resident: tempfile::TempDir,
+        now: SystemTime,
+    }
+
+    fn dead(_: &str) -> Liveness {
+        Liveness::Dead
+    }
+
+    impl E {
+        fn new() -> E {
+            E {
+                checkout: Repo::new(),
+                resident: tempfile::tempdir().unwrap(),
+                now: SystemTime::now(),
+            }
+        }
+
+        fn boxes(&self) -> PathBuf {
+            resident::scratch_boxes_dir_under(self.checkout.path(), self.resident.path()).unwrap()
+        }
+
+        fn dir(&self, id: &str) -> PathBuf {
+            self.boxes().join(id)
+        }
+
+        async fn call(&self, id: &str, words: &[&str]) -> Outcome {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            let dir_of = |id: &str| {
+                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
+            };
+            let rec = Recorder::none();
+            let place = Place {
+                root: self.checkout.path(),
+                dir_of: &dir_of,
+                rec: &rec,
+                today: Utc::now().date_naive(),
+            };
+            let session = Session::new(Some(id.to_string()), None);
+            run_in(&words, false, false, &session, &mut "".as_bytes(), &place).await
+        }
+
+        /// An entry titled `title` in the box of `id`; its key.
+        async fn add(&self, id: &str, title: &str) -> String {
+            let out = self.call(id, &["add", "--title", title]).await;
+            assert_eq!(out.code, 0, "{out:?}");
+            out.stdout.lines().next().unwrap().to_string()
+        }
+
+        async fn close(&self, id: &str, key: &str) {
+            let out = self.call(id, &["close", key, "done"]).await;
+            assert_eq!(out.code, 0, "{out:?}");
+        }
+
+        /// Every file of the box of `id` last changed `secs` before [`E::now`].
+        fn age(&self, id: &str, secs: u64) {
+            set_mtimes(&self.dir(id), self.now - Duration::from_secs(secs));
+        }
+
+        fn sweep(
+            &self,
+            own: Option<&str>,
+            liveness: &dyn Fn(&str) -> Liveness,
+        ) -> Vec<ScratchLine> {
+            report_and_expire(&self.boxes(), own, liveness, self.now)
+        }
+
+        fn date_in(&self, secs_ahead: i64) -> NaiveDate {
+            let at = if secs_ahead >= 0 {
+                self.now + Duration::from_secs(secs_ahead as u64)
+            } else {
+                self.now - Duration::from_secs((-secs_ahead) as u64)
+            };
+            DateTime::<Utc>::from(at).date_naive()
+        }
+    }
+
+    fn set_mtimes(dir: &Path, at: SystemTime) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                set_mtimes(&path, at);
+            } else {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(at)
+                    .unwrap();
+            }
+        }
+    }
+
+    // mutation: drop the live check, or count `Live` as not live.
+    #[tokio::test]
+    async fn a_live_sessions_box_is_never_touched() {
+        let e = E::new();
+        e.add("s-1", "Open").await;
+        e.age("s-1", 30 * DAY);
+        let lines = e.sweep(None, &|_: &str| Liveness::Live { pid: 7 });
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(e.dir("s-1").is_dir());
+    }
+
+    // mutation: drop the `own` skip.
+    #[tokio::test]
+    async fn the_callers_own_box_is_never_listed_or_removed() {
+        let e = E::new();
+        e.add("s-1", "Open").await;
+        e.age("s-1", 30 * DAY);
+        let lines = e.sweep(Some("s-1"), &dead);
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(e.dir("s-1").is_dir());
+        assert!(!e.boxes().join(EXPIRED_LOG).exists());
+    }
+
+    // mutation: expire at 13 days, or compute the expiry from the readme alone.
+    #[tokio::test]
+    async fn a_dead_box_with_open_entries_13_days_old_is_listed_with_its_expiry() {
+        let e = E::new();
+        e.add("s-1", "One").await;
+        e.add("s-1", "Two").await;
+        e.age("s-1", 13 * DAY);
+        let lines = e.sweep(None, &dead);
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-1".into(),
+                open: 2,
+                action: ScratchAction::Listed {
+                    expires: e.date_in(DAY as i64)
+                },
+            }]
+        );
+        assert!(e.dir("s-1").is_dir());
+    }
+
+    // mutation: compare with `>` instead of `>=` (exactly 14 days must expire), or write no log line.
+    #[tokio::test]
+    async fn a_dead_box_with_open_entries_14_days_old_expires_and_logs_each_entry() {
+        let e = E::new();
+        let one = e.add("s-1", "One").await;
+        let two = e.add("s-1", "Two").await;
+        e.age("s-1", 14 * DAY);
+        let lines = e.sweep(None, &dead);
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-1".into(),
+                open: 2,
+                action: ScratchAction::Expired { dropped: 2 },
+            }]
+        );
+        assert!(!e.dir("s-1").exists(), "the folder is gone");
+        let log = std::fs::read_to_string(e.boxes().join(EXPIRED_LOG)).unwrap();
+        let mut got: Vec<&str> = log.lines().collect();
+        got.sort_unstable();
+        let today = e.date_in(0);
+        let mut want = vec![
+            format!("{today}\ts-1\t{one}\tnote\tOne"),
+            format!("{today}\ts-1\t{two}\tnote\tTwo"),
+        ];
+        want.sort_unstable();
+        assert_eq!(got, want);
+        assert!(log.ends_with('\n'));
+    }
+
+    // mutation: count `Unknown` as live.
+    #[tokio::test]
+    async fn an_unknown_liveness_counts_as_not_live() {
+        let e = E::new();
+        e.add("s-1", "One").await;
+        e.age("s-1", 14 * DAY);
+        let lines = e.sweep(None, &|_: &str| Liveness::Unknown);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0].action, ScratchAction::Expired { dropped: 1 });
+        assert!(!e.dir("s-1").exists());
+    }
+
+    // mutation: drop the one-hour guard; the terminal box would be removed.
+    #[tokio::test]
+    async fn a_box_changed_in_the_last_hour_is_kept() {
+        let e = E::new();
+        let key = e.add("s-1", "Done").await;
+        e.close("s-1", &key).await;
+        e.age("s-1", 3_599);
+        e.add("s-2", "Open").await;
+        e.age("s-2", 60);
+        let mut lines = e.sweep(None, &dead);
+        lines.sort_by(|a, b| a.session.cmp(&b.session));
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-2".into(),
+                open: 1,
+                action: ScratchAction::Listed {
+                    expires: e.date_in((14 * DAY - 60) as i64)
+                },
+            }]
+        );
+        assert!(
+            e.dir("s-1").is_dir(),
+            "a terminal box changed 59 minutes ago"
+        );
+        assert!(e.dir("s-2").is_dir());
+    }
+
+    // mutation: take the age of one file (the readme) instead of the newest file of the box.
+    #[tokio::test]
+    async fn the_newest_file_anywhere_in_the_box_sets_its_age() {
+        let e = E::new();
+        e.add("s-1", "Old").await;
+        let fresh = e.add("s-1", "Fresh").await;
+        e.age("s-1", 30 * DAY);
+        let entry = e
+            .dir("s-1")
+            .join(COLLECTION_DIR)
+            .join(format!("{fresh}.md"));
+        std::fs::File::options()
+            .write(true)
+            .open(&entry)
+            .unwrap()
+            .set_modified(e.now - Duration::from_secs(2 * DAY))
+            .unwrap();
+        let lines = e.sweep(None, &dead);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(
+            lines[0].action,
+            ScratchAction::Listed {
+                expires: e.date_in((12 * DAY) as i64)
+            }
+        );
+        assert!(e.dir("s-1").is_dir());
+    }
+
+    // mutation: count a terminal entry as open, or drop the removal.
+    #[tokio::test]
+    async fn a_dead_box_with_only_terminal_entries_is_removed() {
+        let e = E::new();
+        let key = e.add("s-1", "Done").await;
+        e.close("s-1", &key).await;
+        e.age("s-1", 2 * 3_600);
+        let lines = e.sweep(None, &dead);
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-1".into(),
+                open: 0,
+                action: ScratchAction::RemovedTerminal,
+            }]
+        );
+        assert!(!e.dir("s-1").exists());
+        assert!(
+            !e.boxes().join(EXPIRED_LOG).exists(),
+            "a terminal box drops nothing"
+        );
+    }
+
+    // mutation: remove the folder when an append fails, or read `expired.log` as a box.
+    #[tokio::test]
+    async fn a_box_is_kept_when_expired_log_cannot_be_written() {
+        let e = E::new();
+        e.add("s-1", "One").await;
+        e.age("s-1", 20 * DAY);
+        std::fs::create_dir(e.boxes().join(EXPIRED_LOG)).unwrap();
+        let lines = e.sweep(None, &dead);
+        assert_eq!(lines.len(), 1, "expired.log is no box: {lines:?}");
+        assert_eq!(lines[0].session, "s-1");
+        assert!(
+            matches!(&lines[0].action, ScratchAction::KeptCannotLog { why } if !why.is_empty()),
+            "{lines:?}"
+        );
+        assert!(e.dir("s-1").is_dir(), "the folder is kept");
+    }
+
+    // mutation: count a box the loader refuses as empty (it would be removed), drop a box with a file
+    // that does not parse, or keep such a box before its expiry instead of listing it.
+    #[tokio::test]
+    async fn a_box_that_cannot_be_read_is_kept_and_says_why() {
+        let e = E::new();
+        std::fs::create_dir_all(e.dir("s-1")).unwrap();
+        std::fs::write(e.dir("s-1").join("stray.txt"), "x\n").unwrap();
+        e.age("s-1", 20 * DAY);
+        e.add("s-2", "Good").await;
+        std::fs::write(
+            e.dir("s-2")
+                .join(COLLECTION_DIR)
+                .join("2026-11-29-broken.md"),
+            "no frontmatter here\n",
+        )
+        .unwrap();
+        e.age("s-2", 20 * DAY);
+        e.add("s-3", "Young").await;
+        std::fs::write(
+            e.dir("s-3")
+                .join(COLLECTION_DIR)
+                .join("2026-11-29-broken.md"),
+            "no frontmatter here\n",
+        )
+        .unwrap();
+        e.age("s-3", 2 * DAY);
+        let mut lines = e.sweep(None, &dead);
+        lines.sort_by(|a, b| a.session.cmp(&b.session));
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        // Before its expiry a box with a file that does not parse is listed, that file counted open.
+        assert_eq!(
+            lines.pop().unwrap(),
+            ScratchLine {
+                session: "s-3".into(),
+                open: 2,
+                action: ScratchAction::Listed {
+                    expires: e.date_in((12 * DAY) as i64)
+                },
+            }
+        );
+        for line in &lines {
+            assert!(
+                matches!(&line.action, ScratchAction::KeptUnreadable { why } if !why.is_empty()),
+                "{line:?}"
+            );
+        }
+        assert!(e.dir("s-1").is_dir());
+        assert!(e.dir("s-2").is_dir());
+        assert!(!e.boxes().join(EXPIRED_LOG).exists(), "nothing was dropped");
+    }
+
+    #[test]
+    fn a_folder_that_is_no_session_id_is_not_a_box() {
+        let e = E::new();
+        std::fs::create_dir_all(e.boxes().join(".hidden")).unwrap();
+        std::fs::write(e.boxes().join("a-file"), "x\n").unwrap();
+        set_mtimes(&e.boxes(), e.now - Duration::from_secs(30 * DAY));
+        assert!(e.sweep(None, &dead).is_empty());
+        assert!(e.boxes().join(".hidden").is_dir());
+    }
+
+    #[test]
+    fn a_missing_boxes_folder_reports_nothing() {
+        let e = E::new();
+        assert!(e.sweep(None, &dead).is_empty());
+    }
+
+    #[test]
+    fn scratch_text_has_one_line_per_box() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+        let line = |session: &str, open, action| ScratchLine {
+            session: session.into(),
+            open,
+            action,
+        };
+        let text = scratch_text(&[
+            line(
+                "abcdef0123456789",
+                2,
+                ScratchAction::Listed { expires: date },
+            ),
+            line("bbbbbbbb-1", 0, ScratchAction::RemovedTerminal),
+            line("cccccccc-2", 3, ScratchAction::Expired { dropped: 3 }),
+            line(
+                "dddddddd-3",
+                1,
+                ScratchAction::KeptCannotLog {
+                    why: "Is a directory".into(),
+                },
+            ),
+            line(
+                "eeeeeeee-4",
+                1,
+                ScratchAction::KeptUnreadable {
+                    why: "no readme".into(),
+                },
+            ),
+            line(
+                "ffffffff-5",
+                0,
+                ScratchAction::KeptCannotRemove {
+                    why: "Permission denied".into(),
+                },
+            ),
+        ]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 6, "{text}");
+        assert_eq!(
+            lines[0],
+            "scratch: abcdef01 2 open, expires 2026-12-13 (codescout box scratch --session abcdef0123456789 list)"
+        );
+        assert_eq!(
+            lines[1],
+            "scratch: removed bbbbbbbb (every entry was terminal)"
+        );
+        assert_eq!(
+            lines[2],
+            "scratch: removed cccccccc, dropped 3 open entries (named in boxes/expired.log)"
+        );
+        assert_eq!(
+            lines[3],
+            "scratch: kept dddddddd: cannot write expired.log (Is a directory)"
+        );
+        assert!(
+            lines[4].starts_with("scratch: kept eeeeeeee: cannot read it (no readme); "),
+            "{}",
+            lines[4]
+        );
+        assert!(
+            lines[5].starts_with("scratch: kept ffffffff: cannot remove it (Permission denied); "),
+            "{}",
+            lines[5]
+        );
+        assert!(text.ends_with('\n'));
+        assert_eq!(scratch_text(&[]), "");
     }
 }

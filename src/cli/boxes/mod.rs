@@ -281,7 +281,7 @@ fn show(
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
         (None, None) if args.help => Ok(box_help(json)),
-        (None, None) => open::open_root(root, exe, today, json),
+        (None, None) => open::open_root(root, exe, today, json, session),
         // `help` is a reserved key: `codescout box help [verb]`.
         (Some("help"), verb) => help(json, root, None, verb),
         // A flush is async and runs in `run` (`flush::flush_run`), never here.
@@ -2520,9 +2520,15 @@ mod tests {
         r.ledger("l");
         let out = r.run(None, false);
         assert_eq!(out.code, 0, "{out:?}");
-        let today_text = open::open_root(r.path(), Err("no binary in a unit test"), today(), false)
-            .unwrap()
-            .stdout;
+        let today_text = open::open_root_in(
+            r.path(),
+            Err("no binary in a unit test"),
+            today(),
+            false,
+            None,
+        )
+        .unwrap()
+        .stdout;
         assert_eq!(out.stdout, format!("{CORE_LINE}{today_text}"));
     }
 

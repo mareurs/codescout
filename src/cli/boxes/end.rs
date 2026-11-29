@@ -545,7 +545,7 @@ fn answer(json: bool, key: &str, today: NaiveDate, done: &Ended) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use super::super::open::open_root;
+    use super::super::open::open_root_in;
     use super::super::tests::Repo;
     use super::*;
     use crate::librarian::lifecycle::collection::load_collection_dir;
@@ -651,7 +651,7 @@ mod tests {
     }
 
     fn root_text(r: &Repo) -> String {
-        open_root(r.path(), Err("none"), today(), false)
+        open_root_in(r.path(), Err("none"), today(), false, None)
             .unwrap()
             .stdout
     }
@@ -956,7 +956,7 @@ mod tests {
             "the existing root text comes first: {text}"
         );
         let json: Value = serde_json::from_str(
-            &open_root(r.path(), Err("none"), today(), true)
+            &open_root_in(r.path(), Err("none"), today(), true, None)
                 .unwrap()
                 .stdout,
         )
@@ -1014,7 +1014,7 @@ mod tests {
         );
         assert!(text.contains("\ncan end: finished\n"), "{text}");
         let json: Value = serde_json::from_str(
-            &open_root(r.path(), Err("none"), today(), true)
+            &open_root_in(r.path(), Err("none"), today(), true, None)
                 .unwrap()
                 .stdout,
         )

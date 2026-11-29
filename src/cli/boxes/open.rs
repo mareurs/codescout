@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
@@ -12,6 +13,7 @@ use serde_json::{json, Value};
 use super::core::{Session, CORE};
 use super::end;
 use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons, suspects_by_box};
+use super::liveness::{liveness_from, Liveness};
 use super::names::{
     aim, box_shadowed, box_verbs, collection_targets, folders, root_ledger_address, script,
     shadowed, target_name, verbs, Aim, Verb, STATE_DIR,
@@ -20,6 +22,7 @@ use super::new::ROOT_LEDGER_NAME;
 use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
 use super::readme;
 use super::root::{candidates, Candidate, ROOT_LEDGER};
+use super::scratch::{self, ScratchAction, ScratchLine};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::{is_folder_index, Key};
@@ -33,6 +36,7 @@ use crate::librarian::lifecycle::collection::{
 };
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
+use crate::librarian::lifecycle::resident;
 use crate::librarian::lifecycle::schema::Lifetime;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
@@ -1170,14 +1174,45 @@ const MISSING_PATH_BYTES: usize = 120;
 /// box candidates, the verbs, the templates and one line of state. The text view is bounded by
 /// [`ROOT_VIEW_CAP`]; `--json` keeps every key it had and adds `runtime_hot`, `candidates` and the
 /// `summary` of each collection. `exe` is the `codescout` binary asked for the Python environment
-/// (`Err` carries why there is none).
+/// (`Err` carries why there is none). The scratch boxes of the checkout's other sessions (under its
+/// resident root) are reported and the expired ones removed ([`scratch::report_and_expire`]); the
+/// box of `session` is left out.
 pub fn open_root(
     root: &Path,
     exe: std::result::Result<&Path, &str>,
     today: NaiveDate,
     json: bool,
+    session: &Session,
 ) -> Result<Outcome> {
-    let facts = gather_root(root, exe, today);
+    let boxes_dir = resident::scratch_boxes_dir(root).ok();
+    let liveness = liveness_from(crate::platform::home_dir());
+    let sweep = boxes_dir.as_deref().map(|boxes_dir| ScratchSweep {
+        boxes_dir,
+        own: session.id.as_deref(),
+        liveness: &*liveness,
+        now: SystemTime::now(),
+    });
+    open_root_in(root, exe, today, json, sweep.as_ref())
+}
+
+/// Where the root view finds the scratch boxes of the sessions, whose box is the caller's, how it
+/// tells a live session, and the moment it judges their age at.
+pub(super) struct ScratchSweep<'a> {
+    pub boxes_dir: &'a Path,
+    pub own: Option<&'a str>,
+    pub liveness: &'a dyn Fn(&str) -> Liveness,
+    pub now: SystemTime,
+}
+
+/// [`open_root`] with the scratch boxes given (`None`: no scratch report).
+pub(super) fn open_root_in(
+    root: &Path,
+    exe: std::result::Result<&Path, &str>,
+    today: NaiveDate,
+    json: bool,
+    sweep: Option<&ScratchSweep<'_>>,
+) -> Result<Outcome> {
+    let facts = gather_root(root, exe, today, sweep);
     let stdout = if json {
         root_json(&facts)
     } else {
@@ -1206,6 +1241,8 @@ struct RootFacts {
     runtime: Runtime,
     /// The `boxes` array of the JSON view ([`box_facts`]).
     boxes: Vec<Value>,
+    /// The scratch boxes of the other sessions, after the sweep.
+    scratch: Vec<ScratchLine>,
 }
 
 impl RootFacts {
@@ -1220,8 +1257,14 @@ impl RootFacts {
 }
 
 /// Read every fact of the root view: the index, the state of the repository, the boxes, the root
-/// ledger and the batched paths that wait.
-fn gather_root(root: &Path, exe: std::result::Result<&Path, &str>, today: NaiveDate) -> RootFacts {
+/// ledger, the batched paths that wait, and the scratch boxes of `sweep`, whose expired ones it
+/// removes.
+fn gather_root(
+    root: &Path,
+    exe: std::result::Result<&Path, &str>,
+    today: NaiveDate,
+    sweep: Option<&ScratchSweep<'_>>,
+) -> RootFacts {
     let index = std::fs::read_to_string(root.join(ROOT_INDEX)).ok();
     let repository = repo_name::read(root)
         .ok()
@@ -1257,6 +1300,9 @@ fn gather_root(root: &Path, exe: std::result::Result<&Path, &str>, today: NaiveD
         pend: super::pending::read(root),
         runtime: runtime(root, today),
         boxes,
+        scratch: sweep.map_or_else(Vec::new, |s| {
+            scratch::report_and_expire(s.boxes_dir, s.own, s.liveness, s.now)
+        }),
     }
 }
 
@@ -1316,9 +1362,34 @@ fn root_json(f: &RootFacts) -> String {
         "runtime_hot": runtime_hot,
         "candidates": found,
         "boxes": f.boxes,
+        "scratch": f.scratch.iter().map(scratch_json).collect::<Vec<_>>(),
     });
     f.pend.root_json(&mut value);
     format!("{value}\n")
+}
+
+/// One scratch box of the JSON view: `action` is `listed` (with `expires`), `removed_terminal`,
+/// `expired` (with `dropped`), or `kept_cannot_log`, `kept_unreadable`, `kept_cannot_remove` (with
+/// `why`).
+fn scratch_json(line: &ScratchLine) -> Value {
+    let mut v = json!({"session": line.session, "open": line.open});
+    let (action, extra) = match &line.action {
+        ScratchAction::Listed { expires } => {
+            ("listed", Some(("expires", json!(expires.to_string()))))
+        }
+        ScratchAction::RemovedTerminal => ("removed_terminal", None),
+        ScratchAction::Expired { dropped } => ("expired", Some(("dropped", json!(dropped)))),
+        ScratchAction::KeptCannotLog { why } => ("kept_cannot_log", Some(("why", json!(why)))),
+        ScratchAction::KeptUnreadable { why } => ("kept_unreadable", Some(("why", json!(why)))),
+        ScratchAction::KeptCannotRemove { why } => {
+            ("kept_cannot_remove", Some(("why", json!(why))))
+        }
+    };
+    v["action"] = json!(action);
+    if let Some((key, value)) = extra {
+        v[key] = value;
+    }
+    v
 }
 
 /// The part of the text view before the box lines: the head of the index and the root ledger.
@@ -1459,14 +1530,18 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
     // The batched paths that wait: the bounded lines, or, when they do not fit, one line.
     // The streams that can end or stall come first in that part; they give way the same way.
     let can_end = f.can_end();
+    // What the sweep of the scratch boxes did is never summarised away: a removal is not undone.
+    let scratch_lines = scratch::scratch_text(&f.scratch);
     let pending_full = format!(
-        "{}{}",
+        "{}{}{}",
         streams_text(&can_end, &f.stalled),
+        scratch_lines,
         f.pend.root_text()
     );
     let pending_one = format!(
-        "{}{}",
+        "{}{}{}",
         streams_summary(&can_end, &f.stalled),
+        scratch_lines,
         f.pend.root_summary()
     );
     // The text with the first `kept` droppable box lines; a warning is always kept.
@@ -1617,7 +1692,7 @@ mod tests {
             std::fs::write(path, text).unwrap();
         }
         let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
-        let out = open_root(d.path(), Err("none"), today, true).unwrap();
+        let out = open_root_in(d.path(), Err("none"), today, true, None).unwrap();
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         v["collections"].as_array().unwrap().clone()
     }
@@ -2097,7 +2172,7 @@ mod tests {
         ]);
         let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
         let json: Value = serde_json::from_str(
-            &open_root(d.path(), Err("none"), today, true)
+            &open_root_in(d.path(), Err("none"), today, true, None)
                 .unwrap()
                 .stdout,
         )
@@ -2107,7 +2182,7 @@ mod tests {
         assert_eq!(c["hot"], 1, "{json}");
         assert!(c["problem"].is_null(), "{json}");
         assert_eq!(c["unread"], 1, "{json}");
-        let text = open_root(d.path(), Err("none"), today, false)
+        let text = open_root_in(d.path(), Err("none"), today, false, None)
             .unwrap()
             .stdout;
         assert!(
@@ -2165,7 +2240,7 @@ mod tests {
     }
 
     fn root_view(t: &T, json: bool) -> String {
-        open_root(t.repo.path(), Err("none"), today(), json)
+        open_root_in(t.repo.path(), Err("none"), today(), json, None)
             .unwrap()
             .stdout
     }
@@ -2178,6 +2253,67 @@ mod tests {
 
     fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
         text.lines().filter(|l| l.starts_with(prefix)).collect()
+    }
+
+    // mutation: leave the scratch lines out of the view or the JSON, sweep the caller's own box, or
+    // print them before the box lines.
+    #[test]
+    fn the_root_view_prints_the_scratch_lines_after_the_streams() {
+        let t = batched();
+        write_as(&t, "abcdef0123456789", A, Some("a\n"), 1);
+        let boxes = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        for id in ["mine-1", "gone-2"] {
+            let dir = boxes.path().join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("stray.txt");
+            std::fs::write(&file, "x\n").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(now - std::time::Duration::from_secs(20 * 86_400))
+                .unwrap();
+        }
+        let dead = |_: &str| Liveness::Dead;
+        let sweep = ScratchSweep {
+            boxes_dir: boxes.path(),
+            own: Some("mine-1"),
+            liveness: &dead,
+            now,
+        };
+        let view = |json| {
+            open_root_in(t.repo.path(), Err("none"), today(), json, Some(&sweep))
+                .unwrap()
+                .stdout
+        };
+        let text = view(false);
+        let scratch = lines_with(&text, "scratch: ");
+        assert_eq!(scratch.len(), 1, "the own box is left out: {text}");
+        assert!(
+            scratch[0].starts_with("scratch: kept gone-2: cannot read it ("),
+            "{text}"
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        let at = |prefix: &str| lines.iter().position(|l| l.starts_with(prefix)).unwrap();
+        assert!(at("boxes:") < at("scratch: "), "{text}");
+        assert!(at("scratch: ") < at("pending: "), "{text}");
+        assert!(boxes.path().join("gone-2").is_dir() && boxes.path().join("mine-1").is_dir());
+        let v: Value = serde_json::from_str(&view(true)).unwrap();
+        assert_eq!(v["scratch"].as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(v["scratch"][0]["session"], "gone-2");
+        assert_eq!(v["scratch"][0]["action"], "kept_unreadable");
+        assert!(
+            v["scratch"][0]["why"]
+                .as_str()
+                .is_some_and(|w| !w.is_empty()),
+            "{v}"
+        );
+        // Without a scratch folder there is no line and an empty array.
+        let none = open_root_in(t.repo.path(), Err("none"), today(), false, None)
+            .unwrap()
+            .stdout;
+        assert!(lines_with(&none, "scratch: ").is_empty(), "{none}");
     }
 
     // mutation: count the records of all sessions together, or print the whole session id.
@@ -2354,7 +2490,7 @@ mod tests {
             home: tempfile::tempdir().unwrap(),
         };
         write_as(&t, "s1", A, Some("a\n"), 1);
-        let out = open_root(t.repo.path(), Err("none"), today(), false).unwrap();
+        let out = open_root_in(t.repo.path(), Err("none"), today(), false, None).unwrap();
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(
             lines_with(&out.stdout, "pending:"),
@@ -2430,7 +2566,7 @@ mod tests {
 
     fn root_text(d: &tempfile::TempDir) -> String {
         let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
-        let out = open_root(d.path(), Err("none"), today, false).unwrap();
+        let out = open_root_in(d.path(), Err("none"), today, false, None).unwrap();
         assert_eq!(out.code, 0, "{out:?}");
         out.stdout
     }
@@ -2644,7 +2780,7 @@ mod tests {
         let d = heavy_tree();
         let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
         let v: Value = serde_json::from_str(
-            &open_root(d.path(), Err("none"), today, true)
+            &open_root_in(d.path(), Err("none"), today, true, None)
                 .unwrap()
                 .stdout,
         )
