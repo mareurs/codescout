@@ -1,3 +1,10 @@
+---
+anchors:
+- scripts/pre-push-foreign-session-guard.sh#hold_scan_ref sha256:2068d9669b8226f7b6c3060dca4960c07ae673c36b0ff82c37653992a1731c81
+- scripts/pre-push-foreign-session-guard.sh#held_sid_of sha256:84157a18e6c1ef636269cd6f325ddcb9ff4c970cf004ac50e1d2261d3b849475
+- scripts/resolve-sids.sh#resolve_sids sha256:f7249207472b155b54f72be6378cc1f0112c41f74131f8c3e46f2bc4f5d0de6b
+---
+
 # Publish hold — an author records "withheld", and the pre-push guard enforces it
 
 Status: draft for operator review. Bug: `docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`
