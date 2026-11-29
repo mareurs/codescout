@@ -9,6 +9,12 @@ tags:
 - pre-commit
 - engines
 topic: anchors on specs and plans
+anchors:
+- src/librarian/lifecycle/anchor/document.rs#in_scope sha256:f7df23d84d5c41c581ebddbd238559edce013eb406bec30a8e9f27986c58d6d9
+- src/librarian/lifecycle/anchor/drift.rs#doc_drift sha256:faabe85a5e216e6d2c5c4109cef9a6d84a472b1ba80911497717caf866c08bd7
+- src/cli/anchor_gate.rs#judge sha256:7c77e30329986d29084ec7c10c3201ed63e806fc98fa982969fb9e8ddea14eb7
+- src/engines/emitters.rs#emit_stale_anchors sha256:f0d5fd7590f28858854266ca6cd7d1625fdaa4982f462acd7adefb19bfb7f2d3
+- src/cli/anchors.rs#set sha256:384ea3582992350f65b18e860c6c63ac3cc96da466d16d852885dc39f38b165e
 ---
 
 # Anchored specs
