@@ -1,3 +1,11 @@
+---
+anchors:
+- src/lsp/mux/process.rs#MuxState sha256:091f319c03832d0586197e6cd4e34e458cad0f5c5f0704a53f5fcf792d07cc2a
+- src/lsp/mux/process.rs#acquire_mux_lock sha256:44e7da6c86c5bfc487566f2cd737293d49d2dcc351d15fd406e04f8d5651f666
+- src/lsp/mux/mod.rs#socket_path_for_workspace sha256:26cacf690239205e09550fabae0310d01c10b41a012f3310780797c964ea55da
+- src/lsp/mux/mod.rs#lock_path_for_workspace sha256:8f0f7bc549065b77edcdceb51de68a697345f170e25f3e3199c7e317ca055d6a
+---
+
 # Kotlin LSP Multiplexer Design
 
 **Date:** 2026-03-24
