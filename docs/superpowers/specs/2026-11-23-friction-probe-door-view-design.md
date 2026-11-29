@@ -3,6 +3,12 @@ id: '88d6e03230f9e76f'
 kind: spec
 status: draft
 title: 'Friction probe, door view: rates, recovery and adoption for box verbs and scripts: design'
+anchors:
+- scripts/friction-probe.py#door_unit sha256:c5b9f6c233f3606d6f789cfc2feb32f48af3867a7980a12edd7ec70faeecb291
+- scripts/friction-probe.py#door_class sha256:a25cd194eece95c89d2e1b4e6fcba0578482aab02c6f392ea3aefa39c34d90d7
+- scripts/friction-probe.py#mark_nested sha256:8fa76232c726cc8cd4bad919055e659d2c6b9e357e88be250d6f25fa9f93c206
+- scripts/friction-probe.py#load_rows sha256:b07ec4706e046756d0c789592ee224ce446f4b56f3d1cc337dc4f21339e9f085
+- scripts/friction-probe.py#adoption sha256:c3d8fff1759871e64031c29b88567fc6241a57647203fd0ca88e5a564606373a
 ---
 
 # Friction probe, door view: design
