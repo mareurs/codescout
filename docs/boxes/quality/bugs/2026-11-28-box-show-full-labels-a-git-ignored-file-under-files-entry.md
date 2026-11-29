@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: box show --full labels a git-ignored file under files/<entry-key>/ as committed
 anchors:
 - src/cli/boxes/files.rs sha256:d569cebacbd1a94d133b3185ed0a1c5237c9908bf6c96c3f75b43a4697e9e3fb
+closed: 2026-11-29
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:857b5cfe-dcdd-4a68-aa56-4f9d376b2e2b'
+- '2026-11-29 open -> fixed codescout:anonymous'
 severity: low
-status_since: 2026-11-28
+status_since: 2026-11-29
 ---
 
 **Summary:** `codescout box <key> show <entry> --full` labels every file under `files/<entry-key>/` as `committed`, also a file that git ignores. An agent that reads the label believes a `__pycache__/*.pyc` is in the repository and that a clone will have it.
@@ -37,3 +39,7 @@ files:
 **Tests added:** none yet.
 
 **Resume:** read who builds the list that `files.rs:1035` prints, then decide between leaving ignored files out and labelling them.
+
+## Closed
+
+entry_files asks git check-ignore for the files below files/<entry>/; show labels an ignored one `ignored`. Test: a_git_ignored_file_below_files_is_labelled_ignored_not_committed.
