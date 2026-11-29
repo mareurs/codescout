@@ -53,7 +53,7 @@ Not covered, from that review: a plain create whose path places with an error (`
 
 ## Fix provenance
 
-- **SHA:** `e1af76cc735c2d2f0286a50eab7b282c75a71e76` (`bug/create-by-path-entry-20261128`)
+- **SHA:** `50f5517aa3946622396aeec5a13a3d9437cee9a9` (`experiments`)
 - **patch-id:** `4de0cba586afb811655eb22d0895653d0bda73cb`
 
 Decide refuse or route, then add a test in `create_lifecycle_tests.rs` beside `entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing`.
