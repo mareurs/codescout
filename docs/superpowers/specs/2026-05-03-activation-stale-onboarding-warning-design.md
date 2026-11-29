@@ -1,3 +1,10 @@
+---
+anchors:
+- src/tools/config/mod.rs#build_activation_response sha256:2dc08d14de36d0f72bece0555baf1fb05cf690200bc5a39a9ba61cc2a8e7497a
+- src/tools/config/mod.rs#format_activate_project sha256:c208a110235b7809616a28c948507e683da128696f91cb5ec228b25fa49a5bd8
+- src/tools/onboarding.rs#onboarding_version_stale sha256:304fb24779abd192967695638dc81eeddc7a96f098c4adaa6e6b41256ac1d3ff
+---
+
 # Activation Stale Onboarding Warning
 
 **Date:** 2026-05-03  
