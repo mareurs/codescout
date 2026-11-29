@@ -1,3 +1,13 @@
+---
+anchors:
+- src/librarian/current_project.rs#CurrentProject sha256:c18e2cb93ee2a43ed39fb7ad4c738ac7a27659b941532824bceb35f42ee317c2
+- src/librarian/current_project.rs#resolve sha256:faef7c48243b692bd3995118b604caa67c05d699e643c3a7c5e5254daf1b7fac
+- src/librarian/tools/scope.rs#Scope sha256:e9a2e5de4a135f19840bf78311bff47f972f0ebfa30a5fc0bb311075dcd515e1
+- src/librarian/tools/scope.rs#ScopeApplied sha256:e6548d3d7b886d7a0d7ebfdb47474b768f148e46018d3728e1fa25ef5639bda1
+- src/librarian/adapter.rs#impl LibrarianAdapter/derive_ctx sha256:d9865a1fdb70c4a1cba8fdcd25c3e4cb4586b1b74401db6848d5ae118dab3d34
+- src/librarian/catalog/migrate_v6.rs#backfill sha256:2e0cfdf5ccaf5a0edbf4336a64f387bc138379067ee3edf8a4729bf8db82d134
+---
+
 # Librarian Project-Model Redesign
 
 **Status:** draft
