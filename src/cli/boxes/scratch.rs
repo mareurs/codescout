@@ -728,11 +728,22 @@ impl Scratch<'_> {
             place.rec,
         )
         .await?;
-        if filed.code != 0 {
-            // The target's own refusal, and the scratch entry as it was.
-            return Ok(filed);
-        }
-        let target_key = target_key_of(&filed.stdout, self.json).unwrap_or_default();
+        // The target filed the entry when its answer names the key. Exit 2, a `NOT DONE` answer or a
+        // JSON answer without `"done": true` is its refusal, and the scratch entry stays as it was;
+        // exit 1 with a key is an entry filed whose commit step failed.
+        let target_key = match target_key_of(&filed.stdout, self.json) {
+            Some(key) if filed.code != 2 => key,
+            _ => return Ok(filed),
+        };
+        let not_committed = (filed.code != 0).then(|| {
+            let why = match flat(&reason) {
+                why if why.is_empty() => "exit 1".to_string(),
+                why => why,
+            };
+            format!(
+                "the target entry {target_key} is filed in {to}, but its commit step failed ({why}); stderr names its files, commit those left in the working tree by hand"
+            )
+        });
         let closed = format!("**Promoted to:** {to}, entry {target_key}");
         let marked = self
             .closed_text(&loaded, &found.text, PROMOTED, Some(&closed))
@@ -769,6 +780,13 @@ impl Scratch<'_> {
                 } else {
                     out.stdout.push_str(&format!("{line}\n"));
                 }
+            }
+        }
+        if let Some(line) = &not_committed {
+            if self.json {
+                out.stdout = with_keys(&out.stdout, &[("target_not_committed", json!(line))]);
+            } else {
+                out.stdout.push_str(&format!("{line}\n"));
             }
         }
         Ok(read::with_notes(out, &notes, self.json))
@@ -824,13 +842,18 @@ struct Found {
     text: String,
 }
 
-/// The key of the entry an `add` filed: the first line of its text, or its `key` under `--json`.
+/// The key of the entry an `add` filed: the first line of its text, or its `key` under `--json`;
+/// `None` for a refusal (a `NOT DONE` line, or a JSON answer without `"done": true`).
 fn target_key_of(stdout: &str, json: bool) -> Option<String> {
     if json {
         let v: Value = serde_json::from_str(stdout.trim()).ok()?;
+        if v.get("done") != Some(&Value::Bool(true)) {
+            return None;
+        }
         v.get("key")?.as_str().map(str::to_string)
     } else {
-        stdout.lines().next().map(str::to_string)
+        let first = stdout.lines().next()?;
+        (!first.starts_with("NOT DONE") && !first.trim().is_empty()).then(|| first.to_string())
     }
 }
 
@@ -1479,6 +1502,77 @@ mod tests {
                 .any(|e| { e.unwrap().file_name() != "readme.md" }),
             "no target entry"
         );
+    }
+
+    // mutation: read exit 1 of the target's `add` as a refusal: the target entry is filed while the
+    // source stays open and no line says so.
+    #[cfg(unix)] // the hook is made executable with a unix mode
+    #[tokio::test]
+    async fn a_promote_whose_target_commit_fails_marks_the_source_and_says_the_target_is_filed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _door = DOOR.lock().await;
+        let t = T::new();
+        t.checkout.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n",
+        );
+        t.commit_all();
+        // A pre-commit hook that refuses every commit: the target's commit step fails, exit 1.
+        let hooks = tempfile::tempdir().unwrap();
+        let hook = hooks.path().join("pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho no commits today\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (name, value) in [
+            ("core.hooksPath", hooks.path().to_str().unwrap()),
+            ("user.name", "t"),
+            ("user.email", "t@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            t.git(&["config", name, value]);
+        }
+        let key = t.add("s-1", "A note").await;
+        let out = t
+            .call(&session("s-1"), &["promote", &key, "--to", "k"], "")
+            .await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        assert!(
+            t.checkout
+                .path()
+                .join(format!("docs/boxes/k/k/{target_key}.md"))
+                .is_file(),
+            "the target entry is filed: {out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "promoted", "{out:?}");
+        assert!(
+            out.stdout
+                .contains(&format!("scratch entry {key}: promoted\n")),
+            "{out:?}"
+        );
+        let said = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with(&format!("the target entry {target_key} is filed in k")))
+            .unwrap_or_else(|| panic!("a line says the target is filed: {out:?}"));
+        assert!(said.contains("no commits today"), "{said}");
+        assert!(said.contains("; "), "a reason and a next step: {said}");
+    }
+
+    // mutation: take the key of any answer, a refusal that exits 1 included (the scratch entry would be
+    // marked promoted while the target holds nothing).
+    #[test]
+    fn only_an_answer_that_filed_the_entry_names_a_target_key() {
+        assert_eq!(
+            target_key_of("2026-11-29-a\n", false).as_deref(),
+            Some("2026-11-29-a")
+        );
+        assert_eq!(target_key_of("NOT DONE — no\nhint\n", false), None);
+        assert_eq!(target_key_of("", false), None);
+        let filed = r#"{"done":true,"box":"k","key":"2026-11-29-a"}"#;
+        assert_eq!(target_key_of(filed, true).as_deref(), Some("2026-11-29-a"));
+        let refused = r#"{"done":false,"not_done":"no","key":"2026-11-29-a"}"#;
+        assert_eq!(target_key_of(refused, true), None);
+        assert_eq!(target_key_of("not json", true), None);
     }
 
     // mutation: let `end` remove a box with an open entry, or keep one whose entries are all closed.
