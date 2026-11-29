@@ -1,12 +1,17 @@
 ---
 status: approved
+topic: default-ignore-globs
+anchors:
+- src/embed/mod.rs#build_ignore_matcher sha256:90929e8c32c36131aa7f986c5ddd13e7e57317336c14b99bfbea814e740db2d7
+- src/embed/preflight.rs#check_index_scope sha256:a36fe7748f51c3afcbddc2a56962db3cbbb6bf6a15e9756fd811c24d95e5705b
+- src/retrieval/sync.rs#indexable_files sha256:e4e4502e8fc430d7419a296fc60fbc3ad8ed59a2d9647f926f6ed43b326fe2eb
+- src/retrieval/sync.rs#SyncOpts sha256:f4036ed6948fa7dac29d44f9a9e90fc7c99a150d70a4baaeb254f67a3fd74d86
 created: 2026-06-30
 owner: marius
-topic: default-ignore-globs
 related:
-  - docs/issues/archive/2026-06-19-mcp-server-oom-68gb.md
-  - docs/issues/archive/2026-06-02-preflight-sync-walker-divergence.md
-  - docs/trackers/archive/index-scope-default-ignores.md
+- docs/issues/archive/2026-06-19-mcp-server-oom-68gb.md
+- docs/issues/archive/2026-06-02-preflight-sync-walker-divergence.md
+- docs/trackers/archive/index-scope-default-ignores.md
 ---
 
 # Design: wire `[ignored_paths]` into the code index (default-ignore globs)
