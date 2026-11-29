@@ -360,6 +360,31 @@ pub(crate) fn emit_stale_anchors(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) ->
     })
 }
 
+/// Engine `anchor-teach`. The live spec or plan that this call wrote and that has no anchors
+/// (`PostCtx::doc_unanchored`, judged by `call_content` before the ledger lock) arrives as one
+/// trailing block that teaches `codescout anchors <doc> --anchor`, once per ledger and document,
+/// under `anchor-teach:<doc>`. Declines when the call wrote no such document, or the ledger holds
+/// this one. Never sets a hint.
+pub(crate) fn emit_anchor_teach(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
+    let Some(doc) = ctx.doc_unanchored else {
+        return Emitted::Declined;
+    };
+    let key = format!("anchor-teach:{doc}");
+    if ledger.contains(&key) {
+        return Emitted::Declined;
+    }
+    ledger.insert(key);
+    let text = format!(
+        "<!-- this document has no anchors, once per agent. Anchor each symbol its mechanism \
+         rests on: codescout anchors {doc} --anchor path#symbol (or path:line) -->"
+    );
+    Emitted::Claimed(Emission {
+        hint: None,
+        blocks: vec![crate::tools::guide_emit::trailing_block(text)],
+        ..Default::default()
+    })
+}
+
 /// The most bytes of a gone target's `why` that a `stale-anchors` block keeps.
 // cap-class: NOT_A_CAP — bounds the reason text inside that hint; the gone target itself is always named
 const STALE_WHY_MAX: usize = 60;
@@ -453,6 +478,7 @@ mod tests {
             anchored_path: None,
             anchored: &[],
             doc_drift: None,
+            doc_unanchored: None,
         }
     }
 
@@ -823,6 +849,63 @@ mod tests {
 
     const ANCHORED_HEADER: &str = "<!-- box entries anchored at src/a.rs, once per agent; \
                                read one: codescout box <box> show <key> --full -->";
+
+    // ---- anchor-teach ----
+
+    const TEACH_DOC: &str = "docs/superpowers/specs/s.md";
+
+    fn teach_text(doc: &str) -> String {
+        format!(
+            "\n<!-- this document has no anchors, once per agent. Anchor each symbol its \
+             mechanism rests on: codescout anchors {doc} --anchor path#symbol (or path:line) -->"
+        )
+    }
+
+    fn teach_ctx<'a>(value: &'a serde_json::Value, doc: Option<&'a str>) -> PostCtx<'a> {
+        let mut c = ctx(value, Some("edit_file"));
+        c.doc_unanchored = doc;
+        c
+    }
+
+    #[test]
+    fn anchor_teach_is_delivered_once_per_document() {
+        let v = json!({});
+        let mut ledger = GuideLedger::default();
+        let text = anchored_text(emit_anchor_teach(
+            &teach_ctx(&v, Some(TEACH_DOC)),
+            &mut ledger,
+        ));
+        assert_eq!(text, teach_text(TEACH_DOC));
+        assert!(ledger.contains(&format!("anchor-teach:{TEACH_DOC}")));
+        assert!(matches!(
+            emit_anchor_teach(&teach_ctx(&v, Some(TEACH_DOC)), &mut ledger),
+            Emitted::Declined
+        ));
+        let other = "docs/superpowers/plans/p.md";
+        let text = anchored_text(emit_anchor_teach(&teach_ctx(&v, Some(other)), &mut ledger));
+        assert_eq!(text, teach_text(other));
+    }
+
+    #[test]
+    fn anchor_teach_declines_without_a_document() {
+        let v = json!({});
+        assert!(matches!(
+            emit_anchor_teach(&teach_ctx(&v, None), &mut GuideLedger::default()),
+            Emitted::Declined
+        ));
+    }
+
+    #[test]
+    fn anchor_teach_stays_within_four_hundred_bytes_for_a_long_path() {
+        let v = json!({});
+        let doc = format!("docs/superpowers/specs/{}.md", "p".repeat(200));
+        let text = anchored_text(emit_anchor_teach(
+            &teach_ctx(&v, Some(&doc)),
+            &mut GuideLedger::default(),
+        ));
+        assert!(text.len() <= 400, "{} bytes", text.len());
+        assert!(text.contains(&doc), "the whole path is named");
+    }
 
     #[test]
     fn anchored_entries_are_delivered_once_per_ledger() {

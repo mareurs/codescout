@@ -27,6 +27,7 @@
 //! | `engines::emitters::emit_operator_rules` | `op:OP-N` | `operator-rules` |
 //! | `engines::emitters::emit_anchored_entries` | `anchored:<box>/<collection>/<key>`, `anchored:<doc path>` | `anchored-entries` |
 //! | `engines::emitters::emit_stale_anchors` | `stale-anchors:<doc>\|<target>,<target>…` | `stale-anchors` |
+//! | `engines::emitters::emit_anchor_teach` | `anchor-teach:<doc>` | `anchor-teach` |
 //!
 //! `session-opener` writes a **bare topic name**, which `guide-sections` also
 //! owns. That overlap is deliberate: keying the opener finer would desync the
@@ -113,7 +114,8 @@ pub enum Corpus {
     /// and plans under `docs/superpowers/`, read from disk by `lifecycle::anchored::anchored_at`.
     BoxEntries,
     /// The anchors of the live specs and plans under `docs/superpowers/`, judged from disk by
-    /// `lifecycle::anchor::drift::doc_drift`.
+    /// `lifecycle::anchor::drift::doc_drift`, and whether a written one has any
+    /// (`lifecycle::anchor::document::lacks_anchors`).
     DocumentAnchors,
 }
 
@@ -195,6 +197,10 @@ fn owns_stale_anchors_key(key: &str) -> bool {
     key.starts_with("stale-anchors:")
 }
 
+fn owns_anchor_teach_key(key: &str) -> bool {
+    key.starts_with("anchor-teach:")
+}
+
 /// Any key naming a compiled-in guide topic, whole (`<topic>`) or sliced
 /// (`<topic>#<heading>`, `<topic>#<preamble>`, `<topic>#<pointer>`).
 ///
@@ -259,6 +265,15 @@ pub static ENGINES: &[EngineDecl] = &[
         emit_post: Some(crate::engines::emitters::emit_stale_anchors),
     },
     EngineDecl {
+        id: "anchor-teach",
+        key: RetrievalKey::Path,
+        corpus: Corpus::DocumentAnchors,
+        mode: Mode::Push,
+        writes_at: &["engines::emitters"],
+        owns_key: owns_anchor_teach_key,
+        emit_post: Some(crate::engines::emitters::emit_anchor_teach),
+    },
+    EngineDecl {
         id: "craft-skills",
         key: RetrievalKey::TaskIntent,
         corpus: Corpus::SkillFiles,
@@ -314,6 +329,7 @@ mod tests {
         // `emit_anchored_entries` stamps stands in for it.
         keys.push("anchored:laws/x".to_string());
         keys.push("anchored:docs/superpowers/specs/s.md".to_string());
+        keys.push("anchor-teach:docs/superpowers/specs/s.md".to_string());
         // The key `emit_stale_anchors` stamps stands in for the stale-anchors corpus.
         keys.push("stale-anchors:docs/superpowers/specs/s.md|src/a.rs#f".to_string());
         keys
@@ -351,6 +367,15 @@ mod tests {
             document,
             ["anchored-entries"],
             "an anchored-document key has exactly one owner"
+        );
+        let teach: Vec<&str> = owners_of("anchor-teach:docs/superpowers/specs/s.md")
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            teach,
+            ["anchor-teach"],
+            "an anchor-teach key has exactly one owner"
         );
     }
 
@@ -449,19 +474,20 @@ mod tests {
                 "operator-rules",
                 "anchored-entries",
                 "stale-anchors",
+                "anchor-teach",
                 "craft-skills"
             ]
         );
         assert!(
-            ENGINES.iter().take(5).all(|e| e.emit_post.is_some()),
-            "the first five engines must be wired, or the post phase has nothing to call"
+            ENGINES.iter().take(6).all(|e| e.emit_post.is_some()),
+            "the first six engines must be wired, or the post phase has nothing to call"
         );
-        // The other half of the same property: `take(5)` is only the right bound
-        // while the 6th row stays unwired. `is_ledger_participant()` reads `mode`
+        // The other half of the same property: `take(6)` is only the right bound
+        // while the 7th row stays unwired. `is_ledger_participant()` reads `mode`
         // alone, so wiring `craft-skills` would red nothing without this.
         assert!(
-            ENGINES[5].emit_post.is_none(),
-            "wiring craft-skills makes take(5) above the wrong bound"
+            ENGINES[6].emit_post.is_none(),
+            "wiring craft-skills makes take(6) above the wrong bound"
         );
         // Ceiling, not an omission: this pins that each row HAS an emitter, never
         // which one. Comparing `fn` pointers is lint-flagged in Rust, so swapping

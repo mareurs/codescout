@@ -2032,6 +2032,7 @@ pub trait Tool: Send + Sync {
                 anchored_path: anchored_path.as_deref(),
                 anchored: &anchored,
                 doc_drift: doc_drift.as_ref(),
+                doc_unanchored: None,
             };
             let crate::engines::coordinator::Emission {
                 hint,

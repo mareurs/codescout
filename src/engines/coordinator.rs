@@ -77,6 +77,10 @@ pub(crate) struct PostCtx<'a> {
     /// by `call_content` before it took the ledger lock. `None` when the call names no live
     /// document, or the document has no drift.
     pub doc_drift: Option<&'a crate::librarian::lifecycle::anchor::drift::DocDrift>,
+    /// The spec or plan this call wrote, when it is live and has no anchors, judged by
+    /// `call_content` before it took the ledger lock. `None` for a read, a failed or held
+    /// write, and any other path.
+    pub doc_unanchored: Option<&'a str>,
 }
 
 /// One engine's contribution to one response.
@@ -281,6 +285,7 @@ mod tests {
             anchored_path: None,
             anchored: &[],
             doc_drift: None,
+            doc_unanchored: None,
         }
     }
 

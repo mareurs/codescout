@@ -546,6 +546,7 @@ pub(crate) fn attach_door_guide(
             anchored_path: None,
             anchored: &[],
             doc_drift: None,
+            doc_unanchored: None,
         };
         match emit_guide_sections(&ctx, &mut ledger) {
             Emitted::Claimed(emission) => emission

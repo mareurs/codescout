@@ -749,6 +749,7 @@ impl Tool for Onboarding {
                     anchored_path: None,
                     anchored: &[],
                     doc_drift: None,
+                    doc_unanchored: None,
                 };
                 let crate::engines::coordinator::Emission {
                     blocks, deliveries, ..
