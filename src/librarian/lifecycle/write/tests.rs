@@ -827,6 +827,44 @@ fn set_anchors_on_a_document_with_no_frontmatter_is_refused() {
 }
 
 #[test]
+fn document_anchors_are_written_on_a_spec_with_no_entry_fields() {
+    let doc = "---\nkind: spec\nstatus: draft\ntitle: T\n---\n\n# T\n";
+    let a = Anchor::parse(
+        "src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    )
+    .unwrap();
+    let out = set_document_anchors(doc, &[a]).unwrap();
+    assert!(out.contains("anchors:\n- src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000\n"), "{out}");
+    assert!(out.ends_with("\n# T\n"), "{out}");
+}
+
+#[test]
+fn document_anchors_add_a_block_to_a_file_with_no_frontmatter() {
+    let doc = "# Plain spec\n\nbody\n";
+    let a = Anchor::parse(
+        "src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    )
+    .unwrap();
+    let out = set_document_anchors(doc, &[a]).unwrap();
+    assert_eq!(
+        out,
+        "---\nanchors:\n- src/a.rs#f sha256:0000000000000000000000000000000000000000000000000000000000000000\n---\n\n# Plain spec\n\nbody\n"
+    );
+}
+
+#[test]
+fn an_empty_list_on_a_file_with_no_frontmatter_changes_nothing() {
+    let doc = "# Plain\n";
+    assert_eq!(set_document_anchors(doc, &[]).unwrap(), doc);
+}
+
+#[test]
+fn set_anchors_still_refuses_a_spec() {
+    let doc = "---\nkind: spec\ntitle: T\n---\n";
+    assert!(set_anchors(doc, &[]).is_err());
+}
+
+#[test]
 fn anchors_is_refused_as_a_field_on_create_and_update() {
     let mut i = input("friction", "Anchored");
     i.fields

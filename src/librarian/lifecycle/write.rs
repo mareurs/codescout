@@ -443,13 +443,34 @@ fn log_edits(fm: &mut Frontmatter, fields: Vec<String>, today: NaiveDate, actor:
 }
 
 /// Write the `anchors` list of `doc`, in the order given; an empty slice removes the key. This is
-/// the only writer of the key: the `doc` door and `fields` refuse it as a reserved name. The
-/// result is not re-read against a schema (the caller re-reads it with the rest of its edit);
-/// a document with no frontmatter is `NoFrontmatter`. The list the document holds is replaced
-/// whatever it holds, so a list that does not read is repaired here
+/// the only writer of the key for a box entry: the `doc` door and `fields` refuse it as a reserved
+/// name. The result is not re-read against a schema (the caller re-reads it with the rest of its
+/// edit); a document with no frontmatter is `NoFrontmatter`. The list the document holds is
+/// replaced whatever it holds, so a list that does not read is repaired here
 /// ([`read_entry_ignoring_anchors`]); any other defect of the entry refuses the write.
 pub fn set_anchors(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WriteProblem>> {
     read_entry_ignoring_anchors(doc)?;
+    write_anchors_key(doc, anchors)
+}
+
+/// [`set_anchors`] for a document that is not a box entry (a spec or a plan): the key is written
+/// with no entry check, and a document with no frontmatter gains a block that holds only
+/// `anchors:`, its body byte-identical. An empty list on a document with no frontmatter returns
+/// the text unchanged.
+pub fn set_document_anchors(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WriteProblem>> {
+    if doc.starts_with("---\n") {
+        return write_anchors_key(doc, anchors);
+    }
+    if anchors.is_empty() {
+        return Ok(doc.to_string());
+    }
+    // No frontmatter: serialize the block alone, then put the untouched document under it.
+    let block = write_anchors_key("", anchors)?;
+    Ok(format!("{block}\n{doc}"))
+}
+
+/// The one place the `anchors` key is written: replace the list, or remove the key when empty.
+fn write_anchors_key(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WriteProblem>> {
     edit_doc(doc, |fm| {
         if anchors.is_empty() {
             fm.extra.remove(KEY_ANCHORS);
