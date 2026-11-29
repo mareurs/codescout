@@ -1,3 +1,11 @@
+---
+anchors:
+- src/cli/doc.rs#through_the_door sha256:01abdf95c9bfe523b73601245eecd27d66a4e26be864a0d31c5fc2f89854b98e
+- src/cli/doc.rs#print_short_form sha256:a62af065432310b2a2a661c727e087ae76b87c0da500d60196eec437fb036e75
+- src/cli/call.rs#run_recorded sha256:12f0bd034498a7f52bb18568c156c96956edf2095e77cc48f53d6c30cde7826c
+- src/util/path_security.rs#door_shell_hazard sha256:069c2ef951505dedae161432201a6399654f8311e60c541ef860d44257f24498
+---
+
 # The short form of the common doc work: `codescout doc get|find|create|update` through the door's path
 
 Date: 2026-11-21. Status: draft, waiting for the operator's approval.
