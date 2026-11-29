@@ -3,6 +3,11 @@ id: '2a543775def8bb86'
 kind: spec
 status: active
 title: 'Entry tags: system frictions get a tag and the box core filters on tags: design'
+anchors:
+- src/cli/boxes/check.rs#tag_drift sha256:7d3c45ad879bb01c9928f0b8b830b61cd4b687b7e0dbdc144c7462d9d29cd9ac
+- src/cli/boxes/read.rs#has_tag sha256:5093c269f32eec4da903b5b2947b3e78501ea6b953b757d4156f57a1fee4e7e3
+- docs/boxes/quality/frictions/scripts/note.py#read_tags sha256:2ac93ef2fafb1a4100c18ea4e2685ecb8b1151b35d5629a5392914ab16514c54
+- docs/boxes/quality/frictions/scripts/check.py#tag_findings sha256:cb40bf26c72a35a1df36b7b60feedbd9c56d051b71d95881f27401dc51d29da4
 ---
 
 # Entry tags: design
