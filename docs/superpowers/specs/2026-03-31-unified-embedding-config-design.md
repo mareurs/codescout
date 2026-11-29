@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Unified Embedding Configuration Design
 
 **Date:** 2026-03-31
