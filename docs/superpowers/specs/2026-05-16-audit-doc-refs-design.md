@@ -1,3 +1,11 @@
+---
+anchors:
+- src/librarian/tools/audit_doc_refs/merger.rs#merge_into_tracker sha256:2d430ae3584fc423e721898e1ec037829efa7380446cf2f4e1e8e8b5be8a9d12
+- src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:41350a2bd10d7ee00e53e188518788080943c460d594c6c5703fadeebb2c7a9a
+- src/librarian/tools/audit_doc_refs/mod.rs#DEFAULT_AUDIT_GLOBS sha256:bb7588f4f4d27556a97f0810c7eaa0df9bd0a221bb5a315a5031de0852d091e7
+- src/librarian/tools/audit_doc_refs/severity.rs#DEFAULT_MEMORY_GLOBS sha256:d584cdff8eb097f7f09e8b1a0fb6f1f91e009c7cd14d3e55bb10e7d4190f2b87
+---
+
 # Audit Doc Refs — Design (2026-05-16)
 
 Spec for a new `librarian` action that audits markdown files for stale code
