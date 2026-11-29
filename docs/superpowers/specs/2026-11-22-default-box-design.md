@@ -3,6 +3,11 @@ id: '71e610dda7edf0f1'
 kind: spec
 status: draft
 title: 'The default box: the root box keeps entries in a runtime ledger: design'
+anchors:
+- src/cli/boxes/root.rs#root_form sha256:c38c666f20690c87d2f4cea009311912570e7207996401981312a51249d77ec9
+- src/cli/boxes/root.rs#candidates sha256:218d6eb893ab5e242610a12077f7c182fabf0737dcb2cc1c93f1e4d725b76988
+- src/cli/boxes/new.rs#RESERVED_KEYS sha256:426b38ec979ecff1bf7cb590efe9396479e1c0e611d279e8e640c040e7a5e91d
+- src/cli/boxes/core.rs#ROOT_HELP sha256:dcfe3dbe9d325e3d62b06ec409b67b920487a7cd9c329dab887c815cde3b61e8
 ---
 
 # The default box: design
