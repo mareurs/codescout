@@ -230,6 +230,7 @@ pub fn builtin() -> Vec<Template> {
         ),
         builtin_template("issues", include_str!("templates/issues/readme.md")),
         builtin_template("runtime", include_str!("templates/runtime/readme.md")),
+        builtin_template("scratch", include_str!("templates/scratch/readme.md")),
         builtin_template("worklog", include_str!("templates/worklog/readme.md")),
     ]
 }
@@ -1032,11 +1033,56 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_set_is_issues_at_version_2_constitution_runtime_and_worklog_at_version_1() {
+    fn the_scratch_template_is_a_singleton_session_box_with_four_kinds() {
+        let s = builtin_named("scratch");
+        assert_eq!(
+            (s.lifetime, s.singleton, s.origin),
+            (Lifetime::Scratch, true, Origin::Builtin)
+        );
+        assert_eq!(
+            s.extra["entry_kinds"],
+            serde_json::json!(["note", "todo", "question", "ruling"])
+        );
+        assert_eq!(
+            s.extra["statuses"],
+            serde_json::json!({
+                "open": "open", "done": "terminal", "dropped": "terminal", "promoted": "terminal"
+            })
+        );
+        assert_eq!(s.extra["initial_status"], "open");
+        assert_eq!(s.extra["key_style"], "dated");
+        for key in ["exit_when", "commit", "hot_cap"] {
+            assert!(!s.extra.contains_key(key), "{key}");
+        }
+        assert!(s.body.starts_with("# Scratch: session {title}"));
+    }
+
+    #[test]
+    fn box_new_lists_scratch_with_its_lifetime_and_refuses_to_make_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = crate::cli::boxes::new::list(dir.path(), false).stdout;
+        let line = text
+            .lines()
+            .find(|l| l.trim_start().starts_with("scratch"))
+            .unwrap_or_else(|| panic!("no scratch line in {text:?}"));
+        assert_eq!(line.split_whitespace().nth(1), Some("scratch"), "{line:?}");
+        let args = crate::cli::boxes::new::NewArgs {
+            key: None,
+            title: "T".into(),
+            owner: None,
+            exit_when: None,
+        };
+        let err = crate::cli::boxes::new::door_input(&builtin_named("scratch"), &args).unwrap_err();
+        assert!(err.contains("codescout box scratch add"), "{err}");
+    }
+
+    #[test]
+    fn the_builtin_set_is_issues_at_version_2_constitution_runtime_scratch_and_worklog_at_version_1(
+    ) {
         let all = builtin();
         assert_eq!(
             all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["constitution", "issues", "runtime", "worklog"]
+            ["constitution", "issues", "runtime", "scratch", "worklog"]
         );
         for t in &all {
             let want = if t.name == "issues" { 2 } else { 1 };
@@ -1067,7 +1113,14 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["constitution", "issues", "notes", "runtime", "worklog"]
+            [
+                "constitution",
+                "issues",
+                "notes",
+                "runtime",
+                "scratch",
+                "worklog"
+            ]
         );
         let w = loaded
             .templates
@@ -1259,7 +1312,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["constitution", "issues", "notes", "runtime"]
+            ["constitution", "issues", "notes", "runtime", "scratch"]
         );
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].0, "worklog/");
@@ -1282,7 +1335,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["constitution", "issues", "runtime"]
+            ["constitution", "issues", "runtime", "scratch"]
         );
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
         assert_eq!(loaded.broken[0].0, "worklog.md");
