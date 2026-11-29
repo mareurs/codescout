@@ -1,6 +1,12 @@
 ---
 id: f9d25c357574180e
 kind: spec
+anchors:
+- src/librarian/identity/key.rs#key_of sha256:70e68ab82c04796d0c4502a023c3d1214e0d7af957fc912ab38eb86b17835276
+- src/librarian/identity/grammar.rs#Reference sha256:db4fe74127fa7343713cf309ba80459efa5c45a73b0aac9e439d006e1ea68a58
+- src/librarian/identity/grammar.rs#extract sha256:328da5b51959de076a39fd41b355a75e70924b0661afd4b087c27550bc641ebc
+- src/librarian/identity/repo_name.rs#is_canonical_name sha256:fd929eb936e370fae162103229a7eb11f886534e15f91e201ce2b4c334297e1a
+- src/librarian/identity/key_space.rs#KeySpace sha256:8952a59d730cf15767bfcb8f7dc29d8f21686ee0a9f451e445757d8ca31fa7cb
 ---
 # Artifact identity and storage: committed files are the only store (design)
 
