@@ -328,7 +328,7 @@ fn documents_block_text(path: &str, docs: &[(&str, &str, String)]) -> (String, u
     (text, 1)
 }
 
-/// The most bytes one `stale-anchors` block may take, its leading newline included.
+/// A block is shorter than this many bytes, its leading newline included.
 // cap-class: NOT_A_CAP — bounds the one-line stale-anchors hint block; the tool result it follows reaches the caller whole
 pub(crate) const STALE_BLOCK_MAX: usize = 400;
 
@@ -401,9 +401,15 @@ fn cut_to(s: &str, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
+/// Item text is document text: `-->` would close the comment early and a line break would split
+/// the block, so both are written out.
+fn inline_text(s: &str) -> String {
+    s.replace("-->", "-- >").replace(['\r', '\n'], " ")
+}
+
 /// The one line of a `stale-anchors` block. The document is named once, in the repair command. A
 /// changed target is repaired by `--reaffirm`; a gone target cannot be re-hashed, so its line
-/// names `--anchor`. The list keeps as many items as fit within [`STALE_BLOCK_MAX`] and counts the
+/// names `--anchor`. The list keeps as many items as fit under [`STALE_BLOCK_MAX`] and counts the
 /// rest as `+k more`; when not even the first item fits whole, it is cut so that the first target
 /// is still named.
 fn stale_block_text(drift: &DocDrift) -> String {
@@ -413,10 +419,12 @@ fn stale_block_text(drift: &DocDrift) -> String {
         .reasons
         .iter()
         .filter_map(|r| match r {
-            Reason::AnchorChanged { target } => Some(format!("{target} changed")),
-            Reason::AnchorGone { target, why } => {
-                Some(format!("{target} gone ({})", cut_to(why, STALE_WHY_MAX)))
-            }
+            Reason::AnchorChanged { target } => Some(format!("{} changed", inline_text(target))),
+            Reason::AnchorGone { target, why } => Some(format!(
+                "{} gone ({})",
+                inline_text(target),
+                cut_to(&inline_text(why), STALE_WHY_MAX)
+            )),
             _ => None,
         })
         .collect();
@@ -444,7 +452,7 @@ fn stale_block_text(drift: &DocDrift) -> String {
             list.push_str(&format!("; +{} more", items.len() - shown));
         }
         let text = compose(&list);
-        if text.len() <= STALE_BLOCK_MAX {
+        if text.len() < STALE_BLOCK_MAX {
             return text;
         }
     }
@@ -454,7 +462,7 @@ fn stale_block_text(drift: &DocDrift) -> String {
     } else {
         String::new()
     };
-    let room = STALE_BLOCK_MAX
+    let room = (STALE_BLOCK_MAX - 1)
         .saturating_sub(compose("").len())
         .saturating_sub(rest.len());
     if room >= 24 {
@@ -1520,6 +1528,59 @@ mod tests {
             "{} bytes: {text}",
             text.len()
         );
+    }
+
+    /// The spec says a block is under 400 bytes, so 400 itself is too long.
+    #[test]
+    fn no_block_reaches_400_bytes_whatever_the_target_length() {
+        let v = json!({});
+        for len in 10..=360 {
+            let target = format!("src/{}.rs#f", "x".repeat(len));
+            for d in [
+                drift(1, vec![changed(&target)]),
+                drift(
+                    3,
+                    vec![gone(&target, "no such symbol"), changed("src/b.rs#g")],
+                ),
+            ] {
+                let text = stale_text(emit_stale_anchors(
+                    &stale_ctx(&v, &d),
+                    &mut GuideLedger::default(),
+                ));
+                assert!(
+                    text.len() < STALE_BLOCK_MAX,
+                    "{} bytes at target length {len}: {text}",
+                    text.len()
+                );
+            }
+        }
+    }
+
+    /// A target or a reason is document text. `-->` in it would close the comment early and a
+    /// line break would split the block, so each is written out of the block.
+    #[test]
+    fn a_comment_close_or_a_line_break_in_a_target_or_a_why_cannot_end_the_block_early() {
+        let v = json!({});
+        let d = drift(
+            3,
+            vec![
+                changed("docs/a.md#Why --> because"),
+                gone("src/a.rs#g", "was here --> now\ngone\r\nfor good"),
+            ],
+        );
+        let text = stale_text(emit_stale_anchors(
+            &stale_ctx(&v, &d),
+            &mut GuideLedger::default(),
+        ));
+        assert_eq!(
+            text.matches("-->").count(),
+            1,
+            "only the closing mark: {text}"
+        );
+        assert!(text.trim_end().ends_with("-->"), "{text}");
+        assert!(!text[1..].contains('\n'), "one line: {text:?}");
+        assert!(!text.contains('\r'), "{text:?}");
+        assert!(text.contains("Why"), "the target is still named: {text}");
     }
 
     #[test]

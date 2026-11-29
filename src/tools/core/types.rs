@@ -535,7 +535,7 @@ pub(crate) fn boxes_root_of(project_root: &std::path::Path) -> std::path::PathBu
 /// The file a call's `path` names, in the form box anchors use: relative to `root`, forward
 /// slashes. `None` for a buffer ref (`@…`), a directory spelled with a trailing `/`, a path that
 /// stays absolute once `root` is stripped (outside the project), and a path with a `..` segment.
-/// A leading `./` is dropped. A directory spelled without the slash passes and matches nothing.
+/// A leading `./` is dropped, and so is an empty or `.` segment anywhere in the path. A directory spelled without the slash passes and matches nothing.
 pub(crate) fn anchored_rel_path(path: &str, root: &std::path::Path) -> Option<String> {
     if path.starts_with('@') {
         return None;
@@ -557,7 +557,14 @@ pub(crate) fn anchored_rel_path(path: &str, root: &std::path::Path) -> Option<St
     {
         return None;
     }
-    Some(rel.to_string())
+    // One file, one spelling: the ledger key and the anchor index see the same path whether the
+    // caller wrote `specs//s.md` or `specs/./s.md`.
+    Some(
+        rel.split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
 }
 
 /// Nest the parameter-alias advisory under `corrections.param_aliases` in `obj`,
@@ -1920,11 +1927,15 @@ pub trait Tool: Send + Sync {
             };
         // The drift of the spec or plan this call names, from the same path and root as the
         // lookup above and under the same rules: after a successful call, before the ledger
-        // lock, on the blocking pool, and never a failure of the call. A path that is no live
-        // document in scope gives `None` from `doc_drift` for the cost of one string test.
+        // lock, on the blocking pool, and never a failure of the call. Only a path in scope of the
+        // anchor grammar (a spec or plan) pays for the lookup: one string test decides it here, so
+        // a call that names a code file spawns nothing for either document lookup.
+        let doc_in_scope = anchored_path
+            .as_deref()
+            .is_some_and(crate::librarian::lifecycle::anchor::document::in_scope);
         let doc_drift: Option<crate::librarian::lifecycle::anchor::drift::DocDrift> =
             match (anchored_path.as_ref(), anchor_root.as_ref()) {
-                (Some(rel), Some(root)) => {
+                (Some(rel), Some(root)) if doc_in_scope => {
                     let (root, rel) = (root.clone(), rel.clone());
                     tokio::task::spawn_blocking(move || {
                         crate::librarian::lifecycle::anchor::drift::doc_drift(&root, &rel)
@@ -1942,7 +1953,7 @@ pub trait Tool: Send + Sync {
         // ledger lock, on the blocking pool, never a failure of the call). A read, a held write
         // and any other path give `None`.
         let doc_unanchored: Option<String> = match (anchored_path.as_ref(), anchor_root.as_ref()) {
-            (Some(rel), Some(root)) if is_write_call && !is_held_write(&val) => {
+            (Some(rel), Some(root)) if doc_in_scope && is_write_call && !is_held_write(&val) => {
                 let (root, rel) = (root.clone(), rel.clone());
                 tokio::task::spawn_blocking(move || {
                     crate::librarian::lifecycle::anchor::document::lacks_anchors(&root, &rel)

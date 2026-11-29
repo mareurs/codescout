@@ -39,8 +39,16 @@ pub fn doc_drift(root: &Path, rel_path: &str) -> Option<DocDrift> {
     if !doc.live || doc.anchors.is_empty() {
         return None;
     }
+    // A target held twice is one anchor: it is judged, counted and keyed once.
+    let mut seen = std::collections::HashSet::new();
+    let anchors: Vec<_> = doc
+        .anchors
+        .iter()
+        .filter(|a| seen.insert(a.target.to_string()))
+        .cloned()
+        .collect();
     let hasher = WorktreeHasher::new(root);
-    let reasons = anchor_list_reasons(&doc.anchors, &|t| hasher.hash(t));
+    let reasons = anchor_list_reasons(&anchors, &|t| hasher.hash(t));
     if reasons.is_empty() {
         return None;
     }
@@ -52,8 +60,7 @@ pub fn doc_drift(root: &Path, rel_path: &str) -> Option<DocDrift> {
                 Reason::AnchorGone { target, .. } => ("gone", target),
                 _ => ("other", &String::new()),
             };
-            let stored = doc
-                .anchors
+            let stored = anchors
                 .iter()
                 .find(|a| a.target.to_string() == *target)
                 .map_or("", |a| a.hash.as_str());
@@ -64,7 +71,7 @@ pub fn doc_drift(root: &Path, rel_path: &str) -> Option<DocDrift> {
     let state = hash_text(&lines.join("\n"))[..16].to_string();
     Some(DocDrift {
         doc: rel_path.to_string(),
-        total: doc.anchors.len(),
+        total: anchors.len(),
         reasons,
         state,
     })
@@ -137,6 +144,29 @@ mod tests {
             vec![Reason::AnchorChanged {
                 target: "src/a.rs#f".into()
             }]
+        );
+    }
+
+    #[test]
+    fn a_target_held_twice_is_judged_and_counted_once() {
+        let dir = repo(
+            SPEC,
+            "draft",
+            &[
+                item("src/a.rs#f", Some(A_RS)),
+                item("src/a.rs#f", Some(A_RS)),
+                item("src/a.rs#g", Some(A_RS)),
+            ],
+        );
+        write(dir.path(), "src/a.rs", &A_RS.replace("{ 1 }", "{ 100 }"));
+        let d = doc_drift(dir.path(), SPEC).unwrap();
+        assert_eq!(d.total, 2, "two distinct anchors");
+        assert_eq!(
+            d.reasons,
+            vec![Reason::AnchorChanged {
+                target: "src/a.rs#f".into()
+            }],
+            "one reason for the one changed target"
         );
     }
 

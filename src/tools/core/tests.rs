@@ -4590,6 +4590,33 @@ fn the_anchored_path_rule_normalises_or_skips() {
     }
 }
 
+/// One file has one spelling, so the ledger key and the anchor index see one path: an empty or
+/// `.` segment (`specs//s.md`, `src/./a.rs`) is dropped, as a leading `./` is.
+#[test]
+fn anchored_rel_path_collapses_empty_and_dot_segments() {
+    use crate::tools::core::types::anchored_rel_path;
+    let root = std::path::Path::new("/r/p");
+    for (given, want) in [
+        (
+            "docs/superpowers/specs//s.md",
+            "docs/superpowers/specs/s.md",
+        ),
+        (
+            "docs//superpowers///specs/s.md",
+            "docs/superpowers/specs/s.md",
+        ),
+        ("src/./a.rs", "src/a.rs"),
+        ("/r/p/src//a.rs", "src/a.rs"),
+        ("./src//./a.rs", "src/a.rs"),
+    ] {
+        assert_eq!(
+            anchored_rel_path(given, root).as_deref(),
+            Some(want),
+            "{given:?}"
+        );
+    }
+}
+
 // ---- stale-anchors: a call that names a drifted spec or plan ----
 
 const DRIFT_SPEC: &str = "docs/superpowers/specs/s.md";
@@ -4672,6 +4699,25 @@ async fn a_read_of_a_fresh_spec_has_no_line() {
         .await
         .unwrap();
     assert!(!text.contains("anchors changed since written"), "{text}");
+}
+
+#[tokio::test]
+async fn a_read_of_a_drifted_spec_that_a_box_entry_anchors_carries_both_blocks() {
+    let (_tmp, root, ctx) = drift_project(true, false).await;
+    write_anchored_box(&root, &[("e1", DRIFT_SPEC)]);
+    // The box helper rewrites `src/a.rs`; put the drifted body back, so f is changed, not gone.
+    std::fs::write(root.join("src/a.rs"), "fn f() { 2 }\n").unwrap();
+    let text = path_call(&PathTool::new(0), &ctx, DRIFT_SPEC)
+        .await
+        .unwrap();
+    let box_at = text.find(&format!("box entries anchored at {DRIFT_SPEC}"));
+    let stale_at = text.find(DRIFT_LINE);
+    assert!(box_at.is_some(), "the entry block: {text}");
+    assert!(stale_at.is_some(), "the stale-anchors block: {text}");
+    assert!(
+        box_at < stale_at,
+        "the entry block comes first (registry order): {text}"
+    );
 }
 
 #[tokio::test]
