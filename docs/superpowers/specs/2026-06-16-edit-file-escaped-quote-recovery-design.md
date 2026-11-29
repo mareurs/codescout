@@ -1,3 +1,10 @@
+---
+anchors:
+- src/tools/edit_repair.rs#decode_literal_escapes_incl_quotes sha256:dad04622e2a2d50a0d9d69149f829e8c5137abeda1beac64cb60c1fdd6dfcead
+- src/tools/edit_repair.rs#decode_literal_escapes_inner sha256:7aac3fb96d5e21ff092d73c074d044f1bb0c1e12070ac6fee63c55e4729b0886
+- src/tools/edit_file/mod.rs#perform_edit sha256:63f0c71e81a58033bcf67ed1e0f333d3ba879506cfac71ad78bed6e6239c7f3a
+---
+
 # Escaped-quote recovery tier for `edit_file`
 
 **Date:** 2026-06-16
