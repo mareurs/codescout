@@ -3,6 +3,12 @@ id: afc72d5722d1d601
 kind: spec
 status: active
 title: 'Tracker lifecycle tools, part 1: entry and collection create, entry update and the collection table on the id-addressed doc tools (design)'
+anchors:
+- src/librarian/tools/create_lifecycle.rs#entry_mode sha256:11d38aa4b4d2295c3e23623f02926d1966526e9c56ff8eaa2f4c966557c2c209
+- src/librarian/tools/create_lifecycle.rs#check_key sha256:fbe17a5f02a0a1c40ab6a689998428bc228729fab23ca4e206395136a21bd433
+- src/librarian/tools/lifecycle_update.rs#entry_update sha256:6427d8cc67bcb0749a27e5add41e9b02142b3132b846b4fb05d5d6f17713eefe
+- src/librarian/tools/get_table.rs#readme_table sha256:8c0fca27bfd35c835d326d8780acb95d71b822d48af24e35baa2e055cbdf3f36
+- src/librarian/lifecycle/collection.rs#load_collection sha256:3507fc07b50838c152e63a26f3d93a43cc424d623e6fc392aa696da98fc804a9
 ---
 
 # Tracker lifecycle tools, part 1: entry and collection create, entry update and the collection table on the id-addressed `doc` tools (design)
