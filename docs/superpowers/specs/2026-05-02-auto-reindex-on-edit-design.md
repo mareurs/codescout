@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Auto-Reindex on Edit — Design Spec
 
 **Date:** 2026-05-02
