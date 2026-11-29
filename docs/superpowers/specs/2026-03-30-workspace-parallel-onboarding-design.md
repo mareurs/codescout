@@ -1,3 +1,10 @@
+---
+anchors:
+- src/prompts/builders.rs#build_per_project_prompt sha256:7bfde8842f9f9af6c5accf424e6ea4a67d036ed2e65dabb4c84a1d690bd48a98
+- src/prompts/builders.rs#build_synthesis_prompt sha256:b633b75cab0948471091fd593380c36471d78d47309e0f2bb88bc1fcdebd6f64
+- src/prompts/builders.rs#build_workspace_instructions sha256:989a5e5387648cdd6fc68a6980bb00eb920f53f165374b2299bb5b95cef058e6
+---
+
 # Workspace Parallel Onboarding
 
 **Date:** 2026-03-30
