@@ -8,6 +8,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::librarian::read_door::{self as door, ReadError};
+
 use super::hashes;
 use super::layout::{FILES_DIR, HIDDEN_DIR};
 use super::schema::{CollectionSchema, FileContract};
@@ -32,9 +34,13 @@ pub fn hash_file_rel(collection_dir: &str, entry_key: &str) -> String {
 /// The text of the hash file `rel`, empty when there is none. A file that cannot be read, or does
 /// not parse, is an error naming why: a line written over it would drop the hashes it holds.
 pub fn read_hash_file(root: &Path, rel: &str) -> Result<String, String> {
-    let text = match std::fs::read_to_string(root.join(rel)) {
+    // Through the read door: a hash file that links out of the repository is refused (fail
+    // closed, the same reason as any unreadable one), never read.
+    let text = match door::for_project(root).text(&root.join(rel)) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(String::new())
+        }
         Err(e) => return Err(format!("cannot read {rel}: {e}")),
     };
     hashes::parse(&text).map_err(|why| format!("{rel} is not a list of hashes ({why})"))?;
@@ -71,9 +77,20 @@ pub fn evaluate(
 ) -> Verdict {
     let dir = collection_dir.trim_matches('/');
     let key = entry_key.unwrap_or("<new>");
-    let held = |top: &str, name: &str| -> Option<Vec<u8>> {
-        entry_key?;
-        std::fs::read(root.join(at(dir, &format!("{top}/{key}/{name}")))).ok()
+    // A held file is read through the read door. A door refusal (a link out of the repository, a
+    // deny-listed path) fails closed: it is `Err`, a problem naming the path and the reason, and
+    // the file is never validated or hashed; it does not read as absent. Any other failure to
+    // read (missing, not a file we can open) is `Ok(None)`: absent, as before.
+    let door = door::for_project(root);
+    let held = |top: &str, name: &str| -> Result<Option<Vec<u8>>, String> {
+        if entry_key.is_none() {
+            return Ok(None);
+        }
+        match door.bytes(&root.join(at(dir, &format!("{top}/{key}/{name}")))) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e @ ReadError::Refused(_)) => Err(e.to_string()),
+            Err(ReadError::Io(_)) => Ok(None),
+        }
     };
     let mut v = Verdict::default();
     let is_hidden = |name: &str| contract.hidden.iter().any(|h| h == name);
@@ -84,9 +101,9 @@ pub fn evaluate(
             FILES_DIR
         }
     };
-    let content = |name: &str| -> Option<Vec<u8>> {
+    let content = |name: &str| -> Result<Option<Vec<u8>>, String> {
         match planned.iter().find(|p| p.name == name) {
-            Some(p) => Some(p.bytes.clone()),
+            Some(p) => Ok(Some(p.bytes.clone())),
             None => held(top_of(name), name),
         }
     };
@@ -129,13 +146,16 @@ pub fn evaluate(
     let mut present: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     for name in &contract.required {
         match content(name) {
-            Some(bytes) => {
+            Ok(Some(bytes)) => {
                 present.insert(name, bytes);
             }
+            Err(why) => v
+                .problems
+                .push(format!("{}: cannot be read: {why}", path_of(name))),
             // Reported above as a committed copy, not as a file this clone lacks.
-            None if is_hidden(name) && committed_copy(name) => {}
-            None if is_hidden(name) => v.absent_hidden.push(format!("{key}/{name}")),
-            None => v.problems.push(format!(
+            Ok(None) if is_hidden(name) && committed_copy(name) => {}
+            Ok(None) if is_hidden(name) => v.absent_hidden.push(format!("{key}/{name}")),
+            Ok(None) => v.problems.push(format!(
                 "{}: required by the readme and not there; {}",
                 path_of(name),
                 attach_remedy(box_key, entry_key, name, false)
@@ -332,11 +352,22 @@ fn schema_problems(
     v: &mut Verdict,
 ) {
     let schema_path = at(dir, schema_rel);
-    let Ok(text) = std::fs::read_to_string(root.join(&schema_path)) else {
-        v.problems.push(format!(
-            "{schema_path}: the schema of {file_path} is not there or cannot be read"
-        ));
-        return;
+    // Through the read door; a refusal (a link out of the repository) fails closed with the same
+    // problem as an unreadable file, naming the reason, and the schema is never applied.
+    let text = match door::for_project(root).text(&root.join(&schema_path)) {
+        Ok(text) => text,
+        Err(ReadError::Refused(e)) => {
+            v.problems.push(format!(
+                "{schema_path}: the schema of {file_path} cannot be read: {e:#}"
+            ));
+            return;
+        }
+        Err(ReadError::Io(_)) => {
+            v.problems.push(format!(
+                "{schema_path}: the schema of {file_path} is not there or cannot be read"
+            ));
+            return;
+        }
     };
     let Ok(schema) = serde_json::from_str::<Value>(&text) else {
         v.problems
@@ -841,5 +872,70 @@ mod tests {
         assert_eq!(v.problems.len(), 1, "{v:?}");
         assert!(v.problems[0].contains("hidden.sha256"), "{v:?}");
         assert!(!v.problems[0].contains("no line"), "{v:?}");
+    }
+
+    /// A file at `rel` below the collection folder that is a symlink to a file in another tempdir.
+    #[cfg(unix)]
+    fn link_out(root: &Path, rel: &str, outside_text: &str) -> tempfile::TempDir {
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("outside.txt");
+        std::fs::write(&target, outside_text).unwrap();
+        let p = root.join(DIR).join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, p).unwrap();
+        outside
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_required_file_that_links_outside_the_repository_is_refused_not_read() {
+        let (d, c) = schema_case("[]");
+        std::fs::remove_file(d.path().join(DIR).join("files/k/expected.json")).unwrap();
+        // The outside bytes satisfy the schema: reading through the link would pass.
+        let _outside = link_out(d.path(), "files/k/expected.json", r#"[{"name":"a"}]"#);
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems.len(), 1, "{v:?}");
+        assert!(
+            v.problems[0].starts_with(&format!("{DIR}/files/k/expected.json: cannot be read")),
+            "{v:?}"
+        );
+        assert!(v.problems[0].contains("refusing to read"), "{v:?}");
+        assert!(!v.problems[0].contains("required by the readme"), "{v:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hash_file_that_links_outside_the_repository_is_refused_not_read() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), ".hidden/k/h.json", "x");
+        let line = format!("{}  h.json\n", hashes::sha256_hex(b"x"));
+        let _outside = link_out(d.path(), "files/k/hidden.sha256", &line);
+        let c = contract(&["h.json"], &["h.json"], &[]);
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems.len(), 1, "{v:?}");
+        assert!(v.problems[0].contains("cannot read"), "{v:?}");
+        assert!(v.problems[0].contains("hidden.sha256"), "{v:?}");
+        assert!(read_hash_file(d.path(), &hash_file_rel(DIR, "k")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_schema_file_that_links_outside_the_repository_is_refused_not_read() {
+        let (d, c) = schema_case("[]");
+        std::fs::remove_file(d.path().join(DIR).join("scripts/expected.schema.json")).unwrap();
+        let _outside = link_out(
+            d.path(),
+            "scripts/expected.schema.json",
+            r#"{"type":"object"}"#,
+        );
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems.len(), 1, "{v:?}");
+        assert!(
+            v.problems[0].starts_with(&format!("{DIR}/scripts/expected.schema.json:")),
+            "{v:?}"
+        );
+        assert!(v.problems[0].contains("refusing to read"), "{v:?}");
+        // Read through the link, `[]` would break the outside schema (`object`).
+        assert!(!v.problems[0].contains("breaks the schema"), "{v:?}");
     }
 }
