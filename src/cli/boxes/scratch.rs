@@ -146,14 +146,15 @@ async fn run_in(
     {
         return usage(json);
     }
-    // A flag in the place of the verb, or no word at all: the verb is `list`.
-    let (verb, rest) = match words.split_first() {
-        Some((verb, rest)) if !verb.starts_with('-') => (verb.as_str(), rest),
-        _ => ("list", words),
-    };
-    let (other, rest) = match take_session(rest) {
+    // `--session` is taken out first, wherever it stands; then a flag in the place of the verb, or
+    // no word at all, makes the verb `list`.
+    let (other, words) = match take_session(words) {
         Ok(taken) => taken,
         Err(why) => return not_done(json, &why),
+    };
+    let (verb, rest) = match words.split_first() {
+        Some((verb, rest)) if !verb.starts_with('-') => (verb.as_str(), rest),
+        _ => ("list", &words[..]),
     };
     if verb == "add" && other.is_some() {
         return not_done(
@@ -186,11 +187,11 @@ async fn run_in(
         return scratch.missing(verb == "list");
     }
     let done = match verb {
-        "add" => scratch.add(&rest, stdin),
-        "list" => read::list_in(&dir, SCRATCH, &rest, json, false),
-        "show" => read::show(&dir, SCRATCH, &rest, json),
-        "close" => scratch.close(&rest, stdin),
-        "promote" => scratch.promote(&rest, place).await,
+        "add" => scratch.add(rest, stdin),
+        "list" => read::list_in(&dir, SCRATCH, rest, json, false),
+        "show" => read::show_named(&dir, SCRATCH, &scratch.named(), rest, json),
+        "close" => scratch.close(rest, stdin),
+        "promote" => scratch.promote(rest, place).await,
         _ => scratch.end(),
     };
     done.unwrap_or_else(|e| not_done(json, &one_line(&e)))
@@ -286,6 +287,16 @@ fn text_of(args: &[String], i: usize, field: &str, stdin: &mut dyn Read) -> Resu
 }
 
 impl Scratch<'_> {
+    /// The box as a command names it after `codescout box `: `scratch`, and `--session <id>` when it is
+    /// another session's, so every next step a verb prints acts on the box the call ran on.
+    fn named(&self) -> String {
+        if self.own {
+            SCRATCH.to_string()
+        } else {
+            format!("{SCRATCH} --session {}", self.id)
+        }
+    }
+
     fn readme(&self) -> PathBuf {
         self.dir.join(COLLECTION_DIR).join("readme.md")
     }
@@ -508,7 +519,7 @@ impl Scratch<'_> {
     /// The entry `wanted` names, with its file and the text of the file.
     fn entry(&self, loaded: &LoadedCollection, wanted: &str) -> Result<Found, String> {
         let all = rows(loaded);
-        let row = resolve(&all, wanted, SCRATCH)?;
+        let row = resolve(&all, wanted, &self.named())?;
         let path = self.dir.join(&row.node.rel_path);
         let text = std::fs::read_to_string(&path)
             .map_err(|e| format!("cannot read {}: {e}; check the file", path.display()))?;
@@ -566,14 +577,20 @@ impl Scratch<'_> {
         let (Some(wanted), Some(status)) = (words.first(), words.get(1)) else {
             return Ok(not_done(
                 self.json,
-                "close needs an entry and a status; codescout box scratch close <entry> done|dropped",
+                &format!(
+                    "close needs an entry and a status; codescout box {} close <entry> done|dropped",
+                    self.named()
+                ),
             ));
         };
         let loaded = self.load()?;
         if *status == PROMOTED {
             return Ok(not_done(
                 self.json,
-                "`promoted` is set by promote; run codescout box scratch promote <entry> --to <box>/<collection>",
+                &format!(
+                    "`promoted` is set by promote; run codescout box {} promote <entry> --to <box>/<collection>",
+                    self.named()
+                ),
             ));
         }
         if loaded.schema().statuses.get(*status) != Some(&StatusClass::Terminal) {
@@ -655,7 +672,10 @@ impl Scratch<'_> {
         let (Some(wanted), Some(to)) = (wanted, to) else {
             return Ok(not_done(
                 self.json,
-                "promote needs an entry and a target; codescout box scratch promote <entry> --to <box>/<collection>",
+                &format!(
+                    "promote needs an entry and a target; codescout box {} promote <entry> --to <box>/<collection>",
+                    self.named()
+                ),
             ));
         };
         let loaded = self.load()?;
@@ -739,8 +759,10 @@ impl Scratch<'_> {
             Err(why) => {
                 out.code = 1;
                 let line = format!(
-                    "the target entry {target_key} is filed, and the scratch entry {} is not marked promoted ({why}); close it by hand: codescout box scratch close {} dropped",
-                    found.key, found.key
+                    "the target entry {target_key} is filed, and the scratch entry {} is not marked promoted ({why}); close it by hand: codescout box {} close {} dropped",
+                    found.key,
+                    self.named(),
+                    found.key
                 );
                 if self.json {
                     out.stdout = with_keys(&out.stdout, &[("scratch_not_marked", json!(line))]);
@@ -771,9 +793,10 @@ impl Scratch<'_> {
             return Ok(not_done(
                 self.json,
                 &format!(
-                    "{} open: {}; close or promote each: codescout box scratch close <entry> done|dropped",
+                    "{} open: {}; close or promote each: codescout box {} close <entry> done|dropped",
                     if open.len() == 1 { "1 entry is".to_string() } else { format!("{} entries are", open.len()) },
-                    open.join(", ")
+                    open.join(", "),
+                    self.named()
                 ),
             ));
         }
@@ -1515,6 +1538,110 @@ mod tests {
             .await;
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(t.loaded("s-0").node().entries.len(), 1);
+    }
+
+    // mutation: pick the verb before `--session` is taken out of the words (the verb becomes `list`).
+    #[tokio::test]
+    async fn a_session_flag_before_the_verb_runs_that_verb() {
+        let t = T::new();
+        let key = t.add("s-0", "Left open").await;
+        let listed = t
+            .call(&session("s-1"), &["--session", "s-0", "list"], "")
+            .await;
+        assert_eq!(listed.code, 0, "{listed:?}");
+        assert!(listed.stdout.contains("Left open"), "{listed:?}");
+        assert!(!listed.stdout.contains("note: "), "{listed:?}");
+        let closed = t
+            .call(
+                &session("s-1"),
+                &["--session=s-0", "close", &key, "done"],
+                "",
+            )
+            .await;
+        assert_eq!(closed.stdout, format!("{key} done\n"), "{closed:?}");
+        assert_eq!(closed.code, 0, "{closed:?}");
+        assert_eq!(status_of(&t, "s-0", &key), "done");
+    }
+
+    /// The words after `codescout box scratch` of the command `hint` names, run as `caller`; a
+    /// placeholder `<entry>` is `entry` and `done|dropped` is `done`.
+    async fn run_hint(t: &T, caller: &str, hint: &str, entry: &str) -> Outcome {
+        let rest = hint
+            .split_once("codescout box scratch ")
+            .unwrap_or_else(|| panic!("no scratch command in {hint:?}"))
+            .1;
+        let words: Vec<String> = rest
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c| c == '`' || c == '(' || c == ')'))
+            .map(|w| match w {
+                "<entry>" => entry.to_string(),
+                "done|dropped" => "done".to_string(),
+                w => w.to_string(),
+            })
+            .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        t.call(&session(caller), &words, "").await
+    }
+
+    // mutation: print a next step of another session's box without `--session <id>` (it would act on
+    // the caller's own box), or let the root view's hint run as `list` with a note.
+    #[tokio::test]
+    async fn every_next_step_printed_for_another_sessions_box_runs_unchanged() {
+        let t = T::new();
+        t.add("s-1", "The callers own entry").await;
+        let key = t.add("s-0", "Left by s-0").await;
+        // The root view's line of the box.
+        let line = scratch_text(&[ScratchLine {
+            session: "s-0".into(),
+            open: 1,
+            action: ScratchAction::Listed { expires: today() },
+        }]);
+        let hint = line
+            .split_once('(')
+            .unwrap()
+            .1
+            .trim_end()
+            .trim_end_matches(')');
+        let out = run_hint(&t, "s-1", hint, &key).await;
+        assert_eq!(out.code, 0, "{hint}: {out:?}");
+        assert!(out.stdout.contains("Left by s-0"), "{hint}: {out:?}");
+        assert!(!out.stdout.contains("note: "), "{hint}: {out:?}");
+        // The refusal of `show` with no match points at `list --all` of the same box.
+        let missed = t
+            .call(
+                &session("s-1"),
+                &["--session", "s-0", "show", "nomatch"],
+                "",
+            )
+            .await;
+        assert_eq!(missed.code, 2, "{missed:?}");
+        let out = run_hint(&t, "s-1", &missed.stdout, &key).await;
+        assert_eq!(out.code, 0, "{missed:?}: {out:?}");
+        assert!(out.stdout.contains("Left by s-0"), "{missed:?}: {out:?}");
+        assert!(
+            !out.stdout.contains("The callers own"),
+            "{missed:?}: {out:?}"
+        );
+        // The refusal of `close` with no match, the same.
+        let missed = t
+            .call(
+                &session("s-1"),
+                &["--session", "s-0", "close", "nomatch", "done"],
+                "",
+            )
+            .await;
+        assert_eq!(missed.code, 2, "{missed:?}");
+        let out = run_hint(&t, "s-1", &missed.stdout, &key).await;
+        assert!(out.stdout.contains("Left by s-0"), "{missed:?}: {out:?}");
+        // The refusal of `end` names the close of the open entry in the same box.
+        let refused = t
+            .call(&session("s-1"), &["end", "--session", "s-0"], "")
+            .await;
+        assert_eq!(refused.code, 2, "{refused:?}");
+        let out = run_hint(&t, "s-1", &refused.stdout, &key).await;
+        assert_eq!(out.code, 0, "{refused:?}: {out:?}");
+        assert_eq!(status_of(&t, "s-0", &key), "done", "{refused:?}");
+        assert_eq!(t.loaded("s-1").node().entries[0].meta.status, "open");
     }
 
     #[tokio::test]

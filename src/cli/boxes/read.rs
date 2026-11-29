@@ -643,18 +643,37 @@ pub(super) fn list_in(
 }
 /// `show`: the entry of the box `key` that `args` names.
 pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    show_in(root, key, args, json, false)
+    show_in(root, key, key, args, json, false)
+}
+
+/// [`show`] whose refusals name the box as `named` (a scratch box of another session is
+/// `scratch --session <id>`).
+pub(super) fn show_named(
+    root: &Path,
+    key: &str,
+    named: &str,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    show_in(root, key, named, args, json, false)
 }
 
 /// The keyless `show`: [`show`] on the root ledger, and a name the ledger does not hold is looked
 /// for in the other collections ([`other_collections_holding`]).
 pub fn show_keyless(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    show_in(root, key, args, json, true)
+    show_in(root, key, key, args, json, true)
 }
 
-/// `show` of the box `key`; `widen` lets a miss of the root ledger be answered by the one
-/// collection that holds the name.
-fn show_in(root: &Path, key: &str, args: &[String], json: bool, widen: bool) -> Result<Outcome> {
+/// `show` of the box `key`, which its refusals name `named`; `widen` lets a miss of the root ledger
+/// be answered by the one collection that holds the name.
+fn show_in(
+    root: &Path,
+    key: &str,
+    named: &str,
+    args: &[String],
+    json: bool,
+    widen: bool,
+) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let (opts, notes) = match show_args(&args) {
         Ok(parsed) => parsed,
@@ -667,7 +686,7 @@ fn show_in(root: &Path, key: &str, args: &[String], json: bool, widen: bool) -> 
     if let Some(file) = unread_named(&loaded.unread, &opts.entry, true) {
         return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
     }
-    let row = match resolve(&all, &opts.entry, key) {
+    let row = match resolve(&all, &opts.entry, named) {
         Ok(row) => row,
         Err(why) => {
             // A fragment that fits no entry at all but fits an unread file is that file's. A tie
