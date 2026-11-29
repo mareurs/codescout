@@ -1,3 +1,8 @@
+---
+anchors:
+- '.codescout/box/templates/sprint/scripts/sweep.py#sweep_lines sha256:29be4493e7b686352814e53dae3bb000f162e7336a7b3ee86770d5509ee1e533'
+---
+
 # The `sprint` box: a log for one plan's implementation
 
 Status: draft, awaiting approval. Size: a small change (one template, one verb, one convention).
