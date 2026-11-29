@@ -6,6 +6,13 @@ topic: librarian-mcp
 time_scope: 2026-04-20
 owners: [marius]
 tags: [librarian-mcp, progressive-discoverability, artifact-get]
+anchors:
+- src/librarian/preview/mod.rs#extract sha256:c54f7c024085704f46a99d57d19171e7e7886b63dc1f40c083b903aede8316d6
+- src/librarian/preview/plan.rs#extract sha256:d92488d7db06fe017cca77c5edec834cb8897f431f1d56e86172ed73c7c3a733
+- src/librarian/preview/memory.rs#extract sha256:036909fd5f4df7b6964cb7b8522a93b59d134a48a4ca998c449ea257ff3b1162
+- src/librarian/preview/summary.rs#extract sha256:3ec4cd4d79d86dc640f02d98a748bcdcb0557b6247108decbc936ce1b90f48f0
+- src/librarian/tools/get.rs#apply_soft_cap sha256:6cc1ad35af251aa05b86ae38350d5ec41818edf09a312b65f360abbabc72342f
+- src/librarian/tools/get.rs#SOFT_CAP_LINES sha256:c75f327a00c01e5561567ab465da10b80932cd3867351cceef241a433105d8bc
 ---
 
 # artifact_get — Kind-Aware Previews + Progressive Body Access
