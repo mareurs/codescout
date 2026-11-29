@@ -13,6 +13,12 @@ tags:
 - call_content
 - architecture
 topic: path-display-and-output-fidelity
+anchors:
+- src/tools/core/path_strip.rs#strip_paths_in_value sha256:6acf4788c4a7f8ad1654aeaba17da1e94ac675634a59ae3489c1d1adb3d87d4e
+- src/tools/core/path_strip.rs#PATH_KEYS sha256:d80c65e8fce00b3db82ec4f4860cc46859b464101b504b5ad55d316b32fd1cf8
+- src/tools/core/path_strip.rs#ROOT_KEYS sha256:91964df7a31a31913bc95b513df47bf0469c25f1649b4780ebc51790d3da6624
+- src/tools/core/types.rs#Tool/call_content sha256:2ec0266183fc44a6a208c0764984c8e30162fae9ddb2026e750894de23f03b69
+- src/server.rs#route_tool_error sha256:0e900d9fb7ae96067ba2a595cb74b0eb094bf18a67c666fe48610437b8b6ddd9
 ---
 
 # Design — Field-aware project-root stripping at the `call_content` chokepoint
