@@ -3,6 +3,12 @@ id: cf7e1ad7133cd409
 kind: spec
 status: draft
 title: Codex publish holds
+anchors:
+- bundled/session_context.py#resolve_context sha256:3739389e3bc34771eb6fd913d45fde5177ebee4349321e3c4f4932c2a90a127d
+- scripts/publish-identity.py#main sha256:3133f5ee7c4b6d907b7a0817fcedafc95b3024c56bba016f0d3864160837e10b
+- scripts/hold-publish.sh sha256:3848d6fbac7ae08358f54ee9d36323b2021180f1c2ef795787af37fd4970ec5a
+- scripts/pre-push-foreign-session-guard.sh#held_sid_of sha256:84157a18e6c1ef636269cd6f325ddcb9ff4c970cf004ac50e1d2261d3b849475
+- scripts/pre-push-foreign-session-guard.sh#hold_scan_ref sha256:2068d9669b8226f7b6c3060dca4960c07ae673c36b0ff82c37653992a1731c81
 ---
 
 # Codex publish holds
