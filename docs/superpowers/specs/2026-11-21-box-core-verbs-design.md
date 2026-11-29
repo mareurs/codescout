@@ -7,6 +7,11 @@ tags:
 - tool-surface
 - cli
 topic: box core verbs
+anchors:
+- src/cli/boxes/core.rs#CORE sha256:907a2ec469d186ce642cf9ce96f781f8f6c5ca3e22ce870f3c85f9b9e3c0abff
+- src/cli/boxes/core.rs#never_runs_a_script sha256:54c19756c24037029c405b476cda18e43b38b194826009f88430f128cb963d67
+- src/cli/boxes/core.rs#first_box_call sha256:f17009b0363575090692ef69e8a430c56e3887eac8001adc46cf76dbd2d0901b
+- src/memory/intent/boxes.rs#open_box sha256:7aaff76566d5257664c6706a623ab7c4f5ece6d65f3036d9a51e96b3270fec55
 ---
 
 # Box core: the verbs every box has, built into the binary
