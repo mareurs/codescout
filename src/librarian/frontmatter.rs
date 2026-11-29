@@ -429,6 +429,80 @@ pub fn upsert_int_line(doc: &str, key: &str, value: u64) -> Option<String> {
     None
 }
 
+/// Set the top-level list `<key>:` to `items` as a block sequence, touching no other line of
+/// the document. Replaces the key's block in place, inserts it above the closing delimiter when
+/// the key is absent, and removes it when `items` is empty. Items are written as given, bare, so
+/// the caller owns their quoting. A comment, a quote or a key order elsewhere in the block
+/// survives, which the normalizing writer does not guarantee.
+///
+/// The key's block is its own line plus the lines after it that begin with `-`, a space or a
+/// tab. Returns `None` when there is no frontmatter, or the old value is a flow list over several
+/// lines or another shape this splice cannot bound; the caller then falls back.
+pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String> {
+    let after_open = if doc.starts_with("---\r\n") {
+        5
+    } else if doc.starts_with("---\n") {
+        4
+    } else {
+        return None;
+    };
+    let prefix = format!("{key}:");
+    let lines: Vec<&str> = doc[after_open..].split_inclusive('\n').collect();
+    let mut offset = after_open;
+    let mut found: Option<(usize, usize)> = None; // byte range of the key's block
+    let mut closing: Option<(usize, &str)> = None; // byte start and line ending of `---`
+    let mut i = 0;
+    while i < lines.len() {
+        let trimmed = lines[i].trim_end_matches(['\r', '\n']);
+        if trimmed == "---" {
+            let eol = if lines[i].ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            closing = Some((offset, eol));
+            break;
+        }
+        if found.is_none() && trimmed.starts_with(&prefix) {
+            let value = trimmed[prefix.len()..].trim();
+            if !value.is_empty() && !(value.starts_with('[') && value.ends_with(']')) {
+                return None;
+            }
+            let start = offset;
+            let mut end = offset + lines[i].len();
+            let mut j = i + 1;
+            while j < lines.len() {
+                let next = lines[j].trim_end_matches(['\r', '\n']);
+                if next == "---" || !(next.starts_with('-') || next.starts_with([' ', '\t'])) {
+                    break;
+                }
+                end += lines[j].len();
+                j += 1;
+            }
+            found = Some((start, end));
+            offset = end;
+            i = j;
+            continue;
+        }
+        offset += lines[i].len();
+        i += 1;
+    }
+    let (closing_at, eol) = closing?;
+    let mut block = String::new();
+    if !items.is_empty() {
+        block.push_str(&format!("{key}:{eol}"));
+        for item in items {
+            block.push_str(&format!("- {item}{eol}"));
+        }
+    }
+    let (start, end) = found.unwrap_or((closing_at, closing_at));
+    let mut out = String::with_capacity(doc.len() + block.len());
+    out.push_str(&doc[..start]);
+    out.push_str(&block);
+    out.push_str(&doc[end..]);
+    Some(out)
+}
+
 /// Swap the document's body, leaving the frontmatter block byte-identical.
 ///
 /// The twin of [`replace_scalar_line`] for the other half of the file. A body
@@ -1132,6 +1206,78 @@ mod tests {
             out,
             "---\r\nkind: tracker\r\nentry_high_water_HY: 7\r\n---\r\n\r\n# Body\r\n"
         );
+    }
+
+    /// The assertion is byte equality: comments, quoting, key order and the body must all
+    /// survive a change to the one list this function owns.
+    #[test]
+    fn splice_list_key_replaces_only_its_own_block() {
+        let doc = concat!(
+            "---\n",
+            "# hand-written note\n",
+            "title: \"Quoted: title\"\n",
+            "anchors:\n",
+            "- old/a.rs#a sha256:1\n",
+            "- old/b.rs#b sha256:2\n",
+            "status: active   # keep me\n",
+            "tags: [x, y]\n",
+            "---\n",
+            "\n# Body\n\nanchors:\n- not this\n",
+        );
+        let items = vec!["new/c.rs#c sha256:3".to_string()];
+        let out = splice_list_key(doc, "anchors", &items).expect("frontmatter exists");
+        assert_eq!(
+            out,
+            doc.replace(
+                "- old/a.rs#a sha256:1\n- old/b.rs#b sha256:2\n",
+                "- new/c.rs#c sha256:3\n"
+            ),
+            "only the anchors items may change"
+        );
+    }
+
+    #[test]
+    fn splice_list_key_inserts_above_the_closing_delimiter_and_removes_when_empty() {
+        let doc = "---\ntitle: T   # c\nstatus: active\n---\nbody\n";
+        let items = vec!["a.rs#f sha256:1".to_string()];
+        let added = splice_list_key(doc, "anchors", &items).unwrap();
+        assert_eq!(
+            added,
+            "---\ntitle: T   # c\nstatus: active\nanchors:\n- a.rs#f sha256:1\n---\nbody\n"
+        );
+        let removed = splice_list_key(&added, "anchors", &[]).unwrap();
+        assert_eq!(
+            removed, doc,
+            "removing the list restores the original bytes"
+        );
+        assert_eq!(
+            splice_list_key(doc, "anchors", &[]).unwrap(),
+            doc,
+            "nothing to remove"
+        );
+    }
+
+    #[test]
+    fn splice_list_key_keeps_crlf_and_declines_without_frontmatter() {
+        let doc = "---\r\ntitle: T\r\n---\r\nbody\r\n";
+        let items = vec!["a.rs#f sha256:1".to_string()];
+        assert_eq!(
+            splice_list_key(doc, "anchors", &items).unwrap(),
+            "---\r\ntitle: T\r\nanchors:\r\n- a.rs#f sha256:1\r\n---\r\nbody\r\n"
+        );
+        assert_eq!(splice_list_key("no frontmatter\n", "anchors", &items), None);
+    }
+
+    #[test]
+    fn splice_list_key_replaces_a_one_line_flow_list_and_declines_a_multiline_one() {
+        let items = vec!["a.rs#f sha256:1".to_string()];
+        let flow = "---\nanchors: [x, y]\ntitle: T\n---\n";
+        assert_eq!(
+            splice_list_key(flow, "anchors", &items).unwrap(),
+            "---\nanchors:\n- a.rs#f sha256:1\ntitle: T\n---\n"
+        );
+        let multi = "---\nanchors: [x,\n  y]\ntitle: T\n---\n";
+        assert_eq!(splice_list_key(multi, "anchors", &items), None);
     }
 
     #[test]

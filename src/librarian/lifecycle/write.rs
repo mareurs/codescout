@@ -473,6 +473,14 @@ pub fn set_document_anchors(doc: &str, anchors: &[Anchor]) -> Result<String, Vec
 
 /// The one place the `anchors` key is written: replace the list, or remove the key when empty.
 fn write_anchors_key(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WriteProblem>> {
+    // A line splice leaves every other byte of the frontmatter alone; the normalizing writer
+    // below re-serializes it, so it runs only when the splice declines or the YAML is bad.
+    if frontmatter::parse(doc).is_ok() {
+        let items: Vec<String> = anchors.iter().map(Anchor::render).collect();
+        if let Some(text) = frontmatter::splice_list_key(doc, KEY_ANCHORS, &items) {
+            return Ok(text);
+        }
+    }
     edit_doc(doc, |fm| {
         if anchors.is_empty() {
             fm.extra.remove(KEY_ANCHORS);
