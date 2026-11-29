@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # Beginner Install Docs & Ollama Setup Script — Design
 
 **Date:** 2026-04-01
