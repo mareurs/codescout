@@ -1,3 +1,12 @@
+---
+anchors:
+- scripts/slot-pool.sh#lease_gate_target sha256:a1b4c204257a810666ec035672cccdfdbe0f1b82df01997262594a96c769720e
+- scripts/slot-pool.sh#ram_tier_load_config sha256:2bec55c17b5919e79131383cb176195b0305897749652a466da9c8106eed599b
+- scripts/slot-pool.sh#ram_pool_fits sha256:73cb902f4b2a68628334723f503ad2e91690b848d25d8fc1689843015744c889
+- scripts/slot-pool.sh#ram_pool_make_room sha256:d81134431cdc1afffd44f41cd6b777516c9df4d8f7d513ea3004aa44970c2d59
+- scripts/gate-ram-evict.sh sha256:bdcc59c5a5158f6ff8982ba5774f6719d3a748ef2a82fec8842d41f7a96a5617
+---
+
 # Gate RAM tier — a compressed in-memory slot pool for `scripts/gate.sh`, opt-in per machine
 
 Date: 2026-10-31
