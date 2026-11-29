@@ -610,7 +610,7 @@ read from the old catalog. A call with no current project is refused. The main
 checkout of a worktree session is named `<name> (main checkout)`.
 
 The checks of catalog rows (path forms, worktree rows, frontmatter ids, augmentations)
-read the old catalog as before. The checks of documents read the documents of each
+read the old catalog. The checks of documents read the documents of each
 `derived` checkout. A row about such a document has `path` relative to its checkout,
 `key`, and `checkout` when the document is not in the session's checkout.
 `artifact_id` is given only where the key does not name the document alone, for example
@@ -623,16 +623,16 @@ shared key, so `summary.by_check.duplicate_key` counts the holders, not the keys
 each `derived` checkout of the scope. Each is a key of `summary.by_check` when it ran on
 at least one checkout. A `pending` or `failed` checkout of the scope, which they did not run
 on, is listed in `summary.not_run` as `{check, reason, scope}`, where `scope` is the
-checkout's name. A checkout served from the old catalog is not listed there: `summary.served`
-names it as `old_catalog`, and the key checks did not run on it either. `summary.not_run` is
+checkout's name. A checkout that has not opted in is not listed there: `summary.served`
+names it as `not_opted_in`, and the key checks did not run on it either. `summary.not_run` is
 `[]` when no checkout of the scope was `pending` or `failed`. When the session's own index
 cannot be read (it does not open, git cannot read the repository, or the build is not done
-by the deadline), the report is still given: the document checks read the old catalog, and
-both key checks are in `summary.not_run`.
+by the deadline), the report is still given: the checkout is `failed` or `pending` in
+`summary.served`, no row of it is read, and both key checks are in `summary.not_run`.
 
-`summary.served` and `summary.not_run` are given only on a run that tried the derived
-index. A repository that has not opted in gets the report it got before, and
-`summary.by_check` has neither key check.
+`summary.served` and `summary.not_run` are always given. A repository that has not opted
+in is named `not_opted_in` and checked by nothing, and `summary.by_check` has neither key
+check unless they ran on another checkout.
 
 `catalog_health.cross_root_cites_edges` counts the `[[repo/key]]` citations from a
 document inside the scope whose `repo` is a checkout the report reads and whose key

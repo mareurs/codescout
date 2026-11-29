@@ -100,9 +100,9 @@ pub(super) fn holds(root: &Path, path: &Path) -> bool {
 
 /// How doctor served one member checkout (E4d-R16): from its derived index (`derived`); by nothing
 /// (`not_opted_in`: it has not opted in or has no git repository, no old-catalog row of it reaches
-/// any check, and `summary.not_opted_in_remedy` says what to commit); or from the old catalog
-/// because its derived index was still opening at the fan-out deadline (`pending`) or could not be
-/// read (`failed`).
+/// any check, and `summary.not_opted_in_remedy` says what to commit); or by nothing too, because
+/// its derived index was still opening at the fan-out deadline (`pending`) or could not be read
+/// (`failed`): its rows get no check and no old-catalog row under it is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Source {

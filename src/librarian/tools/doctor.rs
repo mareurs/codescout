@@ -182,8 +182,8 @@ impl Check {
     /// there are stale, and a stale row is not a defect of the checkout. The scans skip the rows
     /// under such a checkout for these checks only ([`scope::DoctorScope::skip_row_upkeep_under`]);
     /// the params, augmentation, registration, commit and vector checks keep running, because
-    /// their state still lives in the catalog. On a run that tried the derived path such a check
-    /// is a `by_check` key when it ran on at least one checkout.
+    /// their state still lives in the catalog. Such a check is a `by_check` key when it ran on at
+    /// least one checkout.
     pub(super) fn is_row_upkeep(self) -> bool {
         matches!(
             self,

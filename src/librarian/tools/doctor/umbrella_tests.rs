@@ -386,8 +386,8 @@ fn open_slowly(root: &Path) -> anyhow::Result<Fresh> {
 
 /// E4d-R14/R16 with real failures: a member whose `derived.db` is not a database, one whose git
 /// config does not parse (its opt-in cannot be read, ruling P16), and one still opening at the
-/// deadline. The report exists; each is served from the old catalog and named `failed` or
-/// `pending` in `served`, and its key checks are in `not_run` under its name, for a reason that
+/// deadline. The report exists; each is named `failed` or `pending` in `served`, no row of it is
+/// read, and its key checks are in `not_run` under its name, for a reason that
 /// names no path; the session's own checkout is still read and its key checks ran.
 // mutation: refuse the whole call when one member's opt-in cannot be read (`members_of`); serve a
 // failed member silently, with no `served` entry; drop its `not_run` entries.
