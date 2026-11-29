@@ -4310,3 +4310,95 @@ fn the_anchored_path_rule_normalises_or_skips() {
         assert_eq!(anchored_rel_path(skipped, root), None, "{skipped:?}");
     }
 }
+
+// ---- stale-anchors: a call that names a drifted spec or plan ----
+
+const DRIFT_SPEC: &str = "docs/superpowers/specs/s.md";
+const DRIFT_LINE: &str = "anchors of docs/superpowers/specs/s.md: 1 of 1 changed since written: \
+                          src/a.rs#f changed";
+
+/// A project whose spec `docs/superpowers/specs/s.md` is anchored at `src/a.rs#f`, committed
+/// to disk as written. With `drifted`, f's body is then rewritten. With `box_entry`, a box entry
+/// is anchored at `src/a.rs` too.
+async fn drift_project(
+    drifted: bool,
+    box_entry: bool,
+) -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+    use crate::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let entries: &[(&str, &str)] = if box_entry {
+        &[("e1", "src/a.rs")]
+    } else {
+        &[]
+    };
+    write_anchored_box(&root, entries);
+    let written = "fn f() { 1 }\n";
+    let hash = hash_text(&target_text(written, &parse_target("src/a.rs#f").unwrap()).unwrap());
+    let spec = root.join(DRIFT_SPEC);
+    std::fs::create_dir_all(spec.parent().unwrap()).unwrap();
+    std::fs::write(
+        &spec,
+        format!("---\nstatus: draft\nanchors:\n- src/a.rs#f sha256:{hash}\n---\n# Spec\n"),
+    )
+    .unwrap();
+    let on_disk = if drifted { "fn f() { 2 }\n" } else { written };
+    std::fs::write(root.join("src/a.rs"), on_disk).unwrap();
+    let ctx = rooted_ctx(&root).await;
+    (tmp, root, ctx)
+}
+
+#[tokio::test]
+async fn a_read_of_a_drifted_spec_carries_the_stale_anchors_line() {
+    let (_tmp, _root, ctx) = drift_project(true, false).await;
+    let text = path_call(&PathTool::new(0), &ctx, DRIFT_SPEC)
+        .await
+        .unwrap();
+    assert!(text.contains(DRIFT_LINE), "{text}");
+    assert!(text.contains("--reaffirm"), "{text}");
+}
+
+/// Any call that names the document carries the line, an edit of it included: the tool does not
+/// matter, the `path` it names does.
+#[tokio::test]
+async fn an_edit_of_a_drifted_spec_carries_the_line_too() {
+    let (_tmp, _root, ctx) = drift_project(true, false).await;
+    let out = PathTool::new(0)
+        .call_content(
+            serde_json::json!({"path": DRIFT_SPEC, "old_string": "# Spec", "new_string": "# Spec!"}),
+            &ctx,
+        )
+        .await
+        .map(|c| joined_text(&c))
+        .unwrap();
+    assert!(out.contains(DRIFT_LINE), "{out}");
+}
+
+#[tokio::test]
+async fn the_second_read_by_the_same_agent_has_no_line() {
+    let (_tmp, _root, ctx) = drift_project(true, false).await;
+    let tool = PathTool::new(0);
+    let first = path_call(&tool, &ctx, DRIFT_SPEC).await.unwrap();
+    assert!(first.contains(DRIFT_LINE), "{first}");
+    let second = path_call(&tool, &ctx, DRIFT_SPEC).await.unwrap();
+    assert!(!second.contains("anchors of "), "{second}");
+}
+
+#[tokio::test]
+async fn a_read_of_a_fresh_spec_has_no_line() {
+    let (_tmp, _root, ctx) = drift_project(false, false).await;
+    let text = path_call(&PathTool::new(0), &ctx, DRIFT_SPEC)
+        .await
+        .unwrap();
+    assert!(!text.contains("anchors of "), "{text}");
+}
+
+#[tokio::test]
+async fn a_read_of_the_code_file_still_gets_the_box_line_and_no_stale_line() {
+    let (_tmp, _root, ctx) = drift_project(true, true).await;
+    let text = path_call(&PathTool::new(0), &ctx, "src/a.rs")
+        .await
+        .unwrap();
+    assert!(text.contains(ANCHORED_E2E_HEADER), "{text}");
+    assert!(!text.contains("anchors of "), "{text}");
+}

@@ -1915,6 +1915,25 @@ pub trait Tool: Send + Sync {
                 }
                 _ => Vec::new(),
             };
+        // The drift of the spec or plan this call names, from the same path and root as the
+        // lookup above and under the same rules: after a successful call, before the ledger
+        // lock, on the blocking pool, and never a failure of the call. A path that is no live
+        // document in scope gives `None` from `doc_drift` for the cost of one string test.
+        let doc_drift: Option<crate::librarian::lifecycle::anchor::drift::DocDrift> =
+            match (anchored_path.as_ref(), anchor_root.as_ref()) {
+                (Some(rel), Some(root)) => {
+                    let (root, rel) = (root.clone(), rel.clone());
+                    tokio::task::spawn_blocking(move || {
+                        crate::librarian::lifecycle::anchor::drift::doc_drift(&root, &rel)
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::debug!(error = %e, "doc_drift: lookup failed");
+                        None
+                    })
+                }
+                _ => None,
+            };
         // The spelling a tool shows for a path (`display_path`) and the forward-slash spelling
         // (`to_forward_slash`) differ only when the root's own name holds a backslash. A value
         // starts with whichever of them its producer used, so both are stripped.
@@ -2012,7 +2031,7 @@ pub trait Tool: Send + Sync {
                         .is_some(),
                 anchored_path: anchored_path.as_deref(),
                 anchored: &anchored,
-                doc_drift: None,
+                doc_drift: doc_drift.as_ref(),
             };
             let crate::engines::coordinator::Emission {
                 hint,
