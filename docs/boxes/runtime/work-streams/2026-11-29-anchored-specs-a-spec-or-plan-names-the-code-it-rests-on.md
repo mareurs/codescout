@@ -13,7 +13,7 @@ status_since: 2026-11-29
 
 (2026-11-29, written by claude-plugins session `8c541498`.) Build steps 1 and 2 are planned and not started. Execute `docs/superpowers/plans/2026-11-29-anchored-specs-steps-1-2.md` (subagent-driven recommended; Opus reviewers). Its Task 5 replays the real case and anchors the lifetimes spec.
 
-After that, in order: a plan for S5 (read-time line), then S3 (edit-time push), then S6 (writer's line); then anchor the specs with `status: active` or `approved`, one commit each.
+After that, in order: S5 (read-time line), planned in `docs/superpowers/plans/2026-11-29-anchored-specs-s5-read-time-line.md`; then a plan for S3 (edit-time push), then S6 (writer's line); then anchor the specs with `status: active` or `approved`, one commit each.
 
 ## Decisions
 
