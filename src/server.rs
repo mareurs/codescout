@@ -7441,6 +7441,38 @@ mod tests {
         ),
     ];
 
+    /// The pattern `companion_surfaces_reference_only_real_tools` reads a codescout tool
+    /// name with: `mcp__codescout__<name>` or `mcp__codescout__(<a>|<b>)`. The group starts
+    /// with a letter, so a prefix alternation such as `^(mcp__codescout__|codescout[-/_])`
+    /// captures nothing: `|codescout` there names a second prefix, not a tool. Shared with
+    /// the test that pins it, for the reason given on [`retired_name_regex`].
+    fn companion_tool_token_regex() -> regex::Regex {
+        regex::Regex::new(r"mcp__codescout__\(?([a-z][a-z_|]*)\)?").unwrap()
+    }
+
+    #[test]
+    fn companion_tool_token_regex_reads_tools_and_skips_a_prefix_alternation() {
+        let re = companion_tool_token_regex();
+        let names = |s: &str| -> Vec<String> {
+            re.captures_iter(s)
+                .flat_map(|c| {
+                    c[1].split('|')
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        assert_eq!(names("mcp__codescout__edit_code"), ["edit_code"]);
+        assert_eq!(
+            names("\"mcp__codescout__(edit_file|create_file)\""),
+            ["edit_file", "create_file"]
+        );
+        // The prefix alternations of observation-contract.mjs and scribe-nudge.mjs.
+        assert!(names("replace(/^(mcp__codescout__|codescout[-/_])/,'')").is_empty());
+        assert!(names("/^(mcp__codescout__|codescout[-/_])run_command$/").is_empty());
+    }
+
     /// Build the match pattern for one [`RETIRED_TOOL_NAMES`] entry.
     ///
     /// Extracted so `companion_surfaces_reference_only_real_tools` and the test
@@ -7666,7 +7698,7 @@ mod tests {
         // did not include any of the six the 2026-09-02 collapse retired.
         let stale_names = RETIRED_TOOL_NAMES;
 
-        let positive_re = regex::Regex::new(r"mcp__codescout__\(?([a-z_|]+)\)?").unwrap();
+        let positive_re = companion_tool_token_regex();
         let case_re = regex::Regex::new(r"\*__([a-z_]+)").unwrap();
 
         let mut stale_regexes: Vec<(&str, &str, regex::Regex)> = Vec::new();
