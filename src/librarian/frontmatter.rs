@@ -431,8 +431,10 @@ pub fn upsert_int_line(doc: &str, key: &str, value: u64) -> Option<String> {
 
 /// Set the top-level list `<key>:` to `items` as a block sequence, touching no other line of
 /// the document. Replaces the key's block in place, inserts it above the closing delimiter when
-/// the key is absent, and removes it when `items` is empty. Items are written as given, bare, so
-/// the caller owns their quoting. A comment, a quote or a key order elsewhere in the block
+/// the key is absent, and removes it when `items` is empty. Items are written as given, bare. The
+/// result is parsed again, and the splice is kept only when YAML reads it as exactly `items`: an
+/// item YAML would not read as one string, or a blank line or comment inside the old list, makes
+/// this return `None`. A comment, a quote or a key order elsewhere in the block
 /// survives, which the normalizing writer does not guarantee.
 ///
 /// The key's block is its own line plus the lines after it that begin with `-`, a space or a
@@ -500,7 +502,21 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
     out.push_str(&doc[..start]);
     out.push_str(&block);
     out.push_str(&doc[end..]);
-    Some(out)
+    // Trust the splice only when YAML reads the result as exactly `items` under `key` (a blank
+    // line or a comment inside the old list, or an item YAML would not read as one string, make
+    // it read otherwise) and the frontmatter still parses. Else decline: the caller falls back.
+    let (Some(fm), _) = parse(&out).ok()? else {
+        return None;
+    };
+    let got = fm.extra.get(key);
+    let reads_as_items = if items.is_empty() {
+        got.is_none()
+    } else {
+        got.and_then(|v| v.as_array()).is_some_and(|a| {
+            a.len() == items.len() && a.iter().zip(items).all(|(v, i)| v.as_str() == Some(i))
+        })
+    };
+    reads_as_items.then_some(out)
 }
 
 /// Swap the document's body, leaving the frontmatter block byte-identical.

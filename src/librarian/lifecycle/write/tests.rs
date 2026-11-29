@@ -839,6 +839,39 @@ fn document_anchors_are_written_on_a_spec_with_no_entry_fields() {
 }
 
 #[test]
+fn a_heading_anchor_that_a_bare_yaml_item_would_misread_round_trips() {
+    let hash = "0".repeat(64);
+    let doc = "---\nstatus: draft\ntitle: T\n---\n\n# T\n";
+    for target in ["docs/p.md#Task 1: Index", "docs/p.md#Issue #12"] {
+        let a = Anchor::parse(&format!("{target} sha256:{hash}")).unwrap();
+        let out = set_document_anchors(doc, std::slice::from_ref(&a)).unwrap();
+        let read = crate::librarian::lifecycle::anchor::document::read_doc_anchors(&out);
+        assert!(read.unread.is_empty(), "{target}: {out}");
+        assert_eq!(read.anchors, [a], "{target}: {out}");
+        assert!(out.contains("status: draft\ntitle: T\n"), "{out}");
+    }
+}
+
+#[test]
+fn a_blank_line_or_a_comment_inside_the_old_list_does_not_leave_old_anchors_behind() {
+    let hash = "0".repeat(64);
+    let a = Anchor::parse(&format!("src/new.rs#f sha256:{hash}")).unwrap();
+    for gap in ["\n", "# a note\n"] {
+        let doc = format!(
+            "---\nstatus: draft\nanchors:\n- src/a.rs#a sha256:{hash}\n{gap}- src/b.rs#b sha256:{hash}\ntitle: T\n---\n\n# T\n"
+        );
+        let out = set_document_anchors(&doc, std::slice::from_ref(&a)).unwrap();
+        let read = crate::librarian::lifecycle::anchor::document::read_doc_anchors(&out);
+        assert_eq!(read.anchors, [a.clone()], "gap {gap:?}: {out}");
+        let cleared = set_document_anchors(&doc, &[]).unwrap();
+        let (fm, _) = crate::librarian::frontmatter::parse(&cleared).unwrap();
+        let fm = fm.expect("the frontmatter still parses after the list is cleared");
+        assert_eq!(fm.title.as_deref(), Some("T"), "gap {gap:?}: {cleared}");
+        assert!(!fm.extra.contains_key("anchors"), "gap {gap:?}: {cleared}");
+    }
+}
+
+#[test]
 fn document_anchors_add_a_block_to_a_file_with_no_frontmatter() {
     let doc = "# Plain spec\n\nbody\n";
     let a = Anchor::parse(
