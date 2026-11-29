@@ -8,6 +8,11 @@ owners:
 tags:
 - worktree
 - tooling
+anchors:
+- scripts/worktree-remove.sh#kind_of_argv sha256:51728ca11fd209337404daa80eea4dc35a2f8ee31125d6d6121bbec81969c212
+- scripts/worktree-remove.sh#stop_holders sha256:63e3138492cc54053b8022bde17b8da28318c7f27b20c603b6399fd6aa1e9b1c
+- scripts/worktree-remove.sh#remove_worktree sha256:1da5d7b5160396a65df37584bac7477b4b33ea093486931941e8015d40b3d737
+- src/tools/provenance_fence_context.rs#scope_root sha256:6f36fff9ee32409cbe764ff367c26a8076c11f5402f4c588af3d29436835ea7a
 ---
 
 # Worktree removal helper and the activation-after-removal fix — design
