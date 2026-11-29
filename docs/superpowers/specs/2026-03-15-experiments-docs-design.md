@@ -1,3 +1,7 @@
+---
+status: archived
+---
+
 # Experiments Branch Documentation Workflow — Design
 
 **Date:** 2026-03-15
