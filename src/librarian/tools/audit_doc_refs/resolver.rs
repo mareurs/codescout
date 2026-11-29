@@ -97,20 +97,9 @@ pub struct ResolveCtx<'a> {
     /// catalog still key this", and after `doc(action="move")` those two disagree —
     /// the file is right there, under a name whose hash is different.
     ///
-    /// `None` disables the check, treating every id as resolved. That is what keeps
-    /// the 27 existing resolver tests behaviourally unchanged without editing their
-    /// expectations, and it mirrors `gitignore` above. A caller that wants the check
-    /// must opt in, which for the real audit is `mod.rs::call`.
+    /// `None` means the old catalog is empty or unreadable: no id is dead (a 16-hex citation is
+    /// a legacy form, [`Verdict::LegacyId`]). It mirrors `gitignore` above.
     pub live_artifact_ids: Option<std::collections::HashSet<String>>,
-    /// `true` on the derived path (E4d-R7): a 16-hex citation is then a legacy form to migrate
-    /// to `[[key]]`, classified [`Verdict::LegacyId`] where the old catalog cannot call it dead,
-    /// and [`Verdict::ArtifactMissing`] only where a non-empty catalog does not resolve it.
-    /// `false` keeps the old three-line answer (live, own id, dead) byte for byte.
-    ///
-    /// A flag and not the derived index itself: resolution here is synchronous, and the one
-    /// thing the index adds, the `[[key]]` of a resolved document, is filled into `notes` by a
-    /// pass in `mod.rs::call` that opens the index only if some finding needs it.
-    pub legacy_id_lint: bool,
 }
 
 pub fn resolve_ref(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
@@ -124,54 +113,6 @@ pub fn resolve_ref(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
     }
 }
 
-/// Resolve a 16-hex artifact id against the catalog.
-///
-/// The only resolver here that never touches the filesystem. `id = sha256(abs_path)`
-/// means the file a dead id names is usually still on disk — it just lives at a new
-/// path now, so its hash changed. Asking the filesystem would answer the wrong
-/// question and answer it reassuringly.
-///
-/// Includes the self-citation carve-out: a document that quotes its OWN id is labelling itself,
-/// not pointing at something missing, and every tracker that records its artifact id in
-/// its own header would otherwise report as broken.
-fn resolve_artifact_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
-    let resolved = || Resolution {
-        verdict: Verdict::Resolved,
-        severity: Severity::Low,
-        severity_reason: SeverityReason::PolicyDefault,
-        notes: None,
-    };
-    // The derived path (E4d-R7) has its own three-way answer, and the old one stays below it
-    // untouched, so a repository that has not opted in is classified exactly as before.
-    if ctx.legacy_id_lint {
-        return resolve_legacy_id(c, ctx);
-    }
-    // No id set supplied: the check is switched off for this run, not passing.
-    //
-    // An EMPTY set is deliberately NOT treated as "switched off" here, and the placement is
-    // the point: this function answers "is this id live", so an empty set honestly means
-    // "none are", which is what three sibling tests use as their fixture. The policy that an
-    // empty ARTIFACT TABLE means "the catalog was never built on this host" is a fact about
-    // the catalog read, not about set membership, and it lives at that read —
-    // `mod.rs::live_ids_or_disabled`.
-    let Some(live) = ctx.live_artifact_ids.as_ref() else {
-        return resolved();
-    };
-    if live.contains(&c.raw_ref) {
-        return resolved();
-    }
-    let own = crate::librarian::ids::artifact_id_from_abs(&ctx.repo_root.join(&c.md_file));
-    if own == c.raw_ref {
-        return resolved();
-    }
-    verdict_with_drops_for_ref(
-        Verdict::ArtifactMissing,
-        &c.raw_ref,
-        Path::new(&c.md_file),
-        c.position,
-        ctx,
-    )
-}
 /// The note of a [`Verdict::LegacyId`] finding when the document's key is not known: the plain
 /// remedy. A document whose key the derived index gives is told its own (`legacy_id_note`).
 pub(super) const LEGACY_ID_REMEDY: &str =
@@ -183,19 +124,22 @@ pub(super) fn legacy_id_note(key: &str) -> String {
     format!("a legacy artifact id; cite this document by its key, as [[{key}]]")
 }
 
-/// The derived path's answer for a 16-hex citation (E4d-R7), in three parts:
+/// Resolve a 16-hex artifact id (E4d-R7), the only resolver here that never touches the
+/// filesystem: `id = sha256(abs_path)` means the file a dead id names is usually still on disk,
+/// it just lives at a new path now, so its hash changed. The answer has three parts:
 ///
-/// 1. the document quotes its own id: `Resolved`, the self-citation carve-out
-///    [`resolve_artifact_id`] documents, kept so a header that labels itself stays quiet;
+/// 1. the document quotes its own id: `Resolved`, the self-citation carve-out: a document that
+///    quotes its OWN id is labelling itself, not pointing at something missing, and every tracker
+///    that records its artifact id in its own header would otherwise report as broken;
 /// 2. the old catalog is unreadable or empty (`None`, CI's case), or it resolves the id:
 ///    [`Verdict::LegacyId`], `Low`, with the plain remedy in `notes`;
 /// 3. the catalog is non-empty and does not resolve the id: [`Verdict::ArtifactMissing`], with the
-///    drops `verdict_with_drops_for_ref` applies, as on the old path. A dead id on a developer
-///    machine still gates, and the dead-id pre-commit hook still refuses it.
+///    drops `verdict_with_drops_for_ref` applies. A dead id on a developer machine still gates,
+///    and the dead-id pre-commit hook still refuses it.
 ///
 /// Never touches the derived index: the `[[key]]` of a resolved document is filled into `notes`
 /// afterwards, by a pass that opens the index only when a finding needs it.
-fn resolve_legacy_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
+fn resolve_artifact_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
     let own = crate::librarian::ids::artifact_id_from_abs(&ctx.repo_root.join(&c.md_file));
     match legacy_id_verdict(&c.raw_ref, &own, ctx.live_artifact_ids.as_ref()) {
         Verdict::Resolved => Resolution {
@@ -224,7 +168,7 @@ fn resolve_legacy_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
 /// is `own_id`, against `live`, the old catalog's ids (`None` when it is empty or unreadable, see
 /// [`super::live_artifact_ids`]): [`Verdict::Resolved`] for the document's own id (the
 /// self-citation carve-out), [`Verdict::ArtifactMissing`] for an id a non-empty catalog does not
-/// hold, and [`Verdict::LegacyId`] otherwise (E4d-R7). [`resolve_legacy_id`] gives it severity
+/// hold, and [`Verdict::LegacyId`] otherwise (E4d-R7). [`resolve_artifact_id`] gives it severity
 /// and notes; the derived `link_scan` report splits its hex hits by it (E4d-P1).
 pub(crate) fn legacy_id_verdict(
     raw: &str,
@@ -1125,7 +1069,6 @@ mod tests {
     fn ctx<'a>(root: &'a Path, globs: &'a [globset::Glob]) -> ResolveCtx<'a> {
         ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: root,
             memory_globs: globs,
             lsp: None,
@@ -1219,7 +1162,6 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1286,7 +1228,6 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1356,7 +1297,6 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1425,7 +1365,6 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1692,7 +1631,6 @@ mod tests {
             &c,
             &ResolveCtx {
                 live_artifact_ids: None,
-                legacy_id_lint: false,
                 repo_root: tmp.path(),
                 memory_globs: &[],
                 lsp: Some(lsp),
@@ -1712,7 +1650,6 @@ mod tests {
         let c = cand("foo.rs:bar", "docs/spec.md", RefKind::FileSymbol);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -1750,7 +1687,6 @@ mod tests {
             std::fs::write(tmp.path().join(file), "x\n").unwrap();
             let ctx = ResolveCtx {
                 live_artifact_ids: None,
-                legacy_id_lint: false,
                 repo_root: tmp.path(),
                 memory_globs: &[],
                 lsp: None,
@@ -1788,7 +1724,6 @@ mod tests {
         let c = cand("foo.rs:bar", "docs/spec.md", RefKind::FileSymbol);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(lsp),
@@ -1849,7 +1784,6 @@ mod tests {
         let c = cand("foo.rs:bar", "docs/spec.md", RefKind::FileSymbol);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(lsp),
@@ -1898,7 +1832,6 @@ mod tests {
             &c,
             &ResolveCtx {
                 live_artifact_ids: None,
-                legacy_id_lint: false,
                 repo_root: tmp.path(),
                 memory_globs: &[],
                 lsp: Some(lsp),
@@ -1939,7 +1872,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(MockLspProvider::with_shared_client(client.clone())),
@@ -2015,7 +1947,6 @@ mod tests {
         };
         let ctx_for = |lsp| ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(lsp),
@@ -2128,7 +2059,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2173,7 +2103,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2210,7 +2139,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2242,7 +2170,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2279,7 +2206,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2305,7 +2231,6 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2337,7 +2262,6 @@ mod tests {
     ) -> ResolveCtx<'a> {
         ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root,
             memory_globs: &[],
             lsp: None,
@@ -2457,7 +2381,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2511,7 +2434,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2549,7 +2471,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2584,7 +2505,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2631,7 +2551,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2668,7 +2587,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2693,7 +2611,6 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2785,7 +2702,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2809,7 +2725,6 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2854,7 +2769,6 @@ mod tests {
             .collect();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &memory_globs,
             lsp: None,
@@ -2884,7 +2798,6 @@ mod tests {
         index.insert("x.py".to_string(), vec![std::path::PathBuf::from("a/x.py")]);
         let mk = |truncated: bool, index| ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2944,7 +2857,6 @@ mod tests {
                 &cand("foo.rs:renamed_baz", "docs/spec.md", RefKind::FileSymbol),
                 &ResolveCtx {
                     live_artifact_ids: None,
-                    legacy_id_lint: false,
                     repo_root: tmp.path(),
                     memory_globs: &[],
                     lsp: Some(lsp),
@@ -2978,7 +2890,6 @@ mod tests {
         );
         let mk = |truncated: bool, index| ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -3016,7 +2927,6 @@ mod tests {
         index.insert("x.py".to_string(), vec![std::path::PathBuf::from("a/x.py")]);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -3037,7 +2947,6 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("src")).unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -3065,7 +2974,6 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
-            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -3259,9 +3167,8 @@ mod tests {
     // ---- RefKind::ArtifactId -------------------------------------------------
     //
     // These resolve against a SET, never the filesystem, so each one supplies its own
-    // `live_artifact_ids`. The sibling `ctx()` helper passes `None`, which disables the
-    // check — that asymmetry is the point of `artifact_id_none_disables_the_check`
-    // below, and it is why adding this verdict did not need any existing test edited.
+    // `live_artifact_ids`. The sibling `ctx()` helper passes `None`, which calls no id dead — that
+    // asymmetry is the point of `artifact_id_none_calls_no_id_dead` below.
 
     const DEAD: &str = "403e3fad0356f171";
     const LIVE: &str = "3df245c295e3833d";
@@ -3284,7 +3191,6 @@ mod tests {
             basename_index_truncated: false,
             gitignore: None,
             live_artifact_ids: live,
-            legacy_id_lint: false,
         }
     }
 
@@ -3299,13 +3205,14 @@ mod tests {
     }
 
     #[test]
-    fn artifact_id_in_the_catalog_resolves() {
+    fn artifact_id_in_the_catalog_is_a_legacy_form_to_migrate() {
         let tmp = TempDir::new().unwrap();
         let r = resolve_ref(
             &id_cand(LIVE, "docs/trackers/t.md", RefPosition::InlineSpan),
             &id_ctx(tmp.path(), &[], ids(&[LIVE])),
         );
-        assert_eq!(r.verdict, Verdict::Resolved);
+        assert_eq!(r.verdict, Verdict::LegacyId);
+        assert_eq!(r.notes.as_deref(), Some(LEGACY_ID_REMEDY));
     }
 
     #[test]
@@ -3342,7 +3249,7 @@ mod tests {
             &id_cand(LIVE, "docs/trackers/t.md", RefPosition::InlineSpan),
             &id_ctx(tmp.path(), &[], ids(&[LIVE])),
         );
-        assert_eq!(r.verdict, Verdict::Resolved);
+        assert_eq!(r.verdict, Verdict::LegacyId);
     }
 
     /// A document quoting its OWN id is labelling itself, not citing something gone.
@@ -3373,15 +3280,16 @@ mod tests {
 
     /// `None` means "this run did not load the catalog", which must not become "every
     /// id is dead". The audit runs in a gated CI job; a catalog read that did not happen
-    /// would otherwise red it with hundreds of confident, wrong findings.
+    /// would otherwise red it with hundreds of confident, wrong findings. The id is still a
+    /// legacy form to migrate.
     #[test]
-    fn artifact_id_none_disables_the_check() {
+    fn artifact_id_none_calls_no_id_dead() {
         let tmp = TempDir::new().unwrap();
         let r = resolve_ref(
             &id_cand(DEAD, "docs/trackers/t.md", RefPosition::InlineSpan),
             &id_ctx(tmp.path(), &[], None),
         );
-        assert_eq!(r.verdict, Verdict::Resolved);
+        assert_eq!(r.verdict, Verdict::LegacyId);
     }
 
     /// The sanctioned escape for writing a dead id deliberately.

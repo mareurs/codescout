@@ -3,52 +3,16 @@
 //! The golden file `eval_golden.json` is committed and manually reviewed.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use codescout::librarian::{
-    catalog::Catalog,
-    current_project::CurrentProject,
-    tools::{audit_doc_refs, ToolContext},
-    workspace::{Root, WorkspaceConfig},
-};
+use codescout::librarian::tools::audit_doc_refs;
 
-/// Build a ToolContext rooted at `root` with an in-memory catalog and no LSP.
-fn mk_ctx(root: PathBuf) -> ToolContext {
-    ToolContext {
-        lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
-        catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
-        workspace: Arc::new(WorkspaceConfig {
-            roots: vec![Root {
-                name: "codescout".into(),
-                path: root.clone(),
-            }],
-            ignore: vec![],
-            rules: vec![],
-            umbrellas: vec![],
-        }),
-        rules: Arc::new(vec![]),
-        temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
-        progress: None,
-        derived: codescout::librarian::tools::DerivedSource::Absent,
-        tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
-        write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
-        embedding: None,
-        artifact_store: None,
-        derived_vectors: None,
-        current_project: Some(Arc::new(CurrentProject {
-            abs_path: root.clone(),
-            git_root: root,
-            main_root: None,
-            umbrella: None,
-        })),
-    }
-}
+use crate::checkout::checkout_ctx;
 
 #[tokio::test]
 #[ignore = "run on demand: cargo test --test audit_doc_refs -- --ignored"]
 async fn eval_on_codescout_self() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let ctx = mk_ctx(root.clone());
+    let ctx = checkout_ctx(root.clone(), "codescout");
     let result = audit_doc_refs::call(
         &ctx,
         serde_json::json!({

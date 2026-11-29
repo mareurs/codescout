@@ -5,20 +5,15 @@
 //! #[ignore] stubs; they will fill in after Task 15 (tracker auto-create)
 //! and Task 16 (OutputGuard) land — both touch the test fixture shape.
 //!
-//! Context-construction strategy: `mk_ctx` is inlined here (same shape as
-//! `tests/librarian/timemachine_smoke.rs::mk_ctx`) because the internal
-//! `mk_smoke_ctx` helper in `src/librarian/tools/audit_doc_refs/mod.rs` lives
-//! inside `#[cfg(test)]` and is therefore inaccessible from external crates.
+//! Context-construction strategy: `crate::checkout` builds the context (the internal `mk_smoke_ctx`
+//! helper in `src/librarian/tools/audit_doc_refs/mod.rs` lives inside `#[cfg(test)]` and is
+//! therefore inaccessible from external crates), over a temp copy of the fixture that is its own
+//! opted-in git repository.
 
-use std::sync::Arc;
-
-use codescout::librarian::{
-    catalog::Catalog,
-    current_project::CurrentProject,
-    tools::{audit_doc_refs, ToolContext},
-    workspace::{Root, WorkspaceConfig},
-};
+use codescout::librarian::tools::audit_doc_refs;
 use tempfile::TempDir;
+
+use crate::checkout::{checkout_ctx, fixture_checkout};
 
 /// Returns the absolute path to a named fixture directory.
 fn fixture_path(name: &str) -> std::path::PathBuf {
@@ -27,47 +22,14 @@ fn fixture_path(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-/// Build a ToolContext rooted at `root` with an in-memory catalog and no LSP.
-/// `current_project` is set so the scan pipeline can locate `repo_root`.
-fn mk_ctx(root: std::path::PathBuf) -> ToolContext {
-    ToolContext {
-        lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
-        catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
-        workspace: Arc::new(WorkspaceConfig {
-            roots: vec![Root {
-                name: "r".into(),
-                path: root.clone(),
-            }],
-            ignore: vec![],
-            rules: vec![],
-            umbrellas: vec![],
-        }),
-        rules: Arc::new(vec![]),
-        temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
-        progress: None,
-        derived: codescout::librarian::tools::DerivedSource::Absent,
-        tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
-        write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
-        embedding: None,
-        artifact_store: None,
-        derived_vectors: None,
-        current_project: Some(Arc::new(CurrentProject {
-            abs_path: root.clone(),
-            git_root: root,
-            main_root: None,
-            umbrella: None,
-        })),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // T2-MUST: clean_repo — all refs resolve, zero findings
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn clean_repo_yields_zero_findings() {
-    let root = fixture_path("clean_repo");
-    let ctx = mk_ctx(root);
+    let (_tmp, root) = fixture_checkout(&fixture_path("clean_repo"));
+    let ctx = checkout_ctx(root, "r");
     let result = audit_doc_refs::call(
         &ctx,
         serde_json::json!({
@@ -105,8 +67,8 @@ async fn clean_repo_yields_zero_findings() {
 
 #[tokio::test]
 async fn drift_repo_yields_expected_distribution() {
-    let root = fixture_path("drift_repo");
-    let ctx = mk_ctx(root);
+    let (_tmp, root) = fixture_checkout(&fixture_path("drift_repo"));
+    let ctx = checkout_ctx(root, "r");
     let result = audit_doc_refs::call(
         &ctx,
         serde_json::json!({

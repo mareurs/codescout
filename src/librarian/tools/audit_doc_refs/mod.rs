@@ -645,20 +645,11 @@ async fn call_with_index_cap(
         }
     }
 
-    super::refuse_no_project(ctx)?;
-    let repo_root = ctx
-        .current_project
-        .as_ref()
-        .ok_or_else(|| {
-            LibrarianRecoverableError::new("audit_doc_refs: no active project; activate one first")
-        })?
-        .abs_path
-        .clone();
-
-    // `Some` when this checkout has opted in to the derived index (E4d-R7): a 16-hex citation is
-    // then linted as a legacy form, not judged by the old catalog alone. A checkout that has not
-    // opted in is refused here, before the old catalog is read.
-    let derived = super::derived_checkout_for_read(ctx)?;
+    // A 16-hex citation is linted as a legacy form of the derived index (E4d-R7), not judged by
+    // the old catalog alone. A context with no checkout that has opted in is refused here, before
+    // the old catalog is read.
+    let project = super::require_derived_read(ctx)?;
+    let repo_root = project.abs_path.clone();
 
     let (globs, excludes): (Vec<String>, Vec<String>) = match args.paths.clone() {
         Some(p) => (p, Vec::new()),
@@ -719,7 +710,6 @@ async fn call_with_index_cap(
         basename_index_truncated,
         gitignore,
         live_artifact_ids,
-        legacy_id_lint: derived.is_some(),
     };
 
     let mut all_findings: Vec<Finding> = Vec::new();
@@ -782,15 +772,13 @@ async fn call_with_index_cap(
     // Free the memo here, on the thread that filled it, not at the end of the function.
     drop(_doc_symbols);
 
-    if let Some(project) = derived {
-        name_legacy_ids(
-            ctx,
-            project,
-            resolve_ctx.live_artifact_ids.as_ref(),
-            &mut all_findings,
-        )
-        .await;
-    }
+    name_legacy_ids(
+        ctx,
+        project,
+        resolve_ctx.live_artifact_ids.as_ref(),
+        &mut all_findings,
+    )
+    .await;
 
     // Split the (language, cause) pairs into the two shapes the surfaces want: the flat
     // language list the tracker template renders, and the per-language cause map that
@@ -1713,7 +1701,10 @@ mod tests {
     use std::sync::Arc;
     use tempfile::TempDir;
 
+    /// A context reading `root`'s derived index: `root` becomes a git checkout that has opted in
+    /// (`opt_in_in_place` commits its `.gitignore` alone; the audit reads the working tree).
     fn mk_smoke_ctx(root: std::path::PathBuf) -> ToolContext {
+        crate::librarian::tools::testfixture::opt_in_in_place(&root);
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
@@ -1725,6 +1716,7 @@ mod tests {
                 main_root: None,
                 umbrella: None,
             }))
+            .with_derived_reads()
             .build()
     }
 

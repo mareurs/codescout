@@ -14,49 +14,12 @@
 //! tuned on that Rust noise would have deleted real module references from
 //! Python, Go, Java and Kotlin.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use codescout::librarian::tools::audit_doc_refs;
 
-use codescout::librarian::{
-    catalog::Catalog,
-    current_project::CurrentProject,
-    tools::{audit_doc_refs, ToolContext},
-    workspace::{Root, WorkspaceConfig},
-};
-
-fn mk_ctx(root: PathBuf) -> ToolContext {
-    ToolContext {
-        lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
-        catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
-        workspace: Arc::new(WorkspaceConfig {
-            roots: vec![Root {
-                name: "fixture".into(),
-                path: root.clone(),
-            }],
-            ignore: vec![],
-            rules: vec![],
-            umbrellas: vec![],
-        }),
-        rules: Arc::new(vec![]),
-        temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
-        progress: None,
-        derived: codescout::librarian::tools::DerivedSource::Absent,
-        tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
-        write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
-        embedding: None,
-        artifact_store: None,
-        derived_vectors: None,
-        current_project: Some(Arc::new(CurrentProject {
-            abs_path: root.clone(),
-            git_root: root,
-            main_root: None,
-            umbrella: None,
-        })),
-    }
-}
+use crate::checkout::{checkout_ctx, empty_checkout};
 
 async fn refs_found(root: &std::path::Path, glob: &str) -> u64 {
-    let ctx = mk_ctx(root.to_path_buf());
+    let ctx = checkout_ctx(root.to_path_buf(), "fixture");
     let result = audit_doc_refs::call(
         &ctx,
         serde_json::json!({ "emit_tracker": false, "paths": [glob] }),
@@ -68,8 +31,8 @@ async fn refs_found(root: &std::path::Path, glob: &str) -> u64 {
 
 #[tokio::test]
 async fn a_dotted_token_is_a_ref_in_python_and_not_in_rust() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let root = tmp.path();
+    let (_tmp, root) = empty_checkout();
+    let root = root.as_path();
 
     // Byte-identical citation text; only the comment marker and the extension
     // differ. `commits.git_root` is a SQL column in the Rust file and reads as a
@@ -104,8 +67,8 @@ async fn a_real_file_path_is_found_in_both_languages() {
     // The guard against over-narrowing: `PathSyntax` must cost no FILE
     // reference in any language. If this ever drops to 0 on the Rust side, the
     // narrowing has escaped the module branch.
-    let tmp = tempfile::TempDir::new().unwrap();
-    let root = tmp.path();
+    let (_tmp, root) = empty_checkout();
+    let root = root.as_path();
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::fs::write(root.join("docs/GUIDE.md"), "# guide\n").unwrap();
 

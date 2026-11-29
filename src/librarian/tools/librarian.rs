@@ -725,6 +725,7 @@ mod tests {
         // Write a minimal markdown file so the scanner has something to scan.
         std::fs::create_dir_all(root.join("docs")).unwrap();
         std::fs::write(root.join("docs/readme.md"), "# hello\n").unwrap();
+        crate::librarian::tools::testfixture::opt_in_in_place(&root);
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
@@ -736,6 +737,7 @@ mod tests {
                 main_root: None,
                 umbrella: None,
             }))
+            .with_derived_reads()
             .build();
         let result = crate::librarian::tools::audit_doc_refs::call(&ctx, serde_json::json!({}))
             .await

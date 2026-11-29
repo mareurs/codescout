@@ -7,12 +7,9 @@
 
 use super::*;
 use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::opted_in;
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-use crate::librarian::tools::TestToolContextBuilder;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use tempfile::TempDir;
 
 /// A committed document whose key is `plan` (the file stem).
@@ -57,21 +54,6 @@ fn id_findings(answer: &Value) -> Vec<&Value> {
         .iter()
         .filter(|f| f["ref_kind"] == "artifact_id")
         .collect()
-}
-
-/// A context on the old path: a plain directory (no opted-in repository), its catalog holding `rows`.
-fn old_path_ctx(root: &Path, rows: &[ArtifactRow]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for r in rows {
-        crate::librarian::catalog::artifact::upsert(&cat, r).unwrap();
-    }
-    TestToolContextBuilder::new(cat)
-        .with_root(crate::librarian::workspace::Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .with_current_project(Arc::new(plain(root)))
-        .build()
 }
 
 // mutation: the catalog-resolved branch returns `Resolved`, or leaves `notes` without the key.
@@ -162,33 +144,6 @@ async fn a_document_quoting_its_own_id_stays_resolved_on_the_derived_path() {
     assert_eq!(found[0]["verdict"], "resolved", "{answer}");
     assert_eq!(answer["exit_code"], 0, "{answer}");
     assert_eq!(answer["n_refs_broken"], 0, "{answer}");
-}
-
-// mutation: apply the three-way split on the old path too.
-#[tokio::test]
-async fn the_old_path_resolves_hex_ids_against_the_catalog_unchanged() {
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path();
-    let live = id_at(root, "docs/plan.md");
-    write(root, "docs/plan.md", PLAN);
-    write(root, "docs/live.md", &format!("See `{live}`.\n"));
-    write(root, "docs/dead.md", &format!("See `{DEAD_ID}`.\n"));
-
-    // A populated catalog: the live id resolves, the dead one gates.
-    let ctx = old_path_ctx(root, &[row(root, "docs/plan.md")]);
-    let live_answer = audit(&ctx, &["docs/live.md"], "high").await;
-    assert_eq!(id_findings(&live_answer)[0]["verdict"], "resolved");
-    assert_eq!(live_answer["exit_code"], 0);
-    let dead_answer = audit(&ctx, &["docs/dead.md"], "high").await;
-    assert_eq!(id_findings(&dead_answer)[0]["verdict"], "artifact_missing");
-    assert_eq!(id_findings(&dead_answer)[0]["severity"], "high");
-    assert_eq!(dead_answer["exit_code"], 1);
-
-    // An empty catalog disables the check: resolved, as before.
-    let empty = old_path_ctx(root, &[]);
-    let answer = audit(&empty, &["docs/dead.md"], "high").await;
-    assert_eq!(id_findings(&answer)[0]["verdict"], "resolved", "{answer}");
-    assert_eq!(answer["exit_code"], 0);
 }
 
 // mutation: drop `labelled_as_patch_id` from the inline arm of `parse_refs`; classify the control
