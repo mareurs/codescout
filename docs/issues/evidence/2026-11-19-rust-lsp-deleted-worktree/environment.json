@@ -1,0 +1,30 @@
+{
+  "observedUtcDate": "2026-11-19",
+  "host": "ripper",
+  "kernel": "7.2.15-zen1-1-zen",
+  "runningParentPid": 2441710,
+  "runningParentVersion": "codescout 0.15.0",
+  "runningParentSha256": "6f6a29c27dc9babcb9d2fb07f7146395f5ea8ec3bb283d069e22ab76c13f410b",
+  "runningParentBuildReportedInDiagnosticLog": "830137b4c",
+  "sourceHeadInspected": "1a6721df91830bc88e54287fa90092f9984ee1e4",
+  "sourceDiffControl": "git diff 830137b4c HEAD -- src/lsp/manager.rs src/lsp/mux/process.rs produced no diff",
+  "deletedWorktree": "/home/marius/work/claude/codescout/.worktrees/box-minors2-20261118",
+  "deletedAnalyzerPid": 2838468,
+  "deletedMuxPid": 2838391,
+  "owningSessionPid": 4007836,
+  "owningSessionName": "codescout-e9",
+  "removalSuccessfulResponseUtc": "2026-11-19T07:21:17.629757+00:00",
+  "managerIdleEvictionUtc": "2026-11-19T07:30:20.438889+00:00",
+  "lastAliveSampleUtc": "2026-11-19T07:33:13.616750+00:00",
+  "firstAbsentSampleUtc": "2026-11-19T07:33:43.552360+00:00",
+  "measurementScope": "All readable /proc entries with comm exactly rust-analyzer, 8 samples at nominal 30-second intervals; process identity checked using PID and startTicks. Pss and SwapPss from smaps_rollup, in KiB; divide by 1048576 for GiB. Sample timestamps are end-of-scan timestamps, not atomic snapshots.",
+  "limits": [
+    "An observed production instance, no fresh controlled reproduction.",
+    "Exit cause is consistent with logged manager eviction plus 180-second mux grace; no direct waitpid exit status was captured.",
+    "No signals or shutdown requests were sent by this observer. Other sessions remained live and were not quiesced.",
+    "Observer used Codescout symbol navigation on the main checkout; activity of its shared main-root analyzer is not an independent idle control.",
+    "CPU and syscall I/O counters do not identify individual LSP requests. Session idle status is only a snapshot.",
+    "System-wide swap changes cannot be attributed solely to the deleted analyzer.",
+    "The observed process lifetime does not prove a permanent leak or broken idle eviction."
+  ]
+}

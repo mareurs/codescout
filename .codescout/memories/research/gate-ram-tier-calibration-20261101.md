@@ -1,0 +1,24 @@
+# Gate RAM tier: go-live checks and calibration (2026-11-01, this machine "ripper")
+
+Rollout done with the user's approval at each sudo step (see docs/conventions/gate-ram-tier.md; branch merged into experiments at d00107d9b, not pushed). zram1 44 GiB logical, 20 GiB RAM cap (`zram-resident-limit`), ext4 `discard,noatime`; pool unit codescout-gate-ram-pool.service; user timer codescout-gate-ram-evict.timer every 10 min; `~/.config/codescout/gate-pool.env` with the 7 defaults; linger on.
+
+## Go-live checks
+1. PASS: full `./scripts/gate.sh --check` in a RAM slot (slot-0), all lanes 0, PYTHON_LIGHT=0. Run 1 (cold) TOTAL=1209 s; run 2 (warm, a peer gate building at the same time) TOTAL=1463 s. NOT a disk-vs-RAM speed comparison (different warmth and load).
+2. PASS: discard frees RAM. Deleting idle slot-0 under `flock -n`: `df` used fell 20052 -> 9756 MiB at once; zram `mem_used` 6708 -> 5847 MiB right after `sync`, -> 3287 MiB six seconds later (one journal commit). 3.4 GiB of RAM came back.
+3. PASS: ratio orig/mem_used = 2.99 to 3.04 (45 samples, very stable), above the 2.2 assumed (the pool rule's x22/10 is hard-coded, conservative by ~36%).
+4. PARTIAL: warm growth. Unchanged-source rerun: 0 MiB. Three changed-source rebuilds (one-line edit of src/lib.rs, `cargo test --workspace --no-run`, 144 to 171 s each): slot-0 9985 -> 10297 MiB after the first (+312 MiB), then 0 and 0; transient peak seen by the sampler 10717 MiB (+732 MiB); zram RAM +188 MiB net. NOT measured: a Cargo.lock / dependency change (rebuilds every dependency; stale artifacts stay), so GROWTH_MB=4096 was NOT validated downwards.
+5. PASS (not isolating the trigger): `systemctl restart systemd-zram-setup@zram1.service` stopped the pool unit, the mount returned, the pool unit ran again at once, pool dir owned by marius:marius exists, reserve 0. A pass may come from Requires= propagation alone.
+
+## Peaks (sampler every 20 s, two gates building at once: this session's and a peer's in another worktree)
+- peak zram mem_used 6.8 GiB of the 20 GiB cap; peak orig 20.8 GiB; two full slots ~ 20 GiB logical in ~6.7 GiB RAM (~3.4 GiB RAM per full slot).
+- full slot size 9985 to 10022 MiB vs COLD_MB 10240.
+- lowest MemAvailable 37 GiB; MEM_FLOOR_MB 12288 was never near.
+- SWAP WAS ALREADY EXHAUSTED before the rollout (zram0 16 GiB full, /swap/swapfile 31.9 of 32 GiB): SwapFree 0 to 22 MiB for the whole measurement, with 77 GiB MemAvailable at the start. The RAM tier holds only ~7 GiB and does not cause it, but a memory spike has no swap to fall back on.
+
+## Recommendation (data-driven, not yet applied)
+- Keep GROWTH_MB=4096 until a Cargo.lock change is measured (budget is not the binding constraint: at 6.8 of 20 GiB there is no pressure).
+- COLD_MB 10240 is right (full slot ~10.0 GiB).
+- RAM cap 20 GiB is a ceiling; actual peak 6.8 GiB. Could be lowered to ~12 GiB if the RAM is wanted elsewhere; not needed.
+- MEM_FLOOR_MB: 12288 is far below observed MemAvailable; only matters under a real spike.
+
+Raw data (scratchpad, session d7c41d8c): ram-rollout/samples-final.csv, growth-build-{1,2,3}.log, gate-run2.log.

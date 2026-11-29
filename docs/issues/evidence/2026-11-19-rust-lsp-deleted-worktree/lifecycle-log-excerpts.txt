@@ -1,0 +1,4 @@
+/proc/2441710/fd/9:46078:2026-11-19T07:15:20.335163Z  INFO codescout::lsp::manager: Idle TTL evicting LSP client: python@/home/marius/work/claude/codescout/.worktrees/box-minors2-20261118
+/proc/2441710/fd/9:67921:2026-11-19T07:30:20.438889Z  INFO codescout::lsp::manager: Idle TTL evicting LSP client: rust@/home/marius/work/claude/codescout/.worktrees/box-minors2-20261118
+/home/marius/work/claude/codescout/.codescout/diagnostic-0708.log:795:2026-11-19T07:15:20.335169Z  INFO codescout::lsp::manager: Idle TTL evicting LSP client: python@/home/marius/work/claude/codescout/.worktrees/box-minors2-20261118
+/home/marius/work/claude/codescout/.codescout/diagnostic-0708.log:904:2026-11-19T07:30:20.438900Z  INFO codescout::lsp::manager: Idle TTL evicting LSP client: rust@/home/marius/work/claude/codescout/.worktrees/box-minors2-20261118
