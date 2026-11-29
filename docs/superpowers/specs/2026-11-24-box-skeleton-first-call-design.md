@@ -1,3 +1,10 @@
+---
+anchors:
+- src/cli/boxes/skeleton.rs#is_bare_view sha256:7c6d9cdcfc033e84929fbb75b03d6b3558b53ac9a4db35c5875127dd0a741c20
+- src/cli/boxes/skeleton.rs#make_index sha256:a97244a1cddf8e678ebc752d94d0eb21fa1b8f99e0214c9c85d54be82ad2ed53
+- src/cli/boxes/skeleton.rs#ensure_with sha256:42a292034cb8e563b57418f125795aa9f001e5f3c7ec2b8c9b24ae68076b7ee1
+---
+
 # The box skeleton is made by the first `codescout box` call
 
 Date: 2026-11-24. Status: proposed, waits for the operator's approval.
