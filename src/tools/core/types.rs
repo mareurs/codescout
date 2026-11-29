@@ -1803,6 +1803,9 @@ pub trait Tool: Send + Sync {
             .get("path")
             .and_then(Value::as_str)
             .map(str::to_string);
+        // Whether this call writes, for the `anchor-teach` engine: captured BEFORE `self.call`
+        // consumes `input`, because `is_write` may read it.
+        let is_write_call = self.is_write(&input);
         // The pre-call guide gate. A `serves:` section otherwise rides in the response
         // of the call it informs, which for a destructive call is after the damage:
         // the first such call in a session is held, the section served in its place,
@@ -1934,6 +1937,25 @@ pub trait Tool: Send + Sync {
                 }
                 _ => None,
             };
+        // The spec or plan this call wrote, when it is live and has no anchors: the same path
+        // and root as the two lookups above, the same rules (after a successful call, before the
+        // ledger lock, on the blocking pool, never a failure of the call). A read, a held write
+        // and any other path give `None`.
+        let doc_unanchored: Option<String> = match (anchored_path.as_ref(), anchor_root.as_ref()) {
+            (Some(rel), Some(root)) if is_write_call && !is_held_write(&val) => {
+                let (root, rel) = (root.clone(), rel.clone());
+                tokio::task::spawn_blocking(move || {
+                    crate::librarian::lifecycle::anchor::document::lacks_anchors(&root, &rel)
+                        .then_some(rel)
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::debug!(error = %e, "lacks_anchors: lookup failed");
+                    None
+                })
+            }
+            _ => None,
+        };
         // The spelling a tool shows for a path (`display_path`) and the forward-slash spelling
         // (`to_forward_slash`) differ only when the root's own name holds a backslash. A value
         // starts with whichever of them its producer used, so both are stripped.
@@ -2032,7 +2054,7 @@ pub trait Tool: Send + Sync {
                 anchored_path: anchored_path.as_deref(),
                 anchored: &anchored,
                 doc_drift: doc_drift.as_ref(),
-                doc_unanchored: None,
+                doc_unanchored: doc_unanchored.as_deref(),
             };
             let crate::engines::coordinator::Emission {
                 hint,

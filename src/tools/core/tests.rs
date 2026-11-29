@@ -4353,6 +4353,201 @@ async fn a_call_that_names_the_spec_itself_gets_no_document_line() {
     assert!(!text.contains("documents that rest on"), "{text}");
 }
 
+// ---- anchor-teach: a write of a spec with no anchors carries the writer's line ----
+
+/// A write tool that names its `path`: `mode` 0 succeeds, 1 fails, 2 is held for an ack.
+struct DocWriteTool {
+    mode: u8,
+}
+
+#[async_trait::async_trait]
+impl Tool for DocWriteTool {
+    fn name(&self) -> &str {
+        "doc_write_tool"
+    }
+    fn description(&self) -> &str {
+        "test write"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({})
+    }
+    fn is_write(&self, _input: &serde_json::Value) -> bool {
+        true
+    }
+    async fn call(
+        &self,
+        _input: serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
+        match self.mode {
+            0 => Ok(serde_json::json!({"ok": true})),
+            1 => Err(RecoverableError::new("doc_write_tool: refused").into()),
+            _ => Ok(serde_json::json!({"pending_ack": "x"})),
+        }
+    }
+}
+
+fn teach_line(doc: &str) -> String {
+    format!("codescout anchors {doc} --anchor path#symbol (or path:line)")
+}
+
+/// A project with live specs `s.md` and `t.md` (no anchors), `a.md` (one anchor), `old.md`
+/// (archived) and the files `src/a.rs` and `docs/superpowers/notes/n.md`.
+async fn teach_project() -> (tempfile::TempDir, ToolContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let write = |rel: &str, text: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let hash = "c".repeat(64);
+    write("src/a.rs", "fn a() {}\n");
+    write(
+        "docs/superpowers/specs/s.md",
+        "---\nstatus: draft\n---\n# S\n",
+    );
+    write(
+        "docs/superpowers/specs/t.md",
+        "---\nstatus: draft\n---\n# T\n",
+    );
+    write(
+        "docs/superpowers/specs/a.md",
+        &format!("---\nstatus: draft\nanchors:\n- src/a.rs#a sha256:{hash}\n---\n# A\n"),
+    );
+    write(
+        "docs/superpowers/specs/old.md",
+        "---\nstatus: archived\n---\n# O\n",
+    );
+    write(
+        "docs/superpowers/notes/n.md",
+        "---\nstatus: draft\n---\n# N\n",
+    );
+    let ctx = rooted_ctx(&root).await;
+    (tmp, ctx)
+}
+
+async fn teach_call(tool: &dyn Tool, ctx: &ToolContext, path: &str) -> anyhow::Result<String> {
+    tool.call_content(serde_json::json!({ "path": path }), ctx)
+        .await
+        .map(|c| joined_text(&c))
+}
+
+#[tokio::test]
+async fn a_write_of_an_unanchored_spec_teaches_once() {
+    let (_tmp, ctx) = teach_project().await;
+    let tool = DocWriteTool { mode: 0 };
+    let doc = "docs/superpowers/specs/s.md";
+    let text = teach_call(&tool, &ctx, doc).await.unwrap();
+    assert!(
+        text.contains("this document has no anchors, once per agent."),
+        "{text}"
+    );
+    assert!(text.contains(&teach_line(doc)), "{text}");
+    let again = teach_call(&tool, &ctx, doc).await.unwrap();
+    assert!(!again.contains("this document has no anchors"), "{again}");
+}
+
+#[tokio::test]
+async fn each_document_is_taught_once_per_agent() {
+    let (_tmp, ctx) = teach_project().await;
+    let tool = DocWriteTool { mode: 0 };
+    let s = teach_call(&tool, &ctx, "docs/superpowers/specs/s.md")
+        .await
+        .unwrap();
+    let t = teach_call(&tool, &ctx, "docs/superpowers/specs/t.md")
+        .await
+        .unwrap();
+    let s_again = teach_call(&tool, &ctx, "docs/superpowers/specs/s.md")
+        .await
+        .unwrap();
+    assert!(
+        s.contains(&teach_line("docs/superpowers/specs/s.md")),
+        "{s}"
+    );
+    assert!(
+        t.contains(&teach_line("docs/superpowers/specs/t.md")),
+        "{t}"
+    );
+    assert!(
+        !s_again.contains("this document has no anchors"),
+        "{s_again}"
+    );
+}
+
+#[tokio::test]
+async fn a_read_of_an_unanchored_spec_teaches_nothing() {
+    let (_tmp, ctx) = teach_project().await;
+    let doc = "docs/superpowers/specs/s.md";
+    let read = teach_call(&PathTool::new(0), &ctx, doc).await.unwrap();
+    assert!(!read.contains("this document has no anchors"), "{read}");
+    // The control: the same document, written, does teach.
+    let wrote = teach_call(&DocWriteTool { mode: 0 }, &ctx, doc)
+        .await
+        .unwrap();
+    assert!(wrote.contains(&teach_line(doc)), "{wrote}");
+}
+
+#[tokio::test]
+async fn a_failed_write_and_a_held_write_teach_nothing() {
+    let (_tmp, ctx) = teach_project().await;
+    let doc = "docs/superpowers/specs/s.md";
+    let failed = teach_call(&DocWriteTool { mode: 1 }, &ctx, doc).await;
+    assert!(failed.is_err(), "the failed call fails");
+    let held = teach_call(&DocWriteTool { mode: 2 }, &ctx, doc)
+        .await
+        .unwrap();
+    assert!(!held.contains("this document has no anchors"), "{held}");
+    // The control: the first write that went through still teaches.
+    let wrote = teach_call(&DocWriteTool { mode: 0 }, &ctx, doc)
+        .await
+        .unwrap();
+    assert!(wrote.contains(&teach_line(doc)), "{wrote}");
+}
+
+#[tokio::test]
+async fn a_write_of_an_anchored_or_archived_spec_teaches_nothing() {
+    let (_tmp, ctx) = teach_project().await;
+    let tool = DocWriteTool { mode: 0 };
+    for doc in [
+        "docs/superpowers/specs/a.md",
+        "docs/superpowers/specs/old.md",
+    ] {
+        let text = teach_call(&tool, &ctx, doc).await.unwrap();
+        assert!(
+            !text.contains("this document has no anchors"),
+            "{doc}: {text}"
+        );
+    }
+    let control = teach_call(&tool, &ctx, "docs/superpowers/specs/s.md")
+        .await
+        .unwrap();
+    assert!(
+        control.contains("this document has no anchors"),
+        "{control}"
+    );
+}
+
+#[tokio::test]
+async fn a_write_outside_the_two_folders_teaches_nothing() {
+    let (_tmp, ctx) = teach_project().await;
+    let tool = DocWriteTool { mode: 0 };
+    for path in ["src/a.rs", "docs/superpowers/notes/n.md"] {
+        let text = teach_call(&tool, &ctx, path).await.unwrap();
+        assert!(
+            !text.contains("this document has no anchors"),
+            "{path}: {text}"
+        );
+    }
+    let control = teach_call(&tool, &ctx, "docs/superpowers/specs/s.md")
+        .await
+        .unwrap();
+    assert!(
+        control.contains("this document has no anchors"),
+        "{control}"
+    );
+}
+
 /// The path rule on its own, so each clause has a test that reds when it goes.
 #[test]
 fn the_anchored_path_rule_normalises_or_skips() {

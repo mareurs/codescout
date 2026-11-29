@@ -142,7 +142,11 @@ This is where a changed body is accounted for: when someone is about to rely on 
 
 ### S6 — The writer is taught at the moment of writing
 
-When a codescout write tool creates or edits a live S1 document that has no `anchors:`, the response carries one line, once per agent: "this document has no anchors; anchor each symbol its mechanism rests on: codescout anchors {doc} --anchor path#symbol (or path:line)". No line once the document has anchors.
+When a codescout tool writes a live spec or plan of S1 that has no anchors, the response carries one trailing block, once per agent and document (ledger key `anchor-teach:<rel path of the document>`, engine `anchor-teach`):
+
+`<!-- this document has no anchors, once per agent. Anchor each symbol its mechanism rests on: codescout anchors {doc} --anchor path#symbol (or path:line) -->`
+
+The trigger is a successful write (`Tool::is_write`) that names the document in its `path` and is not held for an ack. A read, a failed write and a held write give no block. A document counts as having no anchors when its frontmatter has no `anchors:` key that reads and no item under it that does not read; one with anchors, an ended status, a hidden folder or a path outside `specs` and `plans` gets no block. A new empty spec gets the block at once.
 
 **Confidence:** medium; whether agents act on it is the measurement below.
 
