@@ -37,8 +37,11 @@ def test_the_readme_declares_the_inbox_tier():
 
 
 def test_the_template_names_the_four_evidence_labels():
-    # The template is in a tracker beside the ledger; the readme links it from its `admit` line.
-    assert "entry-template.md" in README.read_text(encoding="utf-8")
+    # The readme cites the template by its document key.
+    template_link = rf"\[\[{re.escape(TEMPLATE.stem)}(?:\|[^\]\n]+)?\]\]"
+    assert re.search(template_link, README.read_text(encoding="utf-8")), (
+        f"the readme does not cite [[{TEMPLATE.stem}]]"
+    )
     text = TEMPLATE.read_text(encoding="utf-8")
     template = text.split("## Template for new entries", 1)[1]
     for label in LABELS:
