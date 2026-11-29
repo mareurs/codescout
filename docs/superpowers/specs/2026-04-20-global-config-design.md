@@ -1,3 +1,11 @@
+---
+anchors:
+- src/config/global.rs#GlobalConfig sha256:46cb4036c89017dd32e99079f3c3149314bfeb4515baf0086f37316fe324e360
+- src/config/global.rs#global_config_path sha256:fdfb6c526f54d785c4081a7194f7c7f036443df582620dfab02dbcbde0344041
+- src/config/project.rs#merge_toml sha256:320ecf3d5fec90a53cb0828bc68d3ddc302fc2b1a0156df9139c80fa3e0a11c5
+- src/config/project.rs#ProjectConfig/load_or_default sha256:3daf38ff7cea8193c0caad410bb41036a6c5dd4684448a245fbc2411a7470a00
+---
+
 # Global Config Design
 
 **Date:** 2026-04-20
