@@ -7,6 +7,12 @@ tags:
 - system1
 - measurement
 - judge
+anchors:
+- scripts/measure/packet.py#build_packet sha256:54d0f269b37a8513f46d22f1fe86378cd35784ea2f3ba556d137fa118ff6a069
+- scripts/measure/label.py#validate sha256:4a4d83dcbdb124ec0888387b27ade627fb0ee695ec91c7528cf3b03ced849c4a
+- scripts/measure/intervention_judge.py#build_input sha256:14bc949bec109edece8027aa8498c2004cbfda6ae48ff970aa602c2f225b6adb
+- scripts/measure/intervention_judge.py#parse_vote sha256:5dd59fcebec80df9a4ed6ee55343cf3d86d191f8ab1bca61cb054357b4288d8e
+- scripts/measure/intervention_judge.py#judge sha256:6e8c687a3fed92c9ecbdac38c22055e2e3a456f6af6f3e89cf3fe3477627a3b9
 ---
 
 # Intervention judge — design
