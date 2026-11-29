@@ -1,3 +1,11 @@
+---
+anchors:
+- src/tools/file_group.rs#group_by_file sha256:16a28e46b7f9a090d5d1c2502e53e7d163368c50d2f35bc63da41f4d7ed940a1
+- src/tools/file_group.rs#cap_grouped sha256:7b32fa19e071f0a1629a36d2288307a0a3f5869e77f4af27ae28a7bc5ba2c890
+- src/tools/file_group.rs#render_grouped sha256:10694d1af408f574a62ae15c9e2fbaeb86ad44b53cdc6065cb6829c324e471b9
+- src/tools/file_group.rs#groups_to_json sha256:5ef5c42b461853c37fea388d09ea90dab5076651abb035c5af0ca742d2650407
+---
+
 # Grouped Tool Output Design
 
 **Date:** 2026-05-15
