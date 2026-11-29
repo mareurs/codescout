@@ -1,6 +1,13 @@
 ---
 status: draft
 spec_version: 1
+anchors:
+- src/cli/doc.rs#Verb sha256:260e09d5eb999c9e6217e3a29f6a4e26919b9fd31baa533e8d7f8bfc21b00d83
+- src/cli/doc.rs#FindArgs sha256:401c36c9cc7c9b23da06f8ddc16d225294e331fe9d1920f95b487aca6e2bd936
+- src/cli/doc.rs#compile_filter sha256:d21c2447c9f295d5a5b5d35e929441d7384c65213b88ea954fb8b8e6e1b0e13d
+- src/cli/format.rs#infer_shape sha256:796ca6728199e92ce0e32f87d03121ddf09f5330dbcf3898afd4e23b12e67e19
+- src/cli/format.rs#print sha256:6675f2f6322056ba79b78aefb5e08d7cfe710414a6bac8198b4d6b8186a5aa4c
+- src/cli/mod.rs#CommonOpts sha256:44f63ad96fc6eedf36f1c538d4f75a793e3bdfde27e7eaa51afc17f5c6d0add8
 ---
 
 # Artifact CLI — Design
