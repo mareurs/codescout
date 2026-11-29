@@ -1,3 +1,9 @@
+---
+anchors:
+- src/prompts/builders.rs#build_heading_map sha256:fe9bdc12754c3c03953b4055cfc2411623530dcce57d409604752b38e1a04aef
+- src/prompts/builders.rs#build_buffered_onboarding_instructions sha256:b099f6f82b81b6c04bc0124b6cc9443dafe48ed11e6790945044c29942104866
+---
+
 # Onboarding Prompt: Markdown-Based Section Navigation
 
 **Date:** 2026-03-30
