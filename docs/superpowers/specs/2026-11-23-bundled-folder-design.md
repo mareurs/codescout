@@ -1,3 +1,8 @@
+---
+anchors:
+- src/tools/trusted_formatter.rs#SCRIPTS sha256:6bb330719eb6100c9558010b48f6cb32c6d57f5fd6d5e6493c54f49f1125d82f
+---
+
 # One folder for the files the binary embeds (design)
 
 **Status:** approved by the operator 2026-11-23 (folder name `bundled/`).
