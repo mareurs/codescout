@@ -1,3 +1,10 @@
+---
+anchors:
+- src/tools/edit_file/mod.rs#find_normalized_windows sha256:fa14cf4be4d09d8701364e962ed35f2beeb6e4e1e646d44007f8e1d440815060
+- src/tools/edit_file/mod.rs#nearest_window_hint sha256:249d19178f8a10288e57a4e587f5317a7b38b5f365b49ca1174bcfcc9f838834
+- src/tools/edit_file/mod.rs#perform_edit sha256:63f0c71e81a58033bcf67ed1e0f333d3ba879506cfac71ad78bed6e6239c7f3a
+---
+
 # edit_file Whitespace-Normalized Fallback — Design
 
 **Status:** design / awaiting review
